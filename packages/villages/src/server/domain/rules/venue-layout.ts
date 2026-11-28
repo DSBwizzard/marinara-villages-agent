@@ -12,6 +12,7 @@ import type {
   VillageVenueZone,
   VillageZoneDraft,
 } from "../models/world.js";
+import { MAX_ZONE_OVERVIEW_LENGTH } from "../../../shared/contracts/village.js";
 import { asRecord, asTrimmedString } from "./coerce.js";
 import { badRequest, conflict } from "./errors.js";
 import { readZonePolicy } from "./venue-access.js";
@@ -130,18 +131,24 @@ export function readBaseVenueLayout(
         }
       : undefined;
   };
+  const foundingOverview = (value: unknown) => {
+    if (!options.founding || value === undefined) return {};
+    if (typeof value !== "string" || value.length > MAX_ZONE_OVERVIEW_LENGTH)
+      throw badRequest(`Zone Description must be text of at most ${MAX_ZONE_OVERVIEW_LENGTH} characters.`);
+    const overview = value.trim();
+    return overview ? { overview } : {};
+  };
+  const entrance = (Array.isArray(row.zones) ? row.zones : []).map(asRecord).find((zone) => zone.id === "exterior");
   const result: VillageVenueZone[] = [
     {
       ...defaultVenueSpace("exterior"),
       ...daylight(row),
       id: "exterior",
-      name:
-        asTrimmedString(
-          (Array.isArray(row.zones) ? row.zones.map(asRecord).find((zone) => zone.id === "exterior") : undefined)?.name,
-        ).slice(0, 100) || "Entrance",
+      name: asTrimmedString(entrance?.name).slice(0, 100) || "Entrance",
       kind: "exterior",
       purpose: "Arrival and approach",
       description: asTrimmedString(row.description),
+      ...foundingOverview(entrance?.overview),
       image: image(asRecord(row.presentation).image),
       picture: picture(row, image(asRecord(row.presentation).image)),
       freezePicture: row.freezePicture === true,
@@ -170,6 +177,7 @@ export function readBaseVenueLayout(
     result.push({
       ...defaultVenueSpace(id, prepareInterior ? "" : description),
       ...daylight(area),
+      ...foundingOverview(area.overview),
       ...(prepareInterior ? { roomSpecification } : {}),
       id,
       connectedTo: Array.isArray(area.connectedTo) ? (area.connectedTo as string[]) : undefined,

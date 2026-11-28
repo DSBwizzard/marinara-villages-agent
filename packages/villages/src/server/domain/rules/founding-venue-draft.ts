@@ -1,5 +1,6 @@
 import { draftZonePolicy } from "../../../shared/helpers/founding-zone-policy.js";
 import type { FoundingVenueSuggestion } from "../../../shared/contracts/founding.js";
+import { MAX_ZONE_OVERVIEW_LENGTH } from "../../../shared/contracts/village.js";
 import { connectionProblem, materializeConnections } from "../../../shared/helpers/zone-contact.js";
 import { asRecord, asTrimmedString } from "./coerce.js";
 import { badRequest } from "./errors.js";
@@ -134,6 +135,7 @@ export function parseFoundingVenueDraft(
       name: text(zone, "name", 100),
       purpose: text(zone, "purpose", 240),
       description: text(zone, "description", 4000),
+      overview: text(zone, "overview", MAX_ZONE_OVERVIEW_LENGTH),
       ...(zone.dayNight === undefined ? {} : { dayNight: readDayNight(zone.dayNight) }),
       private: personal,
       ownerId,
@@ -157,6 +159,7 @@ export function parseFoundingVenueDraft(
     form: text(row, "form", 2000),
     venueType: asTrimmedString(row.venueType).slice(0, 100),
     description: text(row, "description", 4000),
+    entranceOverview: text(row, "entranceOverview", MAX_ZONE_OVERVIEW_LENGTH),
     ...(row.dayNight === undefined ? {} : { dayNight: readDayNight(row.dayNight) }),
     zones,
     layout: "common",

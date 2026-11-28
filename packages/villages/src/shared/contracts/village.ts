@@ -359,6 +359,8 @@ export type VillageVenueImage = {
   id: string;
 };
 
+export const MAX_ZONE_OVERVIEW_LENGTH = 400;
+
 /**
  * One place in the village, which is every square of the picture anybody has
  * named: a shop, a harbour, a house somebody lives in.
@@ -404,7 +406,6 @@ export type VillageVenue = {
       closed?: boolean;
       ownerId?: string;
       purpose?: string;
-      overview?: string;
       access?: import("../helpers/venue-access.js").ZoneAccessPolicy;
       accessView?: import("../helpers/venue-access.js").ZoneAccessView;
       controllerIds?: string[];
@@ -423,6 +424,7 @@ export type VillageVenue = {
     accessView?: import("../helpers/venue-access.js").ZoneAccessView;
     controllerIds?: string[];
     description: string;
+    overview?: string;
     dayNight?: boolean;
     daylightReady?: boolean;
     nightImage?: VillageVenueImage;

@@ -11,6 +11,7 @@ import { readVillagerCard } from "../packages/villages/src/server/adapters/engin
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import type { VillageSnapshot, VillageState } from "../packages/villages/src/server/domain/models/world.js";
 import { DEFAULT_TOWN_MAP_VIEW } from "../packages/villages/src/server/domain/rules/prompt-preset.js";
+import { projectZoneDetails } from "../packages/villages/src/server/domain/rules/project-room-edits.js";
 import { observableRoomDescription } from "../packages/villages/src/server/domain/rules/zone-picture.js";
 import { emptySpriteManager } from "../packages/villages/src/server/domain/rules/sprite-manager-model.js";
 import { createFoundingSetup } from "../packages/villages/src/server/features/founding/founding-setup-service.js";
@@ -53,6 +54,7 @@ function input(name: string) {
             name: "Shared room",
             purpose: "Conversation",
             description: "A table",
+            overview: "A place for the household to gather.",
           },
         ],
         privateSpaces:
@@ -63,6 +65,7 @@ function input(name: string) {
                   name: "Private room",
                   purpose: "Rest",
                   description: "A narrow oak bed",
+                  overview: "The astronomer’s sleeping quarters.",
                   ownerId: "same",
                 },
               ]
@@ -71,6 +74,8 @@ function input(name: string) {
         presentation: { x: 0.2 + index * 0.2, y: 0.5 },
       });
       if (["hall", "garden"].includes(id)) venue.access!.managerIds = [];
+      if (id === "hall")
+        venue.zones!.find((zone) => zone.id === "exterior")!.overview = "The approach inside the arcade.";
       return venue;
     }),
   };
@@ -389,6 +394,21 @@ assert.equal(direct.state.villagers[0]!.spriteManager?.assignments[0].automatic,
 assert.equal(direct.state.villagers[0]!.agenda!.personalizationPending, true);
 assert.equal(direct.state.foundingPreparation!.status, "pending");
 assert.equal(direct.state.venues.length, 4);
+const hall = direct.state.venues.find((venue) => venue.id === "hall")!;
+const entrance = hall.zones!.find((zone) => zone.id === "exterior")!;
+assert.equal(entrance.overview, "The approach inside the arcade.");
+assert.equal(entrance.observed?.overview, entrance.overview);
+assert.deepEqual(projectZoneDetails(direct.state, hall, entrance.id, direct.state.setupAt).details, [
+  "A welcoming doorway",
+]);
+const shared = hall.zones!.find((zone) => zone.id === "common:base")!;
+assert.equal(shared.overview, "A place for the household to gather.");
+assert.equal(shared.observed?.overview, shared.overview);
+assert.deepEqual(projectZoneDetails(direct.state, hall, shared.id, direct.state.setupAt).details, ["A table"]);
+assert.equal(
+  direct.state.venues.find((venue) => venue.id === "same")!.zones!.find((zone) => zone.id === "private:same")!.overview,
+  "The astronomer’s sleeping quarters.",
+);
 assert.equal(observableRoomDescription(direct.state, "same", "private:same", direct.state.setupAt), "A narrow oak bed");
 assert.equal(observableRoomDescription(direct.state, "same", "common:base", direct.state.setupAt), "A table");
 assert(direct.calls.indexOf("validate-connections") < direct.calls.indexOf("persona:player"));

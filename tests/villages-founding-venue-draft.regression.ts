@@ -41,6 +41,8 @@ home.privateSpaces!.find((row) => row.id === "ada-room")!.ownerId = "ada";
 home.privateSpaces!.find((row) => row.id === "ada-room")!.access!.managerIds = ["ada"];
 home.privateSpaces!.find((row) => row.id === "ada-room")!.access!.memberIds = ["ada"];
 home.destinations!.ada.sleep = "ada-room";
+home.zones!.find((zone) => zone.id === "exterior")!.overview = "A covered approach to the home.";
+home.spaces![0].overview = "The old shared living space.";
 home.spaces![0].image = { id: "kept", ref: "global-gallery:kept", url: "/kept.webp" };
 home.spaces![0].state = { revision: 5, updatedAt: "2026-11-03T12:00:00.000Z", recent: null };
 const now = new Date("2026-11-03T14:00:00.000Z");
@@ -56,13 +58,15 @@ const raw = {
   name: "The Tide House",
   venueType: "Home",
   form: "A reclaimed boathouse",
-  description: "A weathered entrance faces the sea.",
+  entranceOverview: "The Tide House’s quay-side approach.",
+  description: "A weathered blue door faces the sea.",
   dayNight: true,
   zones: [
     ...[...(home.spaces ?? []), ...(home.privateSpaces ?? [])].map((zone) => ({
       id: zone.id,
       name: zone.name,
       purpose: zone.purpose,
+      overview: "A living space in the old boathouse.",
       description: "A freshly drafted physical description.",
       dayNight: true,
       private: home.privateSpaces!.some((room) => room.id === zone.id),
@@ -73,7 +77,8 @@ const raw = {
       id: "new-kitchen",
       name: "Kitchen",
       purpose: "Cooking",
-      description: "A bright kitchen with a tiled stove.",
+      overview: "The boathouse kitchen.",
+      description: "A tiled stove sits below a bright window.",
       dayNight: false,
       private: false,
       ownerId: "",
@@ -90,6 +95,19 @@ assert.equal(drafted.spaces!.at(-1)!.dayNight, false);
 const persisted = readFoundingVenueDraftSource(drafted);
 assert.equal(persisted.zones!.find((z) => z.id === "exterior")!.dayNight, true);
 assert.equal(persisted.zones!.find((z) => z.id === "new-kitchen")!.dayNight, false);
+for (const zone of persisted.zones!) {
+  const proposed = raw.zones.find(({ id }) => id === zone.id);
+  assert.equal(zone.overview, proposed?.overview ?? raw.entranceOverview);
+  assert.equal(zone.description, proposed?.description ?? raw.description);
+}
+const recovered = applyFoundingVenueDraft(home, {
+  ...plan,
+  entranceOverview: undefined,
+  zones: plan.zones!.map(({ overview: _overview, ...zone }) => zone),
+});
+assert.equal(recovered.zones!.find((zone) => zone.id === "exterior")!.overview, original.zones![0].overview);
+assert.equal(recovered.spaces![0].overview, original.spaces![0].overview);
+assert.equal(recovered.spaces![0].description, drafted.spaces![0].description);
 const previous = structuredClone(home);
 previous.dayNight = false;
 previous.spaces![0].dayNight = false;
@@ -136,7 +154,8 @@ mixedReply.zones.push({
   id: "new-bedroom",
   name: "Your bedroom",
   purpose: "Sleeping",
-  description: "A bedroom with a wide bed.",
+  overview: "A bedroom for one person.",
+  description: "A wide bed stands against a wall.",
   private: true,
   ownerId: "player",
   connectedTo: ["exterior"],
@@ -275,6 +294,11 @@ assert.equal(textCalls, 0);
 assert.deepEqual((await writer.suggestStartingVenues(input)).venues[0].zones, plan.zones);
 assert.equal(textCalls, 1);
 assert.ok(!modelInput.targetVenue.zones.some((zone: any) => zone.id === "exterior"));
+assert.equal(modelInput.targetVenue.entranceOverview, "A covered approach to the home.");
+assert.equal(
+  modelInput.targetVenue.zones.find((zone: any) => zone.id === "common:base").overview,
+  "The old shared living space.",
+);
 assert.equal("people" in modelInput.responseTemplate.venues[0], false);
 assert.ok(modelInput.targetVenue.zones.every((zone: any) => !("ownerId" in zone)));
 
@@ -301,7 +325,8 @@ venueReply = {
         id: "bedroom",
         name: "Bedroom",
         purpose: "Rest",
-        description: "A quiet room.",
+        overview: "A bedroom above the quay.",
+        description: "A narrow bed stands beneath a porthole.",
         private: true,
         connectedTo: ["exterior"],
       },
@@ -310,6 +335,13 @@ venueReply = {
 };
 const clean = await writer.suggestStartingVenues(incomplete);
 assert.equal(clean.venues.length, 3);
+const accepted = readFoundingVenueDraftSource(applyFoundingVenueDraft(slots[0], clean.venues[0]));
+assert.equal(accepted.zones!.find((zone) => zone.id === "exterior")!.overview, raw.entranceOverview);
+assert.equal(accepted.zones!.find((zone) => zone.id === "room")!.overview, "A bedroom above the quay.");
+assert.equal(
+  accepted.zones!.find((zone) => zone.id === "room")!.description,
+  "A narrow bed stands beneath a porthole.",
+);
 assert.deepEqual(
   clean.venues.map((row) => row.id),
   slots.slice(0, 3).map((row) => row.id),

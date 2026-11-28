@@ -1,3 +1,4 @@
+import { MAX_ZONE_OVERVIEW_LENGTH } from "../../../shared/contracts/village.js";
 import { rememberZoneArtwork, observedPictureKey } from "../../domain/rules/zone-observation.js";
 import { sceneActorIds } from "../../domain/rules/places.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
@@ -237,8 +238,12 @@ export function createVenueCommands({
   }
   async function describeVillageZone(venueId: string, zoneId: string, value: unknown): Promise<VillageSnapshot> {
     const row = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-    if (typeof row.overview !== "string" || row.overview.length > 400 || typeof row.expectedOverview !== "string")
-      throw badRequest("Keep the Zone description within 400 characters.");
+    if (
+      typeof row.overview !== "string" ||
+      row.overview.length > MAX_ZONE_OVERVIEW_LENGTH ||
+      typeof row.expectedOverview !== "string"
+    )
+      throw badRequest(`Keep the Zone description within ${MAX_ZONE_OVERVIEW_LENGTH} characters.`);
     const overview = row.overview.trim();
     await mutateVillageState((state) => {
       const venue = state.venues.find((entry) => entry.id === venueId);

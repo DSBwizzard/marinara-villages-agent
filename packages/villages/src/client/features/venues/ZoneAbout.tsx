@@ -1,5 +1,9 @@
 import { useEffect, useLayoutEffect, useState } from "react";
-import type { VillageSnapshot, VillageVenue } from "../../../shared/contracts/village.js";
+import {
+  MAX_ZONE_OVERVIEW_LENGTH,
+  type VillageSnapshot,
+  type VillageVenue,
+} from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
 import type { VenueScreenController } from "./screen-contracts.js";
 
@@ -82,7 +86,7 @@ export function ZoneAbout({
             autoComplete="off"
             aria-label="Description"
             rows={1}
-            maxLength={400}
+            maxLength={MAX_ZONE_OVERVIEW_LENGTH}
             readOnly={!canDescribe || saving}
             value={overview}
             onChange={(event) => {

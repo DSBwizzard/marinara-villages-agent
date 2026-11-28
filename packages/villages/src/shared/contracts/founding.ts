@@ -8,6 +8,7 @@ export type FoundingDraftZone = {
   name: string;
   purpose: string;
   description: string;
+  overview?: string;
   private: boolean;
   ownerId: string;
   connectedTo: string[];
@@ -22,6 +23,7 @@ export type FoundingVenueSuggestion = {
   form: string;
   venueType?: string;
   description: string;
+  entranceOverview?: string;
   layout: "exterior" | "common" | "private" | "both";
   connections?: [string, string][];
   commonName: string;

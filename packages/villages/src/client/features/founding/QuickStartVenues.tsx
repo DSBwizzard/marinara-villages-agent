@@ -13,7 +13,8 @@ import { FoundingAccess } from "./FoundingAccess.js";
 import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode } from "react";
 import { FoundingDialog } from "./FoundingDialog.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
-import type { VillageVenue } from "../../../shared/contracts/village.js";
+import { MAX_ZONE_OVERVIEW_LENGTH, type VillageVenue } from "../../../shared/contracts/village.js";
+import { patchFoundingEntrance } from "../../../shared/helpers/founding-venue-draft.js";
 import { FOUNDING_VENUE_LIMIT } from "../../../shared/helpers/founding-venues.js";
 import type { SetupVenueDraft, Portrait } from "../../shared/types.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
@@ -225,7 +226,8 @@ export function QuickStartVenues({
   const artworkZone = zone;
   const artworkArea = artworkZone ? area : "exterior";
   const image = artworkZone ? artworkZone.image : selected?.presentation.image;
-  const entranceName = selected?.zones?.find((row) => row.id === "exterior")?.name;
+  const entrance = selected?.zones?.find((row) => row.id === "exterior");
+  const entranceName = entrance?.name;
   const artworkName =
     artworkZone?.name ||
     (artworkZone ? "Zone" : entranceName && entranceName !== "Exterior" ? entranceName : "Entrance");
@@ -429,22 +431,7 @@ export function QuickStartVenues({
                     disabled={busy || imageBusy}
                     onChange={(e) => {
                       if (zone) patchZone({ name: e.target.value });
-                      else
-                        patch({
-                          ...selected,
-                          zones: [
-                            {
-                              id: "exterior",
-                              kind: "exterior",
-                              name: e.target.value,
-                              description: selected.description,
-                              image: selected.presentation.image,
-                              seen: true,
-                              purpose: "Arrival and approach",
-                            },
-                            ...(selected.zones ?? []).filter((row) => row.id !== "exterior"),
-                          ],
-                        });
+                      else patch(patchFoundingEntrance(selected, { name: e.target.value }));
                     }}
                   />
                 </h1>
@@ -628,7 +615,21 @@ export function QuickStartVenues({
                     Description
                     <textarea
                       autoComplete="off"
-                      aria-label="Description"
+                      value={(zone ?? entrance)?.overview ?? ""}
+                      maxLength={MAX_ZONE_OVERVIEW_LENGTH}
+                      rows={2}
+                      onChange={(e) =>
+                        zone
+                          ? patchZone({ overview: e.target.value })
+                          : patch(patchFoundingEntrance(selected, { overview: e.target.value }))
+                      }
+                    />
+                  </label>
+                  <label>
+                    Zone details
+                    <textarea
+                      autoComplete="off"
+                      aria-label="Zone details"
                       {...errorProps(zoneId === "exterior" ? "description" : "zone-appearance")}
                       value={zone ? zone.description : selected.description}
                       maxLength={1000}
