@@ -1106,10 +1106,11 @@ async function main() {
       }
     }
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "balanced";
       state.eventAttempts = undefined;
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1147,11 +1148,36 @@ async function main() {
       valid: () => true,
       apply() {},
     });
+    await reset();
+    const departure = captureReturnContext(await readVillageState({ memories: true }), villageNow());
+    await mutateVillageState((state) => {
+      state.backgroundPace = "balanced";
+      state.returnCatchup = {
+        batch: { id: "return-batch", status: "running", opportunityLimit: 6, budgetDate: localDateKey(villageNow()) },
+      };
+    });
+    await villageBackgroundPresence("damaged-return", true);
+    await queueWorldWork("damaged-departure", true);
+    await settleBackgroundWork();
+    const parked = await summary("damaged-departure");
+    assert.equal(parked.status, "paused");
+    assert.equal(parked.requests, 0);
+    await mutateVillageState((state) => {
+      state.returnCatchup!.capture = departure;
+    });
+    await recoverBackgroundWork();
+    await settleBackgroundWork();
+    const resumed = await summary("damaged-departure");
+    assert.equal(resumed.status, "completed");
+    assert.equal(resumed.instanceId, parked.instanceId, "Departure recovery keeps the saved request identity.");
+    assert.equal(resumed.requests, 1);
+
     for (const failedStep of ["world-gm"]) {
       await reset();
-      await mutateVillageState((state) => {
+      await mutateVillageMemoryState((state) => {
         state.backgroundPace = "balanced";
         state.returnCatchup = {
+          capture: captureReturnContext(state, villageNow()),
           batch: {
             budgetDate: localDateKey(villageNow()),
             opportunityLimit: 6,
@@ -1177,9 +1203,10 @@ async function main() {
       );
     }
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "balanced";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1213,9 +1240,10 @@ async function main() {
     assert.equal((await summary("principal-cap")).requests, 1);
     assert.deepEqual(calls, ["world-gm"], "A second principal request cannot be purchased");
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "balanced";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1237,9 +1265,10 @@ async function main() {
     assert.equal(effects.includes("return-late"), false, "A late response cannot apply after cancellation.");
     assert.equal((await readVillageState()).eventAttempts!.attempts.length, 2, "Cancelled dispatch remains charged.");
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1278,9 +1307,10 @@ async function main() {
     await settleBackgroundWork();
     assert.equal(calls.includes("retry-over-budget"), false, "A retry cannot bypass an exhausted daily allowance.");
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1323,9 +1353,10 @@ async function main() {
       "An explicitly undispatched cancellation needs no recovery history.",
     );
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1360,9 +1391,10 @@ async function main() {
       "Visibility resumes the unstarted request without explicit retry.",
     );
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1392,9 +1424,10 @@ async function main() {
     await settleBackgroundWork();
     assert.ok(calls.includes("hidden-during-count"), "The unstarted request resumes after visibility returns.");
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1441,6 +1474,7 @@ async function main() {
     await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
