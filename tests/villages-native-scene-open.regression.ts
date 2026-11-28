@@ -68,6 +68,7 @@ for (const scenario of ["prepared", "unprepared", "returning-npc", "place-event"
         hasVenueOperation: () => false,
         rollActiveAgendas: async () => {},
         readVillageState: async () => state,
+        withVillageSceneAcceptance: (work: (world: typeof state) => Promise<unknown>) => work(state),
         mutateVillageState: async (update: (next: typeof state) => void) => {
           update(state);
           return state;

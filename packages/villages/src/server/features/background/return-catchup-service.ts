@@ -9,6 +9,7 @@ import {
   appendReturnRelationshipRefresh,
   discoverReturnBatch,
   expirePlayerVisitsOnReturn,
+  playerVisitAbsenceElapsed,
   recordReturnVisibility,
   settleLocalReturn,
 } from "../../domain/rules/return-catchup-state.js";
@@ -82,17 +83,28 @@ export function createReturnCatchup(ports: Ports) {
     }
   }
   async function checkReturn(now: Date, id: string): Promise<void> {
-    if (ports.settleScene && !(await ports.settleScene())) throw conflict("The saved Scene is still settling.");
     const wallTime = Date.now();
-    const scene = (await ports.readScene?.()) ?? null;
+    const needsSceneSettlement = (world: VillageState): boolean => {
+      const { batch, capture } = world.returnCatchup ?? {};
+      return (
+        !!(batch && !["completed", "cancelled"].includes(batch.status)) ||
+        playerVisitAbsenceElapsed(world, wallTime) ||
+        !!(capture && capture.at !== batch?.from && now.getTime() - Date.parse(capture.at) >= 60 * 60_000)
+      );
+    };
     const state = await readAuthority();
+    const checkingScene = needsSceneSettlement(state);
+    if (checkingScene && ports.settleScene && !(await ports.settleScene()))
+      throw conflict("The saved Scene is still settling.");
+    const scene = (await ports.readScene?.()) ?? null;
     const queued = await existingReturnActivities(state, state.returnCatchup?.capture, now, ports.job);
     if (!scene && state.foundingPreparation?.status === "ready" && !startingHistoryReady(state))
       await ports.queueStartingHistory?.();
     const commit = async () => {
-      if (ports.stillSettled && !(await ports.stillSettled(scene)))
+      if (checkingScene && ports.stillSettled && !(await ports.stillSettled(scene)))
         throw conflict("The saved Scene is still settling.");
       await mutate((state) => {
+        if (!checkingScene && needsSceneSettlement(state)) throw conflict("The Village return has changed. Try again.");
         const tracking = state.returnCatchup;
         const active = tracking?.batch && !["completed", "cancelled"].includes(tracking.batch.status);
         if (
