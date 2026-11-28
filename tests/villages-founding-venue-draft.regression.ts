@@ -21,6 +21,7 @@ import {
 import {
   applyFoundingVenueDraft,
   foundingVenueDraftSource,
+  patchFoundingEntrance,
 } from "../packages/villages/src/shared/helpers/founding-venue-draft.js";
 import { addFoundingZone } from "../packages/villages/src/client/features/founding/founding-template.js";
 import { assignFoundingHome } from "../packages/villages/src/client/features/founding/founding-homes.js";
@@ -41,7 +42,7 @@ home.privateSpaces!.find((row) => row.id === "ada-room")!.ownerId = "ada";
 home.privateSpaces!.find((row) => row.id === "ada-room")!.access!.managerIds = ["ada"];
 home.privateSpaces!.find((row) => row.id === "ada-room")!.access!.memberIds = ["ada"];
 home.destinations!.ada.sleep = "ada-room";
-home.zones!.find((zone) => zone.id === "exterior")!.overview = "A covered approach to the home.";
+home = patchFoundingEntrance(home, { overview: "A covered approach to the home." });
 home.spaces![0].overview = "The old shared living space.";
 home.spaces![0].image = { id: "kept", ref: "global-gallery:kept", url: "/kept.webp" };
 home.spaces![0].state = { revision: 5, updatedAt: "2026-11-03T12:00:00.000Z", recent: null };
