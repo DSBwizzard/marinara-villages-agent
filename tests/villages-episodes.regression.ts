@@ -124,6 +124,35 @@ await runCase("episodes/shared-pair-budget", () => {
     "mara-two",
     "An admitted but offstage resident does not displace the latest exchange they actually shared",
   );
+
+  const ledger = episode("old-ledger", "I ask about the key.", "The ledger key is under the clock.");
+  const unfamiliar = episode("latest-ledger", "I ask again.", `I can't recall where I left it. ${"A".repeat(1650)}`);
+  const inn = episode("new-errand", "I change the subject.", "B".repeat(1650));
+  const correspondence = readEpisodes({ format: 1, revision: 3, records: [ledger, unfamiliar, inn] }, "world");
+  const pair = [player, mara];
+  const budget = correspondence.records
+    .slice(1)
+    .reduce(
+      (sum, saved) =>
+        sum + Buffer.byteLength(JSON.stringify(projectGmEpisode(saved, continuity, pair, correspondence))),
+      0,
+    );
+  const recall = selectEpisodeHistory(correspondence, continuity, pair, "Where is the ledger key?", budget);
+  assert(
+    recall.episodes.some(({ id }) => id === ledger.id),
+    "a direct older match survives two large recent turns",
+  );
+  assert(
+    recall.episodes.some(({ id }) => id === inn.id),
+    "the latest exchange still fits",
+  );
+  assert(recall.bytes <= budget);
+  const latestBudget = Buffer.byteLength(JSON.stringify(projectGmEpisode(inn, continuity, pair, correspondence)));
+  const tight = selectEpisodeHistory(correspondence, continuity, pair, "Where is the ledger key?", latestBudget);
+  assert(
+    tight.episodes.some(({ id }) => id === inn.id),
+    "the older reserve cannot displace the latest exchange",
+  );
 });
 
 function inputSource(episode: AcceptedEpisode, text: string): ContinuityEvidence {

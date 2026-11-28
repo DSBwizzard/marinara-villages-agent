@@ -2284,7 +2284,7 @@ await runCase("narration-writing/recent-shared-recall-budget", async () => {
           [
             [pawnShop, [f.id, "player"]],
             [
-              "That's the one we were talking about, by the river crossing. My sister used to take that way home " +
+              "That's the coyote's shop, by the river crossing. It's the same name from that notice. My sister used to take that way home " +
                 "just to glance at the maps in the window. She liked the old ones with the river still drawn in blue ink.",
               [f.id, "player"],
             ],
@@ -2294,6 +2294,9 @@ await runCase("narration-writing/recent-shared-recall-budget", async () => {
         ],
         ["lodging-visit", f.scene.id, [["The rooms are at the top of the stairs.", [f.id, "player"]]]],
       ] as const) {
+        saveVisit(id, sceneId, lines);
+      }
+      function saveVisit(id: string, sceneId: string, lines: readonly (readonly [string, readonly string[]])[]) {
         const segments: AcceptedEpisode["segments"] = lines.map(([content, heardBy], index) => ({
           id: id + "-" + index,
           role: "assistant",
@@ -2361,6 +2364,51 @@ await runCase("narration-writing/recent-shared-recall-budget", async () => {
       assert.equal(accepted.held, false);
       assert.deepEqual(accepted.rejected, []);
       assert.equal(f.calls.purchases, 1);
+
+      const laterScene = { ...f.scene, id: "later-visit" };
+      const lateUncertainty = "The coyote? I haven't got a name for him.";
+      saveVisit("latest-shop", laterScene.id, [["I know the shop near the bridge.", [f.id, "player"]]]);
+      saveVisit("latest-name-miss", laterScene.id, [[lateUncertainty, [f.id, "player"]]]);
+      const returnScene = { ...f.scene, id: "return-visit" };
+      const question = '"What was that coyote’s name again?"';
+      f.nextOperation("ask-after-return");
+      f.respondWith(`[${f.id}]: I remember the name from the notice. Sneak McKnickit.`);
+      const laterReply = await f.writing.generate(returnScene, question, "chat", undefined, undefined, undefined, true);
+      const laterPrompt = f
+        .messages()
+        .map(({ content }) => content)
+        .join("\n");
+      assert(laterPrompt.includes(lateUncertainty));
+      assert(laterPrompt.includes(sharedName), "recent uncertainty leaves room for the earlier witnessed answer");
+      assert(
+        laterPrompt.includes("That's the coyote's shop"),
+        "the search excerpt ties the name to the right question",
+      );
+      assert(!laterPrompt.includes(hiddenName));
+      assert(!Object.values(laterReply.readset.source.historical).some(({ episodeId }) => episodeId === "name-visit"));
+      const afterReturn = acceptNarration(f.state, laterReply, "name-callback", laterReply.readset.capturedAt);
+      assert.equal(afterReturn.held, false);
+      assert.deepEqual(afterReturn.rejected, []);
+      assert.equal(f.calls.purchases, 2, "each Scene turn made one GM request");
+
+      const historyBefore = f.state.episodes.records.filter(({ sceneId }) => sceneId !== returnScene.id);
+      f.state.episodes = { ...f.state.episodes, records: historyBefore };
+      const context = narrationContinuityContext(f.state, returnScene, f.venue, "fit-return", question, at, true, true);
+      const extraMemory = { text: "An optional unconnected fact.", optional: "memory" as const, evidenceId: "extra" };
+      const constrained = fitVenueWritingMessages(
+        {
+          fitContext(messages, options) {
+            const fits = messages.every(({ content }) => !content.includes(extraMemory.text));
+            return { messages: fits ? messages : [], maxTokens: options?.maxTokens ?? 512, trimmed: !fits } as any;
+          },
+        },
+        [extraMemory, ...context.parts.map(({ block }) => block)],
+        question,
+        512,
+      );
+      assert(constrained.evidenceIds.includes("episode-context:name-visit"));
+      assert(constrained.evidenceIds.includes("episode-context:pawn-visit"));
+      assert(!constrained.evidenceIds.includes("extra"));
     }
   } finally {
     failed.dispose();

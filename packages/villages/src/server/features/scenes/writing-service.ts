@@ -591,7 +591,7 @@ export function createSceneWriting({
       circumstances: [
         ...blocksFor([
           !nativeCommands && !scene.visitorIntroduction
-            ? "Resolve references using the current Scene and supplied recall. Each person can use only what they witnessed or know. If the intended person, event, or Project is unclear, ask a short in-character question in this reply. Recall can explain history; use current, witnessed evidence for new decisions."
+            ? "Resolve references using the current Scene and supplied recall. Each person can use only what they witnessed or know. Consider concrete earlier details when a later reply expressed uncertainty. Honor explicit corrections and current facts. If the intended person, event, or Project is unclear, ask a short in-character question in this reply. Recall can explain history; use current, witnessed evidence for new decisions."
             : "",
           nativeCommands && context.projects.length ? PROJECT_SPEECH_DIRECTION : "",
           nativeCommands && context.projects.length ? NARRATION_PROJECT_COMMANDS : "",

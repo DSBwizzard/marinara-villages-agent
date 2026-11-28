@@ -791,10 +791,18 @@ export function narrationContinuityContext(
     });
   const retained = new Set([...parts.filter((part) => !part.block.optional), ...transcript]);
   const asksForQuote = asksForRecallQuote(recallQuery);
-  const sharedPart = (view: (typeof history.episodes)[number], count: number): Part => {
+  const queryTerms = new Set(recallTerms(recallQuery));
+  const sharedPart = (view: (typeof history.episodes)[number], count: number, focus = false): Part => {
     const dialogue = view.segments.filter(({ kind }) => kind === "dialogue");
+    const lines = dialogue.length ? dialogue : view.segments;
+    const matches = focus
+      ? lines.map((line) =>
+          "text" in line && line.text ? new Set(recallTerms(line.text).filter((term) => queryTerms.has(term))).size : 0,
+        )
+      : [];
+    const start = focus ? Math.max(0, matches.indexOf(Math.max(...matches))) : 0;
     return {
-      ...historyPart({ ...view, segments: (dialogue.length ? dialogue : view.segments).slice(0, count) }, false, true),
+      ...historyPart({ ...view, segments: lines.slice(start, start + count) }, false, true),
       readOnly: true,
     };
   };
@@ -814,7 +822,6 @@ export function narrationContinuityContext(
         return [anchor];
       });
   const latestShared = history.linkedEpisodes?.get(priorShared[0]?.id);
-  const queryTerms = new Set(recallTerms(recallQuery));
   const matchingSharedTerms = new Set(
     sharedWindows[0]
       ?.at(-1)
@@ -825,13 +832,13 @@ export function narrationContinuityContext(
     latestShared &&
     matchingSharedTerms.size >= 2 &&
     callbackView(episodesById.get(latestShared.id)!, latestShared, recallQuery) !== latestShared;
+  const ordinaryRecall = readOnlyRecall && !opening && !asksForQuote && !memoryChange && !scopedExcerpt;
   // Keep a small recent conversation together when a precise ranked excerpt does not take precedence.
-  const recentConversation =
-    readOnlyRecall && !memoryChange && !scopedExcerpt
-      ? sharedWindows.find(
-          (window) => window.some((part) => part.sharedLoreWords?.length) && sizeOf(window) <= recallBudget / 2,
-        )
-      : undefined;
+  const recentConversation = ordinaryRecall
+    ? sharedWindows.find(
+        (window) => window.some((part) => part.sharedLoreWords?.length) && sizeOf(window) <= recallBudget / 2,
+      )
+    : undefined;
   let recallTokens = 0;
   let recallBudgetDrops = 0;
   const takeRecall = (part: Part) => {
@@ -895,7 +902,7 @@ export function narrationContinuityContext(
   };
   const fittedRecallIds = new Set(transcriptIds);
   const recallLanes = new Map<string, "recent" | "ranked" | "linked">();
-  const takeHistory = (window: Part[], lane: "recent" | "ranked" | "linked") => {
+  const takeHistory = (window: Part[], lane: "recent" | "ranked" | "linked", prioritize = false) => {
     const fresh = window.filter((part) => !fittedRecallIds.has(part.episodeIds[0]));
     if (!fresh.length) return false;
     if (recallTokens + sizeOf(fresh) > recallBudget) {
@@ -903,8 +910,13 @@ export function narrationContinuityContext(
       return false;
     }
     for (const part of fresh) {
-      const related = window.filter((other) => other !== part);
+      const related = (prioritize ? fresh : window).filter((other) => other !== part);
       if (lane === "recent") part.block.pruningPriority = 1;
+      // The Engine prunes ordinary history before optional facts. Keep this competing evidence in the fact tier.
+      if (prioritize) {
+        part.block.optional = "memory";
+        part.block.pruningPriority = 2;
+      }
       // Linked context follows the anchor through Engine fitting. A recent two-turn excerpt fits as a unit.
       if (lane === "recent" || part.readOnly)
         part.block.requiresEvidence = related.map((other) => [other.block.evidenceId!]);
@@ -935,13 +947,38 @@ export function narrationContinuityContext(
   const recalledQuote = (opening || asksForQuote) && tryOlder();
   const projectShortlist = optional.find((part) => part.block.evidenceId === "project-candidates");
   if (projectShortlist) takeRecall(projectShortlist);
-  if (recentConversation) takeHistory(recentConversation, "recent");
+  let rankedConversation = false;
+  if (recentConversation && takeHistory(recentConversation, "recent")) {
+    const direct = recallCandidates.filter(({ id }) => history.directRecallIds?.has(id) && !fittedRecallIds.has(id));
+    // Let another relevant conversation supply evidence when the latest one was inconclusive.
+    for (const candidate of [
+      ...direct.filter(({ sceneId }) => sceneId !== prior?.sceneId && sceneId !== scene.id),
+      ...direct.filter(({ sceneId }) => sceneId === prior?.sceneId || sceneId === scene.id),
+    ].slice(0, 8)) {
+      const view = history.sharedEpisode?.(candidate.id);
+      if (!view) continue;
+      const episode = episodesById.get(view.id)!;
+      if (
+        !sharedLoreWords(episode, view, loreAudience)
+          .flatMap(recallTerms)
+          .some((term) => queryTerms.has(term))
+      )
+        continue;
+      const anchor = sharedPart(view, 1, true);
+      const previous = history.previousSharedEpisode?.(view.id);
+      const pair = previous ? [sharedPart(previous, 1), anchor] : [anchor];
+      rankedConversation =
+        (sizeOf(pair) <= recallBudget / 2 && takeHistory(pair, "ranked", true)) ||
+        (sizeOf([anchor]) <= recallBudget / 2 && takeHistory([anchor], "ranked", true));
+      if (rankedConversation) break;
+    }
+  }
   let count = 0;
   for (const part of facts) {
     if (recalledQuote && readOnlyRecall && part.plainRecall) continue;
     if (takeRecall(part) && ++count === (recalledQuote ? 1 : 2) && !opening) break;
   }
-  if (!opening && !recalledQuote) tryOlder(!asksForQuote);
+  if (!opening && !recalledQuote && !rankedConversation) tryOlder(!asksForQuote);
   for (const window of sharedWindows) if (window !== recentConversation) takeHistory(window, "recent");
   for (const part of optional) if (part !== projectShortlist && !actorFact(part)) takeRecall(part);
   const evidenceIds = new Set([...retained].map((part) => part.block.evidenceId));

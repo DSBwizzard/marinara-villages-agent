@@ -521,7 +521,8 @@ export function selectEpisodeHistory(
         row.sharedWords.length &&
         (row.episode.sceneId === sceneId || (row.episode.room?.placeId === scope.placeId && !!scope.placeId)),
     );
-    const ranked = rank(earlier, recentWords(current));
+    const recent = recentWords(current) || recentWords(earlier.filter((row) => row.sharedWords.length > 0));
+    const ranked = rank(earlier, recent);
     const quote = asksForRecallQuote(query);
     const quoteTerms = quote ? sceneQuoteTerms(query) : [];
     const quoteMatches = quote
@@ -587,13 +588,18 @@ export function selectEpisodeHistory(
     .map((episode) => candidates.find((row) => row.episode.id === episode.id))
     .filter((row) => row !== undefined && row.sharedWords.length > 0)
     .sort((a, b) => b.index - a.index);
-  const recent = candidates.slice(-2),
-    rest = rank(candidates.slice(0, -2), recentWords([...shared].reverse()))
-      .filter(({ score }) => score > 0)
-      .map(({ row }) => row);
+  const recent = candidates.slice(-2);
+  const recentOrder = [...shared, ...recent.toReversed()];
+  const latest = recentOrder.find((row) => row.bytes <= bytes);
+  const ranked = rank(candidates.slice(0, -2), recentWords([...shared].reverse())).filter(({ score }) => score > 0);
+  // Give one compact direct match room before the latest conversation can fill the packet.
+  const olderMatch = ranked.find(
+    ({ row, matchedQuery }) =>
+      matchedQuery && row.bytes <= Math.min(bytes / 3, bytes - (latest?.bytes ?? 0)) && !shared.includes(row),
+  )?.row;
   const selected = new Map<string, (typeof candidates)[number]["view"]>();
   let used = 0;
-  for (const row of [...shared, ...recent.toReversed(), ...rest]) {
+  for (const row of [...(olderMatch ? [olderMatch] : []), ...recentOrder, ...ranked.map(({ row }) => row)]) {
     if (selected.has(row.episode.id) || used + row.bytes > bytes) continue;
     selected.set(row.episode.id, row.view);
     used += row.bytes;
