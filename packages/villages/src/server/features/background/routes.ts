@@ -131,7 +131,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
               ? job
                 ? "generation"
                 : "preparation"
-              : "authority"
+              : "review"
             : null,
     };
   }

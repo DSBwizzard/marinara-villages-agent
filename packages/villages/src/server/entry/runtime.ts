@@ -904,12 +904,21 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     if (pointer.settlingSourceId || (pointer.sessionId || undefined) !== scene?.id) return false;
     if (!scene) return true;
     const latest = await readSession(scene.id);
-    return latest.sceneRevision === scene.sceneRevision && !backendWork.sceneFence.isBusy(scene.id);
+    return (
+      latest.sceneRevision === scene.sceneRevision &&
+      latest.changeSequence === scene.changeSequence &&
+      latest.operation?.token === scene.operation?.token &&
+      latest.operation?.status === scene.operation?.status &&
+      !latest.submissions.some((turn) => turn.acceptance.status === "pending") &&
+      !backendWork.sceneFence.isBusy(scene.id)
+    );
   };
   const worldCoordination = createWorldCoordination({
     existingReturnActivities: (state, at) =>
       existingReturnActivities(state, { world: state }, at, backgroundJobSnapshot),
     withClockReturn: async (work) => {
+      if (!(await settleReturnScene()))
+        throw operations.venueRefusal("SCENE_BUSY", "The saved Scene is still settling.");
       const scene = await readReturnScene();
       return withReturnAdmission(async () => {
         if (

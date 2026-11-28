@@ -319,11 +319,13 @@ export function ReturnCatchup({
                   <p>
                     {batch.issue === "authority"
                       ? "The saved departure needs recovery."
-                      : batch.issue === "pace"
-                        ? "Turn on Background Pace in General Preferences to resume catch-up."
-                        : batch.issue === "preparation"
-                          ? "Catch-up could not get started."
-                          : "An activity request could not finish."}
+                      : batch.issue === "review"
+                        ? "The saved catch-up evidence needs review."
+                        : batch.issue === "pace"
+                          ? "Turn on Background Pace in General Preferences to resume catch-up."
+                          : batch.issue === "preparation"
+                            ? "Catch-up could not get started."
+                            : "An activity request could not finish."}
                   </p>
                 ) : null}
                 {batch.issue === "generation" ? (
@@ -359,7 +361,7 @@ export function ReturnCatchup({
                   Recover departure
                 </button>
               ) : null}
-              {batch?.status === "failed" && batch.issue !== "authority" && batch.issue !== "pace" ? (
+              {batch?.status === "failed" && (batch.issue === "generation" || batch.issue === "preparation") ? (
                 <button type="button" disabled={busy} onClick={() => void retryBatch()}>
                   {busy ? "Retrying…" : "Retry"}
                 </button>

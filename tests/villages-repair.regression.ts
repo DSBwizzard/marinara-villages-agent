@@ -804,6 +804,17 @@ await runCase("repair/catchup-departure", async () => {
   const recovered = await f.read();
   assert.deepEqual(recovered.returnCatchup, before.returnCatchup);
   assert.equal(recovered.name, "The current Village", "Only departure evidence is recovered.");
+  await f.repo.mutateAuthority((state) => {
+    state.returnCatchup!.batch!.id = "legacy-return";
+    state.returnCatchup!.batch!.status = "running";
+  });
+  await f.api.createCheckpoint("Before legacy departure failed", "legacy-return-checkpoint");
+  const legacy = f.rows.get("villages-village")!.data.returnCatchup;
+  delete legacy.capture;
+  legacy.batch.status = "failed";
+  legacy.batch.reason = "The saved departure is unavailable.";
+  await f.api.recoverDeparture("legacy-return", "recover-legacy-return");
+  assert.equal((await f.read()).returnCatchup?.batch?.status, "running");
 });
 
 await runCase("repair/checkpoint-deletion", async () => {

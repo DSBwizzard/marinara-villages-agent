@@ -1421,8 +1421,14 @@ export function createRepairService(ports: RepairPorts) {
             savedTracking.deferredReturnAt !== earlier.deferredReturnAt)
         )
           continue;
+        // Older saves used a failed batch status for missing evidence alone.
+        const legacyDepartureFailure =
+          recoverFirst && batch.status === "failed" && batch.reason === "The saved departure is unavailable.";
         const repaired = {
           ...savedTracking,
+          ...(legacyDepartureFailure
+            ? { batch: { ...batch, status: earlier.batch.status, reason: earlier.batch.reason } }
+            : {}),
           ...(recoverFirst ? { capture } : {}),
           ...(recoverSecond ? { deferredCapture: earlier.deferredCapture } : {}),
         };
