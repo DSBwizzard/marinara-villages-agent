@@ -23,6 +23,7 @@ import {
   ordinarySceneDirection,
   ORDINARY_SCENE_FORMAT,
   ORDINARY_SCENE_KEEP,
+  PERSONAL_SCENE_MEMORY,
   ordinarySceneCitationIds,
   ordinarySceneKeepSources,
   RELATIONSHIP_DIRECTION,
@@ -432,6 +433,7 @@ export function createSceneWriting({
             : scene.visitorIntroduction
               ? ""
               : ORDINARY_SCENE_KEEP,
+        tagged && mode === "chat" && !nativeCommands && cast.length && !requestedMemory ? PERSONAL_SCENE_MEMORY : "",
         scoredRelationships ? RELATIONSHIP_DIRECTION : "",
         scoredRelationships && !scene.visitorIntroduction
           ? nativeCommands

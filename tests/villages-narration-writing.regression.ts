@@ -1,4 +1,4 @@
-// Test cases: narration-writing/departed-speaker, narration-writing/connection-failure, narration-writing/single-request, narration-writing/open-offer-guidance, narration-writing/saved-replay, narration-writing/required-overflow, narration-writing/fitted-evidence, narration-writing/scoped-cold-provenance, narration-writing/advanced-clock-expiry, narration-writing/pending-request-model, narration-writing/arrival-routing, narration-writing/explicit-player-delivery, narration-writing/optional-facets, narration-writing/long-followup, narration-writing/history-prefix, narration-writing/required-evidence-bound, narration-writing/circumstance-provenance, narration-writing/learned-wish-initiative, narration-writing/subject-scope, narration-writing/activation-owner, narration-writing/empty-cast-npc, narration-writing/new-encounter
+// Test cases: narration-writing/departed-speaker, narration-writing/connection-failure, narration-writing/single-request, narration-writing/open-offer-guidance, narration-writing/saved-replay, narration-writing/required-overflow, narration-writing/fitted-evidence, narration-writing/scoped-cold-provenance, narration-writing/advanced-clock-expiry, narration-writing/pending-request-model, narration-writing/arrival-routing, narration-writing/explicit-player-delivery, narration-writing/optional-facets, narration-writing/long-followup, narration-writing/history-prefix, narration-writing/required-evidence-bound, narration-writing/circumstance-provenance, narration-writing/learned-wish-initiative, narration-writing/subject-scope, narration-writing/activation-owner, narration-writing/empty-cast-npc, narration-writing/new-encounter, narration-writing/personal-memory
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import {
@@ -16,6 +16,7 @@ import type { AcceptedEpisode } from "../packages/villages/src/server/domain/mod
 import { establishPlace } from "./helpers/places.fixture.js";
 import {
   CHARACTER_DIALOGUE_DIRECTION,
+  PERSONAL_SCENE_MEMORY,
   readNarrationReply,
 } from "../packages/villages/src/server/domain/rules/narration-contract.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
@@ -600,6 +601,44 @@ await runCase("narration-writing/departed-speaker", async () => {
   const request = await present.writing.prepareVenueTurnMessages(present.scene, "Hello?", "chat");
   assert(!request.fitted.messages.at(-1)!.content.includes(emptyCast));
 });
+await runCase("narration-writing/personal-memory", async () => {
+  const text = "The player remembered my lantern and set aside the cloth I needed to finish it.";
+  for (const situation of ["witnessed", "unwitnessed", "routine"] as const) {
+    const f = fixture();
+    const bystander = { characterId: "bystander", name: "Bystander", doing: "Listening", zoneId: "parlor" };
+    f.state.villagers = [
+      { characterId: bystander.characterId, incarnation: "by-the-lantern", cardSnapshot: { name: bystander.name } },
+    ] as typeof f.state.villagers;
+    f.scene.sceneAttendance!.occupants.push(bystander);
+    const input = situation === "routine" ? '"Good evening."' : '"I saved some yellow cloth for your lantern."';
+    const keep = { for: [situation === "unwitnessed" ? bystander.characterId : f.id], class: "experience", text };
+    const response =
+      situation === "routine"
+        ? `[${f.id}]: Good evening.`
+        : `[${f.id}] [whisper player]: You remembered the lantern. I needed exactly that cloth to finish it.\n[keep]: ${JSON.stringify(keep)}`;
+    f.respondWith(response);
+    const reply = await f.writing.generate(f.scene, input, "chat", undefined, undefined, undefined, true);
+    assert(f.messages().some(({ content }) => content.includes(PERSONAL_SCENE_MEMORY)));
+    const accepted = acceptNarration(f.state, reply, "personal-memory", reply.readset.capturedAt);
+    assert.equal(accepted.held, false, situation);
+    assert.equal(f.calls.purchases, 1);
+    assert.equal(f.state.continuity.records.length, situation === "witnessed" ? 1 : 0, situation);
+    for (const id of [f.id, "player", bystander.characterId]) {
+      const learned = continuityViews(
+        f.state.continuity,
+        continuityActor(f.state, id)!,
+        reply.readset.capturedAt,
+        new Set(),
+      );
+      assert.equal(
+        learned.some(({ version }) => version.text === text),
+        situation === "witnessed" && id === f.id,
+        situation + " " + id,
+      );
+    }
+  }
+});
+
 await runCase("narration-writing/single-request", async () => {
   const f = fixture(),
     input = "I privately fear she will leave. I ask, “Why?”\n  Keep my spacing. 🪑";
