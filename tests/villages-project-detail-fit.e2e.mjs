@@ -150,7 +150,7 @@ await withBrowser(browser, async () => {
       .getByRole("button", { name: /Entrance/ })
       .click();
     await page.getByLabel("Zone detail to edit", { exact: true }).selectOption({ label: "An approach." });
-    await page.getByLabel("Room detail", { exact: true }).fill("A repaired entrance with new timber doors.");
+    await page.getByLabel("Zone detail", { exact: true }).fill("A repaired entrance with new timber doors.");
     await fits("renovation entrance");
     if (process.env.VILLAGES_SCREENSHOT_DIR)
       await page.screenshot({ path: join(process.env.VILLAGES_SCREENSHOT_DIR, `room-edit-${width}x${height}.png`) });

@@ -724,7 +724,7 @@ await runCase("repair/checkpoint-retention", async () => {
     },
     { memories: true },
   );
-  const room = (await f.api.list("places")).records.find((row) => row.summary === "Room detail")!;
+  const room = (await f.api.list("places")).records.find((row) => row.summary === "Zone detail")!;
   const manual = await f.api.createCheckpoint("Keep this", "manual-keep");
   const countBodies = () => [...f.rows.values()].filter((row) => row.kind === "repair-snapshot").length;
   const bodies = countBodies();
@@ -1226,7 +1226,7 @@ await runCase("repair/domain-editors", async () => {
   await f.api.apply(undoMap.id, undoMap.token);
   assert.ok((await f.read()).maps[0].revision > revision);
   assert.equal((await f.read()).venues[0].presentation.x, 0.2);
-  const room = (await f.api.list("places")).records.find((row) => row.summary === "Room detail");
+  const room = (await f.api.list("places")).records.find((row) => row.summary === "Zone detail");
   assert.ok(room, "Administrative records include unseen interiors");
   const roof = await f.prepare(edit(room.id, { text: "A shared room. The roof is sound." }, "fix-roof"));
   await f.api.apply(roof.id, roof.token);

@@ -557,7 +557,7 @@ export function worldRepairRecords(
         ["room", root.id],
         "places",
         venue!.name + ", " + zone.name,
-        expires ? "Timed room detail" : "Room detail",
+        expires ? "Timed Zone detail" : "Zone detail",
         [text("text", "Text", version.text), ...roomRepairFields(state, version.room)],
         {
           revision: root.revision,

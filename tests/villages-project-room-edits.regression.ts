@@ -127,7 +127,7 @@ await runCase("project-room-edits/stale-and-reapproval", async () => {
   const id = await renovation(f, { roomEdits: [proposal] });
   await f.agree(id);
   await f.mutate((state) => replace(state, bench.id, "An oak sofa.", true));
-  await assert.rejects(f.service.startProjectConstruction(id, f.body(id), now), /planned Room changed/);
+  await assert.rejects(f.service.startProjectConstruction(id, f.body(id), now), /planned Zone changed/);
   const saved = f.get(id).lifecycle!.change!;
   await f.service.reviseRenovationProject(
     id,
@@ -153,7 +153,7 @@ await runCase("project-room-edits/stale-and-reapproval", async () => {
     reconcileProjectLifecycles(state, due);
   });
   assert.equal(f.get(id).status, "paused");
-  assert.match(f.get(id).lifecycle!.blockedReason, /planned Room changed/);
+  assert.match(f.get(id).lifecycle!.blockedReason, /planned Zone changed/);
   assert(!view(f.state()).some((row) => row.version.text === proposal.text));
 });
 

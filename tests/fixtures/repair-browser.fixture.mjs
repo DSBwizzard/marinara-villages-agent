@@ -144,7 +144,7 @@ const venueDetails = {
   fields: [
     { key: "name", label: "Name", type: "text", multiline: false, value: "Hearth Alms Rooms" },
     { key: "form", label: "Physical form", type: "text", value: "A village inn" },
-    { key: "description", label: "Exterior description", type: "text", value: "A welcoming inn beside the green." },
+    { key: "description", label: "Entrance appearance", type: "text", value: "A welcoming inn beside the green." },
     { key: "category", label: "Category", type: "text", value: "Hospitality" },
   ],
 };
