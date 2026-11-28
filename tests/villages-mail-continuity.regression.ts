@@ -1,4 +1,4 @@
-// Test cases: mail-continuity/written-private, mail-continuity/read-terms, mail-continuity/written-consent, mail-continuity/read-no-consent, mail-continuity/stage-identity, mail-continuity/replacement-disclosure, mail-continuity/protection, mail-continuity/source-integrity, mail-continuity/scene-context, mail-continuity/accepted-replay, mail-continuity/authority-race, mail-continuity/optional-effects, mail-continuity/private-reader, mail-continuity/fitted-knowledge
+// Test cases: mail-continuity/written-private, mail-continuity/read-terms, mail-continuity/written-consent, mail-continuity/read-no-consent, mail-continuity/stage-identity, mail-continuity/replacement-disclosure, mail-continuity/protection, mail-continuity/source-integrity, mail-continuity/scene-context, mail-continuity/accepted-replay, mail-continuity/authority-race, mail-continuity/optional-effects, mail-continuity/private-reader, mail-continuity/fitted-knowledge, mail-continuity/adjacent-context
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -21,6 +21,7 @@ import {
   continuitySourceUnit,
 } from "../packages/villages/src/server/domain/rules/continuity.js";
 import { acceptMailContinuity } from "../packages/villages/src/server/domain/rules/mail-continuity.js";
+import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 import {
   mailReceipt,
   mailEvidence,
@@ -803,6 +804,64 @@ await runCase("mail-continuity/source-integrity", () => {
     /native source/,
     "a written claim cannot be upgraded to a native fact",
   );
+});
+
+await runCase("mail-continuity/adjacent-context", () => {
+  const f = fixture();
+  const actors = [f.player, f.mara].map(({ id, incarnation }) => ({ id, incarnation, zoneId: "parlor" }));
+  function exchange(id: string, sceneId: string, lines: [string, string[]][], audience = actors): AcceptedEpisode {
+    const segments: AcceptedEpisode["segments"] = lines.map(([content, heardBy], index) => ({
+      id: id + "-" + index,
+      kind: "dialogue",
+      role: "assistant",
+      speakerId: "mara",
+      name: "Mara",
+      content,
+      heardBy,
+      at,
+      zoneId: "parlor",
+    }));
+    return {
+      format: 1,
+      id,
+      seed: f.state.seed,
+      sceneId,
+      submissionId: id,
+      operationId: id,
+      capturedAt: at,
+      acceptedAt: at,
+      admittedContinuityRevision: 0,
+      privateInput: "A private draft.",
+      responseDigest: memoryHash(segments),
+      actors: audience,
+      segments,
+      grounding: [],
+      continuityVersionIds: [],
+      offered: [],
+      commandReceipts: [],
+      dependencies: {},
+    };
+  }
+  const name = exchange("the-name", "market", [
+    ["His name is Jasper.", ["player", "mara"]],
+    ["I told nobody about the spare key.", ["mara"]],
+  ]);
+  const privateTurn = exchange("private-turn", "market", [["I lost a hidden receipt.", ["mara"]]], [actors[1]]);
+  const shop = exchange("the-shop", "market", [["The grocer is across the bridge.", ["player", "mara"]]]);
+  const inn = exchange("the-inn", "inn", [["Breakfast is at seven.", ["player", "mara"]]]);
+  const initial = f.state.episodes;
+  for (const adjacent of [true, false]) {
+    f.state.episodes = (adjacent ? [name, shop, inn] : [name, privateTurn, shop, inn]).reduce(
+      (history, item) => appendEpisode(history, item, f.state.seed),
+      initial,
+    );
+    const capture = captureContinuityContext(f.state, ["player", "mara"], "I have a quick question.", at);
+    const prompt = JSON.stringify(capture.prompt);
+    assert.equal(prompt.includes("His name is Jasper."), adjacent, "a shared turn must actually be adjacent");
+    assert(!prompt.includes("spare key"));
+    assert(!Object.values(capture.historical).some(({ episodeId }) => episodeId === name.id));
+    assert(Object.values(capture.historical).some(({ episodeId }) => episodeId === shop.id));
+  }
 });
 
 await runCase("mail-continuity/scene-context", () => {

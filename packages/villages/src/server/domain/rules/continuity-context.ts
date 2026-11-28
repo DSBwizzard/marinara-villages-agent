@@ -94,7 +94,17 @@ export function captureContinuityContext(
   const contextScopes = new Map(holders.map((holder) => [holder.id, holder.incarnation])),
     interactions = history.episodes.map((view) => {
       const episode = state.episodes.records.find((episode) => episode.id === view.id)!,
-        recall = projectEpisodeRecall(state, episode, view, holders, holders, contextScopes, sourceAlias);
+        contextOnly = history.contextOnlyEpisodeIds?.has(view.id),
+        recall = projectEpisodeRecall(
+          state,
+          episode,
+          view,
+          holders,
+          holders,
+          contextScopes,
+          contextOnly ? undefined : sourceAlias,
+          contextOnly ? new Set(view.segments.map(({ id }) => id)) : undefined,
+        );
       Object.assign(historical, recall.sources);
       for (const [key, units] of Object.entries(recall.provenance))
         provenance[key] = [...new Set([...(provenance[key] ?? []), ...units])];
@@ -105,7 +115,13 @@ export function captureContinuityContext(
     references = [...contextScopes]
       .filter(([id]) => !holders.some((holder) => holder.id === id))
       .map(([id, incarnation]) => ({ kind: "actor" as const, id, incarnation })),
-    renderedHistory = { ...history, episodes: interactions };
+    renderedHistory = {
+      partial: history.partial,
+      omitted: history.omitted,
+      bytes: history.bytes,
+      sceneWindow: history.sceneWindow,
+      episodes: interactions,
+    };
   const subjects = [
       continuityActor(state, "player")!,
       ...knownCardCharacters(state).map((resident) => continuityActor(state, resident.characterId)!),

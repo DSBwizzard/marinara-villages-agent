@@ -711,6 +711,19 @@ export function createSceneWriting({
             (sceneSpeechActions.length ? " Put invitation and following words on their numbered [action N] lines." : "")
           : 'Return "segments" and any "keep" or "commands" in one JSON object.'),
     );
+    const fittedEvidence = new Set(fitted.evidenceIds);
+    runtimeDebug("Scene recall", {
+      sceneId: scene.id,
+      scopeFiltered: context.recall.scopeFilteredCount,
+      candidates: context.recall.rankedCount,
+      budgetDrops: context.recall.budgetDrops,
+      semanticRankingAvailable: !!semantic,
+      history: [...context.recall.lanes].slice(0, 12).map(([id, lane]) => ({
+        id,
+        lane,
+        fitted: fittedEvidence.has(id),
+      })),
+    });
     if (loreInspection) {
       const included = new Set((fitted.lore ?? []).map(({ bookId, id }) => JSON.stringify([bookId, id])));
       runtimeDebug("lore inspection", {

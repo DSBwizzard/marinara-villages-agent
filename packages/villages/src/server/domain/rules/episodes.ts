@@ -459,6 +459,56 @@ export function selectEpisodeHistory(
       },
     ];
   });
+  const byId = new Map(candidates.map((row) => [row.episode.id, row]));
+  const audience = holders.map(({ id }) => id);
+  const sharedEpisode = (id: string) => {
+    const row = byId.get(id);
+    if (!row) return;
+    const view = row.witnessed;
+    const groundedInput = view.groundedInput.filter(
+      (line) =>
+        (line.channel === "words" || line.channel === "sight") &&
+        audience.every((actor) =>
+          view.groundedInput.some(
+            (other) =>
+              other.for === actor && other.id === line.id && other.channel === line.channel && other.text === line.text,
+          ),
+        ),
+    );
+    const segments = view.segments.flatMap((line) => {
+      const channel = line.kind === "dialogue" ? "words" : line.kind === "narration" ? "sight" : undefined;
+      return channel &&
+        "text" in line &&
+        line.text &&
+        audience.every((actor) => line.perceivedBy[actor] === channel) &&
+        row.episode.segments.some((saved) => saved.id === line.id && !saved.contactHidden && !saved.contactReport)
+        ? [{ ...line, projections: [] }]
+        : [];
+    });
+    if (groundedInput.length || segments.length) return { ...view, groundedInput, segments, letters: undefined };
+  };
+  function previousSharedEpisode(id: string) {
+    const row = byId.get(id);
+    if (!row?.episode.sceneId) return;
+    // Use the canonical order. An exchange outside this audience cannot be skipped within the same Scene.
+    for (let index = row.index - 1; index >= 0; index--) {
+      const earlier = collection.records[index];
+      if (earlier.sceneId === row.episode.sceneId) return sharedEpisode(earlier.id);
+    }
+  }
+  const recentWords = (rows: typeof candidates) =>
+    rows
+      .slice(-2)
+      .flatMap(({ episode }) => {
+        const shared = sharedEpisode(episode.id);
+        if (!shared) return [];
+        return [
+          ...new Set(shared.groundedInput.filter((row) => row.channel === "words").map((row) => row.text)),
+          ...shared.segments.flatMap((line) => ("text" in line && line.kind === "dialogue" ? [line.text] : [])),
+        ];
+      })
+      .join("\n")
+      .slice(-2400);
   const rank = (pool: typeof candidates, recent?: string) =>
     rankRecall(pool, query, (row) => row.prose, { ...scope.ranking, recent });
   if (sceneId) {
@@ -471,29 +521,7 @@ export function selectEpisodeHistory(
         row.sharedWords.length &&
         (row.episode.sceneId === sceneId || (row.episode.room?.placeId === scope.placeId && !!scope.placeId)),
     );
-    const recent = current
-      .slice(-2)
-      .flatMap(({ view }) => [
-        ...view.groundedInput
-          .filter(
-            (row) =>
-              row.for === "player" &&
-              row.channel === "words" &&
-              holders.every(({ id }) =>
-                view.groundedInput.some(
-                  (other) =>
-                    other.for === id && other.channel === "words" && other.id === row.id && other.text === row.text,
-                ),
-              ),
-          )
-          .map((row) => row.text),
-        ...view.segments.flatMap((line) =>
-          "text" in line && line.text && holders.every(({ id }) => line.perceivedBy[id] === "words") ? [line.text] : [],
-        ),
-      ])
-      .join("\n")
-      .slice(-2400);
-    const ranked = rank(earlier, recent);
+    const ranked = rank(earlier, recentWords(current));
     const quote = asksForRecallQuote(query);
     const quoteTerms = quote ? sceneQuoteTerms(query) : [];
     const quoteMatches = quote
@@ -550,6 +578,9 @@ export function selectEpisodeHistory(
       recallCandidates: recallCandidates.map((row) => row.view),
       directRecallIds: new Set(ranked.filter(({ matchedQuery }) => matchedQuery).map(({ row }) => row.view.id)),
       linkedEpisodes: new Map(earlier.map((row) => [row.view.id, row.view])),
+      sharedEpisode,
+      previousSharedEpisode,
+      scopeFilteredCount: collection.records.length - earlier.length,
     };
   }
   const shared = recentSharedEpisodes(collection, holders)
@@ -557,22 +588,35 @@ export function selectEpisodeHistory(
     .filter((row) => row !== undefined && row.sharedWords.length > 0)
     .sort((a, b) => b.index - a.index);
   const recent = candidates.slice(-2),
-    rest = rank(candidates.slice(0, -2))
+    rest = rank(candidates.slice(0, -2), recentWords([...shared].reverse()))
       .filter(({ score }) => score > 0)
       .map(({ row }) => row);
-  const selected: typeof candidates = [];
+  const selected = new Map<string, (typeof candidates)[number]["view"]>();
   let used = 0;
   for (const row of [...shared, ...recent.toReversed(), ...rest]) {
-    if (!selected.includes(row) && used + row.bytes <= bytes) {
-      selected.push(row);
-      used += row.bytes;
-    }
+    if (selected.has(row.episode.id) || used + row.bytes > bytes) continue;
+    selected.set(row.episode.id, row.view);
+    used += row.bytes;
+  }
+  let contextOnlyEpisodeIds: Set<string> | undefined;
+  // An extra turn may explain shared dialogue without replacing any independently selected sources.
+  for (const row of shared) {
+    if (!selected.has(row.episode.id)) continue;
+    const earlier = previousSharedEpisode(row.episode.id);
+    if (!earlier || selected.has(earlier.id)) continue;
+    const size = Buffer.byteLength(JSON.stringify(earlier));
+    if (size > bytes / 4 || used + size > bytes) continue;
+    selected.set(earlier.id, earlier);
+    used += size;
+    contextOnlyEpisodeIds = new Set([earlier.id]);
+    break;
   }
   return {
-    partial: selected.length < candidates.length,
-    omitted: candidates.length - selected.length,
+    partial: selected.size < candidates.length,
+    omitted: candidates.length - selected.size,
     bytes: used,
     sceneWindow: new Set<string>(),
-    episodes: selected.sort((a, b) => a.index - b.index).map((row) => row.view),
+    episodes: [...selected.values()].sort((a, b) => byId.get(a.id)!.index - byId.get(b.id)!.index),
+    contextOnlyEpisodeIds,
   };
 }

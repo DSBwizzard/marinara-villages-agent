@@ -161,8 +161,13 @@ export function fitVenueWritingMessages(
   // Prune optional recall, memories and lore before rebuilding the Scene transcript.
   // Essential blocks and the latest player input must survive fitting byte-for-byte.
   for (;;) {
-    const evidence = new Set(kept.map((block) => block.evidenceId));
-    kept = kept.filter((block) => hasWritingEvidence(block, evidence));
+    // Removing one source can also invalidate content that depends on it indirectly.
+    for (;;) {
+      const evidence = new Set(kept.map((block) => block.evidenceId));
+      const supported = kept.filter((block) => hasWritingEvidence(block, evidence));
+      if (supported.length === kept.length) break;
+      kept = supported;
+    }
     const messages = assembleVenueWritingMessages(kept, input, replyReminder);
     // shortcut: reserve JSON object headroom with a fit-only message until the public fitter accepts responseFormat.
     const probe = messages.slice();

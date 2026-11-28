@@ -233,7 +233,22 @@ export function narrationContinuityContext(
     ranking: { semantic },
   });
   const episodesById = new Map(state.episodes.records.map((episode) => [episode.id, episode]));
-  const recent = history.episodes.slice(-2).flatMap((view) => {
+  const priorShared: (typeof history.episodes)[number][] = [];
+  if (scene.status !== "opening" && writerIds.length) {
+    for (const view of [...(history.linkedEpisodes?.values() ?? [])].reverse()) {
+      if (!view.sceneId || view.sceneId === scene.id || priorShared.some((prior) => prior.sceneId === view.sceneId))
+        continue;
+      const shared = history.sharedEpisode?.(view.id);
+      if (shared) priorShared.push(shared);
+      if (priorShared.length === 2) break;
+    }
+  }
+  const prior = priorShared[0];
+  const recentViews = [
+    ...(prior ? [history.previousSharedEpisode?.(prior.id), prior].filter((view) => view !== undefined) : []),
+    ...history.episodes.slice(-2),
+  ];
+  const recent = recentViews.flatMap((view) => {
     const words = sharedLoreWords(episodesById.get(view.id)!, view, loreAudience);
     return words.length ? [{ id: view.id, words }] : [];
   });
@@ -244,13 +259,11 @@ export function narrationContinuityContext(
   const recentEpisodeIds = new Set(recent.map((row) => row.id));
   const recentNpcIds = [
     ...new Set(
-      history.episodes
-        .slice(-2)
-        .flatMap((episode) =>
-          episode.segments.flatMap((line) =>
-            line.perceivedBy.player === "words" && state.worldPlaces.npcs[line.speakerId] ? [line.speakerId] : [],
-          ),
+      recentViews.flatMap((episode) =>
+        episode.segments.flatMap((line) =>
+          line.perceivedBy.player === "words" && state.worldPlaces.npcs[line.speakerId] ? [line.speakerId] : [],
         ),
+      ),
     ),
   ];
   const npcArrivals = (excluded: readonly string[] = []) =>
@@ -423,7 +436,7 @@ export function narrationContinuityContext(
     let localAlias = 0;
     const exchangeNumber = episodeOrder.get(view.id)! + 1,
       episode = state.episodes.records[exchangeNumber - 1],
-      offeredView = transcript ? view : callbackView(episode, view, recallQuery),
+      offeredView = transcript || sharedOnly ? view : callbackView(episode, view, recallQuery),
       { interaction, ...recall } = projectEpisodeRecall(
         state,
         episode,
@@ -468,41 +481,6 @@ export function narrationContinuityContext(
     scene.visitEvent && opening
       ? []
       : [...(history.recallCandidates ?? []), ...(lastNpcExchange ? [lastNpcExchange] : [])];
-  const priorShared: (typeof history.episodes)[number][] = [];
-  if (!opening && writerIds.length)
-    for (const view of [...(history.linkedEpisodes?.values() ?? [])].reverse()) {
-      if (!view.sceneId || view.sceneId === scene.id || priorShared.some((prior) => prior.sceneId === view.sceneId))
-        continue;
-      const episode = episodesById.get(view.id)!;
-      const groundedInput = view.groundedInput.filter(
-        (row) =>
-          (row.channel === "words" || row.channel === "sight") &&
-          loreAudience.every((id) =>
-            view.groundedInput.some(
-              (other) =>
-                other.for === id && other.channel === row.channel && other.id === row.id && other.text === row.text,
-            ),
-          ),
-      );
-      const segments = view.segments.filter((line) => {
-        const channel = line.kind === "dialogue" ? "words" : line.kind === "narration" ? "sight" : undefined;
-        return (
-          channel &&
-          loreAudience.every((id) => line.perceivedBy[id] === channel) &&
-          episode.segments.some((saved) => saved.id === line.id && !saved.contactHidden && !saved.contactReport)
-        );
-      });
-      if (groundedInput.length || segments.length) {
-        const window = segments.length <= 3 ? segments : [...segments.slice(0, 2), segments.at(-1)!];
-        priorShared.push({
-          ...view,
-          groundedInput,
-          segments: window.map((line) => ({ ...line, projections: [] })),
-          letters: undefined,
-        });
-        if (priorShared.length === 2) break;
-      }
-    }
   const requiredKey = (target: ContinuityTarget, holderKey: string) =>
     actorSelection.required.some((row) => row.id === target.id && Object.hasOwn(row.heads, holderKey));
   for (const { npc, met } of npcCandidates)
@@ -761,9 +739,9 @@ export function narrationContinuityContext(
   const projectWorld = captured;
   const participants = new Set(["player", ...writerIds]);
   const recentProjectIds = new Set(
-    recent.flatMap(({ id }) => {
-      const episode = episodesById.get(id)!;
-      const view = history.episodes.find((row) => row.id === id)!;
+    recentViews.flatMap((view) => {
+      if (!recentEpisodeIds.has(view.id)) return [];
+      const episode = episodesById.get(view.id)!;
       return episode.commandReceipts.flatMap((receipt) => {
         if (receipt.kind !== "project" || !receipt.witnesses.includes("player")) return [];
         const project = projectWorld.projects.find((row) => row.id === receipt.targetId);
@@ -813,36 +791,54 @@ export function narrationContinuityContext(
     });
   const retained = new Set([...parts.filter((part) => !part.block.optional), ...transcript]);
   const asksForQuote = asksForRecallQuote(recallQuery);
-  const sharedParts = asksForQuote
+  const sharedPart = (view: (typeof history.episodes)[number], count: number): Part => {
+    const dialogue = view.segments.filter(({ kind }) => kind === "dialogue");
+    return {
+      ...historyPart({ ...view, segments: (dialogue.length ? dialogue : view.segments).slice(0, count) }, false, true),
+      readOnly: true,
+    };
+  };
+  const sizeOf = (parts: Part[]) => parts.reduce((total, part) => total + estimatedTextTokens(part.block.text), 0);
+  const sharedWindows = asksForQuote
     ? []
-    : priorShared.map((view): Part => ({ ...historyPart(view, false, true), readOnly: true }));
+    : priorShared.map((view) => {
+        const previous = history.previousSharedEpisode?.(view.id);
+        const anchor = sharedPart(view, 2);
+        if (previous) {
+          const neighbor = sharedPart(previous, 1);
+          for (const lead of [anchor, sharedPart(view, 1)]) {
+            const pair = [neighbor, lead];
+            if (sizeOf(pair) <= recallBudget / 2) return pair;
+          }
+        }
+        return [anchor];
+      });
   const latestShared = history.linkedEpisodes?.get(priorShared[0]?.id);
   const queryTerms = new Set(recallTerms(recallQuery));
   const matchingSharedTerms = new Set(
-    sharedParts[0]?.sharedLoreWords?.flatMap(recallTerms).filter((term) => queryTerms.has(term)),
+    sharedWindows[0]
+      ?.at(-1)
+      ?.sharedLoreWords.flatMap(recallTerms)
+      .filter((term) => queryTerms.has(term)),
   );
   const scopedExcerpt =
     latestShared &&
     matchingSharedTerms.size >= 2 &&
     callbackView(episodesById.get(latestShared.id)!, latestShared, recallQuery) !== latestShared;
-  // Leave room for a compact shared conversation even when broad words rank other history higher.
+  // Keep a small recent conversation together when a precise ranked excerpt does not take precedence.
   const recentConversation =
     readOnlyRecall && !memoryChange && !scopedExcerpt
-      ? sharedParts.find(
-          (part, index) =>
-            (priorShared[index].segments.some((line) => line.kind === "dialogue") ||
-              priorShared[index].groundedInput.some((row) => row.channel === "words")) &&
-            estimatedTextTokens(part.block.text) <= recallBudget / 2,
+      ? sharedWindows.find(
+          (window) => window.some((part) => part.sharedLoreWords?.length) && sizeOf(window) <= recallBudget / 2,
         )
       : undefined;
-  let reserved = recentConversation ? estimatedTextTokens(recentConversation.block.text) : 0;
   let recallTokens = 0;
+  let recallBudgetDrops = 0;
   const takeRecall = (part: Part) => {
     const tokens = estimatedTextTokens(part.block.text);
-    if (recallTokens + tokens > recallBudget - (part === recentConversation ? 0 : reserved)) return false;
-    if (reserved && part.block.evidenceId === recentConversation?.block.evidenceId) {
-      reserved = 0;
-      part.block.pruningPriority = 1;
+    if (recallTokens + tokens > recallBudget) {
+      recallBudgetDrops++;
+      return false;
     }
     recallTokens += tokens;
     retained.add(part);
@@ -897,7 +893,28 @@ export function narrationContinuityContext(
       }
     return [...linked.values()];
   };
-  const fittedRecallIds = new Set<string>();
+  const fittedRecallIds = new Set(transcriptIds);
+  const recallLanes = new Map<string, "recent" | "ranked" | "linked">();
+  const takeHistory = (window: Part[], lane: "recent" | "ranked" | "linked") => {
+    const fresh = window.filter((part) => !fittedRecallIds.has(part.episodeIds[0]));
+    if (!fresh.length) return false;
+    if (recallTokens + sizeOf(fresh) > recallBudget) {
+      recallBudgetDrops += fresh.length;
+      return false;
+    }
+    for (const part of fresh) {
+      const related = window.filter((other) => other !== part);
+      if (lane === "recent") part.block.pruningPriority = 1;
+      // Linked context follows the anchor through Engine fitting. A recent two-turn excerpt fits as a unit.
+      if (lane === "recent" || part.readOnly)
+        part.block.requiresEvidence = related.map((other) => [other.block.evidenceId!]);
+      takeRecall(part);
+      parts.push(part);
+      fittedRecallIds.add(part.episodeIds[0]);
+      recallLanes.set(part.block.evidenceId!, lane);
+    }
+    return true;
+  };
   const tryOlder = (linksFirst = false) => {
     const links = scene.visitEvent && opening ? [] : linkedRecall();
     const direct = recallCandidates.filter(({ id }) => history.directRecallIds?.has(id));
@@ -905,28 +922,27 @@ export function narrationContinuityContext(
     for (const view of new Set(
       linksFirst ? [...direct, ...links, ...recallCandidates] : [...recallCandidates, ...links],
     )) {
-      if (transcriptIds.has(view.id) || fittedRecallIds.has(view.id)) continue;
+      if (fittedRecallIds.has(view.id)) continue;
       if (attempted++ === 8) break;
       const part = historyPart(view, false);
-      if (!takeRecall(part)) continue;
-      parts.push(part);
-      fittedRecallIds.add(view.id);
-      return true;
+      const lane = links.includes(view) ? "linked" : "ranked";
+      const previous = !opening && !asksForQuote ? history.previousSharedEpisode?.(view.id) : undefined;
+      if (previous && takeHistory([sharedPart(previous, 1), part], lane)) return true;
+      if (takeHistory([part], lane)) return true;
     }
     return false;
   };
   const recalledQuote = (opening || asksForQuote) && tryOlder();
   const projectShortlist = optional.find((part) => part.block.evidenceId === "project-candidates");
   if (projectShortlist) takeRecall(projectShortlist);
+  if (recentConversation) takeHistory(recentConversation, "recent");
   let count = 0;
   for (const part of facts) {
     if (recalledQuote && readOnlyRecall && part.plainRecall) continue;
     if (takeRecall(part) && ++count === (recalledQuote ? 1 : 2) && !opening) break;
   }
   if (!opening && !recalledQuote) tryOlder(!asksForQuote);
-  for (const part of sharedParts) {
-    if (!fittedRecallIds.has(part.episodeIds[0]) && takeRecall(part)) parts.push(part);
-  }
+  for (const window of sharedWindows) if (window !== recentConversation) takeHistory(window, "recent");
   for (const part of optional) if (part !== projectShortlist && !actorFact(part)) takeRecall(part);
   const evidenceIds = new Set([...retained].map((part) => part.block.evidenceId));
   const bounded = parts
@@ -970,6 +986,12 @@ export function narrationContinuityContext(
     clarifyMemoryRecipient,
     codeRequestedMemory,
     parts: bounded,
+    recall: {
+      scopeFilteredCount: history.scopeFilteredCount ?? 0,
+      rankedCount: recallCandidates.length,
+      budgetDrops: recallBudgetDrops,
+      lanes: recallLanes,
+    },
     recentLore: bounded
       .filter((part) => part.sharedLoreWords)
       .sort((a, b) => episodeOrder.get(a.episodeIds[0])! - episodeOrder.get(b.episodeIds[0])!)

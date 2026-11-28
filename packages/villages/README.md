@@ -224,7 +224,7 @@ Open a letter to reveal any attached Keepsake. **Mailbox → Keepsakes** collect
 
 ### Memories
 
-Memories keep meaningful experiences, information, and open matters. Each belongs to the people who learned it. Mentioning a character does not give that character the information. Scenes look for relevant memories using witnessed exchanges, current context, and distinctive terms. An embedding model can improve these matches. If it is off or unavailable, Scenes keep using the other recall paths. Unclear references can prompt the GM to ask for clarification in the same reply.
+Memories keep meaningful experiences, information, and open matters. Each belongs to the people who learned it. Mentioning a character does not teach them the information. Scenes, letters, and resident writing can use recent witnessed exchanges together, so a detail from one turn can help explain what someone said in the next. Recall uses current context and distinctive terms. A configured embedding model can also rank older Scene evidence. If that model is off or unavailable, the other recall paths still work. The GM can ask a short in-character question when the reference is unclear. The Memories page lists saved records.
 
 The People overview and Venues page show each person's currently assigned home and workplaces. These public assignments update when they change; Memory corrections and Forget do not change them. Private Zones, current presence and schedules remain separate.
 

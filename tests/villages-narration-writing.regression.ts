@@ -2240,104 +2240,146 @@ await runCase("narration-writing/ambiguous-recall-fallback", async () => {
 });
 
 await runCase("narration-writing/recent-shared-recall-budget", async () => {
-  const f = fixture();
-  for (const item of ["candles", "linens"]) {
-    retainNativeFact(
-      f.state,
-      {
-        id: "supplies-" + item,
-        kind: "initialization",
-        targetId: f.id,
-        revision: 1,
-        text:
-          `Mara keeps ${item} in the village store. ` + "The inventory records where each bundle belongs. ".repeat(24),
-        witnesses: [f.id],
-      },
-      at,
-    );
-  }
-  const pawnShop =
-    "I know the pawn shop by the bridge. I see it on my way home, and there's always something in the window. " +
-    "Last month it was a brass telescope and a pile of painted tins. People stop on the bridge to look. " +
-    "The owner changes the display every week and leaves the shutters open until the last ferry comes in.";
-  const privateLine = "The owner keeps a second ledger in the cellar.";
-  const playerOnly = "I overheard a separate bargain at another counter.";
-  const actor = (id: string) => ({ id, incarnation: continuityActor(f.state, id)!.incarnation, zoneId: "parlor" });
-  for (const [id, sceneId, lines] of [
-    [
-      "pawn-visit",
-      "earlier",
-      [
-        [pawnShop, [f.id, "player"]],
+  const failed = createEmbeddingRecall(async () => null);
+  failed.select("local");
+  try {
+    for (const f of [fixture(), fixture(undefined, "fixture", failed.ranking)]) {
+      for (const item of ["candles", "linens"]) {
+        retainNativeFact(
+          f.state,
+          {
+            id: "supplies-" + item,
+            kind: "initialization",
+            targetId: f.id,
+            revision: 1,
+            text:
+              `Mara keeps ${item} in the village store. ` +
+              "The inventory records where each bundle belongs. ".repeat(24),
+            witnesses: [f.id],
+          },
+          at,
+        );
+      }
+      const pawnShop =
+        "I know the pawn shop by the bridge. I see it on my way home, and there's always something in the window. " +
+        "Last month it was a brass telescope and a pile of painted tins. People stop on the bridge to look. " +
+        "The owner changes the display every week and leaves the shutters open until the last ferry comes in.";
+      const privateLine = "The owner keeps a second ledger in the cellar.";
+      const sharedName = "I only know his name. Sneak McKnickit.";
+      const hiddenName = "He uses the name Lookout at the back door.";
+      const playerOnly = "I overheard a separate bargain at another counter.";
+      const actor = (id: string) => ({ id, incarnation: continuityActor(f.state, id)!.incarnation, zoneId: "parlor" });
+      for (const [id, sceneId, lines] of [
         [
-          "That's the one we were talking about, by the river crossing. My sister used to take that way home " +
-            "just to glance at the maps in the window. She liked the old ones with the river still drawn in blue ink.",
-          [f.id, "player"],
+          "name-visit",
+          "earlier",
+          [
+            [sharedName, [f.id, "player"]],
+            [hiddenName, [f.id]],
+          ],
         ],
-        [privateLine, [f.id]],
-        [playerOnly, ["player"]],
-      ],
-    ],
-    ["lodging-visit", f.scene.id, [["The rooms are at the top of the stairs.", [f.id, "player"]]]],
-  ] as const) {
-    const segments: AcceptedEpisode["segments"] = lines.map(([content, heardBy], index) => ({
-      id: id + "-" + index,
-      role: "assistant",
-      kind: content === playerOnly ? "narration" : "dialogue",
-      speakerId: content === playerOnly ? "__venue_scene__" : f.id,
-      name: content === playerOnly ? "Narration" : "Mara",
-      at,
-      zoneId: "parlor",
-      content,
-      heardBy: [...heardBy],
-    }));
-    f.state.episodes = appendEpisode(
-      f.state.episodes,
-      {
-        format: 1,
-        id,
-        seed: f.state.seed,
-        sceneId,
-        submissionId: id,
-        operationId: id,
-        capturedAt: at,
-        acceptedAt: at,
-        admittedContinuityRevision: f.state.continuity.revision,
-        privateInput: sceneId === f.scene.id ? "I listen to her directions." : "A private thought left unspoken.",
-        responseDigest: memoryHash(segments),
-        actors: [actor(f.id), actor("player")],
-        segments,
-        grounding: [],
-        continuityVersionIds: [],
-        offered: [],
-        commandReceipts: [],
-        dependencies: {},
-      },
-      f.state.seed,
-    );
+        [
+          "pawn-visit",
+          "earlier",
+          [
+            [pawnShop, [f.id, "player"]],
+            [
+              "That's the one we were talking about, by the river crossing. My sister used to take that way home " +
+                "just to glance at the maps in the window. She liked the old ones with the river still drawn in blue ink.",
+              [f.id, "player"],
+            ],
+            [privateLine, [f.id]],
+            [playerOnly, ["player"]],
+          ],
+        ],
+        ["lodging-visit", f.scene.id, [["The rooms are at the top of the stairs.", [f.id, "player"]]]],
+      ] as const) {
+        const segments: AcceptedEpisode["segments"] = lines.map(([content, heardBy], index) => ({
+          id: id + "-" + index,
+          role: "assistant",
+          kind: content === playerOnly ? "narration" : "dialogue",
+          speakerId: content === playerOnly ? "__venue_scene__" : f.id,
+          name: content === playerOnly ? "Narration" : "Mara",
+          at,
+          zoneId: "parlor",
+          content,
+          heardBy: [...heardBy],
+        }));
+        f.state.episodes = appendEpisode(
+          f.state.episodes,
+          {
+            format: 1,
+            id,
+            seed: f.state.seed,
+            sceneId,
+            submissionId: id,
+            operationId: id,
+            capturedAt: at,
+            acceptedAt: at,
+            admittedContinuityRevision: f.state.continuity.revision,
+            privateInput: sceneId === f.scene.id ? "I listen to her directions." : "A private thought left unspoken.",
+            responseDigest: memoryHash(segments),
+            actors: [actor(f.id), actor("player")],
+            segments,
+            grounding: [],
+            continuityVersionIds: [],
+            offered: [],
+            commandReceipts: [],
+            dependencies: {},
+          },
+          f.state.seed,
+        );
+      }
+
+      f.respondWith(`[${f.id}]: Do you mean the pawn shop by the bridge?`);
+      const reply = await f.writing.generate(
+        f.scene,
+        '"You know, the store."',
+        "chat",
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+      const prompt = f
+        .messages()
+        .map(({ content }) => content)
+        .join("\n");
+      assert(prompt.includes(pawnShop));
+      assert(prompt.includes(sharedName), "the nearby turn supplies the name even without query terms in common");
+      assert(prompt.indexOf(sharedName) < prompt.indexOf(pawnShop), "the turns appear in the order they happened");
+      assert(!prompt.includes(privateLine));
+      assert(!prompt.includes(hiddenName));
+      assert(!prompt.includes(playerOnly));
+      assert(!prompt.includes("A private thought left unspoken."));
+      assert(
+        !Object.values(reply.readset.source.historical).some(({ episodeId }) =>
+          ["name-visit", "pawn-visit"].includes(episodeId),
+        ),
+      );
+      const accepted = acceptNarration(f.state, reply, "store-callback", reply.readset.capturedAt);
+      assert.equal(accepted.held, false);
+      assert.deepEqual(accepted.rejected, []);
+      assert.equal(f.calls.purchases, 1);
+    }
+  } finally {
+    failed.dispose();
   }
 
-  f.respondWith(`[${f.id}]: Do you mean the pawn shop by the bridge?`);
-  const reply = await f.writing.generate(
-    f.scene,
-    '"You know, the store."',
-    "chat",
-    undefined,
-    undefined,
-    undefined,
-    true,
+  const fit = fitVenueWritingMessages(
+    {
+      fitContext(messages, options) {
+        const fits = messages.every(({ content }) => !content.includes("First exchange"));
+        return { messages: fits ? messages : [], maxTokens: options?.maxTokens ?? 512, trimmed: !fits } as any;
+      },
+    },
+    [
+      { text: "First exchange", evidenceId: "earlier", optional: "history", requiresEvidence: [["later"]] },
+      { text: "Second exchange", evidenceId: "later", optional: "history", requiresEvidence: [["earlier"]] },
+      { text: "Lore found using that exchange", evidenceId: "lore", optional: "lore", requiresEvidence: [["later"]] },
+    ],
+    "Any news?",
+    512,
   );
-  const prompt = f
-    .messages()
-    .map(({ content }) => content)
-    .join("\n");
-  assert(prompt.includes(pawnShop));
-  assert(!prompt.includes(privateLine));
-  assert(!prompt.includes(playerOnly));
-  assert(!prompt.includes("A private thought left unspoken."));
-  assert(!Object.values(reply.readset.source.historical).some(({ episodeId }) => episodeId === "pawn-visit"));
-  const accepted = acceptNarration(f.state, reply, "store-callback", reply.readset.capturedAt);
-  assert.equal(accepted.held, false);
-  assert.deepEqual(accepted.rejected, []);
-  assert.equal(f.calls.purchases, 1);
+  assert.deepEqual(fit.evidenceIds, [], "lore and both exchanges leave the prompt together when the first cannot fit");
 });
