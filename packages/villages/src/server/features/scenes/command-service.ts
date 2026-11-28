@@ -225,7 +225,17 @@ export function createSceneCommands({
       if (prior.requestFingerprint !== requestFingerprint(input))
         throw conflict("This submission ID belongs to different input.");
     } else {
-      const generated = await generate(scene, input.message, mode, signal, trace, undefined, fresh, input.rememberFor);
+      const generated = await generate(
+        scene,
+        input.message,
+        mode,
+        signal,
+        trace,
+        undefined,
+        fresh,
+        input.rememberFor,
+        mode === "chat" && input.mode === "chat" && !input.trespassReaction && !input.rememberFor,
+      );
       if (fresh) transient = generated;
       assertVenueOwnership();
       signal?.throwIfAborted();

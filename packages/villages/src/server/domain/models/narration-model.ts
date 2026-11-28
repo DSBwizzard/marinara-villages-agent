@@ -27,6 +27,7 @@ export type NarrationReadset = {
   source: Omit<NarrationSourceContext, "lines" | "labels" | "native" | "moves"> & { operationId: string };
   admission: Omit<ContinuityAdmission, "sources" | "blockedSources">;
   readOnlyKnowledge?: ContinuityEvidence[];
+  capturePlayerSpeech?: true;
   ordinaryDialogue?: true;
   playerNavigation?: "explicit" | "conclude";
   sceneResidentMovement?: true;

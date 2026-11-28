@@ -12,6 +12,7 @@ import { assertContinuityKnowledge, continuityHolderKey, continuitySelfSource } 
 import { asRecord } from "./coerce.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import {
+  MAX_NARRATION_SEGMENTS,
   narrationSourceSchema,
   readContinuityProposal,
   readNarrationReply,
@@ -661,6 +662,43 @@ export function narrationPositions(
   moment: { index: number; side: "before" | "after" },
 ) {
   return Object.fromEntries(context.actors.map((actor) => [actor.id, position(context, actor.id, moment)]));
+}
+
+/** Only explicit ordinary dialogue has a code-owned audience. Leave ambiguous delivery with its existing source. */
+export function captureOrdinaryPlayerSpeech(context: NarrationSourceContext, existing: ContinuityEvidence[]) {
+  const { input } = context;
+  const quoted = [...input.matchAll(/"[^"“”\\]+"|“[^"“”\\]+”/gu)];
+  const attribution = /^(?:\s|[.,!?;:])*(?:I (?:say|ask|reply|answer|add)(?:\s|[.,!?;:])*)?$/iu;
+  if (!quoted.length || quoted.length > MAX_NARRATION_SEGMENTS) return [];
+  let end = 0;
+  for (const quote of quoted) {
+    if (!attribution.test(input.slice(end, quote.index))) return [];
+    end = quote.index + quote[0].length;
+  }
+  if (!attribution.test(input.slice(end))) return [];
+
+  const moment = { index: 0, side: "before" as const };
+  const origin = position(context, "player", moment);
+  const hearers = context.actors
+    .filter(({ id }) => origin && position(context, id, moment) === origin)
+    .map(({ id }) => id);
+  if (hearers.length < 2) return [];
+  const boundaries = new Set([...new Intl.Segmenter().segment(input)].map(({ index }) => index));
+  boundaries.add(input.length);
+  return quoted.flatMap((quote) => {
+    const start = quote.index + 1,
+      end = quote.index + quote[0].length - 1,
+      text = input.slice(start, end);
+    if (!text.trim() || !boundaries.has(start) || !boundaries.has(end)) return [];
+    // A second overlapping proof could outlive a correction or widen a consequential source's audience.
+    if (existing.some(({ unitId, range }) => unitId === "input" && range && range.start < end && start < range.end))
+      return [];
+    let occurrence = 1;
+    for (let index = input.indexOf(text); index < start; index = input.indexOf(text, index + 1)) occurrence++;
+    return [
+      bindNarrationSource({ input: text, occurrence, ground: { kind: "spoken", to: hearers, at: "start" } }, context),
+    ];
+  });
 }
 
 /** Only fitted aliases, code-routed segments and exact consequential excerpts can become evidence. */

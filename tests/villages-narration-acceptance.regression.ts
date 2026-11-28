@@ -450,6 +450,85 @@ await runCase("narration-acceptance/ordinary-dialogue", () => {
     assert.equal(raw.keep[0].source[0].quote, "bring the lantern at dusk");
   }
   {
+    const input = '"The shopkeeper is Jasper," I add. “Meet me by the clock.”';
+    const f = fixture(input);
+    f.state.villagers = ["bystander", "offstage", "later"].map((characterId) => ({
+      characterId,
+      incarnation: "one",
+      cardSnapshot: { name: characterId },
+    })) as typeof f.state.villagers;
+    f.scene.sceneAttendance!.occupants.push(
+      { characterId: "bystander", name: "Bystander", doing: "Listening", zoneId: "parlor" },
+      { characterId: "offstage", name: "Elsewhere", doing: "Waiting", zoneId: "exterior" },
+    );
+    const p = f.publication({ segments: f.response() });
+    p.readset.capturePlayerSpeech = true;
+    f.scene.sceneAttendance!.occupants.push({
+      characterId: "later",
+      name: "Later",
+      doing: "Arriving",
+      zoneId: "parlor",
+    });
+    const accepted = acceptNarrationContinuity(f.state, p, "ordinary-player-speech", later);
+    assert.equal(accepted.held, false);
+    assert.equal(f.state.continuity.records.length, 0, "ordinary speech does not create a saved Memory");
+    const saved = accepted.episode!;
+    assert.equal(saved.privateInput, input);
+    for (const id of ["player", f.id, "bystander", "offstage", "later"]) {
+      const view = actorEpisodeView(saved, f.state.continuity, continuityActor(f.state, id)!, f.state.episodes);
+      assert.deepEqual(
+        view?.input.map(({ channel, text }) => [channel, text]) ?? [],
+        id === "offstage" || id === "later"
+          ? []
+          : [
+              ["words", "The shopkeeper is Jasper,"],
+              ["words", "Meet me by the clock."],
+            ],
+      );
+    }
+    const replay = acceptNarrationContinuity(f.state, p, "ordinary-player-speech", later);
+    assert.deepEqual(replay.episode, saved);
+    assert.equal(f.state.episodes.records.length, 1);
+    const next = narrationContinuityContext(
+      f.state,
+      { ...f.scene, id: "return" },
+      p.readset.source.venue,
+      "return",
+      "Which shopkeeper?",
+      later,
+    );
+    const prompt = next.parts.map(({ block }) => block.text).join("\n");
+    assert(prompt.includes("The shopkeeper is Jasper,"));
+  }
+  for (const [input, enabled] of [
+    ['"I see you."', false],
+    ['I thought, "The spare key is mine."', true],
+    ['"The spare key is mine," I whisper to Mara.', true],
+    ['I read the words "spare key" on the note.', true],
+    ['I recall the last visit. I said, "The spare key is mine."', true],
+    ['I lean over and whisper only to Mara. I say, "The spare key is mine."', true],
+    ['I rehearse the conversation silently. I say, "The spare key is mine."', true],
+    ["I privately remember the spare key.", true],
+  ] as const) {
+    const f = fixture(input);
+    const p = f.publication({ segments: f.response() });
+    if (enabled) p.readset.capturePlayerSpeech = true;
+    const accepted = acceptNarrationContinuity(f.state, p, "nonordinary-player-text", later);
+    assert.equal(accepted.held, false);
+    assert(!accepted.episode?.grounding.some(({ unitId }) => unitId === "input"), input);
+  }
+  {
+    const f = fixture('"My mother taught me weaving. I won a ribbon for it." “Meet me by the clock.”');
+    const p = f.publication({ segments: f.response(), keep: [f.keep] });
+    p.readset.capturePlayerSpeech = true;
+    const accepted = acceptNarrationContinuity(f.state, p, "overlapping-player-words", later);
+    assert.equal(accepted.held, false);
+    assert.deepEqual(
+      accepted.episode!.grounding.filter(({ unitId }) => unitId === "input").map(({ excerpt }) => excerpt),
+      ["My mother taught me weaving.", "Meet me by the clock."],
+    );
+  }
+  {
     const f = fixture();
     const raw = { segments: [{ kind: "dialogue", speakerId: f.id, text: "A brief aside.", delivery: "aside" }] };
     const p = f.publication(raw);
