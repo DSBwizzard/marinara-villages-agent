@@ -1590,7 +1590,7 @@ export function RepairPage({
                                 ? "Zone settings"
                                 : "Details"
                               : item.id.startsWith('["room",')
-                                ? "Room detail: " + short(item.summary || item.title)
+                                ? "Zone detail: " + short(item.summary || item.title)
                                 : item.title}
                           </option>
                         ))}

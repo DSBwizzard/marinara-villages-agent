@@ -302,8 +302,8 @@ export function createFoundingSetup({
       const at = state.setupAt;
       const shared = openingPlayspace(state, [...assignedResidents], villageNow());
       if (!shared.length) throw badRequest("Choose a starting Zone everyone can enter.");
-      const indoors = shared.filter((row) => row.zoneIds.some((id) => id !== "exterior"));
-      const hosts = indoors.length ? indoors : shared;
+      const withAdditionalZones = shared.filter((row) => row.zoneIds.some((id) => id !== "exterior"));
+      const hosts = withAdditionalZones.length ? withAdditionalZones : shared;
       const openingVenueId = hosts[Math.floor(openingRoll * hosts.length)]!.venueId;
       state.opening = initialOpening([...assignedResidents], openingVenueId, randomUUID());
       seedFoundingCircumstances(state, circumstances, ["player", ...assignedResidents], at);

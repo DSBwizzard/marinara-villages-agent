@@ -619,7 +619,7 @@ export function worldRepairRecords(
       [
         text("name", "Name", venue.name),
         text("form", "Physical form", venue.form ?? ""),
-        text("description", "Exterior description", venue.description),
+        text("description", "Entrance appearance", venue.description),
         text("category", "Category", venue.category),
         text("venueType", "Venue type", venue.venueType ?? ""),
         ...(["x", "y"] as const)
@@ -722,7 +722,7 @@ export function worldRepairRecords(
                 ],
           ),
           text("purpose", "Used for", zone.purpose ?? ""),
-          text("roomSpecification", "Room details", zone.roomSpecification ?? ""),
+          text("roomSpecification", "Zone specification", zone.roomSpecification ?? ""),
           { key: "seen", label: "Player has seen this Zone", type: "boolean", value: zone.seen ?? false },
           ...(zone.kind === "exterior"
             ? []

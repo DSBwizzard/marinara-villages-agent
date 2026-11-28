@@ -869,10 +869,10 @@ async function foundingArchitecturePrompts() {
     assert.ok(prompt.includes(appearance));
     assert.ok(prompt.length <= 4000);
     if (area !== "exterior") {
-      assert.ok(prompt.includes("Public exterior context for architectural continuity only: " + venue.description));
-      assert.ok(prompt.includes("Do not invent or show adjoining rooms"));
+      assert.ok(prompt.includes("Public Entrance context for architectural continuity only: " + venue.description));
+      assert.ok(prompt.includes("Keep other Zones and hidden private contents out of the frame"));
       assert.ok(!prompt.includes(area === "private" ? "A desk under the window." : "A quiet resting corner."));
-    } else assert.ok(!prompt.includes("Public exterior context"));
+    } else assert.ok(!prompt.includes("Public Entrance context"));
   }
   const before = prompts.length;
   assert.equal(galleryCalls, before);
@@ -907,7 +907,7 @@ async function foundingArchitecturePrompts() {
   assert.ok(fitted.length <= 8000);
   assert.ok(fitted.includes("v".repeat(600)), "the full art style survives prompt fitting");
   assert.ok(fitted.includes("Venue form defines the whole place"));
-  assert.ok(fitted.includes("Do not invent or show adjoining rooms"));
+  assert.ok(fitted.includes("Keep other Zones and hidden private contents out of the frame"));
   assert.deepEqual(overflowing, original, "prompt fitting preserves the authored draft");
   assert.equal(galleryCalls, before + 2);
 

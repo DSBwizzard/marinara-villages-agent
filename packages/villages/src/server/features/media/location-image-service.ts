@@ -158,15 +158,15 @@ export function createLocationImages(ports: LocationImagePorts) {
             ...basePrompt.split("\n"),
             "Shared architecture: Venue form defines the whole place. Preserve its scale and construction across every Zone. Zone appearance describes part of this same place and must not redefine its architecture. Use only explicitly described architectural facts; do not invent materials, windows or proportions from the building type alone.",
             !exterior && exteriorContext && !isPrivateInterior(targetZone)
-              ? `Known exterior context for architectural continuity only: ${exteriorContext}. Carry over explicit architectural cues that apply inside; do not depict this exterior or infer hidden contents.`
+              ? `Known Entrance context for architectural continuity only: ${exteriorContext}. Carry over cues that apply to the selected Zone. Keep the Entrance and hidden contents out of the frame.`
               : "",
             targetZone && isPrivateInterior(targetZone)
-              ? "Illustrate this saved interior without adding possessions from personality context."
+              ? "Illustrate this saved Zone without adding possessions from personality context."
               : "",
           ],
           [
             exteriorContext && isPrivateInterior(targetZone)
-              ? `Known exterior context for architectural continuity only: ${exteriorContext.slice(0, 400)}. Do not depict the exterior or infer hidden contents.`
+              ? `Known Entrance context for architectural continuity only: ${exteriorContext.slice(0, 400)}. Keep the Entrance and hidden contents out of the frame.`
               : "",
             character && !(targetZone && isPrivateInterior(targetZone))
               ? `Occupant context, reflect preferences without depicting people: ${character}`
@@ -198,7 +198,7 @@ export function createLocationImages(ports: LocationImagePorts) {
           [
             venueImageCompositionPrompt(targetZone.id === "exterior" ? "exterior" : "interior"),
             "Generate this known Zone appearance only: " + remembered!.name,
-            "Shared architecture: follow the remembered physical form and account. Do not invent adjoining rooms, windows or furnishings.",
+            "Shared architecture: follow the remembered physical form and account. Do not invent adjoining Zones, windows or furnishings.",
             "Remembered physical form: " + (remembered!.form || "Follow only the saved physical account."),
           ],
           [],

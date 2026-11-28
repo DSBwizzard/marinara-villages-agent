@@ -11,6 +11,7 @@ export function captureZoneObservation(
     context: zoneAppearanceContext(description, venue.form),
     name: zone.name,
     description,
+    overview: zone.overview,
     purpose: zone.purpose,
     roomSpecification: zone.roomSpecification,
     form: venue.form,
@@ -39,6 +40,7 @@ export function observedZone(zone: VillageVenueZone, authoring: boolean): Villag
         ...zone,
         observed: undefined,
         description: observed?.description ?? "",
+        overview: observed?.overview,
         purpose: observed?.purpose ?? "",
         roomSpecification: observed?.roomSpecification,
         image: observed?.image ?? null,
@@ -61,8 +63,9 @@ export function zoneObservationKey(observed: ZoneObservation): string {
   ]);
 }
 export function observedPictureKey(state: VillageState, zone: VillageVenueZone): string {
+  const { overview: _overview, ...appearance } = zone.observed ?? {};
   return JSON.stringify([
-    zone.observed,
+    zone.observed ? appearance : undefined,
     state.sceneryArtStyle,
     state.sceneryStyleProfileId,
     state.setting,

@@ -680,7 +680,7 @@ export function VenueScreen({
             </section>
             <section
               className={`${ELEMENT_TAG}-venue-zone-editor`}
-              aria-label="Edit room details"
+              aria-label="Edit Zone details"
               inert={!zoneDetailsOpen}
             >
               {zoneDetails && selected ? (

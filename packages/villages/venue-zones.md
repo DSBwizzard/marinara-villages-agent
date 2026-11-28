@@ -4,7 +4,7 @@ A **Venue** is a place. Its **Venue Type** identifies it (home, bakery, church);
 
 A **Zone** is a dedicated part of that place, indoors or outdoors. Each Zone has a stable ID, a name, **Used for** (`purpose`), **Long-term details** (`description`), optional **Short-term details** (`state.recent`), optional artwork, and a separate access policy. A living room, restroom, bedroom, foyer, and tent all need a use. “Shared” and “personal” describe residential assignment, not visitor access.
 
-Every Venue has an **Entrance** (`exterior`) plus up to six other Zones. The Entrance is Unrestricted, all day, every day, including when the Venue has visitor hours or bans. It is the arrival/departure fallback. Other Zones use **Public** or **Permission required** access. Public visitors still obey hours, bans, and physical closures. Residential Zones default to Permission required. A personal Zone can be Public.
+Every Venue has an **Entrance** (`exterior`) plus up to six other Zones. Entrance marks the always-accessible approach where arrivals and departures take place. It might be the corridor outside a shop in an enclosed mall, a covered docking concourse, or an outdoor path. Enclosure, weather exposure and lighting come from the described space. The Entrance stays open all day, including when the Venue has visitor hours or bans. Other Zones use **Public** or **Permission required** access. Public visitors still obey hours, bans, and physical closures. Residential Zones default to Permission required. A personal Zone can be Public.
 
 ## Shared Venue page
 
@@ -16,7 +16,7 @@ During play, **Manage → Zone connections** shows a diagram and lets the manage
 
 **Zones** shows current entry status. Select a Zone to see the terms of your invitation. **Move** also shows why a known destination is unavailable, including access needed through an intervening Zone. **Manage → Access** contains visitor rules, hours, grants and withdrawal for scopes you control.
 
-**Edit room details** in Manage offers a room picker, name field and artwork controls. Manage also offers a Venue name field and **Plan a renovation**. The renovation action opens the Project workflow with this Venue selected, or the existing active renovation. Physical form, Zone additions/removals, capabilities, capacity and substantial renovations go through Projects. Smaller supported actions update a Zone's long-term details through witnessed gameplay. Administrative corrections use REPAIR.
+Select a Zone to see its name, **Description**, **Used for**, **Zone details** and artwork. **Description** is a short overview of the space. Zone managers can save it independently. **Zone details** shows observed physical facts, including current furnishings, finishes and conditions recorded as details. Existing physical text stays in Zone details when an overview has yet to be written. Manage also offers a Venue name field and **Plan a renovation**. The renovation action opens the Project workflow with this Venue selected, or the existing active renovation. Physical form, Zone additions/removals, capabilities, capacity and substantial renovations go through Projects. Smaller supported actions update a Zone's long-term details through witnessed gameplay. Administrative corrections use REPAIR.
 
 ## Authority and admission
 

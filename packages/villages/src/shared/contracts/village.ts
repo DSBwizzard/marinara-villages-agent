@@ -404,6 +404,7 @@ export type VillageVenue = {
       closed?: boolean;
       ownerId?: string;
       purpose?: string;
+      overview?: string;
       access?: import("../helpers/venue-access.js").ZoneAccessPolicy;
       accessView?: import("../helpers/venue-access.js").ZoneAccessView;
       controllerIds?: string[];

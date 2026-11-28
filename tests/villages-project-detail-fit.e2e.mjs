@@ -149,7 +149,7 @@ await withBrowser(browser, async () => {
       .getByRole("navigation", { name: "Project Zones" })
       .getByRole("button", { name: /Entrance/ })
       .click();
-    await page.getByLabel("Room entry", { exact: true }).selectOption({ label: "An approach." });
+    await page.getByLabel("Zone detail to edit", { exact: true }).selectOption({ label: "An approach." });
     await page.getByLabel("Room detail", { exact: true }).fill("A repaired entrance with new timber doors.");
     await fits("renovation entrance");
     if (process.env.VILLAGES_SCREENSHOT_DIR)

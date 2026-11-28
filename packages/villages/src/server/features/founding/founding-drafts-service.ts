@@ -294,8 +294,8 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
             "Draft physical Venues for this setting. Return JSON only, with a venues array. Do not assign residents, owners, operators, workers, sleeping destinations, work access or schedules. Ignore any such fields in older context. The player assigns people manually afterwards.",
             planDraft
               ? "Create a fresh plan of three or four distinct Venues. Use the setting, selected people as background and Venue ideas. Buildings may mix homes, workplaces and public spaces. Do not create one building per person. Include useful sleeping rooms without naming occupants. Return three or four rows in the response template order; the application supplies their Venue IDs."
-              : "Redraft this one Venue's physical details. Keep every existing indoor Zone ID exactly once. Preserve its existing private/shared use and passages. Add only useful rooms, with at most six indoor Zones. Do not include Entrance in zones; describe Entrance in the Venue description.",
-            "Each Venue needs a short name, form (overall Description), description (Entrance appearance) and zones. Each Zone needs id, name, purpose, description, private (boolean) and connectedTo (Zone IDs or exterior). New room IDs may be short unique labels; keep existing room IDs unchanged. Use private:true for dedicated bedrooms; new rooms have no owner. Connections work in both directions and every Zone must connect to exterior. New entry may be public or permission-required; opening times stay manual.",
+              : "Redraft this one Venue's physical details. Keep every existing Zone ID exactly once. Preserve the existing uses, access and passages. Add only useful Zones, with at most six besides Entrance. Do not include Entrance in zones; describe Entrance in the Venue description.",
+            "Each Venue needs a short name, form (overall Description), description (Entrance appearance) and zones. Each Zone needs id, name, purpose, description, private (boolean) and connectedTo (Zone IDs or exterior). Keep existing Zone IDs unchanged. New Zone IDs may be short unique labels. Use private:true for dedicated bedrooms. New Zones have no owner. Any Zone can be indoors or outdoors. Entrance is the always-accessible approach. Connections work in both directions and every Zone must connect to exterior. New entry may be public or permission-required; opening times stay manual.",
             "Fit the actual setting: rooms, tents, apartments, train cars and outdoor places are valid. Do not invent relationships or completed actions. Separate bedrooms do not assign anyone; sharing a building does not imply sharing a bedroom.",
             ZONE_DAY_NIGHT_INSTRUCTION,
             "Keep names, forms and purposes short, and descriptions to one sentence. Return no commentary, Markdown or alternative answers.",
@@ -472,15 +472,15 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
         `Venue Type: ${row.venueType || "Venue"}. Physical form: ${row.form}. Selected Zone: ${asTrimmedString(input.zoneName) || "Entrance"}. Used for: ${asTrimmedString(input.zonePurpose).slice(0, 240) || "Arrival and approach"}.`,
         "Shared architecture: Venue form defines the whole place. Preserve its scale and construction across every Zone. Zone appearance describes part of this same place and must not redefine its architecture. Use only explicitly described architectural facts; do not invent materials, windows or proportions from the building type alone.",
         area !== "exterior" && row.description
-          ? `Public exterior context for architectural continuity only: ${row.description}. Carry over explicit architectural cues that apply inside; do not depict this exterior or infer hidden contents.`
+          ? `Public Entrance context for architectural continuity only: ${row.description}. Carry over cues that apply to the selected Zone. Keep the Entrance and hidden contents out of the frame.`
           : "",
-        `Wide, empty ${area === "private" ? "interior" : area} view of ${row.name || "a village venue"}, a ${row.form || row.venueType || "Venue"} in ${asTrimmedString(input.villageName) || "a village"}.`,
+        `Wide, empty view of ${row.name || "a village venue"}, a ${row.form || row.venueType || "Venue"} in ${asTrimmedString(input.villageName) || "a village"}.`,
         area === "exterior"
-          ? "Show the described Venue entrance and approach, not its enterable interior. A room's approach can be a corridor within a larger building; do not invent a detached building or outdoor surroundings."
-          : "Show only the selected enterable space from inside, within this same Venue, not the exterior. Do not invent or show adjoining rooms, other Zones or hidden private contents.",
-        `${area} description, follow closely: ${areaDescription}.`,
+          ? "Show the described Entrance from the approach. Use its setting, which can be indoors, sheltered or outdoors. Keep the other Zones out of the frame."
+          : "Show the selected Zone from a viewpoint within it. Use its described enclosure and lighting. Keep other Zones and hidden private contents out of the frame.",
+        `Selected Zone description: ${areaDescription}.`,
         row.layout
-          ? `Selected layout: ${row.layout}. Only these areas exist: ${JSON.stringify(Array.isArray(row.areas) ? row.areas.map((area) => ({ id: record(area).id, name: record(area).name })) : [])}. Do not invent other interiors or adjoining rooms. Do not reveal hidden private contents.`
+          ? `Selected layout: ${row.layout}. Only these areas exist: ${JSON.stringify(Array.isArray(row.areas) ? row.areas.map((area) => ({ id: record(area).id, name: record(area).name })) : [])}. Do not invent additional Zones. Do not reveal hidden private contents.`
           : "",
         venueImageCompositionPrompt(area === "exterior" ? "exterior" : "interior"),
       ],

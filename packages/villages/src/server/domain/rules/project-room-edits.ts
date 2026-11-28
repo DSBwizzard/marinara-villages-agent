@@ -44,7 +44,7 @@ const submittedEdits = z
 
 function roomScope(state: VillageState, venue: VillageVenue, zoneId: string, at: string) {
   const zone = resolveVenueZone(venue, zoneId);
-  if (!zone) throw conflict("A planned Room is no longer available.");
+  if (!zone) throw conflict("A planned Zone is no longer available.");
   const room = { kind: "room" as const, placeId: venue.id, zoneId };
   const observable = currentRoomViews(state.continuity, state.episodes, room, at).filter(
     ({ version }) => version.room?.visibility === "observable",
@@ -54,18 +54,26 @@ function roomScope(state: VillageState, venue: VillageVenue, zoneId: string, at:
     room,
     visible: !zoneClosed(state, venue, zone) && zone.observed?.context === appearance,
     entries: observable.filter(({ version }) => !version.room?.expiresAt),
+    details: observable.map(({ version }) => version.text),
   };
 }
 
-export function projectRoomEntries(
+export function projectZoneDetails(
   state: VillageState,
   venue: VillageVenue,
   zoneId: string,
   at: string,
-): ProjectRoomEntry[] | null {
+): { entries: ProjectRoomEntry[] | null; details: string[] | null } {
   const scope = roomScope(state, venue, zoneId, at);
-  if (!scope.visible) return null;
-  return scope.entries.map(({ id, version }) => ({ id, version: version.id, text: version.text }));
+  if (!scope.visible) return { entries: null, details: null };
+  return {
+    entries: scope.entries.map(({ id, version }) => ({ id, version: version.id, text: version.text })),
+    details: scope.details,
+  };
+}
+
+export function projectRoomEntries(state: VillageState, venue: VillageVenue, zoneId: string, at: string) {
+  return projectZoneDetails(state, venue, zoneId, at).entries;
 }
 
 function roomEdits(state: VillageState, venue: VillageVenue, edits: ProjectRoomEdit[], at: string) {
@@ -105,7 +113,7 @@ export function captureProjectRoomEdits(
 ) {
   if (raw === undefined) return { roomEdits: undefined, roomBasis: undefined };
   const parsed = submittedEdits.safeParse(raw);
-  if (!parsed.success) throw badRequest("Choose valid Room entries and complete text for each edit.");
+  if (!parsed.success) throw badRequest("Choose valid Zone details and complete text for each edit.");
   const edits = parsed.data.map(({ version: _version, ...row }): ProjectRoomEdit => ({
     ...row,
     text: row.text ?? null,
@@ -115,13 +123,13 @@ export function captureProjectRoomEdits(
     new Set(targets).size !== targets.length ||
     edits.some((row) => !retainedZones.has(row.zoneId) || (!row.entryId && row.text === null))
   )
-    throw badRequest("Edit each retained Room entry once, and provide text for new entries.");
+    throw badRequest("Edit each retained Zone detail once, and provide text for new entries.");
   const captured = roomEdits(state, venue, edits, at);
   for (const [index, row] of captured.entries()) {
     if (prior?.roomBasis?.includes(row.basis)) continue;
     if (!row.scope.visible) throw conflict("Visit this Zone to edit its current appearance.");
     if (edits[index].entryId && (!row.entry || row.entry.version.id !== parsed.data[index].version))
-      throw conflict("A selected Room entry changed. Review the design again.");
+      throw conflict("A selected Zone detail changed. Review the design again.");
   }
   return {
     roomEdits: edits.length ? edits : undefined,
@@ -149,7 +157,7 @@ export function stageProjectRoomEdits(
         (zoneId !== "exterior" && !flow.change?.zones?.some((zone) => zone.id === zoneId)),
     )
   )
-    throw conflict("A planned Room changed. Review the design again.");
+    throw conflict("A planned Zone changed. Review the design again.");
   const candidate = { ...state };
   const conditions = activeNarrativeConditions(state.narrative, at);
   for (const [index, { scope, target, protection }] of current.entries()) {
@@ -163,7 +171,7 @@ export function stageProjectRoomEdits(
           condition.repairEntries?.includes(target.id),
       )
     )
-      throw conflict("Repair the active condition before editing its Room entry.");
+      throw conflict("Repair the active condition before editing the linked Zone detail.");
     const key = continuityHolderKey(scope.room);
     const roots = state.continuity.records.filter((record) => record.protection[key]).map((record) => record.id);
     retainNativeFact(
@@ -173,7 +181,7 @@ export function stageProjectRoomEdits(
         kind: "structure",
         targetId: JSON.stringify([scope.room.placeId, scope.room.zoneId]),
         revision: 1,
-        text: text ?? "The Project removed a Room detail.",
+        text: text ?? "The Project removed a Zone detail.",
         witnesses: [],
       },
       at,
