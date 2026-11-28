@@ -229,6 +229,10 @@
     },
     {
       "method": "put",
+      "path": "/venues/:venueId/zones/:zoneId/description"
+    },
+    {
+      "method": "put",
       "path": "/venues/:venueId/zones/:zoneId/name"
     },
     {

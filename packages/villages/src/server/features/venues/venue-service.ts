@@ -251,8 +251,13 @@ export function createVenueCommands({
       if (currentOverview === overview) return false;
       if (currentOverview !== row.expectedOverview)
         throw conflict("The Zone description changed. Reopen the Zone to edit it.");
-      zone.overview = overview || undefined;
-      zone.observed.overview = zone.overview;
+      if (overview) {
+        zone.overview = overview;
+        zone.observed.overview = overview;
+      } else {
+        delete zone.overview;
+        delete zone.observed.overview;
+      }
     });
     return buildVillageSnapshot();
   }

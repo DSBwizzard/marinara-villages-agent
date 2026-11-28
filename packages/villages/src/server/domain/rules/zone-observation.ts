@@ -11,7 +11,7 @@ export function captureZoneObservation(
     context: zoneAppearanceContext(description, venue.form),
     name: zone.name,
     description,
-    overview: zone.overview,
+    ...(zone.overview !== undefined ? { overview: zone.overview } : {}),
     purpose: zone.purpose,
     roomSpecification: zone.roomSpecification,
     form: venue.form,
