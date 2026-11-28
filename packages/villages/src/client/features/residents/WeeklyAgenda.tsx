@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useState } from "react";
 import type { AgendaAppointmentOffer, AgendaWeek } from "../../../shared/contracts/agenda.js";
 import { invalidatesRead, messageFrom } from "../../shared/api.js";
@@ -90,7 +91,7 @@ export function WeeklyAgenda({
           </button>
         </div>
       ))}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="agenda" message={error} /> : null}
     </>
   );
 }

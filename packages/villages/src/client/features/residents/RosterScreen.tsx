@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { ELEMENT_TAG } from "../../shared/constants.js";
@@ -106,11 +107,7 @@ export function RosterScreen({
               ) : null}
             </div>
           ) : null}
-          {error ? (
-            <p role="alert" className={`${ELEMENT_TAG}-dossier-warning`}>
-              {error}
-            </p>
-          ) : null}
+          {error ? <ErrorNotice action="person" message={error} className={`${ELEMENT_TAG}-dossier-warning`} /> : null}
           <div className={`${ELEMENT_TAG}-directory-reading`}>
             {showNpcs ? (
               <NpcEncounters

@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { BackgroundWork, VillageSnapshot } from "../../../shared/contracts/village.js";
 import type {
@@ -1014,9 +1015,11 @@ export function RepairPage({
         {area === "all" && !editing && c.view !== "review" ? searchForm("repair-mobile-search") : null}
         {sections ? <Sections {...sections} mode="phone" disabled={c.saving} /> : null}
         {c.error || problem || (selected?.artwork && artwork?.problem) ? (
-          <p className="repair-error" role="alert">
-            {c.error || problem || artwork?.problem}
-          </p>
+          <ErrorNotice
+            action="repair"
+            message={c.errorReport || c.error || problem || artwork?.problem}
+            className="repair-error"
+          />
         ) : null}
         {!c.index ? <p role="status">Opening REPAIR…</p> : null}
         <div className="repair-workspace" data-notebook={placeNotebook} data-sections={!!sections} ref={space.ref}>
@@ -1849,11 +1852,15 @@ export function RepairPage({
                     {recoveryFilter === "attention" && preparation?.status === "failed" && onRetryPreparation ? (
                       <section className="repair-recovery-row" aria-label="Initial preparation">
                         <strong>Initial preparation</strong>
-                        {preparation.error ? <span>{preparation.error}</span> : null}
+                        <ErrorNotice
+                          message={preparation.error || "Couldn’t finish preparation."}
+                          action="preparation"
+                          diagnostic={{ code: "WORK_FAILED" }}
+                        />
                         <button type="button" onClick={() => void onRetryPreparation()}>
                           Retry unfinished work
                         </button>
-                        {preparationProblem ? <p role="alert">{preparationProblem}</p> : null}
+                        {preparationProblem ? <ErrorNotice action="repair" message={preparationProblem} /> : null}
                       </section>
                     ) : null}
                     <div className="repair-record-list">
@@ -1861,7 +1868,19 @@ export function RepairPage({
                         <div key={job.id} className="repair-recovery-row">
                           <strong>{job.kind === "resident-planning" ? "Resident activity" : job.label}</strong>
                           <span>{job.status}</span>
-                          {job.error ? <span className="repair-recovery-problem">{short(job.error)}</span> : null}
+                          {job.error || job.supportDiagnostic ? (
+                            <ErrorNotice
+                              className="repair-recovery-problem"
+                              message={{
+                                message: job.error ? short(job.error) : "Couldn’t finish this job.",
+                                action: "work",
+                                outcome: job.savedWork ? "held" : undefined,
+                                diagnostic: job.supportDiagnostic,
+                                attempts: job.attempt,
+                              }}
+                              action="work"
+                            />
+                          ) : null}
                           {["failed", "interrupted", "paused"].includes(job.status) && onRetryWork ? (
                             <button type="button" disabled={!!retrying} onClick={() => void retry(job)}>
                               {retrying === job.id

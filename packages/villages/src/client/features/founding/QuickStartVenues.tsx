@@ -12,6 +12,7 @@ import { FoundingPeople } from "./FoundingPeople.js";
 import { FoundingAccess } from "./FoundingAccess.js";
 import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode } from "react";
 import { FoundingDialog } from "./FoundingDialog.js";
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import type { VillageVenue } from "../../../shared/contracts/village.js";
 import { FOUNDING_VENUE_LIMIT } from "../../../shared/helpers/founding-venues.js";
 import type { SetupVenueDraft, Portrait } from "../../shared/types.js";
@@ -41,6 +42,7 @@ export function QuickStartVenues({
   imageBusy,
   focusIssue,
   saveError,
+  artworkFailure,
   problem,
   problemAction,
   map,
@@ -70,6 +72,7 @@ export function QuickStartVenues({
   imageBusy: boolean;
   focusIssue: FoundingIssue | null;
   saveError?: string;
+  artworkFailure?: import("../../shared/support-report.js").SupportNotice;
   problem?: string;
   problemAction?: ReactNode;
   map?: ReactNode;
@@ -663,12 +666,15 @@ export function QuickStartVenues({
                 />
               </fieldset>
             ) : null}
-            {choiceError ? <p role="alert">{choiceError}</p> : null}
+            {choiceError ? <ErrorNotice action="draftVenue" message={choiceError} /> : null}
             {focusIssue?.field === "sleep" &&
             issues.some((issue) => issue.venueId === selected.id && issue.field === "sleep") ? (
-              <p role="alert">{focusIssue.message}</p>
+              <ErrorNotice action="draftVenue" message={focusIssue.message} />
             ) : null}
-            {saveError || problem ? <p role="alert">{saveError || problem}</p> : null}
+            <ErrorNotice
+              action={saveError ? "localDraft" : "draftVenue"}
+              message={saveError || artworkFailure || problem || ""}
+            />
             {!saveError ? problemAction : null}
             {saveError && onRetrySaving ? (
               <button type="button" onClick={onRetrySaving}>
@@ -725,10 +731,12 @@ export function QuickStartVenues({
         <section className="villages-forging-card villages-quick-venue-list" aria-label="Venue list" hidden={open}>
           <h3>Venue list</h3>
           <div className="villages-venue-drawer-items">{cards}</div>
-          {!open && (saveError || problem) ? (
-            <p className="villages-venue-drawer-problem" role="alert">
-              {saveError || problem}
-            </p>
+          {!open ? (
+            <ErrorNotice
+              className="villages-venue-drawer-problem"
+              action={saveError ? "localDraft" : "draftVenue"}
+              message={saveError || artworkFailure || problem || ""}
+            />
           ) : null}
           {!open && !saveError ? problemAction : null}
         </section>
@@ -746,12 +754,20 @@ export function QuickStartVenues({
             </div>
           </header>
           <div className="villages-quick-zone-list">{cards}</div>
-          {!open && (saveError || problem) ? <p role="alert">{saveError || problem}</p> : null}
+          {!open ? (
+            <ErrorNotice
+              action={saveError ? "localDraft" : "draftVenue"}
+              message={saveError || artworkFailure || problem || ""}
+            />
+          ) : null}
           {!open && !saveError ? problemAction : null}
         </section>
       ) : !open && (saveError || problem || problemAction) ? (
         <div className="villages-founding-map-notice">
-          {saveError || problem ? <p role="alert">{saveError || problem}</p> : null}
+          <ErrorNotice
+            action={saveError ? "localDraft" : "draftVenue"}
+            message={saveError || artworkFailure || problem || ""}
+          />
           {!saveError ? problemAction : null}
         </div>
       ) : null}

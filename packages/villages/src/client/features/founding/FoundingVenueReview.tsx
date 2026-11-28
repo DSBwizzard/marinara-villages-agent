@@ -3,6 +3,9 @@ import type { VillageVenue } from "../../../shared/contracts/village.js";
 import { foundingVenueDraftSource } from "../../../shared/helpers/founding-venue-draft.js";
 import { FoundingDialog } from "./FoundingDialog.js";
 import { clearFoundingAssignments } from "./quick-start-drafts.js";
+import type { FoundingWorkspaceState } from "./villages-founding-workspace-state.js";
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { supportReason } from "../../shared/support-report.js";
 
 export function FoundingVenueReview({
   review,
@@ -11,7 +14,7 @@ export function FoundingVenueReview({
   onDismiss,
   sourceKey,
 }: {
-  review: { baseline: string; venues: VillageVenue[]; sourceKey?: string; replaceAll?: boolean };
+  review: NonNullable<FoundingWorkspaceState["venueReview"]>;
   current: VillageVenue[];
   onUse(venues: VillageVenue[]): void;
   onDismiss(): void;
@@ -136,10 +139,15 @@ export function FoundingVenueReview({
           </tbody>
         </table>
       </div>
-      {problem ? (
-        <p className="villages-venue-review-problem" role="alert">
-          {problem}
-        </p>
+      <ErrorNotice className="villages-venue-review-problem" action="draftVenue" message={problem} />
+      {review.artworkDiagnostic ? (
+        <ErrorNotice
+          action="foundingArt"
+          className="villages-venue-review-problem"
+          message={supportReason(review.artworkDiagnostic) ?? "Couldn’t generate the Entrance artwork."}
+          diagnostic={review.artworkDiagnostic}
+          outcome="draftKept"
+        />
       ) : null}
       <footer>
         <button type="button" onClick={onDismiss}>

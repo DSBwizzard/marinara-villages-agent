@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useId, useRef, useState } from "react";
 import type { KnownWish } from "../../../shared/contracts/wishes.js";
 import { useVillageActivity } from "../../shared/activity.js";
@@ -302,7 +303,7 @@ export function VillagerWishJournal({
       aria-label={inspect ? "Inspect Wishes · private" : "Known wishes"}
     >
       <style>{WISH_JOURNAL_STYLES}</style>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="person" message={error} /> : null}
       {selected ? (
         <WishDetail
           key={selected.id}

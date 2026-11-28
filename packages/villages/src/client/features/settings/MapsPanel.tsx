@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useVillageActivity } from "../../shared/activity.js";
 import type { TownMapView, VillageMap, VillageSnapshot } from "../../../shared/contracts/village.js";
@@ -459,7 +460,7 @@ function MapEditor({
           Review latest placements
         </button>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="artwork" message={error} /> : null}
       <div className={P + "-row"}>
         <button type="button" className={P + "-button"} disabled={busy} onClick={onClose}>
           Cancel

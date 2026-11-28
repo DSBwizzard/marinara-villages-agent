@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import type { VillageVenue } from "../../../shared/contracts/village.js";
 import {
   applyConnectionEdits,
@@ -115,7 +116,7 @@ export function VenueLayoutEditor({
       ) : null}
       {sceneActive ? <p role="status">End the Scene to edit the layout.</p> : null}
       {pending?.saving ? <p role="status">Saving layout…</p> : null}
-      {problem || pending?.error ? <p role="alert">{problem || pending?.error}</p> : null}
+      {problem || pending?.error ? <ErrorNotice action="venue" message={problem || pending?.error} /> : null}
       <button
         type="button"
         className={P + "-venue-primary"}

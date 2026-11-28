@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { foundingConnectionUnavailable } from "./suggestion-request.js";
 import { FoundingVenueReview } from "./FoundingVenueReview.js";
 import { FoundingArrangements } from "./FoundingArrangements.js";
@@ -975,9 +976,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
           </>
         </div>
         {mapNotice ? (
-          <p role="alert" className="villages-forging-map-warning" tabIndex={-1}>
-            {mapNotice}
-          </p>
+          <ErrorNotice action="founding" message={mapNotice} className="villages-forging-map-warning" tabIndex={-1} />
         ) : null}
         {setupMapSrc ? (
           <section className="villages-quick-map" aria-label="Map artwork preview">
@@ -1198,6 +1197,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
           focusIssue={setupFocusIssue}
           saveError={draftSaveError || undefined}
           problem={setupProblem || (setupVenues.length ? venueShapeProblem : "")}
+          artworkFailure={controller.setupArtworkFailure}
           problemAction={
             venueConnectionUnavailable ? (
               <button type="button" onClick={openConnectionPicker}>
@@ -1208,10 +1208,11 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
           map={
             <>
               {map(true)}
-              {setupPlacementError ? <p role="alert">{setupPlacementError}</p> : null}
+              {setupPlacementError ? <ErrorNotice action="founding" message={setupPlacementError} /> : null}
             </>
           }
           onSelect={(venue) => {
+            if (controller.setupArtworkFailure && selectedSetupVenueId !== venue.id) setSetupProblem("");
             setSelectedSetupVenueId(venue.id);
             setSetupFocusIssue(null);
             setMovingSetupVenueId(null);
@@ -1246,7 +1247,9 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
     };
     const reviewReplies = (
       <>
-        {reviewScene && (setupProblem || draftSaveError) ? <p role="alert">{draftSaveError || setupProblem}</p> : null}
+        {reviewScene && (setupProblem || draftSaveError) ? (
+          <ErrorNotice action="founding" message={draftSaveError || setupProblem} />
+        ) : null}
         {reviewScene && draftSaveError ? (
           <button type="button" onClick={() => void retrySetupSaving()}>
             Retry saving draft
@@ -1331,14 +1334,12 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
       (!inlineProblem || setupStep === FOUNDING_STEP.Review) &&
       !venueConnectionUnavailable &&
       setupStep !== FOUNDING_STEP.Venues ? (
-        <p className={`${ELEMENT_TAG}-error`} role="alert">
-          {setupProblem}
-        </p>
+        <ErrorNotice action="founding" message={setupProblem} className={`${ELEMENT_TAG}-error`} />
       ) : null;
     const draftSaveNotice =
       draftSaveError && !reviewScene ? (
         <div className="villages-forging-notice">
-          <p role="alert">{draftSaveError}</p>
+          <ErrorNotice action="localDraft" message={draftSaveError} />
           <button type="button" onClick={() => void retrySetupSaving()}>
             {draftNeedsReplacement ? "Replace unreadable draft" : "Retry saving draft"}
           </button>
@@ -1348,7 +1349,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
       <>
         {setupNotice}
         {draftSaveNotice}
-        {settingsError ? <p role="alert">{settingsError}</p> : null}
+        {settingsError ? <ErrorNotice action="settings" message={settingsError} /> : null}
       </>
     );
     return (

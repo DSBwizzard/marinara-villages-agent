@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
 import type {
   MemoryCursor,
@@ -211,7 +212,7 @@ export function VillagerMemoriesPanel({
           Next
         </button>
       </nav>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="memory" message={error} /> : null}
       {evidence ? (
         <section className={`${ELEMENT_TAG}-memory-evidence`}>
           <div className={`${ELEMENT_TAG}-memory-section-head`}>

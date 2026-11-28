@@ -8,7 +8,7 @@ import { type AreaDraftCache } from "./villages-founding-editor";
 import { emptyFoundingWorkspace, type FoundingIssue } from "./villages-founding-workspace-state";
 import { DEFAULT_PLAYER_BACKGROUND } from "./villages-player-background.js";
 import { CONNECTION_SETUP_PROBLEMS } from "../../shared/constants.js";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 /** Always mounted by the application controller so navigation retains this feature state. */
 export function useFoundingState() {
@@ -110,7 +110,13 @@ export function useFoundingState() {
   const [connectionSetupProblem, setConnectionSetupProblem] = useState(CONNECTION_SETUP_PROBLEMS.reading);
 
   /** Why the wizard cannot finish yet, said next to the button that would finish it. */
-  const [setupProblem, setSetupProblem] = useState("");
+  const [setupProblem, writeSetupProblem] = useState("");
+  const [setupArtworkFailure, setSetupArtworkFailure] =
+    useState<import("../../shared/support-report.js").SupportNotice>();
+  const setSetupProblem = useCallback((value: React.SetStateAction<string>) => {
+    setSetupArtworkFailure(undefined);
+    writeSetupProblem(value);
+  }, []);
 
   const [setupMapReviewed, setSetupMapReviewed] = useState(false);
 
@@ -237,6 +243,8 @@ export function useFoundingState() {
     setConnectionSetupProblem,
     setupProblem,
     setSetupProblem,
+    setupArtworkFailure,
+    setSetupArtworkFailure,
     setupMapReviewed,
     setSetupMapReviewed,
     setupAuthoredFields,

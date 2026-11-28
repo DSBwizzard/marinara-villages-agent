@@ -1,3 +1,5 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { supportReason } from "../../shared/support-report.js";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { AgendaCatchupView, ReturnCatchupView } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
@@ -139,8 +141,14 @@ export function ReturnCatchup({
             : "Preparing next week’s Agendas"}
       </strong>
       <small>{`${agenda.completed} of ${agenda.total} ready`}</small>
-      {agenda.failure ? <p role="alert">{agenda.failure.message}</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {agenda.failure ? (
+        <ErrorNotice
+          action="agenda"
+          message={supportReason(agenda.failure.diagnostic) ?? agenda.failure.message}
+          diagnostic={agenda.failure.diagnostic}
+        />
+      ) : null}
+      {error ? <ErrorNotice action="catchup" message={error} /> : null}
       {agenda.failure ? (
         <button type="button" disabled={busy} onClick={() => void retryAgenda()}>
           {agenda.failure.name ? `Retry ${agenda.failure.name}` : "Retry Agendas"}
@@ -193,9 +201,7 @@ export function ReturnCatchup({
         .villages-catchup-read-error { position:absolute; z-index:25; top:7.25rem; left:.875rem; margin:0; padding:.5rem; max-width:calc(100vw - 2rem); color:#f0dfbc; background:#393047; border-radius:.5rem; }
       `}</style>
         {enabled && error && !agenda && !modal ? (
-          <p className="villages-catchup-read-error" role="alert">
-            {error}
-          </p>
+          <ErrorNotice action="catchup" message={error} className="villages-catchup-read-error" />
         ) : null}
         {enabled && agenda && !modal && !repair ? (
           <div
@@ -264,22 +270,26 @@ export function ReturnCatchup({
                   {batch.completed} of {batch.total} complete
                 </small>
                 {batch.issue ? (
-                  <p>
-                    {batch.issue === "authority"
-                      ? "The Village changed. Continue to skip this period."
-                      : batch.issue === "preparation"
-                        ? "Catch-up could not get started."
-                        : batch.issue === "generation"
-                          ? "An activity request could not finish."
-                          : "An activity request could not finish."}
-                  </p>
+                  <ErrorNotice
+                    action="catchup"
+                    diagnostic={batch.diagnostic}
+                    outcome={batch.savedWork ? "held" : undefined}
+                    message={
+                      supportReason(batch.diagnostic) ??
+                      (batch.issue === "authority"
+                        ? "The Village changed. Continue to skip this period."
+                        : batch.issue === "preparation"
+                          ? "Couldn’t start catch-up."
+                          : "Couldn’t finish an activity request.")
+                    }
+                  />
                 ) : null}
                 {batch.issue === "generation" ? (
                   <small>Retry may make an additional model request and incur a cost.</small>
                 ) : null}
               </>
             ) : null}
-            {(batch || !plans) && error ? <p role="alert">{error}</p> : null}
+            {(batch || !plans) && error ? <ErrorNotice action="catchup" message={error} /> : null}
             {batch ? (
               <div className="villages-zone-map-actions">
                 {batch.status === "failed" && batch.issue !== "authority" ? (

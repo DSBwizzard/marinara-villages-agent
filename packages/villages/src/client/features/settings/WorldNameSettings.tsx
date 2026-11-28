@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useLayoutEffect, useState } from "react";
 import type { VillageSnapshot } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
@@ -54,7 +55,7 @@ export function WorldNameSettings({
       >
         Save
       </button>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="settings" message={error} /> : null}
     </div>
   );
 }

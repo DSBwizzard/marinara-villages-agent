@@ -171,6 +171,7 @@ export function isSceneConnectionError(message: string): boolean {
 
 export function sceneErrorMessage(original: string): string {
   const message = sceneErrorCause(original);
+  if (message === "A line can be at most 4000 characters.") return "Shorten your message to 4,000 characters or fewer.";
   if (message.startsWith("GM connection is not configured: ")) return message.split("\n")[0]!;
   const friendly = sceneErrorCategory(message);
   if (friendly) return friendly;

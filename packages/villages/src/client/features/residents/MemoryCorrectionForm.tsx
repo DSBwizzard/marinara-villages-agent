@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
 import type { MemoryCorrectRequest, MemoryInspection } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
@@ -118,7 +119,7 @@ export function MemoryCorrectionForm({
         ))}
       </fieldset>
       {tooLong ? <p role="alert">The correction is too long. Shorten it to save.</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="correctMemory" message={error} /> : null}
       <div className={`${ELEMENT_TAG}-memory-card-actions`}>
         <button type="submit" disabled={busy || !text.trim() || tooLong || !knowers.length}>
           {submitting ? "Saving…" : "Save correction"}

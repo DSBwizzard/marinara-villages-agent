@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { PersonArrangements } from "../venues/PersonArrangements.js";
 import type { VillageSnapshot } from "../../../shared/contracts/village.js";
 import { request } from "../../shared/api.js";
@@ -196,8 +197,12 @@ export function ResidentsScreen({
       <div className={`${ELEMENT_TAG}-agenda-actions${canRetryAgenda ? ` ${ELEMENT_TAG}-dossier-warning` : ""}`}>
         {canRetryAgenda ? (
           <div className={`${ELEMENT_TAG}-agenda-warning-copy`} role="alert">
-            <strong>Couldn’t refresh the Agenda</strong>
-            {failureDetail ? <p>{failureDetail}</p> : null}
+            <ErrorNotice
+              action="agenda"
+              message={failureDetail || "Couldn’t refresh the Agenda."}
+              diagnostic={agendaJob?.supportDiagnostic}
+              outcome={agendaJob?.savedWork ? "held" : undefined}
+            />
           </div>
         ) : preparingAgenda ? (
           <p role="status">Preparing Agenda…</p>

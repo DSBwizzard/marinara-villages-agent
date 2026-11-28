@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { FoundingHelp } from "./FoundingField.js";
 import { FoundingDialog } from "./FoundingDialog.js";
 import { FoundingPagination } from "./FoundingPagination.js";
@@ -419,7 +420,7 @@ export function VillageLorebookPicker({
   const pageIndex = Math.min(page, pages - 1);
   const shown = filtered.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize);
   const status = error ? (
-    <p role="alert">{error}</p>
+    <ErrorNotice action="founding" message={error} />
   ) : books === null ? (
     <p role="status">Loading lorebooks…</p>
   ) : options.length === 0 ? (

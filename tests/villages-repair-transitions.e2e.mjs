@@ -133,7 +133,7 @@ await withBrowser(browser, async () => {
       { times: 1 },
     );
     await page.getByRole("button", { name: "Save changes", exact: true }).click();
-    await expect(page.getByRole("alert")).toHaveText("Changes saved. Could not refresh this page. Try again.");
+    await expect(page.getByRole("alert")).toHaveText("Couldn’t refresh this page. Try again.");
     await expect(page.getByRole("button", { name: "Save changes", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Try again", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Village name", exact: true })).toHaveValue("Changed village");
@@ -151,7 +151,7 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("button", { name: "Save changes", exact: true })).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => window.repairRefreshStarted)).toBe(true);
     await page.evaluate(() => window.rejectRepairRefresh(new Error("Snapshot refresh failed")));
-    await expect(page.getByRole("alert")).toHaveText("Changes saved. Could not refresh this page. Try again.");
+    await expect(page.getByRole("alert")).toHaveText("Couldn’t refresh this page. Try again.");
     await page.evaluate(() => {
       window.repairRefresh = {
         then(resolve) {

@@ -1,6 +1,12 @@
 import type { RoomOperation } from "../../../shared/contracts/village.js";
 import { messageFrom, VillageApiError, villageRequestFailure } from "../../shared/api.js";
 import { sceneErrorCategory, sceneErrorCause } from "./scene-error-message.js";
+import { reportElapsed, supportReportHeader } from "../../shared/support-report.js";
+import {
+  readSupportDiagnostic,
+  supportProblems,
+  type SupportDiagnostic,
+} from "../../../shared/contracts/support-diagnostic.js";
 import {
   sceneFailureDiagnostic,
   sceneJsonIssues,
@@ -8,9 +14,6 @@ import {
   type SceneFailureDiagnostic,
   type SceneFailureMetadata,
 } from "../../../shared/contracts/scene-failure-diagnostic.js";
-
-declare const VILLAGES_REPORT_VERSION: string;
-declare const VILLAGES_REPORT_SERVER_BUILD: string;
 
 const actions = {
   send: "Send message",
@@ -38,6 +41,7 @@ type RequestTrace = {
   code?: string;
   elapsedMs?: number;
   failure?: SceneFailureMetadata;
+  supportDiagnostic?: SupportDiagnostic;
 };
 
 export type SceneFailure = { message: string; trace: RequestTrace };
@@ -86,7 +90,6 @@ const stages = new Set([
 ]);
 const failureStages = new Set([...stages, "reply-validation", "dispatch", "context-fit", "storage"]);
 const resultStates = new Set(["running", "interrupted", "complete"]);
-const sceneStates = new Set(["opening", "active", "closing", "closed"]);
 const operationLabels: Partial<Record<string, SceneAction>> = {
   turn: "send",
   move: "move",
@@ -156,6 +159,7 @@ export function sceneFailure(
       status: api?.status,
       code: code && codes.has(code) ? code : undefined,
       elapsedMs: request?.elapsedMs,
+      supportDiagnostic: api?.supportDiagnostic,
       ...(failure
         ? {
             failure: {
@@ -178,29 +182,15 @@ export type SceneErrorReportItem = {
   operation?: (Pick<RoomOperation, "kind" | "stage" | "status"> & SceneFailureMetadata) | null;
   held?: boolean;
   diagnostic?: SceneFailureDiagnostic;
+  publishedWarning?: "expression" | "detail";
 };
 
-type ReportContext = {
-  sceneStatus?: string;
-  revision?: number;
-  mobile?: boolean;
-  draftRetained?: boolean;
-};
-
-export function anonymousSceneErrorReport(items: SceneErrorReportItem[], context?: ReportContext) {
-  const version = typeof VILLAGES_REPORT_VERSION === "string" ? VILLAGES_REPORT_VERSION : "development";
-  const lines = [`Villages Scene error trace · ${version}`];
-  if (typeof VILLAGES_REPORT_SERVER_BUILD === "string") lines.push(`Server build: ${VILLAGES_REPORT_SERVER_BUILD}`);
-  const status = context?.sceneStatus;
-  if (status && sceneStates.has(status))
-    lines.push(`Scene: ${status}${Number.isSafeInteger(context?.revision) ? ` · revision ${context?.revision}` : ""}`);
-  if (context)
-    lines.push(
-      `View: ${context.mobile ? "phone" : "desktop"} · Draft: ${context.draftRetained ? "retained" : "empty"}`,
-    );
-
+export function anonymousSceneErrorReport(items: SceneErrorReportItem[]) {
+  const lines = supportReportHeader("Villages Scene error report");
   for (const [index, item] of items.slice(0, 8).entries()) {
     const { trace, operation } = item;
+    const support = readSupportDiagnostic(trace?.supportDiagnostic);
+    const published = item.publishedWarning === "detail" || item.publishedWarning === "expression";
     const diagnostic = sceneFailureDiagnostic(item.diagnostic ?? operation?.diagnostic ?? trace?.failure?.diagnostic);
     const action =
       trace?.action ??
@@ -208,16 +198,25 @@ export function anonymousSceneErrorReport(items: SceneErrorReportItem[], context
     const label =
       action && Object.hasOwn(actions, action)
         ? actions[action]
-        : item.held
-          ? "Apply saved reply"
-          : item.id === "reply-recovery"
-            ? "Reconcile reply"
-            : item.id === "reading"
-              ? "Read Scene playback"
-              : item.id === "greeting" || item.id === "opening-notice"
-                ? "Open Scene"
-                : "Scene request";
+        : published
+          ? "Publish Scene reply"
+          : item.held
+            ? "Apply saved reply"
+            : item.id === "reply-recovery"
+              ? "Reconcile reply"
+              : item.id === "reading"
+                ? "Read Scene playback"
+                : item.id === "greeting" || item.id === "opening-notice"
+                  ? "Open Scene"
+                  : "Scene request";
     lines.push("", `${index + 1}. ${label}`);
+    if (published)
+      lines.push(
+        item.publishedWarning === "expression"
+          ? "Outcome: Published the reply. Couldn’t show the expression."
+          : "Outcome: Published the reply. Skipped one or more optional updates.",
+        item.publishedWarning === "expression" ? "Code: EXPRESSION_UNAVAILABLE" : "Code: OPTIONAL_EFFECT_REJECTED",
+      );
     const [method, route] = typeof trace?.request === "string" ? trace.request.split(" ") : [];
     const request = method && route ? requestLabel(method, route) : undefined;
     if (request) lines.push(`Request: ${request}`);
@@ -231,9 +230,9 @@ export function anonymousSceneErrorReport(items: SceneErrorReportItem[], context
           ? `HTTP ${trace.status}`
           : "",
       trace?.code && codes.has(trace.code) ? trace.code : "",
-      Number.isSafeInteger(trace?.elapsedMs) && Number(trace?.elapsedMs) >= 0 ? `${trace?.elapsedMs} ms` : "",
+      reportElapsed(trace?.elapsedMs),
     ].filter(Boolean);
-    if (result.length) lines.push(`Result: ${result.join(" · ")}`);
+    if (result.length) lines.push(`Result: ${result.join(", ")}`);
     if (trace?.code === "SCENE_MESSAGE_TOO_LONG")
       lines.push("Cause: A line can be at most 4000 characters.", "Stage: input validation, before model dispatch");
     else {
@@ -243,7 +242,8 @@ export function anonymousSceneErrorReport(items: SceneErrorReportItem[], context
       if (failureCause && causes.has(failureCause))
         lines.push(`${diagnostic && item.held ? "Operation code" : "Cause"}: ${failureCause}`);
       if (phase && failureStages.has(phase)) lines.push(`Phase: ${phase.replaceAll("-", " ")}`);
-      else if (diagnostic && item.held) lines.push("Phase: reply validation");
+      else if ((diagnostic && item.held) || (published && item.publishedWarning === "detail"))
+        lines.push("Phase: reply validation");
       if (diagnostic) {
         if (diagnostic.replyIssue)
           lines.push("Reply parser: " + sceneReplyIssues[diagnostic.replyIssue] + " (" + diagnostic.replyIssue + ")");
@@ -254,25 +254,36 @@ export function anonymousSceneErrorReport(items: SceneErrorReportItem[], context
           lines.push(
             `Validator: ${code}${path.length ? " at " + path.join(".") : ""}${expected ? ` (expected ${expected})` : ""}`,
           );
-        if (diagnostic.rejected)
-          lines.push(`${item.held ? "Rejected effects" : "Validation issues"}: ${diagnostic.rejected}`);
+        if (diagnostic.rejected && diagnostic.rejected <= 256)
+          lines.push(`${item.held || published ? "Rejected effects" : "Validation issues"}: ${diagnostic.rejected}`);
         const completion = [
           diagnostic.parseStatus && `parse ${diagnostic.parseStatus}`,
           diagnostic.finishReason && `finish ${diagnostic.finishReason}`,
-          diagnostic.responseLength !== undefined && `${diagnostic.responseLength} response characters`,
-          diagnostic.requestedOutputTokens !== undefined && `${diagnostic.requestedOutputTokens} token output limit`,
-          diagnostic.modelAttempts !== undefined && `${diagnostic.modelAttempts} recorded model attempts`,
+          diagnostic.requestedOutputTokens !== undefined &&
+            diagnostic.requestedOutputTokens <= 65_536 &&
+            `${diagnostic.requestedOutputTokens} token output limit`,
+          diagnostic.modelAttempts !== undefined &&
+            diagnostic.modelAttempts < 100 &&
+            `${diagnostic.modelAttempts} recorded model attempts`,
         ].filter(Boolean);
-        if (completion.length) lines.push(`Completion: ${completion.join(" · ")}`);
+        if (completion.length) lines.push(`Completion: ${completion.join(", ")}`);
       }
       if (category) lines.push(`Detail: ${category}`);
+      if (support && !failureCause) {
+        const problem: { stage?: string; reason?: string } = supportProblems[support.code];
+        lines.push(`Code: ${support.code}`);
+        if (problem.stage && !phase) lines.push(`Phase: ${problem.stage}`);
+        if (problem.reason && !category) lines.push(`Cause: ${problem.reason}`);
+      }
+      if (!support && !published && !item.held && !category && !diagnostic && !failureCause && !trace?.code)
+        lines.push("Code: UNCLASSIFIED_ERROR", "Cause: Unknown");
     }
-    const stage = operation?.stage?.split(":")[0];
+    const stage = typeof operation?.stage === "string" ? operation.stage.split(":")[0] : undefined;
     const saved = [
       item.held ? "reply held" : operation?.status && resultStates.has(operation.status) ? operation.status : "",
       stage && stages.has(stage) ? `${item.held && diagnostic ? "last checkpoint" : "stage"} ${stage}` : "",
     ].filter(Boolean);
-    if (saved.length) lines.push(`Saved request: ${saved.join(" · ")}`);
+    if (saved.length) lines.push(`Saved request: ${saved.join(", ")}`);
     if (item.id === "reply-recovery") lines.push("Recovery: checking for a saved reply");
   }
   const report = lines.join("\n");

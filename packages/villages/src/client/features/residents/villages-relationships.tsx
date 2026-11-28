@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { WarmthMeter, RomanticInterest, RELATIONSHIP_METER_STYLES } from "../../shared/RelationshipMeters.js";
 import { HistoryClarifications } from "../../shared/HistoryClarifications.js";
 import { DisclosureSummary } from "../../shared/DisclosureSummary.js";
@@ -201,7 +202,7 @@ export function VillagesRelationships({
         .villages-relationship-scores li {grid-template-columns:minmax(0,1fr)}
       }
     `}</style>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="person" message={error} /> : null}
       {view?.starting.pending ? <p role="status">Starting history is not ready.</p> : null}
       {!view ? (
         <p role="status">Reading relationships…</p>

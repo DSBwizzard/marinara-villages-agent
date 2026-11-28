@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { VenueRunnersRow } from "./VenueRunners.js";
 import {
   ArrangementSummary,
@@ -76,11 +77,7 @@ function VenueName({ place, controller }: { place: VillageVenue; controller: Ven
           <span aria-hidden="true">✓</span>
         </button>
       </div>
-      {venueEditError ? (
-        <p id={`${id}-error`} role="alert">
-          {venueEditError}
-        </p>
-      ) : null}
+      {venueEditError ? <ErrorNotice id={`${id}-error`} action="venue" message={venueEditError} /> : null}
     </form>
   );
 }
@@ -182,11 +179,7 @@ function ZoneName({
           }}
         />
       </h1>
-      {error ? (
-        <p id={`${id}-error`} role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <ErrorNotice action="venue" message={error} id={`${id}-error`} /> : null}
     </form>
   );
 }

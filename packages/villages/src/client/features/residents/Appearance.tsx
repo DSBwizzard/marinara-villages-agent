@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   AppearanceExpression,
@@ -91,7 +92,7 @@ function SpriteBatchPicker({
           ) : null}
         </div>
         {!library ? <p role="status">Loading Engine sprites…</p> : null}
-        {library?.libraryError ? <p role="alert">{library.libraryError}</p> : null}
+        {library?.libraryError ? <ErrorNotice action="appearance" message={library.libraryError} /> : null}
         {library && !library.libraryError && !visible.length ? <p>No sprites in this source.</p> : null}
         <div className="appearance-picker-grid">
           {visible.map((file) => (
@@ -543,7 +544,7 @@ export function Appearance({
       <h2 ref={heading} tabIndex={-1}>
         {title}
       </h2>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="appearance" message={error} /> : null}
       {!data ? (
         error ? (
           <button type="button" onClick={() => setReload(reload + 1)}>

@@ -3,7 +3,8 @@ import { VILLAGES_PACKAGE_ID } from "../../adapters/engine/runtime-host.js";
 import type { CapabilityDocumentStore, CapabilityRuntimeLogger } from "@marinara-engine/shared";
 import type { DocumentSlot, createDocumentMutator } from "../../adapters/storage/document-store.js";
 import { asRecord, asTrimmedString } from "../../domain/rules/coerce.js";
-import { badRequest, VillagesRequestError, safeFailureMessage } from "../../domain/rules/errors.js";
+import { badRequest, EngineRefusal, VillagesRequestError, safeFailureMessage } from "../../domain/rules/errors.js";
+import { readSupportDiagnostic } from "../../../shared/contracts/support-diagnostic.js";
 import { FOUNDING_DRAFT_UNAVAILABLE, MODEL_CONNECTION_UNAVAILABLE } from "../../../shared/contracts/founding.js";
 import type { suggestStartingVenues, generateFoundingVenueImage } from "./founding-drafts.js";
 
@@ -156,8 +157,8 @@ export function createFoundingSuggestions(ports: FoundingSuggestionsPorts) {
           owners!.delete(id);
           return;
         }
-        result.imageError =
-          "The Entrance image attempt was interrupted and may have been billed. The Venue draft is kept; request artwork again only when ready.";
+        result.imageError = "Couldn’t confirm whether Entrance artwork finished. Check the draft before trying again.";
+        result.imageDiagnostic = { code: "ARTWORK_INTERRUPTED" };
         await mutateDocument(DOCUMENT, slot, (state) => {
           if (!enabled || token !== lifecycle || state.request?.id !== id || state.request.status !== "running")
             throw badRequest("The Venue drafting attempt stopped before Entrance artwork.");
@@ -193,8 +194,13 @@ export function createFoundingSuggestions(ports: FoundingSuggestionsPorts) {
             useVisualLore: true,
           });
           delete result.imageError;
+          delete result.imageDiagnostic;
         } catch (cause) {
-          result.imageError = "The Venue draft is ready, but Entrance artwork failed: " + safeFailureMessage(cause);
+          result.imageError = "Couldn’t generate the Entrance artwork.";
+          result.imageDiagnostic = readSupportDiagnostic({
+            code: cause instanceof VillagesRequestError ? cause.code : undefined,
+            engineStatus: cause instanceof EngineRefusal ? cause.engineStatus : undefined,
+          }) ?? { code: "UNCLASSIFIED_IMAGE_FAILURE" };
         }
       }
     } catch (cause) {

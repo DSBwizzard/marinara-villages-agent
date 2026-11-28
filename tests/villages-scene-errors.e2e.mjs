@@ -21,7 +21,7 @@ Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText(
 function App(){
   const [open,setOpen]=useState(false);
   return <><style>{VILLAGES_SCENE_STYLES}</style><div style={{position:'relative',margin:16}}>
-    <SceneErrorChip open={open} onOpen={setOpen} context={{sceneStatus:'active',revision:4,mobile:true,draftRetained:true}} items={[
+    <SceneErrorChip open={open} onOpen={setOpen} items={[
       {id:'private-scene-id',title:'Breakwater Bungalow',message:'A line can be at most 4000 characters.',
         trace:{action:'send',request:'POST /api/villages/rooms/turn',status:400,code:'SCENE_MESSAGE_TOO_LONG',elapsedMs:8}},
       {id:'private-request',title:'Private name',message:'The Scene response was not complete JSON. Hide raw response.',
@@ -49,18 +49,18 @@ await withBrowser(browser, async () => {
     await page.addScriptTag({ content: built.outputFiles[0].text });
     await page.getByRole("button", { name: "2 Scene errors", exact: true }).click();
     const panel = page.getByRole("region", { name: "Scene errors", exact: true });
-    await expect(panel.getByText("A line can be at most 4000 characters.", { exact: true })).toBeVisible();
+    await expect(panel.getByText("Shorten your message to 4,000 characters or fewer.", { exact: true })).toBeVisible();
     await expect(panel.getByText("The AI returned a reply the game couldn’t read.", { exact: true })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Copy private details", exact: true })).toHaveCount(0);
     const box = await panel.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= width);
     await page.screenshot({ path: `.build-tmp/scene-errors/errors-${width}.png` });
-    const copy = panel.getByRole("button", { name: "Copy Discord report", exact: true });
+    const copy = panel.getByRole("button", { name: "Copy error report", exact: true });
     await copy.click();
-    await expect(panel.getByText("Anonymous report copied.")).toBeVisible();
+    await expect(panel.getByText("Error report copied.")).toBeVisible();
     const report = await page.evaluate(() => window.report);
     assert.equal(await page.evaluate(() => window.copyHadGesture), true);
-    assert.match(report, /HTTP 400 · SCENE_MESSAGE_TOO_LONG · 8 ms/);
+    assert.match(report, /HTTP 400, SCENE_MESSAGE_TOO_LONG, under 1 s/);
     assert.match(report, /Stage: input validation, before model dispatch/);
     assert.match(report, /Move between Zones\nCause: invalid_json/);
     assert.doesNotMatch(report, /private-|Breakwater Bungalow|Private name|Hide raw response|What I was trying/i);
@@ -68,7 +68,7 @@ await withBrowser(browser, async () => {
       window.failCopy = true;
     });
     await copy.click();
-    await expect(panel.getByRole("textbox", { name: "Anonymous Discord report" })).toHaveValue(report);
+    await expect(panel.getByRole("textbox", { name: "Error report" })).toHaveValue(report);
     await page.close();
   }
 });

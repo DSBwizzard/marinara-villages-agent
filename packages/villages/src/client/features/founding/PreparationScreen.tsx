@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
 import { request } from "../../shared/api.js";
 import { CardFlipSprite } from "../../shared/CardFlipSprite.js";
@@ -242,9 +243,7 @@ function PreparationProgress({ controller }: { controller: PreparationScreenCont
       ) : null}
       {failed ? (
         <section className="villages-founding-current-work" aria-label="Preparation recovery">
-          <p className={`${ELEMENT_TAG}-error`} role="alert">
-            {preparation.error}
-          </p>
+          <ErrorNotice action="preparation" message={preparation.error} className={`${ELEMENT_TAG}-error`} />
           <button type="button" onClick={() => void retryPreparation()}>
             Retry failed
           </button>
@@ -255,9 +254,7 @@ function PreparationProgress({ controller }: { controller: PreparationScreenCont
         </section>
       ) : null}
       {preparationProblem ? (
-        <p className={`${ELEMENT_TAG}-error`} role="alert">
-          {preparationProblem}
-        </p>
+        <ErrorNotice action="preparation" message={preparationProblem} className={`${ELEMENT_TAG}-error`} />
       ) : null}
     </section>
   );
