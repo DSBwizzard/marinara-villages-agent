@@ -5,7 +5,9 @@ import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { restingAgendaBlock } from "./agenda-plan.js";
 import { flexibleAgendaBlock } from "./agenda-flexibility.js";
 import type { SocialPlan } from "../models/resident-plans.js";
-import type { VillageState } from "../models/world.js";
+import type { ReturnCatchupCapture, VillageState } from "../models/world.js";
+import type { VenueScene } from "../models/scene-model.js";
+import { sceneAccessContext } from "./venue-contact.js";
 import { agendaBlocksFor, agendaDateKey } from "./agenda-week.js";
 import { evaluateZoneAccess } from "./venue-access.js";
 import { resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
@@ -228,7 +230,8 @@ export function reconcileSocialPlans(village: VillageState, now = new Date()): b
   const plans = village.residentPlans.plans;
   for (const [index, plan] of plans.entries()) {
     if (plan.status !== "planned") continue;
-    if (plan.followThrough && plan.dateKey > agendaDateKey(now)) continue;
+    // Return reconciliation owns the outcome of an accepted, elapsed meetup.
+    if (plan.followThrough && (plan.dateKey !== agendaDateKey(now) || plan.endMinute <= minute)) continue;
     if (
       plan.dateKey !== agendaDateKey(now) ||
       plan.endMinute <= minute ||
@@ -239,7 +242,11 @@ export function reconcileSocialPlans(village: VillageState, now = new Date()): b
       changed = true;
     }
   }
-  const retained = plans.filter((plan) => plan.dateKey >= agendaDateKey(now));
+  const oldest = localDate(village, now);
+  oldest.setDate(oldest.getDate() - 7);
+  const retained = plans.filter((plan) =>
+    plan.followThrough ? plan.dateKey >= agendaDateKey(oldest) : plan.dateKey >= agendaDateKey(now),
+  );
   if (retained.length !== plans.length) {
     village.residentPlans.plans = retained;
     changed = true;
@@ -303,7 +310,7 @@ export function acceptSocialPlan(
     "free-time plan authority changed",
   );
   village.residentPlans.plans = [
-    ...village.residentPlans.plans.filter((row) => row.dateKey >= plan.dateKey),
+    ...village.residentPlans.plans.filter((row) => row.followThrough || row.dateKey >= plan.dateKey).slice(-63),
     { ...structuredClone(plan), ...(wishId ? { wishId } : {}) },
   ];
   village.residentPlans.selectedDate = plan.dateKey;
@@ -320,24 +327,71 @@ export function recordSocialAttendance(village: VillageState, now: Date, conflic
     if (ids.some((id) => conflicts.has(id))) continue;
     const presence = villagePresence(village, minute, at);
     if (!ids.every((id) => presence.get(id)?.id === plan.venueId && presence.get(id)?.zoneId === plan.zoneId)) continue;
-    const venue = village.venues.find(({ id }) => id === plan.venueId)!;
-    const zone = resolveVenueZone(venue, plan.zoneId)!;
-    const names = ids.map((id) => village.villagers.find(({ characterId }) => characterId === id)!.cardSnapshot.name);
-    retainNativeFact(
-      village,
-      {
-        id: plan.id + ":attendance",
-        kind: "meeting",
-        targetId: plan.id,
-        revision: 1,
-        text: `${names.join(" and ")} were both at ${venue.name} (${zone.name}) during their planned meetup.`,
-        witnesses: ids,
-        observedBy: ids,
-      },
-      at.toISOString(),
-      { about: ids, current: false },
-    );
-    plan.status = "completed";
+    recordAttendance(village, village, plan, at);
+  }
+}
+
+function recordAttendance(village: VillageState, source: VillageState, plan: SocialPlan, at: Date): void {
+  const ids = plan.actors.map(({ id }) => id);
+  const venue = source.venues.find(({ id }) => id === plan.venueId)!;
+  const zone = resolveVenueZone(venue, plan.zoneId)!;
+  const names = ids.map((id) => source.villagers.find(({ characterId }) => characterId === id)!.cardSnapshot.name);
+  retainNativeFact(
+    village,
+    {
+      id: plan.id + ":attendance",
+      kind: "meeting",
+      targetId: plan.id,
+      revision: 1,
+      text: `${names.join(" and ")} were both at ${venue.name} (${zone.name}) during their planned meetup.`,
+      witnesses: ids,
+      observedBy: ids,
+    },
+    at.toISOString(),
+    { about: ids, current: false },
+  );
+  plan.status = "completed";
+}
+
+/** Settle the saved interval without assigning dialogue or moving live Scene participants. */
+export function settleElapsedMeetups(
+  state: VillageState,
+  departure: ReturnCatchupCapture | undefined,
+  now: Date,
+  scene: VenueScene | null,
+): void {
+  const local = localDate(state, now);
+  const scenePositions = scene?.villageSeed === state.seed ? (sceneAccessContext(scene).positions ?? {}) : {};
+  for (const plan of state.residentPlans.plans) {
+    if (!plan.followThrough || plan.status !== "planned") continue;
+    const end = calendarAt(local, plan.dateKey, plan.endMinute);
+    if (end > now) continue;
+    const saved = departure?.world.residentPlans.plans.find((row) => row.id === plan.id);
+    const at = calendarAt(local, plan.dateKey, Math.floor((plan.startMinute + plan.endMinute) / 2));
+    if (
+      !departure ||
+      at <= new Date(departure.at) ||
+      departure.world.timeZone !== state.timeZone ||
+      !saved ||
+      memoryHash(saved) !== memoryHash(plan) ||
+      plan.actors.some(
+        ({ id, incarnation }) =>
+          (Object.hasOwn(scenePositions, id) && scene!.startedAt <= end.toISOString()) ||
+          !state.villagers.some((resident) => resident.characterId === id && resident.incarnation === incarnation),
+      )
+    ) {
+      plan.status = "missed";
+      continue;
+    }
+    const source = { ...state, ...structuredClone(departure.world) };
+    projectAgendaReservations(source);
+    const positions = villagePresence(source, at.getHours() * 60 + at.getMinutes(), at);
+    if (
+      socialContinuationValid(source, plan.id, saved, at) &&
+      plan.actors.every(({ id }) => positions.get(id)?.id === plan.venueId && positions.get(id)?.zoneId === plan.zoneId)
+    )
+      recordAttendance(state, source, plan, at);
+    else plan.status = "missed";
   }
 }
 

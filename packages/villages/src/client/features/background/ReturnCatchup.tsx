@@ -8,6 +8,7 @@ import { ModalDialog } from "../../shared/ModalDialog.js";
 
 export function ReturnCatchup({
   enabled,
+  returnCheck,
   pendingOnSnapshot,
   onSettled,
   menu,
@@ -16,9 +17,13 @@ export function ReturnCatchup({
   recovery,
   openConnections,
   openRepair,
+  endScene,
+  sceneBusy,
+  sceneError,
   children,
 }: {
   enabled: boolean;
+  returnCheck: { returning: boolean; returnProblem: string; retryReturn(): void };
   pendingOnSnapshot: boolean;
   onSettled: () => Promise<void>;
   menu: boolean;
@@ -27,6 +32,9 @@ export function ReturnCatchup({
   recovery: boolean;
   openConnections(): void;
   openRepair(): void;
+  endScene?(): Promise<void>;
+  sceneBusy: boolean;
+  sceneError: boolean;
   children: ReactNode;
 }) {
   const [batch, setBatch] = useState<ReturnCatchupView | null>(null);
@@ -39,6 +47,7 @@ export function ReturnCatchup({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const retryId = useRef("");
+  const [endRequested, setEndRequested] = useState(false);
   const previous = useRef({ blocked: false, preparing: false });
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -54,7 +63,8 @@ export function ReturnCatchup({
         if (stopped) return;
         const active = !!next && !["completed", "cancelled"].includes(next.status);
         const blocked = active || !!plans?.expired;
-        if ((previous.current.blocked && !blocked) || (previous.current.preparing && !plans)) void onSettled();
+        if ((previous.current.blocked && !blocked) || (previous.current.preparing && !plans)) await onSettled();
+        if (stopped) return;
         previous.current = { blocked, preparing: !!plans };
         setBatch(active ? next : null);
         setAgenda(plans ?? null);
@@ -110,9 +120,36 @@ export function ReturnCatchup({
       setBusy(false);
     }
   };
+  const recoverDeparture = async () => {
+    if (!batch) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request("/repair/catchup/departure", {
+        method: "POST",
+        body: JSON.stringify({ batchId: batch.id, operationId: createVillagesClientId() }),
+      });
+    } catch (cause) {
+      setError(messageFrom(cause, "Couldn’t recover the saved departure."));
+    } finally {
+      setBusy(false);
+    }
+  };
   const retryAgenda = async () => {
     const { failure } = agenda ?? {};
-    if (!failure) return;
+    if (!failure) {
+      setBusy(true);
+      setError("");
+      try {
+        const result = await request<{ agenda: AgendaCatchupView }>("/background/catchup/agendas", { method: "POST" });
+        setAgenda(result.agenda);
+      } catch (cause) {
+        setError(messageFrom(cause, "Couldn’t start today’s Agendas."));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const key = `${failure.expectedInstanceId}:${failure.expectedAttempt}`;
     if (agendaRetry.current?.key !== key) agendaRetry.current = { key, actionId: createVillagesClientId() };
     setBusy(true);
@@ -131,7 +168,8 @@ export function ReturnCatchup({
     }
   };
   const waiting = enabled && (agenda === undefined ? pendingOnSnapshot : !!agenda?.expired);
-  const modal = enabled && !recovery && (!!batch || waiting);
+  const checking = returnCheck.returning || agenda === undefined;
+  const modal = enabled && !recovery && (checking || !!batch || waiting);
   const modalTitle = batch ? "Welcome back" : "Village catch-up";
   const plans = agenda ? (
     <>
@@ -140,16 +178,18 @@ export function ReturnCatchup({
           ? agenda.failure.name
             ? `${agenda.failure.name}’s Agenda couldn’t be prepared`
             : "Agendas couldn’t be prepared"
-          : agenda.expired
-            ? "Preparing today’s Agendas"
-            : "Preparing next week’s Agendas"}
+          : agenda.admissionPending
+            ? "Today’s Agendas need preparation"
+            : agenda.expired
+              ? "Preparing today’s Agendas"
+              : "Preparing next week’s Agendas"}
       </strong>
       <small>{`${agenda.completed} of ${agenda.total} ready`}</small>
       {agenda.failure ? <p role="alert">{agenda.failure.message}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
-      {agenda.failure ? (
+      {agenda.failure || agenda.admissionPending ? (
         <button type="button" disabled={busy} onClick={() => void retryAgenda()}>
-          {agenda.failure.name ? `Retry ${agenda.failure.name}` : "Retry Agendas"}
+          {agenda.failure?.name ? `Retry ${agenda.failure.name}` : "Retry Agendas"}
         </button>
       ) : null}
     </>
@@ -265,7 +305,9 @@ export function ReturnCatchup({
                   : "Catching up with Village life…"}
               </p>
             ) : (
-              (plans ?? <p role="status">Preparing today’s Agendas</p>)
+              (plans ?? (
+                <p role="status">{checking && !waiting ? "Checking the Village" : "Preparing today’s Agendas"}</p>
+              ))
             )}
             {batch ? (
               <>
@@ -290,7 +332,33 @@ export function ReturnCatchup({
               </>
             ) : null}
             {(batch || !plans) && error ? <p role="alert">{error}</p> : null}
+            {returnCheck.returnProblem ? <p role="alert">{returnCheck.returnProblem}</p> : null}
+            {endRequested && endScene && sceneError && !sceneBusy ? (
+              <p role="alert">The Scene could not end. Its saved work is still available.</p>
+            ) : null}
             <div className="villages-zone-map-actions">
+              {returnCheck.returnProblem ? (
+                <button type="button" onClick={returnCheck.retryReturn}>
+                  Retry return
+                </button>
+              ) : null}
+              {returnCheck.returnProblem && endScene ? (
+                <button
+                  type="button"
+                  disabled={sceneBusy}
+                  onClick={() => {
+                    setEndRequested(true);
+                    void endScene();
+                  }}
+                >
+                  End Scene
+                </button>
+              ) : null}
+              {batch?.status === "failed" && batch.issue === "authority" ? (
+                <button type="button" disabled={busy} onClick={() => void recoverDeparture()}>
+                  Recover departure
+                </button>
+              ) : null}
               {batch?.status === "failed" && batch.issue !== "authority" && batch.issue !== "pace" ? (
                 <button type="button" disabled={busy} onClick={() => void retryBatch()}>
                   {busy ? "Retrying…" : "Retry"}

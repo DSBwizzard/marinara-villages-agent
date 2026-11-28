@@ -96,12 +96,21 @@ export function useVillagePresence(ports: {
   snapshot: VillageSnapshot;
 }) {
   const { visible, presenceSession, beginSnapshotRead, snapshot } = ports;
+  const [returning, setReturning] = useState(true);
+  const [returnProblem, setReturnProblem] = useState("");
+  const retry = useRef<() => void>(() => {});
   useEffect(() => {
-    if (!snapshot?.isFounded || !visible) return;
+    if (!snapshot?.isFounded || !visible) {
+      setReturning(true);
+      return;
+    }
     presenceSession.current ||= createVillagesClientId();
+    setReturning(true);
+    setReturnProblem("");
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let reading = false;
+    let checked = false;
     const heartbeat = async () => {
       if (controller.signal.aborted || reading) return;
       reading = true;
@@ -113,14 +122,19 @@ export function useVillagePresence(ports: {
           body: JSON.stringify({ sessionId: presenceSession.current, visible: true }),
           signal: controller.signal,
         });
-        if (!controller.signal.aborted && presence.snapshot) read.publish(presence.snapshot);
-      } catch {
-        // A lost heartbeat expires on the server; no action is resubmitted here.
+        if (controller.signal.aborted) return;
+        if (presence.snapshot) read.publish(presence.snapshot);
+        checked = true;
+        setReturning(false);
+        setReturnProblem("");
+      } catch (cause) {
+        if (!controller.signal.aborted && !checked) setReturnProblem(messageFrom(cause, "Couldn’t check the Village."));
       } finally {
         reading = false;
         if (!controller.signal.aborted) timer = setTimeout(() => void heartbeat(), 30_000);
       }
     };
+    retry.current = () => void heartbeat();
     void heartbeat();
     const focus = () => {
       if (!document.hidden) void heartbeat();
@@ -138,6 +152,7 @@ export function useVillagePresence(ports: {
       }).catch(() => {});
     };
   }, [snapshot?.isFounded, visible, presenceSession, beginSnapshotRead]);
+  return { returning, returnProblem, retryReturn: () => retry.current() };
 }
 
 /** Faster shared reads have an owner: unfinished background work. */

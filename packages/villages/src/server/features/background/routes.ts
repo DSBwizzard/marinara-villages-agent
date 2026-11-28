@@ -62,6 +62,20 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       expired: ready.length !== residents.length,
       completed: prepared.length,
       total: residents.length,
+      ...(ready.length !== residents.length &&
+      !job &&
+      residents.some(
+        (resident) =>
+          !ready.includes(resident) &&
+          !jobs.some(
+            (candidate) =>
+              ["queued", "running", "paused"].includes(candidate.status) &&
+              (candidate.id === backgroundSlotId({ kind: "weekly-agenda", subjectId: resident.incarnation }) ||
+                (candidate.kind === "agenda" && candidate.subjectId === resident.characterId)),
+          ),
+      )
+        ? { admissionPending: true as const }
+        : {}),
       ...(job
         ? {
             failure: {
@@ -98,15 +112,19 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
             returnCatchupSubject(batch.id, opportunity.id),
           )
         : null;
+    const departureNeedsRecovery =
+      !["completed", "cancelled"].includes(batch.status) &&
+      (!state.returnCatchup?.capture || state.returnCatchup.deferredCaptureDamaged);
     return {
       id: batch.id,
-      status: batch.status,
+      status: departureNeedsRecovery ? "failed" : batch.status,
       from: batch.from,
       until: batch.until,
       completed: batch.records?.filter((row) => ["settled", "rejected"].includes(row.status)).length ?? 0,
       total: batch.records?.length ?? 0,
-      issue:
-        batch.status !== "completed" && batch.status !== "cancelled" && state.backgroundPace === "off"
+      issue: departureNeedsRecovery
+        ? "authority"
+        : batch.status !== "completed" && batch.status !== "cancelled" && state.backgroundPace === "off"
           ? "pace"
           : batch.status === "failed"
             ? state.returnCatchup?.capture && current
@@ -180,6 +198,16 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       return { batch: view };
     } catch (error) {
       return fail(reply, error, "retrying Village catch-up");
+    }
+  });
+  app.post("/background/catchup/agendas", async (_request, reply) => {
+    try {
+      const view = await agendaView();
+      if (!view?.expired || !view.admissionPending) throw badRequest("No Agenda preparation needs to start.");
+      await reconcileVillage({ returning: true });
+      return { agenda: await agendaView() };
+    } catch (error) {
+      return fail(reply, error, "starting today’s Agendas");
     }
   });
   app.post<{ Body: { id?: unknown; expectedAttempt?: unknown; actionId?: unknown; expectedInstanceId?: unknown } }>(

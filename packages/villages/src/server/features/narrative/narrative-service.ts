@@ -17,7 +17,11 @@ import { arrangementActivityAt, preferredActivityLane } from "../../domain/rules
 import { backgroundRevision } from "../../domain/rules/background-revision.js";
 import { cloneVillageContext } from "../../domain/rules/world-context-copy.js";
 import { returnCaptureRevision } from "../../domain/rules/return-capture-revision.js";
-import { departureContinuityAvailable } from "../../domain/rules/return-catchup-capture.js";
+import {
+  advanceReturnEvidence,
+  departureContinuityAvailable,
+  matchingReturnEvidence,
+} from "../../domain/rules/return-catchup-capture.js";
 import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
 import { fitVenueWritingMessages } from "../../domain/rules/venue-writing.js";
 import { ReturnOpportunityUnavailable, returnCatchupSubject } from "../../domain/rules/return-catchup-authority.js";
@@ -190,7 +194,7 @@ export function createNarrative(ports: Ports) {
       batch.status !== "running" ||
       !batch.opportunities?.some((row) => JSON.stringify(row) === JSON.stringify(opportunity)) ||
       !live.returnCatchup?.capture ||
-      !departureContinuityAvailable(capture, live) ||
+      !departureContinuityAvailable(capture, live, opportunity) ||
       returnCaptureRevision(live.returnCatchup.capture) !== returnCaptureRevision(capture)
     )
       throw new ReturnOpportunityUnavailable("The historical world opportunity changed.");
@@ -236,7 +240,7 @@ export function createNarrative(ports: Ports) {
         if (claimed) throw conflict("The saved World opportunity needs recovery.");
         return false;
       }
-      if (historical && !departureContinuityAvailable(historical.capture, state))
+      if (historical && !departureContinuityAvailable(historical.capture, state, input.opportunity))
         throw new ReturnOpportunityUnavailable("The saved departure no longer matches Village continuity.");
       try {
         assertNarrativeAdmission(state, grant);
@@ -275,6 +279,7 @@ export function createNarrative(ports: Ports) {
       const historical = input.catchupBatchId ? capturedReturn(state, input) : undefined;
       if (input.catchupBatchId && !historical)
         throw conflict("The departure continuity or opportunity changed. The saved World result is retained.");
+      const verified = historical ? matchingReturnEvidence(historical.capture, state) : [];
       const receipt = !result.quiet ? applyNarrativeDevelopment(state, input.grant, result.development) : null;
       if (state.narrative?.claims)
         state.narrative.claims = state.narrative.claims.filter((row) => row.id !== input.grant.id);
@@ -288,8 +293,7 @@ export function createNarrative(ports: Ports) {
           capture.world.narrative.revision++;
         }
         capture.world.eventAttempts = structuredClone(state.eventAttempts);
-        capture.continuityRevision = state.continuity.revision;
-        capture.episodeRevision = state.episodes.revision;
+        advanceReturnEvidence(capture, state, verified);
       }
     },
     afterApply: async (input) => {

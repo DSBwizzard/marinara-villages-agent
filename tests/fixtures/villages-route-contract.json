@@ -575,6 +575,10 @@
     },
     {
       "method": "post",
+      "path": "/background/catchup/agendas"
+    },
+    {
+      "method": "post",
       "path": "/background/retry"
     },
     {
@@ -644,6 +648,10 @@
     {
       "method": "post",
       "path": "/repair/checkpoints"
+    },
+    {
+      "method": "post",
+      "path": "/repair/catchup/departure"
     },
     {
       "method": "post",

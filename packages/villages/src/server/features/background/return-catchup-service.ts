@@ -1,15 +1,21 @@
-import type { VillageState } from "../../domain/models/world.js";
+import { randomUUID } from "node:crypto";
+import type { ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
+import type { VenueScene } from "../../domain/models/scene-model.js";
+import { settleMissedInvitedVisit } from "../../domain/rules/visitors.js";
+import { returnCaptureRevision } from "../../domain/rules/return-capture-revision.js";
+import { captureReturnContext, departureContinuityAvailable } from "../../domain/rules/return-catchup-capture.js";
 import { ReturnOpportunityUnavailable, returnCatchupSubject } from "../../domain/rules/return-catchup-authority.js";
 import {
   appendReturnRelationshipRefresh,
   discoverReturnBatch,
   expirePlayerVisitsOnReturn,
   recordReturnVisibility,
+  settleLocalReturn,
 } from "../../domain/rules/return-catchup-state.js";
 import { conflict } from "../../domain/rules/errors.js";
-import { departureContinuityAvailable } from "../../domain/rules/return-catchup-capture.js";
 import { backgroundSlotId } from "../../domain/rules/background-revision.js";
 import { foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
+import { startingHistoryReady } from "../../domain/rules/starting-history.js";
 
 type Ports = {
   readAuthority?: () => Promise<VillageState>;
@@ -27,7 +33,33 @@ type Ports = {
   now: () => Date;
   activityChanged?: () => void;
   afterSettle?: () => Promise<unknown>;
+  readScene?: () => Promise<VenueScene | null>;
+  settleScene?: () => Promise<boolean>;
+  queueStartingHistory?: () => Promise<void>;
+  withReturnAdmission?<T>(work: () => Promise<T>): Promise<T>;
+  stillSettled?: (activeId: string | undefined) => Promise<boolean>;
 };
+
+export async function existingReturnActivities(
+  state: VillageState,
+  capture: Pick<ReturnCatchupCapture, "world"> | undefined,
+  at: Date,
+  job: Ports["job"],
+) {
+  const queued = new Set<string>();
+  if (!capture || state.backgroundPace === "off") return queued;
+  const candidates = Object.values(capture.world.residentPlans.activities ?? {}).filter(
+    (row) =>
+      row.outcome === "pending" &&
+      state.residentPlans.activities?.[row.id]?.outcome === "pending" &&
+      Date.parse(row.endedAt) <= at.getTime() &&
+      at.getTime() - Date.parse(row.endedAt) <= 86_400_000,
+  );
+  for (const row of candidates) {
+    if ((await job("resident-planning", "activity:" + row.id))?.seed === state.seed) queued.add(row.id);
+  }
+  return queued;
+}
 
 /** One durable batch uses the existing background worker and its atomic acceptance. */
 export function createReturnCatchup(ports: Ports) {
@@ -35,17 +67,81 @@ export function createReturnCatchup(ports: Ports) {
   const readAuthority = ports.readAuthority ?? (() => ports.readSnapshot({ memories: true }));
   let tail: Promise<unknown> = Promise.resolve();
   let advancing = false;
+  let checks = 0;
   function serial<T>(work: () => Promise<T>): Promise<T> {
     const result = tail.then(work, work);
     tail = result.catch(() => {});
     return result;
   }
   async function prepare(now: Date, id: string): Promise<void> {
+    checks++;
+    try {
+      await checkReturn(now, id);
+    } finally {
+      checks--;
+    }
+  }
+  async function checkReturn(now: Date, id: string): Promise<void> {
+    if (ports.settleScene && !(await ports.settleScene())) throw conflict("The saved Scene is still settling.");
     const wallTime = Date.now();
-    await mutate((state) => {
-      if (foundingReadyForPlay(state) && state.opening?.stage !== "gathering") discoverReturnBatch(state, now, id);
-      expirePlayerVisitsOnReturn(state, wallTime);
-    });
+    const scene = (await ports.readScene?.()) ?? null;
+    const state = await readAuthority();
+    const queued = await existingReturnActivities(state, state.returnCatchup?.capture, now, ports.job);
+    if (!scene && state.foundingPreparation?.status === "ready" && !startingHistoryReady(state))
+      await ports.queueStartingHistory?.();
+    const commit = async () => {
+      if (ports.stillSettled && !(await ports.stillSettled(scene?.id)))
+        throw conflict("The saved Scene is still settling.");
+      await mutate((state) => {
+        const tracking = state.returnCatchup;
+        const active = tracking?.batch && !["completed", "cancelled"].includes(tracking.batch.status);
+        if (
+          active &&
+          tracking.deferredCapture &&
+          now.getTime() - Date.parse(tracking.deferredCapture.at) >= 60 * 60_000
+        ) {
+          if (!tracking.deferredReturnAt) {
+            tracking.deferredReturnAt = now.toISOString();
+            settleMissedInvitedVisit(state, tracking.deferredCapture.at, now);
+          }
+        } else if (foundingReadyForPlay(state) && state.opening?.stage !== "gathering") {
+          discoverReturnBatch(state, now, id, queued);
+          if (tracking?.batch?.id === id && tracking.capture) {
+            if (tracking.batch.status === "completed") settleLocalReturn(state, tracking.capture, now, scene);
+            else settleMissedInvitedVisit(state, tracking.capture.at, now);
+          }
+        }
+        expirePlayerVisitsOnReturn(state, wallTime);
+      });
+    };
+    await (ports.withReturnAdmission ? ports.withReturnAdmission(commit) : commit());
+  }
+  function finishBatch(
+    state: VillageState,
+    now: Date,
+    id: string,
+    scene: VenueScene | null,
+    queued: ReadonlySet<string>,
+  ) {
+    const tracking = state.returnCatchup!;
+    const batch = tracking.batch!;
+    if (batch.until) settleLocalReturn(state, tracking.capture, new Date(batch.until), scene);
+    batch.status = "completed";
+    const { deferredCapture, deferredReturnAt } = tracking;
+    delete tracking.deferredCapture;
+    delete tracking.deferredCaptureRevision;
+    delete tracking.deferredReturnAt;
+    if (deferredCapture && deferredReturnAt) {
+      tracking.capture = deferredCapture;
+      discoverReturnBatch(state, new Date(deferredReturnAt), id, queued);
+      if (tracking.batch?.status === "completed")
+        settleLocalReturn(state, deferredCapture, new Date(deferredReturnAt), scene);
+    } else if (!ports.hasPresence()) {
+      if (deferredCapture) tracking.capture = deferredCapture;
+      else delete tracking.capture;
+    } else {
+      recordReturnVisibility(state, now);
+    }
   }
   async function recordVisible(now: Date, visible = true): Promise<void> {
     const wallTime = Date.now();
@@ -53,6 +149,16 @@ export function createReturnCatchup(ports: Ports) {
       if (ports.hasPresence() !== visible || !state.seed || !state.setupAt) return;
       state.returnCatchup ??= {};
       state.returnCatchup.lastPresenceWallTime = Math.max(state.returnCatchup.lastPresenceWallTime ?? 0, wallTime);
+      const tracking = state.returnCatchup;
+      if (
+        tracking.batch &&
+        !["completed", "cancelled"].includes(tracking.batch.status) &&
+        !tracking.deferredReturnAt &&
+        !tracking.deferredCaptureDamaged
+      ) {
+        tracking.deferredCapture = captureReturnContext(state, now);
+        tracking.deferredCaptureRevision = returnCaptureRevision(tracking.deferredCapture);
+      }
       recordReturnVisibility(state, now);
     });
   }
@@ -74,7 +180,22 @@ export function createReturnCatchup(ports: Ports) {
           batch = tracking?.batch,
           capture = tracking?.capture;
         if (!batch || !["queued", "running", "failed"].includes(batch.status)) return;
+        if (!capture || tracking?.deferredCaptureDamaged) return;
+        if (ports.settleScene && !(await ports.settleScene())) return;
+        const scene = (await ports.readScene?.()) ?? null;
+        if (!scene && state.foundingPreparation?.status === "ready" && !startingHistoryReady(state)) return;
+        const now = ports.now();
+        const nextId = randomUUID();
+        const queued = tracking?.deferredReturnAt
+          ? await existingReturnActivities(
+              state,
+              tracking.deferredCapture,
+              new Date(tracking.deferredReturnAt),
+              ports.job,
+            )
+          : new Set<string>();
         if (
+          capture &&
           batch.records?.length &&
           batch.records.every((row) => ["settled", "rejected"].includes(row.status)) &&
           !batch.relationshipRefresh
@@ -85,22 +206,10 @@ export function createReturnCatchup(ports: Ports) {
             const live = world.returnCatchup!.batch!;
             if (live.relationshipRefresh || live.records?.some((row) => !["settled", "rejected"].includes(row.status)))
               return;
-            live.status = "completed";
+            finishBatch(world, now, nextId, scene, queued);
             completed = true;
-            if (!ports.hasPresence()) delete world.returnCatchup!.capture;
           });
-          if (completed && ports.hasPresence()) {
-            await recordVisible(ports.now());
-            await ports.afterSettle?.();
-          }
-          return;
-        }
-        if (!capture) {
-          if (batch.status !== "failed")
-            await update(batch.id, (world) => {
-              world.returnCatchup!.batch!.status = "failed";
-              world.returnCatchup!.batch!.reason = "The saved departure is unavailable.";
-            });
+          if (completed && ports.hasPresence()) await ports.afterSettle?.();
           return;
         }
         if (state.backgroundPace === "off") return;
@@ -164,15 +273,11 @@ export function createReturnCatchup(ports: Ports) {
               active.status = "failed";
               return;
             }
-            active.status = "completed";
+            finishBatch(world, now, nextId, scene, queued);
             completed = true;
-            if (!ports.hasPresence()) delete world.returnCatchup!.capture;
           });
           if (appended) continue;
-          if (completed && ports.hasPresence()) {
-            await recordVisible(ports.now());
-            await ports.afterSettle?.();
-          }
+          if (completed && ports.hasPresence()) await ports.afterSettle?.();
           return;
         }
         const opportunity = batch.opportunities?.find((row) => row.id === record.opportunityId);
@@ -261,7 +366,8 @@ export function createReturnCatchup(ports: Ports) {
       const state = await readAuthority();
       const batch = state.returnCatchup?.batch;
       if (!batch || batch.id !== batchId) throw conflict("Village catch-up changed. Refresh its status.");
-      if (!state.returnCatchup?.capture) throw conflict("The saved departure needs recovery.");
+      if (!state.returnCatchup?.capture || state.returnCatchup.deferredCaptureDamaged)
+        throw conflict("The saved departure needs recovery.");
       const record = batch.records?.find((row) => !["settled", "rejected"].includes(row.status));
       if (!record) throw conflict("There is no unfinished catch-up work.");
       if (batch.status !== "failed") throw conflict("Catch-up does not need a retry.");
@@ -289,5 +395,5 @@ export function createReturnCatchup(ports: Ports) {
       advancing = false;
     }
   }
-  return { prepare, recordVisible, advance, retry };
+  return { prepare, recordVisible, advance, retry, checking: () => checks > 0 };
 }

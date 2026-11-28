@@ -656,6 +656,13 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     const batchId = catchupBatchId(job),
       batch = state.returnCatchup?.batch;
     const holding = batch && !["completed", "cancelled"].includes(batch.status);
+    if (
+      batchId &&
+      holding &&
+      batch.id === batchId &&
+      (!state.returnCatchup?.capture || state.returnCatchup.deferredCaptureDamaged || batch.status === "failed")
+    )
+      throw new Paused("Saved catch-up work is held for recovery.");
     if (batchId && (!holding || batch.id !== batchId || batch.status !== "running"))
       throw new Obsolete("This catch-up opportunity is no longer active.");
     if (

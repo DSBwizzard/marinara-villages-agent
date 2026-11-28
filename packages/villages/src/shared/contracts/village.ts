@@ -158,6 +158,7 @@ export type AgendaCatchupView = {
   expired: boolean;
   completed: number;
   total: number;
+  admissionPending?: true;
   failure?: {
     name: string;
     message: string;

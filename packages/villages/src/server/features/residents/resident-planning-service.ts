@@ -34,8 +34,13 @@ import {
   ReturnOpportunityUnavailable,
   returnCatchupSubject,
   sameReturnResident,
+  sameReturnVenue,
 } from "../../domain/rules/return-catchup-authority.js";
-import { departureContinuityAvailable } from "../../domain/rules/return-catchup-capture.js";
+import {
+  advanceReturnEvidence,
+  departureContinuityAvailable,
+  matchingReturnEvidence,
+} from "../../domain/rules/return-catchup-capture.js";
 import { returnCaptureRevision } from "../../domain/rules/return-capture-revision.js";
 import { capturedSceneCalendar } from "../../domain/rules/scene-calendar.js";
 import { liveSceneEncounterConflicts, sameSceneRoutine } from "../../domain/rules/scene-attendance.js";
@@ -154,6 +159,15 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         (context.setting === villageCurrentSetting(state) && (!!catchup || state.backgroundPace !== "off")),
       "resident planning setting or pace changed",
     );
+    if (context.activity) {
+      const activity = state.residentPlans.activities?.[opportunity.id];
+      const current =
+        activity?.outcome === "pending" &&
+        (activity.purpose ?? "") === (context.activity.purpose ?? "") &&
+        memoryHash(activityMoments(state, activity)) === memoryHash(context.activity.moments);
+      if (catchup && !current) throw new ReturnOpportunityUnavailable("The Activity’s witnessed moments changed.");
+      memoryRequire(current, "The Activity's witnessed moments changed.");
+    }
     if (catchup) {
       const tracking = state.returnCatchup,
         batch = tracking?.batch,
@@ -168,7 +182,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           batch.opportunities?.some((row) => memoryHash(row) === memoryHash(opportunity)),
         "historical resident opportunity changed",
       );
-      if (!relationship && !departureContinuityAvailable(capture, state))
+      if (!relationship && !context.activity && !departureContinuityAvailable(capture, state, opportunity))
         throw new ReturnOpportunityUnavailable("The saved departure no longer matches Village continuity.");
       if (relationship) {
         memoryRequire(
@@ -177,6 +191,10 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           ),
           "relationship blurbs must follow settled catch-up history",
         );
+        return;
+      }
+      if (context.activity) {
+        assertResidentNarrationCurrent(state, context.narration);
         return;
       }
       const historical = { ...state, ...structuredClone(catchup.world) },
@@ -189,26 +207,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         })
       )
         throw new ReturnOpportunityUnavailable("The historical resident changed.");
-      if (
-        opportunity.venueId &&
-        memoryHash(state.venues.find((row) => row.id === opportunity.venueId)) !==
-          memoryHash(historical.venues.find((row) => row.id === opportunity.venueId))
-      )
+      if (!sameReturnVenue(historical, state, opportunity, at))
         throw new ReturnOpportunityUnavailable("The historical Venue changed.");
       if (memoryHash(state.opening) !== memoryHash(historical.opening))
         throw new ReturnOpportunityUnavailable("The historical opening changed.");
       projectAdmittedHistory(state, catchup.world, context.narration, at);
     } else {
       assertResidentNarrationCurrent(state, context.narration);
-      if (context.activity) {
-        const activity = state.residentPlans.activities?.[opportunity.id];
-        memoryRequire(
-          activity?.outcome === "pending" &&
-            (activity.purpose ?? "") === (context.activity.purpose ?? "") &&
-            memoryHash(activityMoments(state, activity)) === memoryHash(context.activity.moments),
-          "The Activity's witnessed moments changed.",
-        );
-      }
       memoryRequire(
         !input.socialPlan ||
           socialContinuationValid(state, input.socialPlan.id, input.socialPlan, new Date(context.narration.context.at)),
@@ -391,7 +396,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       batch = state.returnCatchup?.batch,
       eventAt = Date.parse(opportunity.startsAt),
       returnAt = Date.parse(batch?.until || ""),
-      relationship = opportunity.kind === "relationship";
+      relationship = opportunity.kind === "relationship",
+      followup = opportunity.kind === "activity";
     if (
       batch?.id !== batchId ||
       batch.status !== "running" ||
@@ -404,9 +410,10 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       eventAt > returnAt ||
       returnAt > villageNow().getTime() ||
       opportunity.startsAt !== opportunity.endsAt ||
-      (relationship
+      (relationship || followup
         ? eventAt !== returnAt
-        : !["encounter", "routine"].includes(opportunity.kind) || !departureContinuityAvailable(capture, state))
+        : !["encounter", "routine"].includes(opportunity.kind) ||
+          !departureContinuityAvailable(capture, state, opportunity))
     )
       throw new ReturnOpportunityUnavailable(
         "The historical opportunity is no longer supported by its departure capture.",
@@ -414,15 +421,30 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     const calendar = capturedSceneCalendar({ startedAt: opportunity.startsAt }, state.timeZone);
     if (relationship && !dueRelationshipAnswers(state, calendar, opportunity.actorIds).owners.length)
       throw new ReturnOpportunityUnavailable("No relationship blurb is due.");
-    const source = relationship ? state : { ...state, ...structuredClone(capture.world) };
-    if (!relationship)
+    const source = relationship || followup ? state : { ...state, ...structuredClone(capture.world) };
+    if (!relationship && !followup)
       planRoutineDays(
         source,
         new ZonedDate(opportunity.startsAt, source.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
       );
+    const context = contextFor(source, opportunity, !relationship && !followup);
+    if (followup) {
+      const activity = state.residentPlans.activities?.[opportunity.id];
+      const prior = await ports.backgroundJobSnapshot("resident-planning", "activity:" + opportunity.id);
+      const moments = activity && activityMoments(state, activity);
+      if (prior?.seed === state.seed)
+        throw new ReturnOpportunityUnavailable("This follow-up already has its own saved request.");
+      if (!activity || activity.outcome !== "pending" || !moments?.length)
+        throw new ReturnOpportunityUnavailable("The Activity’s witnessed moments are unavailable.");
+      context.activity = {
+        ...(activity.purpose ? { purpose: activity.purpose } : {}),
+        ...(keepsakeAvailable(state, activity, opportunity.endsAt) ? {} : { recentKeepsake: true as const }),
+        moments,
+      };
+    }
     const input = readResidentPlanningInput({
       format: 1,
-      context: contextFor(source, opportunity, !relationship),
+      context,
       dateKey: batch.budgetDate,
       catchup: { batchId, captureRevision: returnCaptureRevision(capture), until: batch.until!, world: capture.world },
     });
@@ -757,8 +779,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             ? { relationshipBlurbs: next.continuity.versions.length - state.continuity.versions.length }
             : structuredClone(proposal);
         record.status = "settled";
-        tracking.capture.continuityRevision = next.continuity.revision;
-        tracking.capture.episodeRevision = next.episodes.revision;
+        advanceReturnEvidence(tracking.capture, next, matchingReturnEvidence(tracking.capture, state));
       }
       Object.assign(state, next);
     },

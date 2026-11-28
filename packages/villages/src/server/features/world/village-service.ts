@@ -15,9 +15,14 @@ import { defaultVillageState } from "../../domain/decoding/village-codec.js";
 import type { VillageSnapshot, VillageState } from "../../domain/models/world.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
 import { conflict } from "../../domain/rules/errors.js";
+import { settleMissedInvitedVisit } from "../../domain/rules/visitors.js";
 import { captureReturnContext } from "../../domain/rules/return-catchup-capture.js";
 import { returnCaptureRevision } from "../../domain/rules/return-capture-revision.js";
-import { discoverReturnBatch, recordReturnVisibility } from "../../domain/rules/return-catchup-state.js";
+import {
+  discoverReturnBatch,
+  recordReturnVisibility,
+  settleLocalReturn,
+} from "../../domain/rules/return-catchup-state.js";
 import type { reconcileProjectLifecycles } from "../../domain/rules/project-lifecycle-rules.js";
 import { deriveVillageMoment } from "../../domain/rules/village-clock.js";
 import {
@@ -50,6 +55,10 @@ export interface WorldCoordinationPorts {
   preparePrivateSpaces: typeof preparePrivateSpaces;
   reconcileProjectLifecycles: typeof reconcileProjectLifecycles;
   rollActiveAgendas: typeof rollActiveAgendas;
+  withClockReturn?: (
+    work: (scene: import("../../domain/models/scene-model.js").VenueScene | null) => Promise<unknown>,
+  ) => Promise<unknown>;
+  existingReturnActivities?: (state: VillageState, at: Date) => Promise<ReadonlySet<string>>;
 }
 
 /** Owns world advancement and history connections. Construction never reads, writes or dispatches work. */
@@ -70,6 +79,8 @@ export function createWorldCoordination({
   preparePrivateSpaces,
   reconcileProjectLifecycles,
   rollActiveAgendas,
+  withClockReturn,
+  existingReturnActivities,
 }: WorldCoordinationPorts) {
   /**
    * Put the village back to how it was before it was founded.
@@ -114,24 +125,37 @@ export function createWorldCoordination({
     if (options.advanceTime) {
       const request = options.advanceTime;
       const departure = await readVillageAuthority({ memories: true });
-      await advanceVillageClock(request, (state, from, until) => {
-        if (
-          !foundingReadyForPlay(state) ||
-          (state.opening?.stage === "gathering" && !state.opening.gatheringSceneId && !startingHistoryReady(state))
-        )
-          throw conflict("Finish Founding preparation before advancing time.");
-        assertTodayAgendas(state, from);
-        const captured = captureReturnContext(state, from);
-        if (returnCaptureRevision(captured) !== returnCaptureRevision(captureReturnContext(departure, from)))
-          throw conflict("The Village changed. Refresh before advancing time.");
-        const batch = state.returnCatchup?.batch;
-        if (batch && !["completed", "cancelled"].includes(batch.status))
-          throw conflict("Finish Village catch-up before advancing time.");
-        state.returnCatchup ??= {};
-        state.returnCatchup.capture = captured;
-        discoverReturnBatch(state, until, request.actionId);
-        if (until.getTime() - from.getTime() < 60 * 60_000) recordReturnVisibility(state, until);
-      });
+      const queued = await existingReturnActivities?.(
+        departure,
+        new Date(villageNow().getTime() + request.milliseconds),
+      );
+      const advance = (scene: import("../../domain/models/scene-model.js").VenueScene | null) =>
+        advanceVillageClock(request, (state, from, until) => {
+          if (
+            !foundingReadyForPlay(state) ||
+            (state.opening?.stage === "gathering" && !state.opening.gatheringSceneId && !startingHistoryReady(state))
+          )
+            throw conflict("Finish Founding preparation before advancing time.");
+          assertTodayAgendas(state, from);
+          const captured = captureReturnContext(state, from);
+          if (returnCaptureRevision(captured) !== returnCaptureRevision(captureReturnContext(departure, from)))
+            throw conflict("The Village changed. Refresh before advancing time.");
+          const batch = state.returnCatchup?.batch;
+          if (batch && !["completed", "cancelled"].includes(batch.status))
+            throw conflict("Finish Village catch-up before advancing time.");
+          state.returnCatchup ??= {};
+          state.returnCatchup.capture = captured;
+          discoverReturnBatch(state, until, request.actionId, queued);
+          if (state.returnCatchup.batch?.id === request.actionId) {
+            if (state.returnCatchup.batch.status === "completed") settleLocalReturn(state, captured, until, scene);
+            else settleMissedInvitedVisit(state, captured.at, until);
+          }
+          if (until.getTime() - from.getTime() < 60 * 60_000) recordReturnVisibility(state, until);
+        });
+      const receipt =
+        departure.clock?.advanceReceipts?.find((entry) => entry.actionId === request.actionId) ??
+        (departure.clock?.lastAdvance?.actionId === request.actionId ? departure.clock.lastAdvance : undefined);
+      await (withClockReturn && !receipt ? withClockReturn(advance) : advance(null));
     }
     let recorded = await readVillageState();
     const now = options.now ?? villageNow();

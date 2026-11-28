@@ -32,6 +32,7 @@ export function VillagesFrame({
         <ReturnCatchup
           key={controller.snapshot?.worldScope ?? ""}
           enabled={controller.visible && !!controller.snapshot?.isFounded && controller.screen !== "preparing"}
+          returnCheck={controller.returnCheck}
           pendingOnSnapshot={controller.snapshot?.todayAgendasPending === true}
           onSettled={controller.loadSnapshot}
           menu={menu}
@@ -40,6 +41,16 @@ export function VillagesFrame({
           recovery={controller.screen === "menu" && ["repair", "general"].includes(controller.menuPage)}
           openConnections={() => controller.openMenu("general")}
           openRepair={() => controller.openMenu("repair")}
+          endScene={
+            controller.room?.id &&
+            !controller.roomEnded &&
+            controller.room.status !== "closed" &&
+            controller.room.operation?.status !== "interrupted"
+              ? controller.closeRoom
+              : undefined
+          }
+          sceneBusy={controller.roomBusy}
+          sceneError={!!controller.roomError}
         >
           <LoreActivity
             key={controller.snapshot?.worldScope ?? ""}

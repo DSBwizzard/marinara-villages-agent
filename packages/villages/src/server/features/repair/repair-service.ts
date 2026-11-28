@@ -37,7 +37,11 @@ import {
   readActiveSceneOwner,
 } from "../../adapters/storage/scene-history.js";
 import { createRepairTransactionCodec } from "../../adapters/storage/repair-transaction-codec.js";
-import { coerceVillageState } from "../../domain/decoding/village-codec.js";
+import { coerceVillageState, decodeReturnCatchup } from "../../domain/decoding/village-codec.js";
+import { readVillageRoot } from "../../adapters/storage/village-repository.js";
+import { asRecord } from "../../domain/rules/coerce.js";
+import { returnCaptureRevision } from "../../domain/rules/return-capture-revision.js";
+import type { ReturnCatchupBatch } from "../../domain/models/world.js";
 import type { VillageRepository } from "../../domain/models/world-repository.js";
 import type { VillageState } from "../../domain/models/world.js";
 import { badRequest, conflict, notFound, VillagesRequestError } from "../../domain/rules/errors.js";
@@ -1323,6 +1327,124 @@ export function createRepairService(ports: RepairPorts) {
     await gate.commit(id, result.transaction);
     return result.value;
   }
+  async function recoverDeparture(batchId: string, operationId: string): Promise<void> {
+    validateId(batchId);
+    validateId(operationId);
+    const result = await gate.simulate(async () => {
+      const state = await read();
+      const tracking = state.returnCatchup;
+      const batch = tracking?.batch;
+      const recoverFirst = !tracking?.capture;
+      const recoverSecond = !!tracking?.deferredCaptureDamaged;
+      if (
+        !batch ||
+        batch.id !== batchId ||
+        (!recoverFirst && !recoverSecond) ||
+        ["completed", "cancelled"].includes(batch.status)
+      )
+        throw conflict("This catch-up does not need departure recovery.");
+      const header = (value: ReturnCatchupBatch) =>
+        memoryHash([
+          value.id,
+          value.from,
+          value.until,
+          value.budgetDate,
+          value.dailyReviewLimit,
+          value.opportunityLimit,
+          value.relationshipRefresh,
+          value.opportunities,
+          value.records?.map(({ opportunityId, status, outcome }) => [
+            opportunityId,
+            ["rejected", "settled"].includes(status) ? status : "unfinished",
+            outcome,
+          ]),
+        ]);
+      const needed = header(batch);
+      const expected = new Set<string>();
+      for (const row of await documents.list(PKG, "background-work")) {
+        if (row.kind !== "background-work") continue;
+        validateBackgroundJobRecord(row);
+        const job = asRecord(row.data),
+          input = asRecord(job.input),
+          resident = asRecord(input.catchup);
+        if (job.seed !== state.seed || !String(job.subjectId).startsWith("return:" + batch.id + ":")) continue;
+        const opportunity = String(job.subjectId).slice(("return:" + batch.id + ":").length);
+        if (
+          !batch.records?.some(
+            (record) => record.opportunityId === opportunity && !["rejected", "settled"].includes(record.status),
+          )
+        )
+          continue;
+        const revision = resident.captureRevision ?? input.captureRevision;
+        if (typeof revision !== "string") throw conflict("The saved request’s departure evidence is incomplete.");
+        expected.add(revision);
+      }
+      const saved = (await documents.list(PKG, CHECKPOINT))
+        .map((row) => storage.checkpointRow(row).value)
+        .filter((value): value is CheckpointData => !("deleted" in value) && storage.owns(value, state))
+        .sort((a, b) => b.at.localeCompare(a.at));
+      for (const checkpoint of saved) {
+        const source = (await storage.restoreCheckpoint(checkpoint)).find((row) => row.id === "villages-village");
+        if (!source) continue;
+        const data = asRecord(source.data);
+        if (data.seed !== state.seed || data.setupAt !== state.setupAt) continue;
+        const earlier = decodeReturnCatchup(data.returnCatchup, true, state);
+        const capture = earlier?.capture;
+        if (
+          !earlier?.batch ||
+          header(earlier.batch) !== needed ||
+          (recoverFirst &&
+            (!capture ||
+              capture.at !== batch.from ||
+              [...expected].some((revision) => revision !== returnCaptureRevision(capture)))) ||
+          (recoverSecond && !earlier.deferredCapture)
+        )
+          continue;
+        const root = await documents.getById(PKG, "villages-village");
+        const raw = readVillageRoot(root);
+        if (!raw || !root || raw.seed !== state.seed || raw.setupAt !== state.setupAt)
+          throw conflict("The Village changed during departure recovery.");
+        const current = decodeReturnCatchup(raw.returnCatchup, true, state);
+        if (
+          !current?.batch ||
+          recoverFirst !== !current.capture ||
+          recoverSecond !== !!current.deferredCaptureDamaged ||
+          current.batch.status !== batch.status ||
+          header(current.batch) !== needed
+        )
+          throw conflict("Catch-up changed during departure recovery.");
+        const savedTracking = asRecord(raw.returnCatchup);
+        if (
+          recoverSecond &&
+          (!earlier.deferredCapture ||
+            savedTracking.deferredCaptureRevision !== returnCaptureRevision(earlier.deferredCapture) ||
+            savedTracking.deferredReturnAt !== earlier.deferredReturnAt)
+        )
+          continue;
+        const repaired = {
+          ...savedTracking,
+          ...(recoverFirst ? { capture } : {}),
+          ...(recoverSecond ? { deferredCapture: earlier.deferredCapture } : {}),
+        };
+        decodeReturnCatchup(repaired, false, state);
+        if (
+          !(await documents.update({
+            id: root.id,
+            packageId: PKG,
+            expectedRevision: root.revision,
+            name: root.name,
+            description: root.description,
+            data: { ...raw, returnCatchup: repaired },
+            updatedAt: new Date().toISOString(),
+          }))
+        )
+          throw conflict("Catch-up changed during departure recovery.");
+        return;
+      }
+      throw conflict("No checkpoint matches this catch-up and its saved requests.");
+    });
+    await gate.commit(operationId, result.transaction);
+  }
   async function restore(id: string, operationId: string): Promise<RepairReview> {
     validateId(id);
     validateId(operationId);
@@ -1425,7 +1547,8 @@ export function createRepairService(ports: RepairPorts) {
       if (!("returnCatchup" in preserved)) delete data.returnCatchup;
       // A restored world cannot use an absence capture from the world it replaced.
       if (data.returnCatchup && typeof data.returnCatchup === "object")
-        delete (data.returnCatchup as { capture?: unknown }).capture;
+        for (const key of ["capture", "deferredCapture", "deferredCaptureRevision", "deferredReturnAt"] as const)
+          delete (data.returnCatchup as Record<string, unknown>)[key];
       for (const row of current) if (!wanted.has(row.id)) await documents.remove(PKG, row.id, row.revision);
       const savedHead = readMemoryHead(data.memoryHead);
       const payload = savedHead
@@ -1638,6 +1761,7 @@ export function createRepairService(ports: RepairPorts) {
     undo: owned(undo),
     createCheckpoint: owned(createCheckpoint),
     restore: owned(restore),
+    recoverDeparture: owned(recoverDeparture),
     deleteCheckpoint: owned(deleteCheckpoint),
     runScheduledCheckpoint: owned(runScheduledCheckpoint),
   };

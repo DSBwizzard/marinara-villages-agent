@@ -2,7 +2,7 @@ import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 // Test cases: repair/visitors, repair/npcs
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
 import { createActivationScope } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
-// Test cases: repair/review, repair/review-retirement, repair/review-cancel-race, repair/review-retirement-recovery, repair/people, repair/agenda, repair/checkpoints, repair/checkpoint-retention, repair/checkpoint-deletion, repair/snapshot-integrity, repair/recovery, repair/fences, repair/privacy, repair/domain-editors, repair/letter-fonts, repair/retained-scenes, repair/correction-retained, repair/restored-evidence, repair/scale, repair/http, repair/checkpoint-pages, repair/journal-integrity, repair/places
+// Test cases: repair/review, repair/review-retirement, repair/review-cancel-race, repair/review-retirement-recovery, repair/people, repair/agenda, repair/checkpoints, repair/checkpoint-retention, repair/catchup-departure, repair/checkpoint-deletion, repair/snapshot-integrity, repair/recovery, repair/fences, repair/privacy, repair/domain-editors, repair/letter-fonts, repair/retained-scenes, repair/correction-retained, repair/restored-evidence, repair/scale, repair/http, repair/checkpoint-pages, repair/journal-integrity, repair/places
 import assert from "node:assert/strict";
 import { authorSceneFixture } from "./helpers/village-storage.fixture.js";
 import { LETTER_FONTS } from "../packages/villages/src/shared/helpers/letter-fonts.js";
@@ -757,6 +757,55 @@ await runCase("repair/checkpoint-retention", async () => {
     "retained-10",
   );
 });
+await runCase("repair/catchup-departure", async () => {
+  const f = await fixture();
+  const from = "2026-09-10T08:00:00.000Z";
+  const until = "2026-09-10T10:00:00.000Z";
+  const { captureReturnContext } =
+    await import("../packages/villages/src/server/domain/rules/return-catchup-capture.js");
+  const { returnCaptureRevision } =
+    await import("../packages/villages/src/server/domain/rules/return-capture-revision.js");
+  await f.repo.mutateAuthority(
+    (state) => {
+      const deferredCapture = captureReturnContext(state, new Date(until));
+      state.returnCatchup = {
+        capture: captureReturnContext(state, new Date(from)),
+        deferredCapture,
+        deferredCaptureRevision: returnCaptureRevision(deferredCapture),
+        deferredReturnAt: "2026-09-10T12:00:00.000Z",
+        batch: {
+          id: "return-to-repair",
+          from,
+          until,
+          budgetDate: "2026-09-10",
+          opportunityLimit: 1,
+          status: "failed",
+          opportunities: [],
+          records: [],
+        },
+      };
+    },
+    { memories: true },
+  );
+  const before = await f.read();
+  await assert.rejects(f.api.recoverDeparture("return-to-repair", "recover-unneeded"), /does not need/);
+  await f.api.createCheckpoint("During catch-up", "return-checkpoint");
+  const root = f.rows.get("villages-village")!;
+  root.data.returnCatchup.capture.world = null;
+  root.data.returnCatchup.deferredCapture.world.seed = "different-village";
+  assert.equal((await f.read()).returnCatchup?.captureDamaged, true);
+  assert.equal((await f.read()).returnCatchup?.deferredCaptureDamaged, true);
+  await f.repo.mutateAuthority((state) => {
+    state.name = "The current Village";
+  });
+  assert.equal(f.rows.get("villages-village")!.data.returnCatchup.capture.world, null);
+  assert.equal(f.rows.get("villages-village")!.data.returnCatchup.deferredCapture.world.seed, "different-village");
+  await f.api.recoverDeparture("return-to-repair", "recover-return");
+  const recovered = await f.read();
+  assert.deepEqual(recovered.returnCatchup, before.returnCatchup);
+  assert.equal(recovered.name, "The current Village", "Only departure evidence is recovered.");
+});
+
 await runCase("repair/checkpoint-deletion", async () => {
   const f = await fixture();
   const checkpoint = await f.api.createCheckpoint("Delete me", "manual-delete");

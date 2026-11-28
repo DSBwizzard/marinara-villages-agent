@@ -984,10 +984,36 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
   const changed = structuredClone(fixture.state);
   changed.continuity.revision++;
   discoverReturnBatch(changed, new Date("2026-10-29T20:00:00.000Z"), "changed-absence");
+  assert.equal(
+    changed.returnCatchup!.batch!.opportunities!.length,
+    1,
+    "An unrelated history revision cannot suppress a grounded World review.",
+  );
+  const affected = structuredClone(fixture.state);
+  for (const venue of affected.venues) {
+    for (const zone of venue.zones ?? []) {
+      if (zone.kind === "exterior") continue;
+      const targetId = JSON.stringify([venue.id, zone.id]);
+      retainNativeFact(
+        affected,
+        {
+          id: "return-room-edit:" + targetId,
+          kind: "structure",
+          targetId,
+          revision: 1,
+          text: "The room now has a closed partition.",
+          witnesses: [],
+        },
+        at,
+        { room: { kind: "room", placeId: venue.id, zoneId: zone.id }, authoredRoomParagraph: true },
+      );
+    }
+  }
+  discoverReturnBatch(affected, new Date("2026-10-29T20:00:00.000Z"), "changed-room-absence");
   assert.deepEqual(
-    changed.returnCatchup!.batch!.opportunities,
+    affected.returnCatchup!.batch!.opportunities,
     [],
-    "A changed Room collection cannot stand in for the departure snapshot.",
+    "Changed room evidence cannot replace departure evidence.",
   );
   discoverReturnBatch(fixture.state, new Date("2026-10-29T20:00:00.000Z"), "absence");
   const batch = fixture.state.returnCatchup!.batch!;

@@ -10,6 +10,8 @@ await withBrowser(browser, async () => {
     await mockEngineLookups(page);
     let reads = 0;
     let retries = 0;
+    let agendaRetries = 0;
+    let recovered = 0;
     let agenda = null;
     let batch = {
       id: "batch",
@@ -33,6 +35,14 @@ await withBrowser(browser, async () => {
         retries++;
         batch = { ...batch, status: "running", issue: null };
         value = { batch };
+      } else if (path.endsWith("/background/catchup/agendas")) {
+        agendaRetries++;
+        agenda = { ...agenda, admissionPending: false };
+        value = { agenda };
+      } else if (path.endsWith("/repair/catchup/departure")) {
+        recovered++;
+        batch = { ...batch, issue: "preparation" };
+        value = {};
       } else if (path.endsWith("/background/catchup")) {
         if (++reads === 1) {
           await fulfill(route, { status: 500, json: { error: "Catch-up status is unavailable." } });
@@ -73,7 +83,12 @@ await withBrowser(browser, async () => {
     await expect(dialog).toBeHidden();
     await recovery.getByRole("button", { name: /Return to village/i }).click();
     await expect(dialog).toBeVisible();
-    batch.issue = "preparation";
+    if (width === 390) {
+      batch.issue = "authority";
+      await expect(dialog).toContainText("The saved departure needs recovery", { timeout: 8000 });
+      await dialog.getByRole("button", { name: "Recover departure", exact: true }).click();
+      assert.equal(recovered, 1);
+    } else batch.issue = "preparation";
     await expect(dialog).toContainText("Catch-up could not get started", { timeout: 8000 });
     await expect(dialog).not.toContainText("additional model request");
     await page.screenshot({ path: resolve(`.build-tmp/catchup-${width}.png`) });
@@ -149,6 +164,13 @@ await withBrowser(browser, async () => {
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     await expect(agendaWait).toContainText("Preparing today’s Agendas", { timeout: 8000 });
+    if (width === 390) {
+      agenda.admissionPending = true;
+      await expect(agendaWait).toContainText("Today’s Agendas need preparation", { timeout: 8000 });
+      await agendaWait.getByRole("button", { name: "Retry Agendas", exact: true }).click();
+      await expect(agendaWait).toContainText("Preparing today’s Agendas");
+      assert.equal(agendaRetries, 1);
+    }
     agenda = null;
     await expect(agendaWait).toBeHidden({ timeout: 8000 });
     await page.close();

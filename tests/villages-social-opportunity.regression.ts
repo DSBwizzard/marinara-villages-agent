@@ -15,7 +15,14 @@ import {
 } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
 import { createReturnCatchup } from "../packages/villages/src/server/features/background/return-catchup-service.js";
 import { backgroundSlotId } from "../packages/villages/src/server/domain/rules/background-revision.js";
-import { returnCatchupSubject } from "../packages/villages/src/server/domain/rules/return-catchup-authority.js";
+import {
+  returnCatchupSubject,
+  sameReturnVenue,
+} from "../packages/villages/src/server/domain/rules/return-catchup-authority.js";
+import {
+  reconcileSocialPlans,
+  settleElapsedMeetups,
+} from "../packages/villages/src/server/domain/rules/social-rules.js";
 import {
   discoverReturnBatch,
   recordReturnVisibility,
@@ -236,8 +243,39 @@ const changedKnowledge = {
 recordReturnVisibility(changedKnowledge, now);
 changedKnowledge.continuity = { ...changedKnowledge.continuity, revision: changedKnowledge.continuity.revision + 1 };
 discoverReturnBatch(changedKnowledge, afterTwoHours, "changed-memory-return");
-assert.equal(changedKnowledge.returnCatchup?.batch?.status, "completed");
-assert.match(changedKnowledge.returnCatchup?.batch?.reason ?? "", /continuity changed/i);
+assert.equal(
+  changedKnowledge.returnCatchup?.batch?.status,
+  "queued",
+  "Unrelated history must not dismiss a resident review.",
+);
+const affectedVenue = structuredClone(changedKnowledge);
+affectedVenue.venues[0]!.form = "An enlarged hall";
+assert.equal(sameReturnVenue(frozen, affectedVenue, planned.opportunities[0]!, now), false);
+changedKnowledge.venues[0]!.access!.revision++;
+assert.equal(sameReturnVenue(frozen, changedKnowledge, planned.opportunities[0]!, now), true);
+const elapsed = structuredClone(tracking);
+elapsed.residentPlans.selectedDate = "2026-10-26";
+elapsed.residentPlans.plans.push({
+  id: "elapsed-meetup",
+  dateKey: "2026-10-26",
+  startMinute: 1040,
+  endMinute: 1080,
+  kind: "meeting",
+  venueId: venue.id,
+  zoneId: planned.opportunities[0]!.zoneId!,
+  status: "planned",
+  followThrough: true,
+  actors: elapsed.villagers.map(({ characterId: id, incarnation }) => ({ id, incarnation })),
+  revisions: Object.fromEntries(elapsed.villagers.map(({ characterId }) => [characterId, "0".repeat(64)])),
+});
+reconcileSocialPlans(elapsed, afterTwoHours);
+assert.equal(elapsed.residentPlans.plans[0]!.status, "planned", "Clock maintenance retains a meet-up for settlement.");
+settleElapsedMeetups(elapsed, savedCapture, afterTwoHours, null);
+assert.equal(
+  elapsed.residentPlans.plans[0]!.status,
+  "missed",
+  "Without attendance evidence the return settles an elapsed appointment without a claim.",
+);
 let working = structuredClone(tracking);
 const dispatched: string[] = [];
 let beforeMutation: (() => void) | undefined;
@@ -268,6 +306,35 @@ assert.equal(
   afterTwoHours.toISOString(),
   "A completed visible return establishes a new boundary.",
 );
+working = structuredClone(tracking);
+const secondDeparture = new Date(afterTwoHours.getTime() + 10 * 60_000);
+const secondReturn = new Date(secondDeparture.getTime() + 60 * 60_000);
+let viewing = false;
+const repeatedReturn = createReturnCatchup({
+  readSnapshot: async () => structuredClone(working),
+  mutate: async (change: (state: typeof working) => void) => {
+    change(working);
+    return working;
+  },
+  queue: async () => {},
+  job: async () => null,
+  retryJob: async () => {},
+  hasPresence: () => viewing,
+  now: () => secondReturn,
+} as any);
+await repeatedReturn.recordVisible(secondDeparture, false);
+viewing = true;
+await repeatedReturn.prepare(secondReturn, "second-return");
+assert.equal(working.returnCatchup!.batch!.id, "grounded-return");
+assert.equal(coerceVillageState(working).returnCatchup!.deferredReturnAt, secondReturn.toISOString());
+working.returnCatchup!.batch!.records!.forEach((record) => {
+  record.status = "settled";
+});
+await repeatedReturn.advance();
+assert.equal(working.returnCatchup!.history!.at(-1)!.id, "grounded-return");
+assert.equal(working.returnCatchup!.batch!.from, secondDeparture.toISOString());
+assert.equal(working.returnCatchup!.batch!.until, secondReturn.toISOString());
+
 working = structuredClone(tracking);
 const racedBatch = working.returnCatchup!.batch!;
 racedBatch.status = "running";

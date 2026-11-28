@@ -549,6 +549,7 @@ export type ReturnCatchupCapture = {
   at: string;
   continuityRevision: number;
   episodeRevision: number;
+  evidence?: Record<string, string>;
   world: Pick<
     VillageState,
     | "seed"
@@ -594,6 +595,11 @@ export type VillageState = {
   /** Current work remains separate from the recent, terminal debug history. */
   returnCatchup?: {
     capture?: ReturnCatchupCapture;
+    captureDamaged?: true;
+    deferredCapture?: ReturnCatchupCapture;
+    deferredCaptureRevision?: string;
+    deferredCaptureDamaged?: true;
+    deferredReturnAt?: string;
     lastPresenceWallTime?: number;
     batch?: ReturnCatchupBatch;
     history?: ReturnCatchupBatch[];

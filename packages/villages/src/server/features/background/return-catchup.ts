@@ -12,6 +12,9 @@ export function prepareReturnCatchup(...args: Parameters<Service["prepare"]>) {
 export function recordReturnVisibility(...args: Parameters<Service["recordVisible"]>) {
   return binding.get().recordVisible(...args);
 }
+export function checkingReturnCatchup(): boolean {
+  return binding.maybe()?.checking() ?? false;
+}
 export function advanceReturnCatchup() {
   return binding.get().advance();
 }

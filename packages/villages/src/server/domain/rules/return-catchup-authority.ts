@@ -1,12 +1,45 @@
-import type { VillageState } from "../models/world.js";
+import type { ResidentPlanningOpportunity, VillageState } from "../models/world.js";
 import { planRoutineDays } from "./resident-agenda.js";
 import { localDateKey } from "./resident-planning.js";
 import { cloneVillageContext } from "./world-context-copy.js";
 import { agendaPersonalPlansPending, ordinaryAgendaBlocksFor } from "./agenda-week.js";
+import { canEnter } from "./social-rules.js";
+import { resolveVenueZone, venueZones } from "./venue-zones.js";
+import { memoryHash } from "./memory-integrity.js";
+import { structuralShape } from "./project-structure.js";
+import { accessibleVenueRoute } from "./venue-path.js";
 
 export const returnCatchupSubject = (batchId: string, opportunityId: string): string =>
   "return:" + batchId + ":" + opportunityId;
 export class ReturnOpportunityUnavailable extends Error {}
+
+export function sameReturnVenue(
+  historical: VillageState,
+  current: VillageState,
+  opportunity: ResidentPlanningOpportunity,
+  at: Date,
+): boolean {
+  const { venueId, zoneId, actorIds } = opportunity;
+  if (!venueId || !zoneId) return true;
+  const details = (world: VillageState) => {
+    const venue = world.venues.find((row) => row.id === venueId);
+    const zone = venue && resolveVenueZone(venue, zoneId);
+    if (!venue || !zone) return;
+    return {
+      form: venue.form,
+      constructionStatus: venue.constructionStatus,
+      layout: venueZones(venue).map(structuralShape),
+      room: [zone.description, zone.roomSpecification, zone.preparation?.status],
+      access: actorIds.map((id) => ({
+        room: canEnter(world, venueId, zoneId, id, at),
+        route: accessibleVenueRoute(world, venue, id, zoneId, at),
+      })),
+    };
+  };
+  const old = details(historical),
+    live = details(current);
+  return !!old && !!live && memoryHash(old) === memoryHash(live);
+}
 
 /** Current-day projection may roll over while the captured routine stays unchanged. */
 export function sameReturnResident(

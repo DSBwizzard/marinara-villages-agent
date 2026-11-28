@@ -14,6 +14,7 @@ import { connectionProblem } from "../../../shared/helpers/zone-contact.js";
 import { readZoneLayout } from "../../../shared/helpers/zone-layout.js";
 import { validTimeZone, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { RETURN_CATCHUP_HISTORY_LIMIT } from "../models/world.js";
+import { returnCaptureRevision } from "../rules/return-capture-revision.js";
 import { cloneReturnCapture } from "../rules/world-context-copy.js";
 import type {
   VillageAgenda,
@@ -1236,7 +1237,11 @@ function coercePendingDecisions(value: unknown): VillagePendingDecision[] {
     })
     .slice(-MAX_SIMULATION_RECORDS);
 }
-function decodeReturnCatchup(value: unknown): VillageState["returnCatchup"] {
+export function decodeReturnCatchup(
+  value: unknown,
+  holdDamagedDeparture = false,
+  owner?: { seed: string; setupAt: string },
+): VillageState["returnCatchup"] {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "object" || Array.isArray(value))
     throw new Error("The saved Village catch-up could not be read.");
@@ -1246,94 +1251,119 @@ function decodeReturnCatchup(value: unknown): VillageState["returnCatchup"] {
     (!Number.isSafeInteger(record.lastPresenceWallTime) || Number(record.lastPresenceWallTime) <= 0)
   )
     throw new Error("The saved Village presence time could not be read.");
-  if (record.capture !== undefined) {
-    if (!record.capture || typeof record.capture !== "object" || Array.isArray(record.capture))
-      throw new Error("The saved Village departure capture could not be read.");
-    const capture = record.capture as Record<string, unknown>;
-    if (!capture.world || typeof capture.world !== "object" || Array.isArray(capture.world))
-      throw new Error("The saved Village departure capture could not be read.");
-    const world = capture.world as Record<string, unknown>;
-    readResidentPlans(world.residentPlans);
-    readPlaceRegistry(world.worldPlaces);
-    if (
-      typeof capture.at !== "string" ||
-      !Number.isFinite(Date.parse(capture.at)) ||
-      Object.keys(capture).some((key) => !["at", "continuityRevision", "episodeRevision", "world"].includes(key)) ||
-      Object.keys(world).some(
-        (key) =>
-          ![
-            "seed",
-            "setupAt",
-            "foundedAt",
-            "timeZone",
-            "name",
-            "setting",
-            "worldName",
-            "worldRules",
-            "narrative",
-            "narrativeConsequence",
-            "eventAttempts",
-            "playerBackground",
-            "playerPersonaId",
-            "playerPersonaName",
-            "playerPersonaIdentity",
-            "playerIdentityRepair",
-            "playerPersonaMissing",
-            "villagers",
-            "venues",
-            "residences",
-            "projects",
-            "residentPlans",
-            "worldPlaces",
-            "opening",
-          ].includes(key),
-      ) ||
-      !Number.isSafeInteger(capture.continuityRevision) ||
-      Number(capture.continuityRevision) < 0 ||
-      !Number.isSafeInteger(capture.episodeRevision) ||
-      Number(capture.episodeRevision) < 0 ||
-      ![
-        "seed",
-        "setupAt",
-        "foundedAt",
-        "timeZone",
-        "name",
-        "setting",
-        "worldName",
-        "playerPersonaId",
-        "playerPersonaName",
-        "playerPersonaIdentity",
-      ].every((key) => typeof world[key] === "string") ||
-      typeof world.playerPersonaMissing !== "boolean" ||
-      !["villagers", "venues", "residences", "projects"].every((key) => Array.isArray(world[key])) ||
-      (world.timeZone !== "" && !validTimeZone(world.timeZone)) ||
-      !(world.villagers as unknown[]).every((value) => {
-        const resident = asRecord(value),
-          card = asRecord(resident.cardSnapshot);
-        return (
-          typeof resident.characterId === "string" &&
-          typeof resident.addedAt === "string" &&
-          typeof card.capturedAt === "string" &&
-          (resident.agenda == null || (typeof resident.agenda === "object" && !Array.isArray(resident.agenda)))
-        );
-      }) ||
-      !(world.venues as unknown[]).every((value) => {
-        const venue = asRecord(value);
-        return (
-          typeof venue.id === "string" &&
-          !!venue.occupancy &&
-          typeof venue.occupancy === "object" &&
-          (venue.zones === undefined || Array.isArray(venue.zones))
-        );
-      }) ||
-      (world.opening !== undefined &&
-        world.opening !== null &&
-        (typeof world.opening !== "object" ||
-          Array.isArray(world.opening) ||
-          (asRecord(world.opening).stage === "conversations" &&
-            (!Array.isArray(asRecord(world.opening).residentIds) || !Array.isArray(asRecord(world.opening).reveals)))))
-    )
-      throw new Error("The saved Village departure capture could not be read.");
+  function validateDeparture() {
+    if (record.capture !== undefined) {
+      if (!record.capture || typeof record.capture !== "object" || Array.isArray(record.capture))
+        throw new Error("The saved Village departure capture could not be read.");
+      const capture = record.capture as Record<string, unknown>;
+      if (!capture.world || typeof capture.world !== "object" || Array.isArray(capture.world))
+        throw new Error("The saved Village departure capture could not be read.");
+      const world = capture.world as Record<string, unknown>;
+      if (owner?.seed && owner.setupAt && (world.seed !== owner.seed || world.setupAt !== owner.setupAt))
+        throw new Error("The saved Village departure belongs to a different Village.");
+      readResidentPlans(world.residentPlans);
+      readPlaceRegistry(world.worldPlaces);
+      if (
+        typeof capture.at !== "string" ||
+        !Number.isFinite(Date.parse(capture.at)) ||
+        Object.keys(capture).some(
+          (key) => !["at", "continuityRevision", "episodeRevision", "evidence", "world"].includes(key),
+        ) ||
+        Object.keys(world).some(
+          (key) =>
+            ![
+              "seed",
+              "setupAt",
+              "foundedAt",
+              "timeZone",
+              "name",
+              "setting",
+              "worldName",
+              "worldRules",
+              "narrative",
+              "narrativeConsequence",
+              "eventAttempts",
+              "playerBackground",
+              "playerPersonaId",
+              "playerPersonaName",
+              "playerPersonaIdentity",
+              "playerIdentityRepair",
+              "playerPersonaMissing",
+              "villagers",
+              "venues",
+              "residences",
+              "projects",
+              "residentPlans",
+              "worldPlaces",
+              "opening",
+            ].includes(key),
+        ) ||
+        !Number.isSafeInteger(capture.continuityRevision) ||
+        Number(capture.continuityRevision) < 0 ||
+        !Number.isSafeInteger(capture.episodeRevision) ||
+        Number(capture.episodeRevision) < 0 ||
+        (capture.evidence !== undefined &&
+          (!capture.evidence ||
+            typeof capture.evidence !== "object" ||
+            Array.isArray(capture.evidence) ||
+            Object.entries(capture.evidence).some(([key, value]) => {
+              try {
+                const parts: unknown = JSON.parse(key);
+                return (
+                  !Array.isArray(parts) ||
+                  !parts.every((part) => typeof part === "string" && part.length > 0) ||
+                  !((parts[0] === "resident" && parts.length === 2) || (parts[0] === "room" && parts.length === 3)) ||
+                  typeof value !== "string" ||
+                  !/^[a-f0-9]{64}$/.test(value)
+                );
+              } catch {
+                return true;
+              }
+            }))) ||
+        ![
+          "seed",
+          "setupAt",
+          "foundedAt",
+          "timeZone",
+          "name",
+          "setting",
+          "worldName",
+          "playerPersonaId",
+          "playerPersonaName",
+          "playerPersonaIdentity",
+        ].every((key) => typeof world[key] === "string") ||
+        typeof world.playerPersonaMissing !== "boolean" ||
+        !["villagers", "venues", "residences", "projects"].every((key) => Array.isArray(world[key])) ||
+        (world.timeZone !== "" && !validTimeZone(world.timeZone)) ||
+        !(world.villagers as unknown[]).every((value) => {
+          const resident = asRecord(value),
+            card = asRecord(resident.cardSnapshot);
+          return (
+            typeof resident.characterId === "string" &&
+            typeof resident.addedAt === "string" &&
+            typeof card.capturedAt === "string" &&
+            (resident.agenda == null || (typeof resident.agenda === "object" && !Array.isArray(resident.agenda)))
+          );
+        }) ||
+        !(world.venues as unknown[]).every((value) => {
+          const venue = asRecord(value);
+          return (
+            typeof venue.id === "string" &&
+            !!venue.occupancy &&
+            typeof venue.occupancy === "object" &&
+            (venue.zones === undefined || Array.isArray(venue.zones))
+          );
+        }) ||
+        (world.opening !== undefined &&
+          world.opening !== null &&
+          (typeof world.opening !== "object" ||
+            Array.isArray(world.opening) ||
+            (asRecord(world.opening).stage === "conversations" &&
+              (!Array.isArray(asRecord(world.opening).residentIds) ||
+                !Array.isArray(asRecord(world.opening).reveals)))))
+      )
+        throw new Error("The saved Village departure capture could not be read.");
+    }
   }
   function validateBatch(value: unknown, historical = false) {
     if (!value || typeof value !== "object" || Array.isArray(value))
@@ -1398,7 +1428,7 @@ function decodeReturnCatchup(value: unknown): VillageState["returnCatchup"] {
         if (
           typeof row.id !== "string" ||
           !/^[a-zA-Z0-9-]{1,100}$/.test(row.id) ||
-          !["encounter", "routine", "world", "relationship"].includes(String(row.kind)) ||
+          !["encounter", "routine", "world", "relationship", "activity"].includes(String(row.kind)) ||
           typeof row.startsAt !== "string" ||
           !Number.isFinite(Date.parse(row.startsAt)) ||
           row.endsAt !== row.startsAt ||
@@ -1412,7 +1442,8 @@ function decodeReturnCatchup(value: unknown): VillageState["returnCatchup"] {
           typeof row.venueId !== "string" ||
           (row.kind === "encounter" &&
             (row.actorIds.length < 2 || !row.venueId || typeof row.zoneId !== "string" || !row.zoneId)) ||
-          (row.kind === "routine" && (row.actorIds.length !== 1 || !!row.venueId)) ||
+          ((row.kind === "routine" || row.kind === "activity") && (row.actorIds.length !== 1 || !!row.venueId)) ||
+          (row.kind === "activity" && row.endsAt !== batch.until) ||
           (row.kind === "relationship" &&
             (row.startsAt !== batch.until || !!row.venueId || row.zoneId !== undefined)) ||
           (row.kind === "world" && (!row.venueId || typeof row.zoneId !== "string" || !row.zoneId)) ||
@@ -1462,9 +1493,58 @@ function decodeReturnCatchup(value: unknown): VillageState["returnCatchup"] {
       ids.add(id);
     }
   }
-  const { capture, ...tracking } = record;
+  const {
+    capture,
+    deferredCapture,
+    deferredReturnAt,
+    captureDamaged: _savedDamage,
+    deferredCaptureDamaged: _savedDeferredDamage,
+    ...tracking
+  } = record;
   const result = structuredClone(tracking) as NonNullable<VillageState["returnCatchup"]>;
-  if (capture) result.capture = cloneReturnCapture(capture as import("../models/world.js").ReturnCatchupCapture);
+  let captureDamaged = false;
+  try {
+    validateDeparture();
+    if (
+      capture &&
+      result.batch &&
+      !["completed", "cancelled"].includes(result.batch.status) &&
+      result.batch.from !== undefined &&
+      asRecord(capture).at !== result.batch.from
+    )
+      throw new Error("The saved Village departure does not match its catch-up.");
+  } catch (error) {
+    if (!holdDamagedDeparture) throw error;
+    captureDamaged = true;
+  }
+  if (captureDamaged) {
+    if (!result.batch || ["completed", "cancelled"].includes(result.batch.status))
+      throw new Error("The saved Village departure capture could not be read.");
+    result.captureDamaged = true;
+  } else if (capture) result.capture = cloneReturnCapture(capture as import("../models/world.js").ReturnCatchupCapture);
+  try {
+    if (deferredCapture !== undefined)
+      result.deferredCapture = decodeReturnCatchup({ capture: deferredCapture }, false, owner)!.capture;
+    if (
+      record.deferredCaptureRevision !== undefined &&
+      (!result.deferredCapture || record.deferredCaptureRevision !== returnCaptureRevision(result.deferredCapture))
+    )
+      throw new Error("The saved second Village departure has changed.");
+    if (deferredReturnAt !== undefined) {
+      if (
+        typeof deferredReturnAt !== "string" ||
+        !Number.isFinite(Date.parse(deferredReturnAt)) ||
+        !result.deferredCapture ||
+        Date.parse(deferredReturnAt) <= Date.parse(result.deferredCapture.at)
+      )
+        throw new Error("The saved second Village absence could not be read.");
+      result.deferredReturnAt = deferredReturnAt;
+    }
+  } catch (error) {
+    if (!holdDamagedDeparture || !result.batch || ["completed", "cancelled"].includes(result.batch.status)) throw error;
+    delete result.deferredCapture;
+    result.deferredCaptureDamaged = true;
+  }
   return result;
 }
 function readZoneObservation(value: unknown): import("../models/world.js").ZoneObservation | undefined {
@@ -1490,7 +1570,7 @@ function readZoneObservation(value: unknown): import("../models/world.js").ZoneO
 
 export function coerceVillageState(
   value: unknown,
-  { applySpriteDefaults = true, preserveCapturedAgenda = false } = {},
+  { applySpriteDefaults = true, preserveCapturedAgenda = false, holdDamagedDeparture = false } = {},
 ): VillageState {
   const raw = asRecord(value);
   if (value != null && raw.version !== 20) throw new Error("Unsupported Village format. Start a fresh Village.");
@@ -1528,7 +1608,10 @@ export function coerceVillageState(
     eventAttempts: raw.eventAttempts
       ? (structuredClone(raw.eventAttempts) as VillageState["eventAttempts"])
       : undefined,
-    returnCatchup: decodeReturnCatchup(raw.returnCatchup),
+    returnCatchup: decodeReturnCatchup(raw.returnCatchup, holdDamagedDeparture, {
+      seed: asTrimmedString(raw.seed),
+      setupAt: asIsoString(raw.setupAt) ?? "",
+    }),
     narrative: readNarrativeState(raw.narrative),
     name: asTrimmedString(raw.name) || fallback.name,
     narrationStyle: coerceVillageNarrationStyle(raw.narrationStyle),

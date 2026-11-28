@@ -8,6 +8,27 @@ import { captureReturnContext, departureContinuityAvailable } from "./return-cat
 import { returnCatchupOpportunities } from "./return-catchup-opportunities.js";
 import { localDateKey, planningAllowance } from "./resident-planning.js";
 import { capturedSceneCalendar } from "./scene-calendar.js";
+import { activityMoments } from "./activity-followup.js";
+import type { VenueScene } from "../models/scene-model.js";
+import { settleElapsedMeetups } from "./social-rules.js";
+import { settleMissedInvitedVisit } from "./visitors.js";
+import type { ReturnCatchupCapture } from "../models/world.js";
+
+export function settleLocalReturn(
+  state: VillageState,
+  capture: ReturnCatchupCapture | undefined,
+  now: Date,
+  scene: VenueScene | null,
+) {
+  if (
+    !capture ||
+    now.getTime() - Date.parse(capture.at) < 60 * 60_000 ||
+    calendarReplay(state, new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone))
+  )
+    return;
+  settleElapsedMeetups(state, capture, now, scene);
+  settleMissedInvitedVisit(state, capture.at, now);
+}
 
 /** Retain recent finished accounts without copying departure snapshots or active work. */
 const HISTORY_BYTES = 512 * 1024;
@@ -66,7 +87,12 @@ export function appendReturnRelationshipRefresh(state: VillageState, batch: Retu
 }
 
 /** Discover a fixed return interval locally, before background work is admitted. */
-export function discoverReturnBatch(state: VillageState, now: Date, id: string): void {
+export function discoverReturnBatch(
+  state: VillageState,
+  now: Date,
+  id: string,
+  alreadyQueued: ReadonlySet<string> = new Set(),
+): void {
   const tracking = state.returnCatchup;
   const capture = tracking?.capture;
   const prior = tracking?.batch;
@@ -107,9 +133,36 @@ export function discoverReturnBatch(state: VillageState, now: Date, id: string):
       new Date(capture.at),
       now,
       opportunityLimit - Number(reservedBlurb),
-      residentEligible,
+      residentEligible || !!capture.evidence,
+      (opportunity) => departureContinuityAvailable(capture, state, opportunity),
     );
     opportunities = selected.opportunities;
+    if (opportunities.length < opportunityLimit - Number(reservedBlurb)) {
+      const activity = Object.values(capture.world.residentPlans.activities ?? {})
+        .toReversed()
+        .find((saved) => {
+          const live = state.residentPlans.activities?.[saved.id];
+          const ended = Date.parse(saved.endedAt);
+          return (
+            !alreadyQueued.has(saved.id) &&
+            live?.outcome === "pending" &&
+            saved.outcome === "pending" &&
+            ended <= now.getTime() &&
+            now.getTime() - ended <= 86_400_000 &&
+            activityMoments(state, live).length
+          );
+        });
+      if (activity)
+        opportunities.push({
+          id: activity.id,
+          kind: "activity",
+          startsAt: at,
+          endsAt: at,
+          actorIds: [activity.resident.id],
+          venueId: "",
+          facts: [],
+        });
+    }
     reason = reservedBlurb && !opportunities.length ? "Relationship blurbs are due on return." : selected.reason;
     if (!residentEligible) reason += " Continuity changed after departure.";
   }
