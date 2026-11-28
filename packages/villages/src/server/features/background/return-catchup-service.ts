@@ -37,7 +37,7 @@ type Ports = {
   settleScene?: () => Promise<boolean>;
   queueStartingHistory?: () => Promise<void>;
   withReturnAdmission?<T>(work: () => Promise<T>): Promise<T>;
-  stillSettled?: (activeId: string | undefined) => Promise<boolean>;
+  stillSettled?: (scene: VenueScene | null) => Promise<boolean>;
 };
 
 export async function existingReturnActivities(
@@ -90,7 +90,7 @@ export function createReturnCatchup(ports: Ports) {
     if (!scene && state.foundingPreparation?.status === "ready" && !startingHistoryReady(state))
       await ports.queueStartingHistory?.();
     const commit = async () => {
-      if (ports.stillSettled && !(await ports.stillSettled(scene?.id)))
+      if (ports.stillSettled && !(await ports.stillSettled(scene)))
         throw conflict("The saved Scene is still settling.");
       await mutate((state) => {
         const tracking = state.returnCatchup;

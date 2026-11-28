@@ -1712,7 +1712,8 @@ export function createSceneCommands({
       if (sceneWorkBusy(id) || hasVenueOperation(id)) return false;
       const scene = await readSession(id);
       for (const turn of scene.submissions) {
-        if (turn.acceptance.status === "pending") await processSavedExchange(id, turn.id, true);
+        if (turn.acceptance.status === "pending" || turn.acceptance.status === "held")
+          await processSavedExchange(id, turn.id, true);
       }
       const operation = (await readSession(id)).operation;
       if (operation && operation.status !== "complete" && recoveredReturnAttempts.get(id) !== operation.attemptId) {

@@ -899,13 +899,12 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     const pointer = await readActive();
     return pointer.sessionId ? readSession(pointer.sessionId) : null;
   };
-  const returnSceneStillSettled = async (id: string | undefined) => {
+  const returnSceneStillSettled = async (scene: Awaited<ReturnType<typeof readReturnScene>>) => {
     const pointer = await readActive();
-    return (
-      !pointer.settlingSourceId &&
-      (pointer.sessionId || undefined) === id &&
-      (!id || !backendWork.sceneFence.isBusy(id))
-    );
+    if (pointer.settlingSourceId || (pointer.sessionId || undefined) !== scene?.id) return false;
+    if (!scene) return true;
+    const latest = await readSession(scene.id);
+    return latest.sceneRevision === scene.sceneRevision && !backendWork.sceneFence.isBusy(scene.id);
   };
   const worldCoordination = createWorldCoordination({
     existingReturnActivities: (state, at) =>
@@ -914,7 +913,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
       const scene = await readReturnScene();
       return withReturnAdmission(async () => {
         if (
-          !(await returnSceneStillSettled(scene?.id)) ||
+          !(await returnSceneStillSettled(scene)) ||
           (scene?.operation && scene.operation.status !== "complete") ||
           scene?.submissions.some((turn) => turn.acceptance.status === "pending") ||
           scene?.pendingAccessClaim ||
