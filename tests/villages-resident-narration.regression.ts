@@ -1036,12 +1036,13 @@ await runCase("resident-narration/room-history-hop", () => {
     room = captured.room!,
     mara = continuityActor(f.state, "mara")!,
     player = continuityActor(f.state, "player")!,
-    first = { id: "room-origin", at, from: mara, to: player };
+    first = { id: "room-origin", at, from: mara, to: player },
+    exactWords = "A common room with a blue cup on the shelf and an oak table.";
   acceptResidentLetter(
     f.state,
     captured.context,
     first,
-    "The blue cup is on the shelf beside the oak table.",
+    exactWords,
     "room-origin",
     { keep: [], requires: [] },
     memoryHash("first existing opportunity"),
@@ -1062,7 +1063,7 @@ await runCase("resident-narration/room-history-hop", () => {
     f.state,
     next,
     { id: "room-descendant", at, from: mara, to: player },
-    "As I mentioned, the blue cup is on the shelf.",
+    exactWords,
     "room-descendant",
     { keep: [], requires: [] },
     memoryHash("second existing opportunity"),
@@ -1074,7 +1075,7 @@ await runCase("resident-narration/room-history-hop", () => {
     f.state,
     current,
     {
-      reflection: { actorId: "mara", text: "Mara privately considers moving the blue cup from its shelf." },
+      reflection: { actorId: "mara", text: exactWords },
       keep: [],
       requires: [],
     },
@@ -1085,7 +1086,7 @@ await runCase("resident-narration/room-history-hop", () => {
     f.state,
     current.context,
     { id: "same-room-descendant", at, from: mara, to: player },
-    "The blue cup remains on that shelf.",
+    exactWords,
     "same-room-descendant",
     { keep: [], requires: [] },
     memoryHash("existing room opportunity"),
@@ -1140,10 +1141,7 @@ await runCase("resident-narration/room-history-hop", () => {
       null,
       "room protection must survive actual fitted history in letters and private reflection",
     );
-  assert(
-    actorEpisodeView(reflected, f.state.continuity, mara, f.state.episodes)?.segments[0].text.includes("blue cup"),
-    "individual historical knowledge is distinct from GM room truth",
-  );
+  assert(reflected.segments[0].content.includes("blue cup"), "the original history remains available for playback");
   const before = structuredClone(f.state);
   assert.throws(
     () =>

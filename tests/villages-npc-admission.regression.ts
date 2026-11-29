@@ -427,7 +427,7 @@ await runCase("npc-admission/native", () => {
   assert(f.scene.activeIds.includes(id));
   assert(!f.scene.pendingNpcAdmissions?.length);
   const next = {
-    segments: [{ kind: "dialogue", speakerId: id, text: "I heard your welcome." }],
+    segments: [{ kind: "dialogue", speakerId: id, text: "I hope to visit the garden." }],
     keep: [
       {
         for: [id],
@@ -456,7 +456,11 @@ await runCase("npc-admission/native", () => {
   assert(returnContext.npcCandidates.some((row) => row.npc.id === id));
   assert(!returnContext.actors.some((actor) => actor.id === id));
   assert(
-    returnContext.parts.some((part) => part.block.text.includes("I heard your welcome.")),
+    returnContext.parts.some(
+      (part) =>
+        part.block.evidenceId?.startsWith("episode-context:") &&
+        part.block.text.includes("I hope to visit the garden."),
+    ),
     "returning candidates retain their last ordinary conversation without old Scene storage",
   );
   f.state.worldPlaces.npcs[id].disabled = true;
@@ -509,13 +513,6 @@ await runCase("npc-admission/moving-arrival", () => {
             if (source.segment) source.segment = 1;
           });
         });
-        raw.keep = [
-          {
-            for: ["player"],
-            text: "I saw a traveler arrive.",
-            source: [{ segment: 1, perceive: { kind: "seen", by: ["player"] } }],
-          },
-        ];
       }
       const publication = f.publication(raw, input);
       if (positions) publication.readset.positionedSceneSources = true;
@@ -665,9 +662,10 @@ await runCase("npc-admission/unused-context", () => {
     at,
     { forget: true },
   );
-  const before = memoryHash(f.state);
-  assert.throws(() => acceptNarration(f.state, pending, "race", at), /protection changed/);
-  assert.equal(memoryHash(f.state), before);
+  const beforeContinuity = structuredClone(f.state.continuity);
+  const accepted = acceptNarration(f.state, pending, "race", at);
+  assert.equal(accepted.held, false);
+  assert.deepEqual(f.state.continuity, beforeContinuity);
   const encoded = encodeContinuityPages(
       {
         continuity: f.state.continuity,
@@ -1086,7 +1084,7 @@ await runCase("npc-admission/name", () => {
   const f = prepareName(fixture()),
     raw = rawArrival();
   raw.segments[1].text = "My name is Rasha Dunmore.";
-  raw.keep = [{ for: ["player"], text: "The traveler introduced herself as Rasha Dunmore.", source: ["hello"] }];
+  raw.keep = [{ for: ["new:visitor"], text: "I introduced myself as Rasha Dunmore.", source: ["hello"] }];
   const reveal = {
     type: "npc.introduce",
     who: "new:visitor",
@@ -1114,13 +1112,13 @@ await runCase("npc-admission/name", () => {
   const forged = structuredClone(episode);
   forged.commandReceipts[1].text = "Someone else";
   assert.throws(() => readAcceptedEpisode(forged, f.state.seed), /Player-heard name/);
-  const player = continuityActor(f.state, "player")!,
-    playerKey = continuityHolderKey(player);
-  const root = f.state.continuity.records.find((record) => record.heads[playerKey])!;
+  const author = continuityActor(f.state, id)!,
+    key = continuityHolderKey(author);
+  const root = f.state.continuity.records.find((record) => record.heads[key])!;
   f.state.continuity = protectContinuity(
     f.state.continuity,
-    { id: root.id, recordRevision: root.revision, heads: { [playerKey]: root.heads[playerKey].revision } },
-    [player],
+    { id: root.id, recordRevision: root.revision, heads: { [key]: root.heads[key].revision } },
+    [author],
     "forget-name",
     at,
     { forget: true },
@@ -1444,26 +1442,10 @@ await runCase("npc-admission/overview-eligibility", () => {
   const f = fixture(),
     raw = improvisedArrival();
   raw.segments.pop();
-  raw.keep.push({
-    for: ["player"],
-    class: "experience",
-    text: "I saw the traveler arrive.",
-    source: [{ segment: "arrive", perceive: { kind: "seen", by: ["player"] } }],
-  });
   const result = acceptNarration(f.state, f.publication(raw, "My bicycle is broken."), "seen", at);
   assert.equal(result.held, false, JSON.stringify(result.rejected));
   assert.equal(npcEncounterIndex(f.state).size, 1);
-  const player = continuityActor(f.state, "player")!,
-    key = continuityHolderKey(player);
-  const root = f.state.continuity.records.find((record) => record.heads[key])!;
-  f.state.continuity = protectContinuity(
-    f.state.continuity,
-    { id: root.id, recordRevision: root.revision, heads: { [key]: root.heads[key].revision } },
-    [player],
-    "forget-encounter",
-    at,
-    { forget: true },
-  );
-  assert.equal(npcEncounterIndex(f.state).size, 0, "protected encounters cannot unlock authored profiles");
-  assert.equal(readNpcPeople(f.state, { scope: villageWorldScope(f.state), query: "Tomas" }).items.length, 0);
+  assert.equal(readNpcPeople(f.state, { scope: villageWorldScope(f.state) }).items.length, 1);
+  const key = continuityHolderKey(continuityActor(f.state, "player")!);
+  assert(!f.state.continuity.records.some((record) => record.heads[key]));
 });

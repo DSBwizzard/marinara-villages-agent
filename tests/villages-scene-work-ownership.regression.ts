@@ -406,10 +406,11 @@ try {
       f.scope.run(() => sceneWork().greetingTask("same")),
       undefined,
     );
+    const admissionReads = [...f.allReads];
     f.gate.resolve();
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(f.rows.get("villages-venue-visit-same").data.operation, undefined);
-    assert.ok(!f.allReads.includes("villages-village"));
+    assert.deepEqual(f.allReads, admissionReads, "the canceled admission performs no further storage work");
   } finally {
     f.gate.resolve();
     f.release();

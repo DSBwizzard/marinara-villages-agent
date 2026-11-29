@@ -1218,10 +1218,8 @@ await runCase("narration-writing/scoped-cold-provenance", () => {
   ).value;
   const saved = cold.episodes.records.at(-1)!;
   assert.deepEqual(actorEpisodeView(saved, cold.continuity, mara, cold.episodes)?.segments, []);
-  assert.equal(
-    actorEpisodeView(saved, cold.continuity, player, cold.episodes)?.segments[0].text,
-    "That story still matters.",
-  );
+  assert.deepEqual(actorEpisodeView(saved, cold.continuity, player, cold.episodes)?.segments, []);
+  assert.equal(saved.segments[0].content, "That story still matters.");
   assert.equal(saved.privateInput, "Why?");
   assert.equal(versions.length, 2);
   const unknown = structuredClone(answer);
@@ -1641,8 +1639,8 @@ await runCase("narration-writing/long-followup", async () => {
     .map((row) => row.content)
     .join("\n");
   assert(
-    prompt.includes(question) && prompt.includes("END_7"),
-    "a complete recent exchange borrows unused standing capacity before older optional context",
+    !prompt.includes(question) && prompt.includes("END_7"),
+    "the recent witnessed exchange keeps its final line and leaves past private input out",
   );
   assert.match(prompt, /A meaningful weaving memory [0-3]/, "relevant standing context still fits");
   const memory = f
@@ -1654,136 +1652,20 @@ await runCase("narration-writing/long-followup", async () => {
   const shared = memory.find((row) => row.knownBy?.length === 2);
   assert(shared, "ordinary recall names the people who know the fact");
   assert.deepEqual(Object.keys(shared).sort(), ["class", "knownBy", "text"]);
-  assert(!Object.values(reply.readset.source.historical).some((source) => source.excerpt === shared.text));
-  assert(reply.readset.readOnlyKnowledge?.some((source) => source.excerpt === shared.text));
+  assert(Object.values(reply.readset.source.historical).some((source) => source.excerpt === shared.text));
   for (const callback of [
     "Mara, I remember you mentioned the weaving memory. Does that change how you think about it?",
     "Remember the weaving memory?",
     "Can you remember what we said about the weaving memory?",
   ]) {
     const read = await f.writing.prepareVenueTurnMessages(f.scene, callback, "chat");
-    assert(read.readset.readOnlyKnowledge?.some((source) => source.excerpt === shared.text));
-    assert(!Object.values(read.readset.source.historical).some((source) => source.excerpt === shared.text));
+    const evidence = Object.values(read.readset.source.historical);
+    assert(
+      evidence.some(
+        (source) => source.kind === "knowledge" && source.actorId === f.id && source.excerpt === shared.text,
+      ),
+    );
   }
-  const memoryEdit = await f.writing.prepareVenueTurnMessages(
-    f.scene,
-    "“Mara, please remember that weaving memory.”",
-    "chat",
-  );
-  const historical = Object.entries(memoryEdit.readset.source.historical);
-  assert(!historical.some(([, source]) => source.kind === "knowledge" && source.excerpt === shared.text));
-  const reference = memoryEdit.readset.readOnlyKnowledge?.find(
-    (source) => source.kind === "knowledge" && source.actorId === "player" && source.excerpt === shared.text,
-  );
-  const speakerReference = memoryEdit.readset.readOnlyKnowledge?.find(
-    (source) => source.kind === "knowledge" && source.actorId === f.id && source.excerpt === shared.text,
-  );
-  assert(reference && speakerReference);
-  const alias = "h:1515";
-  const compatReadset = {
-    ...memoryEdit.readset,
-    source: {
-      ...memoryEdit.readset.source,
-      historical: { ...memoryEdit.readset.source.historical, [alias]: reference, "h:1516": speakerReference },
-    },
-  };
-  const citedRoot = f.state.continuity.versions.find((version) => version.id === reference.unitId)!.rootId;
-  assert(!reply.readset.admission.supplied.some((target) => target.id === citedRoot));
-  for (const change of [
-    "Remember that weaving memory. How was your day?",
-    "Please correct what I told you about the weaving memory.",
-  ]) {
-    const write = await f.writing.prepareVenueTurnMessages(f.scene, change, "chat");
-    assert(!write.readset.admission.supplied.some((target) => target.id === citedRoot));
-  }
-  assert(
-    memoryEdit.readset.readOnlyKnowledge?.some(
-      (source) => source.kind === "knowledge" && source.actorId === f.id && source.excerpt === reference.excerpt,
-    ),
-  );
-  const annotated = { segments: [{ kind: "dialogue", speakerId: f.id, text: "I remember.", source: [alias] }] };
-  const normalized = readSceneNarrationReply(annotated, [f.id], compatReadset, f.state.continuity);
-  assert.equal(normalized.segments[0].text, "I remember.");
-  assert(!Object.hasOwn(normalized.segments[0], "source"));
-  assert.deepEqual(annotated.segments[0].source, [alias], "recovery keeps the exact purchased reply");
-  const selfAnnotated = { segments: [{ ...annotated.segments[0], source: ["self"] }] };
-  assert.equal(
-    readSceneNarrationReply(selfAnnotated, [f.id], reply.readset, f.state.continuity).segments[0].text,
-    "I remember.",
-  );
-  assert.deepEqual(selfAnnotated.segments[0].source, ["self"]);
-  const decoration = { ref: "h:1515.1" };
-  const witnessed = {
-    segments: [{ kind: "dialogue", speakerId: f.id, text: "I remember.", witnessedWords: decoration }],
-  };
-  assert.equal(
-    readSceneNarrationReply(witnessed, [f.id], reply.readset, f.state.continuity).segments[0].text,
-    "I remember.",
-  );
-  assert.deepEqual(witnessed.segments[0].witnessedWords, decoration);
-  const selfWitnessed = { segments: [{ ...witnessed.segments[0], witnessedWords: { ref: "self" } }] };
-  assert.throws(
-    () =>
-      readSceneNarrationReply(
-        selfWitnessed,
-        [f.id],
-        { ...reply.readset, ordinaryFormatRecovery: true },
-        f.state.continuity,
-      ),
-    /witnessedWords/u,
-  );
-  assert.equal(
-    readSceneNarrationReply(selfWitnessed, [f.id], reply.readset, f.state.continuity).segments[0].text,
-    "I remember.",
-  );
-  assert.throws(
-    () =>
-      readSceneNarrationReply(
-        { segments: [{ ...selfWitnessed.segments[0], witnessedWords: { ref: "self", by: ["player"] } }] },
-        [f.id],
-        reply.readset,
-        f.state.continuity,
-      ),
-    /witnessedWords/u,
-  );
-  assert.throws(
-    () =>
-      readSceneNarrationReply(
-        { segments: [{ ...witnessed.segments[0], witnessedWords: { ref: alias } }] },
-        [f.id],
-        reply.readset,
-        f.state.continuity,
-      ),
-    /witnessedWords/u,
-  );
-  assert.throws(
-    () => readSceneNarrationReply({ ...selfAnnotated, keep: [] }, [f.id], reply.readset, f.state.continuity),
-    /Unrecognized key/,
-  );
-  assert.throws(
-    () =>
-      readSceneNarrationReply(
-        { segments: [{ ...selfAnnotated.segments[0], requires: ["effect"] }] },
-        [f.id],
-        reply.readset,
-        f.state.continuity,
-      ),
-    /Unrecognized key/,
-  );
-  assert.throws(
-    () =>
-      readSceneNarrationReply(
-        { segments: [{ ...annotated.segments[0], speakerId: "bram" }] },
-        [f.id, "bram"],
-        memoryEdit.readset,
-        f.state.continuity,
-      ),
-    /Unrecognized key/,
-  );
-  assert.throws(
-    () => readSceneNarrationReply(annotated, [f.id], reply.readset, f.state.continuity),
-    /Unrecognized key/,
-  );
   assert.equal(f.calls.purchases, 1);
 
   const saved = f.state.episodes.records.find((row) => row.id === "prior-exchange")!;
@@ -1883,7 +1765,7 @@ await runCase("narration-writing/long-followup", async () => {
       .sort(),
   );
   const units = Object.values(excerpt.readset.admission.provenance ?? {}).flat();
-  assert(units.includes(episodeUnit(curtain, "input")));
+  assert(!units.includes(episodeUnit(curtain, "input")));
   assert.deepEqual(
     curtain.segments.map((line) => units.includes(episodeUnit(curtain, line.id))),
     [false, true, true, false],

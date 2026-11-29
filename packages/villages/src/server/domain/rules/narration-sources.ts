@@ -673,7 +673,7 @@ function ordinarySpeechSpans(input: string) {
         end = start + quote[0].length - 2;
       const opener = quote[0][0],
         closer = opener === "“" ? "”" : '"';
-      const before = masked.slice(previous, quote.index);
+      const before = masked.slice(previous, quote.index).trimStart();
       previous = quote.index + quote[0].length;
       if (
         quote[0].at(-1) !== closer ||

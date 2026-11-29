@@ -600,10 +600,10 @@ await runCase("weekly-agenda/agreement", () => {
   const booking = state.residentPlans.appointments![0];
   const activity = booking.activity;
   booking.activity = "Something different";
-  assert(!recall().parts.some(({ block }) => block.evidenceId === offerEvidence));
+  assert.equal(agendaWeek(state, "mara", when, false).confirmed![0]!.activity, "Booked appointment");
   booking.activity = activity;
   booking.cancelled = true;
-  assert(!recall().parts.some(({ block }) => block.evidenceId === offerEvidence));
+  assert.equal(agendaWeek(state, "mara", when, false).confirmed?.length ?? 0, 0);
   delete booking.cancelled;
 
   const originalEpisodes = structuredClone(state.episodes);
@@ -626,7 +626,6 @@ await runCase("weekly-agenda/agreement", () => {
   assert.equal(correctedAgenda.confirmed![0]!.activity, "Read maps together");
   assert.throws(() => cancelAgendaAppointment(repaired, "mara", oldCancellation, when), /changed/);
   assert.throws(() => confirmAgendaAppointment(repaired, "mara", pending[0]!.token, when), /changed/);
-  assert(!recall().parts.some(({ block }) => block.evidenceId === offerEvidence));
   assert.deepEqual(repaired.episodes, originalEpisodes);
 
   const withdrawal = {

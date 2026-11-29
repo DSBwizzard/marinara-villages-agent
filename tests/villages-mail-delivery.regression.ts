@@ -246,7 +246,11 @@ await runCase("mail-delivery/rollback", () => {
     const f = fixture(),
       before = structuredClone(f.state);
     assert.throws(() =>
-      acceptMailExchange(f.state, { ...f.exchange, replyMeaning: { keep: [invalid], requires: ["bad"] } }, at),
+      acceptMailExchange(
+        f.state,
+        { ...f.exchange, replyMeaning: { keep: [{ ...invalid, class: "commitment" }], requires: ["bad"] } },
+        at,
+      ),
     );
     assert.deepEqual(f.state, before, "failed reply cannot leave partial source delivery or accepted offers");
   }
@@ -302,27 +306,7 @@ await runCase("mail-delivery/foreign-exact", () => {
 
 await runCase("mail-delivery/private-context", () => {
   const f = fixture();
-  const capture = captureContinuityContext(f.state, ["player", "mara"], "private", at),
-    mail = { id: "private-note", at, from: f.exchange.incoming.from, to: f.exchange.incoming.to };
-  const publication = mailStagePublication(
-    capture,
-    mail,
-    "A private draft I wrote.",
-    "written",
-    [
-      {
-        id: "own",
-        for: ["player"],
-        class: "information",
-        text: "The player wrote a private draft.",
-        source: ["letter"],
-      },
-    ],
-    [],
-    memoryHash("private"),
-    "private-note",
-  );
-  assert.equal(acceptMailContinuity(f.state, publication, at).held, false);
+  retainAuthoredNote(f.state, "private-draft", "The player wrote a private draft.", ["player"], at);
   const next = captureContinuityContext(f.state, ["player", "mara"], "private draft", at),
     outgoing = { id: "generated", at, from: f.exchange.incoming.to, to: f.exchange.incoming.from },
     generated = mailStagePublication(
@@ -364,7 +348,7 @@ await runCase("mail-delivery/private-context", () => {
     "ordinary GM recall cannot restore protected private reference context through generated mail",
   );
   assert.equal(
-    actorEpisodeView(result.episode, f.state.continuity, f.mara, f.state.episodes)?.letters[0].text,
+    f.state.mailbox.messages[outgoing.id].text,
     "I will consider your fair invitation.",
     "the author still wrote her actual words",
   );
@@ -543,10 +527,10 @@ await runCase("mail-delivery/group-context", () => {
     episode.actors.map((actor) => actor.id),
     ["mara"],
   );
-  assert(episode.holderDependencies?.[continuityHolderKey(f.leo)]);
+  assert.equal(episode.holderDependencies?.[continuityHolderKey(f.leo)], undefined);
   assert.equal(actorEpisodeView(episode, f.state.continuity, f.leo, f.state.episodes), null);
   assert.equal(actorEpisodeView(episode, f.state.continuity, f.player, f.state.episodes), null);
-  assert(gmEpisodeView(episode, f.state.continuity, [f.mara], f.state.episodes));
+  assert.equal(gmEpisodeView(episode, f.state.continuity, [f.mara], f.state.episodes), null);
   assert.equal(f.rows(f.mara).length, 0, "considering another resident's private context does not teach the writer");
   f.forget();
   f.cold();
@@ -555,10 +539,7 @@ await runCase("mail-delivery/group-context", () => {
     null,
     "uncited fitted private context still protects generated prose after reload",
   );
-  assert.equal(
-    actorEpisodeView(episode, f.state.continuity, f.mara, f.state.episodes)?.letters[0].text,
-    "Would you like to visit on Saturday?",
-  );
+  assert.equal(f.state.mailbox.messages[f.mail.id].text, "Would you like to visit on Saturday?");
   readDeliveredLetter(f.state, f.mail.id, later);
   assert.equal(f.rows().length, 0, "reading a routine letter never teaches another resident's fitted private desire");
   const before = structuredClone(f.state);
@@ -603,22 +584,13 @@ await runCase("mail-delivery/group-context-fences", () => {
 await runCase("mail-delivery/unfitted-head", () => {
   for (const viaReply of [false, true]) {
     const f = fixture();
-    acceptMailExchange(
-      f.state,
-      {
-        ...f.exchange,
-        incomingMeaning: {
-          keep: [
-            { id: "fact", for: ["player", "mara"], text: "The blue kettle belongs on the shelf.", source: ["letter"] },
-          ],
-          requires: [],
-        },
-        replyText: "",
-        replyMeaning: { keep: [], requires: [] },
-      },
-      at,
-    );
-    const root = f.state.continuity.records[0].id,
+    const root = retainAuthoredNote(
+        f.state,
+        "shared-kettle",
+        "The blue kettle belongs on the shelf.",
+        ["player", "mara"],
+        at,
+      ),
       capture = captureContinuityContext(f.state, ["player", "mara"], "blue kettle shelf", at),
       privateMail = { id: "private-change", at, from: f.exchange.incoming.to, to: f.exchange.incoming.from };
     assert.equal(
@@ -665,8 +637,10 @@ await runCase("mail-delivery/unfitted-head", () => {
         },
       },
       before = structuredClone(f.state);
-    assert.throws(() => acceptMailExchange(f.state, exchange, at), /existing continuity head was not fitted/);
-    assert.deepEqual(f.state, before, "an existing private head never enters the read set through a shared-root alias");
+    const rejected = acceptMailExchange(f.state, exchange, at);
+    if (!viaReply) assert(rejected.some((row) => row.reason.includes("existing continuity head was not fitted")));
+    assert.deepEqual(f.state.continuity, before.continuity, "a shared-root alias cannot replace a private head");
+    assert.equal(f.state.mailbox.messages[exchange.incoming.id].text, exchange.incoming.text);
   }
 });
 

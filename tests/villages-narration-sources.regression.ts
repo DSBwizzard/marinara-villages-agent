@@ -831,7 +831,7 @@ await runCase("narration-sources/subject-identity", async () => {
       protectedRoots: [],
     };
   const raw = {
-      for: ["player"],
+      for: ["mara"],
       class: "information",
       about: ["leo"],
       text: "Mara said Leo likes the river.",
@@ -840,7 +840,7 @@ await runCase("narration-sources/subject-identity", async () => {
     prepared = prepareNarrationKeep(raw, 0, emptyContinuity(), admission, captured),
     common = applyContinuityWrite(emptyContinuity(), prepared.write, prepared.admission),
     root = common.records[0],
-    playerKey = continuityHolderKey(playerHolder);
+    holderKey = continuityHolderKey(mara);
   assert.deepEqual(common.versions[0].about, [oldSubject]);
   assert(
     !root.heads[continuityHolderKey({ kind: "actor", ...oldSubject })],
@@ -871,7 +871,7 @@ await runCase("narration-sources/subject-identity", async () => {
       async (id) => packet.pages.get(id) ?? null,
     );
   Object.assign(world, cold.value);
-  const selected = selectActorContinuity(common, episodes, [playerHolder], at, {
+  const selected = selectActorContinuity(common, episodes, [mara], at, {
     query: "river",
     bytes: 4000,
     requiredIds: [],
@@ -882,12 +882,8 @@ await runCase("narration-sources/subject-identity", async () => {
     ["leo"],
     "an offstage replacement cannot inherit the subject's history",
   );
-  assert.deepEqual(
-    continuityMemoryLibrary(world, {}, at).entries[0].subjects,
-    [],
-    "known notes never attribute old subjects to replacements",
-  );
-  assert.deepEqual(continuityMemoryLibrary(world, { inspection: true }, at).entries[0].subjects, [
+  assert.deepEqual(continuityMemoryLibrary(world, {}, at).entries, [], "private notes need an actual disclosure");
+  assert.deepEqual(continuityMemoryLibrary(world, { inspection: true, characterId: "mara" }, at).entries[0].subjects, [
     { id: "leo", name: "Former resident" },
   ]);
   for (const repeat of [false, true]) {
@@ -896,7 +892,7 @@ await runCase("narration-sources/subject-identity", async () => {
         episodeId: "later-" + repeat,
         subjects: [{ id: "leo", incarnation: "new-leo" }],
       },
-      target = { id: root.id, recordRevision: root.revision, heads: { [playerKey]: root.heads[playerKey].revision } },
+      target = { id: root.id, recordRevision: root.revision, heads: { [holderKey]: root.heads[holderKey].revision } },
       nextAdmission = {
         ...admission,
         episodeId: later.episodeId,
@@ -943,16 +939,16 @@ await runCase("narration-sources/subject-identity", async () => {
     mixedTarget = {
       id: root.id,
       recordRevision: root.revision,
-      heads: { [playerKey]: root.heads[playerKey].revision, [continuityHolderKey(mara)]: 0 },
+      heads: { [holderKey]: root.heads[holderKey].revision, [continuityHolderKey(playerHolder)]: 0 },
     };
   const correctedSubject = protectContinuity(
     common,
     {
       id: root.id,
       recordRevision: root.revision,
-      heads: { [playerKey]: root.heads[playerKey].revision },
+      heads: { [holderKey]: root.heads[holderKey].revision },
     },
-    [playerHolder],
+    [mara],
     "correct-subject",
     at,
     { text: raw.text },
@@ -961,7 +957,7 @@ await runCase("narration-sources/subject-identity", async () => {
     const target = {
       ...mixedTarget,
       recordRevision: state.records[0].revision,
-      heads: { ...mixedTarget.heads, [playerKey]: state.records[0].heads[playerKey].revision },
+      heads: { ...mixedTarget.heads, [holderKey]: state.records[0].heads[holderKey].revision },
     };
     assert.throws(
       () =>
@@ -969,7 +965,7 @@ await runCase("narration-sources/subject-identity", async () => {
           state,
           {
             id: "mixed",
-            holders: [mara],
+            holders: [playerHolder],
             target,
             text: raw.text,
             about: mixedContext.subjects,
@@ -989,9 +985,9 @@ await runCase("narration-sources/subject-identity", async () => {
   }
   const mixed = structuredClone(common);
   mixed.versions.push({ ...structuredClone(mixed.versions[0]), id: "mixed-version", about: mixedContext.subjects });
-  mixed.records[0].heads[continuityHolderKey(mara)] = {
-    ...structuredClone(root.heads[playerKey]),
-    holder: mara,
+  mixed.records[0].heads[continuityHolderKey(playerHolder)] = {
+    ...structuredClone(root.heads[holderKey]),
+    holder: playerHolder,
     versionId: "mixed-version",
   };
   assert.throws(() => readContinuity(mixed, captured.seed), /subject identity changed/);
