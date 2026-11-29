@@ -4,7 +4,7 @@ import type { VillageAgenda, VillageAgendaBlock, VillageState, VillageVillager }
 import { AGENDA_NAP_ACTIVITY, fixedRestAgendaBlock, flexibleAgendaBlock } from "./agenda-flexibility.js";
 import { agendaDateKey, agendaReadyOn, agendaTracksDatedPlans, ordinaryAgendaBlocksFor } from "./agenda-week.js";
 import { AGENDA_WEEK_DAYS } from "../../../shared/contracts/agenda.js";
-import { validateRoutineDay } from "./owned-routine.js";
+import { scheduledTrespassDestination, validateRoutineDay } from "./owned-routine.js";
 import { routineVenues } from "./prompt-preset.js";
 import { accessibleVenueRoute } from "./venue-path.js";
 import { zoneActivityFits } from "./venue-presence.js";
@@ -181,7 +181,14 @@ export function hasUnfilledAgendaDate(
   return false;
 }
 
-export type WeeklyAgendaChoice = { activity: string; venueId: string; maxMinutes?: number; nap?: true };
+export type WeeklyAgendaChoice = {
+  activity: string;
+  venueId: string;
+  zoneId?: string;
+  trespass?: true;
+  maxMinutes?: number;
+  nap?: true;
+};
 
 export function weeklyChoiceBlock(
   choice: WeeklyAgendaChoice,
@@ -191,6 +198,7 @@ export function weeklyChoiceBlock(
   return {
     activity: choice.activity,
     venueId: choice.venueId,
+    ...(choice.trespass && choice.zoneId ? { zoneId: choice.zoneId, trespass: true as const } : {}),
     startMinute,
     endMinute: Math.min(
       endMinute,
@@ -207,6 +215,30 @@ function venueFits(state: VillageState, residentId: string, date: Date, block: V
   const venue = state.venues.find(({ id }) => id === block.venueId);
   const zone = venue && resolveVenueZone(venue, block.zoneId ?? "");
   if (!venue || !zone) return false;
+  if (block.trespass) {
+    let available = !!scheduledTrespassDestination(
+      state,
+      residentId,
+      block,
+      calendarAt(date, agendaDateKey(date), block.endMinute - 1),
+    );
+    return (
+      available &&
+      zoneActivityFits(
+        state,
+        [residentId],
+        venue.id,
+        (at) => {
+          available &&= !!scheduledTrespassDestination(state, residentId, block, at);
+          return available ? zone.id : undefined;
+        },
+        block.startMinute,
+        block.endMinute,
+        date,
+      ) &&
+      available
+    );
+  }
   const accessible = (at: Date) =>
     canOccupyZone(venue, zone, residentId, { at, environment: state.narrative }) &&
     accessibleVenueRoute(state, venue, residentId, zone.id, at);

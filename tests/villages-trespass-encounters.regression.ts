@@ -16,10 +16,15 @@ import {
 import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { applyAcceptedSceneDelta } from "../packages/villages/src/server/domain/rules/scene-delta.js";
-import { accessExits } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
+import { accessExits, captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
+import { agendaFixture } from "./helpers/agenda.fixture.js";
+import { agendaAt } from "../packages/villages/src/server/domain/rules/agenda-plan.js";
+import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
+import { villagePresence } from "../packages/villages/src/server/domain/rules/village-projections.js";
 import {
   prepareMovementParty,
   queueTrespassReaction,
+  scheduledActorTrespass,
   settleTrespassReaction,
 } from "../packages/villages/src/server/domain/rules/scene-trespass.js";
 import { publicSceneAuthority } from "../packages/villages/src/server/domain/rules/scene-public.js";
@@ -104,6 +109,52 @@ function nativeFixture(npc = false) {
   const accept = (raw: unknown) =>
     acceptNarration(state, { raw, readset, responseDigest: memoryHash(raw) }, "trespass-turn", at);
   return { state, venue, scene, input, accept, readset };
+}
+
+{
+  const { state, venue, scene } = nativeFixture();
+  const now = new Date(at);
+  state.timeZone = "UTC";
+  const resident = state.villagers.find((row) => row.characterId === "a")!;
+  resident.agenda = agendaFixture({
+    day: [
+      {
+        startMinute: 660,
+        endMinute: 780,
+        venueId: venue.id,
+        zoneId: "garden",
+        activity: "Checking the planters",
+        trespass: true,
+      },
+    ],
+  });
+  const reloaded = coerceVillageState(state);
+  const saved = reloaded.villagers.find((row) => row.characterId === "a")!;
+  assert.equal(agendaAt(saved.agenda, 720, now)?.trespass, true, "The saved Agenda retains the explicit entry.");
+  assert.equal(villagePresence(reloaded, 720, now).get("a")?.zoneId, "garden");
+
+  scene.zoneId = "garden";
+  scene.sceneAttendance = captureSceneAttendance(reloaded, venue.id, now);
+  const coldScene = coerceSession(scene);
+  assert.deepEqual(scheduledActorTrespass(coldScene, "a"), {
+    actorId: "a",
+    zoneId: "garden",
+    reason: "permission-required",
+  });
+  assert.ok(!accessExits(coldScene, reloaded, venue).some(({ actor }) => actor === "a"));
+  queueTrespassReaction(coldScene, true);
+  assert.equal(coldScene.trespassReaction, undefined, "Ordinary scheduled presence queues no paid reaction.");
+  coldScene.accompanying = [{ characterId: "a", zoneId: "common" }];
+  assert.equal(scheduledActorTrespass(coldScene, "a"), undefined, "A recorded Scene move takes precedence.");
+
+  const zone = reloaded.venues[0]!.zones!.find((entry) => entry.id === "garden")!;
+  zone.access!.memberIds = ["a"];
+  assert.equal(
+    captureSceneAttendance(reloaded, venue.id, now).occupants.find((row) => row.characterId === "a")?.scheduledTrespass,
+    undefined,
+  );
+  zone.closed = true;
+  assert.notEqual(villagePresence(reloaded, 720, now).get("a")?.zoneId, "garden");
 }
 
 for (const mode of ["aside", "private", "legacy", "malformed", "narration", "stop", "specific", "conflict"]) {

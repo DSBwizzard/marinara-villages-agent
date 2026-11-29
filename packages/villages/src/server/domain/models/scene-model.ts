@@ -35,7 +35,10 @@ export type VenueParticipant = { characterId: string; name: string; doing: strin
 export type SceneAttendance = {
   layout?: Pick<import("./world.js").VillageVenueZone, "id" | "kind" | "name" | "connectedTo">[];
   capturedAt: string;
-  occupants: (VenueParticipant & { zoneId: string })[];
+  occupants: (VenueParticipant & {
+    zoneId: string;
+    scheduledTrespass?: import("../../../shared/helpers/venue-access.js").TrespassReason;
+  })[];
 };
 export type VenueSubmission = {
   id: string;

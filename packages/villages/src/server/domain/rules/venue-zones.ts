@@ -63,6 +63,13 @@ export function zoneClosed(
     return project.lifecycle?.changedZoneIds.includes(zone.id) ?? false;
   });
 }
+export function physicallyUsableZone(state: VillageState, venue: VillageVenue, zone: VillageVenueZone, at: Date) {
+  return (
+    !zone.closed &&
+    !zoneClosed(state, venue, zone) &&
+    !ordinaryUseRestricted(state.narrative, at.toISOString(), venue.id, zone.id)
+  );
+}
 export function chooseAgendaZone(
   venue: VillageVenue,
   actorId: string,

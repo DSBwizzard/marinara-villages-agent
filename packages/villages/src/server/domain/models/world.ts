@@ -51,6 +51,7 @@ export type VillageAgendaBlock = {
   endMinute: number;
   venueId: string;
   zoneId?: string;
+  trespass?: true;
   activity: string;
 };
 /** One library card the village has adopted. */

@@ -77,7 +77,7 @@ export function recordAgendaChanges(state: VillageState, before: ReturnType<type
         for (const old of agendaBlocksFor(oldAgenda, date)) {
           if (changes.length >= MAX_AGENDA_CHANGES) break;
           const start = Math.max(old.startMinute, key === today ? minute : 0);
-          if (old.endMinute <= start || !scheduledAgendaActivity(old)) continue;
+          if (old.trespass || old.endMinute <= start || !scheduledAgendaActivity(old)) continue;
           const replacement = nowBlocks.find(
             (block) => block.startMinute < old.endMinute && block.endMinute > start && !sameActivity(old, block),
           );
@@ -89,7 +89,7 @@ export function recordAgendaChanges(state: VillageState, before: ReturnType<type
             startMinute: Math.max(start, replacement.startMinute),
             endMinute: Math.min(old.endMinute, replacement.endMinute),
             previous: old.activity,
-            ...(scheduledAgendaActivity(replacement) && old.activity !== replacement.activity
+            ...(!replacement.trespass && scheduledAgendaActivity(replacement) && old.activity !== replacement.activity
               ? { replacement: replacement.activity }
               : {}),
           });

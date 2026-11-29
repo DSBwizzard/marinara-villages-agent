@@ -4,10 +4,10 @@ import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState, VillageVenue, VillageVenueZone } from "../models/world.js";
 import { sceneAccessState, sceneLayoutVenue } from "./scene-layout.js";
 import { type AccessContext, evaluateZoneAccess } from "./venue-access.js";
-import { resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
+import { physicallyUsableZone, resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
+export { physicallyUsableZone } from "./venue-zones.js";
 import { conflict } from "./errors.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
-import { ordinaryUseRestricted } from "./narrative-environment.js";
 
 export type ContactDelivery = "voice" | "loud";
 export type ContactIntent = {
@@ -125,13 +125,6 @@ export function contactCanEnter(
       unavailable: zoneClosed(state, venue, zone),
       environment: state.narrative,
     }).allowed
-  );
-}
-export function physicallyUsableZone(state: VillageState, venue: VillageVenue, zone: VillageVenueZone, at: Date) {
-  return (
-    !zone.closed &&
-    !zoneClosed(state, venue, zone) &&
-    !ordinaryUseRestricted(state.narrative, at.toISOString(), venue.id, zone.id)
   );
 }
 

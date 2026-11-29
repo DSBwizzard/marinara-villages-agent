@@ -98,7 +98,7 @@ export function sceneAgendaContext(
     schedules
       .flatMap(({ actorId, blocks }) =>
         blocks
-          .filter((block) => block.startMinute >= start && scheduledAgendaActivity(block))
+          .filter((block) => !block.trespass && block.startMinute >= start && scheduledAgendaActivity(block))
           .map((block) => option(actorId, block, date)),
       )
       .toSorted((a, b) => a.time.startMinute - b.time.startMinute),
@@ -278,31 +278,33 @@ export function agendaWeek(world: VillageState, actorId: string, now: Date, insp
         source?: "told" | "agreed";
       })[] =
         inspect || shared
-          ? effective.map((block) => {
-              const activity =
-                !block.commitmentId &&
-                !resident.agenda?.repairedDays?.includes(date) &&
-                !authoredShifts.has(block.activity) &&
-                generatedActivities.has(block.activity)
-                  ? generatedAgendaActivityLabel(block.activity)
-                  : block.activity;
-              return {
-                ...block,
-                activity,
-                ...(activity !== block.activity ? { label: activity.split(",", 1)[0] } : {}),
-                ...(!inspect && block.commitmentId && privateAppointments.has(block.commitmentId)
-                  ? { activity: "Booked appointment", venueId: "", zoneId: undefined }
-                  : {}),
-                source: visible.find(
-                  (row) =>
-                    row.source === "agreed" &&
-                    row.id === block.commitmentId &&
-                    row.time.startMinute <= block.startMinute &&
-                    row.time.endMinute >= block.endMinute &&
-                    row.time.venueId === block.venueId,
-                )?.source,
-              };
-            })
+          ? effective
+              .filter((block) => inspect || !block.trespass)
+              .map((block) => {
+                const activity =
+                  !block.commitmentId &&
+                  !resident.agenda?.repairedDays?.includes(date) &&
+                  !authoredShifts.has(block.activity) &&
+                  generatedActivities.has(block.activity)
+                    ? generatedAgendaActivityLabel(block.activity)
+                    : block.activity;
+                return {
+                  ...block,
+                  activity,
+                  ...(activity !== block.activity ? { label: activity.split(",", 1)[0] } : {}),
+                  ...(!inspect && block.commitmentId && privateAppointments.has(block.commitmentId)
+                    ? { activity: "Booked appointment", venueId: "", zoneId: undefined }
+                    : {}),
+                  source: visible.find(
+                    (row) =>
+                      row.source === "agreed" &&
+                      row.id === block.commitmentId &&
+                      row.time.startMinute <= block.startMinute &&
+                      row.time.endMinute >= block.endMinute &&
+                      row.time.venueId === block.venueId,
+                  )?.source,
+                };
+              })
           : visible.map(({ time, activity, source }) => ({ ...time, activity, source }));
       const blocks = times.map(
         ({ startMinute, endMinute, activity, label, purpose, restKind, venueId, zoneId, source }) => {

@@ -1,9 +1,11 @@
 import { accessibleVenueRoute } from "./venue-path.js";
 import type { VillageAgendaBlock, VillageState, VillageVillager } from "../models/world.js";
 import { flexibleAgendaBlock, readAgendaPurpose, restingAgendaBlock } from "./agenda-flexibility.js";
-import { canOccupyZone, chooseAgendaZone, venueZones, zoneClosed } from "./venue-zones.js";
+import { canOccupyZone, chooseAgendaZone, physicallyUsableZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { hashString, VILLAGE_WEEKDAYS } from "./village-clock.js";
 import { calendarAt } from "../../../shared/helpers/zoned-date.js";
+import { isTrespassReason } from "../../../shared/helpers/venue-access.js";
+import { evaluateZoneAccess } from "./venue-access.js";
 
 export const INFLUENCE_CATEGORIES = [
   "rhythm",
@@ -380,7 +382,23 @@ export function routineDay(
   return result;
 }
 
-/** Local venue/zone admission; an invalid destination becomes the assigned living space. */
+/** Resolve the saved occupancy without simulating a crossing. */
+export function scheduledTrespassDestination(
+  state: VillageState,
+  residentId: string,
+  block: VillageAgendaBlock,
+  at: Date,
+) {
+  if (!block.trespass || !block.venueId || !block.zoneId) return;
+  const venue = state.venues.find(({ id }) => id === block.venueId);
+  const zone = venue?.zones?.find(({ id }) => id === block.zoneId);
+  if (!venue?.access || !zone?.access || zone.kind !== "restricted" || !physicallyUsableZone(state, venue, zone, at))
+    return;
+  const { allowed, reason } = evaluateZoneAccess(venue, zone, residentId, { at, environment: state.narrative });
+  if (allowed || isTrespassReason(reason)) return { zone, reason: isTrespassReason(reason) ? reason : undefined };
+}
+
+/** An invalid destination becomes the assigned living space. */
 export function validateRoutineDay(
   blocks: VillageAgendaBlock[],
   resident: VillageVillager,
@@ -393,12 +411,17 @@ export function validateRoutineDay(
     const accessContext = {
       at: calendarAt(date, dayKey(date), block.startMinute),
     };
+    const scheduled = block.trespass
+      ? scheduledTrespassDestination(state, resident.characterId, block, accessContext.at)
+      : undefined;
+    if (scheduled) return { ...block, zoneId: scheduled.zone.id };
     const zone =
       venue &&
       (block.zoneId
         ? venueZones(venue).find((item) => item.id === block.zoneId)
         : chooseAgendaZone(venue, resident.characterId, block, "", state, accessContext));
     if (
+      block.trespass ||
       !venue ||
       !zone ||
       venue.constructionStatus === "worksite" ||
@@ -410,6 +433,7 @@ export function validateRoutineDay(
         ...block,
         venueId: "",
         zoneId: undefined,
+        trespass: undefined,
         activity: "Taking care of their own affairs",
         purpose: "unplanned",
         flexible: true,

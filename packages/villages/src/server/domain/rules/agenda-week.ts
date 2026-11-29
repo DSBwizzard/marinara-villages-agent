@@ -103,6 +103,9 @@ export function completeAgendaWeek(
                 ? { restKind: row.restKind }
                 : {}),
               zoneId: typeof row.zoneId === "string" ? row.zoneId : undefined,
+              ...(row.trespass === true && venueId && typeof row.zoneId === "string" && row.zoneId
+                ? { trespass: true as const }
+                : {}),
               ...(row.essential === true ? { essential: true } : {}),
               ...(typeof row.commitmentId === "string" ? { commitmentId: row.commitmentId } : {}),
               flexible: row.flexible === true,

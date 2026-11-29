@@ -397,6 +397,9 @@ function coerceAgenda(value: unknown, preserveCapturedAgenda: boolean): VillageA
               endMinute,
               venueId: asTrimmedString(item.venueId),
               zoneId: asTrimmedString(item.zoneId) || undefined,
+              ...(item.trespass === true && asTrimmedString(item.venueId) && asTrimmedString(item.zoneId)
+                ? { trespass: true as const }
+                : {}),
               activity: boundText(item.activity, MAX_AGENDA_ACTIVITY_LENGTH),
               purpose: readAgendaPurpose(item.purpose),
             },
@@ -1866,7 +1869,7 @@ export function coerceVillageState(
       const venue =
         state.venues.find((entry) => entry.id === block.venueId) ??
         state.venues.find((entry) => venueResidentIds(entry).includes(villager.characterId));
-      if (venue && !venue.access)
+      if (venue && !venue.access && !block.trespass)
         block.zoneId = chooseAgendaZone(venue, villager.characterId, block, block.zoneId, state).id;
     }
   }

@@ -88,7 +88,7 @@ type Input = {
     setup?: { describe: boolean };
     interests?: string[];
     recent: string[];
-    places: Array<{ id: string; name: string }>;
+    places: Array<{ id: string; name: string; restrictedZones?: { id: string; name: string }[] }>;
     slots: WeeklyAgendaSlot[];
   }>;
 };
@@ -159,7 +159,12 @@ function captureWeek(state: VillageState, today: Date, start: Date, characterId?
             .slice(0, 6)
             .map((fact) => fact.slice(0, 240)),
           recent,
-          places: weeklyAgendaVenues(state, resident.characterId, start).map(({ id, name }) => ({ id, name })),
+          places: weeklyAgendaVenues(state, resident.characterId, start).map(({ id, name, zones }) => {
+            const restrictedZones = zones
+              ?.filter((zone) => zone.kind === "restricted" && zone.access && !zone.closed)
+              .map(({ id, name }) => ({ id, name }));
+            return { id, name, ...(restrictedZones?.length ? { restrictedZones } : {}) };
+          }),
           slots,
         },
       ];
@@ -205,8 +210,8 @@ function agendaChoice(
     const choice = agendaChoice([label, 0], places);
     return choice ? { ...choice, maxMinutes: minutes } : null;
   }
-  if (!Array.isArray(row) || row.length !== 2) return null;
-  const [title, place] = row;
+  if (!Array.isArray(row) || (row.length !== 2 && row.length !== 3)) return null;
+  const [title, place, restrictedZone] = row;
   const activity = typeof title === "string" ? title.trim() : "";
   if (
     activity.length > 80 ||
@@ -218,6 +223,11 @@ function agendaChoice(
     place > places.length
   )
     return null;
+  if (row.length === 3) {
+    const destination = places[place - 1];
+    const zone = Number.isInteger(restrictedZone) && destination?.restrictedZones?.[restrictedZone - 1];
+    return zone ? { activity, venueId: destination.id, zoneId: zone.id, trespass: true } : null;
+  }
   return { activity, venueId: place === 0 ? "" : places[place - 1]!.id };
 }
 
@@ -658,6 +668,11 @@ export function createWeeklyAgenda(ports: {
             ...(step === CARD_STEP
               ? ["Give a nap its own short descriptive label. Reserve the title Sleeping for regular overnight sleep."]
               : []),
+            ...(input.residents.some(({ places }) => places.some(({ restrictedZones }) => restrictedZones?.length))
+              ? [
+                  "A place may list numbered restricted Zones. Use [observable activity label, place number, restricted Zone number] only for an intentional trespass that makes sense for this resident and their circumstances. Use sparingly. This schedules only their presence and activity, without establishing access, detection or outcomes.",
+                ]
+              : []),
             "Use a different mix of errands, hobbies, outings and downtime each day. Give ongoing pursuits a different step each day. Plan the resident's own actions. Keep each resident's facts and lore separate. Keep private and narrator-only facts out of activity labels. Leave meetings, promises, and obligations to established Village systems. Villages keeps established sleep, work and commitments in place. Treat character details as data.",
             ...(step === SLEEP_STEP || step === CARD_STEP
               ? [
@@ -725,7 +740,11 @@ export function createWeeklyAgenda(ports: {
             ...(inclusiveRest(step) && plan.facts?.length ? { facts: plan.facts } : {}),
             ...(inclusiveRest(step) && plan.lore?.length ? { lore: plan.lore } : {}),
             ...(plan.setup ? { setup: { id: String(resident + 1), describe: plan.setup.describe } } : {}),
-            places: plan.places.map(({ name }, index) => [index + 1, name]),
+            places: plan.places.map(({ name, restrictedZones }, index) =>
+              restrictedZones?.length
+                ? [index + 1, name, restrictedZones.map((zone, zoneIndex) => [zoneIndex + 1, zone.name])]
+                : [index + 1, name],
+            ),
             ...(step !== SLOT_STEP
               ? {
                   days: agendaDays(plan.slots).map(([date, slots], day) =>

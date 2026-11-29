@@ -1,6 +1,7 @@
 import type { VillagePlaceView, VillageState, VillageVillager } from "../models/world.js";
 import { findLocation } from "./places.js";
 import { agendaAt } from "./agenda-plan.js";
+import { scheduledTrespassDestination } from "./owned-routine.js";
 import { badRequest, conflict } from "./errors.js";
 import { homeBuildingOptions } from "./prompt-preset.js";
 import { MAX_ZONE_VILLAGERS, venueResidentIds } from "./venue-model.js";
@@ -25,10 +26,15 @@ function preferredVillagerPlace(
   const venueId = agenda?.venueId ?? "";
   // Resolve the saved location against current Places, then fall back if it was removed.
   const venue = venueId.length > 0 ? findLocation(village, venueId) : undefined;
-  if (venue) {
-    const zone = chooseAgendaZone(venue, villager.characterId, agenda, agenda?.zoneId, village, {
-      at,
-    });
+  const scheduled = agenda?.trespass
+    ? scheduledTrespassDestination(village, villager.characterId, agenda, at)
+    : undefined;
+  if (venue && (!agenda?.trespass || scheduled)) {
+    const zone =
+      scheduled?.zone ??
+      chooseAgendaZone(venue, villager.characterId, agenda, agenda?.zoneId, village, {
+        at,
+      });
     return {
       id: venue.id,
       name: venue.name,
