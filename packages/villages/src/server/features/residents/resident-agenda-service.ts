@@ -66,6 +66,7 @@ export interface ResidentAgendaPorts {
   queueBackgroundJob: typeof queueBackgroundJob;
   backgroundJobSnapshot: typeof backgroundJobSnapshot;
   backgroundWorkSummaries: typeof backgroundWorkSummaries;
+  withCurrentJobWrite<T>(work: () => Promise<T>): Promise<T>;
   parseCompactFoundingCompletion: typeof parseCompactFoundingCompletion;
   proposeCompactFounding: typeof proposeCompactFounding;
   weeklyAgenda: Pick<
@@ -84,6 +85,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     queueBackgroundJob,
     backgroundJobSnapshot,
     backgroundWorkSummaries,
+    withCurrentJobWrite,
     parseCompactFoundingCompletion,
     proposeCompactFounding,
     weeklyAgenda,
@@ -293,32 +295,34 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       !(step.responseRef || step.response)
     )
       return false;
-    const job = await backgroundJobSnapshot("agenda", failed.subjectId);
-    if (
-      job?.status !== "failed" ||
-      job.id !== failed.id ||
-      job.instanceId !== failed.instanceId ||
-      job.attempt !== failed.attempt ||
-      job.replacement ||
-      job.seed !== failed.seed ||
-      job.revision !== failed.revision
-    )
-      return false;
-    let held = false;
-    await mutateVillageState((state) => {
-      held = false;
-      if (state.seed !== failed.seed || agendaRevision(state, failed.subjectId) !== failed.revision) return;
-      const agenda = state.villagers.find((entry) => entry.characterId === failed.subjectId)?.agenda;
-      if (!agenda) return;
-      if (!agenda.personalizationPending) {
-        held = !!agenda.personalizationFailure;
-        return;
-      }
-      agenda.personalizationPending = false;
-      agenda.personalizationFailure = "Couldn’t personalize the Agenda.";
-      held = true;
+    return withCurrentJobWrite(async () => {
+      const job = await backgroundJobSnapshot("agenda", failed.subjectId);
+      if (
+        job?.status !== "failed" ||
+        job.id !== failed.id ||
+        job.instanceId !== failed.instanceId ||
+        job.attempt !== failed.attempt ||
+        job.replacement ||
+        job.seed !== failed.seed ||
+        job.revision !== failed.revision
+      )
+        return false;
+      let held = false;
+      await mutateVillageState((state) => {
+        held = false;
+        if (state.seed !== failed.seed || agendaRevision(state, failed.subjectId) !== failed.revision) return;
+        const agenda = state.villagers.find((entry) => entry.characterId === failed.subjectId)?.agenda;
+        if (!agenda) return;
+        if (!agenda.personalizationPending) {
+          held = !!agenda.personalizationFailure;
+          return;
+        }
+        agenda.personalizationPending = false;
+        agenda.personalizationFailure = "Couldn’t personalize the Agenda.";
+        held = true;
+      });
+      return held;
     });
-    return held;
   }
 
   const agendaBackgroundHandler: Handler = {

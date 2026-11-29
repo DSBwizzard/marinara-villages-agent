@@ -681,6 +681,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     queueBackgroundJob,
     backgroundJobSnapshot,
     backgroundWorkSummaries,
+    withCurrentJobWrite: (work) => withRepairWork(() => villageRepository.withAuthorityLock(work)),
     parseCompactFoundingCompletion,
     proposeCompactFounding,
     weeklyAgenda,
