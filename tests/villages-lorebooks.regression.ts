@@ -498,7 +498,7 @@ async function main() {
   );
   const historical = recalled.parts.find((part) => part.block.evidenceId?.startsWith("episode-context:"));
   assert(historical, "The next Scene has eligible evidence from the earlier exchange");
-  assert.equal(JSON.parse(historical.block.text).interaction.inputWithheld, true);
+  assert.equal(JSON.parse(historical.block.text).interaction.gmPrivateInput, undefined);
   assert(!recalled.parts.some((part) => part.block.text.includes("vaultcipher")), "Previous private thoughts stay out");
   const keyed = ["harbor", "vaultcipher", "secretguild", "narratorsigil"];
   assert.deepEqual(

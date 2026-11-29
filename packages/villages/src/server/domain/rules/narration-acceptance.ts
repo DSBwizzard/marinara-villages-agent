@@ -339,7 +339,15 @@ export function acceptNarrationContinuity(
         proof.kind === "private" ||
         proof.kind === "knowledge" ||
         proof.perceptions.some((row) => row.channel === "private"),
-    ) || readset.readOnlyKnowledge?.some((proof) => proof.kind === "knowledge");
+    ) ||
+    readset.readOnlyKnowledge?.some((proof) => proof.kind === "knowledge") ||
+    episodeContextRooms({ actors: source.actors, room: readset.admission.room }, Object.keys(provenance)).some(
+      (room) =>
+        (!readset.admission.room || continuityHolderKey(room) !== continuityHolderKey(readset.admission.room)) &&
+        provenance[continuityHolderKey(room)]?.some(
+          (unit) => !heardHistorical.some(([, proof]) => continuitySourceUnit(proof) === unit),
+        ),
+    );
   for (const beat of reply.segments) {
     const id = source.labels[beat.id];
     const line = source.lines.find((row) => row.id === id)!;
@@ -773,15 +781,8 @@ export function acceptNarrationContinuity(
                 ),
             )) &&
           (!readset.taggedSceneReply ||
-            keep.sources.every(
-              (proof) =>
-                !withheldRecall.has(proof.unitId) ||
-                keep.write.offer ||
-                keep.write.accept ||
-                keep.write.closeOffer ||
-                keep.agenda ||
-                !["experience", "information", "open-matter"].includes(keep.write.class ?? "experience"),
-            )),
+            !keep.personal ||
+            keep.sources.every((proof) => !withheldRecall.has(proof.unitId))),
         "Memory evidence is no longer eligible",
       );
       if (keep.personal && readset.taggedSceneReply) effect.independent = true;

@@ -10,6 +10,8 @@ import {
 import { ModalDialog } from "../../shared/ModalDialog.js";
 import { connectionOptionsFrom } from "../../shared/presentation.js";
 import { VillageIcon } from "../../shared/VillageIcon.js";
+import { CopyErrorReport } from "../../shared/ErrorNotice.js";
+import { formatSupportReport, requestNotice, type SupportNotice } from "../../shared/support-report.js";
 import type { EngineConnectionRow, VillageConnectionOption } from "../../shared/types.js";
 
 const jobs = [
@@ -41,7 +43,7 @@ const CONNECTION_READ_TIMEOUT_MS = 15_000;
 export function useAgentConnections(enabled: boolean, viewing = false) {
   const [settings, setSettings] = useState<VillageConnectionSettings | null>(null);
   const [options, setOptions] = useState<VillageConnectionOption[]>([]);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<SupportNotice>();
   const [pending, setPending] = useState<ConnectionChoice | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [readFailed, setReadFailed] = useState(false);
@@ -79,14 +81,19 @@ export function useAgentConnections(enabled: boolean, viewing = false) {
         setSettings(chosen);
         setOptions(connectionOptionsFrom(Array.isArray(rows) ? rows : []));
         setReadFailed(false);
-        setError("");
+        setError(undefined);
       } catch (cause) {
         if (alive.current && generation.current === current && !controller.signal.aborted) {
           setReadFailed(true);
           setError(
             timeout.aborted
-              ? "Checking model connections timed out."
-              : messageFrom(cause, "This agent's connections could not be read."),
+              ? {
+                  action: "connection",
+                  message: "Checking model connections timed out.",
+                  diagnostic: { code: "TIMEOUT" },
+                  outcome: "readFailed",
+                }
+              : requestNotice(cause, "connection", messageFrom(cause, "Couldn’t read the AI connections.")),
           );
         }
       } finally {
@@ -107,7 +114,7 @@ export function useAgentConnections(enabled: boolean, viewing = false) {
     if (!enabled) {
       setSettings(null);
       setOptions([]);
-      setError("");
+      setError(undefined);
       setReadFailed(false);
       setRefreshing(false);
       return;
@@ -159,7 +166,7 @@ export function useAgentConnections(enabled: boolean, viewing = false) {
       saving.current = true;
       const current = ++generation.current;
       setPending(choice);
-      setError("");
+      setError(undefined);
       void (async () => {
         try {
           const next = await request<VillageConnectionSettings>("/connections", {
@@ -174,7 +181,7 @@ export function useAgentConnections(enabled: boolean, viewing = false) {
           if (alive.current && generation.current === current) {
             setReadFailed(true);
             setError(
-              messageFrom(cause, "That connection could not be saved. Check the saved connections before continuing."),
+              requestNotice(cause, "connection", "Couldn’t confirm the connection save. Check the saved connections."),
             );
           }
         } finally {
@@ -298,7 +305,8 @@ export function AgentConnectionsControls({
       data-founding-problem={founding ? "" : undefined}
       tabIndex={founding ? -1 : undefined}
     >
-      <span>{error}</span>
+      <span>{error.message}</span>
+      <CopyErrorReport report={formatSupportReport(error)} />
       {readFailed ? (
         <button type="button" onClick={() => refresh()}>
           Retry

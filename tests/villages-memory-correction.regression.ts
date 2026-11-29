@@ -241,8 +241,7 @@ await runCase("memory-correction/runtime", async () => {
     }
     assert.deepEqual(await f.read(), original);
     const evidence = await app.inject({ url: "/memories/inspect/" + f.id + "?characterId=aqua" });
-    assert.equal(evidence.statusCode, 200, evidence.body);
-    assert.equal(evidence.json().entry.text, originalText);
+    assert.equal(evidence.statusCode, 404, evidence.body);
   } finally {
     await app.close();
     release();

@@ -197,12 +197,20 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     },
     effects: SceneEffectResult[] = [],
     prepared = new Map<string, ReturnType<typeof prepareContinuityKeep>>();
+  const captured = publication.admission.provenance ?? {};
+  const writerKey = continuityHolderKey({ kind: "actor", ...mail.from });
   const exactOrigins = generated
     ? Object.values(publication.historical).filter(
-        (source) => source.excerpt.length >= 16 && text.includes(source.excerpt),
+        (source) =>
+          source.excerpt.length >= 16 &&
+          text.includes(source.excerpt) &&
+          captured[writerKey]?.includes(continuitySourceUnit(source)) &&
+          source.perceptions.some(
+            ({ actorId, channel }) =>
+              actorId === mail.from.id && (channel === "words" || channel === "sight" || channel === "private"),
+          ),
       )
     : [];
-  const captured = publication.admission.provenance ?? {};
   const letterLinks = citedContinuityProvenance(captured, exactOrigins);
   if (generated && roomContext) {
     const links = roomContext.provenance.filter((unit) => {
@@ -230,7 +238,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     ? (includesPrivateHistory && !completeOrigins.length && !Object.keys(exactLetterLinks).length) ||
       Object.entries(captured).some(
         ([key, units]) =>
-          (key !== continuityHolderKey({ kind: "actor", ...mail.from }) && !exactLetterLinks[key]?.length) ||
+          (key !== writerKey && !exactLetterLinks[key]?.length) ||
           units.some((unit) => continuityUnitBlocked(unit, new Set(blocked[key] ?? []))),
       ) ||
       Object.entries(letterLinks).some(([key, units]) =>

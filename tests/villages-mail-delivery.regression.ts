@@ -1,6 +1,7 @@
-// Test cases: mail-delivery/shared-optional-memory, mail-delivery/shared-offer, mail-delivery/frozen-reading, mail-delivery/rollback, mail-delivery/private-context, mail-delivery/prior-routine, mail-delivery/unfitted-head, mail-delivery/history-provenance, mail-delivery/autonomous, mail-delivery/recovery-time, mail-delivery/group-context, mail-delivery/group-context-fences
+// Test cases: mail-delivery/foreign-exact, mail-delivery/shared-optional-memory, mail-delivery/shared-offer, mail-delivery/frozen-reading, mail-delivery/rollback, mail-delivery/private-context, mail-delivery/prior-routine, mail-delivery/unfitted-head, mail-delivery/history-provenance, mail-delivery/autonomous, mail-delivery/recovery-time, mail-delivery/group-context, mail-delivery/group-context-fences
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
+import { retainAuthoredNote } from "./helpers/continuity.fixture.js";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { readPersonalMailInput } from "../packages/villages/src/server/domain/decoding/mailbox-codec.js";
 import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
@@ -269,6 +270,33 @@ await runCase("mail-delivery/rollback", () => {
     f.rows()[0].offer?.state,
     "accepted",
     "independent malformed learning does not destroy supported fiction",
+  );
+});
+
+await runCase("mail-delivery/foreign-exact", () => {
+  const f = fixture();
+  const privateWords = "I hid the ribbon beside the empty lantern after midnight.";
+  retainAuthoredNote(f.state, "private-ribbon", privateWords, ["player"], at);
+  const capture = captureContinuityContext(f.state, ["player", "mara"], "ribbon lantern", at);
+  assert(Object.values(capture.historical).some((source) => source.excerpt === privateWords));
+  const mail = { id: "foreign-exact", at, from: f.exchange.incoming.to, to: f.exchange.incoming.from };
+  const publication = mailStagePublication(
+    capture,
+    mail,
+    privateWords,
+    "written",
+    [],
+    [],
+    memoryHash("foreign-exact"),
+    "foreign-exact",
+  );
+  const result = acceptMailContinuity(f.state, publication, at);
+  assert(result.episode);
+  assert.equal(gmEpisodeView(result.episode, f.state.continuity, [f.mara], f.state.episodes), null);
+  assert.equal(
+    f.state.mailbox.messages[mail.id].text,
+    privateWords,
+    "the exact generated artifact stays in its native record",
   );
 });
 

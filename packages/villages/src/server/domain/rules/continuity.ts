@@ -388,7 +388,9 @@ function checkProtection(
               protection.sourceUnits.includes(continuityVersionUnit(version.id)) &&
               plain(version.text) === plain(write.text!),
           ),
-          "protected continuity text cannot be restored",
+          holder.kind === "room"
+            ? "protected Room text cannot be restored"
+            : "protected continuity text cannot be restored",
         );
       }
       if (record.id === write.target?.id) {
