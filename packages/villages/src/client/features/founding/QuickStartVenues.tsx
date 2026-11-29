@@ -44,6 +44,7 @@ export function QuickStartVenues({
   saveError,
   artworkFailure,
   problem,
+  reportProblem,
   problemAction,
   map,
   onSelect,
@@ -74,6 +75,7 @@ export function QuickStartVenues({
   saveError?: string;
   artworkFailure?: import("../../shared/support-report.js").SupportNotice;
   problem?: string;
+  reportProblem?: boolean;
   problemAction?: ReactNode;
   map?: ReactNode;
   onSelect(venue: SetupVenueDraft): void;
@@ -97,6 +99,18 @@ export function QuickStartVenues({
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [choiceError, setChoiceError] = useState("");
+  const venueProblem = (className?: string) =>
+    saveError || artworkFailure || reportProblem ? (
+      <ErrorNotice
+        className={className}
+        action={saveError ? "localDraft" : "draftVenue"}
+        message={saveError || artworkFailure || problem}
+      />
+    ) : problem ? (
+      <p className={className} role="alert">
+        {problem}
+      </p>
+    ) : null;
   const zoneBack = useRef<HTMLButtonElement>(null);
   const zoneList = useRef<HTMLElement>(null);
   const venueWorkspace = useRef<HTMLDivElement>(null);
@@ -666,15 +680,12 @@ export function QuickStartVenues({
                 />
               </fieldset>
             ) : null}
-            {choiceError ? <ErrorNotice action="draftVenue" message={choiceError} /> : null}
+            {choiceError ? <p role="alert">{choiceError}</p> : null}
             {focusIssue?.field === "sleep" &&
             issues.some((issue) => issue.venueId === selected.id && issue.field === "sleep") ? (
-              <ErrorNotice action="draftVenue" message={focusIssue.message} />
+              <p role="alert">{focusIssue.message}</p>
             ) : null}
-            <ErrorNotice
-              action={saveError ? "localDraft" : "draftVenue"}
-              message={saveError || artworkFailure || problem || ""}
-            />
+            {venueProblem()}
             {!saveError ? problemAction : null}
             {saveError && onRetrySaving ? (
               <button type="button" onClick={onRetrySaving}>
@@ -731,13 +742,7 @@ export function QuickStartVenues({
         <section className="villages-forging-card villages-quick-venue-list" aria-label="Venue list" hidden={open}>
           <h3>Venue list</h3>
           <div className="villages-venue-drawer-items">{cards}</div>
-          {!open ? (
-            <ErrorNotice
-              className="villages-venue-drawer-problem"
-              action={saveError ? "localDraft" : "draftVenue"}
-              message={saveError || artworkFailure || problem || ""}
-            />
-          ) : null}
+          {!open ? venueProblem("villages-venue-drawer-problem") : null}
           {!open && !saveError ? problemAction : null}
         </section>
       ) : !mobile && !onCloseVenue ? (
@@ -754,20 +759,12 @@ export function QuickStartVenues({
             </div>
           </header>
           <div className="villages-quick-zone-list">{cards}</div>
-          {!open ? (
-            <ErrorNotice
-              action={saveError ? "localDraft" : "draftVenue"}
-              message={saveError || artworkFailure || problem || ""}
-            />
-          ) : null}
+          {!open ? venueProblem() : null}
           {!open && !saveError ? problemAction : null}
         </section>
       ) : !open && (saveError || problem || problemAction) ? (
         <div className="villages-founding-map-notice">
-          <ErrorNotice
-            action={saveError ? "localDraft" : "draftVenue"}
-            message={saveError || artworkFailure || problem || ""}
-          />
+          {venueProblem()}
           {!saveError ? problemAction : null}
         </div>
       ) : null}

@@ -12,6 +12,7 @@ import { createFoundingDrafts } from "../packages/villages/src/server/features/f
 import { createFoundingSuggestSetupVenues } from "../packages/villages/src/client/features/founding/setup-controller.js";
 import { emptyFoundingWorkspace } from "../packages/villages/src/client/features/founding/villages-founding-workspace-state.js";
 import { readVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
+import { badRequest } from "../packages/villages/src/server/domain/rules/errors.js";
 import {
   readFoundingVenueDraftSource,
   readFoundingZoneIds,
@@ -355,7 +356,7 @@ function harness() {
     afterWrite: undefined as (() => void) | undefined,
     textBarrier: Promise.resolve(),
     imageBarrier: Promise.resolve(),
-    imageFails: false,
+    imageFailure: undefined as Error | undefined,
   };
   const ports: FoundingSuggestionsPorts = {
     villagesDocuments: () => documents,
@@ -384,7 +385,7 @@ function harness() {
       state.images++;
       assert.equal(records.get("villages-founding-suggestions").data.request.imageRequested, true);
       await state.imageBarrier;
-      if (state.imageFails) throw Error("Synthetic image failure");
+      if (state.imageFailure) throw state.imageFailure;
       return { id: "art", ref: "global-gallery:art", url: "/art.webp" };
     },
   };
@@ -411,12 +412,24 @@ function harness() {
 }
 {
   const h = harness();
-  h.state.imageFails = true;
+  h.state.imageFailure = new Error("Synthetic private image failure https://private.test");
   await h.service.requestFoundingSuggestions({ ...input, draftEntranceImage: true });
   const result = await h.settled();
   assert.equal(result.status, "complete");
   assert.deepEqual(result.result!.venues, [plan]);
-  assert.match(result.result!.imageError!, /Synthetic image failure/);
+  assert.equal(result.result!.imageError, "Couldn’t generate the Entrance artwork.");
+  assert.deepEqual(result.result!.imageDiagnostic, { code: "UNCLASSIFIED_IMAGE_FAILURE" });
+  assert.doesNotMatch(JSON.stringify(result.result), /Synthetic private image failure|private\.test/);
+  h.service.stop();
+}
+{
+  const h = harness();
+  h.state.imageFailure = badRequest("Synthetic private check detail", "IMAGE_REFERENCES_UNSUPPORTED");
+  await h.service.requestFoundingSuggestions({ ...input, draftEntranceImage: true });
+  const result = await h.settled();
+  assert.deepEqual(result.result!.venues, [plan]);
+  assert.deepEqual(result.result!.imageDiagnostic, { code: "IMAGE_REFERENCES_UNSUPPORTED" });
+  assert.doesNotMatch(JSON.stringify(result.result), /Synthetic private check detail/);
   h.service.stop();
 }
 {
@@ -432,7 +445,8 @@ function harness() {
   const result = await h.settled(restarted);
   assert.equal(result.status, "complete");
   assert.deepEqual(result.result!.venues, [plan]);
-  assert.match(result.result!.imageError!, /interrupted/);
+  assert.match(result.result!.imageError!, /Couldn’t confirm whether Entrance artwork finished/);
+  assert.deepEqual(result.result!.imageDiagnostic, { code: "ARTWORK_INTERRUPTED" });
   assert.equal(h.state.images, 0);
   restarted.stop();
 }
@@ -463,7 +477,7 @@ function harness() {
   const restarted = createFoundingSuggestions(h.ports);
   const result = await h.settled(restarted);
   assert.deepEqual(result.result!.venues, [plan]);
-  assert.match(result.result!.imageError!, /interrupted/);
+  assert.deepEqual(result.result!.imageDiagnostic, { code: "ARTWORK_INTERRUPTED" });
   await restarted.requestFoundingSuggestions({ ...input, draftEntranceImage: true });
   assert.deepEqual([h.state.texts, h.state.images], [1, 1]);
   restarted.stop();

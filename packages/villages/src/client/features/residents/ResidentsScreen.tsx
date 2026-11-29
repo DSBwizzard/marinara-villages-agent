@@ -196,7 +196,7 @@ export function ResidentsScreen({
     const agendaInspection = (
       <div className={`${ELEMENT_TAG}-agenda-actions${canRetryAgenda ? ` ${ELEMENT_TAG}-dossier-warning` : ""}`}>
         {canRetryAgenda ? (
-          <div className={`${ELEMENT_TAG}-agenda-warning-copy`} role="alert">
+          <div className={`${ELEMENT_TAG}-agenda-warning-copy`}>
             <ErrorNotice
               action="agenda"
               message={failureDetail || "Couldn’t refresh the Agenda."}

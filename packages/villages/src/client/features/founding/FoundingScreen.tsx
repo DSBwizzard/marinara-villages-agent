@@ -1197,6 +1197,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
           focusIssue={setupFocusIssue}
           saveError={draftSaveError || undefined}
           problem={setupProblem || (setupVenues.length ? venueShapeProblem : "")}
+          reportProblem={!!setupProblem && !inlineProblem}
           artworkFailure={controller.setupArtworkFailure}
           problemAction={
             venueConnectionUnavailable ? (
@@ -1208,7 +1209,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
           map={
             <>
               {map(true)}
-              {setupPlacementError ? <ErrorNotice action="founding" message={setupPlacementError} /> : null}
+              {setupPlacementError ? <p role="alert">{setupPlacementError}</p> : null}
             </>
           }
           onSelect={(venue) => {
@@ -1247,8 +1248,12 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
     };
     const reviewReplies = (
       <>
-        {reviewScene && (setupProblem || draftSaveError) ? (
-          <ErrorNotice action="founding" message={draftSaveError || setupProblem} />
+        {reviewScene && (draftSaveError || setupProblem) ? (
+          draftSaveError || !inlineProblem ? (
+            <ErrorNotice action={draftSaveError ? "localDraft" : "founding"} message={draftSaveError || setupProblem} />
+          ) : (
+            <p role="alert">{setupProblem}</p>
+          )
         ) : null}
         {reviewScene && draftSaveError ? (
           <button type="button" onClick={() => void retrySetupSaving()}>
@@ -1334,7 +1339,13 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
       (!inlineProblem || setupStep === FOUNDING_STEP.Review) &&
       !venueConnectionUnavailable &&
       setupStep !== FOUNDING_STEP.Venues ? (
-        <ErrorNotice action="founding" message={setupProblem} className={`${ELEMENT_TAG}-error`} />
+        inlineProblem ? (
+          <p className={`${ELEMENT_TAG}-error`} role="alert">
+            {setupProblem}
+          </p>
+        ) : (
+          <ErrorNotice action="founding" message={setupProblem} className={`${ELEMENT_TAG}-error`} />
+        )
       ) : null;
     const draftSaveNotice =
       draftSaveError && !reviewScene ? (

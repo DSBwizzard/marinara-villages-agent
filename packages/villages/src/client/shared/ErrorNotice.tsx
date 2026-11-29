@@ -50,13 +50,13 @@ type ErrorNoticeProps = Omit<ComponentPropsWithoutRef<"div">, "children"> & {
   diagnostic?: unknown;
 };
 
-export function ErrorNotice({ message, action, outcome, diagnostic, ...props }: ErrorNoticeProps) {
+export function ErrorNotice({ message, action, outcome, diagnostic, id, ...props }: ErrorNoticeProps) {
   if (!message) return null;
   const notice = typeof message === "string" ? { action, message, outcome, diagnostic } : message;
   if (!notice.message) return null;
   return (
     <div {...props}>
-      <p role="alert" style={{ margin: 0 }}>
+      <p id={id} role="alert" style={{ margin: 0 }}>
         {notice.message}
       </p>
       <CopyErrorReport report={formatSupportReport(notice)} />
