@@ -831,6 +831,8 @@ export type MemoryListEntry = {
   forgotten: boolean;
   playerCorrection: boolean;
 };
+export type SharedMemory = { id: string; lines: { id: string; text: string; at: string }[] };
+
 export type MemoryLibrary = {
   inspection: boolean;
   seed: string;

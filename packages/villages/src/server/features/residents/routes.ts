@@ -52,16 +52,6 @@ export function registerRelationshipRoutes(engine: FastifyInstance) {
       return fail(reply, error, "read known Wishes");
     }
   });
-  engine.get<{ Params: { characterId: string } }>("/villagers/:characterId/wishes/inspect", async (request, reply) => {
-    try {
-      const state = await readVillageState({ memories: true });
-      const resident = state.villagers.find((r) => r.characterId === request.params.characterId);
-      if (!resident) throw badRequest("Choose a resident.");
-      return { wishes: continuityWishes(state, resident.characterId, true, villageNow().toISOString()) };
-    } catch (error) {
-      return fail(reply, error, "inspect Wishes");
-    }
-  });
   engine.patch<{ Params: { characterId: string; wishId: string }; Body: { followed: boolean } }>(
     "/villagers/:characterId/wishes/:wishId/follow",
     async (request, reply) => {
@@ -287,7 +277,7 @@ export function registerResidentRoutes(engine: FastifyInstance) {
 export function registerAgendaRoutes(engine: FastifyInstance) {
   const app = engine;
 
-  app.get<{ Querystring: { characterId?: string; inspect?: string } }>("/agendas", async (request, reply) => {
+  app.get<{ Querystring: { characterId?: string } }>("/agendas", async (request, reply) => {
     try {
       if (request.query.characterId !== undefined) {
         reply.header("Cache-Control", "no-store");
@@ -295,7 +285,7 @@ export function registerAgendaRoutes(engine: FastifyInstance) {
           await readVillageState({ memories: true }),
           readCharacterId(request.query.characterId),
           villageNow(),
-          request.query.inspect === "true",
+          false,
         );
       }
       return { villagers: await buildVillageAgendas() };

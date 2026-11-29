@@ -191,6 +191,15 @@ export function decodeTaggedSceneReply(
   for (const value of content.split(/\r?\n/u)) {
     const line = value.trim();
     if (!line) continue;
+    const memoryTag = readset.memoryLinks?.length ? /^\[memory\]\s*:\s*(.*)$/iu.exec(line) : null;
+    if (memoryTag) {
+      const alias = memoryTag[1];
+      if (/^m:[0-9a-f]{12}$/u.test(alias)) {
+        if (anchor?.kind === "dialogue" && !anchor.memoryLink) anchor.memoryLink = alias;
+        continue;
+      }
+      if (!speakers.has("memory") && !resolveAlias("memory")) continue;
+    }
     if (line.startsWith("```")) break;
     const pendingCrossing =
       readset.groundedEntrance && anchor && anchor === crossingAnchor && !anchor.text ? anchor : undefined;

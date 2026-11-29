@@ -1,6 +1,7 @@
 import { readPlayerIdentity } from "./player-identity.js";
 import type {
   MemoryLibrary,
+  SharedMemory,
   MemoryListEntry,
   MemoryInspection,
   MemoryForgetRequest,
@@ -590,6 +591,54 @@ export function inspectContinuityRelationships(
           : {}),
       })),
     }));
+}
+
+export function sharedCharacterMemories(state: VillageState, characterId: string, at: string): SharedMemory[] {
+  const speaker = continuityActor(state, characterId);
+  const player = continuityActor(state, "player");
+  if (
+    !speaker ||
+    !player ||
+    characterId === "player" ||
+    !knownCardCharacters(state).some((actor) => actor.characterId === characterId)
+  )
+    throw notFound("That person's Memories are unavailable.");
+  const witnessed = state.episodes.records.filter(
+    (episode) =>
+      episode.memoryLinks?.length &&
+      episode.actors.some((actor) => actor.id === characterId && actor.incarnation === speaker.incarnation) &&
+      episode.actors.some((actor) => actor.id === player.id && actor.incarnation === player.incarnation),
+  );
+  if (!witnessed.length) return [];
+  const visible = new Map(projections(state, speaker, false, at).map((row) => [row.record.id, row]));
+  const versions = new Map(state.continuity.versions.map((version) => [version.id, version]));
+  const playerKey = continuityHolderKey(player);
+  const groups = new Map<string, SharedMemory>();
+  for (const episode of witnessed) {
+    for (const { lineId, memoryId, versionId } of episode.memoryLinks ?? []) {
+      const current = visible.get(memoryId);
+      const line = episode.segments.find((line) => line.id === lineId);
+      if (
+        !current ||
+        versions.get(versionId)?.rootId !== memoryId ||
+        !episode.grounding.some(
+          (proof) => proof.kind === "knowledge" && proof.actorId === characterId && proof.unitId === versionId,
+        ) ||
+        current.record.protection[playerKey]?.forgotten ||
+        !line ||
+        line.speakerId !== characterId ||
+        !line.heardBy.includes("player") ||
+        line.contactHidden ||
+        line.contactReport ||
+        (current.entry.playerCorrection && current.version.id !== versionId)
+      )
+        continue;
+      const memory = groups.get(memoryId) ?? { id: memoryId, lines: [] };
+      memory.lines.push({ id: lineId, text: line.content, at: line.at });
+      groups.set(memoryId, memory);
+    }
+  }
+  return [...groups.values()].sort((a, b) => b.lines.at(-1)!.at.localeCompare(a.lines.at(-1)!.at));
 }
 
 /** Every public count, cursor and revision depends only on this holder's visible projection. */

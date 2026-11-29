@@ -1,4 +1,3 @@
-import { clickCharacterTool } from "./fixtures/browser-diagnostics.mjs";
 import { mockEngineLookups, fulfill, abort } from "./fixtures/browser-diagnostics.mjs";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
@@ -242,7 +241,6 @@ await withBrowser(browser, async () => {
   await page.getByRole("button", { name: "← Return to village", exact: true }).click();
   await page.getByRole("button", { name: "People", exact: true }).click();
   await page.getByRole("button", { name: "Open Mara profile" }).click();
-  await clickCharacterTool(page, "Inspect");
   await expect(
     page.getByRole("region", { name: "Mara profile", exact: true }).getByText("Background work"),
   ).toHaveCount(0);

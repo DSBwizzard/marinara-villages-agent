@@ -74,22 +74,10 @@ import { useFoundingState } from "../features/founding/useFoundingState.js";
 import { useProjectsController } from "../features/projects/useProjectsController.js";
 import { useProjectsState } from "../features/projects/useProjectsState.js";
 import { useRepairController } from "../features/repair/useRepairController.js";
-import {
-  useApplyVillagerRefresh,
-  useForgetMemory,
-  useLoadAgendas,
-  useLoadMemoryLibrary,
-  usePreviewVillagerRefresh,
-  useRewriteAgenda,
-} from "../features/residents/actions.js";
+import { useApplyVillagerRefresh, useLoadAgendas, usePreviewVillagerRefresh } from "../features/residents/actions.js";
 import { calculatePersonaPortraitId, calculatePortraitWanted } from "../features/residents/calculations.js";
 import { FOUNDING_STEP } from "../features/founding/founding-steps.js";
-import {
-  useResidentAgendaPolling,
-  useResidentInspection,
-  useResidentsNameOfCharacter,
-  useResidentsStandingAt,
-} from "../features/residents/controller-hooks.js";
+import { useResidentsNameOfCharacter, useResidentsStandingAt } from "../features/residents/controller-hooks.js";
 import { useResidentsState } from "../features/residents/useResidentsState.js";
 import {
   usePersonaPortrait,
@@ -193,15 +181,10 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setPersonas,
     personaPortrait,
     setPersonaPortrait,
-    memoryLibrary,
-    setMemoryLibrary,
-    agendas,
     agendaRevision,
     setAgendas,
     personProfile,
     setPersonProfile,
-    profileInspection,
-    setProfileInspection,
     profileOrigin,
     spriteManagerId,
     setSpriteManagerId,
@@ -359,7 +342,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     profileOrigin,
     setError,
     setPersonProfile,
-    setProfileInspection,
     setScreen,
     setSpriteManagerId,
     spriteLeaveGuard,
@@ -572,44 +554,9 @@ export function useVillageController({ element }: { element: HTMLElement }) {
 
   const loadLorebooks = useLoadLorebooks(founding);
 
-  const loadMemoryLibrary = useLoadMemoryLibrary({
-    setError,
-    setMemoryLibrary,
-    worldScope: snapshot?.worldScope ?? "",
-  });
-
-  const forgetMemory = useForgetMemory({ loadMemoryLibrary, setBusy, setError });
-
-  /**
-   * Read what each villager is privately after.
-   *
-   * Read when the debug option is opened rather than carried on the snapshot,
-   * for the same reason the story and the conversation record are: it is a model
-   * call's worth of text per villager and nobody is looking at it while it is
-   * closed.
-   */
   const loadAgendas = useLoadAgendas({ setAgendas, setError, worldScope: snapshot?.worldScope ?? "", agendaRevision });
 
-  useResidentInspection({
-    visible,
-    loadAgendas,
-    personProfile,
-    profileInspection,
-    screen,
-  });
-
-  useResidentAgendaPolling({ visible, agendas, loadAgendas, personProfile, profileInspection, screen });
-
   const retryWork = useResidentsRetryWork({ loadAgendas, setSnapshot });
-
-  const rewriteAgenda = useRewriteAgenda({
-    currentSnapshotRef,
-    retryWork,
-    loadSnapshot,
-    setAgendas,
-    setBusy,
-    setError,
-  });
 
   useInitialVillageLoad({ visible: visible && !snapshot?.isFounded, loadSnapshot });
 
@@ -1265,7 +1212,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
 
   const draftPins: MapPin[] = calculateDraftPins(founding);
   const repairController = useRepairController(screen === "menu" && menuPage === "repair", async (kind) => {
-    setMemoryLibrary(null);
     setAgendas([]);
     await loadSnapshot();
     if (kind === "restore") {
@@ -1308,7 +1254,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     visible,
     returnCheck,
     addVenue,
-    agendas,
     applyVillagerRefresh,
 
     writing,
@@ -1338,7 +1283,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     exploreSheet,
     focusedProjectId,
     projectsController,
-    forgetMemory,
     foundVillage,
     generateSetupImage,
     generateSetupTownMap,
@@ -1349,14 +1293,12 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     keepPlaceImage,
     lastSceneEnding: scenes.lastSceneEnding,
     leaveVenue,
-    loadMemoryLibrary,
     loadSnapshot,
     loreTokenBudgetDraft,
     lorebookDraft,
     lorebooks: founding.lorebooks,
     lorebooksError: founding.lorebooksError,
     mailboxOpen: scenes.mailboxOpen,
-    memoryLibrary,
     menuPage,
     menuSection,
     connections,
@@ -1411,7 +1353,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     retrySavedScene,
     retrySetupSaving,
     retryWork,
-    rewriteAgenda,
     room,
     roomBusy: scenes.roomBusy,
     roomContactBoundary: scenes.roomContactBoundary,
@@ -1460,7 +1401,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setLoreTokenBudgetDraft,
     setLorebookDraft,
     setMailboxOpen: scenes.setMailboxOpen,
-    setMemoryLibrary,
     setMenuPage,
     setMovePrivateZoneId,
     setMoveTargetId,
@@ -1474,7 +1414,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setPlaceProblem,
     setPlacingProjectId,
     setPlayerMovePrivateZoneId,
-    setProfileInspection,
     loadProgressDebug,
     setRequestEdits,
     setResetArmed,

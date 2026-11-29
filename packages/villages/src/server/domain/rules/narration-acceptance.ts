@@ -11,6 +11,7 @@ import {
   continuityHolderKey,
   continuityProtectionUnits,
   continuitySourceUnit,
+  continuityViews,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
 import { dueRelationshipAnswers } from "./continuity-library.js";
@@ -19,7 +20,7 @@ import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
 import { narrationProtectionFingerprint } from "./narration-context.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
-import { prepareNarrationKeep } from "./narration-keep.js";
+import { prepareNarrationKeep, withoutPlayerMemory } from "./narration-keep.js";
 import {
   assertNarrationSourceOrder,
   bindNarrationReceipt,
@@ -577,8 +578,18 @@ export function acceptNarrationContinuity(
         !roomArray || Object.keys(note).every((field) => roomFactFields.has(field)),
         ACTOR_MEMORY_TARGETS_ROOM,
       );
+      const personal = readset.residentMemoriesOnly
+        ? withoutPlayerMemory(roomArray ? { ...note, for: "room" } : raw, state.continuity, (id) =>
+            source.historical[id]?.kind === "knowledge"
+              ? (state.continuity.versions.find((version) => version.id === source.historical[id].unitId)?.rootId ?? id)
+              : id,
+          )
+        : roomArray
+          ? { ...note, for: "room" }
+          : raw;
+      if (personal === null) continue;
       const keep = prepareNarrationKeep(
-        roomArray ? { ...note, for: "room" } : raw,
+        personal,
         index,
         state.continuity,
         admission,
@@ -1072,6 +1083,44 @@ export function acceptNarrationContinuity(
       .filter((id) => native.receipts[id])
       .map((id) => ["native:" + native.receipts[id].id, (native.sources[id] ?? []).map(continuitySourceUnit)]),
   );
+  const memoryLinks = reply.segments.flatMap((row, index) => {
+    if (row.kind !== "dialogue" || typeof row.memoryLink !== "string") return [];
+    const link = Array.isArray(readset.memoryLinks)
+      ? readset.memoryLinks.find((link) => link?.alias === row.memoryLink && link.actorId === row.speakerId)
+      : undefined;
+    const line = source.lines[index];
+    if (
+      !link ||
+      !line ||
+      line.contactHidden ||
+      line.contactReport ||
+      line.speakerId !== link.actorId ||
+      !line.heardBy.includes("player") ||
+      !["dialogue", "side", "whisper"].includes(line.kind ?? "")
+    )
+      return [];
+    const speaker = continuityActor(state, link.actorId);
+    const listener = continuityActor(state, "player");
+    if (
+      !speaker ||
+      !listener ||
+      !source.actors.some((actor) => actor.id === speaker.id && actor.incarnation === speaker.incarnation) ||
+      !source.actors.some((actor) => actor.id === listener.id && actor.incarnation === listener.incarnation)
+    )
+      return [];
+    const graph = episodeSourceGraph(state.episodes.records, speaker);
+    const known = continuityViews(
+      state.continuity,
+      speaker,
+      acceptedAt,
+      continuityProtectionUnits(state.continuity, speaker, graph),
+    );
+    if (!known.some((view) => view.id === link.memoryId && view.version.id === link.versionId)) return [];
+    const proof = bindNarrationSource({ segment: row.id }, source);
+    return proof.perceptions.some(({ actorId, channel }) => actorId === "player" && channel === "words")
+      ? [{ lineId: line.id, memoryId: link.memoryId, versionId: link.versionId }]
+      : [];
+  });
   const episode: AcceptedEpisode = {
     format: 1,
     id: source.episodeId,
@@ -1095,6 +1144,7 @@ export function acceptNarrationContinuity(
     segments: source.lines,
     grounding: [...grounding.values()],
     continuityVersionIds: versions.map((row) => row.id),
+    ...(memoryLinks.length ? { memoryLinks } : {}),
     offered: [
       ...readset.offered,
       ...readset.npcCandidates

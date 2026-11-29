@@ -7,26 +7,16 @@ import type { ResidentsState } from "./useResidentsState.js";
 
 import type { useApplyVillagerRefresh } from "./actions.js";
 
-import type { useForgetMemory } from "./actions.js";
-
-import type { useLoadMemoryLibrary } from "./actions.js";
-
 import type { usePreviewVillagerRefresh } from "./actions.js";
-
-import type { useRewriteAgenda } from "./actions.js";
 
 /** Values and actions used by ResidentsScreen; independent of shell implementation. */
 export type ResidentsScreenController = {
   readonly setMailboxOpen: (open: boolean) => void;
-  readonly agendas: ResidentsState["agendas"];
   readonly applyVillagerRefresh: ReturnType<typeof useApplyVillagerRefresh>;
   readonly busy: boolean;
   readonly element: HTMLElement;
   readonly error: string;
   readonly explorationReturnTab: React.RefObject<ExplorationTab>;
-  readonly forgetMemory: ReturnType<typeof useForgetMemory>;
-  readonly loadMemoryLibrary: ReturnType<typeof useLoadMemoryLibrary>;
-  readonly memoryLibrary: ResidentsState["memoryLibrary"];
   readonly openMenu: (tab: MenuPage) => void;
   readonly openVenue: (place: VillageVenue) => void;
   readonly personProfile: ResidentsState["personProfile"];
@@ -35,16 +25,13 @@ export type ResidentsScreenController = {
   readonly profileOrigin: ResidentsState["profileOrigin"];
   readonly refreshBusyId: ResidentsState["refreshBusyId"];
   readonly refreshPreviews: ResidentsState["refreshPreviews"];
-  readonly rewriteAgenda: ReturnType<typeof useRewriteAgenda>;
   readonly screen: "room" | "venue" | "home" | "menu" | "setup" | "preparing" | "person";
   readonly setExploreSheet: React.Dispatch<React.SetStateAction<ExplorationSheet | null>>;
   readonly setFocusedProjectId: (id: string) => void;
   readonly setFocusedRequestId: React.Dispatch<React.SetStateAction<string>>;
   readonly setHousingVenueId: React.Dispatch<React.SetStateAction<string>>;
-  readonly setMemoryLibrary: ResidentsState["setMemoryLibrary"];
   readonly setMenuPage: React.Dispatch<React.SetStateAction<import("../../shared/types").MenuPage>>;
   readonly setPersonProfile: ResidentsState["setPersonProfile"];
-  readonly setProfileInspection: ResidentsState["setProfileInspection"];
   readonly setScreen: React.Dispatch<
     React.SetStateAction<"room" | "venue" | "home" | "menu" | "setup" | "preparing" | "person">
   >;

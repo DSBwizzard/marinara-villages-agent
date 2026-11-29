@@ -1,4 +1,4 @@
-// Test cases: narration-writing/departed-speaker, narration-writing/connection-failure, narration-writing/single-request, narration-writing/open-offer-guidance, narration-writing/saved-replay, narration-writing/required-overflow, narration-writing/fitted-evidence, narration-writing/scoped-cold-provenance, narration-writing/advanced-clock-expiry, narration-writing/pending-request-model, narration-writing/arrival-routing, narration-writing/explicit-player-delivery, narration-writing/optional-facets, narration-writing/long-followup, narration-writing/history-prefix, narration-writing/required-evidence-bound, narration-writing/circumstance-provenance, narration-writing/learned-wish-initiative, narration-writing/subject-scope, narration-writing/activation-owner, narration-writing/empty-cast-npc, narration-writing/new-encounter
+// Test cases: narration-writing/departed-speaker, narration-writing/connection-failure, narration-writing/single-request, narration-writing/open-offer-guidance, narration-writing/saved-replay, narration-writing/required-overflow, narration-writing/fitted-evidence, narration-writing/scoped-cold-provenance, narration-writing/advanced-clock-expiry, narration-writing/pending-request-model, narration-writing/arrival-routing, narration-writing/explicit-player-delivery, narration-writing/optional-facets, narration-writing/long-followup, narration-writing/history-prefix, narration-writing/required-evidence-bound, narration-writing/circumstance-provenance, narration-writing/learned-wish-initiative, narration-writing/subject-scope, narration-writing/activation-owner, narration-writing/empty-cast-npc, narration-writing/new-encounter, narration-writing/shared-memory
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import {
@@ -58,6 +58,10 @@ import {
   encodeContinuityPages,
   decodeContinuityPagesSync,
 } from "../packages/villages/src/server/adapters/storage/continuity-pages.js";
+
+import { sharedCharacterMemories } from "../packages/villages/src/server/domain/rules/continuity-library.js";
+
+import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
 
 const at = "2026-11-09T12:00:00.000Z";
 function fixture(beforeRead?: () => void | Promise<void>, modelId = "fixture") {
@@ -2126,4 +2130,111 @@ await runCase("narration-writing/required-evidence-bound", async () => {
   );
   assert.equal(f.calls.purchases, 0, "a fit that cannot retain all required provenance never reaches the provider");
   assert.equal(f.checkpoints.size, 0);
+});
+
+await runCase("narration-writing/shared-memory", async () => {
+  const f = fixture(undefined, "deepseek-flash");
+  const instruction = "If a character recounts a detail from a supplied Memory";
+  const fPrompt = () =>
+    f
+      .messages()
+      .map(({ content }) => content)
+      .join("\n");
+  const turn = async (operation: string, content: string) => {
+    f.nextOperation(operation);
+    if (content.includes("MEMORY_ALIAS_PENDING")) {
+      const request = await f.writing.prepareVenueTurnMessages(
+        f.scene,
+        '"What happened with the lantern in the storm?"',
+        "chat",
+        undefined,
+        undefined,
+        true,
+      );
+      content = content.replaceAll("MEMORY_ALIAS_PENDING", request.readset.memoryLinks![0].alias);
+    }
+    f.respondWith(content);
+    const before = f.calls.purchases;
+    const publication = await f.writing.generate(
+      f.scene,
+      '"What happened with the lantern in the storm?"',
+      "chat",
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    assert.equal(f.calls.purchases, before + 1);
+    return publication;
+  };
+  const empty = await turn("no-memory-link", "[Mara]: How can I help?");
+  assert(!fPrompt().includes(instruction));
+  assert.equal(empty.readset.memoryLinks, undefined);
+  const older = structuredClone(empty.readset);
+  older.source.scene.participants = older.source.scene.participants.map((person) => ({ ...person, name: "Memory" }));
+  const named = decodeTaggedSceneReply("[Memory]: I brought it.", older);
+  assert.equal((named.value?.segments as { text: string }[])[0].text, "I brought it.");
+  retainNativeFact(
+    f.state,
+    {
+      id: "storm-lantern",
+      kind: "initialization",
+      targetId: f.id,
+      revision: 1,
+      text: "Aqua carried Mara's lantern during the storm after a private conversation about the missing heirloom.",
+      witnesses: [f.id],
+    },
+    at,
+  );
+  const known = await turn("find-memory-alias", "[Mara]: I remember that evening.");
+  const prompt = fPrompt();
+  const alias = /"memory":"(m:[0-9a-f]+)"/u.exec(prompt)?.[1];
+  assert(alias);
+  assert.equal(prompt.split(instruction).length - 1, 1);
+  assert.equal(known.readset.memoryLinks?.length, 1);
+  assert(!Object.hasOwn(known.readset.source.historical, alias));
+  const root = known.readset.memoryLinks![0].memoryId;
+  const two = await turn(
+    "share-memory-from-scene",
+    [
+      "[Mara]: Aqua held the lantern while I pulled the shutters closed.",
+      "[memory]: " + alias,
+      "[Mara]: I still remember how hard the rain came down.",
+      "[memory]: " + alias,
+      "[Mara]: There was a long pause afterward.",
+      "[memory]: m:99999999",
+      "[keep]: " +
+        JSON.stringify({
+          for: ["player"],
+          class: "experience",
+          text: "Player formed a personal Memory about the storm.",
+        }),
+    ]
+      .join("\n")
+      .replaceAll(alias, () => "MEMORY_ALIAS_PENDING"),
+  );
+  const result = acceptNarration(f.state, two, "shared-storm", two.readset.capturedAt);
+  assert(!result.held && result.episode);
+  assert.deepEqual(
+    result.episode.memoryLinks?.map(({ memoryId }) => memoryId),
+    [root, root],
+  );
+  assert.equal(result.episode.segments.length, 3);
+  assert.equal(result.episode.continuityVersionIds.length, 0);
+  const unwitnessed = structuredClone(result.episode);
+  const linkedLine = unwitnessed.segments.find(({ id }) => id === unwitnessed.memoryLinks![0].lineId)!;
+  linkedLine.heardBy = linkedLine.heardBy.filter((id) => id !== "player");
+  assert.throws(() => readAcceptedEpisode(unwitnessed, f.state.seed), /witnessed Scene line/u);
+  const speaker = continuityActor(f.state, f.id)!;
+  f.state.villagers = [
+    { characterId: f.id, incarnation: speaker.incarnation, cardSnapshot: { name: "Mara" } },
+  ] as never;
+  const shared = sharedCharacterMemories(f.state, f.id, at);
+  assert.equal(shared.length, 1);
+  assert.deepEqual(
+    shared[0].lines.map(({ text }) => text),
+    ["Aqua held the lantern while I pulled the shutters closed.", "I still remember how hard the rain came down."],
+  );
+  assert(!JSON.stringify(shared).includes("heirloom"));
+  assert.throws(() => sharedCharacterMemories(f.state, "player", at), /unavailable/u);
 });

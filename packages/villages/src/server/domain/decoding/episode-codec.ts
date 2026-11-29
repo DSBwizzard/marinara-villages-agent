@@ -52,6 +52,11 @@ const episode = z
     segments: z.array(z.unknown()).max(24),
     grounding: z.array(continuityEvidenceSchema).max(1024),
     continuityVersionIds: ids,
+    memoryLinks: z
+      .array(z.object({ lineId: id, memoryId: id, versionId: id }).strict())
+      .min(1)
+      .max(24)
+      .optional(),
     rejectedEffects: z
       .array(z.object({ id, reason: z.string().max(2000) }).strict())
       .min(1)
@@ -520,6 +525,23 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
   memoryRequire(memoryHash(lines) === memoryHash(value.segments), "invalid canonical episode segments");
   const units = new Map(value.segments.map((line) => [line.id, line]));
   memoryRequire(units.size === value.segments.length && !units.has("input"), "duplicate episode segment identity");
+  if (value.memoryLinks) {
+    memoryRequire(
+      !!value.sceneId &&
+        new Set(value.memoryLinks.map(({ lineId }) => lineId)).size === value.memoryLinks.length &&
+        value.memoryLinks.every(({ lineId }) => {
+          const line = units.get(lineId);
+          return (
+            line &&
+            !line.contactHidden &&
+            !line.contactReport &&
+            ["dialogue", "side", "whisper"].includes(line.kind ?? "") &&
+            line.heardBy.includes("player")
+          );
+        }),
+      "Memory link lacks its witnessed Scene line",
+    );
+  }
   for (const line of value.segments) {
     memoryRequire(
       ["narration", "dialogue", "side", "whisper"].includes(line.kind ?? "") &&
