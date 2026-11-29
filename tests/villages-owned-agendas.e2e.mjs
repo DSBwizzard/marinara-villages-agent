@@ -5,7 +5,11 @@ import { repairBrowserFixture, expect, noRepairScroll } from "./fixtures/repair-
 
 const browser = await chromium.launch({ headless: true });
 await withBrowser(browser, async () => {
-  for (const width of [1440, 390, 320]) {
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 720],
+    [320, 568],
+  ]) {
     const failed = {
       id: "agenda-job",
       instanceId: "agenda-instance",
@@ -17,12 +21,15 @@ await withBrowser(browser, async () => {
       attempt: 2,
       requests: 2,
     };
-    const fixture = await repairBrowserFixture(browser, width, 900, { jobs: [failed] });
+    const fixture = await repairBrowserFixture(browser, width, height, { mobile: width < 700, jobs: [failed] });
     const { page } = fixture;
     await page.getByRole("button", { name: "Repair Nora", exact: true }).click();
     await fixture.section("agenda");
-    await expect(page.getByRole("button", { name: /Meet Ellis/ })).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "The current schedule is still active" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Day planner", exact: true })).toBeVisible();
+    const activity = page.getByRole("button", { name: /Meet Ellis/ });
+    const pages = page.getByRole("navigation", { name: "Agenda pages", exact: true });
+    if (!(await activity.count())) await pages.getByRole("button", { name: /Next/ }).click();
+    await expect(activity).toBeVisible();
     const retry = page.getByRole("button", { name: "Retry Agenda", exact: true });
     await expect(retry).toBeVisible();
     const box = await retry.boundingBox();

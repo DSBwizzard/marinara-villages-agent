@@ -163,6 +163,7 @@ export type ReturnCatchupView = {
 
 export type AgendaCatchupView = {
   expired: boolean;
+  personalizing?: true;
   personalizationHeld?: true;
   completed: number;
   total: number;

@@ -37,8 +37,10 @@ import { configureVillagesRuntime } from "../packages/villages/src/server/entry/
 import { rollActiveAgendas } from "../packages/villages/src/server/features/residents/resident-agendas.js";
 import { previewVillageBurst } from "../packages/villages/src/server/features/settings/usage-preview.js";
 import { reconcileVillage } from "../packages/villages/src/server/features/world/village.js";
+import { assertTodayAgendas } from "../packages/villages/src/server/domain/rules/weekly-agenda.js";
 import {
   backgroundWorkSummaries,
+  recoverBackgroundWork,
   settleBackgroundWork,
   startBackgroundWork,
 } from "../packages/villages/src/server/jobs/background-work.js";
@@ -141,6 +143,7 @@ const records = new Map<string, any>();
 
 let calls = 0,
   fail = false,
+  loseFirstFailureAcknowledgement = false,
   lastOptions: any;
 const release = configureVillagesRuntime({
   isDebugAgentsEnabled: () => false,
@@ -166,6 +169,10 @@ const release = configureVillagesRuntime({
           revision: (records.get(value.id)?.revision ?? 0) + 1,
         };
         records.set(value.id, saved);
+        if (loseFirstFailureAcknowledgement && saved.data?.kind === "agenda" && saved.data.status === "failed") {
+          loseFirstFailureAcknowledgement = false;
+          throw new Error("Stopped after the first Agenda failure was saved.");
+        }
         return saved;
       },
     }),
@@ -538,7 +545,7 @@ async function main() {
     data: coerceVillageState(raw),
     revision: 1,
   });
-  const stop = startBackgroundWork();
+  let stop = startBackgroundWork();
   try {
     await rollActiveAgendas(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1, 12));
     await rollActiveAgendas(today);
@@ -730,13 +737,38 @@ async function main() {
     await settleBackgroundWork();
     assert.equal(calls, 4, "A failed job whose fallback write was interrupted is adopted without another request.");
     await mutateVillageState((value) => {
+      value.villagers[0]!.agenda = unwrittenVillageAgenda(today);
+    });
+    const canPlay = async () => assertTodayAgendas(await readVillageState(), today);
+    await canPlay();
+    loseFirstFailureAcknowledgement = true;
+    await clearVillagerAgenda("a", "restart-after-first-failure");
+    await settleBackgroundWork();
+    assert.equal(calls, 5);
+    const pendingRetry = (await backgroundWorkSummaries()).find(({ kind }) => kind === "agenda");
+    assert.equal(pendingRetry?.requests, 1);
+    assert.equal(pendingRetry?.status, "queued", "A saved allowance is pending while recovery catches up.");
+    await canPlay();
+    stop();
+    stop = startBackgroundWork();
+    await recoverBackgroundWork();
+    await settleBackgroundWork();
+    const recoveredFailure = (await backgroundWorkSummaries()).find(({ kind }) => kind === "agenda");
+    assert.equal(recoveredFailure?.status, "failed");
+    assert.equal(recoveredFailure?.requests, 2, "Restart reserves the one remaining automatic retry.");
+    assert.equal(calls, 6);
+    await canPlay();
+    await recoverBackgroundWork();
+    await settleBackgroundWork();
+    assert.equal(calls, 6, "Recovering the terminal failure never adds a third request.");
+    await mutateVillageState((value) => {
       value.villagers[0]!.agenda = null;
       value.backgroundPace = "off";
       value.setupAt = today.toISOString();
     });
     await reconcileVillage({ now: today });
     await settleBackgroundWork();
-    assert.equal(calls, 4, "Missing agendas cannot admit a paid request");
+    assert.equal(calls, 6, "Missing agendas cannot admit a paid request");
     assert.equal((await readVillageState({ memories: true })).villagers[0]!.agenda, null);
   } finally {
     stop();

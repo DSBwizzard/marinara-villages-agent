@@ -256,7 +256,6 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
         seed: village.seed,
         characterId,
         foundingContract: founding ? 1 : undefined,
-        ...(founding ? {} : { initialPersonalization: true }),
         revision,
         ...(weekPlan ? { weekPlan } : {}),
         context: {

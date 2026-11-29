@@ -459,7 +459,6 @@ export function VillagerDossier({
                             <div className={`${P}-dossier-sheet`}>
                               <WeeklyAgenda
                                 actorId={navigation.actorId}
-                                inspect={false}
                                 refresh={`${villageDate}:${backgroundRevision}:${focusRevision}:${revision}`}
                                 request={request}
                                 date={agendaDate}

@@ -267,6 +267,11 @@ export function ReturnCatchup({
         Open Repair
       </button>
     </>
+  ) : agenda?.personalizing ? (
+    <>
+      <strong>{agenda.automaticRetryReason ? "Retrying Agenda personalization" : "Personalizing Agendas"}</strong>
+      {agenda.automaticRetryReason ? <small>{agenda.automaticRetryReason}</small> : null}
+    </>
   ) : agenda ? (
     <>
       <strong>

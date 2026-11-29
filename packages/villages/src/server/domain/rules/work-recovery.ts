@@ -128,6 +128,21 @@ export function rejectedBackgroundStep(job: Job): number | null {
     : null;
 }
 
+export function initialAgendaPersonalization(job: Job): boolean {
+  if (job.kind !== "agenda" || !record(job.input)) return false;
+  const { characterId, foundingContract, weekActionId, weekPlan } = job.input;
+  if (characterId !== job.subjectId || foundingContract === 1 || typeof weekActionId === "string") return false;
+  return (
+    weekPlan === undefined ||
+    (record(weekPlan) &&
+      record(weekPlan.bootstrap) &&
+      Array.isArray(weekPlan.residents) &&
+      weekPlan.residents.length === 1 &&
+      record(weekPlan.residents[0]) &&
+      weekPlan.residents[0].id === characterId)
+  );
+}
+
 export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
   const rejected = rejectedBackgroundStep(job);
   const failed = rejected === null ? undefined : job.steps[rejected];
@@ -138,12 +153,7 @@ export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
       job.kind === "agenda" &&
       record(job.input) &&
       (typeof job.input.weekActionId === "string" ||
-        (record(job.input.weekPlan) &&
-          (job.input.initialPersonalization !== true ||
-            job.input.foundingContract === 1 ||
-            !record(job.input.weekPlan.bootstrap) ||
-            !Array.isArray(job.input.weekPlan.residents) ||
-            job.input.weekPlan.residents.length !== 1)) ||
+        (record(job.input.weekPlan) && !initialAgendaPersonalization(job)) ||
         job.retrying)
     ) &&
     job.status === "failed" &&

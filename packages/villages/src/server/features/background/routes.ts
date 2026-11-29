@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Job } from "../../domain/models/background-model.js";
 import { supportWorkDiagnostic, type WorkFailure } from "../../domain/rules/work-failure.js";
-import { backgroundRecoveryState } from "../../domain/rules/work-recovery.js";
+import { backgroundRecoveryState, initialAgendaPersonalization } from "../../domain/rules/work-recovery.js";
 import { randomUUID } from "node:crypto";
 import { fail } from "../../adapters/http/route-support.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
@@ -62,18 +62,49 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
     const state = await readVillageSnapshot();
     const { residents, ready, prepared, start } = agendaCoverage(state, villageNow());
     if (prepared.length === residents.length) {
-      const held = state.villagers.filter(
-        ({ agenda }) => agenda?.personalizationFailure && !agenda.personalizationPending,
+      const residentsWithInitialPlans = state.villagers.filter(
+        ({ agenda }) => agenda?.personalizationPending || agenda?.personalizationFailure,
       );
-      if (!held.length) return null;
-      const jobs = await backgroundWorkSummaries();
-      return jobs.some(
-        (job) =>
-          job.kind === "agenda" &&
-          job.status === "failed" &&
-          held.some(({ characterId }) => characterId === job.subjectId),
+      if (
+        !residentsWithInitialPlans.length ||
+        (state.foundingPreparation && state.foundingPreparation.status !== "ready")
       )
-        ? { expired: false, completed: residents.length, total: residents.length, personalizationHeld: true }
+        return null;
+      const subjects = new Set(residentsWithInitialPlans.map(({ characterId }) => characterId));
+      const jobs = await backgroundWorkSummaries();
+      let working = false;
+      let held = false;
+      let retryReason: string | undefined;
+      for (const summary of jobs) {
+        if (summary.kind !== "agenda" || !subjects.has(summary.subjectId)) continue;
+        const job = await backgroundJobSnapshot("agenda", summary.subjectId);
+        if (
+          !job ||
+          job.instanceId !== summary.instanceId ||
+          job.attempt !== summary.attempt ||
+          job.seed !== state.seed ||
+          !initialAgendaPersonalization(job)
+        )
+          continue;
+        if (
+          job.status === "queued" ||
+          job.status === "running" ||
+          (job.status === "paused" && !summary.connectionPaused) ||
+          (job.status === "failed" && summary.status === "queued")
+        ) {
+          working = true;
+          retryReason ??= automaticRetryReason(job, true);
+        } else if (["failed", "interrupted", "paused"].includes(job.status)) held = true;
+      }
+      const counts = { expired: false, completed: residents.length, total: residents.length };
+      if (held) return { ...counts, personalizationHeld: true };
+      return working
+        ? {
+            ...counts,
+            personalizing: true,
+            working: true,
+            ...(retryReason ? { automaticRetryReason: retryReason } : {}),
+          }
         : null;
     }
     const expired = ready.length !== residents.length;
@@ -84,29 +115,13 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       .filter((resident) => !finished.includes(resident))
       .flatMap((resident) => {
         const weeklyId = backgroundSlotId({ kind: "weekly-agenda", subjectId: resident.incarnation });
-        const initial = resident.agenda?.personalizationPending || resident.agenda?.personalizationFailure;
-        return jobs
-          .filter(
-            (candidate) =>
-              candidate.id === weeklyId ||
-              (initial && candidate.kind === "agenda" && candidate.subjectId === resident.characterId),
-          )
-          .map((job) => ({ resident, job }));
+        return jobs.filter((candidate) => candidate.id === weeklyId).map((job) => ({ resident, job }));
       });
     const reviewing =
       state.returnCatchup?.batch && ["queued", "running", "failed"].includes(state.returnCatchup.batch.status);
     const needsAttention = (job: Pick<(typeof jobs)[number], "status" | "connectionPaused">) =>
       retryable.includes(job.status) && (job.status !== "paused" || job.connectionPaused || !reviewing);
     const failed = relevant.find(({ job }) => needsAttention(job));
-    let retryReason: string | undefined;
-    for (const { job: candidate } of relevant) {
-      if (candidate.kind !== "agenda" || candidate.attempt < 2 || !["queued", "running"].includes(candidate.status))
-        continue;
-      const saved = await backgroundJobSnapshot(candidate.kind, candidate.subjectId);
-      if (saved?.instanceId !== candidate.instanceId || saved.seed !== state.seed) continue;
-      retryReason = automaticRetryReason(saved, true);
-      if (retryReason) break;
-    }
     const legacy = !failed ? await backgroundJobSnapshot("weekly-agenda", "village") : null;
     const input = asRecord(legacy?.input);
     const startKey = agendaDateKey(start);
@@ -131,7 +146,6 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       completed: finished.length,
       total: residents.length,
       ...(relevant.some(({ job }) => job.status === "running") ? { working: true as const } : {}),
-      ...(retryReason ? { automaticRetryReason: retryReason } : {}),
       ...(expired &&
       !job &&
       residents.some(

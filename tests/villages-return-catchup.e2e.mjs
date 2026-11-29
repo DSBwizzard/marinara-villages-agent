@@ -224,6 +224,29 @@ await withBrowser(browser, async () => {
     await page.keyboard.press("Escape");
     await expect(chip).toHaveAttribute("aria-expanded", "false");
     await expect(chip).toBeFocused();
+    if (width === 320) {
+      agenda = {
+        ...agenda,
+        personalizing: true,
+        automaticRetryReason: "The planner returned an empty reply.",
+      };
+      await chip.click();
+      await expect(page.getByText("Retrying Agenda personalization", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Open Repair", exact: true })).toHaveCount(0);
+      await expect(dialog).toHaveCount(0);
+      await returnButton.click({ trial: true });
+      agenda = { expired: false, completed: 1, total: 2, personalizationHeld: true };
+      await expect(page.getByText("The current schedule is still active.", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Open Repair", exact: true }).click();
+      const repair = page.locator(".villages-repair");
+      await expect(repair).toBeVisible();
+      await repair.getByRole("button", { name: /Return to village/i }).click();
+      await expect(repair).toBeHidden();
+      agenda = { expired: false, completed: 1, total: 2 };
+      if (!(await people.isVisible())) await page.getByRole("button", { name: "More", exact: true }).click();
+      await people.click();
+      await expect(returnButton).toBeVisible();
+    }
     agenda = {
       ...agenda,
       failure: {

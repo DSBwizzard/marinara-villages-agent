@@ -862,8 +862,13 @@ export function RepairPage({
   const historyRow = history.find((entry) => entry.id === historyDetail);
   const days = c.records.flatMap((record) => (record.agenda ? [{ record, ...record.agenda }] : []));
   const personAgendaJob = c.person && jobs.find((job) => job.kind === "agenda" && job.subjectId === c.person?.id);
-  const agendaInProgress = personAgendaJob && ["queued", "running"].includes(personAgendaJob.status);
-  const agendaNeedsRetry = personAgendaJob && ["failed", "paused", "interrupted"].includes(personAgendaJob.status);
+  const agendaPaused = personAgendaJob?.status === "paused";
+  const agendaInProgress =
+    personAgendaJob &&
+    (["queued", "running"].includes(personAgendaJob.status) || (agendaPaused && !personAgendaJob.connectionPaused));
+  const agendaNeedsRetry =
+    personAgendaJob &&
+    (["failed", "interrupted"].includes(personAgendaJob.status) || (agendaPaused && personAgendaJob.connectionPaused));
   const visibleJobs = jobs.filter(
     (job) =>
       job.kind !== "personal-mail" &&
@@ -896,6 +901,19 @@ export function RepairPage({
       setRetrying("");
     }
   };
+  const agendaAction =
+    c.person && onRegenerateAgenda ? (
+      <button
+        type="button"
+        disabled={c.busy || !!agendaInProgress || !!retrying}
+        onClick={() => {
+          if (agendaNeedsRetry && onRetryWork) void retry(personAgendaJob);
+          else if (c.person) void regenerateAgenda(c.person.id);
+        }}
+      >
+        {agendaInProgress ? "Preparing Agenda…" : agendaNeedsRetry ? "Retry Agenda" : "Regenerate Agenda"}
+      </button>
+    ) : null;
 
   const searchForm = (className?: string) => (
     <form
@@ -1821,25 +1839,8 @@ export function RepairPage({
                 <Pages page={listPage} size={rowSize} total={placeItems.length} onPage={setListPage} />
               </section>
             ) : c.topic === "people" && c.section === "agenda" ? (
-              <section className="repair-directory">
-                {c.person && onRegenerateAgenda ? (
-                  <div className="repair-actions">
-                    {agendaInProgress ? <span role="status">Preparing Agenda…</span> : null}
-                    {agendaNeedsRetry ? (
-                      <span role="status">Couldn’t update the Agenda. The current schedule is still active.</span>
-                    ) : null}
-                    <button
-                      type="button"
-                      disabled={c.busy || !!agendaInProgress || !!retrying}
-                      onClick={() => {
-                        if (agendaNeedsRetry && onRetryWork) void retry(personAgendaJob);
-                        else if (c.person) void regenerateAgenda(c.person.id);
-                      }}
-                    >
-                      {agendaNeedsRetry ? "Retry Agenda" : "Regenerate Agenda"}
-                    </button>
-                  </div>
-                ) : null}
+              <section className="repair-directory repair-agenda-directory">
+                {!days.length ? agendaAction : null}
                 <AgendaPlanner
                   days={days}
                   date={agendaDate}
@@ -1855,6 +1856,7 @@ export function RepairPage({
                   }}
                   renderDayAction={(day) => (
                     <>
+                      {agendaAction}
                       {c.records.some((r) => r.id === JSON.stringify(["routine", c.person?.id])) ? (
                         <button
                           type="button"

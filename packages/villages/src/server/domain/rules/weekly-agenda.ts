@@ -35,8 +35,7 @@ export function weeklyAgendaResidents(state: Pick<VillageState, "villagers" | "f
   const started = state.villagers.some(({ agenda }) => agendaTracksDatedPlans(agenda));
   if (!started) return [];
   return state.villagers.filter(
-    ({ agenda }) =>
-      agenda?.calendarVersion === 1 && (!agenda.personalizationFailure || !!agenda.personalizationPending),
+    ({ agenda }) => agenda?.calendarVersion === 1 && !agenda.personalizationPending && !agenda.personalizationFailure,
   );
 }
 

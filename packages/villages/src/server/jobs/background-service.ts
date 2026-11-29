@@ -52,6 +52,7 @@ import { supportWorkDiagnostic, type WorkFailure, WorkFailureError } from "../do
 import {
   backgroundRecoveryState,
   canAutomaticallyRetryBackgroundJob,
+  initialAgendaPersonalization,
   rejectedBackgroundStep,
   isBackgroundInput,
   isBackgroundRecoveryRecord,
@@ -831,6 +832,36 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         ? { ...saved, input: admitted.input }
         : saved;
     };
+    async function reserveAutomaticRetry(expected: Job, signal?: AbortSignal): Promise<Job | null> {
+      if (!canAutomaticallyRetryBackgroundJob(expected) || pausedConnections.has(expected.connectionId)) return null;
+      try {
+        checkCurrent(expected, await readForJob(expected));
+        const recovered = recoverSavedResult(expected);
+        let reserved = false;
+        const saved = await updateJob((current) => {
+          reserved = false;
+          if (
+            !current ||
+            stopped ||
+            owner !== runOwner ||
+            signal?.aborted ||
+            superseded.has(current.instanceId) ||
+            pausedConnections.has(current.connectionId) ||
+            !canAutomaticallyRetryBackgroundJob(current)
+          )
+            return current!;
+          resetFailedAttempt(current, recovered);
+          current.automaticRetryUsed = true;
+          current.retrying = false;
+          reserved = true;
+          return current;
+        });
+        return reserved ? saved : null;
+      } catch (error) {
+        if (!(error instanceof Paused || error instanceof Obsolete)) throw error;
+        return null;
+      }
+    }
     let job = await readJob(id, documents);
     if (job) job = (await promoteReplacement(id, job, documents, runOwner)) ?? job;
     if (job?.replacement && uncertainAttempt(job)) {
@@ -842,7 +873,9 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       });
       return;
     }
-    if (!job || stopped || ["failed", "interrupted", "completed", "obsolete"].includes(job.status)) return;
+    if (!job || stopped || ["interrupted", "completed", "obsolete"].includes(job.status)) return;
+    const recoveringRetry = job.status === "failed";
+    if (recoveringRetry && (!initialAgendaPersonalization(job) || !canAutomaticallyRetryBackgroundJob(job))) return;
     const recorded = await readForJob(job);
     const completionId = backgroundCompletionId({ format: 1, seed: job.seed, slotId: id, jobId: job.id });
     const completion =
@@ -859,6 +892,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       });
       if (await promoteReplacement(id, job, documents, runOwner)) relaunch.add(id);
       return;
+    }
+    if (recoveringRetry) {
+      const reserved = await reserveAutomaticRetry(job);
+      if (!reserved) return;
+      job = reserved;
     }
     if (job.owner !== runOwner && job.steps.some((step) => step.status === "running")) {
       const prior = job;
@@ -1354,35 +1392,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             }
           : undefined,
       );
-      let automaticallyRetried = false;
-      if (canAutomaticallyRetryBackgroundJob(job) && !pausedConnections.has(job.connectionId)) {
-        try {
-          checkCurrent(job, await readForJob(job));
-          const recovered = recoverSavedResult(job);
-          job = await updateJob((current) => {
-            automaticallyRetried = false;
-            if (
-              !current ||
-              stopped ||
-              owner !== runOwner ||
-              controller.signal.aborted ||
-              superseded.has(current.instanceId) ||
-              pausedConnections.has(current.connectionId) ||
-              !canAutomaticallyRetryBackgroundJob(current)
-            )
-              return current!;
-            resetFailedAttempt(current, recovered);
-            current.automaticRetryUsed = true;
-            current.retrying = false;
-            automaticallyRetried = true;
-            return current;
-          });
-          if (automaticallyRetried) relaunch.add(id);
-        } catch (retryError) {
-          if (!(retryError instanceof Paused || retryError instanceof Obsolete)) throw retryError;
-        }
-      }
-      if (!automaticallyRetried)
+      const reserved = await reserveAutomaticRetry(job, controller.signal);
+      if (reserved) {
+        job = reserved;
+        relaunch.add(id);
+      } else
         await handlers
           .get(job.kind)
           ?.afterFailure?.(failedInput, job)
@@ -1590,9 +1604,36 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           },
           documents,
         );
-      } else if (["queued", "paused", "running"].includes(job.status) || job.replacement) launch(record.id, documents);
+      } else if (
+        ["queued", "paused", "running"].includes(job.status) ||
+        job.replacement ||
+        (initialAgendaPersonalization(job) && canAutomaticallyRetryBackgroundJob(job))
+      )
+        launch(record.id, documents);
     }
   }
+  function decidingAutomaticRetry(job: Job): boolean {
+    return running.has(slotId(job)) && canAutomaticallyRetryBackgroundJob(job);
+  }
+
+  async function pendingInitialAgendaRetry(job: Job): Promise<boolean> {
+    if (
+      stopped ||
+      !initialAgendaPersonalization(job) ||
+      !canAutomaticallyRetryBackgroundJob(job) ||
+      pausedConnections.has(job.connectionId)
+    )
+      return false;
+    if (decidingAutomaticRetry(job)) return true;
+    try {
+      checkCurrent(job, await readForJob(job));
+      return true;
+    } catch (error) {
+      if (!(error instanceof Paused || error instanceof Obsolete)) throw error;
+      return false;
+    }
+  }
+
   async function backgroundWorkSummaries(): Promise<BackgroundSummary[]> {
     const documents = villagesDocuments();
     const records = await documents.list(VILLAGES_PACKAGE_ID, KIND);
@@ -1643,13 +1684,14 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           }
         continue;
       }
+      const status = (await pendingInitialAgendaRetry(job)) ? "queued" : job.status;
       summaries.push({
         id: record.id,
         instanceId: job.instanceId,
         kind: job.kind,
         subjectId: job.subjectId,
         label: job.label,
-        status: job.status,
+        status,
         attempt: job.attempt,
         completedSteps:
           job.completedCount ||
@@ -1657,12 +1699,12 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             .length,
         requests: job.requests,
         tokens: job.usageComplete ? job.tokens : null,
-        error: job.error,
+        error: status === job.status ? job.error : "",
         connectionPaused: job.connectionPaused || pausedConnections.has(job.connectionId),
-        failure: job.failure,
+        failure: status === job.status ? job.failure : undefined,
         updatedAt: record.updatedAt,
         failedAt: job.failedAt,
-        ...(["failed", "interrupted"].includes(job.status)
+        ...(["failed", "interrupted"].includes(status)
           ? {
               supportDiagnostic: supportWorkDiagnostic(job.failure) ?? {
                 code: job.status === "interrupted" ? "WORK_INTERRUPTED" : "WORK_FAILED",
@@ -1751,7 +1793,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     cancelReturnCatchup,
     registerBackgroundHandler,
     backgroundJobSnapshot: (kind: BackgroundKind, subjectId: string) => readJob(slotId({ kind, subjectId })),
-    decidingAutomaticRetry: (job: Job) => running.has(slotId(job)) && canAutomaticallyRetryBackgroundJob(job),
+    decidingAutomaticRetry,
     backgroundStatus,
     hasVillagePresence,
     villageBackgroundPresence,
