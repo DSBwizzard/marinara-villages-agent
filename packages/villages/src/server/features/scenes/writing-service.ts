@@ -611,7 +611,9 @@ export function createSceneWriting({
             ? ""
             : scene.visitorIntroduction
               ? 'Optional presentation: after a Mari line, use [cue]: {"expression":"supplied-expression","look":{"target":"player"}}. Use supplied sprite choices.'
-              : 'Optional staging inside each segment: "staging":[{"characterId":"speaker-id","expression":"supplied-expression","look":{"target":"player"}}]. Use supplied sprite choices and visible actors; look may also target "villager" with characterId or "direction" with direction "left"|"right". Code owns placement.',
+              : tagged
+                ? 'When a visible reaction changes a speaker’s mood, put [cue]: {"expression":"supplied-expression"} on its own line after that speaker’s unmarked dialogue. Use a choice from that speaker’s sprite catalog. Put any [keep] first so it stays with its beat.'
+                : 'Optional staging inside each segment: "staging":[{"characterId":"speaker-id","expression":"supplied-expression","look":{"target":"player"}}]. Use supplied sprite choices and visible actors; look may also target "villager" with characterId or "direction" with direction "left"|"right". Code owns placement.',
           JSON.stringify({
             calendar,
             ...(scene.visitorIntroduction

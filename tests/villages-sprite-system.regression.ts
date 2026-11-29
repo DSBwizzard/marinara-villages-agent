@@ -215,6 +215,7 @@ const input = "Hello, both of you.";
 const checkpoints = new Map<string, unknown>();
 let calls = 0;
 let unavailable = false;
+let tagged = false;
 const model = {
   connectionId: "narration",
   model: "fixture",
@@ -244,20 +245,34 @@ const writer = createSceneWriting({
     const prompt = messages.map(({ content }) => content).join("\n");
     assert.match(prompt, /Leave their next choice open/u);
     assert.doesNotMatch(prompt, /about 2,000 characters|several substantial exchanges/u);
-    assert.match(prompt, /Optional staging\b/u);
+    if (tagged) {
+      assert.match(prompt, /\[cue\]: \{"expression":"supplied-expression"\}/u);
+      assert.doesNotMatch(prompt, /Optional staging inside each segment/u);
+    } else assert.match(prompt, /Optional staging\b/u);
     assert.doesNotMatch(prompt, /commands array|Native changes use commands|roomKeeps:\[/u);
     const catalog = scenePromptPacket(prompt, "calendar").presentation;
     assert(catalog.sprites[0].expressions.includes('"name":"smile"'));
     assert(catalog.sprites[0].expressions.includes('"name":"smile_pajamas"'));
     assert.deepEqual(catalog.state.a, { expression: side, look: { target: "villager", characterId: "b" } });
     assert.doesNotMatch(JSON.stringify(catalog), /original\.png|render\.png|front_a|Smile_01|remote/);
-    return { finishReason: "stop", content: JSON.stringify(raw) };
+    return {
+      finishReason: "stop",
+      content: tagged ? '[a]: Good to meet you.\n[cue]: {"expression":"' + second + '"}' : JSON.stringify(raw),
+    };
   },
   rejectVenueCompletion: () => assert.fail("Optional presentation cannot reject purchased Scene prose"),
   measurePipeline: async (_label: string, _metadata: unknown, work: () => Promise<unknown>) => work(),
   runtimeDebug() {},
 } as unknown as SceneWritingPorts);
 
+tagged = true;
+const taggedReply = await writer.generate(scene, input, "chat", undefined, undefined, undefined, true);
+const staged = acceptNarration(structuredClone(world), taggedReply, "tagged-sprite", taggedReply.readset.capturedAt);
+assert.equal(staged.held, false);
+assert.deepEqual(staged.episode!.segments[0].staging, [{ characterId: "a", expression: second }]);
+assert.equal(calls, 1);
+tagged = false;
+calls = 0;
 await assert.rejects(writer.generate(scene, input, "chat"), /acknowledgement lost/);
 unavailable = true;
 world.villagers[0].sprite = null;
