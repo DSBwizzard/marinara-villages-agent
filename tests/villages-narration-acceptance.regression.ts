@@ -1120,16 +1120,20 @@ await runCase("narration-acceptance/inherited-private-context", () => {
         "private protection follows two generated exchanges after cold reload",
       );
       assert(
-        view!.segments.some((line) => "text" in line),
-        "actual local words retain their audience",
+        ep.segments.some((line) => line.speakerId === f.id && line.heardBy.includes("player")),
+        "actual local words remain in witnessed playback",
       );
     }
     const race = {
       ...f.state,
       continuity: changed,
-      episodes: { ...f.state.episodes, records: f.state.episodes.records.slice(0, -1) },
+      episodes: {
+        ...f.state.episodes,
+        revision: f.state.episodes.revision - 1,
+        records: f.state.episodes.records.slice(0, -1),
+      },
     };
-    assert.throws(() => acceptNarrationContinuity(race, next, "next", later), /protection changed/);
+    assert.equal(acceptNarrationContinuity(race, next, "next", later).held, false);
   }
   retainNativeFact(
     f.state,
