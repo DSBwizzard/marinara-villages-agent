@@ -14,6 +14,7 @@ import { villageWorldScope } from "./village-identity.js";
 import { memoryHash } from "./memory-integrity.js";
 import { continuityActor } from "./continuity-actors.js";
 import { findCardCharacter } from "./visitors.js";
+import { supportWorkDiagnostic } from "./work-failure.js";
 
 const peer = (message: MailboxMessage) => (message.from.id === "player" ? message.to : message.from);
 export const mailboxThreadId = (residentId: string) => "personal:" + residentId;
@@ -157,12 +158,22 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
         message.status === "pending" &&
         (!job || !["failed", "interrupted"].includes(job.status)),
       retryAvailable,
+      ...(retryAvailable
+        ? {
+            processingDiagnostic: supportWorkDiagnostic(job?.failure) ?? {
+              code:
+                message.admissionFailed && !job
+                  ? ("MAIL_PROCESSING_NOT_CONFIRMED" as const)
+                  : ("MAIL_PROCESSING_FAILED" as const),
+            },
+          }
+        : {}),
       error: message.withheld
         ? "This letter is unavailable after a memory correction or deletion."
         : message.status === "undeliverable"
           ? message.error
           : retryAvailable
-            ? "Letter processing needs attention."
+            ? "Couldn’t process the letter. Open Mailbox → Recovery."
             : undefined,
     };
   }
@@ -234,13 +245,17 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
         query.recoveryCursor,
         "recovery",
         16 * 1024,
-        (message) => ({
-          token: summary(message).token,
-          threadId: mailboxThreadId(peer(message).id),
-          messageId: message.id,
-          label: "Letter processing needs attention.",
-          reinterpretRequired: false,
-        }),
+        (message) => {
+          const { token, processingDiagnostic } = summary(message);
+          return {
+            token,
+            threadId: mailboxThreadId(peer(message).id),
+            messageId: message.id,
+            label: "Couldn’t confirm letter processing.",
+            reinterpretRequired: false,
+            processingDiagnostic,
+          };
+        },
       );
     return {
       scope: villageWorldScope(village),

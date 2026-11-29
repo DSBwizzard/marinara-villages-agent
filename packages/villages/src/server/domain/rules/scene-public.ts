@@ -6,7 +6,10 @@ import { deriveVillageMoment } from "./village-clock.js";
 import { villageLighting } from "../../../shared/helpers/village-lighting.js";
 import { readLoreUse } from "../../../shared/helpers/lore.js";
 import { conflict } from "./errors.js";
-import { sceneFailureDiagnostic } from "../../../shared/contracts/scene-failure-diagnostic.js";
+import {
+  sceneFailureDiagnostic,
+  type SceneFailureDiagnostic,
+} from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { findLocation } from "./places.js";
 import { SCENE_EXPRESSION_REJECTION } from "./sprite-expressions.js";
 /** The ordinary change feed carries visible notices and recovery controls, never owner diagnostics. */
@@ -181,7 +184,7 @@ const sceneFields = [
   "status",
   "sceneRevision",
 ] as const;
-function authority(scene: VenueScene) {
+function authority(scene: VenueScene, describeReply?: (turn: VenueSubmission) => SceneFailureDiagnostic | undefined) {
   if (scene.pendingAccessClaim) throw conflict("That Scene is still settling its entry invitation.");
   const arrival =
     scene.status !== "closed" &&
@@ -199,7 +202,10 @@ function authority(scene: VenueScene) {
   const rejected = replyTurn?.acceptance.rejected ?? [];
   return {
     ...(rejected.length
-      ? { replyWarning: rejected.every((row) => row.reason === SCENE_EXPRESSION_REJECTION) ? "expression" : "detail" }
+      ? {
+          replyWarning: rejected.every((row) => row.reason === SCENE_EXPRESSION_REJECTION) ? "expression" : "detail",
+          replyWarningDiagnostic: replyTurn && describeReply?.(replyTurn),
+        }
       : {}),
     ...Object.fromEntries(sceneFields.filter((key) => scene[key] !== undefined).map((key) => [key, scene[key]])),
     ...(arrival && arrival.zoneId === scene.zoneId ? { zoneArrivalId: arrival.id } : {}),
@@ -278,8 +284,11 @@ function authority(scene: VenueScene) {
       : {}),
   };
 }
-export function publicSceneAuthority(scene: VenueScene) {
-  return authority(scene);
+export function publicSceneAuthority(
+  scene: VenueScene,
+  describeReply?: (turn: VenueSubmission) => SceneFailureDiagnostic | undefined,
+) {
+  return authority(scene, describeReply);
 }
 
 /** Arrival supersedes earlier replies; held and private lines never enter the live card. */

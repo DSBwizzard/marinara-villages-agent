@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import type { VillageBackgroundPace } from "../../../shared/contracts/village.js";
 import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
@@ -140,9 +141,7 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
         </>
       )}
       {settingsError ? (
-        <p className={`${ELEMENT_TAG}-error`} role="alert">
-          {settingsError}
-        </p>
+        <ErrorNotice action="settings" message={settingsError} className={`${ELEMENT_TAG}-error`} />
       ) : null}
     </section>
   );

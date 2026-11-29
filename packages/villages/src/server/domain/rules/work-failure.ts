@@ -1,4 +1,5 @@
 import { asRecord, asTrimmedString } from "./coerce.js";
+import type { SupportDiagnostic, SupportCode } from "../../../shared/contracts/support-diagnostic.js";
 import { coerceResponseDiagnostics, type ResponseDiagnostics } from "./response-diagnostics.js";
 import {
   sceneFailureDiagnostic,
@@ -38,6 +39,20 @@ export class WorkFailureError extends Error {
   constructor(public readonly failure: WorkFailure) {
     super(failure.message);
   }
+}
+
+const workProblemCodes: Partial<Record<WorkFailure["cause"], SupportCode>> = {
+  unknown_request: "WORK_PROVIDER_OUTCOME_UNKNOWN",
+  empty_output: "WORK_REPLY_EMPTY",
+  output_limit: "WORK_REPLY_TRUNCATED",
+  invalid_json: "WORK_REPLY_INVALID",
+  invalid_reply: "WORK_REPLY_INVALID",
+  insufficient_budget: "WORK_CONTEXT_TOO_LARGE",
+};
+
+export function supportWorkDiagnostic(failure?: WorkFailure): SupportDiagnostic | undefined {
+  const code = failure && workProblemCodes[failure.cause];
+  return code ? { code } : undefined;
 }
 
 export function completionFailure(

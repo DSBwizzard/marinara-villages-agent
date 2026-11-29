@@ -5,7 +5,7 @@ import type { villageEngineJson } from "../../adapters/engine/engine-loopback.js
 import type { decodeVillageImageDataUrl, DecodedVillageImage } from "../../adapters/engine/image-files.js";
 import type { readLoreImageReferences } from "../../adapters/engine/lore-image-references.js";
 import { asRecord, asTrimmedString } from "../../domain/rules/coerce.js";
-import { badRequest } from "../../domain/rules/errors.js";
+import { badRequest, EngineRefusal, VillagesRequestError } from "../../domain/rules/errors.js";
 import { imageEditSupport } from "../../domain/rules/image-edit-support.js";
 import {
   imagePromptId,
@@ -32,7 +32,7 @@ export function createImageGeneration(ports: ImageGenerationPorts) {
     if (trimmed.length > 0) return trimmed;
 
     const choice = await villagesImageConnectionChoice();
-    if (!choice.enabled) throw badRequest("Image generation is disabled for this village.");
+    if (!choice.enabled) throw badRequest("Image generation is disabled for this village.", "IMAGE_DISABLED");
     const chosen = choice.connectionId ?? "";
     if (chosen.trim().length > 0) return chosen.trim();
 
@@ -42,7 +42,10 @@ export function createImageGeneration(ports: ImageGenerationPorts) {
     const preferred = imageRows.find((row) => row.isDefault === true || row.isDefault === "true") ?? imageRows[0];
     const id = preferred ? asTrimmedString(preferred.id) : "";
     if (id.length > 0) return id;
-    throw badRequest("No image connection is set up. Add one in the Engine's settings, or upload an image instead.");
+    throw badRequest(
+      "No image connection is set up. Add one in the Engine's settings, or upload an image instead.",
+      "IMAGE_CONNECTION_MISSING",
+    );
   }
 
   async function styleSupport() {
@@ -121,18 +124,24 @@ export function createImageGeneration(ports: ImageGenerationPorts) {
       if (count > 4)
         throw badRequest(
           `This artwork needs ${count} reference images; Engine accepts at most 4. Reduce the matching Lorebook images and retry. No image request was made.`,
+          "IMAGE_REFERENCE_LIMIT",
         );
       const support = await resolveVillageImageEditing(connectionId);
       if (!support || count > support.maxReferences)
         throw badRequest(
           "The image connection or its fallback cannot use these Lorebook reference images. Choose a connection that supports them, then retry. No image request was made.",
+          "IMAGE_REFERENCES_UNSUPPORTED",
         );
       if (!ports.readLoreImageReferences)
-        throw badRequest("Lorebook reference images are unavailable. Reload Villages and retry.");
+        throw badRequest(
+          "Lorebook reference images are unavailable. Reload Villages and retry.",
+          "IMAGE_REFERENCES_UNAVAILABLE",
+        );
       referenceImages = [...(referenceImages ?? []), ...(await ports.readLoreImageReferences(images))];
       if ((await resolveVillageImageEditing(connectionId))?.signature !== support.signature)
         throw badRequest(
           "The image connection changed while loading Lorebook images. Retry artwork deliberately. No image request was made.",
+          "IMAGE_CONNECTION_CHANGED",
         );
     }
     const name = input.name.trim() || "Village image";
@@ -157,12 +166,22 @@ export function createImageGeneration(ports: ImageGenerationPorts) {
             ],
           },
         }),
-      ),
+      ).catch((cause: unknown) => {
+        if (cause instanceof EngineRefusal)
+          throw new EngineRefusal(cause.engineStatus, cause.message, "IMAGE_ENGINE_REFUSAL");
+        throw cause;
+      }),
     );
-    return decodeVillageImageDataUrl(answer.image, {
-      label: "generated image",
-      maxBase64Length: input.maxBase64Length,
-    });
+    try {
+      return decodeVillageImageDataUrl(answer.image, {
+        label: "generated image",
+        maxBase64Length: input.maxBase64Length,
+      });
+    } catch (error) {
+      if (error instanceof VillagesRequestError)
+        throw new VillagesRequestError(error.statusCode, error.message, "IMAGE_RESPONSE_INVALID");
+      throw error;
+    }
   }
 
   async function resolveVillageImageEditing(explicit = "") {

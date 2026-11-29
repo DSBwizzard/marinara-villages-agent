@@ -1,3 +1,5 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { requestNotice, supportReason, type SupportNotice } from "../../shared/support-report.js";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { AgendaCatchupView, ReturnCatchupView } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
@@ -104,7 +106,7 @@ export function ReturnCatchup({
   const trigger = useRef<HTMLButtonElement>(null);
   const detailsId = useId();
   const agendaRetry = useRef<{ key: string; actionId: string } | undefined>(undefined);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<SupportNotice>();
   const [busy, setBusy] = useState(false);
   const retryId = useRef("");
   const [endRequested, setEndRequested] = useState(false);
@@ -138,9 +140,10 @@ export function ReturnCatchup({
         setAgenda(plans ?? null);
         setSettlingScene(!!settling);
         setAgendasFinished((current) => active && (current || justPreparedAgendas));
-        setError("");
+        setError(undefined);
       } catch (cause) {
-        if (!stopped) setError(messageFrom(cause, "Could not check Village catch-up."));
+        if (!stopped)
+          setError(requestNotice(cause, "catchup", messageFrom(cause, "Could not check Village catch-up.")));
       } finally {
         if (!stopped) timer = setTimeout(() => void poll(), 3000);
       }
@@ -174,7 +177,7 @@ export function ReturnCatchup({
   const retryBatch = async () => {
     if (!batch) return;
     setBusy(true);
-    setError("");
+    setError(undefined);
     try {
       retryId.current ||= createVillagesClientId();
       const { batch: next } = await request<{ batch: ReturnCatchupView | null }>("/background/catchup/retry", {
@@ -185,7 +188,7 @@ export function ReturnCatchup({
       setBatch(next && !["completed", "cancelled"].includes(next.status) ? next : null);
       if (!next || ["completed", "cancelled"].includes(next.status)) await onSettled();
     } catch (cause) {
-      setError(messageFrom(cause, "Could not update Village catch-up."));
+      setError(requestNotice(cause, "catchup", messageFrom(cause, "Could not update Village catch-up.")));
     } finally {
       setBusy(false);
     }
@@ -193,14 +196,14 @@ export function ReturnCatchup({
   const recoverDeparture = async () => {
     if (!batch) return;
     setBusy(true);
-    setError("");
+    setError(undefined);
     try {
       await request("/repair/catchup/departure", {
         method: "POST",
         body: JSON.stringify({ batchId: batch.id, operationId: createVillagesClientId() }),
       });
     } catch (cause) {
-      setError(messageFrom(cause, "Couldn’t recover the saved departure."));
+      setError(requestNotice(cause, "catchup", messageFrom(cause, "Couldn’t recover the saved departure.")));
     } finally {
       setBusy(false);
     }
@@ -209,12 +212,12 @@ export function ReturnCatchup({
     const { failure } = agenda ?? {};
     if (!failure) {
       setBusy(true);
-      setError("");
+      setError(undefined);
       try {
         const result = await request<{ agenda: AgendaCatchupView }>("/background/catchup/agendas", { method: "POST" });
         setAgenda(result.agenda);
       } catch (cause) {
-        setError(messageFrom(cause, "Couldn’t start today’s Agendas."));
+        setError(requestNotice(cause, "agenda", messageFrom(cause, "Couldn’t start today’s Agendas.")));
       } finally {
         setBusy(false);
       }
@@ -223,7 +226,7 @@ export function ReturnCatchup({
     const key = `${failure.expectedInstanceId}:${failure.expectedAttempt}`;
     if (agendaRetry.current?.key !== key) agendaRetry.current = { key, actionId: createVillagesClientId() };
     setBusy(true);
-    setError("");
+    setError(undefined);
     try {
       await request("/background/retry", {
         method: "POST",
@@ -232,7 +235,7 @@ export function ReturnCatchup({
       agendaRetry.current = undefined;
       setAgenda((current) => (current ? { ...current, failure: undefined } : null));
     } catch (cause) {
-      setError(messageFrom(cause, "Could not retry Agenda preparation."));
+      setError(requestNotice(cause, "agenda", messageFrom(cause, "Could not retry Agenda preparation.")));
     } finally {
       setBusy(false);
     }
@@ -252,9 +255,9 @@ export function ReturnCatchup({
         : batch?.issue === "pace"
           ? "Turn on Background Pace in General Preferences to resume catch-up."
           : batch?.issue === "preparation"
-            ? "Catch-up could not get started."
+            ? "Couldn’t start catch-up."
             : batch?.issue === "generation"
-              ? (batch.failureMessage ?? "An activity request could not finish.")
+              ? (batch.failureMessage ?? supportReason(batch.diagnostic) ?? "Couldn’t finish an activity request.")
               : undefined;
   const plans = agenda ? (
     <>
@@ -270,8 +273,10 @@ export function ReturnCatchup({
               : "Preparing next week’s Agendas"}
       </strong>
       <small>{`${agenda.completed} of ${agenda.total} ready`}</small>
-      {agenda.failure ? <p role="alert">{agenda.failure.message}</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {agenda.failure ? (
+        <ErrorNotice action="agenda" message={agenda.failure.message} diagnostic={agenda.failure.diagnostic} />
+      ) : null}
+      {error ? <ErrorNotice action="catchup" message={error} /> : null}
       {agenda.failure || agenda.admissionPending ? (
         <button type="button" disabled={busy} onClick={() => void retryAgenda()}>
           {agenda.failure?.name ? "retry" : "Retry Agendas"}
@@ -315,6 +320,8 @@ export function ReturnCatchup({
         .villages-catchup-task-heading small { font-size:.78em; white-space:nowrap; }
         .villages-catchup-task p, .villages-catchup-card > p { margin:0; }
         .villages-catchup-task .villages-catchup-reason { font-size:.92em; }
+        .villages-catchup-card .villages-catchup-reason:has(>button) { display:grid; gap:.3em; }
+        .villages-catchup-card .villages-catchup-reason > button { justify-self:start; max-width:100%; }
         .villages-catchup-card progress {
           appearance:none; border:0; border-radius:1rem; width:100%; height:clamp(.46rem,1.28vw,1.12rem);
           background:#8a6676; overflow:hidden;
@@ -372,9 +379,7 @@ export function ReturnCatchup({
         .villages-catchup-read-error { position:absolute; z-index:25; top:7.25rem; left:.875rem; margin:0; padding:.5rem; max-width:calc(100vw - 2rem); color:#f0dfbc; background:#393047; border-radius:.5rem; }
       `}</style>
         {enabled && error && !agenda && !modal ? (
-          <p className="villages-catchup-read-error" role="alert">
-            {error}
-          </p>
+          <ErrorNotice action="catchup" message={error} className="villages-catchup-read-error" />
         ) : null}
         {enabled && agenda && !modal && !repair && !activeBatch && !waiting ? (
           <div
@@ -436,9 +441,11 @@ export function ReturnCatchup({
                 >
                   {returnCheck.returnProblem ? (
                     <>
-                      <p className="villages-catchup-reason" role="alert">
-                        {returnCheck.returnProblem}
-                      </p>
+                      <ErrorNotice
+                        action="catchup"
+                        message={returnCheck.returnProblem}
+                        className="villages-catchup-reason"
+                      />
                       <button className="villages-catchup-button" type="button" onClick={returnCheck.retryReturn}>
                         Retry return
                       </button>
@@ -489,9 +496,19 @@ export function ReturnCatchup({
                         </div>
                       ) : null}
                       {reviewMessage ? (
-                        <div role="alert">
+                        <div>
                           <strong>Catch-up paused</strong>
-                          <p className="villages-catchup-reason">{reviewMessage}</p>
+                          {batch.issue === "pace" ? (
+                            <p className="villages-catchup-reason">{reviewMessage}</p>
+                          ) : (
+                            <ErrorNotice
+                              action="catchup"
+                              diagnostic={batch.diagnostic}
+                              outcome={batch.savedWork ? "held" : undefined}
+                              message={reviewMessage}
+                              className="villages-catchup-reason"
+                            />
+                          )}
                         </div>
                       ) : null}
                       {batch.issue === "generation" ? (
@@ -557,16 +574,21 @@ export function ReturnCatchup({
                   {agendaWaiting ? <p className="villages-catchup-reason">Waiting for the absence review</p> : null}
                   {agendaPaused ? (
                     <>
-                      <div role="alert">
-                        <strong>
-                          {agenda?.failure?.name
-                            ? `${agenda.failure.name}’s Agenda couldn’t be prepared`
-                            : agenda?.failure
-                              ? "Agendas couldn’t be prepared"
-                              : "Today’s Agendas need preparation"}
-                        </strong>
-                        {agenda?.failure ? <p className="villages-catchup-reason">{agenda.failure.message}</p> : null}
-                      </div>
+                      <strong>
+                        {agenda?.failure?.name
+                          ? `${agenda.failure.name}’s Agenda couldn’t be prepared`
+                          : agenda?.failure
+                            ? "Agendas couldn’t be prepared"
+                            : "Today’s Agendas need preparation"}
+                      </strong>
+                      {agenda?.failure ? (
+                        <ErrorNotice
+                          action="agenda"
+                          message={agenda.failure.message}
+                          diagnostic={agenda.failure.diagnostic}
+                          className="villages-catchup-reason"
+                        />
+                      ) : null}
                       <button
                         className="villages-catchup-button"
                         type="button"
@@ -582,7 +604,7 @@ export function ReturnCatchup({
                 <TaskRow title="Today’s Agendas are ready" state="complete" />
               ) : null}
             </ul>
-            {error ? <p role="alert">{error}</p> : null}
+            {error ? <ErrorNotice action="catchup" message={error} className="villages-catchup-reason" /> : null}
             <div className="villages-catchup-actions">
               <button className="villages-catchup-button" type="button" onClick={openConnections}>
                 Settings

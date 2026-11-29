@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RepairField, RepairValue } from "../../../shared/contracts/repair.js";
 import { WarmthMeter, RomanticInterest } from "../../shared/RelationshipMeters.js";
@@ -404,7 +405,7 @@ export function RepairFieldControl({
           rows={rows}
         />
       )}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="repair" message={error} /> : null}
     </div>
   );
 }

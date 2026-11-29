@@ -241,12 +241,12 @@ await withBrowser(browser, async () => {
     await picker.getByRole("button", { name: "Move", exact: true }).click();
     await page.getByRole("button", { name: /^1 Scene error$/ }).click();
     await expect(page.getByText(/Scene changed/).last()).toBeVisible();
-    await page.getByRole("button", { name: "Copy Discord report", exact: true }).click();
-    await expect(page.getByText("Anonymous report copied.")).toBeVisible();
+    await page.getByRole("button", { name: "Copy error report", exact: true }).click();
+    await expect(page.getByText("Error report copied.")).toBeVisible();
     const report = await page.evaluate(() => window.sceneReport);
     assert.match(
       report,
-      /Move between Zones\nRequest: POST \/api\/villages\/rooms\/zone\nResult: HTTP 409 · SCENE_STALE/,
+      /Move between Zones\nRequest: POST \/api\/villages\/rooms\/zone\nResult: HTTP 409, SCENE_STALE/,
     );
     assert.doesNotMatch(report, /The Mill|Entrance|Mara|Scene ID|Keep this draft/);
     await page.getByRole("button", { name: "Close Scene errors" }).click();

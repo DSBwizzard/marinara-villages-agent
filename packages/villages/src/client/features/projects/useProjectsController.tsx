@@ -2,7 +2,8 @@ import { renovationZoneChanges, type ZoneRenovationDraft } from "../../shared/zo
 import { projectPhysicalDesign } from "../../../shared/helpers/project-design.js";
 import type { VillageSnapshot, VillageVenue } from "../../../shared/contracts/village.js";
 import { useEffect, useRef, useState } from "react";
-import { request, messageFrom } from "../../shared/api.js";
+import { request, messageFrom, VillageApiError } from "../../shared/api.js";
+import { requestNotice, type SupportAction } from "../../shared/support-report.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 import { useProjectWorkspaces } from "./useProjectWorkspaces.js";
 
@@ -95,7 +96,7 @@ export function useProjectsController({
     },
     String(snapshot?.isFounded ?? ""),
   );
-  const run = async (path: string, body: Record<string, unknown>) => {
+  const run = async (path: string, body: Record<string, unknown>, reportAction: SupportAction) => {
     const attempt = workspace.begin();
     if (!attempt) return null;
     const fingerprint = JSON.stringify([path, body]),
@@ -111,7 +112,17 @@ export function useProjectsController({
       onSnapshot(next);
       return next;
     } catch (error) {
-      if (attempt.current()) workspace.field("error")(messageFrom(error, "The Project could not be updated."));
+      if (attempt.current()) {
+        const unconfirmed =
+          error instanceof VillageApiError &&
+          ["NETWORK_ERROR", "RESPONSE_READ_FAILED", "INVALID_RESPONSE"].includes(error.code ?? "");
+        const message = unconfirmed
+          ? "Couldn’t confirm the save. Reopen the Project to check."
+          : messageFrom(error, "Couldn’t update the Project.");
+        const notice = requestNotice(error, reportAction, message);
+        if (error instanceof VillageApiError && error.code === "PROJECT_DESIGN_CHANGED") notice.outcome = "rejected";
+        workspace.field("error")(notice);
+      }
       return null;
     } finally {
       attempt.finish();
@@ -119,10 +130,11 @@ export function useProjectsController({
   };
   const action = (step: string, body: Record<string, unknown> = {}) =>
     project
-      ? run("/projects/" + encodeURIComponent(project.id) + "/" + step, {
-          expectedRevision: project.lifecycle?.revision,
-          ...body,
-        })
+      ? run(
+          "/projects/" + encodeURIComponent(project.id) + "/" + step,
+          { expectedRevision: project.lifecycle?.revision, ...body },
+          step === "plan" || step === "revise" ? "projectDesign" : step === "start" ? "startProject" : "project",
+        )
       : Promise.resolve(null);
   const create = async () => {
     const next = await run(
@@ -148,6 +160,7 @@ export function useProjectsController({
                 }),
             roomEdits: workspace.draft.roomEdits,
           },
+      "createProject",
     );
     if (next && selected.current === selectedId) {
       const created = next.projects.find((project) => !snapshot?.projects.some((old) => old.id === project.id));

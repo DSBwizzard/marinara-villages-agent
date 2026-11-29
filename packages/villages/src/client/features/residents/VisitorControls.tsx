@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useState } from "react";
 import type { CatalogResponse, VillageSnapshot, VillageVisitorView } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
@@ -129,9 +130,7 @@ export function AddVisitorDialog({
             <p role="status">Reading Character Cards…</p>
           ) : loadError ? (
             <div>
-              <p role="alert" className={`${ELEMENT_TAG}-dossier-warning`}>
-                {loadError}
-              </p>
+              <ErrorNotice action="person" message={loadError} className={`${ELEMENT_TAG}-dossier-warning`} />
               <button type="button" onClick={() => setReload((value) => value + 1)}>
                 Retry cards
               </button>
@@ -189,11 +188,7 @@ export function AddVisitorDialog({
             </button>
           </nav>
         ) : null}
-        {error ? (
-          <p role="alert" className={`${ELEMENT_TAG}-dossier-warning`}>
-            {error}
-          </p>
-        ) : null}
+        {error ? <ErrorNotice action="person" message={error} className={`${ELEMENT_TAG}-dossier-warning`} /> : null}
         <footer>
           {selected ? <span role="status">{selected.name} selected</span> : null}
           <button type="button" disabled={busy} onClick={onClose}>
@@ -246,7 +241,7 @@ export function VisitorProfileControls({
           Move in
         </button>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="person" message={error} /> : null}
     </>
   );
 }

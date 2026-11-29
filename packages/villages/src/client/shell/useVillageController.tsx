@@ -178,6 +178,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   const { snapshot, setSnapshot, beginSnapshotRead } = useVillageSnapshot();
   const writing = useVillageWriting(snapshot?.isFounded === true);
   const [error, setError] = useState("");
+  const [snapshotFailure, setSnapshotFailure] = useState<import("../shared/support-report.js").SupportNotice>();
 
   const homeBuildings = snapshot?.settings.homeBuildings ?? [];
 
@@ -552,7 +553,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
 
   useSnapshotReference({ currentSnapshotRef, snapshot });
 
-  const loadSnapshot = useLoadVillageSnapshot({ setError, beginSnapshotRead });
+  const loadSnapshot = useLoadVillageSnapshot({ setError, beginSnapshotRead, setSnapshotFailure });
 
   const presenceSession = useRef("");
 
@@ -1536,6 +1537,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setupFoundingVillagerIds: founding.setupFoundingVillagerIds,
     setupImageClaim: founding.setupImageClaim,
     setupImageTarget: founding.setupImageTarget,
+    setupArtworkFailure: founding.setupArtworkFailure,
     setupKeyboardSpot: founding.setupKeyboardSpot,
     setupLoreTokenBudgetDraft: founding.setupLoreTokenBudgetDraft,
     setupLorebookDraft: founding.setupLorebookDraft,
@@ -1573,6 +1575,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setupContext: founding.setupContext,
     siteProjectId,
     snapshot,
+    snapshotFailure,
     spriteLeaveGuard,
     spriteManagerId,
     spriteProfileScroll,

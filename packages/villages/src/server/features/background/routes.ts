@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Job } from "../../domain/models/background-model.js";
-import type { WorkFailure } from "../../domain/rules/work-failure.js";
+import { supportWorkDiagnostic, type WorkFailure } from "../../domain/rules/work-failure.js";
+import { backgroundRecoveryState } from "../../domain/rules/work-recovery.js";
 import { randomUUID } from "node:crypto";
 import { fail } from "../../adapters/http/route-support.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
@@ -136,14 +137,16 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
             failure: {
               name: failed?.resident.cardSnapshot.name ?? "",
               message:
-                catchupFailureMessage(reason?.cause, true) ??
-                (reason?.message.startsWith("Not enough variety") ||
+                reason?.message.startsWith("Not enough variety") ||
                 reason?.message.startsWith("The model returned too few")
                   ? reason.message
-                  : "The Agenda couldn’t be prepared."),
+                  : (catchupFailureMessage(reason?.cause, true) ?? "The Agenda couldn’t be prepared."),
               id: job.id,
               expectedAttempt: job.attempt,
               expectedInstanceId: job.instanceId,
+              diagnostic: supportWorkDiagnostic(reason) ?? {
+                code: job.status === "interrupted" ? "WORK_INTERRUPTED" : "WORK_FAILED",
+              },
             },
           }
         : {}),
@@ -189,6 +192,17 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
             ? "Villages couldn’t start the review."
             : undefined))
         : undefined;
+    const issue = departureNeedsRecovery
+      ? "authority"
+      : active && state.backgroundPace === "off"
+        ? "pace"
+        : batch.status === "failed"
+          ? current
+            ? job
+              ? "generation"
+              : "preparation"
+            : "review"
+          : null;
     return {
       id: batch.id,
       status: departureNeedsRecovery ? "failed" : batch.status,
@@ -199,17 +213,16 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       activity,
       automaticRetryReason: retryReason,
       failureMessage: batch.status === "failed" ? catchupFailureMessage(job?.failure?.cause) : undefined,
-      issue: departureNeedsRecovery
-        ? "authority"
-        : batch.status !== "completed" && batch.status !== "cancelled" && state.backgroundPace === "off"
-          ? "pace"
-          : batch.status === "failed"
-            ? state.returnCatchup?.capture && current
-              ? job
-                ? "generation"
-                : "preparation"
-              : "review"
-            : null,
+      issue,
+      ...(issue && issue !== "pace"
+        ? {
+            diagnostic:
+              issue === "generation"
+                ? (supportWorkDiagnostic(job?.failure) ?? { code: "WORK_FAILED" })
+                : { code: issue === "preparation" ? "WORK_PREPARATION_FAILED" : "WORLD_ACTION_BLOCKED" },
+            ...(job && backgroundRecoveryState(job) === "recoverable" ? { savedWork: true as const } : {}),
+          }
+        : {}),
     };
   }
   app.post<{ Body: { sessionId?: unknown; visible?: unknown } }>("/background/presence", async (request, reply) => {

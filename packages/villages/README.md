@@ -314,6 +314,8 @@ Background work shows progress, failures, and provider-reported usage where avai
 
 ## If something goes wrong
 
+Use **Copy error report** on an error notice to share the build, affected action and available failure details. The report leaves out your dialogue, saved content, and connection details. It shows when Villages couldn’t confirm a save or provider request.
+
 | Problem                       | What to do                                                                                                        |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Founding asks for connections | Select available language connections for both **System** and **GM**.                                             |

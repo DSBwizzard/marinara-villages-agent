@@ -9,6 +9,16 @@ await withBrowser(browser, async () => {
     const height = width === 320 ? 640 : width === 390 ? 844 : 900;
     const page = await browser.newPage({ viewport: { width, height } });
     await mockEngineLookups(page);
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text) => {
+            globalThis.catchupErrorReport = text;
+          },
+        },
+      });
+    });
     let reads = 0;
     let retries = 0;
     let agendaRetries = 0;
@@ -83,7 +93,7 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("alert").filter({ hasText: "Catch-up status is unavailable" })).toBeVisible();
     const dialog = page.getByRole("dialog", { name: "Catching up..." });
     await expect(dialog).toBeVisible({ timeout: 8000 });
-    await expect(dialog).toContainText("An activity request could not finish");
+    await expect(dialog).toContainText("Couldn’t finish an activity request.");
     await expect(dialog).toContainText("additional model request");
     await expect(dialog.getByRole("button", { name: "Retry" })).toBeVisible();
     assert.ok((await dialog.boundingBox()).width <= Math.min(768, width - 16));
@@ -100,7 +110,7 @@ await withBrowser(browser, async () => {
       await dialog.getByRole("button", { name: "Recover departure", exact: true }).click();
       assert.equal(recovered, 1);
     } else batch.issue = "preparation";
-    await expect(dialog).toContainText("Catch-up could not get started", { timeout: 8000 });
+    await expect(dialog).toContainText("Couldn’t start catch-up.", { timeout: 8000 });
     await expect(dialog).not.toContainText("additional model request");
     await page.screenshot({ path: resolve(`.build-tmp/catchup-review-paused-${width}.png`) });
     await expect(dialog.getByRole("button", { name: /Skip|Continue/ })).toHaveCount(0);
@@ -145,12 +155,19 @@ await withBrowser(browser, async () => {
           id: "failed-agenda",
           expectedAttempt: 2,
           expectedInstanceId: "retry-one",
+          diagnostic: { code: "WORK_REPLY_EMPTY", detail: "private request detail" },
         },
       };
       await expect(agendaRow).toHaveAttribute("data-state", "paused", { timeout: 8000 });
       await expect(agendaRow).toContainText("2 of 3 ready");
       await expect(agendaRow.getByRole("status")).toHaveCount(0);
       await page.screenshot({ path: resolve(".build-tmp/catchup-retry-failed-390.png") });
+      await agendaRow.getByRole("button", { name: "Copy error report", exact: true }).click();
+      await expect(agendaRow.getByRole("status")).toHaveText("Error report copied.");
+      const report = await page.evaluate(() => globalThis.catchupErrorReport);
+      assert.match(report, /Action: Prepare Agenda/);
+      assert.match(report, /Code: WORK_REPLY_EMPTY/);
+      assert.doesNotMatch(report, /Mara|retry-one|private request detail/);
       await agendaRow.getByRole("button", { name: "retry", exact: true }).click();
       assert.equal(agendaRequestRetries, 1);
       await expect(agendaRow).toHaveAttribute("data-state", "running");

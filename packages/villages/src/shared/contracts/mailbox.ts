@@ -19,6 +19,7 @@ export type PersonalMailSummary = {
   withheld?: "protection-changed";
   replyPending: boolean;
   error?: string;
+  processingDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   retryAvailable: boolean;
 };
 export type PersonalLetterSummary = { thread: PersonalMailThread; message: PersonalMailSummary };
@@ -42,6 +43,7 @@ export type MailboxView = {
     messageId: string;
     label: string;
     reinterpretRequired: boolean;
+    processingDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   }[];
   recoveryTotal: number;
   recoveryNextCursor?: string;

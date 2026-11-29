@@ -1,5 +1,6 @@
 const validationCodes = new Set([
   "invalid_type",
+  "required_field_missing",
   "invalid_format",
   "invalid_value",
   "invalid_union",

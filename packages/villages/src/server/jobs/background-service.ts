@@ -48,7 +48,7 @@ import { localDateKey } from "../domain/rules/resident-planning.js";
 import { responseDiagnostics } from "../domain/rules/response-diagnostics.js";
 import { VILLAGE_WEEKDAYS } from "../domain/rules/village-clock.js";
 import { weeklyAgendaDue } from "../domain/rules/weekly-agenda.js";
-import { type WorkFailure, WorkFailureError } from "../domain/rules/work-failure.js";
+import { supportWorkDiagnostic, type WorkFailure, WorkFailureError } from "../domain/rules/work-failure.js";
 import {
   backgroundRecoveryState,
   canAutomaticallyRetryBackgroundJob,
@@ -1657,6 +1657,14 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         failure: job.failure,
         updatedAt: record.updatedAt,
         failedAt: job.failedAt,
+        ...(["failed", "interrupted"].includes(job.status)
+          ? {
+              supportDiagnostic: supportWorkDiagnostic(job.failure) ?? {
+                code: job.status === "interrupted" ? "WORK_INTERRUPTED" : "WORK_FAILED",
+              },
+              ...(backgroundRecoveryState(job) === "recoverable" ? { savedWork: true } : {}),
+            }
+          : {}),
       });
     }
     if (discardedReceipts.length)
