@@ -1413,6 +1413,16 @@ export function createSceneCommands({
     assertCurrentSceneGeneration(scene);
     const prior = scene.submissions.find((entry) => entry.id === input.submissionId);
     if (prior) runtimeDebug("submission replay", { sceneId: input.sessionId, submissionId: input.submissionId });
+    if (
+      input.rememberFor &&
+      !prior &&
+      !(
+        scene.operation?.kind === "turn" &&
+        scene.operation.id === input.submissionId &&
+        scene.operation.input.rememberFor === input.rememberFor
+      )
+    )
+      throw conflict("Use Repair to add a Memory, or send ordinary dialogue.");
     if (!prior && scene.navigationReceipts?.some(({ id }) => id === input.submissionId))
       throw venueRefusal("SUBMISSION_MISMATCH", "That submission ID already belongs to a Zone move.");
     if (!prior) {

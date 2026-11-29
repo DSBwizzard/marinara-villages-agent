@@ -142,18 +142,12 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     const response = ++calls;
     if (response === 1)
       assert.match(prompt, /"owner":"resident-id","for":\["resident-id","player"\],"class":"desire"/u);
-    if (response === 2) {
-      assert.match(prompt, /The game records the exact requested fact/u);
-      assert.doesNotMatch(prompt, /Following decisions available|\[action N\]|"type":"npc\.admit"/u);
-    }
-    if (response === 3) assert.doesNotMatch(prompt, /game records the exact requested fact/u);
+    if (response > 1) assert.doesNotMatch(prompt, /game records the exact requested fact/u);
     return {
       content:
         response === 1
           ? `[mara]: ${wish}\n[keep]: ${JSON.stringify({ owner: "mara", class: "desire", text: wish })}`
-          : response === 2
-            ? "[mara] [remember]: I’ll remember where you like to sit."
-            : "[mara]: That sounds pleasant.",
+          : "[mara]: That sounds pleasant.",
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -173,19 +167,22 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     });
   try {
     assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
-    for (const [id, message, rememberFor] of [
+    const blocked = await send("direct-add", "I like to sit near the window.", "mara");
+    assert.equal(blocked.statusCode, 409, blocked.body);
+    assert.equal(calls, 0);
+    for (const [id, message] of [
       ["wish", '"What would you like to do someday?"'],
-      ["single-listener", "I like to sit near the window.", "mara"],
+      ["single-listener", '"Please remember this: I like to sit near the window."'],
       ["quoted-request", '"Please remember this for next visit: I prefer that we meet by the pond."'],
     ]) {
-      const response = await send(id, message, rememberFor);
+      const response = await send(id, message);
       assert.equal(response.statusCode, 200, response.body);
       assert.equal(host.scene().submissions.at(-1)?.acceptance.rejected.length, 0);
     }
     const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
     const resident = views(world, "mara").map(({ version }) => version.text);
     assert(resident.includes(wish));
-    assert(resident.includes("Player said: I like to sit near the window."));
+    assert(!resident.some((text) => text.includes("sit near the window")));
     assert(!resident.some((text) => text.includes("meet by the pond")));
     assert(!views(world, "player").some(({ version }) => version.text === wish));
     assert.equal(calls, 3);
