@@ -17,7 +17,6 @@ import { dueRelationshipAnswers } from "./continuity-library.js";
 import { appendEpisode } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
-import { conflict } from "./errors.js";
 import { narrationProtectionFingerprint } from "./narration-context.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
 import { prepareNarrationKeep } from "./narration-keep.js";
@@ -90,16 +89,6 @@ const actorNoteFields = new Set([
   "independent",
   "requires",
 ]);
-const haltNotices = {
-  time: "Village time can’t be skipped or rewritten in a Scene. Revise your draft to stay in the current moment.",
-  activity: "This Scene can begin the activity. Revise your draft to play the current moment.",
-  condition:
-    "The Village can’t continue from that permanent change to a character. Revise the outcome or describe what you attempt.",
-  world: "The playable Village must remain intact. Revise the outcome to a local effect or describe what you attempt.",
-  structure: "Structural changes to a Venue need a Project. Revise your draft to describe what you propose or attempt.",
-  authority:
-    "That outcome needs permission or a choice the Scene hasn’t established. Revise your draft as a request or attempt.",
-};
 const abandonmentKey = (publication: SavedNarration) => "narration-abandoned:" + publication.readset.source.episodeId;
 const abandonmentFingerprint = (publication: SavedNarration, submissionId: string) =>
   memoryHash([submissionId, publication.responseDigest, publication.raw, publication.readset]);
@@ -254,7 +243,6 @@ export function acceptNarrationContinuity(
   };
   if (
     readset.taggedSceneReply &&
-    !reply.halt &&
     !source.lines.some((line) => (!line.contactHidden && line.heardBy?.includes("player")) || line.soundOnly?.player)
   )
     return {
@@ -321,10 +309,6 @@ export function acceptNarrationContinuity(
       provenance[continuityHolderKey(holder)] ?? [],
       new Set(blocked[continuityHolderKey(holder)]),
     );
-  if (reply.halt) {
-    for (const ref of reply.halt.source) bindNarrationSource(ref, source);
-    throw conflict("HALT · " + haltNotices[reply.halt.reason]);
-  }
   const offeredAnswers = readset.admission.relationshipAnswers;
   const closingEffect = offeredAnswers?.onSceneEnd && native.sceneEffects?.find((effect) => effect.closed)?.effectId;
   const dueAnswers =

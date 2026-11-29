@@ -27,7 +27,7 @@ Before provider dispatch, the operation captures its exact input, context, model
 
 A rejected GM response remains held for explicit recovery. Storage replay reuses the saved result. Replacement is a deliberate action with its own request accounting. Reads, reloads, status checks and startup never authorize paid replacements.
 
-Invalid required effects and a valid halt hold the whole turn. Explicitly independent optional effects can retain failures alongside accepted prose. The Village commits the accepted Episode, common meaning and native effects together before Scene acknowledgement. Private diagnostics, captured context and provider evidence stay outside ordinary public Scene responses.
+Invalid required effects can prevent publication of the turn. Explicitly independent optional effects can retain failures alongside accepted prose. The Village commits the accepted Episode, common meaning and native effects together before Scene acknowledgement. Private diagnostics, captured context and provider evidence stay outside ordinary public Scene responses.
 
 ## Context and validation
 
