@@ -450,7 +450,7 @@ await runCase("repair/review-cancel-race", async () => {
   const replacement = await repeat.prepare(request);
   assert.equal(old.id, replacement.id);
   assert.notEqual(old.token, replacement.token, "A recreated review cannot restore an old Apply's authority.");
-  await assert.rejects(() => repeat.api.apply(old.id, old.token), /review changed/);
+  await assert.rejects(() => repeat.api.apply(old.id, old.token), { code: "repair-plan-stale" });
   assert.deepEqual(await repeat.api.cancelReview(old.id, old.token), { cancelled: false });
   await repeat.api.apply(replacement.id, replacement.token);
   assert.equal((await repeat.read()).setting, "Fresh review");

@@ -613,6 +613,26 @@ await runCase("native-repair/circumstance", async () => {
 
 await runCase("native-repair/zone-status", async () => {
   const f = await fixture();
+  await f.repository.mutateAuthority(
+    (state) => {
+      establishPlace(
+        state,
+        {
+          name: "Library",
+          description: "A village library.",
+          controllers: [],
+          people: [],
+          zones: [{ id: "parlor", name: "Study", kind: "public", description: "A reading desk." }],
+        },
+        "library",
+        "map",
+        "library-request",
+        at,
+        true,
+      );
+    },
+    { memories: true },
+  );
   await roomFixture(f);
   await f.repository.mutateAuthority(
     (state) => {
@@ -727,6 +747,13 @@ await runCase("native-repair/zone-status", async () => {
     knowers: [],
     expectedRecord: add.token!,
   });
+  assert.equal(creation.confirmation, null);
+  assert.deepEqual(creation.changes, [
+    { label: "Location", before: "", after: "Lantern" },
+    { label: "Zone", before: "", after: "Parlor" },
+    { label: "Status description", before: "", after: observation },
+  ]);
+  assert(!(await f.read()).narrative!.conditions.some((row) => row.observation === observation));
   await f.api.apply(creation.id, creation.token);
   const saved = (await f.read()).narrative!.conditions.find((row) => row.observation === observation)!;
   assert.deepEqual([saved.venueId, saved.zoneId, saved.restriction], ["lantern", "parlor", "none"]);
@@ -869,7 +896,7 @@ await runCase("native-repair/stale", async () => {
   await f.repository.mutateAuthority((state) => {
     state.name = "Concurrent title";
   });
-  await assert.rejects(f.api.apply(review.id, review.token), /changed|review/i);
+  await assert.rejects(f.api.apply(review.id, review.token), { code: "repair-plan-stale" });
   assert.equal(remembered(await f.read(), "mara").text, "Visit the fair, only if Delia comes.");
   await f.repository.mutateAuthority((state) => {
     state.villagers[0].incarnation = "replacement";
@@ -1575,13 +1602,17 @@ await runCase("native-repair/weekly-correction", async () => {
         expectedRecord: record.token!,
       });
       await f.api.apply(review.id, review.token);
+      return review;
     };
-    await edit("Reading maps", "", "remove-activity");
+    const renamed = await edit("Reading maps", "Reading an atlas", "correct");
+    assert.equal(renamed.confirmation, null);
+    const removal = await edit("Reading an atlas", "", "remove-activity");
+    assert.equal(removal.confirmation?.target, "Reading an atlas");
     let state = await f.read();
     const date = new Date(JSON.parse(day.id)[2] + "T12:00:00Z");
     assert(agendaBlocksFor(state.villagers[0].agenda!, date).some((b) => b.activity === "Sleep" && b.essential));
     assert(agendaBlocksFor(state.villagers[0].agenda!, date).some((b) => b.activity === "Walking"));
-    assert(!agendaBlocksFor(state.villagers[0].agenda!, date).some((b) => b.activity === "Reading maps"));
+    assert(!agendaBlocksFor(state.villagers[0].agenda!, date).some((b) => b.activity === "Reading an atlas"));
     const prior = routineRevision(state.villagers[0].agenda!);
     await edit("Walking", "Tending herbs", "correct", "weekly", { purpose: "repair", flexible: true });
     f.reopen();
@@ -1642,6 +1673,7 @@ await runCase("native-repair/physical-environment", async () => {
       expectedRecord: record.token!,
     });
     await f.api.apply(review.id, review.token);
+    return review;
   };
   const venue = (await f.read()).venues[0]!;
   await apply(
@@ -1661,12 +1693,17 @@ await runCase("native-repair/physical-environment", async () => {
   const zone = state.venues[0]!.zones!.find((z) => z.name === "Reading nook")!;
   assert(zone.connectedTo!.includes("exterior"));
   assert(state.venues[0]!.zones!.find((z) => z.id === "exterior")!.connectedTo!.includes(zone.id));
-  await apply(
+  const conditionReview = await apply(
     repairId("new-condition", venue.id, zone.id),
     "add-condition",
     { observation: "The bench needs repair.", remedy: "Mend the bench.", restriction: "ordinary-use", endsAt: "" },
     "add",
   );
+  assert(conditionReview.confirmation?.effects.includes("Restricts ordinary use until cleared."));
+  assert.deepEqual(conditionReview.changes.slice(-2), [
+    { label: "Ordinary activities", before: "", after: "Require corrective work first" },
+    { label: "Corrective work", before: "", after: "Mend the bench." },
+  ]);
   state = await f.read();
   const condition = state.narrative!.conditions.at(-1)!;
   assert.equal(condition.zoneId, zone.id);

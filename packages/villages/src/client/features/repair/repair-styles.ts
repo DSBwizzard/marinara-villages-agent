@@ -191,9 +191,17 @@ export const REPAIR_STYLES = `
 .villages-repair .repair-history :is(th,td):first-child{width:150px}
 .villages-repair .repair-history :is(th,td):nth-child(2){width:32%}
 .villages-repair .repair-history button{padding:0;min-height:32px;border:0;text-align:left;color:var(--repair-primary)}
-.villages-repair .repair-review{max-width:1100px;width:100%;display:flex;flex-direction:column;gap:12px;min-height:0;flex:1}
-.villages-repair .repair-comparison{display:grid;grid-template-columns:180px minmax(0,1fr) minmax(0,1fr);gap:15px;border-bottom:1px solid var(--repair-line);padding:10px 0}
-.villages-repair .repair-comparison>div>span{font-size:12px;color:var(--repair-muted)}
+.villages-repair .repair-notebook-body:has(.repair-local-actions){overflow:auto;overscroll-behavior:contain}
+.villages-repair .repair-local-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;border-top:1px solid var(--repair-line);padding-top:12px}
+.villages-repair .repair-confirmation{width:100%;max-width:815px;flex:0 0 auto;gap:12px;overflow-wrap:anywhere}
+.villages-repair .repair-confirmation-target,.villages-repair .repair-confirmation-changes dd{white-space:pre-wrap}
+.villages-repair .repair-confirmation ul{margin:0;padding-left:20px;color:var(--repair-muted)}
+.villages-repair .repair-confirmation-changes{display:grid;gap:10px;margin:0}
+.villages-repair .repair-confirmation-changes dt{color:var(--repair-muted);font-size:13px}
+.villages-repair .repair-confirmation-changes dd{display:grid;margin:3px 0 0;gap:3px}
+.villages-repair .repair-change-prior{color:var(--repair-muted);text-decoration:line-through}
+.villages-repair .repair-confirmation summary{cursor:pointer;color:var(--repair-primary)}
+.villages-repair button[data-destructive=true]{background:#f1ad9c;border-color:#f1ad9c;color:#321e19}
 .villages-repair .repair-snapshot-create{display:flex;gap:12px;flex:none}
 .villages-repair .repair-snapshot-create button{white-space:nowrap}
 .villages-repair .repair-snapshot-row{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--repair-line)}
@@ -222,13 +230,11 @@ export const REPAIR_STYLES = `
 .villages-repair :is(.repair-mobile-area,.repair-mobile-section,.repair-mobile-record,.repair-mobile-search){display:none}
 .villages-repair .repair-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;clip:rect(0,0,0,0);overflow:hidden;white-space:nowrap;border:0}
 .villages-repair :is(.repair-compact-area,.repair-menu-short,.repair-page-arrow){display:none}
-.villages-repair .repair-review-sides{display:flex;gap:8px}
-.villages-repair .repair-review-sides [aria-pressed=true]{color:var(--repair-primary);background:#39342f}
 @media(max-width:700px){
 .villages-repair{overflow:hidden}
 .villages-repair .repair-notebook-body{overflow:auto;overscroll-behavior:contain}
 .villages-repair .repair-notebook-body :is(button,input,select,textarea):focus-visible{outline-offset:-3px}
-.villages-repair .repair-notebook-body>:is(.repair-directory,.repair-editor,.repair-review,.repair-card){flex-shrink:0}
+.villages-repair .repair-notebook-body>:is(.repair-directory,.repair-editor,.repair-card){flex-shrink:0}
 .villages-repair .repair-workspace[data-sections=true]{flex-direction:column;gap:0}
 .villages-repair .repair-notebook-nav{display:none}
 .villages-repair .repair-chrome{min-height:54px;padding:5px 14px;gap:12px}
@@ -293,9 +299,6 @@ export const REPAIR_STYLES = `
 .villages-repair .repair-actions button{padding:5px 10px}
 .villages-repair .repair-field{gap:6px}
 .villages-repair .repair-field[data-score]{grid-template-columns:minmax(0,1fr) 58px;column-gap:10px}
-.villages-repair .repair-comparison{grid-template-columns:1fr 1fr;gap:8px}
-.villages-repair .repair-comparison>h3{grid-column:1/-1}
-.villages-repair .repair-review>p{margin:0;font-size:13px}
 .villages-repair .repair-history,.villages-repair .repair-history tbody{display:block}
 .villages-repair .repair-history thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
 .villages-repair .repair-history tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;border-bottom:1px solid var(--repair-line);padding:6px 0}
@@ -312,8 +315,6 @@ export const REPAIR_STYLES = `
 .villages-repair .repair-footer .repair-page-arrow{display:inline}
 .villages-repair .repair-footer .repair-page-nav{width:44px;min-width:44px;padding:6px}
 .villages-repair .repair-text-pages button{min-height:44px;min-width:44px}
-.villages-repair .repair-review{gap:8px}
-.villages-repair .repair-comparison[data-mobile=true]{display:flex;flex-direction:column;padding-block:6px}
 .villages-repair .repair-agenda-blocks button{grid-template-columns:100px minmax(0,1fr);padding:8px;font-size:14px}
 .villages-repair .repair-agenda-blocks button>span{font-size:12px}
 }

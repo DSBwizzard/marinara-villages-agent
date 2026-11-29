@@ -1,6 +1,8 @@
 import type { AgendaWeek } from "./agenda.js";
 
 export const REPAIR_NO_CHANGES = "repair-no-changes";
+export const REPAIR_PLAN_STALE = "repair-plan-stale";
+export const REPAIR_SAVE_UNCERTAIN = "repair-save-uncertain";
 
 export type RepairAgendaDay = Omit<AgendaWeek["days"][number], "blocks"> & {
   residentId: string;
@@ -83,6 +85,14 @@ export type RepairRequest = {
   personId?: string;
 };
 export type RepairChange = { label: string; before: string; after: string };
+export type RepairConfirmation = {
+  title: string;
+  action: string;
+  target?: string;
+  destructive?: true;
+  changes: RepairChange[];
+  effects: string[];
+};
 export type RepairReview = {
   kind: "repair" | "undo" | "restore";
   id: string;
@@ -94,6 +104,8 @@ export type RepairReview = {
   checkpoint: boolean;
   undoAvailable: boolean;
   memory?: { creating: boolean; people: string[] };
+  /** A missing decision on an older prepared repair still requires confirmation. */
+  confirmation?: RepairConfirmation | null;
 };
 export type RepairHistoryEntry = {
   id: string;

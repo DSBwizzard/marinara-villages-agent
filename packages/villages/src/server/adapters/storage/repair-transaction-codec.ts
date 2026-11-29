@@ -1,4 +1,5 @@
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
+import { REPAIR_PLAN_STALE } from "../../../shared/contracts/repair.js";
 import {
   repairDocumentDigest,
   type RepairDocument,
@@ -150,7 +151,7 @@ export function createRepairTransactionCodec(documents: CapabilityDocumentStore)
         ? { id: row.id, kind: row.kind, name: row.name, description: row.description, data: row.data }
         : null;
       if (repairDocumentDigest(before) !== frame.beforeDigest)
-        throw conflict("A reviewed record changed. Review the repair again; your draft is kept.");
+        throw conflict("A reviewed record changed. Check your draft and save again.", REPAIR_PLAN_STALE);
       const write = { before, after: frame.after };
       validateWrite(write);
       writes.push(write);

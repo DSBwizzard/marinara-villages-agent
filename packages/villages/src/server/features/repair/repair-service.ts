@@ -7,6 +7,7 @@ import { retainBackgroundJob } from "../../adapters/storage/background-responses
 import { createHash, randomUUID } from "node:crypto";
 import type {
   RepairChange,
+  RepairConfirmation,
   RepairCheckpoint,
   RepairIndex,
   RepairRecord,
@@ -14,7 +15,7 @@ import type {
   RepairReview,
   RepairField,
 } from "../../../shared/contracts/repair.js";
-import { REPAIR_NO_CHANGES } from "../../../shared/contracts/repair.js";
+import { REPAIR_NO_CHANGES, REPAIR_PLAN_STALE } from "../../../shared/contracts/repair.js";
 import {
   repairDigest,
   repairDocumentDigest,
@@ -158,19 +159,23 @@ function assertSettledMail(state: VillageState) {
     throw conflict("Resolve pending correspondence before restoring a checkpoint.");
 }
 function recordChanges(before: RepairRecord[], after: RepairRecord[], selectedId: string) {
-  const display = (field: RepairField | undefined) => {
+  const display = (field: RepairField | undefined, fields: RepairField[]) => {
     if (!field) return "";
     if (typeof field.value === "boolean") return field.value ? "Yes" : "No";
     if (field.type === "days") return String(field.value).split(",").join(", ");
-    if (field.type === "choice")
+    if (field.type === "choice") {
+      const parent = fields.find(({ key }) => key === field.dependsOn)?.value;
       return (
-        field.options?.find((option) => option.value === field.value)?.label ??
-        (field.value ? "Unavailable choice" : "None")
+        field.options?.find((option) => option.value === field.value && (!option.parent || option.parent === parent))
+          ?.label ?? (field.value ? "Unavailable choice" : "None")
       );
+    }
     return String(field.value);
   };
   const changes: RepairChange[] = [],
     affected: string[] = [],
+    changedIds = new Set<string>(),
+    selectedChanges: RepairChange[] = [],
     prior = new Map(before.filter((r) => !r.template || r.id === selectedId).map((r) => [r.id, r]));
   for (const row of after) {
     if (row.template && row.id !== selectedId) continue;
@@ -184,6 +189,10 @@ function recordChanges(before: RepairRecord[], after: RepairRecord[], selectedId
       const after = row.source.filter((entry) => !old.source.includes(entry));
       if (before.length || after.length)
         changes.push({ label: "Schedule", before: before.join("\n"), after: after.join("\n") });
+      if (changes.length > rowStart) {
+        changedIds.add(row.id);
+        if (row.id === selectedId) selectedChanges.push(...changes.slice(rowStart));
+      }
       continue;
     }
     for (const field of row.fields) {
@@ -193,8 +202,8 @@ function recordChanges(before: RepairRecord[], after: RepairRecord[], selectedId
       if (String(previous?.value ?? "") !== String(field.value))
         changes.push({
           label: row.id === selectedId ? field.label : `${row.title}, ${field.label}`,
-          before: display(previous),
-          after: display(field),
+          before: display(previous, old?.fields ?? []),
+          after: display(field, row.fields),
         });
     }
     for (const person of row.people ?? []) {
@@ -243,17 +252,151 @@ function recordChanges(before: RepairRecord[], after: RepairRecord[], selectedId
       !alreadyShown(old.source.join("\n"), row.source.join("\n"))
     )
       changes.push({ label: `${row.title}, context`, before: old.source.join("\n"), after: row.source.join("\n") });
+    if (changes.length > rowStart) {
+      changedIds.add(row.id);
+      if (row.id === selectedId) selectedChanges.push(...changes.slice(rowStart));
+    }
   }
   for (const removed of prior.values()) {
+    const rowStart = changes.length;
     affected.push(removed.title);
+    changedIds.add(removed.id);
     if (removed.topic === "memories" && removed.people?.some((person) => person.text !== undefined)) {
       for (const person of removed.people)
         if (person.text !== undefined && !person.forgotten)
           changes.push({ label: `${person.name}, memory`, before: person.text, after: "Forgotten" });
     } else changes.push({ label: removed.title, before: removed.summary, after: "Removed from current records" });
+    if (removed.id === selectedId) selectedChanges.push(...changes.slice(rowStart));
   }
-  return { changes, affected };
+  return { changes, affected, changedIds, selectedChanges };
 }
+
+function statusAdditionChanges(
+  before: RepairRecord[],
+  after: RepairRecord[],
+  record: RepairRecord,
+  request: RepairRequest,
+) {
+  const existing = new Set(before.map(({ id }) => id));
+  const created = after.filter(({ id }) => id.startsWith('["narrative-condition",') && !existing.has(id));
+  const [status] = created;
+  if (!status || created.length !== 1) return;
+  const fields = status.fields.filter(({ key, value }) => {
+    if (key === "restriction") return value === "ordinary-use";
+    if (key === "remedy" || key === "endsAt") return !!value;
+    return ["venueId", "zoneId", "observation"].includes(key);
+  });
+  const changes = recordChanges([], [{ ...status, fields }], status.id).changes;
+  const event = record.fields
+    .find(({ key }) => key === "situationId")
+    ?.options?.find(({ value }) => value && value === request.values.situationId);
+  if (event) changes.push({ label: "Related event", before: "", after: event.label });
+  return {
+    changes,
+    restricted: status.fields.some(({ key, value }) => key === "restriction" && value === "ordinary-use"),
+    timed: status.fields.some(({ key, value }) => key === "endsAt" && !!value),
+    linked: !!event,
+  };
+}
+
+const directRepairFields: Record<string, readonly string[]> = {
+  world: ["name", "worldName", "setting", "worldRules"],
+  npc: ["name", "label", "characterization", "appearance", "facts"],
+  place: ["name", "description", "form"],
+  venue: ["name", "description", "form", "category", "venueType", "x", "y"],
+  "zone-details": ["name", "purpose", "overview", "description", "roomSpecification"],
+  room: ["text"],
+  "new-room": ["text"],
+  "letter-font": ["letterFontId"],
+  relationship: ["warmth", "romance"],
+  scene: ["annotation"],
+};
+
+function repairConfirmation(
+  record: RepairRecord,
+  request: RepairRequest,
+  diff: ReturnType<typeof recordChanges>,
+  addedStatus: ReturnType<typeof statusAdditionChanges>,
+  linkedPhysicalRepair: boolean,
+  effects: string[],
+): RepairConfirmation | null {
+  const [kind] = repairParts(record.id);
+  const changed = record.fields.filter(
+    ({ key, value }) => request.values[key] !== undefined && request.values[key] !== value,
+  );
+  const linked = [...diff.changedIds].some((id) => id !== record.id);
+  const directFields = directRepairFields[kind ?? ""];
+  const agendaEdit = record.agendaDay && changed.every(({ key }) => /^(activity|start|end|flexible):\d+$/u.test(key));
+  const plainMemory =
+    kind === "memory" &&
+    request.knowers.length === 1 &&
+    changed.length === 1 &&
+    changed[0]?.key === "text" &&
+    record.people?.some((person) => person.id === request.knowers[0] && !person.forgotten);
+  const plainStatus = kind === "narrative-condition" && changed.every(({ key }) => key === "observation");
+  const addingDetail =
+    kind === "new-room" && diff.changedIds.size === 1 && [...diff.changedIds].every((id) => id.startsWith('["room",'));
+  if (
+    (addedStatus && !addedStatus.restricted && !addedStatus.linked) ||
+    addingDetail ||
+    (request.action === "correct" &&
+      !linked &&
+      !linkedPhysicalRepair &&
+      (agendaEdit ||
+        plainMemory ||
+        plainStatus ||
+        (directFields && changed.every(({ key }) => directFields.includes(key)))))
+  )
+    return null;
+
+  const destructive = [
+    "remove",
+    "remove-activity",
+    "archive",
+    "forget",
+    "clear",
+    "cancel",
+    "reject",
+    "withdraw",
+    "end",
+  ].includes(request.action);
+  const action =
+    request.action === "correct"
+      ? "Save changes"
+      : (record.actions.find(({ id }) => id === request.action)?.label ?? "Save changes");
+  const removeDetail = kind === "room" && request.action === "remove";
+  const removeActivity = kind === "agenda" && request.action === "remove-activity";
+  const activityKey = Object.keys(request.values).find((key) => key.startsWith("activity:"));
+  const target = removeDetail
+    ? String(record.fields.find(({ key }) => key === "text")?.value ?? "")
+    : removeActivity
+      ? String(record.fields.find(({ key }) => key === activityKey)?.value ?? "")
+      : record.title;
+  const relatedChanges = diff.changes.filter(
+    (change) => change.label !== "Action" && !diff.selectedChanges.includes(change),
+  );
+  const changes =
+    addedStatus?.changes ??
+    (removeDetail || removeActivity ? relatedChanges : [...diff.selectedChanges, ...relatedChanges]);
+  if (addedStatus?.restricted && !addedStatus.timed) effects.push("Restricts ordinary use until cleared.");
+  if (linkedPhysicalRepair) effects.push("This detail is part of a linked physical repair.");
+  if (removeDetail) effects.unshift("Remove this detail from the Zone’s Description.");
+  return {
+    title: destructive
+      ? removeDetail
+        ? "Remove this detail?"
+        : action + "?"
+      : addedStatus
+        ? "Add Status"
+        : "Confirm repair",
+    action,
+    ...(addedStatus ? {} : { target }),
+    ...(destructive ? { destructive: true } : {}),
+    changes,
+    effects,
+  };
+}
+
 export type RepairPorts = {
   gate: RepairGate;
   repository: VillageRepository;
@@ -957,6 +1100,11 @@ export function createRepairService(ports: RepairPorts) {
         seed: state.seed,
         setupAt: state.setupAt,
         consequential,
+        linkedPhysicalRepair:
+          kind === "room" &&
+          !!state.narrative?.conditions.some(
+            (condition) => !condition.clearedAt && !!id && condition.repairEntries?.includes(id),
+          ),
         beforeRecords: records,
         afterRecords: after.records,
         after: after.records.find((r) => r.id === record.id) ?? null,
@@ -964,7 +1112,12 @@ export function createRepairService(ports: RepairPorts) {
     });
     const { record, before, seed, consequential } = simulation.value,
       [kind] = repairParts(record.id);
-    const diff = recordChanges(simulation.value.beforeRecords, simulation.value.afterRecords, record.id),
+    const { beforeRecords, afterRecords } = simulation.value;
+    const addedStatus =
+      kind === "new-condition" && request.action === "add"
+        ? statusAdditionChanges(beforeRecords, afterRecords, record, request)
+        : undefined;
+    const diff = recordChanges(beforeRecords, afterRecords, record.id),
       changedFields = diff.changes,
       affectedRecords = diff.affected;
     if (request.action !== "correct" && kind !== "memory" && kind !== "agenda")
@@ -1001,9 +1154,10 @@ export function createRepairService(ports: RepairPorts) {
           (k) => [...(record.people ?? []), ...(record.recipients ?? [])].find((p) => p.id === k)?.name ?? k,
         ),
       );
+    const effectStart = affected.length;
     if (kind === "memory")
       affected.push("Remembered knowledge only; physical state and completion records stay separate.");
-    if (kind === "room") affected.push("Future Scene room context.");
+    if (kind === "room") affected.push("Future Scenes use the updated Zone Description.");
     if (kind === "access") affected.push("Future entry and management checks.");
     if (kind === "agenda" && record.agenda?.today) affected.push("Today's availability follows the revised schedule.");
     if (kind === "visitor" && request.values.visitsEnabled === false)
@@ -1024,12 +1178,20 @@ export function createRepairService(ports: RepairPorts) {
       id: request.operationId,
       token: randomUUID(),
       title: record.title,
-      changes: changedFields,
+      changes: addedStatus?.changes ?? changedFields,
       affected,
       related: record.related,
       checkpoint: consequential,
       undoAvailable: !!before || documentUndo,
       ...(memory ? { memory } : {}),
+      confirmation: repairConfirmation(
+        record,
+        request,
+        diff,
+        addedStatus,
+        simulation.value.linkedPhysicalRepair,
+        affected.slice(effectStart),
+      ),
     };
     const inverse = documentUndo
       ? { ...request, operationId: "", values: Object.fromEntries(record.fields.map((f) => [f.key, f.value])) }
@@ -1080,38 +1242,52 @@ export function createRepairService(ports: RepairPorts) {
       if (await documents.getById(PKG, historyId)) return { applied: true };
       throw notFound("Review this repair again. Your draft is kept.");
     }
-    const plan = await readPlan(row);
-    if (plan.review?.token !== token)
-      throw conflict("This review changed. Review the repair again; your draft is kept.");
-    const [kind, , date] = repairParts(plan.request.recordId);
-    if (kind === "routine" && plan.review.kind === "repair")
-      throw conflict("Routine repairs moved to Agenda. Choose a date and review a new repair.");
-    const world = await repository.readAuthority();
-    if (world.seed !== plan.seed || world.setupAt !== plan.setupAt) throw conflict("The Village changed.");
-    const publication = await gate.simulate(async () => {
-      const fresh = await documents.getById(PKG, row.id);
-      if (!fresh || repairDocumentDigest(copy(fresh)) !== repairDocumentDigest(copy(row)))
-        throw conflict("This review changed. Review it again; your draft is kept.");
-      const automaticIds = plan.transaction.writes.flatMap((write) =>
-        write.after?.kind === CHECKPOINT && (write.after.data as CheckpointData).mode === "automatic"
-          ? [(write.after.data as CheckpointData).id]
-          : [],
-      );
-      await storage.saveHistory(plan.history, automaticIds);
-      if (!(await documents.remove(PKG, fresh.id, fresh.revision))) throw conflict("Repair review changed.");
-    }, plan.transaction);
-    await gate.commit(id, publication.transaction, async () => {
-      if (kind === "agenda") {
-        const current = await repository.readAuthority();
-        requireAgendaDay(
-          current,
-          date!,
-          villageNow(current.clock?.advanceMs ?? 0).toISOString(),
-          plan.history.record?.agenda?.today ?? false,
+    try {
+      const plan = await readPlan(row);
+      if (plan.review?.token !== token)
+        throw conflict("This repair changed. Check your draft and save again.", REPAIR_PLAN_STALE);
+      const [kind, , date] = repairParts(plan.request.recordId);
+      if (kind === "routine" && plan.review.kind === "repair")
+        throw conflict("Routine repairs moved to Agenda. Choose a date to make a new repair.", REPAIR_PLAN_STALE);
+      const world = await repository.readAuthority();
+      if (world.seed !== plan.seed || world.setupAt !== plan.setupAt)
+        throw conflict("The Village changed.", REPAIR_PLAN_STALE);
+      const publication = await gate.simulate(async () => {
+        const fresh = await documents.getById(PKG, row.id);
+        if (!fresh || repairDocumentDigest(copy(fresh)) !== repairDocumentDigest(copy(row)))
+          throw conflict("This repair changed. Check your draft and save again.", REPAIR_PLAN_STALE);
+        const automaticIds = plan.transaction.writes.flatMap((write) =>
+          write.after?.kind === CHECKPOINT && (write.after.data as CheckpointData).mode === "automatic"
+            ? [(write.after.data as CheckpointData).id]
+            : [],
         );
-      }
-      if (kind === "room" && plan.review.kind === "repair") await inspect(plan.request.recordId, plan.request.personId);
-    });
+        await storage.saveHistory(plan.history, automaticIds);
+        if (!(await documents.remove(PKG, fresh.id, fresh.revision)))
+          throw conflict("This repair changed. Check your draft and save again.", REPAIR_PLAN_STALE);
+      }, plan.transaction);
+      await gate.commit(id, publication.transaction, async () => {
+        if (kind === "agenda") {
+          const current = await repository.readAuthority();
+          try {
+            requireAgendaDay(
+              current,
+              date!,
+              villageNow(current.clock?.advanceMs ?? 0).toISOString(),
+              plan.history.record?.agenda?.today ?? false,
+            );
+          } catch (error) {
+            if (error instanceof VillagesRequestError && error.statusCode === 409)
+              throw conflict(error.message, REPAIR_PLAN_STALE);
+            throw error;
+          }
+        }
+        if (kind === "room" && plan.review.kind === "repair")
+          await inspect(plan.request.recordId, plan.request.personId);
+      });
+    } catch (error) {
+      if (!(error instanceof VillagesRequestError && error.code === REPAIR_PLAN_STALE)) throw error;
+      if (!(await documents.getById(PKG, historyId))) throw error;
+    }
     return { applied: true };
   }
   async function cancelReview(id: string, token: string) {

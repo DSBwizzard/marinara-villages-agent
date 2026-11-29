@@ -47,7 +47,7 @@ Snapshots are optional wide-scale rollback. Individual corrections remain the no
 
 ## Validation and delivery
 
-The server simulates concrete effects before review and publishes them through the existing revision-checked repair transaction. Draft identity includes the world, person, record, action and activity occurrence. Typed reference tokens bind relevant actor incarnations. Late responses, invalid choices and stale reviews preserve the draft and block application.
+The server simulates each repair and commits through the revision-checked repair transaction. Routine edits commit from their editor. Removals and linked changes ask for confirmation there. A lost commit response can be retried with its original plan token. Draft identity includes the world, person, record, action and activity occurrence. Typed reference tokens bind the relevant actor incarnations. Late responses, invalid choices and stale reviews preserve the draft and block application.
 
 Affected provider-free tests cover persisted reload, native score allowances, repeating schedules, household/access effects, private facets and owner corrections, old Scene identity, Visitor stays, physical conditions, Project completion/replay and snapshot recovery. Browser checks render production-shaped fields at desktop and phone sizes, including compact phones, and reject scrolling or clipped controls. Package and CI verification remain separate from mocked UI evidence. Deliberate generation is not exercised against paid providers.
 

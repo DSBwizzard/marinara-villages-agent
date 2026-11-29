@@ -21,6 +21,13 @@ const zoneDetails = [
   actions: [{ id: "correct", label: "Modify" }],
   token: id,
 }));
+const zoneArtwork = {
+  ...zoneDetails[0],
+  id: '["zone-artwork","hall","dining"]',
+  title: "Dining room image",
+  fields: [{ key: "image", label: "Image", type: "text", value: "" }],
+  artwork: { locationId: "hall", zoneId: "dining", imageUrl: "/dining-image.png", canGenerate: false },
+};
 const statusText = "A loose awning hangs over the entrance.";
 const statusFields = [
   {
@@ -102,7 +109,7 @@ await withBrowser(browser, async () => {
   ])
     await runCase("place-repair/" + name, async () => {
       const f = await repairBrowserFixture(browser, width, height, {
-          zoneDetails,
+          zoneDetails: [...zoneDetails, zoneArtwork],
           zoneStatuses: width < 700 ? [addStatus, savedStatus] : [addStatus],
         }),
         { page } = f;
@@ -113,7 +120,7 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("navigation", { name: "Pages", exact: true })).toHaveCount(0);
       await page.getByRole("button", { name: "Hearth Alms Rooms, Venue", exact: true }).click();
       const venueName = page.getByRole("textbox", { name: "Name", exact: true });
-      const review = page.getByRole("button", { name: "Review changes", exact: true });
+      const review = page.locator("[data-save-repair]");
       await expect(venueName).toHaveValue("Hearth Alms Rooms");
       await venueName.fill("Temporary name");
       await expect(review).toBeEnabled();
@@ -160,14 +167,14 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Dining room");
       await expect(page.getByRole("heading", { name: "Dining room", exact: true })).toBeVisible();
       await page.getByRole("textbox", { name: "Name", exact: true }).fill("Dining room and library");
-      await page.getByRole("button", { name: "Review changes", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Review changes", exact: true })).toBeVisible();
+      await page.locator("[data-save-repair]").click();
+      await expect(page.getByRole("heading", { name: "Confirm repair", exact: true })).toBeVisible();
       assert.equal(
         f.calls.findLast((call) => call.path.endsWith("/review")).body.values.name,
         "Dining room and library",
       );
       await noRepairScroll(page);
-      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await page.getByRole("button", { name: "Back to editing", exact: true }).click();
       const list = page.getByRole("region", { name: "Zone details" });
       const fireRow = list.getByRole("button", { name: fire, exact: true });
       const benchRow = list.getByRole("button", { name: benches, exact: true });
@@ -191,7 +198,7 @@ await withBrowser(browser, async () => {
       const repair = f.calls.findLast((call) => call.path.endsWith("/review")).body;
       assert.equal(repair.recordId, '["room","fire"]');
       assert.deepEqual(repair.values, { text: aftermath });
-      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await page.getByRole("button", { name: "Back to editing", exact: true }).click();
       if (width < 700)
         await page.getByRole("combobox", { name: "Location repairs", exact: true }).selectOption("conditions");
       else
@@ -223,9 +230,21 @@ await withBrowser(browser, async () => {
         remedy: "",
         endsAt: "",
       });
-      await page.getByRole("button", { name: "Save changes", exact: true }).click();
+      const confirmation = page.getByRole("main").locator(".repair-confirmation");
+      await expect(confirmation.getByRole("heading", { name: "Add Status", exact: true })).toBeVisible();
+      await expect(confirmation.getByText(statusText, { exact: true })).toHaveCount(1);
+      await expect(confirmation.getByText("Dining room", { exact: true })).toBeVisible();
+      await expect(confirmation.getByText("Before", { exact: true })).toHaveCount(0);
+      await expect(confirmation.getByRole("navigation", { name: "Pages", exact: true })).toHaveCount(0);
+      await (width < 700 ? page.locator(".repair-footer") : confirmation)
+        .getByRole("button", { name: "Add Status", exact: true })
+        .click();
       await expect(statuses.getByRole("button", { name: "Add Status", exact: true })).toBeVisible();
       await expect(description).toHaveCount(0);
+      assert.deepEqual(
+        f.calls.filter((call) => call.path.endsWith("/apply")).map((call) => call.body.id),
+        [statusRequest.operationId],
+      );
       if (width < 700) {
         await statuses.getByRole("button", { name: statusText, exact: true }).click();
         await expect(description).toHaveValue(statusText);
@@ -242,6 +261,35 @@ await withBrowser(browser, async () => {
           endsAt: "",
           cleared: "yes",
         });
+      }
+      if (width < 700)
+        await page.getByRole("combobox", { name: "Location repairs", exact: true }).selectOption("artwork");
+      else
+        await page
+          .getByRole("navigation", { name: "Location repairs", exact: true })
+          .getByRole("button", { name: "Artwork", exact: true })
+          .click();
+      await page.getByRole("button", { name: "Dining room image", exact: true }).click();
+      const imageActions = page.getByRole("region", { name: "Zone image" });
+      const removeImage = imageActions.getByRole("button", { name: "Remove image", exact: true });
+      await removeImage.click();
+      const removal = imageActions.getByRole("group", { name: "Remove this image?" });
+      await expect(removal).toBeVisible();
+      assert.deepEqual(await page.evaluate(() => window.removedImages), []);
+      await removal.getByRole("button", { name: "Keep image", exact: true }).click();
+      await expect(removal).toHaveCount(0);
+      await removeImage.click();
+      await removal.getByRole("button", { name: "Remove image", exact: true }).click();
+      assert.deepEqual(await page.evaluate(() => window.removedImages), [["hall", "dining"]]);
+      await f.area("world");
+      if (width < 700) {
+        const sections = page.getByRole("combobox", { name: "World repairs", exact: true });
+        await expect(sections).toBeVisible();
+        await expect(sections.locator('option[value="conditions"]')).toHaveCount(0);
+      } else {
+        const sections = page.getByRole("navigation", { name: "World repairs", exact: true });
+        await expect(sections).toBeVisible();
+        await expect(sections.getByRole("button", { name: "Zone Status", exact: true })).toHaveCount(0);
       }
       assert(!f.calls.some((call) => /explore|\/visit|\/generate/.test(call.path)));
       await page.close();

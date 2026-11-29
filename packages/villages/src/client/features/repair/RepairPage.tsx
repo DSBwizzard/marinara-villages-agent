@@ -41,7 +41,6 @@ const personSections: [RepairPersonSection, string][] = [
 const worldSections: [RepairWorldSection, string][] = [
   ["setting", "Village setting"],
   ["circumstances", "Circumstances"],
-  ["conditions", "Zone Status"],
   ["weather", "Weather"],
   ["scenes", "Scenes"],
   ["snapshots", "Village snapshots"],
@@ -277,7 +276,6 @@ export function RepairPage({
   const [historyDetail, setHistoryDetail] = useState<string>();
   const [accountPage, setAccountPage] = useState(0);
   const [deleteSnapshot, setDeleteSnapshot] = useState<string>();
-  const [reviewSide, setReviewSide] = useState<"before" | "after">("after");
   const [recoveryFilter, setRecoveryFilter] = useState("attention"),
     [retrying, setRetrying] = useState(""),
     [problem, setProblem] = useState("");
@@ -288,6 +286,7 @@ export function RepairPage({
   const content = useRef<HTMLDivElement>(null);
   const small = space.width < 700,
     compact = space.height / space.scale < 340;
+  const dockActions = small || compact;
   const proseRows = Math.max(
     1,
     Math.min(
@@ -296,6 +295,10 @@ export function RepairPage({
     ),
   );
   const isSnapshots = c.view === "checkpoints" || c.topic === "restore";
+  const confirming = c.view === "review" && !!c.review;
+  const inlineConfirmation = confirming && c.review?.kind === "repair" && !!c.selected;
+  const focusedConfirmation = inlineConfirmation && dockActions;
+  const navigationLocked = c.saving || c.retryingSave;
   const inWorld = c.topic === "world" || c.topic === "restore";
   const personSection = c.person && personSections.find(([id]) => id === c.section)?.[1];
   const personCollection = c.person && ["memories", "relationships", "wishes", "details"].includes(c.section);
@@ -317,7 +320,7 @@ export function RepairPage({
   const peopleSize = 4;
   const portraitSize = Math.max(40, Math.min(132, (space.height / space.scale - 300) / 2));
   const directory = c.view === "list" && c.collection === "list" && c.topic === "people" && !c.person;
-  const isHistory = c.view === "history";
+  const isHistory = c.view === "history" || (confirming && c.review?.kind === "undo");
   const area = isHistory ? "history" : isSnapshots ? "world" : c.topic;
   const chooseArea = (next: string) => {
     setRecordQuery("");
@@ -416,7 +419,7 @@ export function RepairPage({
         ["access", "Access & hours", "access"],
         ["artwork", "Artwork", "artwork"],
       ];
-  const placeNotebook = !!targetPlace && c.view !== "review";
+  const placeNotebook = !!targetPlace;
   const zoneDetailsPage = !!zone && placeSection === "details";
   const zoneStatusPage = !!zone && placeSection === "conditions";
   const mainPlaceRecord = targetPlace?.children?.find((item) =>
@@ -429,7 +432,7 @@ export function RepairPage({
     void c.load("places", 0, "", part === "details" ? mainPlaceRecord?.id : undefined);
   };
   const sections =
-    c.view === "review"
+    confirming && !inlineConfirmation
       ? null
       : c.person
         ? {
@@ -494,7 +497,8 @@ export function RepairPage({
     void c.load("places");
   };
   const selected = c.selected;
-  const editing = !!selected && !!c.draft && (c.view === "edit" || (c.view === "list" && !!selected.agendaDay));
+  const editing =
+    !!selected && !!c.draft && (inlineConfirmation || c.view === "edit" || (c.view === "list" && !!selected.agendaDay));
   const relationshipSection = c.person && c.section === "relationships";
   const isRelationship = selected?.id.startsWith('["relationship",');
   const mainPlaceDetails = !!targetPlace && !!selected && selected.id === mainPlaceRecord?.id;
@@ -709,6 +713,7 @@ export function RepairPage({
     (item) => item.record.id === selected?.id && item.index === currentStep,
   );
   const showPageButtons = groupCount > 1 || !!previousRecord || !!nextRecord;
+  const dockEditorActions = dockActions || showPageButtons;
   const stepTitle = (group: RepairField[]) =>
     group.some((field) => field.key === "homeId")
       ? "Home"
@@ -927,14 +932,128 @@ export function RepairPage({
       ) : null}
     </section>
   ) : null;
-  const reviewPageSize = compact || small ? (isRelationship ? 2 : 1) : 3;
-  const reviewEffects = c.review?.affected.filter((effect) => !isRelationship || effect !== c.review?.title) ?? [];
-  const switchReviewSide = small && !isRelationship;
-  const reviewPages = [
-    ...(c.review?.changes ?? []),
-    ...(reviewEffects.length ? [{ label: "Linked effects", before: "", after: reviewEffects.join("\n") }] : []),
-  ];
-  const reviewStep = Math.min(step, Math.max(0, Math.ceil(reviewPages.length / reviewPageSize) - 1));
+  const actionLabel = selected?.actions.find(({ id }) => id === c.draft?.action)?.label;
+  const saveLabel =
+    actionLabel && actionLabel !== "Modify"
+      ? actionLabel
+      : selected?.agendaDay
+        ? "Save activity"
+        : selected?.id.startsWith('["room",')
+          ? "Save detail"
+          : "Save changes";
+  const confirmation = c.review?.confirmation;
+  const restoreReview = c.review?.kind === "restore";
+  const undoReview = c.review?.kind === "undo";
+  const reviewChanges = confirmation?.changes ?? (c.retryingSave && !confirmation ? [] : (c.review?.changes ?? []));
+  const reviewEffects =
+    confirmation?.effects ??
+    (c.retryingSave ? [] : (c.review?.affected.filter((effect) => effect !== c.review?.title) ?? []));
+  const reviewAction = c.retryingSave
+    ? "Retry save"
+    : restoreReview
+      ? "Restore Village"
+      : undoReview
+        ? "Undo repair"
+        : (confirmation?.action ?? "Save changes");
+  const confirmationTitle = c.retryingSave
+    ? "Confirm save result"
+    : restoreReview
+      ? "Restore this Village snapshot?"
+      : undoReview
+        ? "Undo this repair?"
+        : (confirmation?.title ?? "Confirm repair");
+  const editorActions = (
+    <>
+      <button type="button" onClick={c.discard} disabled={c.busy}>
+        Discard
+      </button>
+      <button
+        type="button"
+        className="repair-primary"
+        data-save-repair=""
+        disabled={c.busy || !c.canReview}
+        onClick={() => void c.save()}
+      >
+        {c.saving ? "Saving…" : saveLabel}
+      </button>
+    </>
+  );
+  const confirmationActions = (
+    <>
+      {!c.retryingSave && (
+        <button type="button" disabled={c.busy} onClick={c.backFromReview}>
+          {inlineConfirmation ? "Back to editing" : "Back"}
+        </button>
+      )}
+      <button
+        type="button"
+        className="repair-primary"
+        data-destructive={confirmation?.destructive || undoReview || restoreReview || undefined}
+        disabled={c.busy || (restoreReview && !c.restoreAcknowledged)}
+        onClick={() => void c.apply()}
+      >
+        {c.saving ? "Saving…" : reviewAction}
+      </button>
+    </>
+  );
+  const changeDetails = (changes: typeof reviewChanges) => (
+    <dl className="repair-confirmation-changes">
+      {changes.map(({ label, before, after }, index) => (
+        <div key={index}>
+          <dt>{label}</dt>
+          <dd>
+            {before && (
+              <span className="repair-change-prior" role="group" aria-label={`${label} before`}>
+                {before}
+              </span>
+            )}
+            {after && (
+              <span role="group" aria-label={`${label} after`}>
+                {after}
+              </span>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+  const confirmationCard =
+    confirming && c.review ? (
+      <section className="repair-card repair-confirmation" aria-label="Confirm repair">
+        <h2>{confirmationTitle}</h2>
+        {confirmation?.target ? (
+          <p className="repair-confirmation-target">{confirmation.target}</p>
+        ) : (
+          !confirmation && !c.retryingSave && <p>{short(c.review.title)}</p>
+        )}
+        {reviewEffects.length ? (
+          <ul>
+            {reviewEffects.map((effect) => (
+              <li key={effect}>{effect}</li>
+            ))}
+          </ul>
+        ) : null}
+        {reviewChanges.length > 0 && changeDetails(reviewChanges.slice(0, 5))}
+        {reviewChanges.length > 5 && (
+          <details>
+            <summary>More effects</summary>
+            {changeDetails(reviewChanges.slice(5))}
+          </details>
+        )}
+        {restoreReview && (
+          <label>
+            <input
+              autoComplete="off"
+              type="checkbox"
+              checked={c.restoreAcknowledged}
+              onChange={(event) => c.setRestoreAcknowledged(event.target.checked)}
+            />{" "}
+            Replace Village progress with this snapshot
+          </label>
+        )}
+        {!dockActions && <div className="repair-local-actions">{confirmationActions}</div>}
+      </section>
+    ) : null;
   const history = c.index?.history ?? [];
   const historySize = Math.max(1, Math.floor((space.height / space.scale - (small ? 56 : 80)) / (small ? 96 : 66)));
   const historyRow = history.find((entry) => entry.id === historyDetail);
@@ -988,7 +1107,7 @@ export function RepairPage({
         <button
           type="button"
           aria-label="← Return to village"
-          disabled={c.saving}
+          disabled={navigationLocked}
           onClick={() => {
             c.leave();
             onBack();
@@ -1010,7 +1129,7 @@ export function RepairPage({
           REPAIR
         </strong>
         <span>{c.index?.villageName}</span>
-        <AreaChoice area={area} disabled={c.saving} onChange={chooseArea} compact />
+        <AreaChoice area={area} disabled={navigationLocked} onChange={chooseArea} compact />
         {searchForm()}
       </header>
       <nav className="repair-area-tabs" aria-label="REPAIR areas">
@@ -1019,7 +1138,7 @@ export function RepairPage({
             type="button"
             key={id}
             aria-current={area === id ? "page" : undefined}
-            disabled={c.saving}
+            disabled={navigationLocked}
             onClick={() => chooseArea(id)}
           >
             <VillageIcon name={icon} />
@@ -1027,7 +1146,7 @@ export function RepairPage({
           </button>
         ))}
       </nav>
-      <AreaChoice area={area} disabled={c.saving} onChange={chooseArea} />
+      <AreaChoice area={area} disabled={navigationLocked} onChange={chooseArea} />
       <main className="repair-content">
         {c.person || targetPlace || (inWorld && c.index && c.view !== "review") ? (
           <header className="repair-target">
@@ -1035,7 +1154,7 @@ export function RepairPage({
               <button
                 type="button"
                 className="repair-back"
-                disabled={c.saving}
+                disabled={navigationLocked}
                 onClick={() => (c.person ? void c.chooseTopic("people") : backPlace())}
               >
                 {c.person ? "← People" : zone && location ? `← ${location.title}` : "← Locations"}
@@ -1093,7 +1212,7 @@ export function RepairPage({
           </h1>
         )}
         {area === "all" && !editing && c.view !== "review" ? searchForm("repair-mobile-search") : null}
-        {sections ? <Sections {...sections} mode="phone" disabled={c.saving} /> : null}
+        {sections ? <Sections {...sections} mode="phone" disabled={navigationLocked} /> : null}
         {c.error || problem || (selected?.artwork && artwork?.problem) ? (
           <ErrorNotice
             action="repair"
@@ -1103,84 +1222,10 @@ export function RepairPage({
         ) : null}
         {!c.index ? <p role="status">Opening REPAIR…</p> : null}
         <div className="repair-workspace" data-notebook={placeNotebook} data-sections={!!sections} ref={space.ref}>
-          {sections ? <Sections {...sections} mode="left" disabled={c.saving} /> : null}
+          {sections ? <Sections {...sections} mode="left" disabled={navigationLocked} /> : null}
           <div className="repair-notebook-body" ref={content}>
-            {c.view === "review" && c.review ? (
-              <section className="repair-review">
-                <h2>Review changes</h2>
-                {!small || isRelationship ? <p>{short(c.review.title)}</p> : null}
-                {reviewPages
-                  .slice(reviewStep * reviewPageSize, (reviewStep + 1) * reviewPageSize)
-                  .map((change, index) =>
-                    change.label === "Linked effects" ? (
-                      <section key={index}>
-                        <h3>Linked effects</h3>
-                        <PagedText label="Linked effects" value={change.after} displayOnly rows={proseRows} />
-                      </section>
-                    ) : (
-                      <div className="repair-comparison" data-mobile={switchReviewSide} key={index}>
-                        <h3>{change.label}</h3>
-                        {switchReviewSide ? (
-                          <>
-                            <nav className="repair-review-sides" aria-label="Compare change">
-                              {(["before", "after"] as const).map((side) => (
-                                <button
-                                  type="button"
-                                  key={side}
-                                  aria-pressed={reviewSide === side}
-                                  onClick={() => setReviewSide(side)}
-                                >
-                                  {side === "before" ? "Before" : "After"}
-                                </button>
-                              ))}
-                            </nav>
-                            <PagedText
-                              label={change.label + " " + reviewSide}
-                              value={change[reviewSide] || "None"}
-                              displayOnly
-                              rows={proseRows}
-                            />
-                          </>
-                        ) : (
-                          <>
-                            <div>
-                              <span>Before</span>
-                              <PagedText
-                                label={`${change.label} before`}
-                                value={change.before || "None"}
-                                displayOnly
-                                rows={compact ? 2 : 3}
-                              />
-                            </div>
-                            <div>
-                              <span>After</span>
-                              <PagedText
-                                label={`${change.label} after`}
-                                value={change.after || "None"}
-                                displayOnly
-                                rows={compact ? 2 : 3}
-                              />
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    ),
-                  )}
-                {c.review.kind === "restore" ? (
-                  <label>
-                    <input
-                      autoComplete="off"
-                      type="checkbox"
-                      checked={c.restoreAcknowledged}
-                      onChange={(event) => c.setRestoreAcknowledged(event.target.checked)}
-                    />{" "}
-                    Replace Village progress with this snapshot
-                  </label>
-                ) : null}
-                {reviewPages.length > reviewPageSize ? (
-                  <Pages page={reviewStep} size={reviewPageSize} total={reviewPages.length} onPage={setStep} />
-                ) : null}
-              </section>
+            {confirming && !inlineConfirmation ? (
+              confirmationCard
             ) : c.view === "loading" ? (
               <section className="repair-card" aria-busy={c.busy}>
                 {c.busy ? (
@@ -1524,11 +1569,11 @@ export function RepairPage({
             ) : editing ? (
               <div
                 className="repair-editor"
-                data-collection={collectionBesideEditor || undefined}
-                data-zone-details={zoneRecordList ? true : undefined}
+                data-collection={(collectionBesideEditor && !focusedConfirmation) || undefined}
+                data-zone-details={zoneRecordList && !focusedConfirmation ? true : undefined}
               >
-                {zoneRecordList}
-                {c.person && c.section === "home" ? (
+                {!focusedConfirmation && zoneRecordList}
+                {c.person && c.section === "home" && !focusedConfirmation ? (
                   <label className="repair-mobile-record">
                     <span className="repair-sr">Home and work section</span>
                     <select
@@ -1545,9 +1590,9 @@ export function RepairPage({
                     </select>
                   </label>
                 ) : null}
-                {collectionBesideEditor ? (
+                {collectionBesideEditor && !focusedConfirmation ? (
                   collection
-                ) : showPageButtons && !relationshipSection ? (
+                ) : showPageButtons && !relationshipSection && !inlineConfirmation ? (
                   <nav className="repair-steps" aria-label="Form sections">
                     {arrangementSteps.length
                       ? arrangementSteps
@@ -1581,253 +1626,265 @@ export function RepairPage({
                           ))}
                   </nav>
                 ) : null}
-                <section className="repair-card">
-                  {relationshipSection && (c.total > 1 || c.offset > 0) ? (
-                    <div className="repair-relationship-target">
-                      {isRelationship && c.person?.id !== "player" ? <strong>{c.person?.name} →</strong> : null}
-                      <select
-                        aria-label="Relationship with"
-                        disabled={c.busy}
-                        value={selected.id}
-                        onChange={(event) => void c.open(event.target.value)}
-                      >
-                        {(c.records.some((row) => row.id === selected.id) ? c.records : [selected, ...c.records]).map(
-                          (row) => (
-                            <option key={row.id} value={row.id}>
-                              {c.person?.id === "player" ? row.title : row.title.replace(`${c.person?.name} → `, "")}
+                {inlineConfirmation ? (
+                  confirmationCard
+                ) : (
+                  <section className="repair-card">
+                    {relationshipSection && (c.total > 1 || c.offset > 0) ? (
+                      <div className="repair-relationship-target">
+                        {isRelationship && c.person?.id !== "player" ? <strong>{c.person?.name} →</strong> : null}
+                        <select
+                          aria-label="Relationship with"
+                          disabled={c.busy}
+                          value={selected.id}
+                          onChange={(event) => void c.open(event.target.value)}
+                        >
+                          {(c.records.some((row) => row.id === selected.id) ? c.records : [selected, ...c.records]).map(
+                            (row) => (
+                              <option key={row.id} value={row.id}>
+                                {c.person?.id === "player" ? row.title : row.title.replace(`${c.person?.name} → `, "")}
+                              </option>
+                            ),
+                          )}
+                        </select>
+                        {c.total > 50 || c.offset > 0 ? (
+                          <Pages
+                            page={0}
+                            size={50}
+                            offset={c.offset}
+                            total={c.total}
+                            disabled={c.busy}
+                            onPage={(offset) => void c.searchRecords("", offset)}
+                          />
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {!(relationshipSection && (c.total > 1 || c.offset > 0)) ? (
+                      <header className="repair-card-title">
+                        <h2>
+                          {mainWorldSetting
+                            ? "Village setting"
+                            : mainPlaceDetails
+                              ? zoneDetailsPage
+                                ? "Zone settings"
+                                : "Details"
+                              : (zoneEditorTitle ??
+                                (isRelationship
+                                  ? selected.title
+                                  : isMemory
+                                    ? editorTitle
+                                    : fieldGroups[currentStep]
+                                      ? stepTitle(fieldGroups[currentStep]!)
+                                      : editorTitle))}
+                        </h2>
+                        {(arrangementSteps.length || groupCount) > 1 ? (
+                          <small>
+                            {arrangementSteps.length ? arrangementStep + 1 : currentStep + 1} of{" "}
+                            {arrangementSteps.length || groupCount}
+                          </small>
+                        ) : null}
+                        {!(c.person && c.section === "home") &&
+                        !mainPlaceDetails &&
+                        !zoneDetailsPage &&
+                        !zoneStatusPage &&
+                        !relationshipSection &&
+                        !mainWorldSetting &&
+                        !(inWorld && c.section === "weather") ? (
+                          <button
+                            type="button"
+                            className="repair-close"
+                            data-collection={personCollection || undefined}
+                            aria-label={`Back to ${personSection || (targetPlace ? placeSection : "records")}`}
+                            disabled={c.busy}
+                            onClick={() =>
+                              void c.load(
+                                c.topic,
+                                c.offset,
+                                recordQuery,
+                                placeNotebook && placeSection === "details" && !nestedFolder
+                                  ? mainPlaceRecord?.id
+                                  : undefined,
+                              )
+                            }
+                          >
+                            {personCollection ? "← Back" : "×"}
+                          </button>
+                        ) : null}
+                      </header>
+                    ) : null}
+                    {placeNotebook && !zoneDetailsPage && placeSection === "details" && placeItems.length > 1 ? (
+                      <label className="repair-field">
+                        Edit
+                        <select
+                          aria-label="Details item"
+                          disabled={c.busy}
+                          value={selected.id}
+                          onChange={(event) => void c.open(event.target.value)}
+                        >
+                          {placeItems.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.id === mainPlaceRecord?.id ? "Details" : item.title}
                             </option>
-                          ),
-                        )}
-                      </select>
-                      {c.total > 50 || c.offset > 0 ? (
-                        <Pages
-                          page={0}
-                          size={50}
-                          offset={c.offset}
-                          total={c.total}
+                          ))}
+                        </select>
+                      </label>
+                    ) : null}
+                    {!showingEvidence && selected.actions.length > 3 ? (
+                      <label className="repair-field">
+                        Action
+                        <select
+                          aria-label="Repair action"
                           disabled={c.busy}
-                          onPage={(offset) => void c.searchRecords("", offset)}
-                        />
-                      ) : null}
-                    </div>
-                  ) : null}
-                  {!(relationshipSection && (c.total > 1 || c.offset > 0)) ? (
-                    <header className="repair-card-title">
-                      <h2>
-                        {mainWorldSetting
-                          ? "Village setting"
-                          : mainPlaceDetails
-                            ? zoneDetailsPage
-                              ? "Zone settings"
-                              : "Details"
-                            : (zoneEditorTitle ??
-                              (isRelationship
-                                ? selected.title
-                                : isMemory
-                                  ? editorTitle
-                                  : fieldGroups[currentStep]
-                                    ? stepTitle(fieldGroups[currentStep]!)
-                                    : editorTitle))}
-                      </h2>
-                      {(arrangementSteps.length || groupCount) > 1 ? (
-                        <small>
-                          {arrangementSteps.length ? arrangementStep + 1 : currentStep + 1} of{" "}
-                          {arrangementSteps.length || groupCount}
-                        </small>
-                      ) : null}
-                      {!(c.person && c.section === "home") &&
-                      !mainPlaceDetails &&
-                      !zoneDetailsPage &&
-                      !zoneStatusPage &&
-                      !relationshipSection &&
-                      !mainWorldSetting &&
-                      !(inWorld && c.section === "weather") ? (
-                        <button
-                          type="button"
-                          className="repair-close"
-                          data-collection={personCollection || undefined}
-                          aria-label={`Back to ${personSection || (targetPlace ? placeSection : "records")}`}
-                          disabled={c.busy}
-                          onClick={() =>
-                            void c.load(
-                              c.topic,
-                              c.offset,
-                              recordQuery,
-                              placeNotebook && placeSection === "details" && !nestedFolder
-                                ? mainPlaceRecord?.id
-                                : undefined,
-                            )
+                          value={c.draft.action}
+                          onChange={(event) =>
+                            c.update({
+                              action: event.target.value,
+                              ...(event.target.value === "teach" ? { knowers: [] } : {}),
+                            })
                           }
                         >
-                          {personCollection ? "← Back" : "×"}
-                        </button>
-                      ) : null}
-                    </header>
-                  ) : null}
-                  {placeNotebook && !zoneDetailsPage && placeSection === "details" && placeItems.length > 1 ? (
-                    <label className="repair-field">
-                      Edit
-                      <select
-                        aria-label="Details item"
-                        disabled={c.busy}
-                        value={selected.id}
-                        onChange={(event) => void c.open(event.target.value)}
-                      >
-                        {placeItems.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.id === mainPlaceRecord?.id ? "Details" : item.title}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ) : null}
-                  {!showingEvidence && selected.actions.length > 3 ? (
-                    <label className="repair-field">
-                      Action
-                      <select
-                        aria-label="Repair action"
-                        disabled={c.busy}
-                        value={c.draft.action}
-                        onChange={(event) =>
-                          c.update({
-                            action: event.target.value,
-                            ...(event.target.value === "teach" ? { knowers: [] } : {}),
-                          })
-                        }
-                      >
+                          {selected.actions.map((action) => (
+                            <option key={action.id} value={action.id}>
+                              {action.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : !showingEvidence && selected.actions.length > 1 ? (
+                      <div className="repair-actions">
                         {selected.actions.map((action) => (
-                          <option key={action.id} value={action.id}>
+                          <button
+                            type="button"
+                            key={action.id}
+                            aria-pressed={c.draft!.action === action.id}
+                            disabled={c.busy}
+                            onClick={() =>
+                              c.update({ action: action.id, ...(action.id === "teach" ? { knowers: [] } : {}) })
+                            }
+                          >
                             {action.label}
-                          </option>
+                          </button>
                         ))}
-                      </select>
-                    </label>
-                  ) : !showingEvidence && selected.actions.length > 1 ? (
-                    <div className="repair-actions">
-                      {selected.actions.map((action) => (
-                        <button
-                          type="button"
-                          key={action.id}
-                          aria-pressed={c.draft!.action === action.id}
-                          disabled={c.busy}
-                          onClick={() =>
-                            c.update({ action: action.id, ...(action.id === "teach" ? { knowers: [] } : {}) })
-                          }
+                      </div>
+                    ) : null}
+                    {showingEvidence ? (
+                      <PagedText
+                        label="Original conversation"
+                        value={selected.source.join("\n\n")}
+                        readOnly
+                        rows={proseRows}
+                      />
+                    ) : c.draft.action === "teach" ? (
+                      <label className="repair-field">
+                        Add person
+                        <select
+                          aria-label="Add person"
+                          value={c.draft.knowers[0] ?? ""}
+                          onChange={(event) => c.update({ knowers: event.target.value ? [event.target.value] : [] })}
                         >
-                          {action.label}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                  {showingEvidence ? (
-                    <PagedText
-                      label="Original conversation"
-                      value={selected.source.join("\n\n")}
-                      readOnly
-                      rows={proseRows}
-                    />
-                  ) : c.draft.action === "teach" ? (
-                    <label className="repair-field">
-                      Add person
-                      <select
-                        aria-label="Add person"
-                        value={c.draft.knowers[0] ?? ""}
-                        onChange={(event) => c.update({ knowers: event.target.value ? [event.target.value] : [] })}
+                          <option value="">Choose a person</option>
+                          {selected.recipients?.map((person) => (
+                            <option key={person.id} value={person.id}>
+                              {person.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : fieldGroups[currentStep]?.[0]?.key === "__tools" && onCharacterTools ? (
+                      <button
+                        type="button"
+                        disabled={c.busy || c.canReview}
+                        onClick={() => onCharacterTools(JSON.parse(selected.id)[1])}
                       >
-                        <option value="">Choose a person</option>
-                        {selected.recipients?.map((person) => (
-                          <option key={person.id} value={person.id}>
-                            {person.name}
-                          </option>
+                        Character tools →
+                      </button>
+                    ) : selected.artwork && fieldGroups[currentStep]?.[0]?.key === "image" && artwork ? (
+                      <ZoneImageControls
+                        key={selected.id}
+                        name={selected.title}
+                        imageUrl={selected.artwork.imageUrl}
+                        canGenerate={selected.artwork.canGenerate}
+                        confirmRemove
+                        disabled={c.busy || !!artwork.placeBusyId || c.canReview}
+                        onGenerate={() =>
+                          void artwork
+                            .drawPlaceImage(selected.artwork!.locationId, selected.artwork!.zoneId)
+                            .then(() => c.refreshSelected())
+                        }
+                        onUpload={(file) =>
+                          void artwork
+                            .keepPlaceImage(selected.artwork!.locationId, selected.artwork!.zoneId, file)
+                            .then(() => c.refreshSelected())
+                        }
+                        onRemove={() =>
+                          void artwork
+                            .dropPlaceImage(selected.artwork!.locationId, selected.artwork!.zoneId)
+                            .then(() => c.refreshSelected())
+                        }
+                      />
+                    ) : readOnlyMemory ? (
+                      <PagedText
+                        label="Memory"
+                        value={String(selected.fields[0]?.value ?? "")}
+                        readOnly
+                        rows={proseRows}
+                      />
+                    ) : (
+                      <div
+                        className="repair-fields"
+                        data-columns={
+                          (selected.id.startsWith('["work",') && !compact) ||
+                          (mainPlaceDetails && fieldGroups[currentStep]?.length === 3) ||
+                          (mainWorldSetting && fieldGroups[currentStep]?.length === 4)
+                        }
+                        data-world={mainWorldSetting || undefined}
+                      >
+                        {fieldGroups[currentStep]?.map((field) => (
+                          <RepairFieldControl
+                            key={`${c.person?.id ?? selected.account?.personId ?? ""}:${selected.id}:${c.draft.action}:${field.key}`}
+                            field={field}
+                            value={c.draft!.values[field.key] ?? field.value}
+                            disabled={c.busy}
+                            error={c.errorField === field.key ? c.error : undefined}
+                            onChange={(value) => c.setField(field, value)}
+                            rows={mainWorldSetting && fieldGroups[currentStep]?.length === 4 ? 2 : proseRows}
+                            hideLabel={
+                              !placeNotebook &&
+                              !isRelationship &&
+                              fieldGroups[currentStep]?.length === 1 &&
+                              (isMemory || stepTitle(fieldGroups[currentStep]!) === field.label)
+                            }
+                          />
                         ))}
-                      </select>
-                    </label>
-                  ) : fieldGroups[currentStep]?.[0]?.key === "__tools" && onCharacterTools ? (
-                    <button
-                      type="button"
-                      disabled={c.busy || c.canReview}
-                      onClick={() => onCharacterTools(JSON.parse(selected.id)[1])}
-                    >
-                      Character tools →
-                    </button>
-                  ) : selected.artwork && fieldGroups[currentStep]?.[0]?.key === "image" && artwork ? (
-                    <ZoneImageControls
-                      name={selected.title}
-                      imageUrl={selected.artwork.imageUrl}
-                      canGenerate={selected.artwork.canGenerate}
-                      disabled={c.busy || !!artwork.placeBusyId || c.canReview}
-                      onGenerate={() =>
-                        void artwork
-                          .drawPlaceImage(selected.artwork!.locationId, selected.artwork!.zoneId)
-                          .then(() => c.refreshSelected())
-                      }
-                      onUpload={(file) =>
-                        void artwork
-                          .keepPlaceImage(selected.artwork!.locationId, selected.artwork!.zoneId, file)
-                          .then(() => c.refreshSelected())
-                      }
-                      onRemove={() =>
-                        void artwork
-                          .dropPlaceImage(selected.artwork!.locationId, selected.artwork!.zoneId)
-                          .then(() => c.refreshSelected())
-                      }
-                    />
-                  ) : readOnlyMemory ? (
-                    <PagedText
-                      label="Memory"
-                      value={String(selected.fields[0]?.value ?? "")}
-                      readOnly
-                      rows={proseRows}
-                    />
-                  ) : (
-                    <div
-                      className="repair-fields"
-                      data-columns={
-                        (selected.id.startsWith('["work",') && !compact) ||
-                        (mainPlaceDetails && fieldGroups[currentStep]?.length === 3) ||
-                        (mainWorldSetting && fieldGroups[currentStep]?.length === 4)
-                      }
-                      data-world={mainWorldSetting || undefined}
-                    >
-                      {fieldGroups[currentStep]?.map((field) => (
-                        <RepairFieldControl
-                          key={`${c.person?.id ?? selected.account?.personId ?? ""}:${selected.id}:${c.draft.action}:${field.key}`}
-                          field={field}
-                          value={c.draft!.values[field.key] ?? field.value}
-                          disabled={c.busy}
-                          error={c.errorField === field.key ? c.error : undefined}
-                          onChange={(value) => c.setField(field, value)}
-                          rows={mainWorldSetting && fieldGroups[currentStep]?.length === 4 ? 2 : proseRows}
-                          hideLabel={
-                            !placeNotebook &&
-                            !isRelationship &&
-                            fieldGroups[currentStep]?.length === 1 &&
-                            (isMemory || stepTitle(fieldGroups[currentStep]!) === field.label)
-                          }
+                      </div>
+                    )}
+                    {fields.some((field) => field.key === "letterFontId") ? (
+                      <p style={{ fontFamily: letterFontFamily(font) }}>
+                        Dear friend, I hope this letter finds you well.
+                      </p>
+                    ) : null}
+                    {isMemory && selected.source.length && space.height >= 520 ? (
+                      <section className="repair-evidence">
+                        <h3>Original conversation</h3>
+                        <PagedText
+                          label="Original conversation"
+                          readOnly
+                          value={selected.source.join("\n\n")}
+                          rows={3}
                         />
-                      ))}
-                    </div>
-                  )}
-                  {fields.some((field) => field.key === "letterFontId") ? (
-                    <p style={{ fontFamily: letterFontFamily(font) }}>
-                      Dear friend, I hope this letter finds you well.
-                    </p>
-                  ) : null}
-                  {isMemory && selected.source.length && space.height >= 520 ? (
-                    <section className="repair-evidence">
-                      <h3>Original conversation</h3>
-                      <PagedText label="Original conversation" readOnly value={selected.source.join("\n\n")} rows={3} />
-                    </section>
-                  ) : null}
-                  {!fields.length && selected.source.length ? (
-                    <PagedText
-                      label="Current state"
-                      readOnly
-                      value={selected.source.join("\n\n")}
-                      rows={compact ? 3 : 6}
-                    />
-                  ) : null}
-                </section>
+                      </section>
+                    ) : null}
+                    {!fields.length && selected.source.length ? (
+                      <PagedText
+                        label="Current state"
+                        readOnly
+                        value={selected.source.join("\n\n")}
+                        rows={compact ? 3 : 6}
+                      />
+                    ) : null}
+                    {!dockEditorActions && <div className="repair-local-actions">{editorActions}</div>}
+                  </section>
+                )}
               </div>
             ) : zoneRecordList ? (
               zoneRecordList
@@ -2016,21 +2073,11 @@ export function RepairPage({
           </div>
         </div>
       </main>
-      <footer className="repair-footer" data-active={editing || c.view === "review"}>
-        {c.view === "review" ? (
-          <>
-            <button type="button" onClick={c.backFromReview} disabled={c.busy}>
-              Back
-            </button>
-            <button
-              type="button"
-              className="repair-primary"
-              disabled={c.busy || (c.review?.kind === "restore" && !c.restoreAcknowledged)}
-              onClick={() => void c.apply()}
-            >
-              {c.saving ? "Saving…" : c.review?.kind === "restore" ? "Restore Village" : "Save changes"}
-            </button>
-          </>
+      <footer className="repair-footer" data-active={confirming ? dockActions : editing && dockEditorActions}>
+        {confirming ? (
+          dockActions ? (
+            confirmationActions
+          ) : null
         ) : editing ? (
           <>
             <span className={c.notice ? undefined : "repair-sr"} role="status">
@@ -2052,20 +2099,7 @@ export function RepairPage({
                 </span>
               </button>
             ) : null}
-            <button type="button" onClick={c.discard} disabled={c.busy}>
-              Discard
-            </button>
-            <button
-              type="button"
-              className="repair-primary"
-              disabled={c.busy || !c.canReview}
-              onClick={() => {
-                setStep(0);
-                void c.prepare();
-              }}
-            >
-              Review changes
-            </button>
+            {dockEditorActions && editorActions}
             {showPageButtons ? (
               <button
                 type="button"
@@ -2091,6 +2125,7 @@ export function RepairPage({
             {onScene ? (
               <button
                 type="button"
+                disabled={navigationLocked}
                 onClick={() => {
                   c.leave();
                   onScene();

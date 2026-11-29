@@ -12,7 +12,7 @@ await withBrowser(browser, async () => {
     await f.section("memories");
     await page.getByRole("button", { name: "The workshop key", exact: true }).click();
     const field = page.getByRole("textbox", { name: "Memory", exact: true });
-    const review = page.getByRole("button", { name: "Review changes", exact: true });
+    const review = page.locator("[data-save-repair]");
     await expect(field).toHaveValue("Ellis lent me the workshop key.");
     await field.fill("A temporary account.");
     await expect(review).toBeEnabled();
@@ -38,7 +38,7 @@ await withBrowser(browser, async () => {
     await f.section("memories");
     await page.getByRole("button", { name: "The workshop key", exact: true }).click();
     await expect(field).toHaveValue("Keep Nora’s unfinished correction.");
-    await page.getByRole("button", { name: "Review changes", exact: true }).click();
+    await page.locator("[data-save-repair]").click();
     const edit = f.calls.findLast((call) => call.path.endsWith("/review")).body;
     assert.equal(edit.personId, "nora");
     assert.deepEqual(edit.knowers, ["nora"]);
@@ -83,7 +83,7 @@ await withBrowser(browser, async () => {
       await expect(home).toHaveValue("inn");
       await choose(workId);
       await expect(work).toHaveValue("Keep this work correction.");
-      await page.getByRole("button", { name: "Review changes", exact: true }).click();
+      await page.locator("[data-save-repair]").click();
       assert.equal(f.calls.findLast((call) => call.path.endsWith("/review")).body.recordId, workId);
       await noRepairScroll(page);
       await page.close();
@@ -98,7 +98,7 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("textbox", { name: "Activity", exact: true })).toHaveValue("Meet Ellis");
     await expect(page.getByRole("button", { name: "Edit agreed plan" })).toHaveCount(0);
     await page.getByRole("textbox", { name: "Activity", exact: true }).fill("Read with Ellis");
-    await page.getByRole("button", { name: "Review changes", exact: true }).click();
+    await page.locator("[data-save-repair]").click();
     assert.equal(
       f.calls.findLast((call) => call.path.endsWith("/review")).body.recordId,
       '["appointment","nora","plan"]',
@@ -109,7 +109,7 @@ await withBrowser(browser, async () => {
   await runCase("repair-people/reverted-edits", async () => {
     const f = await repairBrowserFixture(browser),
       { page } = f;
-    const review = page.getByRole("button", { name: "Review changes", exact: true });
+    const review = page.locator("[data-save-repair]");
     const lastReview = () => f.calls.findLast((call) => call.path.endsWith("/review"))?.body.values;
     await page.getByRole("button", { name: "Repair Nora", exact: true }).click();
     await f.section("home");
@@ -146,10 +146,14 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "3 Work", exact: true }).click();
     await page.getByRole("textbox", { name: "Work", exact: true }).fill("Repair books");
     await review.click();
-    await expect(page.locator(".repair-review").getByRole("group", { name: "Work after" })).toHaveText("Repair books");
+    await expect(page.locator(".repair-confirmation").getByRole("group", { name: "Work after" })).toHaveText(
+      "Repair books",
+    );
     assert.equal(lastReview().days, "Monday,Thursday,Friday,Saturday,Sunday");
-    await expect(page.locator(".repair-review").getByRole("heading", { name: "Days", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.locator(".repair-confirmation").getByRole("heading", { name: "Days", exact: true })).toHaveCount(
+      0,
+    );
+    await page.getByRole("button", { name: "Back to editing", exact: true }).click();
 
     await f.section("agenda");
     await page.getByRole("button", { name: /Reading/ }).click();
@@ -184,7 +188,7 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: /Letter style/ }).click();
     await page.getByRole("combobox", { name: "Letter style" }).selectOption("lora");
     await expect(page.getByText("Dear friend, I hope this letter finds you well.")).toHaveCSS("font-family", /Lora/i);
-    await page.getByRole("button", { name: "Review changes", exact: true }).click();
+    await page.locator("[data-save-repair]").click();
     assert.equal(f.calls.findLast((call) => call.path.endsWith("/review")).body.values.letterFontId, "lora");
     await page.close();
   });
@@ -196,7 +200,7 @@ await withBrowser(browser, async () => {
     await f.section("details");
     await page.getByRole("button", { name: /Visits/ }).click();
     await page.getByRole("checkbox", { name: "Visits enabled" }).uncheck();
-    await page.getByRole("button", { name: "Review changes", exact: true }).click();
+    await page.locator("[data-save-repair]").click();
     assert.equal(f.calls.findLast((call) => call.path.endsWith("/review")).body.values.visitsEnabled, false);
     await page.close();
   });
