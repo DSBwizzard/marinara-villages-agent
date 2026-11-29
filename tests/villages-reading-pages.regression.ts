@@ -43,7 +43,6 @@ for (const source of [
   '"Read `\"sample\"`." She nods. "Keep going."',
   '"Read [\"sample\"](https://example.com)." She nods. "Keep going."',
   "“He said “right here” already.” She nods. “Keep going.”",
-  '"The word is \\"example\\"." She nods. "Keep going."',
 ])
   assert.deepEqual(sceneDialogueNodes(source), parseVillagesInlineMarkdown(source));
 const paragraphs = "“Wait.” She puts down the note. “Now.”\n\nThe ink is dry.";
@@ -131,3 +130,11 @@ for (const source of [
     if (node.kind === "link") assert.equal(node.href, "https://example.com");
 }
 console.log("villages-reading-pages: exact text, formatting, sentence/word boundaries and atomic content passed");
+
+const nestedQuote = '"\\"Good morning,\\" he says." She puts her cup down. "Come in."';
+assert.equal(
+  readingText(sceneDialogueNodes(nestedQuote)),
+  '""Good morning," he says." She puts her cup down. "Come in."',
+);
+assert.equal(readingText(parseVillagesInlineMarkdown(nestedQuote)), nestedQuote);
+assert.equal(readingText(sceneDialogueNodes('`\\"`')), '\\"');

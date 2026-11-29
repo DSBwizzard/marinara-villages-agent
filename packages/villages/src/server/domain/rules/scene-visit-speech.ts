@@ -89,7 +89,7 @@ export function sceneVisitCommand(
       throw badGateway("The invitation needs a listed option and its spoken line.");
     return undefined;
   };
-  if (!readset.sceneVisitOptions || reply.halt) return refuse();
+  if (!readset.sceneVisitOptions) return refuse();
   if (!readset.strictSceneReply && reply.commands.some((row) => asRecord(row).type !== "npc.introduce"))
     return undefined;
   const tagged = readset.taggedSceneReply ? asRecord(value) : undefined;

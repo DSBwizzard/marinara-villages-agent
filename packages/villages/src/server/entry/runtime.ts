@@ -86,7 +86,7 @@ import { createVillageClock } from "../adapters/time/clock-service.js";
 import { parseCompactFoundingCompletion } from "../domain/rules/compact-founding-rules.js";
 import { reconcileProjectLifecycles } from "../domain/rules/project-lifecycle-rules.js";
 
-import { createReturnCatchup } from "../features/background/return-catchup-service.js";
+import { createReturnCatchup, existingReturnActivities } from "../features/background/return-catchup-service.js";
 import { advanceReturnCatchup, configureReturnCatchup } from "../features/background/return-catchup.js";
 import { createFoundingArtworkSources } from "../features/founding/founding-artwork.js";
 import { createCompactFounding } from "../features/founding/founding-compact-service.js";
@@ -190,7 +190,7 @@ import { createSceneTerminalStore } from "../features/scenes/scene-terminal.js";
 import { createSceneWork } from "../features/scenes/scene-work-service.js";
 import { configureSceneWork, sceneWork } from "../features/scenes/scene-work.js";
 import { configureSceneQueries, sceneQueries } from "../features/scenes/services.js";
-import { configureSceneCommands } from "../features/scenes/venue-session.js";
+import { configureSceneCommands, settleReturnScene } from "../features/scenes/venue-session.js";
 import { createSceneWriting } from "../features/scenes/writing-service.js";
 import { configureSceneWriting, generate } from "../features/scenes/writing.js";
 import { createConnectionSettings } from "../features/settings/connection-service.js";
@@ -235,14 +235,14 @@ import {
   readVillageState,
   withVillageSceneAcceptance,
 } from "../features/world/village-store.js";
-import { configureWorldCoordination } from "../features/world/village.js";
+import { configureWorldCoordination, reconcileVillage } from "../features/world/village.js";
 
 import { createBackgroundWork } from "../jobs/background-service.js";
 import {
   backgroundJobSnapshot,
   backgroundWorkSummaries,
-  cancelReturnCatchup,
   configureBackgroundWork,
+  decidingAutomaticRetry,
   hasVillagePresence,
   previewBackgroundJobs,
   queueBackgroundJob,
@@ -473,6 +473,14 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     }),
   );
   const villageRepository = createVillageRepository(villagesDocuments, (message) => villagesLogger().warn(message));
+  const withReturnAdmission = backendWork.returnAdmission.serializeNavigation;
+  const withFreshSceneAdmission = <T>(work: () => Promise<T>): Promise<T> =>
+    withReturnAdmission(async () => {
+      const status = (await villageRepository.readAuthority()).returnCatchup?.batch?.status;
+      if (status && !["completed", "cancelled"].includes(status))
+        throw operations.venueRefusal("SCENE_BUSY", "Village catch-up must finish before starting a Scene action.");
+      return work();
+    });
   const releaseClock = configureVillageClock(createVillageClock(villageRepository));
   const releaseVillageState = configureVillageStateService(createVillageStateService(villageRepository));
   const releaseFoundingProgress = configureFoundingProgress(
@@ -585,6 +593,8 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
       coordinateVenue,
       hasVenueOperation,
       recoverVenueOperations,
+      withFreshSceneAdmission,
+      sceneWorkBusy: backendWork.sceneFence.isBusy,
       rollActiveAgendas,
       withVillageSceneAcceptance,
       settleVisitorAttendance: (state, at) => settleTripsForAttendance(state, at, mutateVillageMemoryState),
@@ -833,6 +843,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
   const releaseCoordinator = configureVenueCoordinator(
     createVenueCoordinator({
       withSceneWork: backendWork.sceneFence.run,
+      withFreshSceneAdmission,
       sceneWorkBusy: backendWork.sceneFence.isBusy,
       withLateResponseWork: backendWork.lateResponseFence.run,
       withRepairWork,
@@ -885,7 +896,43 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     now: villageNow,
     afterCatchup: advanceReturnCatchup,
   });
+  const readReturnScene = async () => {
+    const pointer = await readActive();
+    return pointer.sessionId ? readSession(pointer.sessionId) : null;
+  };
+  const returnSceneStillSettled = async (scene: Awaited<ReturnType<typeof readReturnScene>>) => {
+    const pointer = await readActive();
+    if (pointer.settlingSourceId || (pointer.sessionId || undefined) !== scene?.id) return false;
+    if (!scene) return true;
+    const latest = await readSession(scene.id);
+    return (
+      latest.sceneRevision === scene.sceneRevision &&
+      latest.changeSequence === scene.changeSequence &&
+      latest.operation?.token === scene.operation?.token &&
+      latest.operation?.status === scene.operation?.status &&
+      !latest.submissions.some((turn) => turn.acceptance.status === "pending") &&
+      !backendWork.sceneFence.isBusy(scene.id)
+    );
+  };
   const worldCoordination = createWorldCoordination({
+    existingReturnActivities: (state, at) =>
+      existingReturnActivities(state, { world: state }, at, backgroundJobSnapshot),
+    withClockReturn: async (work) => {
+      if (!(await settleReturnScene()))
+        throw operations.venueRefusal("SCENE_BUSY", "The saved Scene is still settling.");
+      const scene = await readReturnScene();
+      return withReturnAdmission(async () => {
+        if (
+          !(await returnSceneStillSettled(scene)) ||
+          (scene?.operation && scene.operation.status !== "complete") ||
+          scene?.submissions.some((turn) => turn.acceptance.status === "pending") ||
+          scene?.pendingAccessClaim ||
+          (scene?.arrival && !scene.arrival.settled)
+        )
+          throw operations.venueRefusal("SCENE_BUSY", "The saved Scene is still settling.");
+        return work(scene);
+      });
+    },
     // Memory pages/evidence depend only on saved knowledge; reading them must not
     // observe/write the clock or decode the same large authority record twice.
     readVillageAuthority: (options) => villageRepository.readAuthority({ ...options, memories: true }),
@@ -972,8 +1019,14 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
         ? narrative.queueReturnOpportunity(batchId, opportunity, capture)
         : residentPlanning.queueReturnOpportunity(batchId, opportunity, capture),
     job: backgroundJobSnapshot,
+    decidingAutomaticRetry,
     retryJob: retryBackgroundJob,
-    cancel: cancelReturnCatchup,
+    afterSettle: () => reconcileVillage({ returning: true }),
+    settleScene: settleReturnScene,
+    withReturnAdmission,
+    stillSettled: returnSceneStillSettled,
+    queueStartingHistory: startingTies.queue,
+    readScene: readReturnScene,
 
     hasPresence: hasVillagePresence,
     now: villageNow,

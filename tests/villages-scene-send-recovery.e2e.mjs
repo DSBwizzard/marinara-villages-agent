@@ -174,11 +174,9 @@ await withBrowser(browser, async () => {
           const message =
             failure === "native-hold"
               ? "The reply would overcrowd a Zone. Your draft is preserved."
-              : failure === "halt"
-                ? "Village time cannot be skipped through narration."
-                : failure === "sound"
-                  ? "The reply used an invalid narrated sound. Your draft is preserved."
-                  : "Invalid request details";
+              : failure === "sound"
+                ? "The reply used an invalid narrated sound. Your draft is preserved."
+                : "Invalid request details";
           session.operation = {
             id: input.submissionId,
             kind: "turn",
@@ -202,7 +200,7 @@ await withBrowser(browser, async () => {
               hideReads = false;
             }, 1000);
           }
-          return fulfill(route, { status: detail === "halt" ? 409 : 400, json: { error: message } });
+          return fulfill(route, { status: 400, json: { error: message } });
         }
         const beforeSuccess = structuredClone(session);
         session.lines.push(
@@ -591,19 +589,6 @@ await withBrowser(browser, async () => {
       assert.equal(turns.length, beforeLost + 1, "recovery never resends a completed turn");
       loseOperationRead = false;
     }
-
-    failure = "halt";
-    const haltedDraft = "I advance the Village clock by two days.";
-    await composer.fill(haltedDraft);
-    await send.click();
-    await expectSceneError(page, "Village time cannot be skipped through narration.");
-    await expect(composer).toHaveValue(haltedDraft);
-    await load();
-    await expect(composer).toHaveValue(haltedDraft);
-    await composer.fill("A newer unsent draft");
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(composer).toHaveValue("A newer unsent draft");
-    session.operation = null;
 
     // Reach General settings with no active Scene, then verify persistence.
     active = false;

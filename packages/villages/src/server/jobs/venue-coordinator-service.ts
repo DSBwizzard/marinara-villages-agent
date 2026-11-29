@@ -45,6 +45,7 @@ export interface VenueCoordinatorPorts {
   runtimeDebug: typeof runtimeDebug;
   readTerminal?(sceneId: string): Promise<import("../domain/models/scene-terminal-model.js").SceneTerminal | null>;
   withSceneWork?<T>(sceneId: string, work: () => Promise<T>): Promise<T>;
+  withFreshSceneAdmission?<T>(work: () => Promise<T>): Promise<T>;
   sceneWorkBusy?(sceneId: string): boolean;
   withLateResponseWork?<T>(sceneId: string, work: () => Promise<T>): Promise<T>;
   withRepairWork?<T>(work: () => Promise<T>): Promise<T>;
@@ -583,7 +584,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
         let operation!: VenueOperation;
         let villageSeed: string | undefined;
         let authorizedRetry = false;
-        await updateWithSubmissions(sessionId, async (data, submissions, documents) => {
+        const claim: Parameters<typeof updateWithSubmissions>[1] = async (data, submissions, documents) => {
           villageSeed = typeof data.villageSeed === "string" ? data.villageSeed : undefined;
           controller.signal.throwIfAborted();
           const prior = await operationEvidenceStore(documents).decode(data.operation, data as unknown as VenueScene);
@@ -746,7 +747,11 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
             data.operation,
           );
           if (!options.replay && data.status !== "closed") data.lastActivityAt = villageNow().toISOString();
-        });
+        };
+        const admit = () => updateWithSubmissions(sessionId, claim);
+        if (ports.withFreshSceneAdmission && kind !== "close" && !options.replay && !options.recovery)
+          await ports.withFreshSceneAdmission(admit);
+        else await admit();
         admittedToken = operation.token;
         const current: Context = {
           sessionId,
@@ -1089,14 +1094,25 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
         }
       : null;
   }
-  async function recoverVenueOperations(recover: (id: string, operation: VenueOperation) => Promise<unknown>) {
-    const work = () => recoverVenueOperationsOnce(recover);
+  async function recoverVenueOperations(
+    recover: (id: string, operation: VenueOperation) => Promise<unknown>,
+    sceneIds?: readonly string[],
+  ) {
+    const work = () => recoverVenueOperationsOnce(recover, sceneIds);
     return ports.withRepairWork ? ports.withRepairWork(work) : work();
   }
-  async function recoverVenueOperationsOnce(recover: (id: string, operation: VenueOperation) => Promise<unknown>) {
-    accepting = true;
-    const documents = villagesDocuments(),
-      records = await documents.list(VILLAGES_PACKAGE_ID, "venue-visit");
+  async function recoverVenueOperationsOnce(
+    recover: (id: string, operation: VenueOperation) => Promise<unknown>,
+    sceneIds?: readonly string[],
+  ) {
+    if (!sceneIds) accepting = true;
+    if (!accepting) return;
+    const documents = villagesDocuments();
+    const records = sceneIds
+      ? (await Promise.all(sceneIds.map((id) => documents.getById(VILLAGES_PACKAGE_ID, prefix + id)))).filter(
+          (row) => row !== null,
+        )
+      : await documents.list(VILLAGES_PACKAGE_ID, "venue-visit");
     for (const record of records) {
       const data = record.data as Record<string, unknown>;
       const operation = data.operation as VenueOperation | undefined;

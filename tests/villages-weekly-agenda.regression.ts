@@ -318,6 +318,7 @@ await runCase("weekly-agenda/return-refresh", async () => {
       const before = await status();
       assert.equal(before?.failure?.name, "Mara");
       assert.equal(before.failure.message, "The planner returned an empty reply.");
+      assert.equal(before.failure.diagnostic?.code, "WORK_REPLY_EMPTY");
       assert.deepEqual([...requests].sort(), ["Fenn", "Mara"]);
       const retry = await host.app.inject({
         method: "POST",

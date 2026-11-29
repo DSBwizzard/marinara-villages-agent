@@ -557,7 +557,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
 
   const presenceSession = useRef("");
 
-  useVillagePresence({ visible, presenceSession, beginSnapshotRead, snapshot });
+  const returnCheck = useVillagePresence({ visible, presenceSession, beginSnapshotRead, snapshot });
   useVillageTransition(visible && !!snapshot?.isFounded, snapshot?.village, loadSnapshot);
 
   const backgroundPending =
@@ -1306,6 +1306,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     ...venueScreenCommands,
     element,
     visible,
+    returnCheck,
     addVenue,
     agendas,
     applyVillagerRefresh,

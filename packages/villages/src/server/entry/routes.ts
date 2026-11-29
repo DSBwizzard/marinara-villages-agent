@@ -6,9 +6,10 @@ import { withRepairWork } from "../adapters/storage/repair-gate.js";
 import { villageNow } from "../adapters/time/clock-gate.js";
 import { asRecord } from "../domain/rules/coerce.js";
 import { playerVisitAbsenceElapsed } from "../domain/rules/return-catchup-state.js";
+import { startingHistoryReady } from "../domain/rules/starting-history.js";
 import { isVillageFounded } from "../domain/rules/world-snapshot.js";
 import { registerBackgroundRoutes } from "../features/background/routes.js";
-import { prepareReturnCatchup } from "../features/background/return-catchup.js";
+import { checkingReturnCatchup, prepareReturnCatchup } from "../features/background/return-catchup.js";
 import { hasVillagePresence } from "../jobs/background-work.js";
 import { peekVillageAuthority } from "../features/world/village-store.js";
 import { registerFoundingRoutes } from "../features/founding/routes.js";
@@ -58,7 +59,10 @@ export async function villagesRoutes(engine: FastifyInstance) {
         asRecord(body).spontaneousEvents === false) ||
       path === "/background/presence" ||
       path === "/background/catchup/retry" ||
-      path === "/background/catchup/continue" ||
+      path === "/connections" ||
+      path === "/background/catchup/agendas" ||
+      path === "/repair/catchup/departure" ||
+      (path === "/rooms/end" && !asRecord(body).retryOfAttemptId && !asRecord(body).abandonOperationId) ||
       (path === "/reconcile" && asRecord(body).forceStory !== true)
     )
       return null;
@@ -70,10 +74,13 @@ export async function villagesRoutes(engine: FastifyInstance) {
       await prepareReturnCatchup(villageNow(), randomUUID());
       state = await peekVillageAuthority();
     }
+    if (state.returnCatchup?.batch && settingsFields?.length === 1 && settingsFields[0] === "backgroundPace")
+      return null;
     if (
-      state.returnCatchup?.batch?.status === "failed" &&
-      settingsFields?.length === 1 &&
-      settingsFields[0] === "backgroundPace"
+      state.foundingPreparation?.status === "ready" &&
+      !startingHistoryReady(state) &&
+      (path === "/relationships/clarifications" ||
+        (path === "/setup/preparation/retry" && !asRecord(body).characterId && !asRecord(body).task))
     )
       return null;
     let alreadyAdvanced = false;
@@ -84,12 +91,13 @@ export async function villagesRoutes(engine: FastifyInstance) {
         (state.clock?.lastAdvance?.actionId === request.actionId ? state.clock.lastAdvance : undefined);
       alreadyAdvanced = !!receipt && receipt.milliseconds === request.milliseconds;
     }
+    if (!alreadyAdvanced && checkingReturnCatchup()) return "The Village is still checking your return.";
     if (
       !alreadyAdvanced &&
       state.returnCatchup?.batch &&
       !["completed", "cancelled"].includes(state.returnCatchup.batch.status)
     )
-      return "Village catch-up is still in progress. Finish or continue before changing the Village.";
+      return "Village catch-up must finish before you can make this change.";
     return null;
   };
   const surface = publicSceneRoutes(

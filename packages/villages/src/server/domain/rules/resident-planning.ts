@@ -517,6 +517,7 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
   memoryRequire(context.format === 1, "unsupported resident planning context");
   const capture = readResidentNarrationCapture(context.narration);
   const relationship = capture.opportunity.kind === "relationship";
+  const historical = !!value.catchup && !relationship && capture.opportunity.kind !== "activity";
   memoryRequire(
     context.moment.instant === capture.context.at &&
       new Set(context.residents.map((row) => row.characterId)).size === context.residents.length &&
@@ -525,11 +526,14 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
     "resident planning profile or calendar changed cast",
   );
   memoryRequire(
-    !!context.catchup === (!!value.catchup && !relationship) &&
+    !!context.catchup === historical &&
       (capture.opportunity.kind === "activity") === !!context.activity &&
       (!context.activity ||
-        (!value.catchup && !value.socialPlan && !context.housing.length && !context.plans.length)) &&
-      !!capture.historical === (!!value.catchup && !relationship) &&
+        ((!value.catchup || value.catchup.until === capture.context.at) &&
+          !value.socialPlan &&
+          !context.housing.length &&
+          !context.plans.length)) &&
+      !!capture.historical === historical &&
       (!relationship ||
         ((!value.catchup
           ? !!context.perception && value.reviewBasis !== undefined

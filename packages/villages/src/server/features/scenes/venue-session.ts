@@ -66,6 +66,9 @@ export async function discardVenueVisitDebug(...args: Parameters<SceneCommands["
 export async function recoverVenueSceneWork(...args: Parameters<SceneCommands["recoverVenueSceneWork"]>) {
   return binding.get().recoverVenueSceneWork(...args);
 }
+export async function settleReturnScene() {
+  return binding.get().settleReturnScene();
+}
 export async function settleScene(...args: Parameters<SceneCommands["settleScene"]>) {
   return binding.get().settleScene(...args);
 }

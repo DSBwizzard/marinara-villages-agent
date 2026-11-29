@@ -132,6 +132,8 @@ export interface SceneCommandPorts {
   coordinateVenue: typeof import("../../jobs/venue-coordinator.js").coordinateVenue;
   hasVenueOperation: typeof import("../../jobs/venue-coordinator.js").hasVenueOperation;
   recoverVenueOperations: typeof import("../../jobs/venue-coordinator.js").recoverVenueOperations;
+  withFreshSceneAdmission?<T>(work: () => Promise<T>): Promise<T>;
+  sceneWorkBusy?: (id: string) => boolean;
   rollActiveAgendas: typeof import("../residents/resident-agendas.js").rollActiveAgendas;
   withVillageSceneAcceptance: typeof import("../world/village-store.js").withVillageSceneAcceptance;
   mutateVillageState: typeof import("../world/village-store.js").mutateVillageState;
@@ -180,6 +182,8 @@ export function createSceneCommands({
   coordinateVenue,
   hasVenueOperation,
   recoverVenueOperations,
+  withFreshSceneAdmission = (work) => work(),
+  sceneWorkBusy = () => false,
   rollActiveAgendas,
   withVillageSceneAcceptance,
   settleVisitorAttendance,
@@ -704,15 +708,17 @@ export function createSceneCommands({
         if (destination && !destination.prepared)
           throw conflict("Conclude this Scene, then Visit the Place from Places.");
         if (venueId !== current.placeId) await prepareVisit(venueId);
-        const session = await withVillageSceneAcceptance(
-          (village) =>
-            enterVenueOnce(venueId, zoneId, undefined, {
-              source: current,
-              offerId,
-              grantId,
-              village,
-            }),
-          { memories: true },
+        const session = await withFreshSceneAdmission(() =>
+          withVillageSceneAcceptance(
+            (village) =>
+              enterVenueOnce(venueId, zoneId, undefined, {
+                source: current,
+                offerId,
+                grantId,
+                village,
+              }),
+            { memories: true },
+          ),
         );
         return session.id;
       });
@@ -727,6 +733,7 @@ export function createSceneCommands({
     const discovery = world.worldPlaces.places[placeId];
     if (!discovery || discovery.prepared) return;
     if (!startingHistoryReady(world)) throw conflict("Finish starting history before opening a Scene.");
+    await withFreshSceneAdmission(async () => {});
     const result = await preparePlace(
       {
         worldScope: villageWorldScope(world),
@@ -823,7 +830,7 @@ export function createSceneCommands({
       if (saved?.visitorIntroduction) {
         if (saved.villageSeed !== village.seed || saved.continuity?.setupAt !== village.setupAt)
           throw conflict("That introduction belongs to another Village.");
-        await selectActiveScene(saved.id, saved.placeId);
+        await withFreshSceneAdmission(() => selectActiveScene(saved.id, saved.placeId));
         await mutateVillageState((state) => completeVisitorIntroduction(state, saved));
         return saved.status === "closed" ? finishClosedScene(saved) : saved;
       }
@@ -1083,35 +1090,46 @@ export function createSceneCommands({
     };
     if (introduction) {
       return withSceneWork(id, () =>
-        withVillageSceneAcceptance(
-          async (current) => {
-            const at = villageNow();
-            const currentPlace = findLocation(current, placeId);
-            if (
-              villageWorldScope(current) !== villageWorldScope(village) ||
-              !visitorIntroductionDue(current, at) ||
-              !currentPlace ||
-              !currentPlace.zones?.some((row) => row.id === session.zoneId && row.kind === "exterior")
-            )
-              throw conflict("The Village changed. Refresh before entering.");
-            const currentAttendance = captureSceneAttendance(current, placeId, at);
-            if (!visitorIntroductionVenue(current, currentPlace, currentAttendance, at))
-              throw conflict("The entrance is no longer quiet or available. Mari will visit another time.");
-            session.placeName = currentPlace.name;
-            session.startedAt = session.lastActivityAt = currentAttendance.capturedAt;
-            session.sceneAttendance = currentAttendance;
-            writeVisitorIntroduction(session, current);
-            session.continuity = captureSceneContinuity(current, session, at.getTime());
-            await create();
-            await mutateVillageState((state) => completeVisitorIntroduction(state, session));
-            return session;
-          },
-          { memories: true },
+        withFreshSceneAdmission(() =>
+          withVillageSceneAcceptance(
+            async (current) => {
+              const at = villageNow();
+              const currentPlace = findLocation(current, placeId);
+              if (
+                villageWorldScope(current) !== villageWorldScope(village) ||
+                !visitorIntroductionDue(current, at) ||
+                !currentPlace ||
+                !currentPlace.zones?.some((row) => row.id === session.zoneId && row.kind === "exterior")
+              )
+                throw conflict("The Village changed. Refresh before entering.");
+              const currentAttendance = captureSceneAttendance(current, placeId, at);
+              if (!visitorIntroductionVenue(current, currentPlace, currentAttendance, at))
+                throw conflict("The entrance is no longer quiet or available. Mari will visit another time.");
+              session.placeName = currentPlace.name;
+              session.startedAt = session.lastActivityAt = currentAttendance.capturedAt;
+              session.sceneAttendance = currentAttendance;
+              writeVisitorIntroduction(session, current);
+              session.continuity = captureSceneContinuity(current, session, at.getTime());
+              await create();
+              await mutateVillageState((state) => completeVisitorIntroduction(state, session));
+              return session;
+            },
+            { memories: true },
+          ),
         ),
       );
     }
-    if (gathering) await withSceneWork(id, create);
-    else await create();
+    const admit = () =>
+      withFreshSceneAdmission(() =>
+        withVillageSceneAcceptance(async (current) => {
+          if (villageWorldScope(current) !== villageWorldScope(village))
+            throw conflict("The Village changed. Refresh before entering.");
+          await create();
+        }),
+      );
+    if (travel) await create();
+    else if (gathering) await withSceneWork(id, admit);
+    else await admit();
     if (travel) return session;
     const settled = await refreshZoneParticipants(session);
     if (!participants.length && !authoredOpening) await queueZonePicture(settled);
@@ -1685,6 +1703,42 @@ export function createSceneCommands({
     if (countsAsMeeting) activityChanged?.();
     return closed;
   }
+  const recoveredReturnAttempts = new Map<string, string>();
+  async function settleReturnScene(): Promise<boolean> {
+    const pointer = await readActive();
+    const ids = [...new Set([pointer.settlingSourceId, pointer.sessionId].filter((id): id is string => !!id))];
+    for (const id of recoveredReturnAttempts.keys()) if (!ids.includes(id)) recoveredReturnAttempts.delete(id);
+    for (const id of ids) {
+      if (sceneWorkBusy(id) || hasVenueOperation(id)) return false;
+      const scene = await readSession(id);
+      for (const turn of scene.submissions) {
+        if (turn.acceptance.status === "pending" || turn.acceptance.status === "held")
+          await processSavedExchange(id, turn.id, true);
+      }
+      const operation = (await readSession(id)).operation;
+      if (operation && operation.status !== "complete" && recoveredReturnAttempts.get(id) !== operation.attemptId) {
+        recoveredReturnAttempts.set(id, operation.attemptId);
+        await recoverVenueSceneWork([id]);
+      }
+      for (const turn of (await readSession(id)).submissions) {
+        if (turn.acceptance.status === "pending") await processSavedExchange(id, turn.id, true);
+      }
+      if (
+        hasVenueOperation(id) ||
+        (await readSession(id)).submissions.some((turn) => turn.acceptance.status === "pending")
+      )
+        return false;
+    }
+    await activeVenueSession();
+    const current = await readActive();
+    return (
+      !current.settlingSourceId &&
+      (!current.sessionId ||
+        (current.sessionId === pointer.sessionId &&
+          !hasVenueOperation(current.sessionId) &&
+          !sceneWorkBusy(current.sessionId)))
+    );
+  }
   async function settleScene(id: string): Promise<void> {
     const scene = await readSession(id);
     for (const turn of scene.submissions.filter((turn) => turn.acceptance.status === "pending"))
@@ -1709,7 +1763,7 @@ export function createSceneCommands({
     const document = await villagesDocuments().getById(VILLAGES_PACKAGE_ID, `${SESSION_PREFIX}${session.id}`);
     if (document) await villagesDocuments().remove(VILLAGES_PACKAGE_ID, document.id, document.revision);
   }
-  async function recoverVenueSceneWork() {
+  async function recoverVenueSceneWork(sceneIds?: readonly string[]) {
     await recoverVenueOperations(async (id, operation) => {
       if (operation.kind === "move")
         return coordinateVenue(
@@ -1772,7 +1826,7 @@ export function createSceneCommands({
           { recovery: true },
         );
       }
-    });
+    }, sceneIds);
   }
   function withSceneActivation<T>(work: () => T): T {
     const owner = activationScope();
@@ -1798,6 +1852,7 @@ export function createSceneCommands({
     closeVenueSessionWithReceipts,
     discardVenueVisitDebug,
     recoverVenueSceneWork,
+    settleReturnScene,
     settleScene,
   };
 }

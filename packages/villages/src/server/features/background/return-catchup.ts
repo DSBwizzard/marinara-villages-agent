@@ -12,12 +12,15 @@ export function prepareReturnCatchup(...args: Parameters<Service["prepare"]>) {
 export function recordReturnVisibility(...args: Parameters<Service["recordVisible"]>) {
   return binding.get().recordVisible(...args);
 }
+export function checkingReturnCatchup(): boolean {
+  return binding.maybe()?.checking() ?? false;
+}
+export function settlingReturnScene(): boolean {
+  return binding.maybe()?.settlingScene() ?? false;
+}
 export function advanceReturnCatchup() {
   return binding.get().advance();
 }
 export function retryReturnCatchup(...args: Parameters<Service["retry"]>) {
   return binding.get().retry(...args);
-}
-export function continueReturnCatchup(...args: Parameters<Service["continueToVillage"]>) {
-  return binding.get().continueToVillage(...args);
 }

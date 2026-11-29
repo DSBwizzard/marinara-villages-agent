@@ -8,6 +8,7 @@ import {
   nextVisitorTransition,
   offerVisitorLodging,
   sameVisitorPhase,
+  settleMissedInvitedVisit,
   settleVisitorTrip,
   visitingCharacter,
   visitorPosition,
@@ -172,6 +173,27 @@ assert.deepEqual(
   beforeRename?.zoneId,
   "Room names do not decide daytime entry",
 );
+
+const invitationWorld = structuredClone(world);
+invitationWorld.visitors = [{ ...invitationWorld.visitors![0]!, trip: undefined, visitsEnabled: true }];
+const inviteFrom = "2026-10-31T12:00:00.000Z";
+const lateReturn = new Date("2026-11-03T04:00:00.000Z");
+for (let index = 0; index < 128 && !visitingCharacter(invitationWorld, lateReturn); index++) {
+  invitationWorld.seed = "invited-return-" + index;
+  applyVisitPreference(invitationWorld.visitors[0]!, "invite", { id: "invite-return", at: inviteFrom }, inviteFrom);
+  settleMissedInvitedVisit(invitationWorld, inviteFrom, lateReturn);
+}
+const invited = visitingCharacter(invitationWorld, lateReturn);
+assert.ok(invited, "A saved invitation can still arrive after the daytime window while its stay is current.");
+assert.ok(Date.parse(invited.trip.arrivedAt) < lateReturn.getTime());
+const invitedTrip = structuredClone(invited.trip);
+settleMissedInvitedVisit(invitationWorld, inviteFrom, lateReturn);
+assert.deepEqual(invited.trip, invitedTrip, "Returning again cannot draw another stay.");
+const noInvitation = structuredClone(invitationWorld);
+delete noInvitation.visitors![0]!.trip;
+delete noInvitation.visitors![0]!.visitPreference;
+settleMissedInvitedVisit(noInvitation, inviteFrom, lateReturn);
+assert.equal(visitingCharacter(noInvitation, lateReturn), undefined, "Catch-up cannot backfill random visitors.");
 
 const first = { id: "message-1", at: elapsed(1) };
 applyVisitPreference(visitor, "invite", first, elapsed(1));
