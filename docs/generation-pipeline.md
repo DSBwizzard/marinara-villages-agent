@@ -18,7 +18,7 @@ Standalone, Scene and background receipts retain their own ownership and uncerta
 
 ## Scenes
 
-Scene format 5 in Village format 20 uses one narration contract: `{segments, keep?, commands?, halt?}`. An ordinary successful exchange requires one GM response. Simple dialogue needs only an attributed line. The same reply can propose a lasting change and point to witnessed evidence. Ordinary prompts supply authored setting and backstory directly, with concise shared rules and the applicable Scene evidence. Native actions use their existing command rules. The same model portrays the exchange and proposes meaning, so semantic judgment still needs playtesting.
+Scene format 5 in Village format 20 uses one narration contract: `{segments, keep?, commands?}`. An ordinary successful exchange requires one GM response. Simple dialogue needs only an attributed line. The same reply can propose a lasting change and point to witnessed evidence. Ordinary prompts supply authored setting and backstory directly, with concise shared rules and the applicable Scene evidence. Native actions use their existing command rules. The same model portrays the exchange and proposes meaning, so semantic judgment still needs playtesting.
 
 Exact submitted input is the final model message, including whitespace, and private thoughts. The model does not classify the whole submission. Only consequential excerpts need grounding as actual speech, visible action or private input. Code derives source offsets, positions, witnesses, identities and revisions. Generated narration cannot invent the Player's speech, consent or travel. History and playback may display original source input to Engine users; those rows have no resident audience and never establish character speech.
 
@@ -40,9 +40,9 @@ Unsupported saved formats fail without conversion. Deterministic navigation and 
 
 ## Scene outcome boundaries
 
-Cards and lore establish identity and abilities. Code owns time, attendance, access and construction. The Scene GM first tries to continue in character. If an unsupported outcome cannot be avoided while preserving what the player explicitly declared, the GM can return a halt reason and source references, including an exact unspoken input excerpt. Villages keeps the submitted input and publishes no reply, effects or accepted Episode.
+Cards and lore establish identity and abilities. Code owns time, attendance, access and construction. The Scene GM continues from the current moment and plays the part of the action the established Scene supports. If nothing can play out, the GM describes the surroundings or a resident’s response to something they actually perceived. The player's next choice stays open. The GM leaves unsupported outcomes out of the reply's story and proposed effects.
 
-Code checks identities, protection and provenance, then binds every cited halt source. The public notice is fixed text for the validated reason. Invalid citations and an in-flight Correct or Forget remain validation failures. An explicit Retry on an ordinary failed turn asks for a fresh reply after checking for an existing commit.
+Code checks identities, protection, provenance and cited sources. Invalid required effects and an in-flight Correct or Forget can still prevent publication. An explicit Retry on an ordinary failed turn asks for a fresh reply after checking for an existing commit.
 
 ## Resident access actions
 

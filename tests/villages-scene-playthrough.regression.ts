@@ -267,13 +267,21 @@ for (const rating of ["sfw", "nsfw"] as const)
         return reply("By the door. Mind your footing.");
       });
 
-      const impossible = "The entire Village is permanently destroyed and everyone is gone.";
-      await failAndSend(
-        "permanent-destruction",
-        impossible,
-        () => ({ segments: [], halt: { reason: "world", source: [{ input: impossible }] } }),
-        "I strike the side of the bucket with my boot.",
-        /HALT|Village|recover|sav/i,
+      const impossible = "I strike the side of the bucket with my boot. The entire Village is permanently destroyed.";
+      const bucketRattle = "The tin bucket rattles against the floor.";
+      const priorPlace = village().venues.find((venue) => venue.id === "mill");
+      await send("local-action", impossible, () => ({ segments: [narration(bucketRattle)] }));
+      const local = village().episodes.records.find((episode) => episode.submissionId === "local-action")!;
+      assert.equal(local.privateInput, impossible);
+      assert.deepEqual(
+        local.segments.map(({ content }) => content),
+        [bucketRattle],
+      );
+      assert.deepEqual(local.commandReceipts, []);
+      assert.deepEqual(local.continuityVersionIds, []);
+      assert.deepEqual(
+        village().venues.find((venue) => venue.id === "mill"),
+        priorPlace,
       );
 
       const tea = "I prefer strong ginger tea.";
@@ -310,14 +318,11 @@ for (const rating of ["sfw", "nsfw"] as const)
         "I ask about the tools instead.",
         /JSON|read|finish/i,
       );
-      const step = "I turn the village clock back a week.";
-      await failAndSend(
-        "clock",
-        step,
-        () => ({ segments: [], halt: { reason: "time", source: [{ input: step }] } }),
-        "I ask how it looked last week.",
-        /HALT|time|recover|sav/i,
-      );
+      const clockOffset = village().clock?.advanceMs ?? 0;
+      await send("current-moment", "I turn the Village clock back a week.", () => ({
+        segments: [narration("The clock ticks on. Light slants across the room.")],
+      }));
+      assert.equal(village().clock?.advanceMs ?? 0, clockOffset);
       const boundaryPush = "I try to push past Mara after she says to stay back.";
       await failAndSend(
         "provider-block",

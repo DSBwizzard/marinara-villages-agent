@@ -10,7 +10,7 @@ The new request includes current context and a bounded selection of common conti
 
 ## Acceptance and replay
 
-The provider reply is saved before validation. Villages checks the complete narration, sources, hearing, movement and required outcomes against detached state. Explicitly independent optional failures can accompany accepted prose. Invalid required outcomes and a valid halt preserve the original input and response for recovery.
+The provider reply is saved before validation. Villages checks the complete narration, sources, hearing, movement and required outcomes against detached state. Explicitly independent optional failures can accompany accepted prose. Invalid required outcomes preserve the original input and response for recovery.
 
 One Village compare-and-swap publishes the accepted Episode, retained meaning and native effects. Scene acknowledgement follows that commit. Recovery first checks whether the Episode already committed, then attaches it or continues with the saved response as appropriate. Local Replay makes no provider request. Uncommitted work can be abandoned under its original request and accounting guards. See [response recovery](scene-response-recovery.md).
 

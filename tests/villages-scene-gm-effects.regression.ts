@@ -1,4 +1,4 @@
-// Test cases: gm-effects/npc, gm-effects/project-chat, gm-effects/project-leave, gm-effects/project-greet, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/halt, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish, gm-effects/tagged-crossing-and-lasting-changes, gm-effects/tagged-zone-rejection, gm-effects/witnesses-and-zone-follow-up
+// Test cases: gm-effects/npc, gm-effects/project-chat, gm-effects/project-leave, gm-effects/project-greet, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish, gm-effects/tagged-crossing-and-lasting-changes, gm-effects/tagged-zone-rejection, gm-effects/witnesses-and-zone-follow-up
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -39,7 +39,6 @@ const scenarios = [
   "empty-leave",
   "past-appointment",
   "circumstance",
-  "halt",
 ] as const;
 const said = (text: string) => ({ id: "said", kind: "dialogue", speakerId: "mara", text });
 const seen = (segment: string) => ({ segment, perceive: { kind: "seen", by: ["player"] } });
@@ -590,7 +589,7 @@ for (const scenario of scenarios)
   await runCase("gm-effects/" + scenario, async () => {
     const project = scenario.startsWith("project-"),
       leave = scenario.endsWith("-leave"),
-      held = ["past-appointment", "halt"].includes(scenario);
+      held = scenario === "past-appointment";
     const host = await packagedSceneServer({
       configure(world, now) {
         if (scenario === "npc")
@@ -794,15 +793,6 @@ for (const scenario of scenarios)
             source: [seen("cross")],
           })),
         };
-      else if (scenario === "halt")
-        raw = {
-          segments: [],
-          halt: {
-            reason: "time",
-            message: "The old model notice contained a private fact.",
-            source: [{ input: "I advance the Village clock by two days." }],
-          },
-        };
       else if (scenario === "past-appointment")
         raw = {
           segments: [{ ...said("Meet me yesterday at 19:30."), requires: ["meeting"] }],
@@ -855,15 +845,13 @@ for (const scenario of scenarios)
             ? "Would you share your leek-soup recipe?"
             : scenario === "relationship"
               ? "How do you feel around Player?"
-              : scenario === "halt"
-                ? "I advance the Village clock by two days."
-                : leave
-                  ? ""
-                  : scenario === "npc"
-                    ? "I am waiting for an important letter."
-                    : scenario === "capacity"
-                      ? "Mara and Bryn, come outside now."
-                      : "Hello.",
+              : leave
+                ? ""
+                : scenario === "npc"
+                  ? "I am waiting for an important letter."
+                  : scenario === "capacity"
+                    ? "Mara and Bryn, come outside now."
+                    : "Hello.",
         mode: leave ? "leave" : "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
@@ -891,29 +879,8 @@ for (const scenario of scenarios)
           "failed assertions never become displayed fiction",
         );
         assert.equal(world.episodes.records.filter((episode) => episode.sceneId === "browser").length, 0);
-        if (scenario === "past-appointment") {
-          assert.equal(response.statusCode, 502);
-          assert.match(turn.progressError ?? "", /past|nonexistent/);
-        } else {
-          assert.equal(response.statusCode, 409);
-          const notice = response.json().error;
-          assert.match(notice, /^HALT · Village time/);
-          const status = await host.app.inject({
-            method: "GET",
-            url: `/api/villages/rooms/browser/operations/${payload.submissionId}`,
-          });
-          assert.equal(status.statusCode, 200, status.body);
-          assert.equal(status.json().operation.acceptance, "abandoned");
-          assert.equal(status.json().operation.input.message, payload.message);
-          assert.equal(status.json().operation.error, notice);
-          const details = await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/error-details" });
-          assert.equal(details.statusCode, 200, details.body);
-          assert(!details.body.includes(raw.halt.message));
-          const replay = await host.app.inject({ method: "POST", url, payload });
-          assert.equal(replay.statusCode, 409, replay.body);
-          assert.equal(calls, 1, "duplicate HALT submission buys no reply");
-          assert.deepEqual(world.clock, before.clock, "a native halt changes no Village time");
-        }
+        assert.equal(response.statusCode, 502);
+        assert.match(turn.progressError ?? "", /past|nonexistent/);
       } else {
         assert.equal(turn.acceptance.status, "applied");
         const episode = world.episodes.records.find((row) => row.id === turn.episodeId)!;
