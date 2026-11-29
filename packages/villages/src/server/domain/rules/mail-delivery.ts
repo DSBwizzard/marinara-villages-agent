@@ -13,6 +13,7 @@ import { readNarrationEffectHeader } from "./narration-contract.js";
 import { mailReceipt, mailSourceHash, type MailIdentity } from "./mail-evidence.js";
 import { asRecord } from "./coerce.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
+import { activityMomentId, activityMoments, type ActivityMoment } from "./activity-followup.js";
 import { applyVisitPreference } from "./visitors.js";
 import { recordLetterPerception } from "./continuity-library.js";
 
@@ -116,7 +117,13 @@ function deliverLetter(
   meaning: MailMeaning,
   digest: string,
   at: string,
-  options: { readNow: boolean; replyTo?: string; baseline?: VillageState; roomContext?: MailRoomContext },
+  options: {
+    readNow: boolean;
+    replyTo?: string;
+    baseline?: VillageState;
+    roomContext?: MailRoomContext;
+    activityLinks?: readonly string[];
+  },
 ) {
   const { readNow, replyTo, roomContext } = options,
     baseline = options.baseline ?? { ...state };
@@ -133,6 +140,7 @@ function deliverLetter(
       requestId,
       replyTo,
       roomContext,
+      options.activityLinks,
     ),
     candidate = { ...state },
     written = requireAccepted(acceptMailContinuity(candidate, writing, at)),
@@ -371,6 +379,109 @@ export function acceptResidentLetter(
   at: string,
   roomContext?: MailRoomContext,
 ) {
+  return publishResidentLetter(
+    state,
+    capture,
+    mail,
+    text,
+    requestId,
+    meaning,
+    responseDigest,
+    at,
+    () => {
+      memoryRequire(
+        capture.actors.every((actor) => continuityActor(state, actor.id)?.incarnation === actor.incarnation),
+        "autonomous mail context actor incarnation changed",
+      );
+      const scope = [
+        ...[...capture.actors, ...capture.references].map((actor) => ({ kind: "actor" as const, ...actor })),
+        ...episodeContextRooms({ actors: capture.actors }, Object.keys(capture.provenance)),
+      ];
+      memoryRequire(
+        capture.protection[continuityContextScopeKey(scope)] ===
+          continuityProtectionFingerprint(state.continuity, scope),
+        "autonomous mail context protection changed",
+      );
+    },
+    roomContext,
+  );
+}
+
+/** Only the witnessed excerpts actually sent in the one-author follow-up can authorize delivery. */
+export function acceptActivityLetter(
+  state: VillageState,
+  capture: ContinuityCapture,
+  mail: MailIdentity,
+  text: string,
+  activityId: string,
+  admitted: readonly ActivityMoment[],
+  keepsakeMoment: string | undefined,
+  responseDigest: string,
+  at: string,
+) {
+  const writer = { kind: "actor" as const, ...mail.from };
+  const activityLinks = admitted
+    .filter(
+      (moment) =>
+        activityMomentId(moment) === keepsakeMoment ||
+        text.trim() === moment.text.trim() ||
+        (moment.text.length >= 16 && text.includes(moment.text)) ||
+        text.includes('"' + moment.text + '"') ||
+        text.includes("“" + moment.text + "”"),
+    )
+    .map(({ unit }) => unit);
+  const scoped = {
+    ...capture,
+    references: [],
+    supplied: [],
+    protectedRoots: [],
+    offered: [],
+    historical: {},
+    sourceActors: {},
+    protection: { [continuityContextScopeKey([mail.from, mail.to])]: memoryHash(admitted) },
+    provenance: { [continuityHolderKey(writer)]: admitted.map(({ unit }) => unit) },
+    prompt: { entries: [], history: {}, protections: [] },
+  };
+  return publishResidentLetter(
+    state,
+    scoped,
+    mail,
+    text,
+    activityId,
+    { keep: [], requires: [] },
+    responseDigest,
+    at,
+    () => {
+      const activity = state.residentPlans.activities?.[activityId];
+      memoryRequire(
+        activity?.outcome === "pending" &&
+          activity.resident.id === mail.from.id &&
+          activity.resident.incarnation === mail.from.incarnation &&
+          mail.to.id === "player" &&
+          activity.playerIncarnation === mail.to.incarnation &&
+          admitted.length > 0 &&
+          memoryHash(activityMoments(state, activity, admitted)) === memoryHash(admitted),
+        "The Activity's witnessed moments changed.",
+      );
+    },
+    undefined,
+    activityLinks,
+  );
+}
+
+function publishResidentLetter(
+  state: VillageState,
+  capture: ContinuityCapture,
+  mail: MailIdentity,
+  text: string,
+  requestId: string,
+  meaning: MailMeaning,
+  responseDigest: string,
+  at: string,
+  assertCurrent: () => void,
+  roomContext?: MailRoomContext,
+  activityLinks?: readonly string[],
+) {
   const digest = memoryHash([
       capture,
       mailSourceHash(capture.seed, mail, text),
@@ -378,6 +489,7 @@ export function acceptResidentLetter(
       meaning,
       responseDigest,
       ...(roomContext ? [roomContext] : []),
+      ...(activityLinks?.length ? [activityLinks] : []),
     ]),
     writer = mailRows(state, meaning, mail).writer,
     writing = mailStagePublication(
@@ -391,6 +503,7 @@ export function acceptResidentLetter(
       requestId,
       undefined,
       roomContext,
+      activityLinks,
     ),
     prior = state.episodes.records.find((episode) => episode.id === writing.admission.episodeId);
   if (prior) {
@@ -401,22 +514,12 @@ export function acceptResidentLetter(
     );
     return [];
   }
-  memoryRequire(
-    capture.actors.every((actor) => continuityActor(state, actor.id)?.incarnation === actor.incarnation),
-    "autonomous mail context actor incarnation changed",
-  );
-  const scope = [
-    ...[...capture.actors, ...capture.references].map((actor) => ({ kind: "actor" as const, ...actor })),
-    ...episodeContextRooms({ actors: capture.actors }, Object.keys(capture.provenance)),
-  ];
-  memoryRequire(
-    capture.protection[continuityContextScopeKey(scope)] === continuityProtectionFingerprint(state.continuity, scope),
-    "autonomous mail context protection changed",
-  );
+  assertCurrent();
   const candidate = { ...state },
     result = deliverLetter(candidate, capture, mail, text, requestId, meaning, digest, at, {
       readNow: false,
       roomContext,
+      activityLinks,
     });
   state.continuity = candidate.continuity;
   state.episodes = candidate.episodes;

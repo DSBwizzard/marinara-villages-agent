@@ -1,4 +1,6 @@
 import type { SceneFollowup } from "../models/resident-plans.js";
+import { episodeUnit } from "../decoding/episode-codec.js";
+import { continuitySourceUnit } from "./continuity.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState } from "../models/world.js";
@@ -7,50 +9,79 @@ import { actorEpisodeView } from "./episodes.js";
 import { agendaDateKey } from "./agenda-week.js";
 import { memoryHash } from "./memory-integrity.js";
 
+export type ActivityMoment = {
+  id: string;
+  text: string;
+  episodeId: string;
+  unit: string;
+};
+
+export const activityMomentId = (moment: Pick<ActivityMoment, "id" | "episodeId">) =>
+  "moment-" + memoryHash([moment.episodeId, moment.id]).slice(0, 32);
+
 export function activityMoments(
   state: VillageState,
   activity: Pick<SceneFollowup, "resident" | "playerIncarnation" | "sceneId" | "purpose">,
-) {
+  admitted?: readonly Pick<ActivityMoment, "id" | "episodeId">[] | string,
+): ActivityMoment[] {
   const { sceneId } = activity;
   const resident = continuityActor(state, activity.resident.id);
   const player = continuityActor(state, "player");
   if (resident?.incarnation !== activity.resident.incarnation || player?.incarnation !== activity.playerIncarnation)
     return [];
-  return state.episodes.records
-    .filter(
-      (episode) =>
-        episode.sceneId === sceneId &&
-        episode.submissionId !== "greeting" &&
-        episode.actors.some(
-          (actor) =>
-            actor.id === resident.id &&
-            episode.actors.some((other) => other.id === player.id && other.zoneId === actor.zoneId),
+  const episodeIds = typeof admitted === "object" && new Set(admitted.map((moment) => moment.episodeId));
+  const key = (episodeId: string, id: string) => JSON.stringify([episodeId, id]);
+  const episodes = state.episodes.records.filter(
+    (episode) =>
+      episode.sceneId === sceneId &&
+      (!episodeIds || episodeIds.has(episode.id)) &&
+      episode.submissionId !== "greeting" &&
+      episode.actors.some(
+        (actor) =>
+          actor.id === resident.id &&
+          episode.actors.some((other) => other.id === player.id && other.zoneId === actor.zoneId),
+      ),
+  );
+  const moments = (admitted ? episodes : episodes.slice(-12)).flatMap((episode) => {
+    const theirView = actorEpisodeView(episode, state.continuity, { kind: "actor", ...resident }, state.episodes);
+    const ourView = actorEpisodeView(episode, state.continuity, { kind: "actor", ...player }, state.episodes);
+    if (!theirView || !ourView) return [];
+    const input = activity.purpose
+      ? []
+      : theirView.input.filter(
+          (excerpt) =>
+            ["words", "sight"].includes(excerpt.channel) &&
+            ourView.input.some((row) => row.id === excerpt.id && row.text === excerpt.text),
+        );
+    const segments = theirView.segments.filter(
+      (segment) =>
+        (segment.speakerId === resident.id || segment.kind === "narration") &&
+        segment.channel !== "sound-only" &&
+        segment.channel !== "private" &&
+        ourView.segments.some(
+          (row) => row.id === segment.id && row.text === segment.text && row.channel === segment.channel,
         ),
-    )
-    .slice(-12)
-    .flatMap((episode) => {
-      const theirView = actorEpisodeView(episode, state.continuity, { kind: "actor", ...resident }, state.episodes);
-      const ourView = actorEpisodeView(episode, state.continuity, { kind: "actor", ...player }, state.episodes);
-      if (!theirView || !ourView) return [];
-      const input = activity.purpose
-        ? []
-        : theirView.input.filter(
-            (excerpt) =>
-              ["words", "sight"].includes(excerpt.channel) &&
-              ourView.input.some((row) => row.id === excerpt.id && row.text === excerpt.text),
-          );
-      const segments = theirView.segments.filter(
-        (segment) =>
-          (segment.speakerId === resident.id || segment.kind === "narration") &&
-          segment.channel !== "sound-only" &&
-          segment.channel !== "private" &&
-          ourView.segments.some(
-            (row) => row.id === segment.id && row.text === segment.text && row.channel === segment.channel,
+    );
+    return [...input, ...segments].map((moment) => {
+      const grounding = episode.grounding.find(
+        (source) =>
+          (source.id === moment.id || source.unitId === moment.id) &&
+          source.perceptions.some(
+            (row) => row.actorId === resident.id && row.channel === moment.channel && row.text === moment.text,
           ),
       );
-      return [...input, ...segments].map((moment) => ({ id: moment.id, text: moment.text.slice(0, 1200) }));
-    })
-    .slice(-12);
+      return {
+        id: moment.id,
+        text: moment.text.slice(0, 1200),
+        episodeId: episode.id,
+        unit: grounding ? continuitySourceUnit(grounding) : episodeUnit(episode, moment.id),
+      };
+    });
+  });
+  if (!admitted) return moments.slice(-12);
+  if (typeof admitted === "string") return moments.filter((moment) => activityMomentId(moment) === admitted);
+  const byId = new Map(moments.map((moment) => [key(moment.episodeId, moment.id), moment]));
+  return admitted.flatMap(({ episodeId, id }) => byId.get(key(episodeId, id)) ?? []);
 }
 
 export function recordSceneFollowup(state: VillageState, scene: VenueScene) {

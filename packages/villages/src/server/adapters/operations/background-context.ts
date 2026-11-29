@@ -14,8 +14,8 @@ export function backgroundProviderDispatch(): (() => void) | undefined {
   return binding.maybe()?.backgroundCalls.getStore()?.beforeProviderDispatch;
 }
 /** Replay one completed step of the already admitted job. */
-export function readSavedBackgroundCheckpoint(key: string) {
-  return binding.maybe()?.backgroundCalls.getStore()?.readSavedCheckpoint?.(key);
+export function readSavedBackgroundCheckpoint(key: string, fingerprint?: string) {
+  return binding.maybe()?.backgroundCalls.getStore()?.readSavedCheckpoint?.(key, fingerprint);
 }
 export const backgroundCalls = {
   getStore(): BackgroundCompletion | undefined {

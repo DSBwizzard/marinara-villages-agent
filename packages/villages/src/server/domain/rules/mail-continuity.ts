@@ -31,6 +31,7 @@ export type MailPublication = MailContinuityPlan & {
   replyTo?: string;
   phase: "written" | "read";
   reading?: MailContinuityPlan;
+  activityLinks?: readonly string[];
 };
 
 export function optionalPersonalMailKeep(state: VillageState, proposal: Record<string, unknown>) {
@@ -212,6 +213,15 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
       )
     : [];
   const letterLinks = citedContinuityProvenance(captured, exactOrigins);
+  if (publication.activityLinks) {
+    memoryRequire(
+      generated && publication.activityLinks.every((unit) => captured[writerKey]?.includes(unit)),
+      "Activity letter linked evidence outside the admitted excerpts",
+    );
+    const recipientKey = continuityHolderKey({ kind: "actor", ...mail.to });
+    letterLinks[writerKey] = [...new Set([...(letterLinks[writerKey] ?? []), ...publication.activityLinks])];
+    letterLinks[recipientKey] = [...new Set(publication.activityLinks)];
+  }
   if (generated && roomContext) {
     const links = roomContext.provenance.filter((unit) => {
       const [, id] = JSON.parse(unit);
