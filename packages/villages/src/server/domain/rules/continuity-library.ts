@@ -1,6 +1,9 @@
+import { episodeProtectionUnits } from "../decoding/episode-codec.js";
+import { actorEpisodeViews } from "./episodes.js";
 import { readPlayerIdentity } from "./player-identity.js";
 import type {
   MemoryLibrary,
+  SharedMemory,
   MemoryListEntry,
   MemoryInspection,
   MemoryForgetRequest,
@@ -255,7 +258,7 @@ function relationshipAnswers(state: VillageState, residentIds?: readonly string[
       continue;
     let blocked = blockedByHolder.get(holderKey);
     if (!blocked) {
-      blocked = continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder));
+      blocked = episodeProtectionUnits(state.continuity, holder, state.episodes.records);
       blockedByHolder.set(holderKey, blocked);
     }
     if (
@@ -590,6 +593,54 @@ export function inspectContinuityRelationships(
           : {}),
       })),
     }));
+}
+
+export function sharedCharacterMemories(state: VillageState, characterId: string, at: string): SharedMemory[] {
+  const speaker = continuityActor(state, characterId);
+  const player = continuityActor(state, "player");
+  if (
+    !speaker ||
+    !player ||
+    characterId === "player" ||
+    !knownCardCharacters(state).some((actor) => actor.characterId === characterId)
+  )
+    throw notFound("That person's Memories are unavailable.");
+  const speakerKey = continuityHolderKey(speaker);
+  const visible = new Map(projections(state, speaker, false, at).map((row) => [row.record.id, row]));
+  if (!visible.size) return [];
+  const versions = new Map(state.continuity.versions.map((version) => [version.id, version]));
+  const groups = new Map<string, SharedMemory>();
+  for (const { episode, view } of actorEpisodeViews(state.episodes, state.continuity, player)) {
+    const links = episode.holderDependencies?.[speakerKey];
+    if (
+      !view ||
+      !links ||
+      !episode.actors.some((actor) => actor.id === speaker.id && actor.incarnation === speaker.incarnation)
+    )
+      continue;
+    const knowledge = episode.grounding.filter((proof) => proof.kind === "knowledge" && proof.actorId === speaker.id);
+    for (const line of episode.segments) {
+      if (
+        line.speakerId !== speaker.id ||
+        !line.heardBy.includes("player") ||
+        line.contactHidden ||
+        line.contactReport ||
+        !view.segments.some((saved) => saved.id === line.id && saved.channel === "words" && saved.text === line.content)
+      )
+        continue;
+      for (const proof of knowledge) {
+        if (!links[line.id]?.includes(continuitySourceUnit(proof))) continue;
+        const version = versions.get(proof.unitId);
+        const current = version && visible.get(version.rootId);
+        if (!current || (current.entry.playerCorrection && current.version.id !== proof.unitId)) continue;
+        const memory = groups.get(current.record.id) ?? { id: current.record.id, lines: [] };
+        if (memory.lines.some((prior) => prior.id === line.id)) continue;
+        memory.lines.push({ id: line.id, text: line.content, at: line.at });
+        groups.set(current.record.id, memory);
+      }
+    }
+  }
+  return [...groups.values()].sort((a, b) => b.lines.at(-1)!.at.localeCompare(a.lines.at(-1)!.at));
 }
 
 /** Every public count, cursor and revision depends only on this holder's visible projection. */

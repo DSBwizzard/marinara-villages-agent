@@ -63,6 +63,12 @@ export function connectionOptionsFrom(rows: readonly EngineConnectionRow[]): Vil
       category,
       detail,
       needsReview: row.profileImportReviewRequired === true || row.profileImportReviewRequired === "true",
+      ...(typeof row.embeddingModel === "string" && row.embeddingModel.trim()
+        ? { embeddingModel: row.embeddingModel.trim() }
+        : {}),
+      ...(typeof row.embeddingConnectionId === "string" && row.embeddingConnectionId.trim()
+        ? { embeddingConnectionId: row.embeddingConnectionId.trim() }
+        : {}),
     });
   }
   return options;

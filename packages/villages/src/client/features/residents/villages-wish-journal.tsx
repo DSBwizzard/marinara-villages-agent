@@ -25,7 +25,6 @@ type Entry = {
   at: string;
   status?: KnownWish["status"];
   known?: KnownWish;
-  privateWish?: KnownWish;
 };
 function WishDetails({ wish, section }: { wish: KnownWish; section: string }) {
   const details = wish.details?.filter((detail) => detail.kind === section) ?? [];
@@ -63,11 +62,7 @@ function WishDetail({
 }) {
   const [section, setSection] = useState("wish");
   const tabId = useId();
-  const sections = [
-    "wish",
-    ...new Set((entry.privateWish ?? entry.known)?.details?.map((detail) => detail.kind) ?? []),
-    "history",
-  ];
+  const sections = ["wish", ...new Set(entry.known?.details?.map((detail) => detail.kind) ?? []), "history"];
   return (
     <section className="villages-wish-detail" aria-label="Wish details" data-wish-id={entry.id} tabIndex={-1}>
       <div className="villages-wish-actions">
@@ -132,7 +127,7 @@ function WishDetail({
         aria-labelledby={`${tabId}-${section}`}
         tabIndex={0}
       >
-        <WishDetails wish={(entry.privateWish ?? entry.known)!} section={section} />
+        <WishDetails wish={entry.known!} section={section} />
       </div>
     </section>
   );
@@ -144,7 +139,6 @@ export function VillagerWishJournal({
   focusWishId = "",
   onWishes,
   onFollowing,
-  inspect = false,
 }: {
   request: Request;
   characterId: string;
@@ -152,16 +146,13 @@ export function VillagerWishJournal({
   focusWishId?: string;
   onWishes?: (wishes: KnownWish[]) => void;
   onFollowing?: () => void;
-  inspect?: boolean;
 }) {
   const { visible, backgroundRevision, worldScope } = useVillageActivity();
   const identity = JSON.stringify([worldScope, characterId]);
   const [localResult, setWishes] = useState<{ identity: string; wishes: KnownWish[] } | null>(null);
   const wishes = localResult?.identity === identity ? localResult.wishes : null;
-  const [privateResult, setPrivate] = useState<{ identity: string; wishes: KnownWish[] } | null>(null);
-  const privateWishes = privateResult?.identity === identity ? privateResult.wishes : null;
-  const [selection, setSelection] = useState({ characterId, inspect, id: focusWishId });
-  const selectedId = selection.characterId === characterId && selection.inspect === inspect ? selection.id : "";
+  const [selection, setSelection] = useState({ characterId, id: focusWishId });
+  const selectedId = selection.characterId === characterId ? selection.id : "";
   const backFocus = useRef("");
   const focusedSelection = useRef("");
   const [error, setError] = useState("");
@@ -173,7 +164,6 @@ export function VillagerWishJournal({
     const denied = (event: Event) => {
       readEpoch.current++;
       setWishes(null);
-      setPrivate(null);
       setError(event instanceof CustomEvent && typeof event.detail === "string" ? event.detail : "Access denied.");
     };
     window.addEventListener(VILLAGE_ACCESS_DENIED, denied);
@@ -182,7 +172,7 @@ export function VillagerWishJournal({
   const root = useRef<HTMLElement>(null);
   const [listPage, setListPage] = useState(0);
   useEffect(() => {
-    if (!visible || inspect) return;
+    if (!visible) return;
     const controller = new AbortController();
     const epoch = readEpoch.current;
     setError("");
@@ -197,40 +187,16 @@ export function VillagerWishJournal({
         }
       });
     return () => controller.abort();
-  }, [request, characterId, visible, backgroundRevision, inspect, identity]);
+  }, [request, characterId, visible, backgroundRevision, identity]);
   useEffect(() => {
-    if (!inspect) {
-      setPrivate(null);
-      return;
-    }
-    if (!visible) return;
-    setError("");
-    const controller = new AbortController();
-    const epoch = readEpoch.current;
-    void request<{ wishes: KnownWish[] }>(`/villagers/${encodeURIComponent(characterId)}/wishes/inspect`, {
-      signal: controller.signal,
-    })
-      .then((view) => {
-        if (!Array.isArray(view.wishes)) throw new Error("Wishes could not be read.");
-        if (!controller.signal.aborted && epoch === readEpoch.current) setPrivate({ identity, wishes: view.wishes });
-      })
-      .catch((cause) => {
-        if (!controller.signal.aborted) {
-          if (invalidatesRead(cause)) setPrivate(null);
-          setError(String(cause));
-        }
-      });
-    return () => controller.abort();
-  }, [inspect, visible, characterId, request, backgroundRevision, identity]);
-  useEffect(() => {
-    setSelection({ characterId, inspect, id: inspect ? "" : focusWishId });
-  }, [characterId, inspect, focusWishId]);
+    setSelection({ characterId, id: focusWishId });
+  }, [characterId, focusWishId]);
   useEffect(() => {
     if (!selectedId) {
       focusedSelection.current = "";
       return;
     }
-    const key = `${characterId}:${inspect}:${selectedId}`;
+    const key = `${characterId}:${selectedId}`;
     const target = [...(root.current?.querySelectorAll<HTMLElement>("[data-wish-id]") ?? [])].find(
       (el) => el.dataset.wishId === selectedId,
     );
@@ -242,7 +208,7 @@ export function VillagerWishJournal({
     focusedSelection.current = key;
     target.focus({ preventScroll: true });
     target.firstElementChild?.scrollIntoView({ block: "nearest" });
-  }, [characterId, wishes, privateWishes, selectedId, inspect]);
+  }, [characterId, wishes, selectedId]);
   useEffect(() => {
     if (selectedId || !backFocus.current) return;
     const target = [...(root.current?.querySelectorAll<HTMLButtonElement>("[data-wish-summary]") ?? [])].find(
@@ -276,32 +242,21 @@ export function VillagerWishJournal({
       setBusy("");
     }
   };
-  const entries: Entry[] | null = inspect
-    ? (privateWishes?.map((wish) => ({
-        id: wish.wishId,
-        title: wish.text,
-        at: wish.at,
-        status: wish.status,
-        privateWish: wish,
-      })) ?? null)
-    : (wishes?.map((wish) => ({ id: wish.wishId, title: wish.text, at: wish.at, status: wish.status, known: wish })) ??
-      null);
+  const entries: Entry[] | null =
+    wishes?.map((wish) => ({ id: wish.wishId, title: wish.text, at: wish.at, status: wish.status, known: wish })) ??
+    null;
   const selected = entries?.find((entry) => entry.id === selectedId);
   const listPages = Math.max(1, Math.ceil((entries?.length ?? 0) / WISHES_PER_PAGE));
   const currentListPage = Math.min(listPage, listPages - 1);
   const focusedIndex = entries?.findIndex((entry) => entry.id === focusWishId) ?? -1;
   useEffect(() => {
     setListPage(0);
-  }, [characterId, inspect]);
+  }, [characterId]);
   useEffect(() => {
     if (focusedIndex >= 0) setListPage(Math.floor(focusedIndex / WISHES_PER_PAGE));
   }, [focusedIndex]);
   return (
-    <section
-      ref={root}
-      className="villages-wish-journal"
-      aria-label={inspect ? "Inspect Wishes · private" : "Known wishes"}
-    >
+    <section ref={root} className="villages-wish-journal" aria-label="Known wishes">
       <style>{WISH_JOURNAL_STYLES}</style>
       {error ? <ErrorNotice action="person" message={error} /> : null}
       {selected ? (
@@ -313,16 +268,16 @@ export function VillagerWishJournal({
           onFollow={(wish) => void follow(wish)}
           onBack={() => {
             backFocus.current = selected.id;
-            setSelection({ characterId, inspect, id: "" });
+            setSelection({ characterId, id: "" });
           }}
         />
       ) : (
         <div className="villages-wish-list">
-          <h3>{inspect ? "All Wishes" : "Known Wishes"}</h3>
+          <h3>Known Wishes</h3>
           {entries === null ? (
             <p role="status">Reading Wishes…</p>
           ) : !entries.length ? (
-            <p>{inspect ? "No Wishes recorded." : "No Wishes known yet."}</p>
+            <p>No Wishes known yet.</p>
           ) : (
             <ul>
               {entries
@@ -335,7 +290,7 @@ export function VillagerWishJournal({
                       data-wish-summary={entry.id}
                       aria-label={`Open Wish: ${entry.title}`}
                       aria-pressed={selectedId === entry.id}
-                      onClick={() => setSelection({ characterId, inspect, id: entry.id })}
+                      onClick={() => setSelection({ characterId, id: entry.id })}
                     >
                       <span className="villages-wish-entry-title">{entry.title}</span>
                       <span className="villages-wish-entry-arrow" aria-hidden="true">

@@ -1,13 +1,13 @@
+import type { MemoryInspection, MemoryLibrary } from "../../../shared/contracts/village.js";
+import {
+  continuityMemoryLibrary,
+  inspectContinuityMemory,
+  type MemoryQuery,
+} from "../../domain/rules/continuity-library.js";
 import { foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
 import { assertTodayAgendas, todayAgendasPending } from "../../domain/rules/weekly-agenda.js";
 import { startingHistoryReady } from "../../domain/rules/starting-history.js";
 import type { VillageTimeAdvance } from "../../../shared/contracts/clock.js";
-import type {
-  MemoryCorrectRequest,
-  MemoryForgetRequest,
-  MemoryInspection,
-  MemoryLibrary,
-} from "../../../shared/contracts/village.js";
 import type { villagesLogger } from "../../adapters/engine/runtime-host.js";
 import type { outsideVenueOperation } from "../../adapters/operations/operation-context.js";
 import { advanceVillageClock, villageNow, villageTimeAdvanceSettled } from "../../adapters/time/clock-gate.js";
@@ -25,12 +25,6 @@ import {
 } from "../../domain/rules/return-catchup-state.js";
 import type { reconcileProjectLifecycles } from "../../domain/rules/project-lifecycle-rules.js";
 import { deriveVillageMoment } from "../../domain/rules/village-clock.js";
-import {
-  continuityMemoryLibrary,
-  inspectContinuityMemory,
-  changeContinuityMemory,
-  type MemoryQuery,
-} from "../../domain/rules/continuity-library.js";
 import { isVillageFounded } from "../../domain/rules/world-snapshot.js";
 import type { preparePrivateSpaces } from "../../jobs/private-space-preparation.js";
 import type { queuePendingAgendas, rollActiveAgendas } from "../residents/resident-agendas.js";
@@ -40,7 +34,6 @@ import type { mutateVillageState, readVillageState } from "./village-store.js";
 
 export interface WorldCoordinationPorts {
   readVillageAuthority: typeof import("./village-store.js").readVillageAuthority;
-  mutateMemoryAuthority: (update: (state: VillageState) => void) => Promise<void>;
   reconcileResidentPlanning?: (now: Date) => Promise<void>;
   reconcileWeeklyAgenda?: (state: VillageState, now: Date, returning?: boolean) => Promise<void>;
   reconcileNarrative?: (now: Date) => Promise<void>;
@@ -64,7 +57,6 @@ export interface WorldCoordinationPorts {
 /** Owns world advancement and history connections. Construction never reads, writes or dispatches work. */
 export function createWorldCoordination({
   readVillageAuthority,
-  mutateMemoryAuthority,
   reconcileResidentPlanning,
   reconcileWeeklyAgenda,
   reconcileNarrative,
@@ -244,39 +236,12 @@ export function createWorldCoordination({
       villageNow(state.clock?.advanceMs ?? 0).toISOString(),
     );
   }
-  async function forgetMemory(id: string, input: MemoryForgetRequest) {
-    return mutateMemory(id, input, "forget");
-  }
-  async function correctMemory(id: string, input: MemoryCorrectRequest) {
-    return mutateMemory(id, input, "repair");
-  }
-  async function mutateMemory(
-    id: string,
-    input: MemoryForgetRequest | MemoryCorrectRequest,
-    action: "forget" | "repair",
-  ) {
-    await mutateMemoryAuthority((state) => {
-      try {
-        state.continuity = changeContinuityMemory(
-          state,
-          id,
-          input,
-          action,
-          villageNow(state.clock?.advanceMs ?? 0).toISOString(),
-        );
-      } catch (error) {
-        throw conflict(error instanceof Error ? error.message : "The continuity changed.");
-      }
-    });
-  }
 
   return {
     resetVillage,
     reconcileVillage,
     buildVillageMemories,
     readVillageMemoryEvidence,
-    forgetMemory,
-    correctMemory,
   };
 }
 export type WorldCoordination = ReturnType<typeof createWorldCoordination>;

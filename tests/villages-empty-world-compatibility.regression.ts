@@ -45,7 +45,7 @@ for (const version of [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     assert.deepEqual(record, saved);
   }
 }
-assert.equal(coerceVillageState(undefined).version, 20);
+assert.equal(coerceVillageState(undefined).version, 21);
 const fresh = coerceVillageState(defaultVillageState());
 assert.deepEqual(coerceVillageState(JSON.parse(JSON.stringify(fresh))), fresh);
 console.log("Fresh worlds reload; incompatible setup and played worlds remain untouched.");

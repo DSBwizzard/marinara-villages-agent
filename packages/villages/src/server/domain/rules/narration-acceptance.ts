@@ -1,29 +1,28 @@
+import { descendantEpisodeBlocks, episodeProtectionUnits } from "../decoding/episode-codec.js";
 import type { ContinuityWrite } from "../models/continuity-model.js";
 import type { ContinuityCollection, ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
 import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
 import type { VillageState } from "../models/world.js";
-import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, relationshipActors, relationshipCalendar } from "./continuity-actors.js";
 import {
   applyContinuityWrite,
-  assertContinuityProvenance,
   continuityHolderKey,
-  continuityProtectionUnits,
   continuitySourceUnit,
+  continuityUnitBlocked,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
 import { dueRelationshipAnswers } from "./continuity-library.js";
 import { appendEpisode } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
-import { narrationProtectionFingerprint } from "./narration-context.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
 import { prepareNarrationKeep } from "./narration-keep.js";
 import {
   assertNarrationSourceOrder,
   bindNarrationReceipt,
   bindNarrationSource,
+  captureSceneEvidence,
   readSceneNarrationReply,
   type NarrationSourceContext,
 } from "./narration-sources.js";
@@ -293,22 +292,82 @@ export function acceptNarrationContinuity(
     ...episodeContextActors({ actors: readset.source.actors, room: readset.admission.room }, Object.keys(provenance)),
     ...episodeContextRooms({ actors: readset.source.actors, room: readset.admission.room }, Object.keys(provenance)),
   ];
-  memoryRequire(
-    readset.admission.protectionFingerprint === narrationProtectionFingerprint(state, holders),
-    "continuity protection changed while narration was being prepared",
-  );
   const blocked = Object.fromEntries(
     holders.map((holder) => [
       continuityHolderKey(holder),
-      [...continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder))],
+      [...episodeProtectionUnits(state.continuity, holder, state.episodes.records)],
     ]),
   );
-  // Even no-keep prose must not publish from a fitted meaning corrected while the model was answering.
-  for (const holder of holders)
-    assertContinuityProvenance(
-      provenance[continuityHolderKey(holder)] ?? [],
-      new Set(blocked[continuityHolderKey(holder)]),
+  const holderDependencies: NonNullable<AcceptedEpisode["holderDependencies"]> = {};
+  const withheldRecall = new Set<string>();
+  const protectedByHolder = Object.fromEntries(Object.entries(blocked).map(([key, units]) => [key, new Set(units)]));
+  const scopesFor = (unit: string) => Object.keys(provenance).filter((key) => provenance[key]?.includes(unit));
+  const blockedProof = (proof: ContinuityEvidence) => {
+    const unit = continuitySourceUnit(proof);
+    return (
+      continuityUnitBlocked(unit, descendantEpisodeBlocks(state.continuity, state.episodes.records)) ||
+      scopesFor(unit).some((key) => continuityUnitBlocked(unit, protectedByHolder[key]))
     );
+  };
+  const heardHistorical = Object.entries(source.historical);
+  const savedOrigins = (unit: string, proofs: readonly ContinuityEvidence[]) => {
+    for (const proof of proofs) {
+      const sourceUnit = continuitySourceUnit(proof);
+      for (const key of scopesFor(sourceUnit)) {
+        const entries = (holderDependencies[key] ??= {});
+        const links = (entries[unit] ??= []);
+        if (!links.includes(sourceUnit)) links.push(sourceUnit);
+      }
+    }
+  };
+  const currentProofs = readset.taggedSceneReply
+    ? captureSceneEvidence(source, readset.playerNavigation === "explicit")
+    : [];
+  const words = currentProofs.filter((proof) => proof.kind === "speech" && proof.unitId === "input" && proof.range);
+  let remainder = source.input;
+  for (const { range } of words.toSorted((a, b) => b.range!.start - a.range!.start))
+    remainder = remainder.slice(0, range!.start) + remainder.slice(range!.end);
+  const unclassifiedInput = readset.taggedSceneReply && !source.rememberFor && /\p{L}|\p{N}/u.test(remainder);
+  const staleCapture = heardHistorical.some(([, proof]) => blockedProof(proof));
+  const privateCapture =
+    heardHistorical.some(
+      ([, proof]) =>
+        proof.kind === "private" ||
+        proof.kind === "knowledge" ||
+        proof.perceptions.some((row) => row.channel === "private"),
+    ) || readset.readOnlyKnowledge?.some((proof) => proof.kind === "knowledge");
+  for (const beat of reply.segments) {
+    const id = source.labels[beat.id];
+    const line = source.lines.find((row) => row.id === id)!;
+    const refs = beat.kind === "dialogue" ? (beat.recall ?? []) : [];
+    const selected = heardHistorical
+      .filter(
+        ([ref, proof]) => refs.includes(ref) || (proof.excerpt.length >= 16 && line.content.includes(proof.excerpt)),
+      )
+      .map(([, proof]) => proof);
+    if (
+      refs.some((ref) => !Object.hasOwn(source.historical, ref)) ||
+      selected.some(
+        (proof) =>
+          blockedProof(proof) ||
+          (beat.kind === "dialogue" &&
+            !proof.perceptions.some(
+              (row) =>
+                row.actorId === beat.speakerId &&
+                (row.channel === "words" || row.channel === "sight" || row.channel === "private"),
+            )),
+      )
+    ) {
+      withheldRecall.add(id);
+      continue;
+    }
+    if (
+      (unclassifiedInput || staleCapture || privateCapture) &&
+      !selected.some((proof) => line.content.trim() === proof.excerpt.trim())
+    )
+      withheldRecall.add(id);
+    if (selected.length) savedOrigins(id, selected);
+  }
   const offeredAnswers = readset.admission.relationshipAnswers;
   const closingEffect = offeredAnswers?.onSceneEnd && native.sceneEffects?.find((effect) => effect.closed)?.effectId;
   const dueAnswers =
@@ -348,7 +407,7 @@ export function acceptNarrationContinuity(
   }
   const prepared = new Map<string, ReturnType<typeof prepareNarrationKeep>>();
   const repeatedOfferDecisions = new Set<string>();
-  const allowTranscriptNotes = readset.ordinaryDialogue && !reply.commands.length && !admission.protectedRoots.length;
+  const allowTranscriptNotes = readset.ordinaryDialogue && !reply.commands.length;
   const requestedMemory = readset.requestedMemory;
   const incidentalNotes = new Set<string>();
   const memoryFallback = readset.optionalActorMemories;
@@ -356,7 +415,6 @@ export function acceptNarrationContinuity(
     memoryFallback === 5 &&
     readset.ordinaryDialogue &&
     readset.sceneResidentMovement &&
-    !admission.protectedRoots.length &&
     native.moves.length > 0 &&
     native.effects.length === native.moves.length;
   const optionalActorMemories =
@@ -373,7 +431,7 @@ export function acceptNarrationContinuity(
   const keeps = reply.keep.slice();
   if (readset.codeRequestedMemory) {
     memoryRequire(
-      requestedMemory?.recipientId && !admission.protectedRoots.length && !reply.commands.length,
+      requestedMemory?.recipientId && !reply.commands.length,
       "the automatic memory lost its captured scope",
     );
     const { start, end, recipientId } = requestedMemory;
@@ -679,6 +737,42 @@ export function acceptNarrationContinuity(
         ["experience", "information", "perspective", "open-matter"].includes(write.class ?? "experience")
       )
         effect.independent = true;
+      memoryRequire(
+        keep.sources.every((proof) => !blockedProof(proof)) &&
+          (!keep.personal ||
+            !readset.taggedSceneReply ||
+            keep.sources.every(
+              (proof) =>
+                proof.episodeId !== source.episodeId ||
+                proof.unitId !== "input" ||
+                proof.kind !== "speech" ||
+                source.rememberFor ||
+                currentProofs.some(
+                  (witnessed) =>
+                    witnessed.kind === "speech" &&
+                    witnessed.unitId === "input" &&
+                    witnessed.range &&
+                    proof.range &&
+                    witnessed.range.start <= proof.range.start &&
+                    witnessed.range.end >= proof.range.end &&
+                    proof.perceptions.every(({ actorId }) =>
+                      witnessed.perceptions.some((row) => row.actorId === actorId),
+                    ),
+                ),
+            )) &&
+          (!readset.taggedSceneReply ||
+            keep.sources.every(
+              (proof) =>
+                !withheldRecall.has(proof.unitId) ||
+                keep.write.offer ||
+                keep.write.accept ||
+                keep.write.closeOffer ||
+                keep.agenda ||
+                !["experience", "information", "open-matter"].includes(keep.write.class ?? "experience"),
+            )),
+        "Memory evidence is no longer eligible",
+      );
+      if (keep.personal && readset.taggedSceneReply) effect.independent = true;
       prepared.set(header.id, keep);
     } catch (error) {
       effect.failure = error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000);
@@ -1024,9 +1118,14 @@ export function acceptNarrationContinuity(
       ),
     "invalid saved read-only knowledge proofs",
   );
+  const linkedUnits = new Set(Object.values(holderDependencies).flatMap((entries) => Object.values(entries).flat()));
+  const rememberedHistorical = new Map(
+    [...Object.values(source.historical), ...readOnlyKnowledge]
+      .filter((proof) => proof.kind === "knowledge" && linkedUnits.has(continuitySourceUnit(proof)))
+      .map((proof) => [proof.id, proof]),
+  );
   const currentSources = [
-    ...Object.values(source.historical).filter((row) => row.kind === "knowledge"),
-    ...readOnlyKnowledge,
+    ...rememberedHistorical.values(),
     ...acceptedKeeps.flatMap((keep) => keep.sources),
     ...selection.acceptedIds.flatMap((id) => native.sources[id] ?? []),
     ...nameSources,
@@ -1034,6 +1133,8 @@ export function acceptNarrationContinuity(
       .filter((id) => native.receipts[id])
       .map((id) => bindNarrationSource("native:" + id, source)),
   ].filter((row) => row.episodeId === source.episodeId);
+  if (readset.taggedSceneReply)
+    currentSources.push(...captureSceneEvidence(source, readset.playerNavigation === "explicit"));
   const grounding = new Map<string, ContinuityEvidence>();
   for (const row of currentSources) {
     const prior = grounding.get(row.id);
@@ -1041,27 +1142,15 @@ export function acceptNarrationContinuity(
     grounding.set(row.id, row);
   }
   const versions = continuity.versions.slice(state.continuity.versions.length);
-  const holderDependencies: NonNullable<AcceptedEpisode["holderDependencies"]> = {};
-  for (const holder of holders) {
-    const key = continuityHolderKey(holder),
-      units = provenance[key] ?? [];
-    if (!units.length && !source.actors.some((actor) => continuityHolderKey(actor) === key) && holder.kind !== "room")
-      continue;
-    holderDependencies[key] = Object.fromEntries(source.lines.map((line) => [line.id, [...units]]));
-  }
   for (const version of versions) {
-    for (const holder of holders.filter(
-      (holder) => holder.kind === "room" && provenance[continuityHolderKey(holder)]?.length,
-    ))
-      (holderDependencies[continuityHolderKey(holder)] ??= {})["version:" + version.id] =
-        provenance[continuityHolderKey(holder)];
-    const record = continuity.records.find((record) => record.id === version.rootId)!;
+    const unit = "version:" + version.id;
+    savedOrigins(unit, version.sources);
+    const record = continuity.records.find((row) => row.id === version.rootId)!;
     for (const head of Object.values(record.heads).filter((head) => head.versionId === version.id)) {
-      const key = continuityHolderKey(head.holder),
-        own = (holderDependencies[key] ??= {});
-      own["version:" + version.id] = [
+      const own = (holderDependencies[continuityHolderKey(head.holder)] ??= {});
+      own[unit] = [
         ...new Set([
-          ...(provenance[key] ?? []),
+          ...(own[unit] ?? []),
           ...version.sources.filter((row) => row.kind !== "self").map(continuitySourceUnit),
         ]),
       ];
@@ -1093,6 +1182,7 @@ export function acceptNarrationContinuity(
         actor.id === "player" ? source.scene.zoneId! : contactPosition(source.scene, actor.id) || source.scene.zoneId!,
     })),
     segments: source.lines,
+    ...(withheldRecall.size ? { withheldRecall: [...withheldRecall] } : {}),
     grounding: [...grounding.values()],
     continuityVersionIds: versions.map((row) => row.id),
     offered: [

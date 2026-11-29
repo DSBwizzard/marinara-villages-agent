@@ -17,37 +17,22 @@ import {request} from './packages/villages/src/client/shared/api.js';
 import {VillagerDossier} from './packages/villages/src/client/features/residents/villages-dossier.js';
 import {DISCLOSURE_STYLES} from './packages/villages/src/client/shared/DisclosureSummary.js';
 import {DOSSIER_STYLES} from './packages/villages/src/client/features/residents/villages-dossier-styles.js';
-import {VillagerWishJournal} from './packages/villages/src/client/features/residents/villages-wish-journal.js';
 import {VillagerMemoriesPanel} from './packages/villages/src/client/features/residents/MemoriesPanel.js';
-import {useLoadMemoryLibrary,useLoadAgendas,useRewriteAgenda} from './packages/villages/src/client/features/residents/actions.js';
 import {useSceneSelectionReset} from './packages/villages/src/client/features/scenes/controller-hooks.js';
-import {useResidentInspection} from './packages/villages/src/client/features/residents/controller-hooks.js';
 function Harness(){
  const [scope,setScope]=useState('world-a'),[actor,setActor]=useState('mara'),[revision,setRevision]=useState('0');
  const [navigation,setNavigation]=useState({actorId:'mara',returnTo:'home'});
- const [inspection,setInspection]=useState(null);
  const [active,setActive]=useState(true),[hidden,setHidden]=useState(false),[sprites,setSprites]=useState(false);
- const [library,setLibrary]=useState(null),[agendas,writeAgendas]=useState(null),[error,setError]=useState('');
- const agendaRevision=useRef(0),currentSnapshotRef=useRef(null);currentSnapshotRef.current={worldScope:scope};
- const setAgendas=useCallback(next=>{agendaRevision.current++;writeAgendas(next)},[]);
  const visible=useCapabilityVisibility(document.getElementById('root'))&&!hidden;
- const loadMemory=useLoadMemoryLibrary({worldScope:scope,setMemoryLibrary:setLibrary,setError});
- const loadAgendas=useLoadAgendas({worldScope:scope,setAgendas,setError,agendaRevision});
  const personProfile=useMemo(()=>navigation.actorId===actor?navigation:{actorId:actor,returnTo:'home'},[navigation,actor]);
- useResidentInspection({loadAgendas,personProfile,profileInspection:inspection,screen:active?'person':'home',visible});
- const regenerate=useRewriteAgenda({currentSnapshotRef,setAgendas,setError,setBusy:()=>{},retryWork:()=>{}});
  const [validating,setValidating]=useState(false),observed=useRef(''),completion=useRef({roomId:'',submissionId:''}),movement=useRef(''),seen=useRef(new Set());
  const noChange=useCallback(()=>{},[]);
  useSceneSelectionReset({snapshot:{isFounded:true,village:{instant:'same'}},loadSnapshot:noChange,observedRoomIdRef:observed,room:validating?{id:'saved-scene',status:'active'}:null,roomCompletionRef:completion,roomMoveOperationIdRef:movement,screen:'room',seenRoomEventIdsRef:seen,setLastSceneEnding:noChange,setRoom:noChange,setRoomContactBoundary:noChange,setRoomMoveZoneId:noChange,setRoomNotices:noChange,setRoomOpen:noChange,setRoomTargetId:noChange,setScreen:noChange});
- window.h={scope:setScope,actor:setActor,refresh:()=>setRevision(value=>String(Number(value)+1)),active:setActive,hidden:setHidden,visible,sprites:setSprites,loadAgendas,regenerate,agendas,validate:setValidating,navigateWish:()=>setNavigation({actorId:actor,returnTo:'home',wishId:actor+'-wish'})};
+ window.h={scope:setScope,actor:setActor,refresh:()=>setRevision(value=>String(Number(value)+1)),active:setActive,hidden:setHidden,visible,sprites:setSprites,validate:setValidating,navigateWish:()=>setNavigation({actorId:actor,returnTo:'home',wishId:actor+'-wish'})};
  return <VillageActivity value={{visible,backgroundRevision:revision,worldScope:scope}}><style>{DOSSIER_STYLES + DISCLOSURE_STYLES}</style>
  <RetainedView active={active}><VillagerDossier key={scope+actor} navigation={personProfile} villager={{characterId:actor,name:actor,summary:'A villager',missing:false}}
  portrait={null} request={request} venues={[]} links={[]} controls={<input aria-label='Identity draft'/>} spriteManager={sprites?<button onClick={()=>setSprites(false)}>Back to profile</button>:undefined}
- onInspectSection={setInspection} onVenue={id=>window.h.openedVenue=id} inspectors={{
- wishes:<VillagerWishJournal request={request} characterId={actor} prefix='v' inspect/>,
- memories:<VillagerMemoriesPanel characterId={actor} library={library} busy={false} onQuery={(query,signal)=>loadMemory(signal,query)} onForget={()=>{}}/>,
- overview:<pre>{JSON.stringify(agendas)}</pre>
- }}/></RetainedView><p role='alert'>{error}</p></VillageActivity>;
+ onVenue={id=>window.h.openedVenue=id} memories={<VillagerMemoriesPanel characterId={actor} request={request}/>}/></RetainedView></VillageActivity>;
 }createRoot(document.getElementById('root')).render(<Harness/>);`,
     loader: "tsx",
     resolveDir: process.cwd(),
@@ -79,7 +64,6 @@ await withBrowser(browser, async () => {
     };
     let summary = "Known relationship";
     let followed = false;
-    let agendaName = "Current agenda";
     const agreement =
       "Visit the fair together only if Delia comes and the north path is open. " +
       "Long retained condition 🌿 👩🏽‍🚀 ".repeat(35) +
@@ -182,44 +166,17 @@ await withBrowser(browser, async () => {
             (profile) => profile.characterId === url.pathname.split("/villagers/")[1].split("/")[0],
           ).knownWishes,
         };
-      else if (url.pathname.endsWith("/wishes/inspect"))
+      else if (url.pathname.includes("/memories/shared/")) {
+        const name = url.pathname.split("/").at(-1);
         json = {
-          wishes: [
-            {
-              wishId: "private",
-              text: "Private Wish",
-              status: "open",
-              at: "2026-11-05T00:00:00Z",
-              facts: [],
-              details: [{ id: "private-reason", kind: "reason", text: "Private reason" }],
-            },
-          ],
-        };
-      else if (url.pathname.endsWith("/memories/inspect")) {
-        const characterId = url.searchParams.get("characterId"),
-          query = url.searchParams.get("query") ?? "";
-        json = {
-          characterId,
-          query,
-          seed: "a",
-          revision: 1,
-          residents: [{ id: characterId, name: characterId }],
           entries: [
             {
-              id: "m1",
-              kind: "experience",
-              text: "Saved memory",
-              occurredAt: "2026-11-05T00:00:00Z",
-              knownBy: [],
-              subjects: [],
+              id: "memory-" + name,
+              lines: [{ id: "line-" + name, text: name + " shared Memory", at: "2026-11-05T00:00:00Z" }],
             },
           ],
-          total: 1,
-          next: null,
         };
-      } else if (readsWeek) json = emptyAgendaWeek(url.searchParams.get("inspect") === "true");
-      else if (url.pathname.endsWith("/agendas") || url.pathname.endsWith("/regenerate"))
-        json = { villagers: [{ characterId: "mara", name: agendaName }] };
+      } else if (readsWeek) json = emptyAgendaWeek(false);
       else if (url.pathname.endsWith("/signature")) json = { status: "idle", attempt: 0 };
       else if (url.pathname.endsWith("/rooms/active")) json = { session: { id: "saved-scene", status: "active" } };
       else throw Error("Unexpected read " + url.pathname);
@@ -237,8 +194,7 @@ await withBrowser(browser, async () => {
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     const tabs = page.getByRole("navigation", { name: "Villager profile sections" });
     const chooseSection = async (label) => {
-      if (["Agenda", "Venues"].includes(label))
-        return clickCharacterTool(page, label === "Agenda" ? "Inspect Agenda" : "Venue connections");
+      if (["Agenda", "Venues"].includes(label)) return clickCharacterTool(page, "Venue connections");
       return panelWidth <= 700
         ? page.getByRole("combobox", { name: "Section" }).selectOption({ label })
         : tabs.getByRole("button", { name: label, exact: true }).click();
@@ -349,125 +305,22 @@ await withBrowser(browser, async () => {
         await expect(tabs.getByRole("button", { name: "Wishes", exact: true })).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByRole("button", { name: "← Wishes", exact: true })).toBeVisible();
     }
-    await clickCharacterTool(page, "Inspect");
-    await page.getByRole("button", { name: "Open Wish: Private Wish" }).click();
-    await page.getByRole("tab", { name: "Why it matters", exact: true }).click();
-    const privateNode = await page.getByText("Private reason", { exact: true }).elementHandle();
-    const privateRead = pause(
-      process.env.VILLAGES_HEADED === "1"
-        ? "/api/villages/relationships"
-        : "/api/villages/villagers/mara/wishes/inspect",
-    );
-    if (process.env.VILLAGES_HEADED === "1") {
-      const primarySession = await context.newCDPSession(page);
-      await primarySession.send("Emulation.setFocusEmulationEnabled", { enabled: false });
-      const other = await page.context().newPage();
-      await other.goto("data:text/html,<title>Other tab</title><p>Other tab</p>");
-      const otherSession = await context.newCDPSession(other);
-      await otherSession.send("Emulation.setFocusEmulationEnabled", { enabled: false });
-      await other.bringToFront();
-      await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(false);
-      await page.bringToFront();
-      await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
-      await other.close();
-      await primarySession.detach();
-    } else {
-      await page.evaluate(() => window.h.hidden(true));
-      await expect.poll(() => page.evaluate(() => window.h.visible)).toBe(false);
-      await page.evaluate(() => window.h.hidden(false));
-    }
-    await expect.poll(() => privateRead.started).toBeGreaterThan(0);
-    await expect(page.getByText("Private reason", { exact: true })).toBeVisible();
-    assert.equal(await privateNode.evaluate((element) => element.isConnected), true);
-    privateRead.gate.resolve();
-    hold = null;
-    await chooseSection("Agenda");
-    await expect.poll(() => page.evaluate(() => window.h.agendas?.[0]?.name)).toBe("Current agenda");
-    agendaName = "Returned agenda";
-    const resumedAgenda = pause("/api/villages/agendas");
-    await page.evaluate(() => window.h.hidden(true));
-    await expect.poll(() => page.evaluate(() => window.h.visible)).toBe(false);
-    await page.evaluate(() => window.h.hidden(false));
-    await expect.poll(() => resumedAgenda.started).toBeGreaterThan(0);
-    assert.equal(await page.evaluate(() => window.h.agendas[0].name), "Current agenda");
-    resumedAgenda.gate.resolve();
-    hold = null;
-    await expect.poll(() => page.evaluate(() => window.h.agendas?.[0]?.name)).toBe("Returned agenda");
-    agendaName = "Focused agenda";
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect.poll(() => page.evaluate(() => window.h.agendas?.[0]?.name)).toBe("Focused agenda");
     await chooseSection("Memories");
-    await expect(page.getByText("Saved memory")).toBeVisible();
-    await page.getByRole("searchbox", { name: "Search memories" }).fill("unfinished query");
-    await chooseSection("Agenda");
-    await chooseSection("Memories");
-    await expect(page.getByRole("searchbox", { name: "Search memories" })).toHaveValue("unfinished query");
-    const memoryRead = pause("/api/villages/memories/inspect");
-    await page.getByRole("searchbox", { name: "Search memories" }).fill("");
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect.poll(() => memoryRead.started).toBeGreaterThan(0);
-    await expect(page.getByText("Saved memory")).toBeVisible();
-    memoryRead.gate.resolve();
-    hold = null;
-    await clickCharacterTool(page, "Leave Inspect");
-    await expect(page.getByText("Private reason", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("Saved memory")).toHaveCount(0);
-
-    await chooseSection("Wishes");
-    await clickCharacterTool(page, "Inspect");
-    await page.getByRole("button", { name: "Open Wish: Private Wish" }).click();
-    const siblingDenied = pause("/api/villages/memories/inspect", 403);
-    await chooseSection("Memories");
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect.poll(() => siblingDenied.started).toBeGreaterThan(0);
-    siblingDenied.gate.resolve();
+    await expect(page.getByText("mara shared Memory", { exact: true })).toBeVisible();
     await openCharacterTools(page);
-    await expect(
-      page
-        .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-        .getByRole("button", { name: "Inspect", exact: true, includeHidden: true }),
-    ).toBeVisible();
-    await expect(page.getByText("Private reason", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("Saved memory")).toHaveCount(0);
-    hold = null;
-
-    await page.evaluate(() => window.h.loadAgendas());
-    const beforeInfluence = pause("/api/villages/agendas");
-    await page.evaluate(() => {
-      void window.h.loadAgendas();
-    });
-    await expect.poll(() => beforeInfluence.started).toBeGreaterThan(0);
-    agendaName = "Updated agenda";
-    await page.evaluate(() => window.h.regenerate("mara"));
-    beforeInfluence.gate.resolve();
-    hold = null;
-    await expect.poll(() => page.evaluate(() => window.h.agendas?.[0]?.name)).toBe("Updated agenda");
-    const oldAgenda = pause("/api/villages/agendas");
-    await page.evaluate(() => {
-      void window.h.loadAgendas();
-    });
-    await expect.poll(() => oldAgenda.started).toBeGreaterThan(0);
-    const oldProfile = pause("/api/villages/relationships");
-    await page.evaluate(() => window.h.refresh());
-    await expect.poll(() => oldProfile.started).toBeGreaterThan(0);
-    const oldMutation = pause("/api/villages/agendas/mara/regenerate");
-    await page.evaluate(() => {
-      void window.h.regenerate("mara");
-    });
-    await expect.poll(() => oldMutation.started).toBeGreaterThan(0);
+    await expect(page.getByRole("button", { name: /^(Inspect|Inspect Agenda)$/u, includeHidden: true })).toHaveCount(0);
+    const oldMemory = pause("/api/villages/memories/shared/mara");
+    await chooseSection("Memories");
+    await expect.poll(() => oldMemory.started).toBeGreaterThan(0);
     await page.evaluate(() => {
       window.h.scope("world-b");
       window.h.actor("eli");
     });
-    oldProfile.gate.resolve();
-    oldAgenda.gate.resolve();
-    oldMutation.gate.resolve();
+    oldMemory.gate.resolve();
     hold = null;
-    await chooseSection("Wishes");
-    await expect(page.getByRole("button", { name: "Open Wish: eli shared Wish" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Open Wish: mara shared Wish" })).toHaveCount(0);
-    await expect(page.getByText("Saved memory")).toHaveCount(0);
-    await expect.poll(() => page.evaluate(() => window.h.agendas)).toBe(null);
+    await chooseSection("Memories");
+    await expect(page.getByText("eli shared Memory", { exact: true })).toBeVisible();
+    await expect(page.getByText("mara shared Memory", { exact: true })).toHaveCount(0);
     const validation = pause("/api/villages/rooms/active");
     await page.evaluate(() => window.h.validate(true));
     await expect.poll(() => validation.started).toBe(1);
@@ -502,16 +355,6 @@ await withBrowser(browser, async () => {
     await relationships.locator("article").first().scrollIntoViewIfNeeded();
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: resolve(output, `relationships-${width}.png`) });
-    await clickCharacterTool(page, "Inspect");
-    await expect(relationships.getByText("PRIVATE eli perspective", { exact: true })).toBeVisible();
-    await expect(relationships.getByText("PRIVATE mara perspective", { exact: true })).toHaveCount(0);
-    const sources = relationships.locator("summary").filter({ hasText: "Show sources" });
-    await sources.focus();
-    await page.keyboard.press("Enter");
-    await expect(relationships.getByText("Private directional source.", { exact: false })).toBeVisible();
-    await page.screenshot({ path: resolve(output, `relationships-inspect-${width}.png`) });
-    await clickCharacterTool(page, "Leave Inspect");
-    await expect(relationships.getByText(/PRIVATE/)).toHaveCount(0);
     await context.close();
   }
 });

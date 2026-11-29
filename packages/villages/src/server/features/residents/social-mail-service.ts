@@ -7,9 +7,7 @@ import { readPersonalMailInput } from "../../domain/decoding/mailbox-codec.js";
 import { readEffectiveVillagerCard } from "../../adapters/engine/catalog.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
-import { continuityProtectionFingerprint } from "../../domain/rules/continuity.js";
-import { captureContinuityContext, continuityContextScopeKey } from "../../domain/rules/continuity-context.js";
-import { episodeContextRooms } from "../../domain/rules/episode-sources.js";
+import { captureContinuityContext } from "../../domain/rules/continuity-context.js";
 import { acceptMailExchange, readDeliveredLetter } from "../../domain/rules/mail-delivery.js";
 import { mailSourceHash } from "../../domain/rules/mail-evidence.js";
 import { queueMailboxLetter } from "../../domain/rules/social-mail.js";
@@ -80,7 +78,7 @@ const MAIL_DIRECTION =
   " " +
   RELATIONSHIP_KEEP +
   " For a letter’s scored change, for must contain only its Villager owner. Put a change in attraction from the player’s letter in incoming.keep with the letter and self as sources. " +
-  ' Meaningful lasting developments use the common keep schema: {id?,for:[actor IDs],text?,source:["letter"|"self"|supplied h:N],replace?,class?:"experience|information|perspective|desire|motivation|commitment|open-matter",owner?,about?:[actor IDs],parent?,facet?:"reason|attention|approach|connection|stance|expectation|concern|boundary",current?,retire?:"fulfilled|withdrawn|ended"|null,offer?:{proposer,participants:[actor IDs]},accept?:actor ID,closeOffer?:{by,reason:"refused|withdrawn"},protection?:{roots:[supplied IDs],disposition:"clear|conflict|uncertain"},requires?:[effect IDs],independent?:true}. Labels are unique ASCII identifiers up to48 characters. One complete meaning/conditions/terms in text, max2400 UTF-8 bytes; do not repeat it in metadata. Desires, motives, perspectives and unilateral commitments belong to owner, initially among for. for lists actual knowers; learning another person\'s wish never makes it yours. Meaningful shared writing uses one keep for writer and reader. Reader learning happens only at reading. letter means the current corresponding incoming/reply text. self can establish only that portrayed non-player writer/reader\'s own private state, never Player decisions or another person\'s knowledge. Actual written offers/acceptance/refusal/withdrawal require the deciding author among for; silence/politeness is not consent. An unchanged valid offer can be accepted later; qualifications require a new offer. Native Projects remain outside this contract. Reply replace:"incoming:<keep label>" refers only to an accepted meaning from this same incoming letter. Otherwise replace only a supplied entry. Keep complete terms once; omit keep text when inheriting unchanged terms. Screen all consequential keeps against supplied protections; only clear may proceed. Never restore forgotten meaning or bypass corrections through paraphrase, self or an old letter. List every keep required by asserted successful fiction in the corresponding requires; only genuinely independent optional effects may use independent:true. Never promise lasting retention without its keep. Ordinary correspondence needs no keep.';
+  ' Meaningful lasting developments use the common keep schema: {id?,for:[actor IDs],text?,source:["letter"|"self"|supplied h:N],replace?,class?:"experience|information|perspective|desire|motivation|commitment|open-matter",owner?,about?:[actor IDs],parent?,facet?:"reason|attention|approach|connection|stance|expectation|concern|boundary",current?,retire?:"fulfilled|withdrawn|ended"|null,offer?:{proposer,participants:[actor IDs]},accept?:actor ID,closeOffer?:{by,reason:"refused|withdrawn"},protection?:{roots:[supplied IDs],disposition:"clear|conflict|uncertain"},requires?:[effect IDs],independent?:true}. Labels are unique ASCII identifiers up to48 characters. One complete meaning/conditions/terms in text, max2400 UTF-8 bytes; do not repeat it in metadata. Desires, motives, perspectives and unilateral commitments belong to owner, initially among for. for lists actual knowers; learning another person\'s wish never makes it yours. Meaningful shared writing uses one keep for writer and reader. Reader learning happens only at reading. letter means the current corresponding incoming/reply text. self can establish only that portrayed non-player writer/reader\'s own private state, never Player decisions or another person\'s knowledge. Actual written offers/acceptance/refusal/withdrawal require the deciding author among for; silence/politeness is not consent. An unchanged valid offer can be accepted later; qualifications require a new offer. Native Projects remain outside this contract. Reply replace:"incoming:<keep label>" refers only to an accepted meaning from this same incoming letter. Otherwise replace only a supplied entry. Keep complete terms once; omit keep text when inheriting unchanged terms. Never restore forgotten meaning or bypass corrections through paraphrase, self or an old letter. List every keep required by asserted successful fiction in the corresponding requires; only genuinely independent optional effects may use independent:true. Never promise lasting retention without its keep. Ordinary correspondence needs no keep.';
 
 function parseReply(
   input: PersonalMailInput,
@@ -363,16 +361,6 @@ export function createSocialMail(ports: SocialMailPorts) {
       if (source.status === "delivered") return true;
       if (source.status !== "pending" || continuityActor(state, input.residentId)?.incarnation !== input.incarnation)
         throw conflict("The original correspondent changed. The saved source and response are retained.");
-      const scope = [
-          ...[input.incoming.from, input.incoming.to, ...input.capture.references].map((party) => ({
-            kind: "actor" as const,
-            ...party,
-          })),
-          ...episodeContextRooms({ actors: input.capture.actors }, Object.keys(input.capture.provenance)),
-        ],
-        expected = input.capture.protection[continuityContextScopeKey(scope)];
-      if (expected !== continuityProtectionFingerprint(state.continuity, scope))
-        throw conflict("Mail continuity protection changed. The saved work is retained.");
       return true;
     },
     apply: (state, raw, savedResult: unknown) => {

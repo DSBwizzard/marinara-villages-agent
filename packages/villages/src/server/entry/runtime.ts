@@ -1,3 +1,5 @@
+import { villageEmbeddingHost } from "../adapters/engine/embedding-connections.js";
+import { createEmbeddingRecall } from "../features/scenes/embedding-recall-service.js";
 import type { CapabilityRuntimeHost } from "@marinara-engine/shared";
 import { randomUUID } from "node:crypto";
 import { prepareIntroductionVisitor } from "../features/world/visitor-introduction.js";
@@ -385,6 +387,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
       bindCallback: (callback) => (completionOwner ? completionOwner.bind(callback) : callback),
     }),
   );
+  const embeddingRecall = createEmbeddingRecall(villageEmbeddingHost(next));
   const releaseConnections = configureConnectionSettings(
     createConnectionSettings({
       VILLAGES_PACKAGE_ID,
@@ -393,6 +396,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
       villageEngineJson,
       villagesAgentConnectionId,
       villagesAgentImageConnectionId,
+      selectEmbedding: embeddingRecall.select,
     }),
   );
   const releaseImageGeneration = configureImageGeneration(
@@ -537,6 +541,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
       completeWithRoom,
       villagesConnectionIdFor,
       readVillageState: readVillageMemoryState,
+      embeddingRecall: embeddingRecall.ranking,
     }),
   );
   const sceneRetry = createSceneRetry({
@@ -936,8 +941,6 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     // Memory pages/evidence depend only on saved knowledge; reading them must not
     // observe/write the clock or decode the same large authority record twice.
     readVillageAuthority: (options) => villageRepository.readAuthority({ ...options, memories: true }),
-    // Manual history edits preserve current mechanics and do not reconcile the world.
-    mutateMemoryAuthority: (update) => villageRepository.mutateAuthority(update, { memories: true }),
     reconcileNarrative: narrative.reconcile,
     reconcileWeeklyAgenda: weeklyAgenda.reconcile,
     settleResidentAttendance: residentPlanning.settleAttendance,
@@ -1114,6 +1117,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     releaseFoundingDrafts();
     releaseMapImages();
     releaseImageGeneration();
+    embeddingRecall.dispose();
     releaseConnections();
     releaseCompletions();
     releaseDebug();

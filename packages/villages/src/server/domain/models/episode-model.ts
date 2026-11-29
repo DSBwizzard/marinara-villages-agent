@@ -20,6 +20,8 @@ export type AcceptedEpisode = {
   privateInput: string;
   actors: { id: string; incarnation: string; zoneId: string }[];
   segments: VenueLine[];
+  /** Witnessed playback can retain prose whose origin was not safe to reuse as evidence. */
+  withheldRecall?: string[];
   grounding: ContinuityEvidence[];
   continuityVersionIds: string[];
   rejectedEffects?: { id: string; reason: string }[];

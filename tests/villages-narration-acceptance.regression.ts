@@ -1,4 +1,4 @@
-// Test cases: narration-acceptance/atomic-episode, narration-acceptance/important-retention, narration-acceptance/independent-failure, narration-acceptance/ordinary-dialogue, narration-acceptance/requested-memory, narration-acceptance/lost-ack, narration-acceptance/protection-race, narration-acceptance/conflicting-head, narration-acceptance/combined-source-order, narration-acceptance/frozen-source-scope, narration-acceptance/shared-room-provenance, narration-acceptance/player-movement, narration-acceptance/dropped-movement, narration-acceptance/inherited-private-context, narration-acceptance/inherited-room-context, narration-acceptance/anonymous-metadata, narration-acceptance/anonymous-experience, narration-acceptance/private-relationship-replay, narration-acceptance/romantic-interest, narration-acceptance/unspoken-relationship-answer, narration-acceptance/unwitnessed-relationship-and-room-target, narration-acceptance/passive-actor-notes, narration-acceptance/visitor-introduction
+// Test cases: narration-acceptance/redesign-evidence, narration-acceptance/atomic-episode, narration-acceptance/important-retention, narration-acceptance/independent-failure, narration-acceptance/ordinary-dialogue, narration-acceptance/requested-memory, narration-acceptance/lost-ack, narration-acceptance/protection-race, narration-acceptance/conflicting-head, narration-acceptance/combined-source-order, narration-acceptance/frozen-source-scope, narration-acceptance/shared-room-provenance, narration-acceptance/player-movement, narration-acceptance/dropped-movement, narration-acceptance/inherited-private-context, narration-acceptance/inherited-room-context, narration-acceptance/anonymous-metadata, narration-acceptance/anonymous-experience, narration-acceptance/private-relationship-replay, narration-acceptance/romantic-interest, narration-acceptance/unspoken-relationship-answer, narration-acceptance/unwitnessed-relationship-and-room-target, narration-acceptance/passive-actor-notes, narration-acceptance/visitor-introduction
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -157,6 +157,45 @@ function fixture(
     ],
   };
 }
+
+await runCase("narration-acceptance/redesign-evidence", () => {
+  const said = "The blue kettle is ready.";
+  const f = fixture('*I wave.* "' + said + '" (I think "The buried gold is in the shed.")');
+  const speech = { input: said, ground: { kind: "spoken", to: [f.id], at: "start" } };
+  const raw = {
+    segments: [{ kind: "dialogue", speakerId: f.id, text: "You will find the stash in the outbuilding." }],
+    keep: [
+      { id: "kettle", for: [f.id, "player"], class: "information", text: said, source: [speech], independent: true },
+      {
+        id: "unfounded",
+        for: [f.id],
+        class: "information",
+        text: "There is a stash.",
+        source: [{ segment: "segment-0" }],
+        independent: true,
+      },
+    ],
+  };
+  const publication = f.publication(raw, "fresh-initial");
+  publication.readset.taggedSceneReply = true;
+  publication.readset.playerNavigation = "explicit";
+  publication.readset.source.classifyPlayerSpeech = true;
+  const outcome = acceptNarrationContinuity(f.state, publication, "fresh-initial", later);
+  assert.equal(outcome.held, false);
+  const episode = outcome.episode!;
+  assert.equal(episode.segments.length, 1, "the published exchange still has its dialogue");
+  const witness = continuityActor(f.state, f.id)!;
+  const player = continuityActor(f.state, "player")!;
+  const seen = actorEpisodeView(episode, f.state.continuity, witness, f.state.episodes)!;
+  assert.deepEqual([...new Set(seen.input.map((row) => row.text))], [said]);
+  assert.deepEqual(seen.segments, [], "an unverified paraphrase stays out of character recall");
+  assert.equal(f.state.continuity.records.length, 1);
+  assert(Object.hasOwn(f.state.continuity.records[0].heads, continuityHolderKey(witness)));
+  assert(!Object.hasOwn(f.state.continuity.records[0].heads, continuityHolderKey(player)));
+  const replay = acceptNarrationContinuity(f.state, publication, "fresh-initial", later);
+  assert.equal(replay.replayed, true);
+  assert.equal(f.state.episodes.records.length, 1);
+});
 
 await runCase("narration-acceptance/visitor-introduction", () => {
   const f = fixture("Hello, I'm glad I caught you.", true);
@@ -367,11 +406,8 @@ await runCase("narration-acceptance/requested-memory", () => {
     protectedWorld.id,
   );
   assert(screened.readset.requestedMemory && screened.readset.admission.protectedRoots.length);
-  assert.equal(screened.readset.codeRequestedMemory, undefined);
-  assert.throws(
-    () => acceptNarrationContinuity(protectedWorld.state, screened, "screened", later),
-    /can only save the explicit reminder/,
-  );
+  assert.equal(screened.readset.codeRequestedMemory, true);
+  assert.equal(acceptNarrationContinuity(protectedWorld.state, screened, "screened", later).held, false);
   const collision = fixture(input);
   const collisionPublication = collision.publication(
     { segments: collision.response(), keep: [{ ...collision.keep, id: "remember-fact" }] },
@@ -1724,9 +1760,11 @@ await runCase("narration-acceptance/protection-race", () => {
       later,
       forget ? { forget: true } : { text: "The corrected detail." },
     );
-    const before = structuredClone(f.state);
-    assert.throws(() => acceptNarrationContinuity(f.state, publication, "submission", later), /protection changed/);
-    assert.deepEqual(f.state, before, "even no-keep prose is held at the fresh protection boundary");
+    const before = structuredClone(f.state.continuity);
+    const accepted = acceptNarrationContinuity(f.state, publication, "submission", later);
+    assert.equal(accepted.held, false, "an unrelated Repair leaves dialogue playable");
+    assert.equal(accepted.episode?.segments.length, 1);
+    assert.deepEqual(f.state.continuity, before);
   }
 });
 

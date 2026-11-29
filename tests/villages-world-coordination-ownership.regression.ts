@@ -5,7 +5,7 @@ import {
 } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
 import { readVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
-import type { VillageSnapshot, VillageState } from "../packages/villages/src/server/domain/models/world.js";
+import type { VillageSnapshot } from "../packages/villages/src/server/domain/models/world.js";
 import { snapshotFromCard } from "../packages/villages/src/server/domain/rules/resident-card-snapshot.js";
 import { venueDraftFixture as venueDraft } from "./helpers/venues.fixture.js";
 import {
@@ -15,7 +15,6 @@ import {
 import {
   buildVillageMemories,
   configureWorldCoordination,
-  forgetMemory,
   readVillageMemoryEvidence,
   reconcileVillage,
   resetVillage,
@@ -35,26 +34,13 @@ function fixture(name: string) {
     times: Date[] = [];
   const entered = deferred(),
     gate = deferred();
-  let pauseRead = false,
-    retry: ((s: VillageState) => void) | undefined;
+  let pauseRead = false;
   function note(call: string) {
     calls.push(call);
     owners.push(activationScope());
     if (activationScope()?.active === false) throw Error("Original world is unavailable.");
   }
   const service = createWorldCoordination({
-    async mutateMemoryAuthority(update) {
-      note("mutate-memory");
-      const first = structuredClone(state);
-      update(first);
-      if (retry) {
-        retry(state);
-        retry = undefined;
-        const next = structuredClone(state);
-        update(next);
-        Object.assign(state, next);
-      } else Object.assign(state, first);
-    },
     async readVillageState() {
       note("read");
       if (pauseRead) {
@@ -79,13 +65,7 @@ function fixture(name: string) {
       note("mutate");
       const first = structuredClone(state);
       update(first);
-      if (retry) {
-        retry(state);
-        retry = undefined;
-        const next = structuredClone(state);
-        update(next);
-        Object.assign(state, next);
-      } else Object.assign(state, first);
+      Object.assign(state, first);
       return structuredClone(state);
     },
     async buildVillageSnapshot(now) {
@@ -140,9 +120,6 @@ function fixture(name: string) {
     gate,
     pauseRead: () => {
       pauseRead = true;
-    },
-    retry: (edit: (s: VillageState) => void) => {
-      retry = edit;
     },
   };
 }
@@ -236,31 +213,8 @@ assert.equal(memories.entries[0].knownBy[0].name, "A library");
 await A.scope.run(async () =>
   assert.match((await B.scope.run(() => buildVillageMemories())).entries[0].text, /remembered B/),
 );
-const selected = memories.entries[0],
-  evidence = await A.scope.run(() => readVillageMemoryEvidence(selected.id, true, "same"));
-A.scope.run(() =>
-  a.retry((state) => {
-    state.name = "Concurrent A";
-  }),
-);
-await A.scope.run(() =>
-  forgetMemory(selected.id, {
-    operationId: "forget-same",
-    target: evidence.target!,
-    knowers: ["same"],
-    seed: evidence.seed,
-  }),
-);
-assert.equal(a.state.name, "Concurrent A");
-await A.scope.run(async () =>
-  assert.equal((await buildVillageMemories({ inspection: true, characterId: "same" })).entries[0].forgotten, true),
-);
-await A.scope.run(async () =>
-  assert.equal(
-    (await B.scope.run(() => buildVillageMemories({ inspection: true, characterId: "same" }))).entries[0].forgotten,
-    false,
-  ),
-);
+const evidence = await A.scope.run(() => readVillageMemoryEvidence(memories.entries[0].id, true, "same"));
+assert.equal(evidence.entry.text, memories.entries[0].text);
 
 // A direct call binds before the first await; B cannot supply its final snapshot.
 const delayed = fixture("Delayed A"),

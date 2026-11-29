@@ -1,3 +1,4 @@
+import { episodeProtectionUnits } from "../decoding/episode-codec.js";
 import type {
   ContinuityCollection,
   ContinuityHolder,
@@ -5,18 +6,16 @@ import type {
   ContinuityView,
 } from "../models/continuity-model.js";
 import type { EpisodeCollection } from "../models/episode-model.js";
-import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import {
   continuityHolderKey,
   continuityGuidesHolder,
-  continuityProtectionUnits,
   continuityViews,
   latestRelationshipScores,
   latestRomanticInterests,
   relationshipKey,
 } from "./continuity.js";
 import { memoryRequire } from "./memory-integrity.js";
-import { recallTerms } from "./text-recall.js";
+import { rankRecallText } from "./text-recall.js";
 import { recentSharedEpisodes } from "./episodes.js";
 
 /** Current attitude is private GM context for its owner, not a source of in-world knowledge. */
@@ -55,28 +54,6 @@ export function relationshipAttitudes(
     .slice(0, 16);
 }
 
-function rank<T>(rows: T[], query: string, prose: (row: T) => string) {
-  const terms = new Set(recallTerms(query)),
-    frequencies = new Map<string, number>();
-  const documents = rows.map((row, index) => {
-    const tokens = recallTerms(prose(row)),
-      counts = new Map<string, number>();
-    for (const term of tokens) counts.set(term, (counts.get(term) ?? 0) + 1);
-    for (const term of counts.keys()) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
-    return { row, index, counts, length: tokens.length, score: 0 };
-  });
-  const average = documents.reduce((sum, row) => sum + row.length, 0) / Math.max(1, rows.length);
-  for (const row of documents)
-    for (const term of terms) {
-      const frequency = row.counts.get(term) ?? 0,
-        count = frequencies.get(term) ?? 0;
-      if (frequency)
-        row.score +=
-          (Math.log(1 + (rows.length - count + 0.5) / (count + 0.5)) * frequency * 2.2) /
-          (frequency + 1.2 * (0.25 + (0.75 * row.length) / Math.max(1, average)));
-    }
-  return documents.sort((a, b) => b.score - a.score || b.index - a.index);
-}
 function targets(views: ContinuityView[]): ContinuityTarget[] {
   const result = new Map<string, ContinuityTarget>();
   for (const view of views) {
@@ -102,7 +79,7 @@ export function currentRoomViews(
   const key = continuityHolderKey(holder);
   if (!collection.records.some((record) => record.heads[key])) return [];
   const blocked = collection.records.some((record) => record.protection[key]?.sourceUnits.length)
-    ? continuityProtectionUnits(collection, holder, episodeSourceGraph(episodes.records, holder))
+    ? episodeProtectionUnits(collection, holder, episodes.records)
     : new Set<string>();
   return continuityViews(collection, holder, at, blocked).sort((a, b) => a.version.room!.order - b.version.room!.order);
 }
@@ -136,7 +113,7 @@ export function selectRoomContinuity(
   });
   const size = () => Buffer.byteLength(JSON.stringify(packet()));
   memoryRequire(size() <= request.bytes, "required room context does not fit before generation");
-  const ranked = rank(all, request.query, (row) => row.version.text);
+  const ranked = rankRecallText(all, request.query, (row) => row.version.text);
   const preferred = new Set(request.preferredIds);
   for (const { row } of [
     ...ranked.filter((row) => row.score > 0),
@@ -208,12 +185,7 @@ export function selectActorContinuity(
 ) {
   memoryRequire(Number.isSafeInteger(request.bytes) && request.bytes > 0, "invalid actor context budget");
   const all = holders.flatMap((holder) =>
-    continuityViews(
-      collection,
-      holder,
-      at,
-      continuityProtectionUnits(collection, holder, episodeSourceGraph(episodes.records, holder)),
-    ),
+    continuityViews(collection, holder, at, episodeProtectionUnits(collection, holder, episodes.records)),
   );
   const recentVersions = new Set(
     recentSharedEpisodes(episodes, holders).flatMap((episode) => episode.continuityVersionIds),
@@ -324,7 +296,7 @@ export function selectActorContinuity(
     );
     if (desire) take(desire);
   }
-  for (const { row, score } of rank(all, request.query, (row) =>
+  for (const { row, score } of rankRecallText(all, request.query, (row) =>
     [
       row.version.text,
 

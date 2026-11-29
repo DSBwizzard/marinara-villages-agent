@@ -1,3 +1,4 @@
+import { episodeProtectionUnits } from "../decoding/episode-codec.js";
 import { z } from "zod";
 import type {
   ContinuityAdmission,
@@ -8,7 +9,6 @@ import type {
 import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { ResidentNarration, ResidentNarrationCapture } from "../models/resident-narration.js";
 import type { ResidentPlanningOpportunity, VillageState } from "../models/world.js";
-import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, relationshipActors, relationshipCalendar } from "./continuity-actors.js";
 import { dueRelationshipAnswers } from "./continuity-library.js";
 import { captureContinuityContext } from "./continuity-context.js";
@@ -16,12 +16,10 @@ import { episodeContextRooms } from "./episode-sources.js";
 import { selectRoomContinuity } from "./continuity-retrieval.js";
 import {
   applyContinuityWrite,
-  assertContinuityKnowledge,
-  assertContinuityProvenance,
+  continuityUnitBlocked,
   continuityConstraints,
   continuityHolderKey,
   continuityProtectionFingerprint,
-  continuityProtectionUnits,
   continuitySelfSource,
   continuitySourceUnit,
   continuityVersionUnit,
@@ -36,7 +34,7 @@ import {
   narrationSourceSchema,
   residentReflectionSchema,
 } from "./narration-contract.js";
-import { prepareContinuityKeep } from "./narration-keep.js";
+import { citedContinuityProvenance, prepareContinuityKeep } from "./narration-keep.js";
 import { bindNarrationSegment, bindNarrationReceipt, type NarrationCommunication } from "./narration-sources.js";
 import { findLocation } from "./places.js";
 import { structuralShape } from "./project-structure.js";
@@ -270,10 +268,6 @@ export function assertResidentNarrationCurrent(state: VillageState, capture: Res
       "resident narration native attendance changed",
     );
   }
-  memoryRequire(
-    capture.protectionFingerprint === continuityProtectionFingerprint(state.continuity, contextHolders(capture)),
-    "resident narration protection changed",
-  );
   for (const target of capture.room?.supplied ?? []) {
     const current = state.continuity.records.find((row) => row.id === target.id);
     memoryRequire(
@@ -394,13 +388,8 @@ function prepareResidentNarration(
     blocked = Object.fromEntries(
       holders.map((holder) => [
         continuityHolderKey(holder),
-        [...continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder))],
+        [...episodeProtectionUnits(state.continuity, holder, state.episodes.records)],
       ]),
-    );
-  for (const holder of holders)
-    assertContinuityProvenance(
-      provenance[continuityHolderKey(holder)] ?? [],
-      new Set(blocked[continuityHolderKey(holder)]),
     );
   const historical = Object.fromEntries(
       Object.entries(capture.context.historical).map(([ref, source]) => [
@@ -448,19 +437,35 @@ function prepareResidentNarration(
     provenance,
     ...(capture.room ? { room: capture.room.holder } : {}),
   };
-  const fitted = Object.values(historical).filter(
-    (source) =>
-      source.kind === "knowledge" &&
-      (lines.length > 0 || (relationship && actors.some((actor) => actor.id === source.actorId))),
+  const lineOrigins = new Map<string, ContinuityEvidence[]>();
+  const withheldRecall = new Set<string>();
+  const privateCapture = Object.values(historical).some(
+    (proof) => proof.kind === "private" || proof.kind === "knowledge",
   );
-  for (const source of fitted)
-    assertContinuityKnowledge(
-      state.continuity,
-      source,
-      holders.filter((holder) => holder.kind === "actor"),
-      admission.continuityRevision!,
-      admission.sourceActors,
-    );
+  const stale = Object.entries(provenance).some(([key, units]) =>
+    units.some((unit) => continuityUnitBlocked(unit, new Set(blocked[key] ?? []))),
+  );
+  for (const [index, beat] of (parsed?.segments ?? []).entries()) {
+    const line = lines[index];
+    const refs = beat.kind === "dialogue" ? (beat.recall ?? []) : [];
+    const exact = Object.entries(historical)
+      .filter(
+        ([ref, proof]) => refs.includes(ref) || (proof.excerpt.length >= 16 && line.content.includes(proof.excerpt)),
+      )
+      .map(([, proof]) => proof);
+    const origins = citedContinuityProvenance(provenance, exact);
+    if (
+      refs.some((ref) => !Object.hasOwn(historical, ref)) ||
+      ((stale || privateCapture) && !exact.some((proof) => proof.excerpt.trim() === line.content.trim())) ||
+      Object.entries(origins).some(([key, units]) =>
+        units.some((unit) => continuityUnitBlocked(unit, new Set(blocked[key] ?? []))),
+      ) ||
+      (beat.kind === "dialogue" &&
+        exact.some((proof) => !proof.perceptions.some(({ actorId }) => actorId === beat.speakerId)))
+    )
+      withheldRecall.add(line.id);
+    else if (exact.length) lineOrigins.set(line.id, exact);
+  }
   const effects: SceneEffectResult[] = [],
     prepared = new Map<string, ReturnType<typeof prepareContinuityKeep>>(),
     receipts: Record<string, AcceptedEpisode["commandReceipts"][number]> = {},
@@ -695,6 +700,13 @@ function prepareResidentNarration(
             }),
         ]),
       ];
+      if (keep.personal) {
+        effect.independent = true;
+        memoryRequire(
+          keep.sources.every((proof) => !withheldRecall.has(proof.unitId)),
+          "Memory evidence is no longer eligible",
+        );
+      }
       prepared.set(header.id, keep);
     } catch (error) {
       effect.failure = error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000);
@@ -758,7 +770,7 @@ function prepareResidentNarration(
     grounding.set(source.id, source);
   }
   for (const source of [
-    ...fitted,
+    ...[...lineOrigins.values()].flat().filter((source) => source.kind === "knowledge"),
     ...selection.acceptedIds.flatMap((id) => [
       ...(prepared.get(id)?.sources ?? []),
       ...(proofs[id] ?? []),
@@ -769,30 +781,16 @@ function prepareResidentNarration(
     memoryRequire(!before || memoryHash(before) === memoryHash(source), "conflicting resident source identity");
     grounding.set(source.id, source);
   }
-  for (const holder of holders) {
-    const key = continuityHolderKey(holder),
-      units = provenance[key] ?? [];
-    if (
-      lines.length &&
-      (units.length || actors.some((actor) => continuityHolderKey(actor) === key) || holder.kind === "room")
-    )
-      holderDependencies[key] = Object.fromEntries(lines.map((line) => [line.id, [...units]]));
-  }
+  for (const [id, sources] of lineOrigins)
+    for (const [key, links] of Object.entries(citedContinuityProvenance(provenance, sources)))
+      (holderDependencies[key] ??= {})[id] = links;
   for (const version of versions) {
-    for (const holder of holders.filter(
-      (holder) => holder.kind === "room" && provenance[continuityHolderKey(holder)]?.length,
-    ))
-      (holderDependencies[continuityHolderKey(holder)] ??= {})["version:" + version.id] =
-        provenance[continuityHolderKey(holder)];
-    const record = continuity.records.find((record) => record.id === version.rootId)!;
+    const record = continuity.records.find((row) => row.id === version.rootId)!;
     for (const head of Object.values(record.heads).filter((head) => head.versionId === version.id)) {
       const key = continuityHolderKey(head.holder);
-      (holderDependencies[key] ??= {})["version:" + version.id] = [
-        ...new Set([
-          ...(provenance[key] ?? []),
-          ...version.sources.filter((source) => source.kind !== "self").map(continuitySourceUnit),
-        ]),
-      ];
+      (holderDependencies[key] ??= {})["version:" + version.id] = version.sources
+        .filter((source) => source.kind !== "self")
+        .map(continuitySourceUnit);
     }
   }
   const episode: AcceptedEpisode = {
@@ -808,6 +806,7 @@ function prepareResidentNarration(
     privateInput: "",
     actors: capture.actors,
     segments: lines,
+    ...(withheldRecall.size ? { withheldRecall: [...withheldRecall] } : {}),
     grounding: [...grounding.values()],
     continuityVersionIds: versions.map((version) => version.id),
     offered: relationship ? [] : capture.context.offered.filter((row) => actorIds.includes(row.holder.id)),

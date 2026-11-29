@@ -2,8 +2,14 @@ import { z } from "zod";
 import type { AcceptedEpisode, EpisodeCollection } from "../models/episode-model.js";
 import { continuityEvidenceSchema, continuityHolderSchema } from "./continuity-codec.js";
 import { readSceneLines } from "../rules/scene-transcript.js";
-import { continuityHolderKey, continuitySourceUnit, continuityVersionUnit } from "../rules/continuity.js";
-import type { ContinuityHolder } from "../models/continuity-model.js";
+import {
+  continuityHolderKey,
+  continuityProtectionUnits,
+  continuitySourceUnit,
+  continuityVersionUnit,
+  descendContinuityUnits,
+} from "../rules/continuity.js";
+import type { ContinuityCollection, ContinuityHolder } from "../models/continuity-model.js";
 import {
   nativeReceiptSupportsRoom,
   episodeContextActors,
@@ -48,6 +54,7 @@ const episode = z
     responseDigest: z.string().regex(/^[a-f0-9]{64}$/),
     admittedContinuityRevision: z.number().int().nonnegative().safe(),
     privateInput: z.string().max(4000),
+    withheldRecall: z.array(z.string().min(1).max(160)).min(1).max(24).optional(),
     actors: z.array(z.object({ id, incarnation: id, zoneId: id }).strict()).max(32),
     segments: z.array(z.unknown()).max(24),
     grounding: z.array(continuityEvidenceSchema).max(1024),
@@ -814,6 +821,16 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
           nativeRoomContext)),
     "invalid episode room scope",
   );
+  memoryRequire(
+    !value.withheldRecall ||
+      (new Set(value.withheldRecall).size === value.withheldRecall.length &&
+        value.withheldRecall.every(
+          (id) =>
+            units.has(id) ||
+            value.commandReceipts.some((receipt) => receipt.mail && id === "mail:" + receipt.mail.sourceHash),
+        )),
+    "invalid withheld Episode evidence",
+  );
   const contextRooms = episodeContextRooms(value);
   const holderKeys = new Set([
     ...value.actors.map((actor) =>
@@ -836,7 +853,7 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       memoryRequire(
         generatedUnits.length > 0 &&
           Object.keys(dependencies).every((unit) => generatedUnits.includes(unit)) &&
-          generatedUnits.every((unit) => dependencies[unit]?.length),
+          Object.values(dependencies).every((sources) => sources.length > 0),
         "private reference provenance must cover generated segments only",
       );
     }
@@ -850,10 +867,7 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         contextualUnits = [...generatedUnits, ...value.continuityVersionIds.map((id) => "version:" + id)];
       memoryRequire(
         Object.keys(dependencies).length > 0 &&
-          Object.entries(dependencies).every(
-            ([unit, sources]) => contextualUnits.includes(unit) && sources.length > 0,
-          ) &&
-          generatedUnits.every((unit) => dependencies[unit]?.length),
+          Object.entries(dependencies).every(([unit, sources]) => contextualUnits.includes(unit) && sources.length > 0),
         "private room provenance must cover contextual generated units only",
       );
     }
@@ -882,7 +896,7 @@ export function readEpisodes(raw: unknown, seed: string): EpisodeCollection {
     .object({ format: z.literal(1), revision: z.number().int().nonnegative().safe(), records: z.array(z.unknown()) })
     .strict()
     .parse(raw);
-  const records = value.records.map((row) => readAcceptedEpisode(row, seed));
+  const records = immutableMemoryValue(value.records.map((row) => readAcceptedEpisode(row, seed)));
   memoryRequire(
     new Set(records.map((row) => row.id)).size === records.length &&
       new Set(records.map((row) => row.operationId)).size === records.length,
@@ -918,7 +932,47 @@ export function episodeSourceGraph(records: AcceptedEpisode[], holder?: Continui
   if (Object.isFrozen(records) && records.every(Object.isFrozen)) graphCache.set(records, graphs);
   return graphs.get(scope) ?? graphs.get("")!;
 }
-function buildEpisodeGraph(records: AcceptedEpisode[], scope: string) {
+const crossScopeBlocks = new WeakMap<AcceptedEpisode[], WeakMap<ContinuityCollection, ReadonlySet<string>>>();
+
+/** Only a proven descendant can carry a Repair across holder scopes. */
+export function descendantEpisodeBlocks(continuity: ContinuityCollection, records: AcceptedEpisode[]) {
+  const byCollection = crossScopeBlocks.get(records);
+  const cached = byCollection?.get(continuity);
+  if (cached) return cached;
+  const scopes = new Map<string, { holder: ContinuityHolder; seeds: Set<string> }>();
+  for (const record of continuity.records)
+    for (const [key, protection] of Object.entries(record.protection)) {
+      const head = record.heads[key];
+      if (!head) continue;
+      const scoped = scopes.get(key) ?? { holder: head.holder, seeds: new Set<string>() };
+      scopes.set(key, scoped);
+      for (const unit of protection.sourceUnits) scoped.seeds.add(unit);
+    }
+  const downstream = new Set<string>();
+  for (const { holder, seeds } of scopes.values()) {
+    for (const unit of continuityProtectionUnits(continuity, holder, episodeSourceGraph(records, holder)))
+      if (!seeds.has(unit) && JSON.parse(unit)[1] !== "input") downstream.add(unit);
+  }
+  if (downstream.size) descendContinuityUnits(downstream, buildEpisodeGraph(records, null));
+  if (isImmutableMemoryValue(records) && isImmutableMemoryValue(continuity)) {
+    const cache = byCollection ?? new WeakMap();
+    cache.set(continuity, downstream);
+    if (!byCollection) crossScopeBlocks.set(records, cache);
+  }
+  return downstream;
+}
+
+export function episodeProtectionUnits(
+  continuity: ContinuityCollection,
+  holder: ContinuityHolder,
+  records: AcceptedEpisode[],
+) {
+  const units = continuityProtectionUnits(continuity, holder, episodeSourceGraph(records, holder));
+  for (const unit of descendantEpisodeBlocks(continuity, records)) units.add(unit);
+  return units;
+}
+
+function buildEpisodeGraph(records: AcceptedEpisode[], scope: string | null) {
   const nodes = new Map<string, { index: number; dependencies: string[] }>();
   records.forEach((episode, index) => {
     const unitIds = new Set([
@@ -935,7 +989,9 @@ function buildEpisodeGraph(records: AcceptedEpisode[], scope: string) {
         index,
         dependencies: [
           ...(episode.dependencies[unitId] ?? []),
-          ...(episode.holderDependencies?.[scope]?.[unitId] ?? []),
+          ...(scope === null
+            ? Object.values(episode.holderDependencies ?? {}).flatMap((links) => links[unitId] ?? [])
+            : (episode.holderDependencies?.[scope]?.[unitId] ?? [])),
         ],
       });
     }
@@ -956,7 +1012,9 @@ function buildEpisodeGraph(records: AcceptedEpisode[], scope: string) {
             index,
             dependencies: [
               ...(episode.dependencies[source.unitId] ?? []),
-              ...(episode.holderDependencies?.[scope]?.[source.unitId] ?? []),
+              ...(scope === null
+                ? Object.values(episode.holderDependencies ?? {}).flatMap((links) => links[source.unitId] ?? [])
+                : (episode.holderDependencies?.[scope]?.[source.unitId] ?? [])),
             ],
           });
         if (container !== nodes.get(key) && !container.dependencies.includes(key))

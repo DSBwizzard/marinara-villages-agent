@@ -123,7 +123,7 @@ export function createMemoryPayloadStore(documents: CapabilityDocumentStore) {
     );
     memoryObject(record.data, ["format", "world", "payload"]);
     memoryRequire(
-      record.data.format === 3 &&
+      record.data.format === 4 &&
         record.data.world === PAYLOAD_ID.exec(head.id)?.[1] &&
         typeof record.data.payload === "string" &&
         memoryDigest(record.data.payload) === head.digest,
@@ -167,7 +167,7 @@ export function createMemoryPayloadStore(documents: CapabilityDocumentStore) {
         return row.data as MemoryPageData;
       },
     );
-    const value = normalize(decoded.value, state.seed);
+    const value = immutableMemoryValue(decoded.value);
     memoryRequire(payloadRevision(value) === head.revision, "history revision changed");
     if (!isRepairSimulation(documents)) cached = { head, value, layout: decoded.layout };
     return value;
@@ -243,7 +243,7 @@ export function createMemoryPayloadStore(documents: CapabilityDocumentStore) {
         name: "Memories",
         description: "Immutable private history",
         // Opaque prose has no media ownership and must fit the host's reference scan.
-        data: { format: 3, world: worldKey(state), payload: serialized },
+        data: { format: 4, world: worldKey(state), payload: serialized },
         createdAt: stamp,
         updatedAt: stamp,
       });

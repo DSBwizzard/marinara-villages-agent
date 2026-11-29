@@ -15,7 +15,6 @@ export function projectEpisodeRecall(
   episode: AcceptedEpisode,
   view: ReturnType<typeof selectEpisodeHistory>["episodes"][number],
   holders: Actor[],
-  actors: Actor[],
   contextScopes: Map<string, string>,
   sourceAlias: () => string,
   suppliedLines?: ReadonlySet<string>,
@@ -99,10 +98,6 @@ export function projectEpisodeRecall(
     }
     return [line];
   });
-  const gmUnits = [
-    ...("text" in view.gmPrivateInput && view.gmPrivateInput.text.length > 0 ? [episodeUnit(episode, "input")] : []),
-    ...segments.filter((row) => "gmOnlyText" in row).map((row) => episodeUnit(episode, row.id)),
-  ];
   for (const holder of [...(episode.room ? [episode.room] : []), ...episodeContextRooms(episode)]) {
     const key = continuityHolderKey(holder),
       units = [...segments.map((line) => line.id), ...(view.letters ?? []).map((letter) => letter.id)].filter(
@@ -112,12 +107,6 @@ export function projectEpisodeRecall(
       part.provenance[key] = [
         ...new Set([...(part.provenance[key] ?? []), ...units.map((unit) => episodeUnit(episode, unit))]),
       ];
-  }
-  for (const holder of holders.filter((holder) =>
-    actors.some((actor) => continuityHolderKey(actor) === continuityHolderKey(holder)),
-  )) {
-    const key = continuityHolderKey(holder);
-    part.provenance[key] = [...new Set([...(part.provenance[key] ?? []), ...gmUnits])];
   }
   const sourceRefs = (holder: string, unit: string, text: string) =>
     aliases
@@ -133,6 +122,7 @@ export function projectEpisodeRecall(
     .map((actor) => actor.id);
   const interaction = {
     ...view,
+    gmPrivateInput: { withheld: true as const },
     ...(formerActors.length ? { formerActors } : {}),
     ...(view.letters
       ? {
@@ -169,13 +159,7 @@ export function projectEpisodeRecall(
 
 /** Shorten the on-wire projection while leaving immutable line IDs in the readset. */
 export function compactSceneExchange(
-  {
-    gmPrivateInput,
-    formerActors,
-    groundedInput,
-    letters,
-    segments,
-  }: ReturnType<typeof projectEpisodeRecall>["interaction"],
+  { formerActors, groundedInput, letters, segments }: ReturnType<typeof projectEpisodeRecall>["interaction"],
   sources: Record<string, ContinuityEvidence>,
   exchangeNumber: number,
   transcript: boolean,
@@ -220,7 +204,6 @@ export function compactSceneExchange(
       : undefined;
   const exchange = {
     pastExchange: "e" + exchangeNumber,
-    ...(transcript && "text" in gmPrivateInput ? { gmPrivateInput: gmPrivateInput.text } : { inputWithheld: true }),
     ...(formerActors?.length ? { formerActors } : {}),
     ...(groundedInput.length
       ? {

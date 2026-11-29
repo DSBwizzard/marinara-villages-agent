@@ -52,7 +52,7 @@ export type DossierVenue = {
 };
 export type DossierLink = { id: string; title: string; detail: string; onOpen: () => void; playerVisible?: boolean };
 
-export function DossierIcon({ name }: { name: DossierSection | "inspect" }) {
+export function DossierIcon({ name }: { name: DossierSection }) {
   if (name === "arrangements" || name === "venues" || name === "overview") return <VillageIcon name="places" />;
   const paths = {
     relationships: (
@@ -66,12 +66,6 @@ export function DossierIcon({ name }: { name: DossierSection | "inspect" }) {
         <rect x="3" y="4" width="18" height="16" rx="1" />
         <circle cx="8" cy="9" r="1" />
         <path d="m3 17 6-6 5 5 3-3 4 4" />
-      </>
-    ),
-    inspect: (
-      <>
-        <circle cx="10" cy="10" r="7" />
-        <path d="m15 15 7 7" />
       </>
     ),
   };
@@ -113,7 +107,7 @@ function Sheet({
   );
 }
 
-/** One shared profile; private records are mounted only after deliberate inspection. */
+/** Player-facing profile with public relationships and witnessed records. */
 export function VillagerDossier({
   navigation,
   villageDate,
@@ -129,8 +123,7 @@ export function VillagerDossier({
   controls,
   spriteManager,
   arrangements,
-  inspectors,
-  onInspectSection,
+  memories,
   onVenue,
   onDirectory,
   error,
@@ -157,13 +150,12 @@ export function VillagerDossier({
   controls: ReactNode;
   spriteManager?: ReactNode;
   arrangements?: ReactNode;
-  inspectors: Partial<Record<DossierSection, ReactNode>>;
-  onInspectSection: (section: DossierSection | null) => void;
+  memories: ReactNode;
   onVenue: (id: string) => void;
   onDirectory?: () => void;
   error?: string;
 }) {
-  const { visible, backgroundRevision, viewing } = useVillageActivity();
+  const { visible, backgroundRevision } = useVillageActivity();
   const focusRevision = useFocusRevision(visible);
   const showingSprites = !!spriteManager;
   const canReadProfile = !visitor || visitor.met;
@@ -173,13 +165,10 @@ export function VillagerDossier({
   const [section, setSection] = useState<ProfileSection>(
     navigation.section ?? (navigation.wishId ? "wishes" : "overview"),
   );
-  const [inspect, setInspect] = useState(false);
   const [agendaDate, setAgendaDate] = useState<string>();
   const [visited, setVisited] = useState<ProfileSection[]>([section]);
-  const toolsOrigin = useRef<DossierSection>("overview");
   const [signatureTools, setSignatureTools] = useState<HTMLDivElement | null>(null);
   const [signatureSurface, setSignatureSurface] = useState<HTMLDivElement | null>(null);
-  const [inspected, setInspected] = useState<DossierSection[]>([]);
   const [relationships, setRelationships] = useState<RelationshipView | null>(null);
   const relationshipEpoch = useRef(0);
   const [readError, setReadError] = useState("");
@@ -208,7 +197,6 @@ export function VillagerDossier({
         if (!controller.signal.aborted && epoch === relationshipEpoch.current) {
           if (invalidatesRead(cause)) {
             setRelationships(null);
-            setInspect(false);
           }
           setReadError(cause instanceof Error ? cause.message : "Profile information could not be read.");
         }
@@ -232,40 +220,24 @@ export function VillagerDossier({
     const denied = (event: Event) => {
       relationshipEpoch.current++;
       setRelationships(null);
-      setInspect(false);
       setReadError(event instanceof CustomEvent && typeof event.detail === "string" ? event.detail : "Access denied.");
     };
     window.addEventListener(VILLAGE_ACCESS_DENIED, denied);
     return () => window.removeEventListener(VILLAGE_ACCESS_DENIED, denied);
   }, []);
-  useEffect(() => {
-    onInspectSection(inspect && viewing !== false && section !== "tools" ? section : null);
-    return () => onInspectSection(null);
-  }, [inspect, section, onInspectSection, viewing]);
-  useEffect(() => {
-    if (viewing === false) setInspect(false);
-  }, [viewing]);
-  useEffect(() => {
-    if (!inspect) setInspected([]);
-    else if (section !== "tools")
-      setInspected((current) => (current.includes(section) ? current : [...current, section]));
-  }, [inspect, section]);
   useLayoutEffect(() => {
     const reading = readingArea(content.current);
     if (reading) reading.scrollTop = positions.current[section] ?? 0;
   }, [section]);
-  const inspectedSection = (tab: DossierSection) => inspect && (section === tab || inspected.includes(tab));
-  const choose = (next: ProfileSection, inspection = inspect) => {
-    if (next === "tools" && section !== "tools") toolsOrigin.current = section;
+  const choose = (next: ProfileSection) => {
     setVisited((current) => (current.includes(next) ? current : [...current, next]));
     const reading = readingArea(content.current);
     if (reading) positions.current[section] = reading.scrollTop;
     setSection(next);
-    setInspect(inspection);
   };
   const followNavigation = useEffectEvent(() => {
     const target = navigation.section ?? (navigation.wishId ? "wishes" : null);
-    if (target) choose(target, false);
+    if (target) choose(target);
   });
   useEffect(() => {
     followNavigation();
@@ -276,7 +248,7 @@ export function VillagerDossier({
       return {
         ...venue,
         connections: [
-          ...(inspect ? venue.connections : venue.publicConnections),
+          ...venue.publicConnections,
           ...grants.map((grant) => `${grant.name} · ${grant.active ? "Standing access" : "Access suspended"}`),
         ],
       };
@@ -301,7 +273,7 @@ export function VillagerDossier({
     ) : (
       <p>No known Venues.</p>
     );
-  const relatedLinks = links.filter((link) => inspect || link.playerVisible === true);
+  const relatedLinks = links.filter((link) => link.playerVisible === true);
   const related = (
     <div className={`${P}-dossier-links`}>
       {relatedLinks.length ? (
@@ -413,30 +385,6 @@ export function VillagerDossier({
                       <h2>{titles.tools}</h2>
                       <div className={`${P}-dossier-controls`}>
                         {canReadProfile ? (
-                          <div role="group" aria-label="Profile actions">
-                            <button
-                              type="button"
-                              className={`${P}-dossier-inspect`}
-                              aria-pressed={inspect}
-                              onClick={() => choose(toolsOrigin.current, !inspect)}
-                            >
-                              <DossierIcon name="inspect" />
-                              {inspect ? "Leave Inspect" : "Inspect"}
-                            </button>
-                          </div>
-                        ) : null}
-                        {!visitor ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              positions.current.overview = 0;
-                              choose("overview", true);
-                            }}
-                          >
-                            Inspect Agenda
-                          </button>
-                        ) : null}
-                        {canReadProfile ? (
                           <button type="button" onClick={() => choose("venues")}>
                             Venue connections
                           </button>
@@ -468,11 +416,8 @@ export function VillagerDossier({
                             </p>
                           ) : villager && !visitor ? (
                             <div className={`${P}-dossier-sheet`}>
-                              {inspectedSection("overview") && viewing !== false ? inspectors.overview : null}
                               <WeeklyAgenda
-                                key={inspect && viewing !== false ? "inspect" : "player"}
                                 actorId={navigation.actorId}
-                                inspect={inspect && viewing !== false}
                                 refresh={`${villageDate}:${backgroundRevision}:${focusRevision}:${revision}`}
                                 request={request}
                                 date={agendaDate}
@@ -504,46 +449,38 @@ export function VillagerDossier({
                     {visited.includes("relationships") ? (
                       <RetainedView active={section === "relationships"} label="Relationships content">
                         <VillagesRelationships
-                          key={inspectedSection("relationships") ? "inspect" : "public"}
                           request={request}
                           prefix={P}
                           onVenue={onVenue}
                           characterId={navigation.actorId}
-                          inspect={inspectedSection("relationships")}
                           view={relationships}
                         />
                       </RetainedView>
                     ) : null}
                     {visited.includes("wishes") ? (
                       <RetainedView active={section === "wishes"} label="Wishes content">
-                        {inspectedSection("wishes") ? (
-                          <RetainedView active={inspect}>{inspectors.wishes}</RetainedView>
-                        ) : null}
-                        <RetainedView active={!inspect}>
-                          <VillagerWishJournal
-                            inspect={false}
-                            request={request}
-                            characterId={navigation.actorId}
-                            prefix={P}
-                            focusWishId={navigation.wishId}
-                            onWishes={(knownWishes) => {
-                              relationshipEpoch.current++;
-                              setRelationships((current) =>
-                                current
-                                  ? {
-                                      ...current,
-                                      profiles: current.profiles.map((entry) =>
-                                        entry.characterId === navigation.actorId ? { ...entry, knownWishes } : entry,
-                                      ),
-                                    }
-                                  : current,
-                              );
-                            }}
-                            onFollowing={() => {
-                              relationshipEpoch.current++;
-                            }}
-                          />
-                        </RetainedView>
+                        <VillagerWishJournal
+                          request={request}
+                          characterId={navigation.actorId}
+                          prefix={P}
+                          focusWishId={navigation.wishId}
+                          onWishes={(knownWishes) => {
+                            relationshipEpoch.current++;
+                            setRelationships((current) =>
+                              current
+                                ? {
+                                    ...current,
+                                    profiles: current.profiles.map((entry) =>
+                                      entry.characterId === navigation.actorId ? { ...entry, knownWishes } : entry,
+                                    ),
+                                  }
+                                : current,
+                            );
+                          }}
+                          onFollowing={() => {
+                            relationshipEpoch.current++;
+                          }}
+                        />
                       </RetainedView>
                     ) : null}
                     {visited.includes("arrangements") ? (
@@ -553,14 +490,7 @@ export function VillagerDossier({
                     ) : null}
                     {visited.includes("memories") ? (
                       <RetainedView active={section === "memories"} label="Memories content">
-                        {inspectedSection("memories") ? inspectors.memories : null}
-                        {!inspect ? (
-                          <Sheet title="Memories" icon="memories">
-                            <button type="button" onClick={() => setInspect(true)}>
-                              Inspect memories
-                            </button>
-                          </Sheet>
-                        ) : null}
+                        {section === "memories" ? memories : null}
                       </RetainedView>
                     ) : null}
                     {visited.includes("venues") ? (

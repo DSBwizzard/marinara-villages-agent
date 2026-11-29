@@ -592,7 +592,7 @@ await runCase("retained-storage/partial-preparation", async () => {
       digest: memoryDigest(JSON.stringify(encoded.manifest)),
       revision: value.continuity.revision + value.episodes.revision,
     };
-  await f.insert(candidate.id, "memory-payload", { format: 3, world, payload: JSON.stringify(encoded.manifest) });
+  await f.insert(candidate.id, "memory-payload", { format: 4, world, payload: JSON.stringify(encoded.manifest) });
   const [page, data] = [...encoded.pages][0];
   await f.insert(page, "memory-page", data);
   const intent = `villages-memory-intent-${randomUUID()}`;
@@ -839,7 +839,7 @@ await runCase("retained-storage/growth", async () => {
 });
 await runCase("retained-storage/payload-identity", async () => {
   const f = await fixture();
-  await f.insert("not-a-memory-id", "memory-payload", { format: 3, payload: "{}" });
+  await f.insert("not-a-memory-id", "memory-payload", { format: 4, payload: "{}" });
   const before = structuredClone(f.rows);
   await assert.rejects(collectRetainedStorage(f.gate), /invalid retained history identity/);
   assert.deepEqual(

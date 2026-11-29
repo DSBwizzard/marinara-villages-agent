@@ -1,3 +1,4 @@
+import type { VILLAGE_FORMAT } from "../decoding/village-format.js";
 import type { SpriteManagerState } from "../../../shared/contracts/sprites.js";
 import type { ProjectRoomEdit, ResidentSprite, VillageSettings } from "../../../shared/contracts/village.js";
 import type { VillageNarrationStyle } from "../rules/narration-style.js";
@@ -607,7 +608,7 @@ export type VillageState = {
   opening?: import("../rules/opening-project.js").OpeningRecord;
   dismissedNoticeIds: string[];
   backgroundReceipts: Record<string, string>;
-  version: 20;
+  version: typeof VILLAGE_FORMAT;
   name: string;
   /** Per-village writing choices for live Scenes. */
   narrationStyle: VillageNarrationStyle;

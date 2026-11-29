@@ -106,16 +106,11 @@ export async function villagesRoutes(engine: FastifyInstance) {
     guard,
     [
       "post /setup",
-      "get /memories",
+      "get /memories/shared/:characterId",
       "get /rooms/:id/history",
       "get /rooms/:id/playback",
       "get /rooms/:id/error-details",
-      "get /memories/inspect",
-      "get /memories/:id/evidence",
-      "get /memories/inspect/:id",
       "get /artwork/:size/:id/:extension",
-      "post /memories/:id/forget",
-      "post /memories/:id/correct",
     ],
     ["post /rooms/retry"],
   );

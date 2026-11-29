@@ -75,7 +75,7 @@ function page(rows: Rows | undefined, id: string) {
 
 /** Fresh logical authority is authored with the production encoders, never converted from an old format. */
 export function authorVillageFixture(rows: Rows, raw: any) {
-  assert.equal(raw?.version, 20, "fixture must author a fresh Village");
+  assert.equal(raw?.version, 21, "fixture must author a fresh Village");
   if (Object.hasOwn(raw, "memoryHead")) return raw;
   const state = coerceVillageState(raw),
     value = Object.fromEntries(histories.map((key) => [key, state[key]])) as ReturnType<typeof emptyMemoryPayload>;
@@ -91,7 +91,7 @@ export function authorVillageFixture(rows: Rows, raw: any) {
     const h = digest.slice(0, 32),
       uuid = [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join("-");
     memoryHead = { id: "villages-memory-" + world + "-" + uuid, digest, revision };
-    save(rows, memoryHead.id, "memory-payload", { format: 3, world, payload }, state.setupAt);
+    save(rows, memoryHead.id, "memory-payload", { format: 4, world, payload }, state.setupAt);
   } else assert.deepEqual(value, emptyMemoryPayload(), "zero-revision fixture cannot conceal retained history");
   return {
     ...Object.fromEntries(Object.entries(state).filter(([key]) => !histories.includes(key as never))),
@@ -164,7 +164,7 @@ function createFixtureDocuments(store: CapabilityDocumentStore, virtual: Rows) {
     if (!row) return row;
     const raw = row.data;
     let data = raw;
-    if (row.kind === "village" && raw?.version === 20 && !Object.hasOwn(raw, "memoryHead"))
+    if (row.kind === "village" && raw?.version === 21 && !Object.hasOwn(raw, "memoryHead"))
       data = authorVillageFixture(virtual, raw);
     if (row.kind === "venue-visit" && raw?.version === 5 && !Object.hasOwn(raw, "storageFormat"))
       data = authorSceneFixture(virtual, raw);

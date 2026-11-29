@@ -1,6 +1,6 @@
 # Memories core
 
-Common continuity records retain memories, qualitative relationships, Wishes, motivations, offers, commitments and room details. The Village publishes their immutable versions together with accepted Episodes and any native effects. Village format 20 and Scene format 5 use the strict current-format readers described in [saved work and compatibility](architecture-migration.md#saved-work-and-compatibility).
+Common continuity records retain memories, qualitative relationships, Wishes, motivations, offers, commitments and room details. The Village publishes their immutable versions together with accepted Episodes and any native effects. Village format 21 and Scene format 5 use the strict current-format readers described in [saved work and compatibility](architecture-migration.md#saved-work-and-compatibility).
 
 ## Records and authority
 
@@ -14,15 +14,15 @@ Ordinary Scene replies contain narration and tagged dialogue. The same request c
 
 ## Forget and correction
 
-Forget suppresses the selected holder's existing account and protects its affected sources from reappearing through later recall or replay. Correct publishes a player-authored replacement for selected holders who already know the statement. Independently known material remains separate. Neither operation changes prior dialogue, creates a fictional event or modifies mechanical state. Privileged Inspect can show retained evidence. Reading Inspect does not teach a character.
+Repair is the administration surface. Forget removes the selected holder's account from recall. Correct saves the owner's replacement for the selected holder. The system checks exact evidence, versions, overlapping spans and proven descendants at publication. Independently witnessed material remains eligible. It keeps the published exchange and the actual mail in their original histories and leaves mechanical state with the feature that owns it.
 
-Correction and Forget use REPAIR's reviewed operation, with exact scope and revision checks. Conflicting edits require a fresh review. Available Undo and checkpoints retain their referenced dependencies.
+Exact ranges, routing and admitted capture establish what someone perceived. A source link can prove reuse of that material. Wording and similarity cannot prove the origin of a new paraphrase. Prose with uncertain private ancestry stays in playback outside the saved evidence offered for recall.
 
-## Local recall and request bounds
+## Recall
 
-Scene preparation selects current actor and room entries with deterministic text matching. Current resident motives can receive a fair turn even without a match in the player's input. Recent shared Episodes receive priority, followed by other recent eligible exchanges and older word matches. Episode views preserve actual witnesses, exact eligible wording and acoustic-only cues. Archived Scene playback and canonical Episode evidence have separate lifetimes.
+Recall considers the current Scene, admitted characters, recent evidence and exact sources linked to open commitments. Distinctive terms suggest older candidates for full-text ranking. The server checks eligibility and protection before ranking and fits whole evidence blocks into the existing request budget. The optional Engine embedding choice can rank eligible candidates when it is ready. Lexical selection works immediately with embeddings off or unavailable.
 
-Episode selection has a 32,000-byte preliminary budget. Optional memories and Episode views share an estimated 8,000-token allowance per request, with at most 4,000 estimated tokens for optional actor and room entries. Required entries and the complete identities and input are checked by the selected model's context fitter. Fitting removes whole optional blocks, then refuses the request before dispatch if required context still exceeds the window. Only sources that survive fitting can support a later effect. Omitted material stays saved.
+The GM can ask which moment the player means. Only the game establishes the identity, witnesses, circumstances, consent and authority required for a native effect. People groups the exact dialogue a resident shared with the player under the related Memory. It exposes no direct editing.
 
 Room entries preserve one ordered current account. Ordinary requests can supply selected complete entries. An operation that needs the whole room must fit it intact. Revisions and exact supplied targets preserve unrelated entries on a change. Retrieval and selection run locally.
 

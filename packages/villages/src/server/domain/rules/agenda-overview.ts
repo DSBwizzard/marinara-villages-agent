@@ -1,6 +1,6 @@
+import { episodeProtectionUnits } from "../decoding/episode-codec.js";
 import type { AgendaAppointmentOffer, AgendaTime, AgendaWeek } from "../../../shared/contracts/agenda.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
-import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import type { ContinuityEvidence, ContinuityWrite } from "../models/continuity-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
 import { recentAgendaChanges } from "./agenda-changes.js";
@@ -9,7 +9,7 @@ import { agendaBlocksFor, agendaDateKey, agendaPersonalPlansPending } from "./ag
 import { generatedAgendaActivityLabel, restingAgendaBlock, scheduledAgendaActivity } from "./agenda-plan.js";
 import { flexibleAgendaBlock } from "./agenda-flexibility.js";
 import { continuityActor } from "./continuity-actors.js";
-import { continuityProtectionUnits, continuityViews, latestRelationshipScores, relationshipKey } from "./continuity.js";
+import { continuityViews, latestRelationshipScores, relationshipKey } from "./continuity.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { conflict, notFound } from "./errors.js";
 import { findLocation } from "./places.js";
@@ -148,7 +148,7 @@ function knownAgenda(world: VillageState, actorId: string, now: Date) {
     world.continuity,
     player,
     now.toISOString(),
-    continuityProtectionUnits(world.continuity, player, episodeSourceGraph(world.episodes.records, player)),
+    episodeProtectionUnits(world.continuity, player, world.episodes.records),
   ).flatMap<{ id: string; time: AgendaTime; activity: string; source: "told" | "agreed" }>((row) => {
     const offer = row.offer && world.continuity.records.find((record) => record.id === row.id)?.offer;
     const fact = offer

@@ -290,7 +290,7 @@ await runCase("native-repair/repeated-undo", async () => {
         state,
         captureContinuityContext(state, ["player", "mara"], "winter", later),
         { id: "winter-letter", at: later, from, to },
-        "I now want to visit only in winter.",
+        "Visit only in winter.",
         "winter-letter",
         { keep: [], requires: [] },
         memoryHash("winter-letter"),

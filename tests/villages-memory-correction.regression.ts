@@ -57,7 +57,6 @@ async function fixture() {
   await repo.mutateAuthority((state) => Object.assign(state, initial), { memories: true });
   const api = createWorldCoordination({
     readVillageAuthority: () => repo.readAuthority({ memories: true }),
-    mutateMemoryAuthority: (update) => repo.mutateAuthority(update, { memories: true }),
   } as any);
   const release = configureWorldCoordination(api),
     app = Fastify();
@@ -83,7 +82,19 @@ async function fixture() {
     repository,
     storage,
     read: () => repo.readAuthority({ memories: true }),
-    post: (payload: unknown = input) => app.inject({ method: "POST", url: `/memories/${id}/correct`, payload }),
+    edit: (payload: unknown = input, action: "repair" | "forget" = "repair") =>
+      repo.mutateAuthority(
+        (state) => {
+          state.continuity = changeContinuityMemory(
+            state,
+            id,
+            payload as Parameters<typeof changeContinuityMemory>[2],
+            action,
+            at,
+          );
+        },
+        { memories: true },
+      ),
     beforeRoot: (hook: () => Promise<unknown>) => {
       beforeRoot = hook;
     },
@@ -100,9 +111,7 @@ await runCase("memory-correction/scope", async () => {
   const f = await fixture();
   try {
     const original = await f.read();
-    const response = await f.post();
-    assert.equal(response.statusCode, 200, response.body);
-    assert.deepEqual(response.json(), { corrected: true });
+    await f.edit();
     let current = await f.read();
     assert.equal(visible(current, "player")[0].text, correctedText);
     assert.equal(visible(current, "aqua").find((row) => row.id === f.id)?.text, originalText);
@@ -112,13 +121,14 @@ await runCase("memory-correction/scope", async () => {
       unchangedNative(original),
       "Manual correction keeps native state and accepted episodes intact",
     );
-    const ordinary = (await f.app.inject({ url: `/memories/${f.id}/evidence` })).json();
-    assert.deepEqual(
-      ordinary.knowers.map((row: any) => row.person.id),
-      ["player"],
-    );
-    assert.deepEqual(ordinary.knowers[0].support, []);
-    assert(!JSON.stringify(ordinary).includes(originalText));
+    for (const [method, trail] of [
+      ["GET", "/evidence"],
+      ["POST", "/correct"],
+      ["POST", "/forget"],
+    ] as const) {
+      const response = await f.app.inject({ method, url: "/memories/" + f.id + trail });
+      assert.equal(response.statusCode, 404);
+    }
     const inspection = await f.api.readVillageMemoryEvidence(f.id, true);
     assert.equal(inspection.knowers.find((row) => row.person.id === "player")?.text, correctedText);
     assert(inspection.knowers.find((row) => row.person.id === "player")?.playerCorrection);
@@ -126,14 +136,15 @@ await runCase("memory-correction/scope", async () => {
     assert.equal((await f.api.buildVillageMemories({ query: "lend the telescope" })).total, 1);
     assert.equal((await f.api.buildVillageMemories({ query: "promised to polish" })).total, 0);
     assert.deepEqual(await f.repository().readAuthority({ memories: true }), current);
-    assert.equal((await f.post()).statusCode, 200, "Lost response replay returns the exact saved effect");
+    await f.edit();
     assert.deepEqual(await f.read(), current);
-    await f.api.forgetMemory(f.id, request(current, f.id, "forget-corrected"));
+    await f.edit(request(current, f.id, "forget-corrected"), "forget");
     current = await f.read();
-    const invalid = await f.post({ ...request(current, f.id, "restore-forgotten"), text: "A further correction." });
-    assert.equal(invalid.statusCode, 409);
+    await assert.rejects(() =>
+      f.edit({ ...request(current, f.id, "restore-forgotten"), text: "A further correction." }),
+    );
     assert.deepEqual(visible(await f.read(), "player"), []);
-    assert((await f.api.buildVillageMemories({ inspection: true, characterId: "player" })).entries[0].forgotten);
+    assert(inspectContinuityMemory(current, f.id, "player", true, at).entry.forgotten);
   } finally {
     await f.close();
   }
@@ -154,16 +165,15 @@ await runCase("memory-correction/guards", async () => {
       ...[" ", "é".repeat(1201), 1, undefined].map((text) => ({ text })),
       { operationId: "" },
     ]) {
-      const result = await f.post({ ...f.input, ...patch });
-      assert.equal(result.statusCode, 409, JSON.stringify(patch));
+      await assert.rejects(() => f.edit({ ...f.input, ...patch }), undefined, JSON.stringify(patch));
       assert.deepEqual(await f.read(), original, "Rejected correction is atomic");
     }
     const text = "é".repeat(1200);
-    assert.equal((await f.post({ ...f.input, knowers: ["aqua", "player"], text })).statusCode, 200);
+    await f.edit({ ...f.input, knowers: ["aqua", "player"], text });
     const state = await f.read();
     assert.equal(visible(state, "player")[0].text, text);
     assert.equal(visible(state, "aqua").find((row) => row.id === f.id)?.text, text);
-    assert.equal((await f.post({ ...f.input, text: "Reused identity with different contents." })).statusCode, 409);
+    await assert.rejects(() => f.edit({ ...f.input, text: "Reused identity with different contents." }));
     assert.deepEqual(await f.read(), state);
   } finally {
     await f.close();
@@ -178,7 +188,7 @@ await runCase("memory-correction/concurrency", async () => {
         state.name = "Concurrent native edit";
       }),
     );
-    assert.equal((await f.post()).statusCode, 200);
+    await f.edit();
     const latest = await f.read();
     assert.equal(latest.name, "Concurrent native edit");
     const correction = { ...request(latest, f.id, "stale-correction"), text: "Uncommitted edit." };
@@ -190,7 +200,7 @@ await runCase("memory-correction/concurrency", async () => {
         { memories: true },
       ),
     );
-    assert.equal((await f.post(correction)).statusCode, 409);
+    await assert.rejects(() => f.edit(correction));
     const final = await f.read();
     assert.deepEqual(visible(final, "player"), []);
     assert.equal(
@@ -225,30 +235,14 @@ await runCase("memory-correction/runtime", async () => {
   const app = Fastify();
   try {
     await villagesRoutes(app);
-    const started = Date.now();
-    const response = await app.inject({ method: "POST", url: `/memories/${f.id}/correct`, payload: f.input });
-    assert.equal(response.statusCode, 200, response.body);
-    const corrected = await f.read(),
-      root = corrected.continuity.records.find((row) => row.id === f.id)!;
-    const key = continuityHolderKey(continuityActor(corrected, "player")!);
-    assert.equal(visible(corrected, "player")[0].text, correctedText);
-    const correctedAt = Date.parse(root.protection[key].at);
-    assert(correctedAt >= started + 86400000 && correctedAt <= Date.now() + 86400000);
-    assert.deepEqual(unchangedNative(corrected), unchangedNative(original));
-    const forgotten = await app.inject({
-      method: "POST",
-      url: `/memories/${f.id}/forget`,
-      payload: request(corrected, f.id, "runtime-forget"),
-    });
-    assert.equal(forgotten.statusCode, 200, forgotten.body);
-    const final = await f.read();
-    assert.deepEqual(visible(final, "player"), []);
-    assert.deepEqual(unchangedNative(final), unchangedNative(original));
-    assert(
-      [...f.storage.rows.values()].every((row) =>
-        ["village", "memory-payload", "memory-page", "memory-payload-intent"].includes(row.kind),
-      ),
-    );
+    for (const action of ["correct", "forget"]) {
+      const response = await app.inject({ method: "POST", url: "/memories/" + f.id + "/" + action, payload: f.input });
+      assert.equal(response.statusCode, 404, response.body);
+    }
+    assert.deepEqual(await f.read(), original);
+    const evidence = await app.inject({ url: "/memories/inspect/" + f.id + "?characterId=aqua" });
+    assert.equal(evidence.statusCode, 200, evidence.body);
+    assert.equal(evidence.json().entry.text, originalText);
   } finally {
     await app.close();
     release();
