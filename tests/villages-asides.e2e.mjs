@@ -299,17 +299,12 @@ await withBrowser(browser, async () => {
     asides[0].content = "That kettle sounds furious.";
     asides[1].content = '"Save me the good chair." Eli leans in. "Please."';
     await load();
-    const direction = reading.locator("[data-scene-direction]");
-    await expect(direction).toHaveText("Mara lifts the lid.");
-    assert(await direction.evaluate((node) => node.parentElement.style.webkitTextFillColor === "transparent"));
-    const paint = await direction.evaluate((node) => {
-      const style = getComputedStyle(node);
-      return { fill: style.webkitTextFillColor, color: style.color };
-    });
-    assert.equal(paint.fill, paint.color);
-    assert.notEqual(paint.color, "rgba(0, 0, 0, 0)", "The stage direction keeps a readable foreground");
-    await expect(band.locator('[data-register="whisper"] [data-scene-direction]')).toHaveText("Eli leans in.");
-    await expect(reading.getByText("Eli leans in.", { exact: true })).toHaveCount(0);
+    await expect(reading).toContainText("Mara lifts the lid.");
+    await expect(reading.locator("em")).toHaveCount(0);
+    const whisper = band.locator('[data-register="whisper"]');
+    await expect(whisper).toContainText(asides[1].content);
+    await expect(whisper.locator("em")).toHaveCount(0);
+    await expect(reading).not.toContainText("Eli leans in.");
     assert.deepEqual(errors, []);
     await page.close();
   }

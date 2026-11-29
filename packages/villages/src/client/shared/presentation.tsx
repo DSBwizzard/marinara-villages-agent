@@ -165,12 +165,6 @@ function drawVillagesStyled(node: VillagesStyledNode, at: string) {
       return <u key={at}>{children}</u>;
     case "strikethrough":
       return <del key={at}>{children}</del>;
-    case "scene-direction":
-      return (
-        <em key={at} data-scene-direction="true">
-          {children}
-        </em>
-      );
     default:
       return (
         <mark key={at} className={`${ELEMENT_TAG}-chat-md-highlight`}>

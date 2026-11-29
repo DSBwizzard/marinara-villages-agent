@@ -86,7 +86,8 @@ await withBrowser(browser, async () => {
     await expect(rows.first()).toContainText("Exact paragraph 80");
     const whisper = page.locator('[data-line-id="line-81"]');
     await expect(whisper).toHaveAttribute("data-delivery", "whisper");
-    await expect(whisper.locator("[data-scene-direction]")).toHaveText("She folds the note.");
+    await expect(whisper).toContainText(initial.lines[1].content);
+    await expect(whisper.locator("em")).toHaveCount(0);
     await expect(whisper).toContainText("to you");
     await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
     await expect(page.locator(".marinara-capability-villages-chat-vn-portrait img")).toHaveCount(2);

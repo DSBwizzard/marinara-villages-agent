@@ -425,6 +425,7 @@ export function createSceneWriting({
             : nativeCommands
               ? SCENE_NARRATION_FORMAT
               : ORDINARY_SCENE_FORMAT,
+        "Dialogue contains only spoken words. Write each visible action in its own plain narration beat in the same reply, and resume speech in a new dialogue beat.",
         tagged
           ? 'Use an optional [keep]: {"for":["resident-id"],"class":"information","text":"Complete lasting meaning."} after its evidence. For a Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} List only actual knowers, and keep only meaningful changes. Use supplied IDs to revise or close existing meanings. A promise alone does not fulfill a Wish. Private evidence cannot teach another person. Room facts use for:"room". Follow supplied Forget and Correct protections.'
           : nativeCommands
