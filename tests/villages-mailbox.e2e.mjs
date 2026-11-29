@@ -11,6 +11,7 @@ import {
   acceptResidentLetter,
   readDeliveredLetter,
 } from "../packages/villages/src/server/domain/rules/mail-delivery.js";
+import { appendEpisode } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { createMailboxPresentation, readKeepsakes } from "../packages/villages/src/server/domain/rules/mailbox-view.js";
 import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
@@ -43,6 +44,43 @@ await withBrowser(browser, async () => {
       ];
       const mara = continuityActor(state, "mara"),
         player = continuityActor(state, "player");
+      const witnessed = "I planted white daisies beside the café today.";
+      state.episodes = appendEpisode(
+        state.episodes,
+        {
+          format: 1,
+          id: "garden-exchange",
+          seed: state.seed,
+          sceneId: "cafe-garden",
+          submissionId: "garden-turn",
+          operationId: "garden-turn",
+          capturedAt: at,
+          acceptedAt: at,
+          responseDigest: memoryHash(witnessed),
+          admittedContinuityRevision: state.continuity.revision,
+          actors: [mara, player].map(({ id, incarnation }) => ({ id, incarnation, zoneId: "exterior" })),
+          privateInput: "",
+          segments: [
+            {
+              id: "flowers",
+              at,
+              role: "assistant",
+              kind: "dialogue",
+              speakerId: "mara",
+              name: "Mara",
+              content: witnessed,
+              zoneId: "exterior",
+              heardBy: ["mara", "player"],
+            },
+          ],
+          grounding: [],
+          continuityVersionIds: [],
+          offered: [],
+          commandReceipts: [],
+          dependencies: {},
+        },
+        state.seed,
+      );
       acceptResidentLetter(
         state,
         captureContinuityContext(state, ["mara", "player"], "garden", at),

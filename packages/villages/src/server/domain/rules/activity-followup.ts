@@ -19,16 +19,22 @@ export type ActivityMoment = {
 export const activityMomentId = (moment: Pick<ActivityMoment, "id" | "episodeId">) =>
   "moment-" + memoryHash([moment.episodeId, moment.id]).slice(0, 32);
 
-export function activityMoments(
+type ActivityScope = Pick<SceneFollowup, "resident" | "playerIncarnation" | "sceneId" | "purpose">;
+type ActivityExcerpt = Pick<ActivityMoment, "id" | "episodeId">;
+
+export function activityMoments(state: VillageState, activity: ActivityScope, admitted?: readonly ActivityExcerpt[]) {
+  if (continuityActor(state, activity.resident.id)?.incarnation !== activity.resident.incarnation) return [];
+  return projectActivityMoments(state, activity, admitted);
+}
+
+function projectActivityMoments(
   state: VillageState,
-  activity: Pick<SceneFollowup, "resident" | "playerIncarnation" | "sceneId" | "purpose">,
-  admitted?: readonly Pick<ActivityMoment, "id" | "episodeId">[] | string,
+  activity: ActivityScope,
+  admitted?: readonly ActivityExcerpt[] | string,
 ): ActivityMoment[] {
-  const { sceneId } = activity;
-  const resident = continuityActor(state, activity.resident.id);
+  const { sceneId, resident } = activity;
   const player = continuityActor(state, "player");
-  if (resident?.incarnation !== activity.resident.incarnation || player?.incarnation !== activity.playerIncarnation)
-    return [];
+  if (player?.incarnation !== activity.playerIncarnation) return [];
   const episodeIds = typeof admitted === "object" && new Set(admitted.map((moment) => moment.episodeId));
   const key = (episodeId: string, id: string) => JSON.stringify([episodeId, id]);
   const episodes = state.episodes.records.filter(
@@ -85,7 +91,8 @@ export function activityMoments(
 }
 
 export function findActivityMoment(state: VillageState, activity: SceneFollowup, id: string) {
-  if (id.startsWith("moment-")) return activityMoments(state, activity, id)[0];
+  // A former resident’s gift still belongs to the incarnation that actually witnessed it.
+  if (id.startsWith("moment-")) return projectActivityMoments(state, activity, id)[0];
   // Earlier current-format Keepsakes saved the original ID. Verify that it picks one historical source
   // before applying live witness and protection checks. An overlapping ID cannot prove which caption was written.
   const originals = state.episodes.records.filter(
@@ -93,7 +100,7 @@ export function findActivityMoment(state: VillageState, activity: SceneFollowup,
       episode.sceneId === activity.sceneId &&
       (episode.segments.some((line) => line.id === id) || episode.grounding.some((source) => source.id === id)),
   );
-  if (originals.length === 1) return activityMoments(state, activity, [{ id, episodeId: originals[0].id }])[0];
+  if (originals.length === 1) return projectActivityMoments(state, activity, [{ id, episodeId: originals[0].id }])[0];
 }
 
 export function recordSceneFollowup(state: VillageState, scene: VenueScene) {
