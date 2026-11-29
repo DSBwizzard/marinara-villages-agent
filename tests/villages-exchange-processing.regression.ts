@@ -154,7 +154,7 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
           continuityViews(world.continuity, continuityActor(world, id)!, scene.startedAt, new Set()).filter(
             (view) => view.version.text === "Mara prefers ginger tea.",
           ).length,
-          1,
+          id === "mara" ? 1 : 0,
         );
       const replay = await host.app.inject({
         method: "POST",

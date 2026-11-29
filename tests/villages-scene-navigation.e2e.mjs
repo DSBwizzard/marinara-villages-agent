@@ -247,17 +247,13 @@ import {ConfirmationProvider} from './packages/villages/src/client/shared/confir
   await expect(page.locator("#screen")).toHaveText("person");
   await expect(page.getByText("Could not read the Agenda.", { exact: true })).toBeVisible();
   await openCharacterTools(page);
-  await expect(page.getByRole("button", { name: "Inspect", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Inspect", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Generate signature", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Character card", exact: true })).toBeEnabled();
   await clickCharacterTool(page, "Venue connections");
   await expect(page.getByRole("heading", { name: "The Mill", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "View Venue", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "A project" })).toHaveCount(0);
-  await clickCharacterTool(page, "Inspect");
-  await expect(page.getByRole("button", { name: "View Venue", exact: true })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "A project" })).toBeEnabled();
-  await clickCharacterTool(page, "Leave Inspect");
   await page.getByRole("button", { name: "Wishes", exact: true }).click();
   await page.getByRole("button", { name: "Open Wish: Share gardening stories", exact: true }).click();
   await expect(page.getByRole("button", { name: "Following", exact: true })).toBeEnabled();

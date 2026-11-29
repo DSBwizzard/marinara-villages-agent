@@ -233,6 +233,7 @@ await withBrowser(browser, async () => {
     assert.deepEqual(await profile.getByRole("heading", { name: "Feddy", level: 1 }).boundingBox(), nameBox);
     assert.deepEqual(await art.boundingBox(), artBox, "Wishes retains the profile artwork and its position");
     assert.equal(privateReads, 0);
+    assert.equal(privateReads, 0);
     await expect(profile.getByText("PRIVATE SOCIAL DESIRE")).toHaveCount(0);
     await expect(profile.getByText("Deep water makes me nervous.", { exact: true })).toHaveCount(0);
     await expect(profile.getByRole("region", { name: "Wish details", exact: true })).toHaveCount(0);
@@ -280,75 +281,6 @@ await withBrowser(browser, async () => {
     await expect(profile.getByRole("button", { name: "Follow", exact: true })).toHaveAttribute("aria-pressed", "false");
     assert.equal(wish.status, "open");
     assert.equal(follows, 1);
-    await clickCharacterTool(page, "Inspect");
-    await expect(profile.getByText("PRIVATE SOCIAL DESIRE", { exact: true })).toBeVisible();
-    assert.equal(privateReads, 1);
-    await expect(profile.getByText(/PRIVATE REASON/)).toHaveCount(0);
-    await profile.getByRole("button", { name: "Open Wish: PRIVATE SOCIAL DESIRE", exact: true }).click();
-    await expect(section.getByRole("tab")).toHaveCount(5);
-    const reasonTab = section.getByRole("tab", { name: "Why it matters", exact: true });
-    await reasonTab.click();
-    await expect(details.getByRole("region", { name: "Why it matters" })).toHaveText(/PRIVATE REASON/);
-    assert(
-      await details
-        .getByRole("region", { name: "Why it matters" })
-        .locator("p")
-        .last()
-        .evaluate((node, mobile) => {
-          const frame = node.closest(
-            mobile ? ".marinara-capability-villages-dossier-root" : ".marinara-capability-villages-dossier-book",
-          );
-          frame.scrollTop = frame.scrollHeight;
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          const last = [...range.getClientRects()].at(-1),
-            bounds = frame.getBoundingClientRect();
-          return (
-            last.left >= bounds.left - 1 &&
-            last.right <= bounds.right + 1 &&
-            last.top >= bounds.top - 1 &&
-            last.bottom <= bounds.bottom + 1
-          );
-        }, width <= 700),
-      "The final line of a long reason is reachable in the profile reading area",
-    );
-    await reasonTab.press("ArrowRight");
-    await expect(section.getByRole("tab", { name: "Attention", exact: true })).toBeFocused();
-    await expect(details.getByRole("region", { name: "Attention", exact: true })).toHaveText(
-      "Available when relevant.",
-    );
-    await readTo(section);
-    await section.getByRole("tab", { name: "Approach", exact: true }).click();
-    await expect(details.getByRole("region", { name: "Approach", exact: true })).toHaveText(
-      /Ask Roxie about a quiet afternoon together\./,
-    );
-    await readTo(section);
-    await section.getByRole("tab", { name: "History", exact: true }).click();
-    await expect(details.getByRole("region", { name: "History" }).getByRole("listitem")).toHaveCount(3);
-    await expect(details.getByRole("region", { name: "History" }).getByRole("listitem").last()).toContainText(
-      "Chose to ask Roxie directly.",
-    );
-    await expect(details.getByText("Somewhere quiet, please.", { exact: true })).toBeVisible();
-    await expect(details.getByText("Other things need attention today.", { exact: true })).toBeVisible();
-    await readTo(details.getByText("Chose to ask Roxie directly.", { exact: true }));
-    await page.screenshot({ path: resolve(`.build-tmp/wish-journal/inspect-${width}.png`), fullPage: true });
-    await details.getByRole("button", { name: "← Wishes", exact: true }).click();
-    await expect(details).toHaveCount(0);
-    await expect(profile.getByRole("button", { name: "Open Wish: PRIVATE SOCIAL DESIRE", exact: true })).toBeFocused();
-    await expect(profile.getByText(/PRIVATE REASON/)).toHaveCount(0);
-    const foregroundWish = profile.getByRole("button", { name: "Open Wish: PRIVATE FOREGROUND DESIRE", exact: true });
-    for (let page = 0; !(await foregroundWish.count()); page++) {
-      assert(page < 20, "The foreground Wish is reachable through list pages");
-      await profile.getByRole("button", { name: "Next Wishes page", exact: true }).click();
-    }
-    await foregroundWish.click();
-    await section.getByRole("tab", { name: "Attention", exact: true }).click();
-    await expect(details.getByRole("region", { name: "Attention", exact: true })).toHaveText(
-      "A recent conversation brought this to mind.",
-    );
-    await readTo(section);
-    await details.getByRole("button", { name: "← Wishes", exact: true }).click();
-    await clickCharacterTool(page, "Leave Inspect");
     await expect(profile.getByText("PRIVATE SOCIAL DESIRE")).toHaveCount(0);
     await page
       .getByRole("navigation", { name: "Village navigation", exact: true })
