@@ -8,7 +8,7 @@ export type SocialPlan = {
   endMinute: number;
   revisions: Record<string, string>;
   kind: "meeting" | "avoidance";
-  status: "planned" | "completed" | "cancelled";
+  status: "planned" | "completed" | "cancelled" | "missed";
   followThrough?: true;
   wishId?: string;
 };

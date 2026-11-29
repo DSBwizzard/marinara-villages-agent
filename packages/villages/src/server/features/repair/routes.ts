@@ -80,6 +80,14 @@ export function registerRepairRoutes(app: FastifyInstance) {
       return fail(reply, e, "saving a checkpoint");
     }
   });
+  app.post<{ Body: { batchId: string; operationId: string } }>("/repair/catchup/departure", async (request, reply) => {
+    try {
+      await repairs().recoverDeparture(request.body.batchId, request.body.operationId);
+      return { recovered: true };
+    } catch (e) {
+      return fail(reply, e, "recovering the Village departure");
+    }
+  });
   app.post<{ Body: { id: string; operationId: string } }>("/repair/restore", async (request, reply) => {
     try {
       return await repairs().restore(request.body.id, request.body.operationId);

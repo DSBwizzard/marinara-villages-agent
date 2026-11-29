@@ -61,12 +61,12 @@ export function visitingCharacter(state: VillageState, now: Date) {
 }
 
 /** The daytime draw is tied to the local date. Saving the trip consumes it. */
-function potentialArrival(state: VillageState, at: Date) {
+function potentialArrival(state: VillageState, at: Date, missedInvitation = false) {
   if (
     (state.visitorIntroduction && !state.visitorIntroduction.completedAt) ||
     !state.foundedAt ||
     calendarReplay(state, at) ||
-    at.getTime() + 60_000 < trusted(state, at) ||
+    (!missedInvitation && at.getTime() + 60_000 < trusted(state, at)) ||
     at.getHours() < ARRIVAL ||
     at.getHours() >= DEPARTURE
   )
@@ -92,7 +92,40 @@ function potentialArrival(state: VillageState, at: Date) {
     return [{ person, kind, rank: draw([state.seed, day, person.characterId]) ** (1 / weight) }];
   });
   const chosen = candidates.sort((a, b) => b.rank - a.rank)[0];
-  if (chosen && draw([state.seed, day, "visit"]) < VISIT_CHANCE[chosen.kind]) return chosen.person;
+  if (
+    chosen &&
+    (!missedInvitation || chosen.kind === "invited") &&
+    draw([state.seed, day, "visit"]) < VISIT_CHANCE[chosen.kind]
+  )
+    return chosen.person;
+}
+
+/** Carry forward an invited arrival whose stay is still in progress. */
+export function settleMissedInvitedVisit(state: VillageState, from: string, now: Date): void {
+  if (visitingCharacter(state, now) || calendarReplay(state, local(state, now))) return;
+  const at = local(state, now);
+  for (const offset of [-2, -1, 0]) {
+    const start = onDay(at, ARRIVAL, offset);
+    const close = onDay(start, DEPARTURE);
+    const until = onDay(start, DEPARTURE, 2);
+    const arrival = local(state, new Date(Math.max(start.getTime(), Date.parse(from))));
+    if (
+      !(arrival.getTime() < close.getTime()) ||
+      arrival.getTime() >= now.getTime() ||
+      until.getTime() <= trusted(state, now)
+    )
+      continue;
+    // A saved stay on this date owns that day's draw, even if it was subsequently ended.
+    if (
+      state.visitors?.some(({ trip }) => trip && agendaDateKey(local(state, trip.arrivedAt)) === agendaDateKey(start))
+    )
+      continue;
+    const person = potentialArrival(state, arrival, true);
+    if (!person || (person.trip && person.trip.arrivedAt >= start.toISOString())) continue;
+    clearVisitorLodging(state, person);
+    person.trip = { arrivedAt: arrival.toISOString(), leavesAt: until.toISOString() };
+    return;
+  }
 }
 
 function lodgingRoom(state: VillageState, actor: string, choice: NonNullable<VisitorTrip["lodging"]>, at: Date) {

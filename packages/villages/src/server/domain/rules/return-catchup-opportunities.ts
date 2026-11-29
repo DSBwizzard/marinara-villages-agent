@@ -21,6 +21,7 @@ export function returnCatchupOpportunities(
   until: Date,
   limit: number,
   residentsEligible = true,
+  eligible: (opportunity: ResidentPlanningOpportunity) => boolean = () => true,
 ): { opportunities: ResidentPlanningOpportunity[]; reason: string } {
   const start = from.getTime(),
     end = until.getTime();
@@ -146,15 +147,16 @@ export function returnCatchupOpportunities(
     }
     day.setDate(day.getDate() + 1);
   }
-  let chosen = candidates.slice(0, cap).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
-  if (residentsEligible && captured.narrative?.situations.some((row) => row.status === "active")) {
+  const supported = candidates.filter(eligible);
+  let chosen = supported.slice(0, cap).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  if (captured.narrative?.situations.some((row) => row.status === "active")) {
     chosen = [];
     let lane = preferredActivityLane(captured);
     const width = (end - windowStart) / cap;
     for (let index = 0; index < cap; index++) {
       const left = windowStart + index * width,
         right = left + width;
-      const resident = candidates.find(
+      const resident = supported.find(
         (row) =>
           Date.parse(row.startsAt) >= left &&
           Date.parse(row.startsAt) < right &&
@@ -176,7 +178,8 @@ export function returnCatchupOpportunities(
             facts: ["An independently grounded world opportunity within the saved departure interval."],
           }
         : null;
-      const selected = lane === "world" ? (world ?? resident) : (resident ?? world);
+      const supportedWorld = world && eligible(world) ? world : null;
+      const selected = lane === "world" ? (supportedWorld ?? resident) : (resident ?? supportedWorld);
       if (selected) {
         chosen.push(selected);
         lane = selected.kind === "world" ? "resident" : "world";
@@ -184,7 +187,8 @@ export function returnCatchupOpportunities(
     }
     chosen.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   }
-  if (candidates.length > chosen.length) omissions.add("Further opportunities exceeded the remaining allowance.");
+  if (supported.length !== candidates.length) omissions.add("Some departure evidence changed.");
+  if (supported.length > chosen.length) omissions.add("Further opportunities exceeded the remaining allowance.");
   return {
     opportunities: chosen,
     reason: [

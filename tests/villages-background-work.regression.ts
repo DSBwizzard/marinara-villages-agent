@@ -1,6 +1,9 @@
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
 import assert from "node:assert/strict";
+import Fastify from "fastify";
+import { registerBackgroundRoutes } from "../packages/villages/src/server/features/background/routes.js";
+import { agendaFixture } from "./helpers/agenda.fixture.js";
 import type { BackgroundInput } from "../packages/villages/src/server/domain/models/background-model.js";
 import { connectionFailureKind } from "../packages/villages/src/server/domain/rules/connection-failure.js";
 import {
@@ -10,6 +13,7 @@ import {
 import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 import { captureReturnContext } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
 import { returnCaptureRevision } from "../packages/villages/src/server/domain/rules/return-capture-revision.js";
+import { ReturnOpportunityUnavailable } from "../packages/villages/src/server/domain/rules/return-catchup-authority.js";
 import { admitNarrative, ensureNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
 import { villageNow } from "../packages/villages/src/server/adapters/time/clock-gate.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
@@ -20,7 +24,9 @@ import {
   readVillageState,
 } from "../packages/villages/src/server/features/world/village-store.js";
 import {
+  backgroundJobSnapshot,
   backgroundWorkSummaries,
+  decidingAutomaticRetry,
   cancelReturnCatchup,
   hasVillagePresence,
   queueBackgroundJob,
@@ -54,6 +60,8 @@ let holdRequestCount = false;
 let releaseRequestCount: (() => void) | null = null;
 let holdAutomaticGeneration = false;
 let releaseAutomaticGeneration: (() => void) | null = null;
+let holdAutomaticDecision = false;
+let releaseAutomaticDecision: (() => void) | null = null;
 const documents = {
   async list(packageId: string, kind: string) {
     return structuredClone([...rows.values()].filter((row) => row.packageId === packageId && row.kind === kind));
@@ -120,6 +128,12 @@ const documents = {
     if (!row || row.revision !== input.expectedRevision) return null;
     const next = { ...row, ...structuredClone(input), revision: row.revision + 1 };
     rows.set(input.id, next);
+    if (holdAutomaticDecision && next.data?.subjectId === "a" && next.data?.status === "failed") {
+      holdAutomaticDecision = false;
+      await new Promise<void>((resolve) => {
+        releaseAutomaticDecision = resolve;
+      });
+    }
     return next;
   },
   async remove(_packageId: string, id: string, revision: number) {
@@ -324,6 +338,8 @@ async function reset() {
   releaseRequestCount = null;
   holdAutomaticGeneration = false;
   releaseAutomaticGeneration = null;
+  holdAutomaticDecision = false;
+  releaseAutomaticDecision = null;
   now = 0;
   await mutateVillageState((state) => {
     Object.assign(state, defaultVillageState());
@@ -443,20 +459,39 @@ async function main() {
     assert.equal(completedAuto.data.automaticRetryUsed, true);
 
     await reset();
+    await mutateVillageState((state) => {
+      state.villagers.find((resident) => resident.characterId === "a")!.agenda = agendaFixture({
+        personalizationPending: true,
+      });
+    });
     await villageBackgroundPresence("automatic-pause", true);
     responsePlans.set("automatic-pause", [
       { content: "", finishReason: "stop" },
       { content: "must not dispatch", finishReason: "stop" },
     ]);
     holdAutomaticGeneration = true;
+    holdAutomaticDecision = true;
+    const catchupApp = Fastify();
+    registerBackgroundRoutes(catchupApp);
     try {
       await queueBackgroundJob(work("a", ["automatic-pause"], false));
+      await until(() => !!releaseAutomaticDecision);
+      const failedJob = await backgroundJobSnapshot("agenda", "a");
+      assert(
+        failedJob && decidingAutomaticRetry(failedJob),
+        "A persisted failure still belongs to its live retry decision.",
+      );
+      releaseAutomaticDecision?.();
       await until(() => !!releaseAutomaticGeneration);
+      const showingRetry = await catchupApp.inject("/background/catchup");
+      assert.equal(showingRetry.statusCode, 200, showingRetry.body);
+      assert.equal(showingRetry.json().agenda.automaticRetryReason, "The planner returned an empty reply.");
       failStep = "configuration-stop";
       failure = "401 Invalid API key";
       await queueBackgroundJob(work("b", [failStep]));
       await until(() => [...rows.values()].some((row) => row.kind === "background-connection"));
     } finally {
+      releaseAutomaticDecision?.();
       releaseAutomaticGeneration?.();
     }
     await settleBackgroundWork();
@@ -472,6 +507,14 @@ async function main() {
     assert.equal(pausedAutomatic.data.finite, false, "Automatic retry does not grant deliberate-run admission.");
     assert.equal(pausedAutomatic.data.retrying, false);
     assert.equal(pausedAutomatic.data.automaticRetryUsed, true);
+    try {
+      const held = (await catchupApp.inject("/background/catchup")).json().agenda;
+      assert.equal(held.automaticRetryReason, undefined, "A paused connection ends the active retry display.");
+      assert.equal(held.failure.expectedAttempt, pausedAutomatic.data.attempt);
+      assert.equal(held.failure.expectedInstanceId, pausedAutomatic.data.instanceId);
+    } finally {
+      await catchupApp.close();
+    }
 
     for (const cause of ["invalid_json", "missing_result", "duplicate_result"] as const) {
       await reset();
@@ -1105,10 +1148,11 @@ async function main() {
       }
     }
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "balanced";
       state.eventAttempts = undefined;
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1146,11 +1190,36 @@ async function main() {
       valid: () => true,
       apply() {},
     });
+    await reset();
+    const departure = captureReturnContext(await readVillageState({ memories: true }), villageNow());
+    await mutateVillageState((state) => {
+      state.backgroundPace = "balanced";
+      state.returnCatchup = {
+        batch: { id: "return-batch", status: "running", opportunityLimit: 6, budgetDate: localDateKey(villageNow()) },
+      };
+    });
+    await villageBackgroundPresence("damaged-return", true);
+    await queueWorldWork("damaged-departure", true);
+    await settleBackgroundWork();
+    const parked = await summary("damaged-departure");
+    assert.equal(parked.status, "paused");
+    assert.equal(parked.requests, 0);
+    await mutateVillageState((state) => {
+      state.returnCatchup!.capture = departure;
+    });
+    await recoverBackgroundWork();
+    await settleBackgroundWork();
+    const resumed = await summary("damaged-departure");
+    assert.equal(resumed.status, "completed");
+    assert.equal(resumed.instanceId, parked.instanceId, "Departure recovery keeps the saved request identity.");
+    assert.equal(resumed.requests, 1);
+
     for (const failedStep of ["world-gm"]) {
       await reset();
-      await mutateVillageState((state) => {
+      await mutateVillageMemoryState((state) => {
         state.backgroundPace = "balanced";
         state.returnCatchup = {
+          capture: captureReturnContext(state, villageNow()),
           batch: {
             budgetDate: localDateKey(villageNow()),
             opportunityLimit: 6,
@@ -1176,9 +1245,10 @@ async function main() {
       );
     }
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "balanced";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1212,9 +1282,10 @@ async function main() {
     assert.equal((await summary("principal-cap")).requests, 1);
     assert.deepEqual(calls, ["world-gm"], "A second principal request cannot be purchased");
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "balanced";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1236,9 +1307,10 @@ async function main() {
     assert.equal(effects.includes("return-late"), false, "A late response cannot apply after cancellation.");
     assert.equal((await readVillageState()).eventAttempts!.attempts.length, 2, "Cancelled dispatch remains charged.");
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1277,9 +1349,10 @@ async function main() {
     await settleBackgroundWork();
     assert.equal(calls.includes("retry-over-budget"), false, "A retry cannot bypass an exhausted daily allowance.");
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1322,9 +1395,10 @@ async function main() {
       "An explicitly undispatched cancellation needs no recovery history.",
     );
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1359,9 +1433,10 @@ async function main() {
       "Visibility resumes the unstarted request without explicit retry.",
     );
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1391,9 +1466,10 @@ async function main() {
     await settleBackgroundWork();
     assert.ok(calls.includes("hidden-during-count"), "The unstarted request resumes after visibility returns.");
     await reset();
-    await mutateVillageState((state) => {
+    await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
@@ -1413,7 +1489,11 @@ async function main() {
         });
         return {};
       },
-      valid: (state) => state.setting !== "Source changed after response storage",
+      valid(state) {
+        if (state.setting === "Source changed after response storage")
+          throw new ReturnOpportunityUnavailable("The captured source changed.");
+        return true;
+      },
       apply() {
         throw new Error("An obsolete source cannot apply");
       },
@@ -1436,6 +1516,7 @@ async function main() {
     await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";
       state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,
