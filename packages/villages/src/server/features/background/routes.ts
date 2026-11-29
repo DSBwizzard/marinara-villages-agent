@@ -25,6 +25,8 @@ import {
 } from "./return-catchup.js";
 import { readVillageSnapshot } from "../world/village-store.js";
 import type { AgendaCatchupView } from "../../../shared/contracts/village.js";
+import { supportWorkDiagnostic } from "../../domain/rules/work-failure.js";
+import { backgroundRecoveryState } from "../../domain/rules/work-recovery.js";
 
 export function registerBackgroundRoutes(engine: FastifyInstance) {
   const app = engine;
@@ -81,6 +83,9 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
               id: job.id,
               expectedAttempt: job.attempt,
               expectedInstanceId: job.instanceId,
+              diagnostic: supportWorkDiagnostic(reason) ?? {
+                code: job.status === "interrupted" ? "WORK_INTERRUPTED" : "WORK_FAILED",
+              },
             },
           }
         : {}),
@@ -107,6 +112,14 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       completed: batch.records?.filter((row) => ["settled", "rejected"].includes(row.status)).length ?? 0,
       total: batch.records?.length ?? 0,
       issue: batch.status === "failed" ? (current ? (job ? "generation" : "preparation") : "authority") : null,
+      ...(batch.status === "failed"
+        ? {
+            diagnostic: supportWorkDiagnostic(job?.failure) ?? {
+              code: job ? "WORK_FAILED" : current ? "WORK_PREPARATION_FAILED" : "WORLD_ACTION_BLOCKED",
+            },
+            ...(job && backgroundRecoveryState(job) === "recoverable" ? { savedWork: true as const } : {}),
+          }
+        : {}),
     };
   }
   app.post<{ Body: { sessionId?: unknown; visible?: unknown } }>("/background/presence", async (request, reply) => {

@@ -1,3 +1,5 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { requestNotice, type SupportNotice } from "../../shared/support-report.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MailboxMutation, MailboxView, PersonalLetter } from "../../../shared/contracts/mailbox.js";
 import type { VillageSnapshot } from "../../../shared/contracts/village.js";
@@ -203,7 +205,7 @@ export function Mailbox({
   const [recipient, setRecipient] = useState("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | SupportNotice>("");
   const [loadError, setLoadError] = useState("");
   const [readError, setReadError] = useState("");
   const [readAttempt, setReadAttempt] = useState(0);
@@ -488,12 +490,14 @@ export function Mailbox({
       savedDraftKey = draftKey;
     setBusy(true);
     setError("");
+    let stored = false;
     try {
       const next = await request<MailboxMutation>("/mailbox/threads", {
         method: "POST",
         body: JSON.stringify(identity),
       });
       if (epoch !== uiEpoch.current || next.scope !== scope) return;
+      stored = true;
       if (sendIdentities.current.get(key) === requestId) sendIdentities.current.delete(key);
       setDrafts((current) =>
         current[savedDraftKey] === identity.text ? { ...current, [savedDraftKey]: "" } : current,
@@ -506,7 +510,14 @@ export function Mailbox({
         if (folder === "sent" && !cursor) await refreshLatest.current();
       }
     } catch (cause) {
-      if (epoch === uiEpoch.current) setError(cause instanceof Error ? cause.message : "Letter could not be saved.");
+      if (epoch === uiEpoch.current) {
+        const notice = requestNotice(
+          cause,
+          "sendLetter",
+          stored ? "Couldn’t refresh Sent." : "Couldn’t confirm the letter save. Check Sent before trying again.",
+        );
+        setError(stored ? { ...notice, outcome: "saved" } : notice);
+      }
     } finally {
       if (epoch === uiEpoch.current) setBusy(false);
     }
@@ -605,9 +616,7 @@ export function Mailbox({
 
       `}</style>
         {error || loadError ? (
-          <p className="villages-letter-error" role="alert">
-            {error || loadError}
-          </p>
+          <ErrorNotice action="mailbox" message={error || loadError} className="villages-letter-error" />
         ) : null}
         <div className="villages-letter-layout" data-detail={detail}>
           <nav className="villages-letter-list" aria-label="Letters">
@@ -659,7 +668,12 @@ export function Mailbox({
               {view?.recoveryTotal ? <h4>Recovery</h4> : null}
               {(view?.recovery ?? []).map((row) => (
                 <article key={row.messageId}>
-                  <p>{row.label}</p>
+                  <ErrorNotice
+                    action="processLetter"
+                    message={row.label}
+                    diagnostic={row.processingDiagnostic}
+                    outcome="letterKept"
+                  />
                   <div className="villages-letter-actions">
                     <button
                       type="button"
@@ -872,7 +886,12 @@ export function Mailbox({
                 {selected.keepsake ? (
                   <KeepsakeCard key={scope + selected.keepsake.id} gift={selected.keepsake} scope={scope} />
                 ) : null}
-                {selected.message.error ? <p role="status">{selected.message.error}</p> : null}
+                <ErrorNotice
+                  action={selected.message.processingDiagnostic ? "processLetter" : "mailbox"}
+                  message={selected.message.error ?? ""}
+                  outcome={selected.message.processingDiagnostic ? "letterKept" : undefined}
+                  diagnostic={selected.message.processingDiagnostic}
+                />
                 <div className="villages-letter-actions">
                   {selected.message.fromId !== "player" &&
                   selected.message.read &&

@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useState } from "react";
 import { MAX_IDENTITY_DESCRIPTION_LENGTH } from "../../../shared/contracts/resident-description.js";
 import type { VillageSnapshot, VillageVillagerView } from "../../../shared/contracts/village.js";
@@ -63,7 +64,7 @@ export function IdentityDescriptionEditor({
           onChange={(event) => setDraft({ ...draft, text: event.target.value })}
         />
       </label>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="person" message={error} /> : null}
       <div className={`${ELEMENT_TAG}-row`}>
         <button type="submit" disabled={busy}>
           {busy ? "Saving…" : "Save"}

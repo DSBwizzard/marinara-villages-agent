@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
 import type { RelationshipInspectView } from "../../../shared/contracts/relationships.js";
 import type { VillageSnapshot } from "../../../shared/contracts/village.js";
@@ -49,7 +50,7 @@ export function StartingHistoryPreparation({
           {ready ? "Ready" : active ? "Preparing" : "Needs review"}
         </p>
       </div>
-      {!ready && work?.error ? <p role="alert">{work.error}</p> : null}
+      {!ready && work?.error ? <ErrorNotice action="preparation" message={work.error} /> : null}
       {!ready && missing && retryMissing && !view?.conflicts.length ? (
         <button type="button" onClick={() => void retryMissing()}>
           Retry starting history
@@ -112,7 +113,7 @@ export function StartingHistoryPreparation({
           )}
         </details>
       ) : null}
-      {error && !ready ? <p role="alert">{error}</p> : null}
+      {error && !ready ? <ErrorNotice action="preparation" message={error} /> : null}
     </section>
   );
 }

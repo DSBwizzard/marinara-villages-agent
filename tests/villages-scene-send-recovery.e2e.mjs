@@ -468,12 +468,12 @@ await withBrowser(browser, async () => {
     await expect(failedMessage).toContainText("The AI described a sound the game couldn’t place in the Scene.");
     await expect(failedMessage).not.toContainText("invalid narrated sound");
     await expect(failurePanel).not.toContainText("send-recovery");
-    await failurePanel.getByRole("button", { name: "Copy Discord report", exact: true }).click();
-    await expect(failurePanel.getByText("Anonymous report copied.")).toBeVisible();
+    await failurePanel.getByRole("button", { name: "Copy error report", exact: true }).click();
+    await expect(failurePanel.getByText("Error report copied.")).toBeVisible();
     const copied = await page.evaluate(() => window.copiedSceneError);
     assert.match(copied, /Send message\nRequest: POST \/api\/villages\/rooms\/turn\nResult: HTTP 400/u);
     assert.match(copied, /Cause: missing_result/u);
-    assert.match(copied, /Saved request: interrupted · stage turn-reply/u);
+    assert.match(copied, /Saved request: interrupted, stage turn-reply/u);
     assert(!copied.includes(turns[0].submissionId));
     assert.doesNotMatch(copied, /send-recovery|failed-attempt|The Mill|Original draft|Original error/u);
     await page.screenshot({ path: `.build-tmp/scene-status/friendly-error-${mobile ? "mobile" : "desktop"}.png` });

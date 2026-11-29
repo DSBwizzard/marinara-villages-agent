@@ -157,11 +157,10 @@ function fixture(owner: string) {
   ];
   const changes = await f.service.readSceneChanges("same");
   assert.deepEqual(changes.unresolved[0].diagnostic?.checks, [
-    { code: "unrecognized_keys", path: ["effects"] },
     { code: "unrecognized_keys", path: ["?"] },
     { code: "missing_continuity_text", path: ["text"] },
   ]);
-  assert.doesNotMatch(JSON.stringify(changes), /private-key/);
+  assert.doesNotMatch(JSON.stringify(changes.unresolved[0].diagnostic), /effects|private-key/);
 }
 
 {
@@ -215,12 +214,11 @@ function fixture(owner: string) {
   assert.deepEqual(JSON.parse(JSON.stringify(page.unresolved[0].diagnostic)), {
     checks: [
       { code: "invalid_format", path: ["segment"] },
-      { code: "invalid_type", path: ["source", 0, "?"] },
       { code: "invalid_union", path: ["source", 0] },
+      { code: "invalid_type", path: ["source", 0, "?"] },
     ],
     rejected: 2,
     parseStatus: "complete",
-    responseLength: 250,
     requestedOutputTokens: 320,
   });
   const next = await f.service.readSceneChanges("same", page.nextCursor, 1);

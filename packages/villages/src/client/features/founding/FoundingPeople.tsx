@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useState } from "react";
 import type { SetupVenueDraft } from "../../shared/types.js";
 import { foundingAccess } from "./founding-access.js";
@@ -56,7 +57,7 @@ function HomeEditor({
           onZone={setSleep}
         />
       </div>
-      {problem && <p role="alert">{problem}</p>}
+      {problem && <ErrorNotice action="person" message={problem} />}
       <div className="villages-manage-actions">
         <button type="button" onClick={onBack}>
           Cancel

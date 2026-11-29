@@ -7,7 +7,13 @@ export type FoundingWorkspaceState = {
   venueBrief?: string;
   addVenueBrief?: string;
   venueBriefs?: Record<string, string>;
-  venueReview?: { baseline: string; venues: VillageVenue[]; sourceKey?: string; replaceAll?: boolean };
+  venueReview?: {
+    baseline: string;
+    venues: VillageVenue[];
+    sourceKey?: string;
+    replaceAll?: boolean;
+    artworkDiagnostic?: import("../../../shared/contracts/support-diagnostic.js").SupportDiagnostic;
+  };
   lore?: import("../../../shared/contracts/lore.js").LoreUse[];
   mapLore?: import("../../../shared/contracts/lore.js").LoreUse[];
   settingBrief?: string;

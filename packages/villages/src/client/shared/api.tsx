@@ -1,6 +1,7 @@
 import { API_PATH } from "./constants.js";
 import { normalizeVillageSnapshot } from "./villages-snapshot-normalization";
 import type { SceneFailureMetadata } from "../../shared/contracts/scene-failure-diagnostic.js";
+import { readSupportDiagnostic, type SupportDiagnostic } from "../../shared/contracts/support-diagnostic.js";
 
 /**
  * Where the Engine keeps the admin secret this browser was given.
@@ -81,6 +82,7 @@ export class VillageApiError extends Error {
     readonly status: number,
     readonly code?: string,
     readonly sceneFailure?: SceneFailureMetadata,
+    readonly supportDiagnostic?: SupportDiagnostic,
   ) {
     super(message);
     this.name = "VillageApiError";
@@ -90,6 +92,15 @@ export class VillageApiError extends Error {
 const requestFailures = new WeakMap<Error, { method: string; path: string; elapsedMs: number }>();
 export function villageRequestFailure(error: unknown) {
   return error instanceof Error ? requestFailures.get(error) : undefined;
+}
+
+function recordRequestFailure(cause: unknown, path: string, init: RequestInit | undefined, started: number) {
+  if (cause instanceof Error)
+    requestFailures.set(cause, {
+      method: init?.method?.toUpperCase() ?? "GET",
+      path: path.split("?")[0]!,
+      elapsedMs: Math.round(performance.now() - started),
+    });
 }
 
 export function invalidatesRead(cause: unknown): boolean {
@@ -119,8 +130,14 @@ function requestRefusal(payload: unknown, status: number, fallback: string): Err
   if (status === 403 && (code === "ADMIN_REQUIRED" || (!code && /admin[-_ ]?secret/iu.test(message)))) {
     return new VillageApiError(`${PRIVILEGED_ACCESS_HINT} (${message})`, status, code);
   }
-  const details = payload as { sceneFailure?: SceneFailureMetadata } | null;
-  return new VillageApiError(message, status, code, details?.sceneFailure);
+  const details = payload as { sceneFailure?: SceneFailureMetadata; supportDiagnostic?: unknown } | null;
+  return new VillageApiError(
+    message,
+    status,
+    code,
+    details?.sceneFailure,
+    readSupportDiagnostic(details?.supportDiagnostic),
+  );
 }
 
 function requestContext(path: string, init?: RequestInit): string {
@@ -218,12 +235,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     return normalizeVillageSnapshot(await readApiResponse(response, url, init)) as T;
   } catch (cause) {
-    if (cause instanceof Error)
-      requestFailures.set(cause, {
-        method: init?.method?.toUpperCase() ?? "GET",
-        path: url.split("?")[0]!,
-        elapsedMs: Math.round(performance.now() - started),
-      });
+    recordRequestFailure(cause, url, init, started);
     throw cause;
   }
 }
@@ -250,18 +262,24 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
  * player somebody they had already re-dressed.
  */
 export async function requestHost<T>(path: string, init?: RequestInit): Promise<T> {
-  let response: Response;
+  const started = performance.now();
   try {
-    response = await fetch(path, {
-      cache: "no-store",
-      credentials: "same-origin",
-      ...init,
-      headers: villagesRequestHeaders(init),
-    });
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        cache: "no-store",
+        credentials: "same-origin",
+        ...init,
+        headers: villagesRequestHeaders(init),
+      });
+    } catch (cause) {
+      return connectionFailure(cause, path, init);
+    }
+    return (await readApiResponse(response, path, init)) as T;
   } catch (cause) {
-    return connectionFailure(cause, path, init);
+    recordRequestFailure(cause, path, init, started);
+    throw cause;
   }
-  return (await readApiResponse(response, path, init)) as T;
 }
 
 export function messageFrom(cause: unknown, fallback: string): string {

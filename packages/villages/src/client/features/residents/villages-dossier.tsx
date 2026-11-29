@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { VillageIcon } from "../../shared/VillageIcon.js";
 import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { ResidentSignature, ResidentSignatureImage } from "../../../shared/helpers/resident-signature.js";
@@ -393,18 +394,14 @@ export function VillagerDossier({
                 tabIndex={0}
                 aria-label={`${titles[section]} reading area`}
               >
-                {error ? (
-                  <p role="alert" className={`${P}-dossier-warning`}>
-                    {error}
-                  </p>
-                ) : null}
+                {error ? <ErrorNotice action="person" className={`${P}-dossier-warning`} message={error} /> : null}
                 {readError ? (
-                  <p role="alert">
-                    {readError}{" "}
+                  <div>
+                    <ErrorNotice action="person" message={readError} outcome="readFailed" />
                     <button type="button" onClick={() => setRevision(revision + 1)}>
                       Retry profile
                     </button>
-                  </p>
+                  </div>
                 ) : null}
                 {!villager ? (
                   <Sheet title="This villager has moved out">

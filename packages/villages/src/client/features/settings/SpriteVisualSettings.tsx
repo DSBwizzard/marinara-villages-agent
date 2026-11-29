@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useMemo, useState } from "react";
 import type { VillageSnapshot } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
@@ -105,11 +106,7 @@ export function SpriteVisualSettings({
           </small>
         </div>
       ))}
-      {error ? (
-        <p className={`${ELEMENT_TAG}-error`} role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <ErrorNotice action="settings" message={error} className={`${ELEMENT_TAG}-error`} /> : null}
     </section>
   );
 }

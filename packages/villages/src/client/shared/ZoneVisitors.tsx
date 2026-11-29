@@ -1,3 +1,4 @@
+import { ErrorNotice } from "./ErrorNotice.js";
 import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import type { ZoneAccessMode, ZoneAccessPolicy, ZoneVisitorHours } from "../../shared/helpers/venue-access.js";
@@ -101,7 +102,7 @@ export function ZoneVisitors({
           Schedule
         </button>
       </div>
-      {!open && error && <p role="alert">{error}</p>}
+      {!open && error && <ErrorNotice action="person" message={error} />}
       {open && (
         <SchedulePopup
           title="Schedule"
@@ -148,7 +149,7 @@ export function ZoneVisitors({
               {scheduled && <HoursEditor hours={periods} change={setPeriods} />}
             </fieldset>
           </div>
-          {error && <p role="alert">{error}</p>}
+          {error && <ErrorNotice action="person" message={error} />}
           <footer>
             <button type="button" disabled={busy} onClick={() => setOpen(false)}>
               {policy ? "Cancel" : "Close"}

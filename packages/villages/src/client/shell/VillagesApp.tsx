@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../shared/ErrorNotice.js";
 import { ConfirmationProvider } from "../shared/confirmation.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ExplorationScreen } from "../features/exploration/ExplorationScreen.js";
@@ -454,14 +455,18 @@ type VillageScreenProps = {
 
 function VillageScreen(props: VillageScreenProps) {
   const { controller } = props;
-  const { room, sceneRestoration, snapshot, screen, error, loadSnapshot } = controller;
+  const { room, sceneRestoration, snapshot, screen, error, loadSnapshot, snapshotFailure } = controller;
 
   if (!snapshot || (!snapshot.isFounded && screen === "home")) {
     if (!error) return null;
     return (
       <div className={ELEMENT_TAG + "-root"}>
-        <section className={ELEMENT_TAG + "-panel"} role="alert">
-          <p>{error}</p>
+        <section className={ELEMENT_TAG + "-panel"}>
+          <ErrorNotice
+            action="open"
+            message={snapshotFailure?.message === error ? snapshotFailure : error}
+            outcome="readFailed"
+          />
           <button type="button" className={ELEMENT_TAG + "-button"} onClick={() => void loadSnapshot()}>
             Try again
           </button>
@@ -474,11 +479,14 @@ function VillageScreen(props: VillageScreenProps) {
     if (sceneRestoration.status !== "error") return null;
     return (
       <div className={ELEMENT_TAG + "-root"}>
-        <section className={ELEMENT_TAG + "-panel"} role="alert">
-          <p>Could not check your Scene.</p>
-          <p className={ELEMENT_TAG + "-error"} style={{ overflowWrap: "anywhere" }}>
-            {sceneRestoration.error}
-          </p>
+        <section className={ELEMENT_TAG + "-panel"}>
+          <ErrorNotice
+            action="scene"
+            className={ELEMENT_TAG + "-error"}
+            message={sceneRestoration.error || "Couldn’t check the Scene."}
+            outcome="readFailed"
+            style={{ overflowWrap: "anywhere" }}
+          />
           <button type="button" className={ELEMENT_TAG + "-button"} onClick={sceneRestoration.retry}>
             Retry Scene check
           </button>
@@ -579,7 +587,7 @@ function VillageDestinations({ controller, daylight, people, openMapVenue, arriv
             <>
               <MenuAppearanceField settings={controller.spriteVisualSettings} disabled={controller.busy} compact />
               {controller.spriteVisualSettings.error ? (
-                <p role="alert">{controller.spriteVisualSettings.error}</p>
+                <ErrorNotice action="settings" message={controller.spriteVisualSettings.error} />
               ) : null}
             </>
           }

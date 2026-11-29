@@ -1,6 +1,7 @@
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
 import { z } from "zod";
 import type { SceneHistoryPage } from "../../../shared/contracts/scene-history.js";
+import { describeSceneReplyValidation } from "./error-details.js";
 import {
   SCENE_PLAYBACK_CURSOR_STALE,
   type ScenePlaybackWindow,
@@ -272,7 +273,7 @@ export function createSceneQueryService({
         })
       : reply.lines;
     return {
-      ...publicSceneAuthority(scene),
+      ...publicSceneAuthority(scene, describeSceneReplyValidation),
       ...(active ? { liveReplyId: reply.id } : {}),
       lines: active ? currentLines : lines,
       playback,

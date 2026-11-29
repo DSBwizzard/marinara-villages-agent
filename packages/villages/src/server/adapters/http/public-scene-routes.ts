@@ -19,7 +19,8 @@ export function publicSceneRoutes(
       const wrapped: VillageRouteHandler = async (request, reply) => {
         const work = async () => {
           const blocked = await guard?.(method, path, request.body);
-          if (blocked) return reply.code(409).send({ error: blocked });
+          if (blocked)
+            return reply.code(409).send({ error: blocked, supportDiagnostic: { code: "WORLD_ACTION_BLOCKED" } });
           const result = await handler(request, reply);
           if (result && typeof result === "object") {
             const payload = result as Record<string, unknown>;
@@ -42,7 +43,11 @@ export function publicSceneRoutes(
         };
         const key = `${method} ${path}`;
         const run = () => (clockIndependentRoutes.includes(key) ? work() : withVillageClockWork(work));
-        return repairIndependentRoutes.includes(key) ? run() : withRepairWork(run);
+        try {
+          return await (repairIndependentRoutes.includes(key) ? run() : withRepairWork(run));
+        } catch (error) {
+          return fail(reply, error, `${method} ${path}`);
+        }
       };
       return owner ? owner.bind(wrapped) : wrapped;
     };

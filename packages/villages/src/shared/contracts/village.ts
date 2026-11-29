@@ -133,6 +133,8 @@ export type BackgroundWork = {
   tokens: number | null;
   error: string;
   connectionPaused: boolean;
+  supportDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
+  savedWork?: true;
   updatedAt?: string;
   failedAt?: string;
   failure?: {
@@ -152,6 +154,8 @@ export type ReturnCatchupView = {
   completed: number;
   total: number;
   issue: "preparation" | "generation" | "authority" | null;
+  diagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
+  savedWork?: true;
 };
 
 export type AgendaCatchupView = {
@@ -164,6 +168,7 @@ export type AgendaCatchupView = {
     id: string;
     expectedAttempt: number;
     expectedInstanceId: string;
+    diagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   };
 };
 
@@ -790,6 +795,7 @@ export type SceneView = {
   /** Active lines contain one complete published reply, or the latest arrival. */
   liveReplyId?: string;
   replyWarning?: "expression" | "detail";
+  replyWarningDiagnostic?: import("./scene-failure-diagnostic.js").SceneFailureDiagnostic;
   playback: Omit<import("./scene-playback.js").ScenePlaybackWindow, "lines" | "participants">;
   latestTurn?: { id: string; at: string; published: boolean };
   retryReply?: { token: string };

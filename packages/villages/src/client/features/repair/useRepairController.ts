@@ -16,6 +16,7 @@ import type {
 import { REPAIR_NO_CHANGES } from "../../../shared/contracts/repair.js";
 import { repairClockMinutes } from "../../../shared/helpers/repair-clock.js";
 import { request, messageFrom, VillageApiError } from "../../shared/api.js";
+import { requestNotice, type SupportNotice } from "../../shared/support-report.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 
 type Draft = {
@@ -29,6 +30,12 @@ type Section = RepairPersonSection | RepairWorldSection;
 type RecordTopic = RepairTopic | "all";
 type AgendaPick = { index: number | "new"; token?: string };
 type View = "hub" | "loading" | "list" | "edit" | "review" | "restored" | "history" | "checkpoints";
+
+class RepairRefreshError extends Error {
+  constructor(cause: unknown) {
+    super("Couldn’t refresh this page. Try again.", { cause });
+  }
+}
 
 function sameFieldValue({ key, type, value, multiline }: RepairField, next: RepairValue) {
   if (next === value) return true;
@@ -66,7 +73,12 @@ export function useRepairController(
     [review, setReview] = useState<RepairReview | null>(null);
   const [draftActions, setDraftActions] = useState<Record<string, string>>({});
   const [memoryState, setMemoryState] = useState("remembered");
-  const [failure, setFailure] = useState<{ message: string; field?: string; noChanges?: boolean }>(),
+  const [failure, setFailure] = useState<{
+      message: string;
+      field?: string;
+      noChanges?: boolean;
+      report?: SupportNotice;
+    }>(),
     [busy, setBusy] = useState(false),
     [saving, setSaving] = useState(false),
     [query, setQuery] = useState("");
@@ -189,12 +201,17 @@ export function useRepairController(
     try {
       await fn(ticket);
     } catch (cause) {
-      if (current(ticket))
+      if (current(ticket)) {
+        const message = messageFrom(cause, "Couldn’t complete the repair.");
+        const report = requestNotice(cause instanceof RepairRefreshError ? cause.cause : cause, "repair", message);
+        if (cause instanceof RepairRefreshError) report.outcome = "saved";
         setFailure({
-          message: messageFrom(cause, "The repair could not be completed."),
+          message,
+          report,
           field: cause instanceof VillageApiError ? /^repair-field:(.+)$/u.exec(cause.code ?? "")?.[1] : undefined,
           noChanges: cause instanceof VillageApiError && cause.code === REPAIR_NO_CHANGES,
         });
+      }
     } finally {
       if (operation.current === id) setBusy(false);
     }
@@ -568,8 +585,7 @@ export function useRepairController(
               }
             }
           } catch (cause) {
-            if (review.kind !== "restore")
-              throw new Error("Changes saved. Could not refresh this page. Try again.", { cause });
+            if (review.kind !== "restore") throw new RepairRefreshError(cause);
             throw cause;
           }
         };
@@ -665,6 +681,7 @@ export function useRepairController(
     review,
     canReview,
     error: failure?.noChanges ? "" : (failure?.message ?? ""),
+    errorReport: failure?.noChanges ? undefined : failure?.report,
     errorField: failure?.field,
     busy,
     saving,

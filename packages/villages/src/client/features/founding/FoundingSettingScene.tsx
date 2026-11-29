@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { foundingConnectionUnavailable } from "./suggestion-request.js";
 import { FOUNDING_SETTING_BRIEF_LIMIT } from "../../../shared/contracts/founding.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -268,11 +269,15 @@ export function FoundingSettingScene({
     </>
   );
   const errorNotice = error ? (
-    <p role="alert">
-      {foundingConnectionUnavailable(error, request?.failureCode)
-        ? "The System connection is unavailable. Choose another connection or review it in Engine."
-        : error}
-    </p>
+    <ErrorNotice
+      action="founding"
+      message={
+        foundingConnectionUnavailable(error, request?.failureCode)
+          ? "Couldn’t use the System connection. Choose another connection or review it in Engine."
+          : error
+      }
+      diagnostic={request?.failureCode === "AI_CONNECTION_NOT_CONFIGURED" ? { code: request.failureCode } : undefined}
+    />
   ) : null;
   const dismiss =
     waitingForMari && !setupSuggestionsBusy ? (

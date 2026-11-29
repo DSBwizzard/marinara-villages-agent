@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
 import type {
   PlaceDetail,
@@ -283,7 +284,7 @@ export function PlacesDirectory({
         </form>
         {busy ? <p role="status">Exploring…</p> : null}
         {noNewPlace ? <p role="status">No new location found.</p> : null}
-        {exploreError || error ? <p role="alert">{exploreError || error}</p> : null}
+        {exploreError || error ? <ErrorNotice action="navigate" message={exploreError || error} /> : null}
         {!page && loading ? <p role="status">Loading…</p> : null}
         {page && page.total === 0 ? (
           <p role="status">{search || filterMap || kind !== "all" ? "No matching locations." : "No locations yet."}</p>

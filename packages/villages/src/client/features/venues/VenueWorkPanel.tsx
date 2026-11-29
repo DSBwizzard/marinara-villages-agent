@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useState, useLayoutEffect, useCallback } from "react";
 import type { VillageVenue } from "../../../shared/contracts/village.js";
 import { venueWorkSchema, workTime, type VenueWork } from "../../../shared/helpers/venue-work.js";
@@ -174,7 +175,7 @@ function WorkEditor({
           </button>
         )}
       </fieldset>
-      {error && <p role="alert">{error}</p>}
+      {error && <ErrorNotice action="venue" message={error} />}
       {notice && <p role="status">{notice}</p>}
     </section>
   );

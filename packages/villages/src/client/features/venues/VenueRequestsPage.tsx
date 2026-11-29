@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import type { VenueRequestsPagePorts } from "./page-contracts.js";
 
@@ -201,9 +202,7 @@ export function renderVenueRequestsPage(ports: VenueRequestsPagePorts) {
           })
       )}
       {settingsError ? (
-        <p className={`${ELEMENT_TAG}-error`} role="alert">
-          {settingsError}
-        </p>
+        <ErrorNotice action="settings" message={settingsError} className={`${ELEMENT_TAG}-error`} />
       ) : null}
     </div>
   );

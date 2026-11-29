@@ -38,6 +38,7 @@ export type FoundingSuggestionsResult = {
   setting?: FoundingSetting;
   entranceImage?: VillageVenueImage;
   imageError?: string;
+  imageDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
 };
 
 export type FoundingSetting = {

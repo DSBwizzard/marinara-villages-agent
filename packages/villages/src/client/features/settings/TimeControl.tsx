@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
 import type { VillageClockView, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
 import type { VillageSnapshot } from "../../../shared/contracts/village.js";
@@ -146,7 +147,7 @@ export function VillageTimeControl({
       </div>
       <p className={`${ELEMENT_TAG}-hint`}>Normal background work may use models. Days are 24 hours.</p>
       {result ? <p role="status">{result}</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="settings" message={error} /> : null}
     </section>
   );
 }

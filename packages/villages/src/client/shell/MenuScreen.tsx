@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../shared/ErrorNotice.js";
 import { useConfirmation } from "../shared/confirmation.js";
 import { useCallback, useState } from "react";
 import { renderProgressDebugPage } from "../features/background/ProgressDebugPage.js";
@@ -224,11 +225,7 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
                 Back to Scene
               </button>
             ) : null}
-            {error ? (
-              <p className={`${ELEMENT_TAG}-error`} role="alert">
-                {error}
-              </p>
-            ) : null}
+            {error ? <ErrorNotice action="open" message={error} className={`${ELEMENT_TAG}-error`} /> : null}
           </header>
 
           {!snapshot && !["index", "general", "advanced"].includes(menuPage) ? (
@@ -307,9 +304,7 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
                 : null}
 
               {settingsError ? (
-                <p className={`${ELEMENT_TAG}-error`} role="alert">
-                  {settingsError}
-                </p>
+                <ErrorNotice action="settings" message={settingsError} className={`${ELEMENT_TAG}-error`} />
               ) : null}
             </div>
           )}

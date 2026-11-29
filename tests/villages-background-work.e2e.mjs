@@ -233,7 +233,7 @@ await withBrowser(browser, async () => {
   if (process.env.VILLAGES_BACKGROUND_SCREENSHOT)
     await page.screenshot({ path: process.env.VILLAGES_BACKGROUND_SCREENSHOT });
   await page.getByRole("button", { name: "Retry unfinished work" }).click();
-  await expect(page.getByRole("alert")).toContainText("Could not reach the server");
+  await expect(page.getByRole("alert").filter({ hasText: "Could not reach the server" })).toBeVisible();
   await page.clock.fastForward(30_000);
   await expect.poll(() => heartbeats.length).toBeGreaterThan(1);
   await page.getByRole("button", { name: "Retry unfinished work" }).click();

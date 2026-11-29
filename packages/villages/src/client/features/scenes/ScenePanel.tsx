@@ -32,6 +32,7 @@ import { NpcSprite, SceneFace } from "./SceneFace.js";
 import type { SceneReadingSession } from "./reading-session.js";
 import { SceneErrorChip, type SceneErrorItem } from "./scene-errors.js";
 import { isSceneConnectionError } from "./scene-error-message.js";
+import { sceneFailureDiagnostic } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { sceneFailure, type SceneFailure } from "./scene-error-report.js";
 import { CardFlipSprite } from "../../shared/CardFlipSprite.js";
 import { useReadingPages } from "../../shared/useReadingPages.js";
@@ -490,7 +491,16 @@ export function RoomPanel({
     errorItems.push({
       id: "optional:" + replyId,
       title: "Scene detail",
-      message: room.replyWarning === "expression" ? "Couldn’t show the expression." : "Couldn’t apply a Scene detail.",
+      message:
+        room.replyWarning === "expression"
+          ? "Couldn’t show the expression."
+          : sceneFailureDiagnostic(room.replyWarningDiagnostic)?.checks.some(
+                ({ code, path }) => code === "required_field_missing" && path[0] === "for",
+              )
+            ? "Skipped a continuity update because it lacked required fields."
+            : "Skipped an update that didn’t pass Scene checks.",
+      publishedWarning: room.replyWarning,
+      diagnostic: room.replyWarningDiagnostic,
     });
   const replyKey = JSON.stringify([worldScope, room.id, room.zoneArrivalId, replyId]);
   const steps = useMemo(
@@ -786,7 +796,6 @@ export function RoomPanel({
           ) : null}
           <SceneErrorChip
             items={errorItems}
-            context={{ sceneStatus: room.status, revision: room.sceneRevision, mobile, draftRetained: !!draft }}
             open={errorsOpen}
             onOpen={(value) => {
               setErrorsOpen(value);

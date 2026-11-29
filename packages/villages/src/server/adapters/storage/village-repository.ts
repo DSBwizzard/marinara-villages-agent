@@ -6,6 +6,7 @@ import { coerceVillageState, defaultVillageState } from "../../domain/decoding/v
 import type { VillageMemoryWrite, VillageRepository } from "../../domain/models/world-repository.js";
 import type { VillageState } from "../../domain/models/world.js";
 import { memoryObject, memoryRequire } from "../../domain/rules/memory-integrity.js";
+import { VillagesRequestError } from "../../domain/rules/errors.js";
 import { VILLAGES_PACKAGE_ID } from "../engine/runtime-host.js";
 import { assertVenueOwnership } from "../operations/operation-context.js";
 import { MAX_WRITE_ATTEMPTS } from "./document-store.js";
@@ -35,7 +36,12 @@ export function readVillageRoot(record: CapabilityDocumentRecord | null) {
   );
   const raw = record.data;
   memoryObject(raw);
-  if (raw.version !== 20) throw new Error("Unsupported Village format. Start a fresh Village.");
+  if (raw.version !== 20)
+    throw new VillagesRequestError(
+      500,
+      "Unsupported Village format. Start a fresh Village.",
+      "VILLAGE_FORMAT_UNSUPPORTED",
+    );
   memoryRequire(!historyFields.some((key) => Object.hasOwn(raw, key)), "history cannot be stored in the Village root");
   readMemoryHead(raw.memoryHead);
   if (raw.sceneRetry !== undefined) {

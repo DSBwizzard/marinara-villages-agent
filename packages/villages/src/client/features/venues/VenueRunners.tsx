@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useState, useLayoutEffect } from "react";
 import { VenuePeoplePicker, type VenuePerson } from "./VenueManage.js";
 import { VenueZoneRow } from "../../shared/VenueNavigation.js";
@@ -69,7 +70,7 @@ export function VenueRunners({
           }
           disabled={disabled || busy}
         />
-        {error && <p role="alert">{error}</p>}
+        {error && <ErrorNotice action="venue" message={error} />}
         <div className="villages-manage-actions">
           <button type="button" onClick={onBack}>
             Cancel

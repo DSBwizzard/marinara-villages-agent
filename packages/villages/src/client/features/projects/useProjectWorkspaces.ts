@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ProjectRoomEdit, VillageVenue, VillageZoneDraft } from "../../../shared/contracts/village.js";
+import type { SupportNotice } from "../../shared/support-report.js";
 export type DraftProjectRoomEdit = ProjectRoomEdit & { version?: string };
 export type ProjectWorkspace = {
   revision: number | undefined;
@@ -11,7 +12,7 @@ export type ProjectWorkspace = {
 
   dirty: boolean;
   busy: boolean;
-  error: string;
+  error: SupportNotice | null;
 };
 export function useProjectWorkspaces(
   key: string,
@@ -40,7 +41,7 @@ export function useProjectWorkspaces(
   const resolveDraft = (stored?: ProjectWorkspace): ProjectWorkspace =>
     stored && (stored.dirty || stored.revision === initial.revision)
       ? stored
-      : { ...initial, busy: stored?.busy ?? false, error: stored?.error ?? "", dirty: false };
+      : { ...initial, busy: stored?.busy ?? false, error: stored?.error ?? null, dirty: false };
   const discard = () => {
     if (!lifetime.current || claims.current.has(key)) return;
     setDrafts((current) => {
@@ -73,7 +74,7 @@ export function useProjectWorkspaces(
     const token = {};
     claims.current.set(key, token);
     field("busy")(true);
-    field("error")("");
+    field("error")(null);
     const current = () => lifetime.current && lastSeed.current === seed && claims.current.get(key) === token;
     return {
       current,

@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import type { ProgressDebugPagePorts } from "./page-contracts.js";
 
@@ -39,11 +40,7 @@ export function renderProgressDebugPage(ports: ProgressDebugPagePorts) {
           ))}
         </section>
       ) : null}
-      {error ? (
-        <p className={`${ELEMENT_TAG}-error`} role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <ErrorNotice action="work" message={error} className={`${ELEMENT_TAG}-error`} /> : null}
     </div>
   );
 }

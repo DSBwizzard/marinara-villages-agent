@@ -32,18 +32,33 @@ const ruleChecks = new Map([
 
 function schemaChecks(value: unknown, depth = 0, parent: unknown[] = []): unknown[] {
   if (!Array.isArray(value)) return [];
-  return value.slice(0, 4).flatMap((value) => {
-    const issue = asRecord(value);
+  const primary: unknown[] = [],
+    alternatives: unknown[] = [];
+  for (const entry of value.slice(0, 4)) {
+    const issue = asRecord(entry);
     const path = [...parent, ...(Array.isArray(issue.path) ? issue.path.slice(0, 6) : [])].slice(0, 6);
     const check = { code: issue.code, path, expected: issue.expected };
     if (depth < 2 && issue.code === "invalid_union" && Array.isArray(issue.errors)) {
       const nested = issue.errors.slice(0, 4).flatMap((branch) => schemaChecks(branch, depth + 1, path));
-      return [...nested, check];
+      const missing = nested.find((entry) => {
+        const row = asRecord(entry);
+        return row.code === "required_field_missing" && Array.isArray(row.path) && row.path.length === path.length;
+      });
+      primary.push(missing ?? check);
+      if (!missing) alternatives.push(...nested);
+    } else if (issue.code === "unrecognized_keys") {
+      primary.push({ ...check, path: [...path, "?"] });
+    } else if (
+      issue.code === "invalid_type" &&
+      typeof issue.expected === "string" &&
+      issue.message === `Invalid input: expected ${issue.expected}, received undefined`
+    ) {
+      primary.push({ code: "required_field_missing", path });
+    } else {
+      primary.push(check);
     }
-    if (issue.code === "unrecognized_keys" && Array.isArray(issue.keys) && issue.keys.length)
-      return issue.keys.slice(0, 3).map((key) => ({ ...check, path: [...path, key] }));
-    return [check];
-  });
+  }
+  return [...primary, ...alternatives];
 }
 
 function rejectionChecks(reason: string): unknown[] {
@@ -63,7 +78,7 @@ function rejectionChecks(reason: string): unknown[] {
   }
 }
 
-export function describeHeldSceneReply(turn: VenueSubmission) {
+export function describeSceneReplyValidation(turn: VenueSubmission) {
   // Older saves already contain the fallback validator receipts as strings.
   return describeReplyFailure(
     turn,
@@ -78,7 +93,6 @@ function describeReplyFailure(turn: VenueSubmission, checks: unknown[], rejected
     rejected,
     parseStatus: turn.responseDiagnostics?.parseStatus,
     finishReason: turn.responseDiagnostics?.finishReason,
-    responseLength: turn.responseDiagnostics?.responseLength,
     requestedOutputTokens: turn.responseDiagnostics?.requestedOutputTokens,
     modelAttempts: turn.requestMetrics?.length,
   });
