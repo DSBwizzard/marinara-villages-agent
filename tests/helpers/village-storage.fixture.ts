@@ -247,7 +247,7 @@ export function fixtureVillageState(raw: any, rows?: Rows) {
       row && row.id === head.id && row.kind === "memory-payload" && row.packageId === "villages" && row.revision === 1,
       "missing fixture continuity owner",
     );
-    assert.equal(row.data.format, 3);
+    assert.equal(row.data.format, 4);
     assert.equal(row.data.world, worldKey(raw));
     assert.equal(memoryDigest(row.data.payload), head.digest);
     value = decodeContinuityPagesSync(JSON.parse(row.data.payload), row.data.world, raw.seed, (id) =>

@@ -242,7 +242,7 @@ export function AgentConnectionsControls({
   const { settings, options, error, readFailed, busy, pending, choose, refresh } = connections;
   const [job, setJob] = useState<ConnectionJob | null>(null);
   const [search, setSearch] = useState("");
-  const [recommend, setRecommend] = useState<"images" | "embedding" | null>(null);
+  const [recommendImages, setRecommendImages] = useState(false);
   const [embeddingConnections, setEmbeddingConnections] = useState(false);
   const titleId = useId();
   const pendingId = useId();
@@ -258,11 +258,6 @@ export function AgentConnectionsControls({
     return detail ? [{ ...option, id: "connection:" + option.id, detail }] : [];
   });
   const embedding = settings?.embedding ?? "off";
-  const embeddingReady =
-    embedding === "local"
-      ? settings?.embeddingStatus !== "unavailable"
-      : embeddingOptions.some((option) => option.id === embedding && !option.needsReview) &&
-        settings?.embeddingStatus !== "unavailable";
   const pickingImages = job?.key === "imageConnectionId";
   const pickingEmbedding = job?.key === "embedding";
   const modelOptions = pickingEmbedding
@@ -296,12 +291,6 @@ export function AgentConnectionsControls({
     setJob(entry);
   }
 
-  function continueAfterImages() {
-    if (embeddingReady) {
-      setRecommend(null);
-      onContinue?.();
-    } else setRecommend("embedding");
-  }
   const problem = error ? (
     <div
       className={`${P}-model-problem`}
@@ -425,59 +414,44 @@ export function AgentConnectionsControls({
             className="villages-forging-primary"
             disabled={!!connections.setupProblem || disabled}
             onClick={() => {
-              if (imageReady) continueAfterImages();
-              else setRecommend("images");
+              if (imageReady) onContinue();
+              else setRecommendImages(true);
             }}
           >
             Next
           </button>
         </footer>
       ) : null}
-      {recommend && onContinue ? (
+      {recommendImages && onContinue ? (
         <ModalDialog
-          title={recommend === "images" ? "Image connection" : "Embedding model"}
-          className={
-            recommend === "images"
-              ? "villages-founding-image-recommendation"
-              : "villages-founding-embedding-recommendation"
-          }
+          title="Image connection"
+          className="villages-founding-image-recommendation"
           compact
-          onClose={() => setRecommend(null)}
+          onClose={() => setRecommendImages(false)}
         >
-          <p>
-            {recommend === "images"
-              ? "An image connection is highly recommended for maps and artwork."
-              : "We recommend an embedding model for better memory recall."}
-          </p>
-          {recommend === "embedding" ? problem : null}
+          <p>An image connection is highly recommended for maps and artwork.</p>
           <footer>
             <button
               type="button"
-              className={recommend === "embedding" ? "villages-forging-primary" : undefined}
               disabled={busy || disabled}
               onClick={() => {
-                openPicker(recommend === "images" ? jobs[2] : jobs[3]);
-                setRecommend(null);
+                setRecommendImages(false);
+                setSearch("");
+                setJob(jobs[2]);
               }}
             >
-              {recommend === "images" ? "Choose image connection" : "Choose embedding model"}
+              Choose image connection
             </button>
             <button
               type="button"
-              className={recommend === "images" ? "villages-forging-primary" : undefined}
-              disabled={busy || !!connections.setupProblem || disabled}
+              className="villages-forging-primary"
+              disabled={!!connections.setupProblem || disabled}
               onClick={() => {
-                if (recommend === "images") continueAfterImages();
-                else {
-                  const continueWithout = () => {
-                    setRecommend(null);
-                    onContinue();
-                  };
-                  choose({ key: "embedding", id: "off" }, continueWithout);
-                }
+                setRecommendImages(false);
+                onContinue();
               }}
             >
-              {recommend === "images" ? "Continue without images" : "Continue without embeddings"}
+              Continue without images
             </button>
           </footer>
         </ModalDialog>

@@ -1024,9 +1024,10 @@ await runCase("episodes/repeated-correction", async () => {
   assert.deepEqual(actorEpisodeView(cold.episodes.records[1], cold.continuity, owner, cold.episodes)?.segments, []);
   assert.equal(
     actorEpisodeView(cold.episodes.records[1], cold.continuity, player, cold.episodes)?.segments.length,
-    1,
-    "another holder keeps what they actually heard",
+    0,
+    "a disclosure derived from a protected private correction stays out of the listener’s recall",
   );
+  assert(cold.episodes.records[1].segments.some((line) => line.heardBy.includes("player")));
   assert.equal(
     continuityViews(cold.continuity, player, secondAt, new Set())[0].version.text,
     "The roof repairs were completed.",

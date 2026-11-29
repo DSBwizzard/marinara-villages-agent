@@ -931,6 +931,7 @@ await runCase("narration-writing/circumstance-provenance", async () => {
     ["player", f.id],
     at,
   );
+  f.respondWith({ segments: [{ kind: "dialogue", speakerId: f.id, text }] });
   const first = await f.writing.generate(f.scene, "Why?", "chat");
   assert.equal(
     f

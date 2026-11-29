@@ -1037,15 +1037,6 @@ export async function verifyFoundingLayout(group) {
             });
           await recommendation.getByRole("button", { name: "Continue without images", exact: true }).click();
         } else await expect(recommendation).toHaveCount(0);
-        const embeddingWarning = root.getByRole("dialog", { name: "Embedding model", exact: true });
-        await expect(embeddingWarning).toContainText("We recommend an embedding model for better memory recall.");
-        assert.ok(await embeddingWarning.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
-        if (process.env.VILLAGES_SCREENSHOT_DIR)
-          await page.screenshot({
-            path: resolve(process.env.VILLAGES_SCREENSHOT_DIR, "embedding-warning-" + view.width + ".png"),
-          });
-        await embeddingWarning.getByRole("button", { name: "Continue without embeddings", exact: true }).click();
-        if (view.width === 390 && view.height === 844) await expect.poll(() => modelSelection.embedding).toBe("off");
         await expect(root).toHaveCSS("background-image", titleBackdrop);
         await expect(
           root.locator(".villages-reader-counter,.villages-founding-lore,.villages-lore-chip-slot"),

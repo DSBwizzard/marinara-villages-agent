@@ -1175,10 +1175,11 @@ await runCase("narration-acceptance/anonymous-metadata", () => {
     const f = fixture("What was that? Кафе 🪑");
     f.scene.sceneAttendance!.occupants[0].zoneId = "exterior";
     const publication = f.publication({
-      segments: [{ kind: "dialogue", id: "remote", speakerId: f.id, text: "My secret words.", requires: ["listen"] }],
+      segments: [{ kind: "dialogue", id: "remote", speakerId: f.id, text: "My secret words.", requires: [] }],
       keep: [
         {
           id: "listen",
+          independent: true,
           for: ["player"],
           text: "I heard indistinct voices outside.",
           ...(identify ? { about: [f.id] } : {}),
@@ -1186,17 +1187,11 @@ await runCase("narration-acceptance/anonymous-metadata", () => {
         },
       ],
     });
-    const before = structuredClone(f.state);
     publication.readset.source.scene.contactGeneration!.hearing = undefined;
     const result = acceptNarrationContinuity(f.state, publication, "submission", later);
-    assert.equal(result.held, identify, "anonymous sound cannot identify its hidden speaker through about metadata");
-    if (identify) {
-      assert.deepEqual(f.state, before, "a required privacy failure holds the whole purchased response");
-    } else {
-      const source = f.state.continuity.versions[0].sources[0];
-      assert.equal(source.perceptions.find((row) => row.actorId === "player")?.channel, "sound-only");
-      assert.equal(result.episode!.privateInput, f.input);
-    }
+    assert.equal(result.held, false, "an ineligible personal note does not block the heard sound");
+    assert.equal(f.state.continuity.versions.length, 0, "a player account never gains identity from anonymous sound");
+    assert.equal(result.episode!.privateInput, f.input);
   }
 });
 
@@ -1387,7 +1382,7 @@ await runCase("narration-acceptance/anonymous-experience", () => {
       continue;
     }
     assert.equal(result.episode!.segments[0].content, "Weaving takes real patience.");
-    assert.equal(f.state.continuity.versions.length, variant === "witnessed" ? 2 : 0);
+    assert.equal(f.state.continuity.versions.length, variant === "witnessed" ? 1 : 0);
     assert.equal(result.rejected.length, variant === "optional" ? 1 : 0);
     if (variant === "optional") {
       assert.match(result.rejected[0].reason, /unwitnessed continuity support/);

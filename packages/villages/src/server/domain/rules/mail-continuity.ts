@@ -190,6 +190,13 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     : [];
   const captured = publication.admission.provenance ?? {};
   const letterLinks = citedContinuityProvenance(captured, exactOrigins);
+  if (generated && roomContext) {
+    const links = roomContext.provenance.filter((unit) => {
+      const [, id] = JSON.parse(unit);
+      return state.continuity.versions.some((version) => version.id === id && version.text.trim() === text.trim());
+    });
+    if (links.length) letterLinks[continuityHolderKey(roomContext.holder)] = links;
+  }
   const letterUnit = "mail:" + receipt.mail!.sourceHash;
   const written =
     phase === "read" &&
@@ -199,7 +206,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
   const withheld = generated
     ? Object.entries(captured).some(
         ([key, units]) =>
-          key !== continuityHolderKey({ kind: "actor", ...mail.from }) ||
+          (key !== continuityHolderKey({ kind: "actor", ...mail.from }) && !letterLinks[key]?.length) ||
           units.some((unit) => continuityUnitBlocked(unit, new Set(blocked[key] ?? []))),
       ) ||
       Object.entries(letterLinks).some(([key, units]) =>
@@ -214,6 +221,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
               episodeLinkedEvidenceBlocked(written, "mail:" + row.mail.sourceHash, state.continuity, state.episodes),
           )),
       );
+  const optionalMemories = new Set<string>();
   for (const [ordinal, raw] of publication.keep.entries()) {
     let header: ReturnType<typeof readNarrationEffectHeader>;
     try {
@@ -225,6 +233,15 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     const effect: SceneEffectResult = { ...header, independent: true };
     try {
       const proposal = readContinuityProposal(raw);
+      if (
+        !proposal.replace &&
+        !proposal.offer &&
+        !proposal.accept &&
+        !proposal.closeOffer &&
+        !proposal.relationship &&
+        ["experience", "information", "open-matter"].includes(proposal.class ?? "experience")
+      )
+        optionalMemories.add(header.id);
       memoryRequire(!proposal.agenda, "A new Agenda item needs a Scene with its admitted schedule");
       memoryRequire(
         Array.isArray(proposal.for) &&
@@ -257,7 +274,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
                   proposal.offer ||
                   proposal.accept ||
                   proposal.closeOffer ||
-                  proposal.class === "commitment" ||
+                  (proposal.class && !["experience", "information", "open-matter"].includes(proposal.class)) ||
                   (proposal.replace &&
                     state.continuity.records.some((row) => row.id === proposal.replace && row.offer)),
                 "letter ancestry is uncertain",
@@ -290,7 +307,10 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
   let scheduledWorld = state;
   let selection: ReturnType<typeof selectSceneEffects>;
   for (;;) {
-    selection = selectSceneEffects(effects, publication.requires);
+    selection = selectSceneEffects(
+      effects,
+      publication.requires.filter((id) => !optionalMemories.has(id)),
+    );
     if (selection.held) return { ...selection, episode: undefined, replayed: false };
     continuity = state.continuity;
     scheduledWorld = state;

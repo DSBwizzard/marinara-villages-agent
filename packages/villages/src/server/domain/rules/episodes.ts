@@ -290,15 +290,9 @@ function projectGmEpisode(
   ].map((holder) => protections.get(continuityHolderKey(holder))!);
   const inputProtected =
     blocked.some((units) => protectedUnit(episode, "input", units)) || protectedUnit(episode, "input", roomProtection);
-  const linkedBlock = (id: string) => {
-    const unit = episodeUnit(episode, id);
-    return Object.entries(episode.holderDependencies ?? {}).some(
-      ([key, links]) => links[id]?.length && (protections.get(key)?.has(unit) || roomProtection.has(unit)),
-    );
-  };
   const views = relevant.map((holder, index) => ({
     holder,
-    view: projectActorEpisode(episode, holder, blocked[index], linkedBlock)!,
+    view: projectActorEpisode(episode, holder, blocked[index], () => false)!,
   }));
   const letters = episode.commandReceipts.flatMap((receipt) => {
     if (!receipt.mail) return [];

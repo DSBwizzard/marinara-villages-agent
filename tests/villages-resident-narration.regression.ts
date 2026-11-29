@@ -673,7 +673,7 @@ await runCase("resident-narration/protection", () => {
     memoryHash("stale"),
     later,
   );
-  assert.equal(afterRepair.result.held, false, "an unrelated Repair leaves the native encounter playable");
+  assert.equal(afterRepair.held, false, "an unrelated Repair leaves the native encounter playable");
 });
 await runCase("resident-narration/agreements", () => {
   const f = fixture(),
@@ -865,7 +865,10 @@ await runCase("resident-narration/mail-room", () => {
         from: continuityActor(f.state, "mara")!,
         to: continuityActor(f.state, "player")!,
       },
-      text = "The blue cup is on the shelf beside the oak table.";
+      roomHead = f.state.continuity.records.find((record) => record.heads[continuityHolderKey(source.holder)])!.heads[
+        continuityHolderKey(source.holder)
+      ],
+      text = f.state.continuity.versions.find((row) => row.id === roomHead.versionId)!.text;
     acceptResidentLetter(
       f.state,
       capture.context,

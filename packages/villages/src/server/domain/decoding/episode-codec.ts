@@ -948,12 +948,42 @@ export function descendantEpisodeBlocks(continuity: ContinuityCollection, record
       scopes.set(key, scoped);
       for (const unit of protection.sourceUnits) scoped.seeds.add(unit);
     }
+  const independentlyKnown = new Set<string>();
+  if (scopes.size)
+    for (const episode of records) {
+      const knowledge = new Map(
+        episode.grounding
+          .filter((proof) => proof.kind === "knowledge")
+          .map((proof) => [continuitySourceUnit(proof), proof]),
+      );
+      if (!knowledge.size) continue;
+      for (const line of episode.segments) {
+        const exact = Object.values(episode.holderDependencies ?? {}).filter((links) =>
+          links[line.id]?.some((unit) => {
+            const proof = knowledge.get(unit);
+            return proof && line.content.includes(proof.excerpt);
+          }),
+        );
+        if (exact.length > 1) independentlyKnown.add(episodeUnit(episode, line.id));
+      }
+    }
   const downstream = new Set<string>();
   for (const { holder, seeds } of scopes.values()) {
     for (const unit of continuityProtectionUnits(continuity, holder, episodeSourceGraph(records, holder)))
-      if (!seeds.has(unit) && JSON.parse(unit)[1] !== "input") downstream.add(unit);
+      if (
+        !seeds.has(unit) &&
+        !independentlyKnown.has(unit) &&
+        JSON.parse(unit)[1] !== "input" &&
+        JSON.parse(unit)[0] !== "knowledge"
+      )
+        downstream.add(unit);
   }
-  if (downstream.size) descendContinuityUnits(downstream, buildEpisodeGraph(records, null));
+  if (downstream.size) {
+    const graph = buildEpisodeGraph(records, null);
+    for (const values of graph.values())
+      for (const unit of values) if (independentlyKnown.has(unit)) values.delete(unit);
+    descendContinuityUnits(downstream, graph);
+  }
   if (isImmutableMemoryValue(records) && isImmutableMemoryValue(continuity)) {
     const cache = byCollection ?? new WeakMap();
     cache.set(continuity, downstream);

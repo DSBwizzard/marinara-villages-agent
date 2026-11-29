@@ -238,9 +238,9 @@ function response(id: SceneCostCase, messages: any[]) {
       id: "tea",
       for: [actor, "player"],
       class: "information",
-      about: [actor],
-      text: actor + " says she prefers hot ginger tea.",
-      source: ["said"],
+      independent: true,
+      text: "I like hot ginger tea.",
+      source: [{ input: "I like hot ginger tea.", ground: { kind: "spoken", to: [actor], at: "start" } }],
     },
     stance = {
       id: "stance",
@@ -428,7 +428,9 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
                         ? "What do you think of the Larger Common room design?"
                         : id.startsWith("wish-")
                           ? "Would you share your recipe?"
-                          : "How are you today?";
+                          : id === "disclosure" || id === "combined"
+                            ? '"I like hot ginger tea."'
+                            : "How are you today?";
       const calls: {
         inputCharacters: number;
         inputBytes: number;
@@ -534,7 +536,7 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           assert(own.some((row) => row.version.class === "information" && row.version.text.includes("ginger tea")));
           const player = continuityActor(world, "player")!;
           assert(
-            continuityViews(
+            !continuityViews(
               world.continuity,
               player,
               turn.at,

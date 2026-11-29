@@ -1,3 +1,5 @@
+import { episodeProtectionUnits, episodeUnit } from "../decoding/episode-codec.js";
+import { readMailboxState } from "../decoding/mailbox-codec.js";
 import type { VillageState } from "../models/world.js";
 import type { MailContinuityPlan, MailRoomContext } from "../models/social-mail.js";
 import type { ContinuityCapture } from "../models/continuity-model.js";
@@ -299,6 +301,19 @@ export function readDeliveredLetter(state: VillageState, id: string, at: string)
     written?.commandReceipts.some((row) => memoryHash(row) === memoryHash(receipt)),
     "delivered letter lost its writing receipt",
   );
+  const letterUnit = episodeUnit(written, "mail:" + receipt.mail!.sourceHash);
+  const writer = { kind: "actor" as const, ...letter.from };
+  if (episodeProtectionUnits(state.continuity, writer, state.episodes.records).has(letterUnit)) {
+    state.mailbox = readMailboxState(
+      {
+        ...state.mailbox,
+        revision: state.mailbox.revision + 1,
+        messages: { ...state.mailbox.messages, [id]: { ...letter, withheld: "protection-changed" } },
+      },
+      state.seed,
+    );
+    return;
+  }
   requireAccepted(
     acceptMailContinuity(
       state,
