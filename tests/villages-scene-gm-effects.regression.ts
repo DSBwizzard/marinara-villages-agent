@@ -1,4 +1,4 @@
-// Test cases: gm-effects/npc, gm-effects/project-chat, gm-effects/project-leave, gm-effects/project-greet, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/halt, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish, gm-effects/tagged-crossing-and-lasting-changes
+// Test cases: gm-effects/npc, gm-effects/project-chat, gm-effects/project-leave, gm-effects/project-greet, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/halt, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish, gm-effects/tagged-crossing-and-lasting-changes, gm-effects/tagged-zone-rejection
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -218,7 +218,7 @@ await runCase("gm-effects/tagged-crossing-and-lasting-changes", async () => {
         reply.push(
           `[!mara]: ${promise}`,
           "[keep]: " + JSON.stringify({ for: ["mara", "player"], owner: "mara", class: "commitment", text: promise }),
-          "Narration!: Mara repositions the bench beside the window.",
+          "Narration: Mara repositions the bench beside the window.",
           "[keep]: " +
             JSON.stringify({
               for: "room",
@@ -267,6 +267,77 @@ await runCase("gm-effects/tagged-crossing-and-lasting-changes", async () => {
     assert.equal(
       observableRoomDescription(saved, "mill", "common", episode.capturedAt),
       "A wooden bench stands beside the window.",
+    );
+    assert(
+      host
+        .scene()
+        .submissions.at(-1)
+        ?.recordEvents?.some(({ text }) => text === "Zone changed"),
+    );
+  } finally {
+    await host.stop();
+  }
+});
+
+await runCase("gm-effects/tagged-zone-rejection", async () => {
+  const host = await packagedSceneServer();
+  try {
+    const input = "I jostle the lantern stand beside the bench.";
+    const prefix = "Mara looks up from her book.";
+    const damage = "The bench is left with a charred edge.";
+    const reaction = "We should sand that scorch mark down tomorrow.";
+    const update = {
+      for: "room",
+      text: damage,
+      source: [{ input, ground: { kind: "visible-action", to: ["player"] } }],
+    };
+    const replies = [
+      ["Narration: The lantern wobbles, but Mara steadies it before it spills."],
+      [`Narration: ${prefix}`, `Narration: ${damage}`, "[keep]: " + JSON.stringify(update), `[mara]: ${reaction}`],
+      [`Narration: ${damage}`, "[keep]: " + JSON.stringify({ ...update, independent: false })],
+    ];
+    let calls = 0;
+    host.model.chatComplete = async () => ({
+      content: replies[calls++].join("\n"),
+      finishReason: "stop",
+      usage: { inputTokens: 10, outputTokens: 10 },
+    });
+    const send = async (submissionId: string) => {
+      const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      assert.equal(active.statusCode, 200, active.body);
+      return host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId,
+          message: input,
+          mode: "chat",
+          expectedSceneRevision: active.json().session.sceneRevision,
+        },
+      });
+    };
+    const nearMiss = await send("lantern-near-miss");
+    assert.equal(nearMiss.statusCode, 200, nearMiss.body);
+    assert.match(nearMiss.body, /Mara steadies it before it spills/u);
+    assert.deepEqual(host.scene().submissions.at(-1)?.acceptance.rejected, []);
+    const denied = await send("unverified-zone-change");
+    assert.equal(denied.statusCode, 200, denied.body);
+    assert(denied.body.includes(prefix));
+    assert(!denied.body.includes(damage) && !denied.body.includes(reaction));
+    const turn = host.scene().submissions.at(-1)!;
+    assert.match(turn.acceptance.rejected[0]?.reason, /room condition needs an actual outcome/u);
+    assert(!turn.recordEvents?.some(({ text }) => text === "Zone changed"));
+
+    const empty = await send("malformed-zone-change");
+    assert.equal(empty.statusCode, 502, empty.body);
+    assert.equal(calls, 3, "rejecting and trimming never makes a second model request");
+    const scene = host.scene();
+    assert(!scene.lines.some(({ content }) => content.includes(damage) || content.includes(reaction)));
+    const world = await createVillageRepository(() => host.documents as any).readAuthority({ memories: true });
+    assert.equal(
+      observableRoomDescription(world, "mill", "common", turn.at),
+      "A wooden bench stands against a plaster wall.",
     );
   } finally {
     await host.stop();
