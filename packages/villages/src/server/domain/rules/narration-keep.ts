@@ -50,6 +50,40 @@ function citedSources(values: ContinuityEvidence[]) {
 }
 
 /** Bind model meaning to the actual fitted read set; revisions, incarnations and fingerprints are code-owned. */
+/** Ordinary personal notes describe Villagers. The player's witnessed evidence stays in the episode. */
+export function withoutPlayerMemory(
+  raw: unknown,
+  collection: ContinuityCollection,
+  resolveTarget?: (id: string) => string,
+) {
+  const note = asRecord(raw);
+  if (
+    !Array.isArray(note.for) ||
+    !note.for.includes("player") ||
+    note.agenda ||
+    note.offer ||
+    note.accept ||
+    note.closeOffer ||
+    note.relationship
+  )
+    return raw;
+  const record =
+    typeof note.replace === "string"
+      ? collection.records.find(
+          (row) => row.id === (resolveTarget ? resolveTarget(note.replace as string) : note.replace),
+        )
+      : undefined;
+  const head =
+    record && Object.values(record.heads).find(({ holder }) => holder.kind === "actor" && holder.id === "player");
+  // Legacy accounts can still be corrected through Repair.
+  const prior = head && collection.versions.find(({ id }) => id === head.versionId);
+  if (prior?.agenda || record?.offer) return raw;
+  const kind = note.class ?? prior?.class ?? "experience";
+  if (kind !== "experience" && kind !== "information" && kind !== "open-matter") return raw;
+  const holders = note.for.filter((id) => id !== "player");
+  return holders.length ? { ...note, for: holders } : null;
+}
+
 export function prepareContinuityKeep(
   raw: unknown,
   ordinal: number,

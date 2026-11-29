@@ -69,6 +69,7 @@ const segment = z.discriminatedUnion("kind", [
       kind: z.literal("dialogue"),
       speakerId: id,
       speakerLabel: z.unknown().optional(),
+      memoryLink: z.unknown().optional(),
       introduceName: z.literal(true).optional(),
       offerAppointment: z.literal(true).optional(),
       compactAppointment: z.literal(true).optional(),

@@ -322,7 +322,6 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     returnFocus.current = origin.focus;
     await move(destination(origin.screen, origin.menuPage), () => {
       controller.setPersonProfile(null);
-      controller.setProfileInspection(null);
       controller.setSpriteManagerId(null);
       controller.setMenuPage(origin.menuPage);
       controller.setScreen(origin.screen);
@@ -332,7 +331,6 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     if (!(await canLeave())) return false;
     const actor = controller.personProfile?.actorId;
     controller.setSpriteManagerId(null);
-    controller.setProfileInspection(null);
     controller.setPersonProfile(null);
     controller.openMenu("villagers");
     requestAnimationFrame(() => {

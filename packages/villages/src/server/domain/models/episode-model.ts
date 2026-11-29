@@ -22,6 +22,8 @@ export type AcceptedEpisode = {
   segments: VenueLine[];
   grounding: ContinuityEvidence[];
   continuityVersionIds: string[];
+  /** Links from published, player-witnessed speech to the speaker's Memory. */
+  memoryLinks?: { lineId: string; memoryId: string; versionId: string }[];
   rejectedEffects?: { id: string; reason: string }[];
   offered: { holder: Extract<import("./continuity-model.js").ContinuityHolder, { kind: "actor" }>; ids: string[] }[];
   commandReceipts: {

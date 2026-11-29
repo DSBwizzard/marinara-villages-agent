@@ -1,13 +1,12 @@
 import { useCallback, useRef, useState } from "react";
 import type {
   CatalogEntry,
-  MemoryLibrary,
   PersonaEntry,
   VillagerAgendaView,
   VillagerRefreshPreview,
 } from "../../../shared/contracts/village.js";
 import type { Portrait, PortraitMap } from "../../shared/types.js";
-import type { DossierNavigation, DossierSection } from "./villages-dossier.js";
+import type { DossierNavigation } from "./villages-dossier.js";
 
 /** Always mounted by the application controller so navigation retains this feature state. */
 export function useResidentsState() {
@@ -18,7 +17,6 @@ export function useResidentsState() {
   const [personas, setPersonas] = useState<PersonaEntry[] | null>(null);
   /** The player's Persona portrait uses its own endpoint and identity. */
   const [personaPortrait, setPersonaPortrait] = useState<Portrait | null>(null);
-  const [memoryLibrary, setMemoryLibrary] = useState<MemoryLibrary | null>(null);
 
   /**
    * What each villager is privately after, read when the debug option is opened.
@@ -47,8 +45,6 @@ export function useResidentsState() {
    * meantime simply stops having any doors to draw.
    */
   const [personProfile, setPersonProfile] = useState<DossierNavigation | null>(null);
-
-  const [profileInspection, setProfileInspection] = useState<DossierSection | null>(null);
 
   const profileOrigin = useRef<{ selector: string; scroll: Array<{ selector: string; top: number }> }>({
     selector: "",
@@ -116,15 +112,11 @@ export function useResidentsState() {
     setPersonas,
     personaPortrait,
     setPersonaPortrait,
-    memoryLibrary,
-    setMemoryLibrary,
     agendas,
     agendaRevision,
     setAgendas,
     personProfile,
     setPersonProfile,
-    profileInspection,
-    setProfileInspection,
     profileOrigin,
     spriteManagerId,
     setSpriteManagerId,

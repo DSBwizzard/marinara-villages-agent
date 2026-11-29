@@ -6,13 +6,9 @@ import { badRequest } from "../../domain/rules/errors.js";
 import { buildVillageCatalog } from "../residents/resident-cards.js";
 import { readVillageAuthority } from "./village-store.js";
 import { buildVillageSnapshot } from "./snapshot.js";
-import {
-  buildVillageMemories,
-  correctMemory,
-  forgetMemory,
-  readVillageMemoryEvidence,
-  reconcileVillage,
-} from "./village.js";
+import { reconcileVillage } from "./village.js";
+import { villageNow } from "../../adapters/time/clock-gate.js";
+import { sharedCharacterMemories } from "../../domain/rules/continuity-library.js";
 
 export function registerSnapshotCatalogRoutes(engine: FastifyInstance) {
   const app = engine;
@@ -69,67 +65,19 @@ export function registerWorldMaintenanceRoutes(engine: FastifyInstance) {
     },
   );
 }
-type MemoryQuery = { characterId?: string; query?: string; limit?: string; afterId?: string; revision?: string };
-function memoryQuery(query: MemoryQuery) {
-  return {
-    characterId: query.characterId,
-    query: query.query,
-    ...(query.limit ? { limit: Number(query.limit) } : {}),
-    ...(query.afterId ? { cursor: { revision: Number(query.revision), afterId: query.afterId } } : {}),
-  };
-}
 export function registerHistoryRoutes(app: FastifyInstance) {
-  app.get<{ Querystring: MemoryQuery }>("/memories", async (request, reply) => {
+  app.get<{ Params: { characterId: string } }>("/memories/shared/:characterId", async (request, reply) => {
     try {
-      return await buildVillageMemories(memoryQuery(request.query));
+      const state = await readVillageAuthority({ memories: true });
+      return {
+        entries: sharedCharacterMemories(
+          state,
+          request.params.characterId,
+          villageNow(state.clock?.advanceMs ?? 0).toISOString(),
+        ),
+      };
     } catch (error) {
-      return fail(reply, error, "reading Memories");
+      return fail(reply, error, "reading shared Memories");
     }
   });
-  app.get<{ Querystring: MemoryQuery }>("/memories/inspect", async (request, reply) => {
-    try {
-      return await buildVillageMemories({ ...memoryQuery(request.query), inspection: true });
-    } catch (error) {
-      return fail(reply, error, "inspecting Memories");
-    }
-  });
-  app.get<{ Params: { id: string } }>("/memories/:id/evidence", async (request, reply) => {
-    try {
-      return await readVillageMemoryEvidence(request.params.id);
-    } catch (error) {
-      return fail(reply, error, "reading memory evidence");
-    }
-  });
-  app.get<{ Params: { id: string }; Querystring: { characterId?: string } }>(
-    "/memories/inspect/:id",
-    async (request, reply) => {
-      try {
-        return await readVillageMemoryEvidence(request.params.id, true, request.query.characterId);
-      } catch (error) {
-        return fail(reply, error, "inspecting memory evidence");
-      }
-    },
-  );
-  app.post<{ Params: { id: string }; Body: import("../../../shared/contracts/village.js").MemoryForgetRequest }>(
-    "/memories/:id/forget",
-    async (request, reply) => {
-      try {
-        await forgetMemory(request.params.id, request.body);
-        return { forgotten: true };
-      } catch (error) {
-        return fail(reply, error, "forgetting memory");
-      }
-    },
-  );
-  app.post<{ Params: { id: string }; Body: import("../../../shared/contracts/village.js").MemoryCorrectRequest }>(
-    "/memories/:id/correct",
-    async (request, reply) => {
-      try {
-        await correctMemory(request.params.id, request.body);
-        return { corrected: true };
-      } catch (error) {
-        return fail(reply, error, "correcting memory");
-      }
-    },
-  );
 }

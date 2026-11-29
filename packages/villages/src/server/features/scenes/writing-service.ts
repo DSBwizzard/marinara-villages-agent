@@ -239,6 +239,7 @@ export function createSceneWriting({
       true,
       tagged,
       rememberFor,
+      tagged,
     );
     let loreInspection: LoreInspection | undefined;
     let loreRequirements: number[][][] = [];
@@ -406,6 +407,9 @@ export function createSceneWriting({
     const openOffers = context.parts.flatMap(({ openOffer, block }) =>
       openOffer && block.evidenceId ? [block.evidenceId] : [],
     );
+    const memoryEvidence = context.parts.flatMap(({ block, memoryLinks }) =>
+      memoryLinks?.length && block.evidenceId ? [block.evidenceId] : [],
+    );
     const blocks = buildVenueSceneBlocks({
       direction: blocksFor([
         ...(nativeCommands
@@ -426,7 +430,7 @@ export function createSceneWriting({
               ? SCENE_NARRATION_FORMAT
               : ORDINARY_SCENE_FORMAT,
         tagged
-          ? 'Use an optional [keep]: {"for":["resident-id"],"class":"information","text":"Complete lasting meaning."} after its evidence. For a Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} List only actual knowers, and keep only meaningful changes. Use supplied IDs to revise or close existing meanings. A promise alone does not fulfill a Wish. Private evidence cannot teach another person. Room facts use for:"room". Follow supplied Forget and Correct protections.'
+          ? 'Use an optional [keep]: {"for":["resident-id"],"class":"information","text":"Complete lasting meaning."} after its evidence. For a Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} Save personal Memories for Villagers who experienced them. Keep only meaningful changes. Use supplied IDs to revise or close existing meanings. A promise alone does not fulfill a Wish. Private evidence cannot teach another person. Room facts use for:"room". Follow supplied Forget and Correct protections.'
           : nativeCommands
             ? SCENE_NARRATION_KEEP
             : scene.visitorIntroduction
@@ -709,6 +713,15 @@ export function createSceneWriting({
               },
             ]
           : []),
+        ...(memoryEvidence.length
+          ? [
+              {
+                text: "If a character recounts a detail from a supplied Memory, add [memory]: ID below their spoken line.",
+                evidenceId: "scene-memory-link",
+                requiresEvidence: [memoryEvidence],
+              },
+            ]
+          : []),
         ...(!scene.visitorIntroduction && !nativeCommands && openOffers.length
           ? [{ text: SCENE_OFFER_DECISION, requiresEvidence: [openOffers] }]
           : []),
@@ -790,6 +803,7 @@ export function createSceneWriting({
       fitted,
       readset: {
         ...readset,
+        ...(freshReply || tagged ? { residentMemoriesOnly: true as const } : {}),
         ...(scene.visitorIntroduction
           ? { visitorIntroductionFarewell: true as const }
           : { sceneFollowing: 2 as const }),

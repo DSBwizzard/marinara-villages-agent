@@ -10,14 +10,12 @@ const timeLabel = (minute: number) =>
 
 export function WeeklyAgenda({
   actorId,
-  inspect,
   refresh,
   request,
   date,
   onDate,
 }: {
   actorId: string;
-  inspect: boolean;
   refresh: string;
   request<T>(path: string, options?: RequestInit): Promise<T>;
   date: string | undefined;
@@ -30,7 +28,7 @@ export function WeeklyAgenda({
   useEffect(() => {
     if (!visible) return;
     const controller = new AbortController();
-    void request<AgendaWeek>(`/agendas?characterId=${encodeURIComponent(actorId)}${inspect ? "&inspect=true" : ""}`, {
+    void request<AgendaWeek>(`/agendas?characterId=${encodeURIComponent(actorId)}`, {
       signal: controller.signal,
     })
       .then((result) => {
@@ -49,7 +47,7 @@ export function WeeklyAgenda({
         setError(cause instanceof Error ? cause.message : "Could not read the Agenda.");
       });
     return () => controller.abort();
-  }, [actorId, inspect, refresh, request, visible]);
+  }, [actorId, refresh, request, visible]);
   async function decide(offer: AgendaAppointmentOffer | NonNullable<AgendaWeek["confirmed"]>[number], cancel = false) {
     if (confirming) return;
     setConfirming(true);

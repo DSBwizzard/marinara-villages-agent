@@ -81,10 +81,7 @@ export const DOSSIER_STYLES = `
 .${P}-dossier-tabs button{background:transparent;color:inherit;border:0;border-bottom:3px solid transparent;border-radius:0;font:400 20px/1.35 var(--notebook-hand);padding:8px 4px;min-height:44px}
 .${P}-dossier-tabs button[aria-pressed="true"]{border-bottom-color:var(--menu-tab-line,#d29399);color:var(--menu-selected-ink,#fff0d5);background:transparent}
 .${P}-dossier-tabs .${P}-dossier-tools-toggle{display:grid;place-items:center;flex:none;width:44px;margin-left:auto}
-.${P}-dossier-root .${P}-dossier-inspect{display:flex;gap:10px;align-items:center}
 .${P}-dossier-controls .${P}-signature-controls button{font-size:16px}
-.${P}-dossier-root .${P}-dossier-inspect svg{width:26px;height:26px}
-.${P}-dossier-inspect[aria-pressed="true"]{color:var(--menu-selected-ink,#f5c4c7)}
 .${P}-dossier-content{min-width:0;min-height:0;flex:1;overflow:visible;padding:0 5px 16px 0;display:block}
 .${P}-dossier-content>*{min-width:0}
 .${P}-dossier-sheet{min-width:0;background:transparent;border:0;border-radius:0;padding:0;box-shadow:none;margin-bottom:22px}

@@ -165,12 +165,6 @@ await withBrowser(browser, async () => {
     ];
     const person = (id) => ({ id, name: id === "mara" ? "Mara" : "Eli" });
     let failMemories = false;
-    let heldAgenda = null;
-    let denyRelationshipRead = false;
-    const corrections = [];
-    let staleCorrection = false;
-    let holdCorrection = false;
-    let releaseCorrection;
     const memory = (id, actor, text) => ({
       id,
       revision: 1,
@@ -183,15 +177,6 @@ await withBrowser(browser, async () => {
       forgotten: false,
       playerCorrection: false,
     });
-    const library = {
-      inspection: true,
-      seed: "dossier-world",
-      revision: 1,
-      residents: [person("mara"), person("eli")],
-      entries: [memory("m1", "mara", "PRIVATE MARA MEMORY"), memory("m2", "eli", "PRIVATE ELI MEMORY")],
-      total: 2,
-      next: null,
-    };
     const relationships = {
       profiles: ["mara", "eli"].map((characterId) => ({
         characterId,
@@ -523,81 +508,23 @@ await withBrowser(browser, async () => {
           ],
         };
       else if (path.endsWith("/relationships")) {
-        if (denyRelationshipRead) {
-          denyRelationshipRead = false;
-          return fulfill(route, { status: 403, json: { error: "Inspection access denied" } });
-        }
         value = relationships;
-      } else if (path.endsWith("/memories/inspect")) {
-        if (failMemories)
-          return fulfill(route, {
-            status: 503,
-            contentType: "application/json",
-            body: '{"error":"Memory service unavailable"}',
-          });
-        const query = new URL(request.url()).searchParams,
-          characterId = query.get("characterId") || "player",
-          search = query.get("query") || "";
-        const entries = library.entries.filter(
-          (entry) =>
-            entry.knownBy.some((person) => person.id === characterId) &&
-            entry.text.toLowerCase().includes(search.toLowerCase()),
-        );
-        value = { ...library, characterId, query: search, entries, total: entries.length };
-      } else if (path.endsWith("/memories/m1/forget")) {
-        const body = request.postDataJSON();
-        assert.deepEqual(body.knowers, ["mara"]);
-        assert.equal(body.target.id, "m1");
-        assert.equal(body.seed, library.seed);
-        library.entries[0].forgotten = true;
-        library.revision++;
-        value = { forgotten: true };
-      } else if (path.endsWith("/memories/m1/correct")) {
-        const body = request.postDataJSON();
-        corrections.push(body);
-        if (holdCorrection) {
-          await new Promise((resolve) => {
-            releaseCorrection = resolve;
-          });
-          return fulfill(route, { json: { corrected: true } });
-        }
-        if (staleCorrection)
-          return fulfill(route, { status: 409, json: { error: "Memories changed. Refresh the list." } });
-        assert.deepEqual(body.knowers, ["mara"]);
-        assert.equal(body.seed, library.seed);
-        assert.equal(body.target.id, "m1");
-        if (corrections.length === 1) {
-          library.entries[0].text = body.text;
-          library.entries[0].playerCorrection = true;
-          library.entries[0].revision++;
-          library.revision++;
-          return fulfill(route, { status: 503, json: { error: "Saved response unavailable. Try again." } });
-        }
-        assert.deepEqual(body, corrections[0], "An uncertain result retries the identical operation.");
-        value = { corrected: true };
-      } else if (path.endsWith("/memories/inspect/m1"))
+      } else if (path.includes("/memories/shared/")) {
+        if (failMemories) return fulfill(route, { status: 503, json: { error: "Memory service unavailable" } });
         value = {
-          seed: library.seed,
-          revision: library.revision,
-          entry: library.entries[0],
-          target: {
-            id: "m1",
-            recordRevision: library.entries[0].revision,
-            heads: { '["actor","mara","one"]': library.entries[0].revision },
-          },
-          knowers: [
-            {
-              person: person("mara"),
-              forgotten: library.entries[0].forgotten,
-              playerCorrection: library.entries[0].playerCorrection,
-              text: library.entries[0].text,
-              support: [{ sourceId: "deleted-source-scene", lineId: "line", excerpt: "SOURCE EVIDENCE" }],
-            },
-          ],
+          entries: path.endsWith("/mara")
+            ? [
+                {
+                  id: "shared-one",
+                  lines: [
+                    { id: "first", text: "Aqua held the lantern for me.", at: now },
+                    { id: "second", text: "We closed the shutters just in time.", at: now },
+                  ],
+                },
+              ]
+            : [],
         };
-      else if (path.endsWith("/wishes/inspect"))
-        value = { wishes: agendas.villagers.find((v) => path.includes("/" + v.characterId + "/"))?.wishes ?? [] };
-      else if (path.endsWith("/wishes"))
+      } else if (path.endsWith("/wishes"))
         value = {
           wishes:
             relationships.profiles.find((person) => path.includes("/" + person.characterId + "/"))?.knownWishes ?? [],
@@ -607,13 +534,6 @@ await withBrowser(browser, async () => {
         profile.knownWishes.find((wish) => path.includes("/" + wish.wishId + "/")).followed =
           request.postDataJSON().followed;
         value = { wishes: profile.knownWishes };
-      } else if (path.endsWith("/agendas/mara/regenerate")) {
-        if (heldAgenda) {
-          const pending = heldAgenda;
-          pending.started++;
-          await pending.gate;
-        }
-        value = agendas;
       } else if (path.endsWith("/agendas")) value = agendas;
       else if (path.endsWith("/usage/preview")) value = { requests: { min: 1, max: 1 }, warnings: [] };
       else if (path.endsWith("/villagers/mara/refresh"))
@@ -903,8 +823,7 @@ await withBrowser(browser, async () => {
     await expect(profile.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
     const tabs = page.getByRole("navigation", { name: "Villager profile sections" });
     const chooseSection = async (label) => {
-      if (["Agenda", "Venues"].includes(label))
-        return clickCharacterTool(page, label === "Agenda" ? "Inspect Agenda" : "Venue connections");
+      if (["Agenda", "Venues"].includes(label)) return clickCharacterTool(page, "Venue connections");
       return width <= 700
         ? page.getByRole("combobox", { name: "Section" }).selectOption({ label })
         : tabs.getByRole("button", { name: label, exact: true }).click();
@@ -992,33 +911,8 @@ await withBrowser(browser, async () => {
       await tuesday.click();
       await expect(maps).toHaveCount(0);
       await expect(overview.getByRole("status")).toHaveCount(0);
-      await clickCharacterTool(page, "Inspect");
       await expect(tuesday).toHaveAttribute("aria-pressed", "true");
       await monday.click();
-      await expect(overview.getByRole("button", { name: /PRIVATE scheduled task/ })).toBeVisible();
-      const am = planner.getByRole("group", { name: "AM", exact: true });
-      const pm = planner.getByRole("group", { name: "PM", exact: true });
-      await expect(am.getByRole("button", { name: /Sleeping/ })).toBeVisible();
-      await expect(pm.getByRole("button", { name: /Review maps/ })).toBeVisible();
-      const rowStyle = (row) =>
-        row.evaluate((button) => {
-          const style = getComputedStyle(button);
-          return { fill: style.backgroundColor, marker: parseFloat(style.borderInlineStartWidth) };
-        });
-      const ordinary = await rowStyle(am.getByRole("button", { name: /PRIVATE scheduled task/ }));
-      const agreed = await rowStyle(maps);
-      assert.equal(ordinary.fill, "rgba(0, 0, 0, 0)");
-      assert.notEqual(agreed.fill, ordinary.fill, "An unselected agreed plan is highlighted across the row");
-      assert.ok(ordinary.marker >= 6 && agreed.marker >= 6, "Color markers are visible on both kinds of row");
-      const [left, right] = await Promise.all([am.boundingBox(), pm.boundingBox()]);
-      assert.ok(Math.abs(left.y - right.y) < 1 && left.x + left.width <= right.x, "AM and PM sit side by side");
-      const tints = await Promise.all(
-        [/Sleeping/, /PRIVATE scheduled task/, /Review maps/].map((name) =>
-          planner.getByRole("button", { name }).evaluate((button) => getComputedStyle(button).borderInlineStartColor),
-        ),
-      );
-      assert.equal(new Set(tints).size, 3, "Sleep, routine, and agreed plans are distinct");
-      await clickCharacterTool(page, "Leave Inspect");
       await expect(overview.getByRole("button", { name: /PRIVATE scheduled task/ })).toHaveCount(0);
       await expect(overview.getByRole("button", { name: /Review maps/ })).toBeVisible();
     }
@@ -1063,14 +957,6 @@ await withBrowser(browser, async () => {
     await expect(profile.getByText("Unseen private place", { exact: true })).toHaveCount(0);
     await expect(profile.getByRole("button", { name: /Projects Open Projects/ })).toBeVisible();
     await expect(profile.getByRole("button", { name: /Venue Requests Open Venue Requests/ })).toBeVisible();
-    await clickCharacterTool(page, "Inspect");
-    await expect(profile.getByText("Mara's workshop", { exact: true })).toBeVisible();
-    await expect(profile.getByRole("heading", { name: "Unseen private place", exact: true })).toBeVisible();
-    await expect(profile.getByText("Other person's request", { exact: true })).toHaveCount(0);
-    await profile.getByRole("button", { name: /Mara's workshop/ }).click();
-    await expect(page.locator('[data-villager-request="request:mara-request"]')).toBeFocused();
-    await page.getByRole("navigation", { name: "Village navigation" }).getByRole("button", { name: "People" }).click();
-    await directory.getByRole("button", { name: "Open Mara profile" }).click();
     assert.deepEqual(
       writes.map((row) => row.path),
       [],
@@ -1244,26 +1130,7 @@ await withBrowser(browser, async () => {
     await expect(profile.getByText("Shared wish 12", { exact: true }).filter({ visible: true }).first()).toBeVisible();
     await expect(profile.locator(`.${P}-dossier-turn`)).toHaveCount(0);
     await page.screenshot({ path: resolve(output, `wishes-${width}-${height}.png`) });
-    await clickCharacterTool(page, "Inspect");
-    await expect(profile.getByText("PRIVATE MARA WISH", { exact: true })).toBeVisible();
-    await expect(profile.getByText("PRIVATE ELI WISH", { exact: true })).toHaveCount(0);
-    await chooseSection("Agenda");
-    await expect(profile.getByRole("checkbox", { name: "Schedule influence" })).toHaveCount(0);
-    await profile.getByRole("button", { name: "Regenerate Agenda", exact: true }).click();
-    try {
-      await expect.poll(() => writes.at(-1).path.endsWith("/agendas/mara/regenerate")).toBe(true);
-    } catch (cause) {
-      await page.screenshot({ path: resolve(output, `agenda-failure-${width}.png`) });
-      console.error(
-        JSON.stringify({
-          width,
-          writes: writes.slice(-6),
-          errors,
-          alerts: await profile.getByRole("alert").allTextContents(),
-        }),
-      );
-      throw cause;
-    }
+    await expect(profile.getByText("PRIVATE MARA WISH", { exact: true })).toHaveCount(0);
     await chooseSection("Venues");
     await expect(profile.getByText(/Agenda destination/)).toHaveCount(0);
     await chooseSection("Relationships");
@@ -1335,43 +1202,8 @@ await withBrowser(browser, async () => {
     await profile
       .locator(".villages-relationship-scores")
       .screenshot({ path: resolve(output, "relationship-meters-" + width + "-" + height + ".png") });
-    await expect(profile.getByText("PRIVATE MARA STANCE", { exact: true })).toBeVisible();
-    await expect(profile.getByText("Starting history returned an invalid connection.", { exact: false })).toBeVisible();
-    await profile.getByRole("button", { name: "Retry unfinished work", exact: true }).click();
-    await expect(profile.getByRole("button", { name: "Retry unfinished work", exact: true })).toHaveCount(0);
-    assert.equal(writes.findLast((row) => row.path.endsWith("/background/retry")).body.expectedAttempt, 1);
-    await profile.getByText("Show sources", { exact: true }).click();
-    await expect(profile.locator("blockquote")).toContainText("I enjoyed talking.");
-    await expect(profile.getByRole("spinbutton")).toHaveCount(0);
-    await page.screenshot({ path: resolve(output, `relationships-${width}-${height}.png`) });
-    if (exerciseActions) {
-      await chooseSection("Agenda");
-      const pendingAgenda = hold(() => true);
-      heldAgenda = pendingAgenda;
-      await profile.getByRole("button", { name: "Regenerate Agenda", exact: true }).click();
-      await expect.poll(() => pendingAgenda.started).toBe(1);
-      await chooseSection("Overview");
-      await openCharacterTools(page);
-      const compare = profile.getByRole("button", { name: "Compare card", exact: true });
-      await expect(compare).toBeDisabled();
-      denyRelationshipRead = true;
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(
-        page
-          .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-          .getByRole("button", { name: "Inspect", exact: true, includeHidden: true }),
-      ).toBeVisible();
-      await expect(compare).toBeEnabled();
-      const finishedAgenda = page.waitForResponse((response) => response.url().endsWith("/agendas/mara/regenerate"));
-      pendingAgenda.release();
-      heldAgenda = null;
-      await (await finishedAgenda).finished();
-      await expect(compare).toBeEnabled();
-      await chooseSection("Overview");
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(profile.getByRole("alert")).toHaveCount(0);
-      await clickCharacterTool(page, "Inspect");
-    }
+    await expect(profile.getByText("PRIVATE MARA STANCE", { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: resolve(output, "relationships-" + width + "-" + height + ".png") });
     await chooseSection("Overview");
     await page.evaluate((tag) => {
       const game = document.querySelector(tag);
@@ -1843,106 +1675,24 @@ await withBrowser(browser, async () => {
     if (reopenProfileAfterMail) {
       await people.click();
       await directory.getByRole("button", { name: "Open Mara profile", exact: true }).click();
-      await clickCharacterTool(page, "Inspect");
     }
-    if (
-      (await page
-        .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-        .getByRole("button", { name: /^(?:Leave )?Inspect$/, exact: true, includeHidden: true })
-        .getAttribute("aria-pressed")) === "false"
-    )
-      await clickCharacterTool(page, "Inspect");
     await chooseSection("Memories");
-    await expect(profile.getByText("PRIVATE MARA MEMORY", { exact: true })).toBeVisible();
-    await expect(profile.getByText("PRIVATE ELI MEMORY", { exact: true })).toHaveCount(0);
-    if (width === 390) {
-      const query = profile.getByRole("searchbox", { name: "Search memories" });
-      await query.fill("PRIVATE");
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await expect(query).toHaveValue("PRIVATE");
-      await expect(tabs.getByRole("button", { name: "Memories", exact: true })).toHaveAttribute("aria-pressed", "true");
-      await page.setViewportSize({ width, height });
-      await expect(query).toHaveValue("PRIVATE");
-      await query.fill("");
-    }
-    await profile.getByRole("button", { name: "Inspect", exact: true }).last().click();
-    await expect(profile.getByText("SOURCE EVIDENCE", { exact: false })).toBeVisible();
-    await page.screenshot({ path: resolve(output, `inspect-${width}-${height}.png`) });
+    const shared = profile.getByRole("region", { name: "Memories content" });
+    await expect(shared.locator("article")).toHaveCount(1);
+    await expect(shared.locator("article q")).toHaveText([
+      "Aqua held the lantern for me.",
+      "We closed the shutters just in time.",
+    ]);
+    await expect(shared.getByRole("button", { name: /Inspect|Correct|Forget/u })).toHaveCount(0);
+    await page.screenshot({ path: resolve(output, "shared-memories-" + width + "-" + height + ".png") });
     if (exerciseActions) {
-      await profile.getByRole("button", { name: "Correct", exact: true }).click();
-      const correction = profile.getByRole("form", { name: "Correct memory" });
-      await expect(correction.getByRole("textbox", { name: "Corrected memory" })).toHaveValue("PRIVATE MARA MEMORY");
-      await expect(correction.getByRole("checkbox", { name: "Mara", exact: true })).toBeChecked();
-      await expect(correction.getByRole("checkbox", { name: "Eli", exact: true })).toHaveCount(0);
-      await correction.getByRole("checkbox", { name: "Mara", exact: true }).uncheck();
-      await expect(correction.getByRole("button", { name: "Save correction" })).toBeDisabled();
-      await correction.getByRole("checkbox", { name: "Mara", exact: true }).check();
-      await correction.getByRole("textbox").fill("é".repeat(1201));
-      await expect(correction.getByRole("alert")).toContainText("too long");
-      await expect(correction.getByRole("button", { name: "Save correction" })).toBeDisabled();
-      await correction.getByRole("textbox").fill("PRIVATE corrected wording");
-      await correction.getByRole("button", { name: "Cancel", exact: true }).click();
-      assert.equal(corrections.length, 0, "Cancel makes no write.");
-      await profile.getByRole("button", { name: "Correct", exact: true }).click();
-      await correction.getByRole("textbox").fill("PRIVATE corrected wording");
-      await page.screenshot({ path: resolve(output, `correct-${width}-${height}.png`) });
-      await correction.getByRole("button", { name: "Save correction" }).click();
-      await expect(correction.getByRole("alert")).toContainText("Saved response unavailable");
-      await expect(correction.getByRole("textbox")).toHaveValue("PRIVATE corrected wording");
-      await correction.getByRole("button", { name: "Save correction" }).click();
-      await expect(correction).toHaveCount(0);
-      await expect(profile.getByText("Player correction", { exact: true })).toBeVisible();
-      await profile.getByRole("button", { name: "Inspect", exact: true }).last().click();
-      await expect(profile.getByText("SOURCE EVIDENCE", { exact: false })).toBeVisible();
-      staleCorrection = true;
-      await profile.getByRole("button", { name: "Correct", exact: true }).click();
-      await correction.getByRole("textbox").fill("Uncommitted correction");
-      await correction.getByRole("button", { name: "Save correction" }).click();
-      await expect(correction.getByRole("alert")).toContainText("Memories changed");
-      await expect(correction.getByRole("textbox")).toHaveValue("Uncommitted correction");
-      await correction.getByRole("button", { name: "Cancel", exact: true }).click();
-      await expect(profile.getByText("PRIVATE corrected wording", { exact: true })).toBeVisible();
-      staleCorrection = false;
-      holdCorrection = true;
-      await profile.getByRole("button", { name: "Correct", exact: true }).click();
-      await correction.getByRole("textbox").fill("Deferred correction");
-      await correction.getByRole("button", { name: "Save correction" }).click();
-      await expect.poll(() => !!releaseCorrection).toBe(true);
-      await expect(correction.getByRole("textbox")).toBeDisabled();
       await chooseSection("Overview");
-      await chooseSection("Memories");
-      await expect(profile.getByText("PRIVATE corrected wording", { exact: true })).toBeVisible();
-      await expect(correction.getByRole("textbox")).toHaveValue("Deferred correction");
-      await expect(correction.getByRole("textbox")).toBeDisabled();
-      await clickCharacterTool(page, "Leave Inspect");
-      await clickCharacterTool(page, "Inspect");
-      await profile.getByRole("combobox", { name: "Memory knower" }).selectOption("eli");
-      await expect(profile.getByText("PRIVATE ELI MEMORY", { exact: true })).toBeVisible();
-      const readsBeforeRelease = reads.filter((path) => path.endsWith("/memories/inspect")).length;
-      const finishedCorrection = page.waitForResponse((response) => response.url().endsWith("/memories/m1/correct"));
-      releaseCorrection();
-      await (await finishedCorrection).finished();
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      assert.equal(
-        reads.filter((path) => path.endsWith("/memories/inspect")).length,
-        readsBeforeRelease,
-        "An unmounted editor cannot refresh or abort the new view.",
-      );
-      await expect(profile.getByText("PRIVATE ELI MEMORY", { exact: true })).toBeVisible();
-      await profile.getByRole("combobox", { name: "Memory knower" }).selectOption("mara");
-      await expect(profile.getByText("PRIVATE corrected wording", { exact: true })).toBeVisible();
-      await profile.getByRole("button", { name: "Forget", exact: true }).click();
-      await expect(profile.getByRole("button", { name: "Forget", exact: true })).toBeDisabled();
-      await expect(profile.getByText("Forgotten", { exact: true }).first()).toBeVisible();
-      await chooseSection("Overview");
-      await expect(profile.getByText("Home · The Mill", { exact: true })).toBeVisible();
-      await chooseSection("Memories");
       failMemories = true;
-      await profile.getByRole("button", { name: "Refresh", exact: true }).click();
-      await expect(profile.getByRole("alert")).toContainText("Memory service unavailable");
+      await chooseSection("Memories");
+      await expect(shared.getByRole("alert")).toContainText("Memory service unavailable");
       failMemories = false;
-      await profile.getByRole("button", { name: "Refresh", exact: true }).click();
-      await expect(profile.getByRole("alert")).toHaveCount(0);
+      await shared.getByRole("button", { name: "Try again" }).click();
+      await expect(shared.locator("article q")).toHaveCount(2);
     }
     await page
       .getByRole("navigation", { name: "Village navigation", exact: true })
@@ -1953,11 +1703,9 @@ await withBrowser(browser, async () => {
     await expect(page.locator(`.${P}-desk-workspace`)).toHaveAttribute("data-phase", "open");
     await directory.getByRole("button", { name: `Open ${secondName} profile` }).click();
     await expect(page.getByText("No home or workplace assigned.", { exact: true })).toBeVisible();
-    await expect(
-      page
-        .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-        .getByRole("button", { name: "Inspect", exact: true, includeHidden: true }),
-    ).toHaveAttribute("aria-pressed", "false");
+    await expect(profile.getByRole("button", { name: /^(Inspect|Inspect Agenda)$/u, includeHidden: true })).toHaveCount(
+      0,
+    );
     await expect(page.getByText(/PRIVATE/)).toHaveCount(0);
     await expect(page.getByText("No character summary recorded.", { exact: true })).toHaveCount(0);
     await expect(page.getByText(/Card missing · saved character remains available/)).toBeVisible();

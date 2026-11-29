@@ -10,23 +10,13 @@ export function useNavigationOpenPerson(ports: {
   readonly profileOrigin: ResidentsState["profileOrigin"];
   readonly setError: React.Dispatch<React.SetStateAction<string>>;
   readonly setPersonProfile: ResidentsState["setPersonProfile"];
-  readonly setProfileInspection: ResidentsState["setProfileInspection"];
   readonly setScreen: React.Dispatch<
     React.SetStateAction<"menu" | "home" | "setup" | "preparing" | "venue" | "room" | "person">
   >;
   readonly setSpriteManagerId: ResidentsState["setSpriteManagerId"];
   readonly spriteLeaveGuard: ResidentsState["spriteLeaveGuard"];
 }) {
-  const {
-    element,
-    profileOrigin,
-    setError,
-    setPersonProfile,
-    setProfileInspection,
-    setScreen,
-    setSpriteManagerId,
-    spriteLeaveGuard,
-  } = ports;
+  const { element, profileOrigin, setError, setPersonProfile, setScreen, setSpriteManagerId, spriteLeaveGuard } = ports;
 
   return useCallback(
     async (navigation: DossierNavigation) => {
@@ -49,22 +39,12 @@ export function useNavigationOpenPerson(ports: {
       }));
       profileOrigin.current = { selector, scroll };
       setError("");
-      setProfileInspection(null);
       setSpriteManagerId(null);
       setPersonProfile(navigation);
       setScreen("person");
       return true;
     },
-    [
-      element,
-      profileOrigin,
-      setError,
-      setPersonProfile,
-      setProfileInspection,
-      setScreen,
-      setSpriteManagerId,
-      spriteLeaveGuard,
-    ],
+    [element, profileOrigin, setError, setPersonProfile, setScreen, setSpriteManagerId, spriteLeaveGuard],
   );
 }
 

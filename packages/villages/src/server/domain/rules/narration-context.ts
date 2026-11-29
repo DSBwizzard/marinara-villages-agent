@@ -59,6 +59,7 @@ type Part = {
   plainRecall?: true;
   readOnly?: true;
   openOffer?: true;
+  memoryLinks?: NonNullable<NarrationReadset["memoryLinks"]>;
 };
 
 function sharedLoreWords(
@@ -190,6 +191,7 @@ export function narrationContinuityContext(
   separateRecallFromEvidence = false,
   distinguishNpcMeetings = false,
   rememberFor?: string,
+  linkMemories = false,
 ) {
   memoryRequire(state.seed === scene.villageSeed && scene.zoneId, "Scene continuity scope changed");
   const episodeId = sceneEpisodeId(state.seed, scene.id, operationId);
@@ -314,6 +316,7 @@ export function narrationContinuityContext(
   const parts: Part[] = [];
   let alias = 0;
   const sourceAlias = () => "h:" + ++alias;
+  const memoryAlias = (ref: string) => "m:" + memoryHash([operationId, state.seed, ref]).slice(0, 12);
   const emptyPart = (): Omit<Part, "block"> => ({
     targets: [],
     sources: {},
@@ -598,6 +601,22 @@ export function narrationContinuityContext(
           const view = views.find((view) => view.id === row.id && continuityHolderKey(view.holder) === key)!;
           const source = continuityKnowledge(view, state.seed, episodeId),
             ref = actorRefs.get(JSON.stringify([row.for, row.id]))!;
+          if (
+            linkMemories &&
+            holder.id !== "player" &&
+            !view.version.parentId &&
+            !view.version.agenda &&
+            (view.version.class === "experience" ||
+              view.version.class === "information" ||
+              view.version.class === "open-matter")
+          ) {
+            (part.memoryLinks ??= []).push({
+              alias: memoryAlias(ref),
+              actorId: holder.id,
+              memoryId: view.id,
+              versionId: view.version.id,
+            });
+          }
           part.sources[ref] = source;
           (part.provenance[key] ??= []).push(continuitySourceUnit(source));
           part.targets.push({ id: view.id, recordRevision: view.recordRevision, heads: { [key]: view.headRevision } });
@@ -625,6 +644,10 @@ export function narrationContinuityContext(
           !row.offer &&
           !row.closed,
       );
+    const memoryLabel = (id: string) => {
+      const memory = memoryAlias(id);
+      return part.memoryLinks?.some((link) => link.alias === memory) ? { memory } : {};
+    };
     const packet: Part = {
       ...part,
       ...(entries.some((row) => row.offer?.state === "offered" && !row.closed) ? { openOffer: true } : {}),
@@ -633,12 +656,13 @@ export function narrationContinuityContext(
         text: JSON.stringify(
           readOnlyRecall && plainRecall
             ? {
-                recalledFacts: entries.map(({ id: _alias, for: actor, ...meaning }) => ({
+                recalledFacts: entries.map(({ id: alias, for: actor, ...meaning }) => ({
                   ...meaning,
                   knownBy: [actor],
+                  ...memoryLabel(alias),
                 })),
               }
-            : { privateContinuity: entries.map(modelMemory) },
+            : { privateContinuity: entries.map((entry) => ({ ...modelMemory(entry), ...memoryLabel(entry.id) })) },
         ),
         evidenceId: "actor-context:" + parts.length,
         ...(!required ? { optional: "memory" as const } : {}),
@@ -651,10 +675,25 @@ export function narrationContinuityContext(
       const prior = sharedPrivate.get(meaningKey);
       if (prior) {
         prior.holders.push(knower);
+        if (part.memoryLinks?.length) (prior.part.memoryLinks ??= []).push(...part.memoryLinks);
+        const memory = prior.part.memoryLinks?.map(({ actorId, alias }) => ({ for: actorId, id: alias }));
         prior.part.block.text = JSON.stringify(
           readOnlyRecall && prior.part.plainRecall
-            ? { recalledFacts: [{ ...meaning, knownBy: prior.holders.map(({ for: actor }) => actor) }] }
-            : { privateContinuity: [{ id: prior.holders[0].source, ...modelMemory(meaning), holders: prior.holders }] },
+            ? {
+                recalledFacts: [
+                  { ...meaning, knownBy: prior.holders.map(({ for: actor }) => actor), ...(memory ? { memory } : {}) },
+                ],
+              }
+            : {
+                privateContinuity: [
+                  {
+                    id: prior.holders[0].source,
+                    ...modelMemory(meaning),
+                    holders: prior.holders,
+                    ...(memory ? { memory } : {}),
+                  },
+                ],
+              },
         );
         prior.part.sources[source] = part.sources[source];
         prior.part.provenance[key] = part.provenance[key];
@@ -912,6 +951,9 @@ export function fittedNarrationReadset(
     presentation: context.presentation,
     source: { ...context.source, historical, subjects },
     ...(readOnlyKnowledge.length ? { readOnlyKnowledge } : {}),
+    ...(evidenceIds.includes("scene-memory-link")
+      ? { memoryLinks: parts.flatMap((part) => part.memoryLinks ?? []) }
+      : {}),
     ...(context.requestedMemory ? { requestedMemory: context.requestedMemory } : {}),
     ...(context.codeRequestedMemory ? { codeRequestedMemory: true as const } : {}),
     admission: {
