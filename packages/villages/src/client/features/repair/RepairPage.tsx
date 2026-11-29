@@ -10,7 +10,7 @@ import type {
 import { VillageIcon, type VillageIconName } from "../../shared/VillageIcon.js";
 import { ELEMENT_TAG as P } from "../../shared/constants.js";
 import { StorybookSearchIcon } from "../../shared/StorybookHeading.js";
-import { AgendaPlanner } from "../../shared/AgendaPlanner.js";
+import { AgendaPlanner, agendaDayLabel } from "../../shared/AgendaPlanner.js";
 import { LocationDirectoryRow } from "../../shared/LocationDirectoryRow.js";
 import { VenueZoneRow } from "../../shared/VenueNavigation.js";
 import { AvatarFace, readPortraits } from "../residents/ResidentPanels.js";
@@ -869,6 +869,26 @@ export function RepairPage({
   const agendaNeedsRetry =
     personAgendaJob &&
     (["failed", "interrupted"].includes(personAgendaJob.status) || (agendaPaused && personAgendaJob.connectionPaused));
+  const agendaCompletion =
+    personAgendaJob?.status === "completed"
+      ? JSON.stringify([personAgendaJob.id, personAgendaJob.instanceId, personAgendaJob.attempt])
+      : undefined;
+  const refreshedAgenda = useRef("");
+  const canRefreshAgenda =
+    c.topic === "people" && c.section === "agenda" && c.view === "list" && !c.selected && !c.busy;
+  const { agendaUpdate, refreshAgenda } = c;
+  useEffect(() => {
+    if (!agendaCompletion || !canRefreshAgenda || refreshedAgenda.current === agendaCompletion) return;
+    refreshedAgenda.current = agendaCompletion;
+    void refreshAgenda();
+  }, [agendaCompletion, canRefreshAgenda, refreshAgenda]);
+  const submittingAgenda = !!retrying && (retrying === c.person?.id || retrying === personAgendaJob?.id);
+  const agendaUpdateNotice =
+    agendaUpdate && !agendaInProgress && !submittingAgenda ? (
+      <p role="status">
+        Agenda updated {agendaDayLabel(agendaUpdate.from)} to {agendaDayLabel(agendaUpdate.through)}.
+      </p>
+    ) : null;
   const visibleJobs = jobs.filter(
     (job) =>
       job.kind !== "personal-mail" &&
@@ -911,7 +931,11 @@ export function RepairPage({
           else if (c.person) void regenerateAgenda(c.person.id);
         }}
       >
-        {agendaInProgress ? "Preparing Agenda…" : agendaNeedsRetry ? "Retry Agenda" : "Regenerate Agenda"}
+        {agendaInProgress || submittingAgenda
+          ? "Preparing Agenda…"
+          : agendaNeedsRetry
+            ? "Retry Agenda"
+            : "Regenerate Agenda"}
       </button>
     ) : null;
 
@@ -1840,6 +1864,7 @@ export function RepairPage({
               </section>
             ) : c.topic === "people" && c.section === "agenda" ? (
               <section className="repair-directory repair-agenda-directory">
+                {agendaUpdateNotice}
                 {!days.length ? agendaAction : null}
                 <AgendaPlanner
                   days={days}
