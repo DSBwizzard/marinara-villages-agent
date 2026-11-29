@@ -49,6 +49,19 @@ await runCase("scene-text/order", () => {
     ["narration", "dialogue", "dialogue"],
   );
   assert.equal(lines[1].content, 'I called it "mine".');
+  const reply = decodeTaggedSceneReply(
+    ["[reserved]: Wait.", "Narration: She opens the door.", "[reserved]: Come in."].join("\n"),
+    { source: { scene }, npcCandidates: [], authoritativeSceneBeats: true } as NarrationReadset,
+  ).value;
+  assert(reply);
+  assert.deepEqual(
+    route(reply.segments as unknown[]).map(({ kind, content }) => [kind, content]),
+    [
+      ["dialogue", "Wait."],
+      ["narration", "She opens the door."],
+      ["dialogue", "Come in."],
+    ],
+  );
   assert.equal(
     completeSceneObject(
       '{"segments":[{"kind":"dialogue","speakerId":"reserved","text":"Hello." She turns. "Again."}]}',
