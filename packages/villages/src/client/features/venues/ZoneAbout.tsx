@@ -6,20 +6,30 @@ import type { VenueScreenController } from "./screen-contracts.js";
 
 type Zone = NonNullable<VillageVenue["zones"]>[number];
 
-export function ZoneDescription({ zone, present }: { zone: Zone; present: boolean }) {
+export function ZoneDescription({
+  zone,
+  present,
+  showDescription = true,
+}: {
+  zone: Zone;
+  present: boolean;
+  showDescription?: boolean;
+}) {
   const details = splitVillagesParagraphs(zone.description ?? "");
   return (
     <>
-      <section className="villages-zone-details" aria-label="Description">
-        <h2>Description</h2>
-        {details.length > 0 && (
-          <div className="villages-zone-details-current">
-            {details.map((text, index) => (
-              <p key={index}>{text}</p>
-            ))}
-          </div>
-        )}
-      </section>
+      {showDescription && (
+        <section className="villages-zone-details" aria-label="Description">
+          <h2>Description</h2>
+          {details.length > 0 && (
+            <div className="villages-zone-details-current">
+              {details.map((text, index) => (
+                <p key={index}>{text}</p>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
       <section className="villages-zone-details" aria-label="Status">
         <h2>Status</h2>
         {zone.statuses?.length ? (

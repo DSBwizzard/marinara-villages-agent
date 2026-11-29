@@ -695,12 +695,13 @@ export function VenueScreen({
                         controller={controller}
                         onDirtyChange={setZoneAboutDirty}
                       />
-                    ) : selected.seen ? (
+                    ) : (
                       <ZoneDescription
                         zone={selected}
                         present={activeScene && room.placeId === place.id && room.zoneId === selected.id}
+                        showDescription={selected.seen === true}
                       />
-                    ) : null}
+                    )}
                     {venue && (
                       <VenueAccessPanel
                         place={place}

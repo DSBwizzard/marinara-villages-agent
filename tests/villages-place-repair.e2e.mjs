@@ -211,7 +211,15 @@ await withBrowser(browser, async () => {
       await review.click();
       let statusRequest = f.calls.findLast((call) => call.path.endsWith("/review")).body;
       assert.equal(statusRequest.recordId, '["new-condition","hall","dining"]');
-      assert.deepEqual(statusRequest.values, { observation: statusText });
+      assert.deepEqual(statusRequest.values, {
+        situationId: "",
+        venueId: "hall",
+        zoneId: "dining",
+        observation: statusText,
+        restriction: "none",
+        remedy: "",
+        endsAt: "",
+      });
       await page.getByRole("button", { name: "Save changes", exact: true }).click();
       await expect(statuses.getByRole("button", { name: "Add Status", exact: true })).toBeVisible();
       await expect(description).toHaveCount(0);
@@ -222,7 +230,15 @@ await withBrowser(browser, async () => {
         await review.click();
         statusRequest = f.calls.findLast((call) => call.path.endsWith("/review")).body;
         assert.equal(statusRequest.recordId, '["narrative-condition","awning"]');
-        assert.deepEqual(statusRequest.values, { cleared: "yes" });
+        assert.deepEqual(statusRequest.values, {
+          venueId: "hall",
+          zoneId: "dining",
+          observation: statusText,
+          restriction: "none",
+          remedy: "",
+          endsAt: "",
+          cleared: "yes",
+        });
       }
       assert(!f.calls.some((call) => /explore|\/visit|\/generate/.test(call.path)));
       await page.close();
