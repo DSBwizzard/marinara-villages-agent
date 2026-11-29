@@ -279,7 +279,7 @@ export function ReturnCatchup({
       {error ? <ErrorNotice action="catchup" message={error} /> : null}
       {agenda.failure || agenda.admissionPending ? (
         <button type="button" disabled={busy} onClick={() => void retryAgenda()}>
-          {agenda.failure?.name ? "retry" : "Retry Agendas"}
+          {agenda.failure?.name ? "Retry" : "Retry Agendas"}
         </button>
       ) : null}
     </>
@@ -598,7 +598,7 @@ export function ReturnCatchup({
                         disabled={busy}
                         onClick={() => void retryAgenda()}
                       >
-                        {agenda?.failure?.name ? "retry" : "Retry Agendas"}
+                        {agenda?.failure?.name ? "Retry" : "Retry Agendas"}
                       </button>
                     </>
                   ) : null}

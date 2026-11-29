@@ -188,7 +188,7 @@ await withBrowser(browser, async () => {
       assert.match(report, /Action: Prepare Agenda/);
       assert.match(report, /Code: WORK_REPLY_EMPTY/);
       assert.doesNotMatch(report, /Mara|retry-one|private request detail/);
-      await agendaRow.getByRole("button", { name: "retry", exact: true }).click();
+      await agendaRow.getByRole("button", { name: "Retry", exact: true }).click();
       assert.equal(agendaRequestRetries, 1);
       await expect(agendaRow).toHaveAttribute("data-state", "running");
     }
@@ -235,7 +235,7 @@ await withBrowser(browser, async () => {
       },
     };
     await page.getByRole("button", { name: "Agenda preparation needs attention" }).click({ timeout: 8000 });
-    await expect(page.getByRole("button", { name: "retry", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await returnButton.click({ trial: true });
     await menuNavigation.getByRole("button", { name: "Projects", exact: true }).click({ trial: true });
     await menuNavigation.getByRole("button", { name: "Settings", exact: true }).click();
