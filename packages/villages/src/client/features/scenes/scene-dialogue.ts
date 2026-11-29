@@ -1,6 +1,6 @@
 import type { RoomLine } from "../../../shared/contracts/village.js";
 import { splitVillagesParagraphs } from "../../../shared/helpers/scene-paragraphs.js";
-import { parseVillagesInlineMarkdown, type VillagesMarkdownNode } from "../../shared/villages-inline-markdown.js";
+import { parseVillagesSceneSpeech, type VillagesMarkdownNode } from "../../shared/villages-inline-markdown.js";
 import { readingText, sliceReadingNodes } from "../../shared/villages-reading-pages.js";
 
 const quotePairs = new Map([
@@ -24,20 +24,17 @@ export function sceneDialogueNodes(source: string): VillagesMarkdownNode[] {
   const paragraphs = splitVillagesParagraphs(source);
   if (paragraphs.length < 2) return dialogueParagraphNodes(source);
 
-  const original = parseVillagesInlineMarkdown(source);
+  const original = parseVillagesSceneSpeech(source);
   const normalized = source.replace(/\r\n?/gu, "\n");
   const formatted: VillagesMarkdownNode[] = [];
   let offset = 0;
   for (const paragraph of paragraphs) {
     const start = normalized.indexOf(paragraph, offset);
     if (start < 0) return original;
-    formatted.push(
-      ...parseVillagesInlineMarkdown(normalized.slice(offset, start)),
-      ...dialogueParagraphNodes(paragraph),
-    );
+    formatted.push(...parseVillagesSceneSpeech(normalized.slice(offset, start)), ...dialogueParagraphNodes(paragraph));
     offset = start + paragraph.length;
   }
-  formatted.push(...parseVillagesInlineMarkdown(normalized.slice(offset)));
+  formatted.push(...parseVillagesSceneSpeech(normalized.slice(offset)));
   return formatted.some((node) => node.kind === "styled" && node.style === "scene-direction") &&
     readingText(formatted) === readingText(original).replace(/\r\n?/gu, "\n")
     ? formatted
@@ -45,7 +42,7 @@ export function sceneDialogueNodes(source: string): VillagesMarkdownNode[] {
 }
 
 function dialogueParagraphNodes(source: string): VillagesMarkdownNode[] {
-  const nodes = parseVillagesInlineMarkdown(source);
+  const nodes = parseVillagesSceneSpeech(source);
   const text = readingText(nodes);
   const first = text.length - text.trimStart().length;
   const last = text.trimEnd().length - 1;

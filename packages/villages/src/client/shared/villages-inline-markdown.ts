@@ -82,8 +82,10 @@ export type VillagesMarkdownNode =
  * render as the characters that were typed, which is what this file exists to
  * stop — so the trade is stated here rather than discovered later.
  */
-const INLINE_MD_SOURCE =
-  "\\\\([-\\\\*_~`#|>!=\\[\\]{}])" +
+const INLINE_MD_SOURCE = (quoteEscapes: boolean) =>
+  "\\\\([-" +
+  (quoteEscapes ? '"' : "") +
+  "\\\\*_~`#|>!=\\[\\]{}])" +
   "|\\[([^\\]]*)\\]\\((https?:\\/\\/[^)\\s]+)\\)" +
   "|`([^`\\n]+)`" +
   "|==(.+?)==" +
@@ -104,13 +106,13 @@ const INLINE_MD_SOURCE =
 const MAX_INLINE_DEPTH = 6;
 
 /** One pass of the reader. Regexes carry `lastIndex`, so each pass gets its own. */
-function readInline(source: string, depth: number): VillagesMarkdownNode[] {
+function readInline(source: string, depth: number, quoteEscapes: boolean): VillagesMarkdownNode[] {
   if (depth > MAX_INLINE_DEPTH) return [{ kind: "text", text: source }];
 
   const nodes: VillagesMarkdownNode[] = [];
   // A fresh regex per pass, because a `g` regex carries `lastIndex` across
   // calls and a nested pass would otherwise resume where its parent stopped.
-  const regex = new RegExp(INLINE_MD_SOURCE, "g");
+  const regex = new RegExp(INLINE_MD_SOURCE(quoteEscapes), "g");
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -140,21 +142,21 @@ function readInline(source: string, depth: number): VillagesMarkdownNode[] {
     } else if (match[4] != null) {
       nodes.push({ kind: "code", text: match[4] });
     } else if (match[5] != null) {
-      nodes.push({ kind: "styled", style: "highlight", children: readInline(match[5], depth + 1) });
+      nodes.push({ kind: "styled", style: "highlight", children: readInline(match[5], depth + 1, quoteEscapes) });
     } else if (match[6] != null) {
-      nodes.push({ kind: "styled", style: "strikethrough", children: readInline(match[6], depth + 1) });
+      nodes.push({ kind: "styled", style: "strikethrough", children: readInline(match[6], depth + 1, quoteEscapes) });
     } else if (match[7] != null) {
-      nodes.push({ kind: "styled", style: "bold-italic", children: readInline(match[7], depth + 1) });
+      nodes.push({ kind: "styled", style: "bold-italic", children: readInline(match[7], depth + 1, quoteEscapes) });
     } else if (match[8] != null) {
-      nodes.push({ kind: "styled", style: "bold", children: readInline(match[8], depth + 1) });
+      nodes.push({ kind: "styled", style: "bold", children: readInline(match[8], depth + 1, quoteEscapes) });
     } else if (match[9] != null) {
-      nodes.push({ kind: "styled", style: "underline", children: readInline(match[9], depth + 1) });
+      nodes.push({ kind: "styled", style: "underline", children: readInline(match[9], depth + 1, quoteEscapes) });
     } else if (match[10] != null || match[11] != null) {
       // The two italic spellings differ only in which character opens them.
       nodes.push({
         kind: "styled",
         style: "italic",
-        children: readInline((match[10] ?? match[11])!, depth + 1),
+        children: readInline((match[10] ?? match[11])!, depth + 1, quoteEscapes),
       });
     }
 
@@ -176,5 +178,10 @@ function readInline(source: string, depth: number): VillagesMarkdownNode[] {
  * most often and the case that must stay free of surprises.
  */
 export function parseVillagesInlineMarkdown(text: string): VillagesMarkdownNode[] {
-  return readInline(text, 0);
+  return readInline(text, 0, false);
+}
+
+/** Decode escaped quotation marks in generated Scene speech. */
+export function parseVillagesSceneSpeech(text: string): VillagesMarkdownNode[] {
+  return readInline(text, 0, true);
 }

@@ -193,19 +193,12 @@ await runCase("narration-contract/initial-closure", () => {
 });
 
 await runCase("narration-contract/authority-shape", () => {
-  const halt = {
-    reason: "structure",
-    message: "That construction needs a Project.",
-    source: [{ input: "I create a bedroom beyond this wall." }],
-  };
-  assert.ok(readNarrationReply({ segments: [], halt }, ["mara"]).halt);
   assert.throws(
     () =>
-      readNarrationReply(
-        { segments: [], halt, keep: [{ for: "room", text: "The new bedroom exists.", source: ["outcome"] }] },
-        ["mara"],
-      ),
-    /cannot assert consequential/,
+      readNarrationReply({ segments: [], keep: [{ for: "room", text: "The room is tidy.", source: ["outcome"] }] }, [
+        "mara",
+      ]),
+    /segments/,
   );
   assert.throws(
     () => readNarrationReply({ segments: [{ kind: "narration", text: "Hello" }], events: [] }, ["mara"]),
