@@ -716,6 +716,20 @@ await runCase("native-repair/zone-status", async () => {
   assert.deepEqual(knownZoneStatuses(known, later), [
     { id: "awning", text: "A bucket sits by the door.", lastObserved: true },
   ]);
+  const add = await f.api.inspect(repairId("new-condition", "lantern", "parlor"));
+  assert.equal(add.creating, true);
+  const observation = "A caretaker sorts the spare panes.";
+  const creation = await f.api.prepare({
+    operationId: "add-scoped-status",
+    recordId: add.id,
+    action: "add",
+    values: { observation },
+    knowers: [],
+    expectedRecord: add.token!,
+  });
+  await f.api.apply(creation.id, creation.token);
+  const saved = (await f.read()).narrative!.conditions.find((row) => row.observation === observation)!;
+  assert.deepEqual([saved.venueId, saved.zoneId, saved.restriction], ["lantern", "parlor", "none"]);
 });
 
 await runCase("native-repair/founding-circumstance", async () => {

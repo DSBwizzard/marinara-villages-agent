@@ -190,16 +190,23 @@ const directory = [
 ];
 export async function repairBrowserFixture(browser, width = 1440, height = 900, options = {}) {
   const locations = options.directory ?? structuredClone(directory);
-  if (options.zoneDetails) {
+  if (options.zoneDetails || options.zoneStatuses) {
     const zone = locations[0].children[0].children.find((item) => item.icon === "zone");
     zone.children.push(
-      ...options.zoneDetails.map((record) => ({
+      ...(options.zoneDetails ?? []).map((record) => ({
         id: record.id,
         title: record.title,
         summary: record.fields[0]?.value,
         icon: "details",
       })),
     );
+    if (options.zoneStatuses)
+      zone.children.push({
+        id: zone.id + "/conditions",
+        title: "Status",
+        icon: "details",
+        children: options.zoneStatuses.map(({ id, title }) => ({ id, title, icon: "details" })),
+      });
   }
   const page = await browser.newPage({
     viewport: { width, height },
@@ -395,7 +402,9 @@ export async function repairBrowserFixture(browser, width = 1440, height = 900, 
       };
     }
     const native =
-      options.zoneDetails?.find((record) => record.id === id) ?? options.records?.find((record) => record.id === id);
+      options.zoneDetails?.find((record) => record.id === id) ??
+      options.zoneStatuses?.find((record) => record.id === id) ??
+      options.records?.find((record) => record.id === id);
     if (native) return structuredClone(native);
     const found = [
       world,

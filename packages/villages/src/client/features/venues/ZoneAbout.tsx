@@ -20,21 +20,25 @@ export function ZoneDescription({ zone, present }: { zone: Zone; present: boolea
           </div>
         )}
       </section>
-      {!!zone.statuses?.length && (
-        <section className="villages-zone-details" aria-label="Status">
-          <h2>Status</h2>
-          {!present && <small>Last observed</small>}
-          <ul className="villages-zone-details-current villages-zone-status-list">
-            {zone.statuses.map((status) => (
-              <li key={status.id}>
-                {present && status.lastObserved && <small>Last observed</small>}
-                <p>{status.text}</p>
-                {status.restricted && <small>Ordinary use restricted</small>}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <section className="villages-zone-details" aria-label="Status">
+        <h2>Status</h2>
+        {zone.statuses?.length ? (
+          <>
+            {!present && <small>Last observed</small>}
+            <ul className="villages-zone-details-current villages-zone-status-list">
+              {zone.statuses.map((status) => (
+                <li key={status.id}>
+                  {present && status.lastObserved && <small>Last observed</small>}
+                  <p>{status.text}</p>
+                  {status.restricted && <small>Ordinary use restricted</small>}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <small>No current updates.</small>
+        )}
+      </section>
     </>
   );
 }

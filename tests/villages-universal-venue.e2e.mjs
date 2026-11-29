@@ -372,6 +372,9 @@ await withBrowser(browser, async () => {
     await expect(
       editor.getByRole("region", { name: "Description", exact: true }).getByText(place.description, { exact: true }),
     ).toBeVisible();
+    await expect(
+      editor.getByRole("region", { name: "Status", exact: true }).getByText("No current updates."),
+    ).toBeVisible();
     await expect(profile.getByText("Exterior", { exact: true })).toHaveCount(0);
     await expect(roomName).toBeVisible();
     await expect(profile.getByText("Access options", { exact: true })).toHaveCount(0);

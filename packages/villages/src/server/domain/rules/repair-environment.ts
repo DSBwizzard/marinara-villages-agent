@@ -149,8 +149,8 @@ export function environmentRepairRecords(state: VillageState, at: string): Repai
         situation.revision,
       ),
     );
-  const creation = (venueId = "", zoneId = "") =>
-    row(
+  const creation = (venueId = "", zoneId = ""): RepairRecord => ({
+    ...row(
       ["new-condition", venueId, zoneId],
       "Add Status",
       [
@@ -167,7 +167,9 @@ export function environmentRepairRecords(state: VillageState, at: string): Repai
         ...conditionFields(venueId, zoneId, "", "", "none", null, !!venueId),
       ],
       [{ id: "add", label: "Add Status" }],
-    );
+    ),
+    ...(zoneId ? { creating: true } : {}),
+  });
   rows.push(creation());
   for (const place of places) {
     rows.push(creation(place.id));

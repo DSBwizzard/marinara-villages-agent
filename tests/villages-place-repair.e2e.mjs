@@ -21,6 +21,78 @@ const zoneDetails = [
   actions: [{ id: "correct", label: "Modify" }],
   token: id,
 }));
+const statusText = "A loose awning hangs over the entrance.";
+const statusFields = [
+  {
+    key: "venueId",
+    label: "Location",
+    type: "choice",
+    value: "hall",
+    options: [{ value: "hall", label: "Hearth Alms Rooms" }],
+  },
+  {
+    key: "zoneId",
+    label: "Zone",
+    type: "choice",
+    value: "dining",
+    options: [{ value: "dining", label: "Dining room", parent: "hall" }],
+    dependsOn: "venueId",
+  },
+  { key: "observation", label: "Status description", type: "text", value: "" },
+  {
+    key: "restriction",
+    label: "Ordinary activities",
+    type: "choice",
+    value: "none",
+    options: [
+      { value: "none", label: "Continue normally" },
+      { value: "ordinary-use", label: "Require corrective work first" },
+    ],
+  },
+  { key: "remedy", label: "Corrective work", type: "text", value: "" },
+  { key: "endsAt", label: "Ends, Village time", type: "datetime", value: "" },
+];
+const addStatus = {
+  id: '["new-condition","hall","dining"]',
+  topic: "world",
+  title: "Add Status",
+  creating: true,
+  fields: [
+    {
+      key: "situationId",
+      label: "Circumstance",
+      type: "choice",
+      value: "",
+      options: [{ value: "", label: "New Circumstance" }],
+    },
+    ...statusFields,
+  ],
+  source: [],
+  related: [],
+  actions: [{ id: "add", label: "Add Status" }],
+  token: "add-status",
+};
+const savedStatus = {
+  ...addStatus,
+  id: '["narrative-condition","awning"]',
+  title: statusText,
+  creating: false,
+  fields: [
+    ...statusFields.map((field) => (field.key === "observation" ? { ...field, value: statusText } : field)),
+    {
+      key: "cleared",
+      label: "Availability",
+      type: "choice",
+      value: "no",
+      options: [
+        { value: "no", label: "Active" },
+        { value: "yes", label: "Cleared" },
+      ],
+    },
+  ],
+  actions: [{ id: "correct", label: "Modify" }],
+  token: "saved-status",
+};
 
 const browser = await chromium.launch({ headless: true });
 await withBrowser(browser, async () => {
@@ -29,7 +101,10 @@ await withBrowser(browser, async () => {
     ["phone", 390, 844],
   ])
     await runCase("place-repair/" + name, async () => {
-      const f = await repairBrowserFixture(browser, width, height, { zoneDetails }),
+      const f = await repairBrowserFixture(browser, width, height, {
+          zoneDetails,
+          zoneStatuses: width < 700 ? [addStatus, savedStatus] : [addStatus],
+        }),
         { page } = f;
       await f.area("places");
       await expect(page.getByRole("searchbox", { name: "Find a location", exact: true })).toBeVisible();
@@ -113,6 +188,42 @@ await withBrowser(browser, async () => {
       const repair = f.calls.findLast((call) => call.path.endsWith("/review")).body;
       assert.equal(repair.recordId, '["room","fire"]');
       assert.deepEqual(repair.values, { text: aftermath });
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      if (width < 700)
+        await page.getByRole("combobox", { name: "Location repairs", exact: true }).selectOption("conditions");
+      else
+        await page
+          .getByRole("navigation", { name: "Location repairs", exact: true })
+          .getByRole("button", { name: "Status", exact: true })
+          .click();
+      const statuses = page.getByRole("region", { name: "Status", exact: true });
+      if (width > 700) await expect(statuses.getByText("No saved Status entries.")).toBeVisible();
+      await statuses.getByRole("button", { name: "Add Status", exact: true }).click();
+      const description = page.getByRole("textbox", { name: "Status description", exact: true });
+      await expect(description).toHaveValue("");
+      await expect(page.getByRole("heading", { name: "Dining room", exact: true })).toBeVisible();
+      await expect(page.getByRole("combobox", { name: "Ordinary activities", exact: true })).toBeVisible();
+      await expect(page.getByLabel("Ends, Village time", { exact: true })).toBeVisible();
+      await expect(page.getByRole("combobox", { name: /^(Circumstance|Location|Zone)$/ })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Next", exact: true })).toHaveCount(0);
+      await expect(review).toBeDisabled();
+      await description.fill(statusText);
+      await review.click();
+      let statusRequest = f.calls.findLast((call) => call.path.endsWith("/review")).body;
+      assert.equal(statusRequest.recordId, '["new-condition","hall","dining"]');
+      assert.deepEqual(statusRequest.values, { observation: statusText });
+      await page.getByRole("button", { name: "Save changes", exact: true }).click();
+      await expect(statuses.getByRole("button", { name: "Add Status", exact: true })).toBeVisible();
+      await expect(description).toHaveCount(0);
+      if (width < 700) {
+        await statuses.getByRole("button", { name: statusText, exact: true }).click();
+        await expect(description).toHaveValue(statusText);
+        await page.getByRole("combobox", { name: "Availability", exact: true }).selectOption("yes");
+        await review.click();
+        statusRequest = f.calls.findLast((call) => call.path.endsWith("/review")).body;
+        assert.equal(statusRequest.recordId, '["narrative-condition","awning"]');
+        assert.deepEqual(statusRequest.values, { cleared: "yes" });
+      }
       assert(!f.calls.some((call) => /explore|\/visit|\/generate/.test(call.path)));
       await page.close();
     });

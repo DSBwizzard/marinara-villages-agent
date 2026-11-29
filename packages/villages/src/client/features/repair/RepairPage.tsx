@@ -419,6 +419,7 @@ export function RepairPage({
       ];
   const placeNotebook = !!targetPlace && c.view !== "review";
   const zoneDetailsPage = !!zone && placeSection === "details";
+  const zoneStatusPage = !!zone && placeSection === "conditions";
   const mainPlaceRecord = targetPlace?.children?.find((item) =>
     item.id.startsWith(zone ? '["zone-details",' : location?.icon === "venue" ? '["venue",' : '["place",'),
   );
@@ -503,7 +504,22 @@ export function RepairPage({
   const readOnlyMemory = isMemory && ["forget", "remember"].includes(c.draft?.action ?? "");
   const venueField = c.editorFields.find((field) => field.key.startsWith("venue:"));
   const chosenVenue = selected?.agenda?.venues?.find((venue) => venue.value === c.draft?.values[venueField?.key ?? ""]);
+  const addingZoneStatus = zoneStatusPage && selected?.id.startsWith('["new-condition",');
+  const editingZoneCondition = zoneStatusPage && selected?.id.startsWith('["narrative-condition",');
   const fields = c.editorFields.flatMap<RepairField>((field) => {
+    if ((addingZoneStatus || editingZoneCondition) && (field.key === "venueId" || field.key === "zoneId")) return [];
+    if (addingZoneStatus && field.key === "situationId") {
+      const options = field.options ?? [];
+      return options.length > 1
+        ? [
+            {
+              ...field,
+              label: "Related event",
+              options: options.map((option) => (option.value ? option : { ...option, label: "None" })),
+            },
+          ]
+        : [];
+    }
     if (
       c.topic === "places" &&
       selected?.id.startsWith('["narrative-condition",') &&
@@ -552,6 +568,7 @@ export function RepairPage({
     ];
   });
   const fieldGroups = useMemo(() => {
+    if (zoneStatusPage) return [fields];
     if (isRelationship) {
       const scores = fields.filter((field) => field.key === "warmth" || field.key === "romance");
       const other = fields.filter((field) => !scores.includes(field));
@@ -619,6 +636,7 @@ export function RepairPage({
       ]);
     return groups;
   }, [
+    zoneStatusPage,
     fields,
     compact,
     isMemory,
@@ -748,30 +766,33 @@ export function RepairPage({
     .flatMap((node) =>
       ["conditions", "residents", "workers"].includes(placeSection) ? (node.children ?? [node]) : [node],
     );
-  const zoneDetailItems = zoneDetailsPage ? placeItems.filter((item) => item.id.startsWith('["room",')) : [];
-  const addZoneDetail = zoneDetailsPage ? placeItems.find((item) => item.id.startsWith('["new-room",')) : undefined;
-  const zoneEditorTitle =
-    !zoneDetailsPage || currentStep !== 0 || !selected
-      ? undefined
-      : selected.id === addZoneDetail?.id
-        ? "Add Zone detail"
-        : selected.id.startsWith('["room",')
-          ? "Edit Zone detail"
-          : undefined;
-  const zoneDetailList =
-    zoneDetailsPage && placeItems.some((item) => item.id !== mainPlaceRecord?.id) ? (
-      <section className="repair-card repair-zone-list" aria-label="Zone details">
+  const zoneListTitle = zoneStatusPage ? "Status" : "Zone details";
+  const addZoneEntry = placeItems.find((item) =>
+    item.id.startsWith(zoneStatusPage ? '["new-condition",' : '["new-room",'),
+  );
+  const zoneEntries = placeItems.filter((item) =>
+    zoneStatusPage ? item.id !== addZoneEntry?.id : item.id.startsWith('["room",'),
+  );
+  let zoneEditorTitle: string | undefined;
+  if (selected && currentStep === 0) {
+    if (zoneStatusPage) zoneEditorTitle = addingZoneStatus ? "Add Status" : "Edit Status";
+    else if (zoneDetailsPage && selected.id === addZoneEntry?.id) zoneEditorTitle = "Add Zone detail";
+    else if (zoneDetailsPage && selected.id.startsWith('["room",')) zoneEditorTitle = "Edit Zone detail";
+  }
+  const zoneRecordList =
+    zoneStatusPage || (zoneDetailsPage && placeItems.some((item) => item.id !== mainPlaceRecord?.id)) ? (
+      <section className="repair-card repair-zone-list" aria-label={zoneListTitle}>
         <header className="repair-card-title">
-          <h2>Zone details</h2>
-          {addZoneDetail ? (
-            <button type="button" disabled={c.busy} onClick={() => void c.open(addZoneDetail.id)}>
-              Add detail
+          <h2>{zoneListTitle}</h2>
+          {addZoneEntry ? (
+            <button type="button" disabled={c.busy} onClick={() => void c.open(addZoneEntry.id)}>
+              {zoneStatusPage ? "Add Status" : "Add detail"}
             </button>
           ) : null}
         </header>
-        {zoneDetailItems.length ? (
+        {zoneEntries.length ? (
           <ul>
-            {zoneDetailItems.map((item) => (
+            {zoneEntries.map((item) => (
               <li key={item.id}>
                 <button
                   type="button"
@@ -779,30 +800,32 @@ export function RepairPage({
                   disabled={c.busy}
                   onClick={() => void c.open(item.id)}
                 >
-                  <span>{item.summary || item.title}</span>
+                  <span>{zoneStatusPage ? item.title : item.summary || item.title}</span>
                   <span aria-hidden="true">›</span>
                 </button>
               </li>
             ))}
           </ul>
         ) : (
-          <small>No saved details.</small>
+          <small>{zoneStatusPage ? "No saved Status entries." : "No saved details."}</small>
         )}
-        <div className="repair-zone-settings">
-          {placeItems
-            .filter((item) => !zoneDetailItems.includes(item) && item.id !== addZoneDetail?.id)
-            .map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                disabled={c.busy}
-                aria-pressed={selected?.id === item.id}
-                onClick={() => void c.open(item.id)}
-              >
-                {item.id === mainPlaceRecord?.id ? "Zone settings" : item.title}
-              </button>
-            ))}
-        </div>
+        {zoneDetailsPage && (
+          <div className="repair-zone-settings">
+            {placeItems
+              .filter((item) => !zoneEntries.includes(item) && item.id !== addZoneEntry?.id)
+              .map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={c.busy}
+                  aria-pressed={selected?.id === item.id}
+                  onClick={() => void c.open(item.id)}
+                >
+                  {item.id === mainPlaceRecord?.id ? "Zone settings" : item.title}
+                </button>
+              ))}
+          </div>
+        )}
       </section>
     ) : null;
   const showingEvidence = fieldGroups[currentStep]?.[0]?.key === "__evidence";
@@ -1503,9 +1526,9 @@ export function RepairPage({
               <div
                 className="repair-editor"
                 data-collection={collectionBesideEditor || undefined}
-                data-zone-details={zoneDetailList ? true : undefined}
+                data-zone-details={zoneRecordList ? true : undefined}
               >
-                {zoneDetailList}
+                {zoneRecordList}
                 {c.person && c.section === "home" ? (
                   <label className="repair-mobile-record">
                     <span className="repair-sr">Home and work section</span>
@@ -1616,6 +1639,7 @@ export function RepairPage({
                       {!(c.person && c.section === "home") &&
                       !mainPlaceDetails &&
                       !zoneDetailsPage &&
+                      !zoneStatusPage &&
                       !relationshipSection &&
                       !mainWorldSetting &&
                       !(inWorld && c.section === "weather") ? (
@@ -1806,8 +1830,8 @@ export function RepairPage({
                   ) : null}
                 </section>
               </div>
-            ) : zoneDetailList ? (
-              zoneDetailList
+            ) : zoneRecordList ? (
+              zoneRecordList
             ) : c.topic === "places" && targetPlace ? (
               <section className="repair-directory">
                 <h2>{placeSections.find(([id]) => id === placeSection)?.[1] ?? "Details"}</h2>
