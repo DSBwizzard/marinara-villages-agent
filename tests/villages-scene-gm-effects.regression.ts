@@ -1,4 +1,4 @@
-// Test cases: gm-effects/npc, gm-effects/project-chat, gm-effects/project-leave, gm-effects/project-greet, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/halt, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish
+// Test cases: gm-effects/npc, gm-effects/project-chat, gm-effects/project-leave, gm-effects/project-greet, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/halt, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish, gm-effects/tagged-crossing-and-lasting-changes
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -189,6 +189,85 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     assert(!resident.some((text) => text.includes("meet by the pond")));
     assert(!views(world, "player").some(({ version }) => version.text === wish));
     assert.equal(calls, 3);
+  } finally {
+    await host.stop();
+  }
+});
+
+await runCase("gm-effects/tagged-crossing-and-lasting-changes", async () => {
+  const host = await packagedSceneServer();
+  try {
+    const read = () => createVillageRepository(() => host.documents as any).readAuthority({ memories: true });
+    const before = await read();
+    const room = { kind: "room" as const, placeId: "mill", zoneId: "common" };
+    const [bench] = currentRoomViews(before.continuity, before.episodes, room, before.foundedAt);
+    const promise = "I promise to bring you a cushion tomorrow.";
+    const crossing = (to: string) => ["Narration!:", "[command]: " + JSON.stringify({ type: "move", who: "mara", to })];
+    let calls = 0;
+    host.model.chatComplete = async (messages, options) => {
+      assert.equal(options?.responseFormat, undefined);
+      assert(++calls <= 2, "each Scene exchange makes one GM request");
+      const reply = crossing(calls === 1 ? "exterior" : "common");
+      if (calls === 2) {
+        const target = messages
+          .flatMap(({ content }) => content.split("\n"))
+          .filter((line) => line.startsWith('{"roomEntry":'))
+          .map((line) => JSON.parse(line).roomEntry)
+          .find(({ text }) => text === bench.version.text);
+        assert(target, "the exact saved Zone detail is available for editing");
+        reply.push(
+          `[!mara]: ${promise}`,
+          "[keep]: " + JSON.stringify({ for: ["mara", "player"], owner: "mara", class: "commitment", text: promise }),
+          "Narration!: Mara repositions the bench beside the window.",
+          "[keep]: " +
+            JSON.stringify({
+              for: "room",
+              replace: target.id,
+              before: "against a plaster wall",
+              text: "beside the window",
+            }),
+        );
+      }
+      return { content: reply.join("\n"), finishReason: "stop", usage: { inputTokens: 10, outputTokens: 10 } };
+    };
+    const send = async (submissionId: string, message: string, arrival: string) => {
+      const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      assert.equal(active.statusCode, 200, active.body);
+      const response = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId,
+          message,
+          mode: "chat",
+          expectedSceneRevision: host.scene().sceneRevision,
+        },
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      const scene = host.scene();
+      assert.equal(scene.accompanying?.find(({ characterId }) => characterId === "mara")?.zoneId, arrival);
+      assert.equal(scene.submissions.at(-1)?.acceptance.status, "applied");
+      assert.deepEqual(scene.submissions.at(-1)?.acceptance.rejected, []);
+      return read();
+    };
+    const moved = await send("routine-crossing", '"I’ll stay here while you check the entrance."', "exterior");
+    assert.deepEqual(views(moved, "mara"), views(before, "mara"), "the crossing needs no extra memory");
+    assert.equal(moved.episodes.records.at(-1)?.commandReceipts.length, 1);
+    assert.equal(calls, 1);
+
+    const saved = await send("promise-and-zone-edit", '"Mara, come back when you’re done."', "common");
+    const episode = saved.episodes.records.at(-1)!;
+    assert.equal(calls, 2);
+    for (const id of ["mara", "player"]) {
+      const commitment = views(saved, id).find(({ version }) => version.text === promise)?.version;
+      assert.equal(commitment?.class, "commitment");
+      assert(commitment.sources.some(({ excerpt }) => excerpt === promise));
+    }
+    assert.equal(
+      observableRoomDescription(saved, "mill", "common", episode.capturedAt),
+      "A wooden bench stands beside the window.",
+    );
   } finally {
     await host.stop();
   }
