@@ -434,11 +434,6 @@ export function createSceneWriting({
               ? ""
               : ORDINARY_SCENE_KEEP,
         tagged && mode === "chat" && !nativeCommands && cast.length && !requestedMemory ? PERSONAL_SCENE_MEMORY : "",
-        !nativeCommands &&
-        (context.protections.length ||
-          context.roomReferences?.scopes.some(({ protectedRoots }) => protectedRoots.length))
-          ? 'Screen every keep against the supplied Forget and Correct protections. For a clear keep, include "protection":{"roots":["protected-root-id"],"disposition":"clear"} in the same object, using the actual supplied root IDs. Use "conflict" or "uncertain" if you cannot clear it, and omit optional keeps in either case. Never restore protected meanings through paraphrase, player input, or self attribution.'
-          : "",
         scoredRelationships ? RELATIONSHIP_DIRECTION : "",
         scoredRelationships && !scene.visitorIntroduction
           ? nativeCommands
@@ -616,6 +611,11 @@ export function createSceneWriting({
             : scene.visitorIntroduction
               ? 'Optional presentation: after a Mari line, use [cue]: {"expression":"supplied-expression","look":{"target":"player"}}. Use supplied sprite choices.'
               : 'Optional staging inside each segment: "staging":[{"characterId":"speaker-id","expression":"supplied-expression","look":{"target":"player"}}]. Use supplied sprite choices and visible actors; look may also target "villager" with characterId or "direction" with direction "left"|"right". Code owns placement.',
+          !nativeCommands &&
+          (context.protections.length ||
+            context.roomReferences?.scopes.some(({ protectedRoots }) => protectedRoots.length))
+            ? 'Screen every keep against the supplied Forget and Correct protections. For a clear keep, include "protection":{"roots":["protected-root-id"],"disposition":"clear"} in the same object, using the actual supplied root IDs. Use "conflict" or "uncertain" if you cannot clear it, and omit optional keeps in either case. Never restore protected meanings through paraphrase, player input, or self attribution.'
+            : "",
           JSON.stringify({
             calendar,
             ...(scene.visitorIntroduction
