@@ -233,7 +233,6 @@ await withBrowser(browser, async () => {
     assert.deepEqual(await profile.getByRole("heading", { name: "Feddy", level: 1 }).boundingBox(), nameBox);
     assert.deepEqual(await art.boundingBox(), artBox, "Wishes retains the profile artwork and its position");
     assert.equal(privateReads, 0);
-    assert.equal(privateReads, 0);
     await expect(profile.getByText("PRIVATE SOCIAL DESIRE")).toHaveCount(0);
     await expect(profile.getByText("Deep water makes me nervous.", { exact: true })).toHaveCount(0);
     await expect(profile.getByRole("region", { name: "Wish details", exact: true })).toHaveCount(0);

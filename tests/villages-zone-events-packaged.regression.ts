@@ -538,7 +538,7 @@ try {
     await setSpontaneousEvents(true);
     provide({
       segments: [{ id: "news", kind: "dialogue", speakerId: "aqua", text: note }],
-      keep: [{ id: "news", for: ["player"], class: "information", text: note, source: [{ segment: "news" }] }],
+      keep: [{ id: "news", for: ["aqua"], class: "information", text: note, source: [{ segment: "news" }] }],
     });
     const before = completions;
     const greeted = (await request("/rooms/greet", { sessionId: opened.id })).session;

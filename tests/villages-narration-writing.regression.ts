@@ -2215,6 +2215,10 @@ await runCase("narration-writing/shared-memory", async () => {
   );
   assert.equal(result.episode.segments.length, 3);
   assert.equal(result.episode.continuityVersionIds.length, 0);
+  const unwitnessed = structuredClone(result.episode);
+  const linkedLine = unwitnessed.segments.find(({ id }) => id === unwitnessed.memoryLinks![0].lineId)!;
+  linkedLine.heardBy = linkedLine.heardBy.filter((id) => id !== "player");
+  assert.throws(() => readAcceptedEpisode(unwitnessed, f.state.seed), /witnessed Scene line/u);
   const speaker = continuityActor(f.state, f.id)!;
   f.state.villagers = [
     { characterId: f.id, incarnation: speaker.incarnation, cardSnapshot: { name: "Mara" } },
