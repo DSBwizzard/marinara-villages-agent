@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { coerceVillageState, defaultVillageState } from "../../domain/decoding/village-codec.js";
 import type { VillageMemoryWrite, VillageRepository } from "../../domain/models/world-repository.js";
 import type { VillageState } from "../../domain/models/world.js";
+import { asRecord } from "../../domain/rules/coerce.js";
 import { memoryObject, memoryRequire } from "../../domain/rules/memory-integrity.js";
 import { VillagesRequestError } from "../../domain/rules/errors.js";
 import { VILLAGES_PACKAGE_ID } from "../engine/runtime-host.js";
@@ -110,7 +111,7 @@ export function createVillageRepository(
         raw = readVillageRoot(record);
       if (!raw) return { record, head: null, state: defaultVillageState(), loaded: true };
       const head = readMemoryHead(raw.memoryHead);
-      let state = coerceVillageState({ ...raw, ...emptyMemoryPayload() });
+      let state = coerceVillageState({ ...raw, ...emptyMemoryPayload() }, { holdDamagedDeparture: true });
       if (head) assertMemoryWorld(head, state);
       const loaded = !head || include === true || (typeof include === "function" && include(state));
       if (loaded && head) {
@@ -121,7 +122,7 @@ export function createVillageRepository(
           if (current && readMemoryHead(current.memoryHead)?.id !== head.id) continue;
           throw new Error("The committed Memories payload is missing.");
         }
-        state = coerceVillageState({ ...raw, ...payload });
+        state = coerceVillageState({ ...raw, ...payload }, { holdDamagedDeparture: true });
       } else if (!loaded) blockHistory(state);
       return { record, head, state, loaded };
     }
@@ -160,8 +161,22 @@ export function createVillageRepository(
               recordAgendaChanges(state, beforeAgenda, villageNow(state.clock?.advanceMs ?? 0));
             const nextHead = loaded ? await payloads.prepare(state, head, record?.revision ?? 0) : head;
             const stamp = new Date().toISOString();
-            const data: ReturnType<typeof encodeRoot> & { sceneRetry?: unknown } = encodeRoot(state, nextHead);
+            const data: ReturnType<typeof encodeRoot> & { sceneRetry?: unknown; returnCatchup?: unknown } = encodeRoot(
+              state,
+              nextHead,
+            );
             if (identity === JSON.stringify([state.seed, state.setupAt])) {
+              if (state.returnCatchup?.captureDamaged || state.returnCatchup?.deferredCaptureDamaged) {
+                const saved = asRecord(asRecord(record?.data).returnCatchup);
+                const { captureDamaged, deferredCaptureDamaged, ...tracking } = state.returnCatchup;
+                data.returnCatchup = {
+                  ...tracking,
+                  ...(captureDamaged ? { capture: saved.capture } : {}),
+                  ...(deferredCaptureDamaged
+                    ? { deferredCapture: saved.deferredCapture, deferredReturnAt: saved.deferredReturnAt }
+                    : {}),
+                };
+              }
               const previous = readSceneRetryRecord({
                 seed: state.seed,
                 setupAt: state.setupAt,

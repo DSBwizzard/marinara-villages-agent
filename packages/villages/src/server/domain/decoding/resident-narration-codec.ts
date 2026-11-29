@@ -92,8 +92,10 @@ const capture = z
       ) &&
       source.endsAt === value.context.at &&
       JSON.stringify(value.actors.map((actor) => actor.id)) === JSON.stringify(source.actorIds) &&
-      JSON.stringify(value.context.actors.map((actor) => actor.id)) ===
-        JSON.stringify(["player", ...source.actorIds]) &&
+      (JSON.stringify(value.context.actors.map((actor) => actor.id)) ===
+        JSON.stringify(["player", ...source.actorIds]) ||
+        (value.historical &&
+          JSON.stringify(value.context.actors.map((actor) => actor.id)) === JSON.stringify(source.actorIds))) &&
       value.actors.every(
         (actor) =>
           actor.id !== "player" &&

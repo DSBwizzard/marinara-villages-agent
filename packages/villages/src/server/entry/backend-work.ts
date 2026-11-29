@@ -13,6 +13,7 @@ if (!(workByStore instanceof WeakMap)) throw new Error("Villages backend admissi
 function createBackendWork() {
   return {
     navigation: createSceneNavigation(),
+    returnAdmission: createSceneNavigation(),
     spriteWrites: createSpriteWrites(),
     signatureTasks: createResidentSignatureTasks(),
     sceneFence: createSceneWorkFence(),
@@ -29,5 +30,6 @@ export function backendWorkFor(identity: object | undefined) {
     work = createBackendWork();
     workByStore.set(identity, work);
   }
+  work.returnAdmission ??= createSceneNavigation();
   return work;
 }

@@ -59,8 +59,11 @@ export async function cancelVenueOperation(...args: Parameters<VenueCoordinatorS
 export async function readVenueOperation(id: string, operationId?: string) {
   return coordinatorBinding.get().readVenueOperation(id, operationId);
 }
-export async function recoverVenueOperations(recover: (id: string, operation: VenueOperation) => Promise<unknown>) {
-  return coordinatorBinding.get().recoverVenueOperations(recover);
+export async function recoverVenueOperations(
+  recover: (id: string, operation: VenueOperation) => Promise<unknown>,
+  sceneIds?: readonly string[],
+) {
+  return coordinatorBinding.get().recoverVenueOperations(recover, sceneIds);
 }
 export async function stopVenueCoordinator() {
   return coordinatorBinding.get().stopVenueCoordinator();

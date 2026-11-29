@@ -26,7 +26,7 @@ export const socialPlanSchema = z
     endMinute: minute,
     revisions: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
     kind: z.enum(["meeting", "avoidance"]),
-    status: z.enum(["planned", "completed", "cancelled"]),
+    status: z.enum(["planned", "completed", "cancelled", "missed"]),
     followThrough: z.literal(true).optional(),
     wishId: id.optional(),
   })

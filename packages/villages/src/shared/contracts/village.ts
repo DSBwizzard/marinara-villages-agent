@@ -153,7 +153,10 @@ export type ReturnCatchupView = {
   until?: string;
   completed: number;
   total: number;
-  issue: "preparation" | "generation" | "authority" | null;
+  issue: "preparation" | "generation" | "authority" | "review" | "pace" | null;
+  activity?: "world" | "residents" | "relationships" | "followup";
+  automaticRetryReason?: string;
+  failureMessage?: string;
   diagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   savedWork?: true;
 };
@@ -162,6 +165,9 @@ export type AgendaCatchupView = {
   expired: boolean;
   completed: number;
   total: number;
+  admissionPending?: true;
+  working?: true;
+  automaticRetryReason?: string;
   failure?: {
     name: string;
     message: string;

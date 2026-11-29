@@ -15,7 +15,14 @@ import {
 } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
 import { createReturnCatchup } from "../packages/villages/src/server/features/background/return-catchup-service.js";
 import { backgroundSlotId } from "../packages/villages/src/server/domain/rules/background-revision.js";
-import { returnCatchupSubject } from "../packages/villages/src/server/domain/rules/return-catchup-authority.js";
+import {
+  returnCatchupSubject,
+  sameReturnVenue,
+} from "../packages/villages/src/server/domain/rules/return-catchup-authority.js";
+import {
+  reconcileSocialPlans,
+  settleElapsedMeetups,
+} from "../packages/villages/src/server/domain/rules/social-rules.js";
 import {
   discoverReturnBatch,
   recordReturnVisibility,
@@ -236,8 +243,39 @@ const changedKnowledge = {
 recordReturnVisibility(changedKnowledge, now);
 changedKnowledge.continuity = { ...changedKnowledge.continuity, revision: changedKnowledge.continuity.revision + 1 };
 discoverReturnBatch(changedKnowledge, afterTwoHours, "changed-memory-return");
-assert.equal(changedKnowledge.returnCatchup?.batch?.status, "completed");
-assert.match(changedKnowledge.returnCatchup?.batch?.reason ?? "", /continuity changed/i);
+assert.equal(
+  changedKnowledge.returnCatchup?.batch?.status,
+  "queued",
+  "Unrelated history must not dismiss a resident review.",
+);
+const affectedVenue = structuredClone(changedKnowledge);
+affectedVenue.venues[0]!.form = "An enlarged hall";
+assert.equal(sameReturnVenue(frozen, affectedVenue, planned.opportunities[0]!, now), false);
+changedKnowledge.venues[0]!.access!.revision++;
+assert.equal(sameReturnVenue(frozen, changedKnowledge, planned.opportunities[0]!, now), true);
+const elapsed = structuredClone(tracking);
+elapsed.residentPlans.selectedDate = "2026-10-26";
+elapsed.residentPlans.plans.push({
+  id: "elapsed-meetup",
+  dateKey: "2026-10-26",
+  startMinute: 1040,
+  endMinute: 1080,
+  kind: "meeting",
+  venueId: venue.id,
+  zoneId: planned.opportunities[0]!.zoneId!,
+  status: "planned",
+  followThrough: true,
+  actors: elapsed.villagers.map(({ characterId: id, incarnation }) => ({ id, incarnation })),
+  revisions: Object.fromEntries(elapsed.villagers.map(({ characterId }) => [characterId, "0".repeat(64)])),
+});
+reconcileSocialPlans(elapsed, afterTwoHours);
+assert.equal(elapsed.residentPlans.plans[0]!.status, "planned", "Clock maintenance retains a meet-up for settlement.");
+settleElapsedMeetups(elapsed, savedCapture, afterTwoHours, null);
+assert.equal(
+  elapsed.residentPlans.plans[0]!.status,
+  "missed",
+  "Without attendance evidence the return settles an elapsed appointment without a claim.",
+);
 let working = structuredClone(tracking);
 const dispatched: string[] = [];
 let beforeMutation: (() => void) | undefined;
@@ -254,11 +292,6 @@ const coordinator = createReturnCatchup({
   },
   job: async () => null,
   retryJob: async () => {},
-  cancel: async () => {
-    working.returnCatchup!.batch!.status = "cancelled";
-    delete working.returnCatchup!.capture;
-  },
-  settle: async () => "settled",
   hasPresence: () => true,
   now: () => afterTwoHours,
 } as any);
@@ -273,6 +306,35 @@ assert.equal(
   afterTwoHours.toISOString(),
   "A completed visible return establishes a new boundary.",
 );
+working = structuredClone(tracking);
+const secondDeparture = new Date(afterTwoHours.getTime() + 10 * 60_000);
+const secondReturn = new Date(secondDeparture.getTime() + 60 * 60_000);
+let viewing = false;
+const repeatedReturn = createReturnCatchup({
+  readSnapshot: async () => structuredClone(working),
+  mutate: async (change: (state: typeof working) => void) => {
+    change(working);
+    return working;
+  },
+  queue: async () => {},
+  job: async () => null,
+  retryJob: async () => {},
+  hasPresence: () => viewing,
+  now: () => secondReturn,
+} as any);
+await repeatedReturn.recordVisible(secondDeparture, false);
+viewing = true;
+await repeatedReturn.prepare(secondReturn, "second-return");
+assert.equal(working.returnCatchup!.batch!.id, "grounded-return");
+assert.equal(coerceVillageState(working).returnCatchup!.deferredReturnAt, secondReturn.toISOString());
+working.returnCatchup!.batch!.records!.forEach((record) => {
+  record.status = "settled";
+});
+await repeatedReturn.advance();
+assert.equal(working.returnCatchup!.history!.at(-1)!.id, "grounded-return");
+assert.equal(working.returnCatchup!.batch!.from, secondDeparture.toISOString());
+assert.equal(working.returnCatchup!.batch!.until, secondReturn.toISOString());
+
 working = structuredClone(tracking);
 const racedBatch = working.returnCatchup!.batch!;
 racedBatch.status = "running";
@@ -304,6 +366,8 @@ working = structuredClone(tracking);
 working.returnCatchup!.batch!.status = "failed";
 working.returnCatchup!.batch!.records![0]!.status = "queued";
 let releaseRetry: (() => void) | undefined;
+let decidingRetry = true;
+let settledScene = false;
 const retryInstance = "12345678-1234-4abc-8def-123456789abc";
 const retryOpportunity = working.returnCatchup!.batch!.opportunities![0]!;
 const retrySlot = backgroundSlotId({
@@ -318,17 +382,31 @@ const retryCoordinator = createReturnCatchup({
   },
   queue: async () => {},
   job: async () => ({ id: "1".repeat(64), instanceId: retryInstance, status: "failed", attempt: 1 }),
+  decidingAutomaticRetry: () => decidingRetry,
+  settleScene: async () => settledScene,
   retryJob: async (...args: unknown[]) => {
     assert.deepEqual(args, [retrySlot, 1, "retry-action", retryInstance]);
     return new Promise<void>((resolve) => {
       releaseRetry = resolve;
     });
   },
-  cancel: async () => {},
-  settle: async () => "settled",
   hasPresence: () => true,
   now: () => afterTwoHours,
 } as any);
+working.returnCatchup!.batch!.status = "running";
+await retryCoordinator.advance();
+assert.equal(retryCoordinator.settlingScene(), true, "The Scene wait remains visible after the status check.");
+settledScene = true;
+await retryCoordinator.advance();
+assert.equal(retryCoordinator.settlingScene(), false);
+assert.equal(
+  working.returnCatchup!.batch!.status,
+  "running",
+  "A poll cannot interrupt the worker’s automatic retry decision.",
+);
+decidingRetry = false;
+await retryCoordinator.advance();
+assert.equal(working.returnCatchup!.batch!.status, "failed", "A settled failure needs a deliberate retry.");
 const retrying = retryCoordinator.retry("grounded-return", "retry-action");
 for (let count = 0; count < 20 && !releaseRetry; count++) await new Promise<void>((resolve) => setImmediate(resolve));
 assert.ok(releaseRetry);
@@ -350,21 +428,16 @@ const raceCoordinator = createReturnCatchup({
     }),
   job: async () => null,
   retryJob: async () => {},
-  cancel: async () => {
-    working.returnCatchup!.batch!.status = "cancelled";
-    delete working.returnCatchup!.capture;
-  },
-  settle: async () => "settled",
   hasPresence: () => true,
   now: () => afterTwoHours,
 } as any);
 const pendingAdvance = raceCoordinator.advance();
 for (let count = 0; count < 20 && !rejectQueue; count++) await new Promise<void>((resolve) => setImmediate(resolve));
 assert.ok(rejectQueue);
-await raceCoordinator.continueToVillage("grounded-return");
+working.returnCatchup!.batch!.status = "completed";
 rejectQueue(new Error("queue interrupted"));
 await pendingAdvance;
-assert.equal(working.returnCatchup!.batch!.status, "cancelled", "A late queue error cannot reopen a cancelled batch.");
+assert.equal(working.returnCatchup!.batch!.status, "completed", "A late queue error cannot reopen a settled batch.");
 const inaccessible = structuredClone(capture);
 for (const resident of inaccessible.villagers) resident.agenda!.activeDay!.blocks[0]!.zoneId = "missing-zone";
 assert.ok(
