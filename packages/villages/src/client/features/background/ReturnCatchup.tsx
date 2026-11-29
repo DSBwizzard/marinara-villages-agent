@@ -274,7 +274,7 @@ export function ReturnCatchup({
       {error ? <p role="alert">{error}</p> : null}
       {agenda.failure || agenda.admissionPending ? (
         <button type="button" disabled={busy} onClick={() => void retryAgenda()}>
-          {agenda.failure?.name ? `Retry ${agenda.failure.name}` : "Retry Agendas"}
+          {agenda.failure?.name ? "retry" : "Retry Agendas"}
         </button>
       ) : null}
     </>
@@ -418,7 +418,7 @@ export function ReturnCatchup({
         ) : null}
         {modal ? (
           <ModalDialog
-            title="Village catch-up"
+            title="Catching up..."
             scope={host.current?.parentElement ?? undefined}
             onClose={() => void 0}
             dismissible={false}
@@ -427,7 +427,7 @@ export function ReturnCatchup({
             compact
             className="villages-catchup-card"
           >
-            <h2>Village catch-up</h2>
+            <h2>Catching up...</h2>
             <ul className="villages-catchup-tasks" aria-label="Catch-up tasks">
               {settlingScene || returnCheck.returnProblem || (checking && !batch && !waiting) ? (
                 <TaskRow
@@ -573,7 +573,7 @@ export function ReturnCatchup({
                         disabled={busy}
                         onClick={() => void retryAgenda()}
                       >
-                        {agenda?.failure?.name ? `Retry ${agenda.failure.name}` : "Retry Agendas"}
+                        {agenda?.failure?.name ? "retry" : "Retry Agendas"}
                       </button>
                     </>
                   ) : null}
