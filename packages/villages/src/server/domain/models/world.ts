@@ -279,6 +279,7 @@ export type ZoneObservation = {
   context: string;
   name: string;
   description: string;
+  statuses?: ZoneStatusObservation[];
   overview?: string;
   purpose?: string;
   roomSpecification?: string;
@@ -288,6 +289,11 @@ export type ZoneObservation = {
   daylight?: boolean;
   night?: ZonePicture["night"];
   pictureContext?: string;
+};
+export type ZoneStatusObservation = import("../../../shared/contracts/village.js").ZoneStatus & {
+  endsAt?: string;
+  conditionId?: string;
+  revision?: number;
 };
 export type VillageZoneDraft = Pick<
   VillageVenueZone,

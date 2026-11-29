@@ -41,7 +41,7 @@ const personSections: [RepairPersonSection, string][] = [
 const worldSections: [RepairWorldSection, string][] = [
   ["setting", "Village setting"],
   ["circumstances", "Circumstances"],
-  ["conditions", "Conditions"],
+  ["conditions", "Zone Status"],
   ["weather", "Weather"],
   ["scenes", "Scenes"],
   ["snapshots", "Village snapshots"],
@@ -407,14 +407,14 @@ export function RepairPage({
         ["access", "Access & hours", "access"],
         ["connections", "Connections", "compass"],
         ["artwork", "Artwork", "artwork"],
-        ["conditions", "Conditions", "projects"],
+        ["conditions", "Status", "projects"],
       ]
     : [
         ["details", "Details", "details"],
         ...(location?.icon === "venue" ? ([["people", "People & roles", "people"]] as typeof placeSections) : []),
         ["zones", "Zones", "zone"],
         ["access", "Access & hours", "access"],
-        ["conditions", "Conditions", "projects"],
+        ["conditions", "Status", "projects"],
         ["artwork", "Artwork", "artwork"],
       ];
   const placeNotebook = !!targetPlace && c.view !== "review";
@@ -725,7 +725,7 @@ export function RepairPage({
         : placeSection === "zones"
           ? node.icon === "zone"
           : placeSection === "conditions"
-            ? node.title === "Conditions"
+            ? node.title === "Status"
             : placeSection === "hours"
               ? node.id.startsWith('["hours-')
               : placeSection === "connections"
@@ -737,7 +737,7 @@ export function RepairPage({
                     : placeSection === "people"
                       ? ["Runs this Venue", "Residents", "Workers"].includes(node.title)
                       : node.icon !== "zone" &&
-                        !["Conditions", "Runs this Venue", "Residents", "Workers"].includes(node.title) &&
+                        !["Status", "Runs this Venue", "Residents", "Workers"].includes(node.title) &&
                         node.icon !== "access" &&
                         !node.id.startsWith('["location-artwork",') &&
                         !node.id.startsWith('["zone-artwork",') &&
@@ -1798,7 +1798,7 @@ export function RepairPage({
                 </div>
                 {!placeItems.length ? (
                   <p>
-                    No {placeSection === "conditions" ? "conditions" : "records"} for {targetPlace.title}.
+                    No {placeSection === "conditions" ? "Status entries" : "records"} for {targetPlace.title}.
                   </p>
                 ) : null}
                 <Pages page={listPage} size={rowSize} total={placeItems.length} onPage={setListPage} />

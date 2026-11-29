@@ -17,6 +17,13 @@ export type VillageCircumstance = {
 
 export type FoundingCircumstance = { scope: "village" | "zone"; summary: string; venueId: string; zoneId: string };
 
+export type ZoneStatus = {
+  id: string;
+  text: string;
+  restricted?: true;
+  lastObserved?: true;
+};
+
 export type ResidenceAgreement = {
   requestId: string;
   requiredIds: string[];
@@ -408,6 +415,7 @@ export type VillageVenue = {
       purpose?: string;
       access?: import("../helpers/venue-access.js").ZoneAccessPolicy;
       accessView?: import("../helpers/venue-access.js").ZoneAccessView;
+      statuses?: ZoneStatus[];
       controllerIds?: string[];
       preparation?: { status: "pending" | "ready" | "failed"; error?: string };
       seen?: boolean;

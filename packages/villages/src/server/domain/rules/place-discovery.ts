@@ -1,4 +1,4 @@
-import { captureZoneObservation, observedZone } from "./zone-observation.js";
+import { captureZoneObservation, knownZoneStatuses, observedZone } from "./zone-observation.js";
 import { zoneDayNightDefault, ZONE_DAY_NIGHT_INSTRUCTION } from "../../../shared/helpers/zone-day-night.js";
 import { z } from "zod";
 import type { VillageState, VillageVenue, VillageVenueZone } from "../models/world.js";
@@ -154,7 +154,7 @@ export function establishPlace(
 }
 
 /** Player projections never expose the authoritative policy or undiscovered room contents. */
-export function projectPlace(state: VillageState, place: WorldPlace): VillageVenue {
+export function projectPlace(place: WorldPlace, at: Date): VillageVenue {
   const location = place.location;
   const zones = location.zones!.map((original) => {
     const zone = observedZone(original, false);
@@ -166,8 +166,9 @@ export function projectPlace(state: VillageState, place: WorldPlace): VillageVen
       connectedTo: zone.connectedTo,
       seen: zone.seen,
       description: zone.seen ? zone.description : "",
+      statuses: knownZoneStatuses(original, at.toISOString()),
       image: zone.seen ? zone.image : null,
-      accessView: projectZoneAccess(location, zone, "player", { at: new Date(), accepting: true }),
+      accessView: projectZoneAccess(location, zone, "player", { at, accepting: true }),
     };
   });
   const entrance = zones.find((zone) => zone.kind === "exterior");

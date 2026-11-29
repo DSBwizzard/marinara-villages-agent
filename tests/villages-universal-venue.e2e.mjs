@@ -75,7 +75,8 @@ await withBrowser(browser, async () => {
         connectedTo: ["exterior", "alcove", "workshop"],
         seen: true,
         pictureGenerateAvailable: true,
-        description: "An open living area.",
+        description: "An open living area.\n\nA wide window faces the lane.",
+        statuses: [{ id: "beam", text: "A loose beam blocks the bay.", restricted: true }],
         image: null,
         accessView: access(false),
       },
@@ -477,11 +478,13 @@ await withBrowser(browser, async () => {
         path: join(process.env.VILLAGES_FEEDBACK_SCREENSHOTS, `zone-artwork-actions-${width}.png`),
       });
     await expect(detail.getByRole("textbox", { name: "Description", exact: true })).toHaveCount(0);
-    await expect(
-      detail
-        .getByRole("region", { name: "Description", exact: true })
-        .getByText("An open living area.", { exact: true }),
-    ).toBeVisible();
+    await expect(detail.getByRole("region", { name: "Description", exact: true }).locator("p")).toHaveText([
+      "An open living area.",
+      "A wide window faces the lane.",
+    ]);
+    const status = detail.getByRole("region", { name: "Status", exact: true });
+    await expect(status.getByText("A loose beam blocks the bay.", { exact: true })).toBeVisible();
+    await expect(status.getByText("Ordinary use restricted", { exact: true })).toBeVisible();
     await viewFullImage.click();
     const viewer = page.getByRole("dialog", { name: "Main Bay", exact: true });
     const fullArtwork = viewer.getByRole("img", { name: "Main Bay", exact: true });

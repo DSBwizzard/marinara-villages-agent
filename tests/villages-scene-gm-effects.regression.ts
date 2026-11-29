@@ -16,9 +16,14 @@ import {
   applyNarrativeDevelopment,
 } from "../packages/villages/src/server/domain/rules/narrative-development.js";
 import { backgroundRevision } from "../packages/villages/src/server/domain/rules/background-revision.js";
+import {
+  captureVisitedZone,
+  knownZoneStatuses,
+} from "../packages/villages/src/server/domain/rules/zone-observation.js";
 import { returnCatchupOpportunities } from "../packages/villages/src/server/domain/rules/return-catchup-opportunities.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
+import type { VillageVenue } from "../packages/villages/src/shared/contracts/village.js";
 import { currentRoomViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import {
   observableRoomDescription,
@@ -438,12 +443,19 @@ await runCase("gm-effects/witnesses-and-zone-follow-up", async () => {
     assert.equal(saved.narrative!.conditions.length, 0);
     assert(observableRoomDescription(saved, "mill", "common", open.updatedAt).includes(damage));
     assert(!observableRoomDescription(saved, "mill", "common", open.updatedAt).includes(summary));
+    const snapshot = await host.app.inject({ method: "GET", url: "/api/villages" });
+    assert.equal(snapshot.statusCode, 200);
+    const publicVenue: VillageVenue = snapshot.json().settings.venues[0];
+    const current = publicVenue.zones!.find(({ id }) => id === "common")!;
+    assert.deepEqual(current.statuses, [{ id: situationId, text: summary }]);
+    assert(current.description.includes(damage));
+    assert(!current.description.includes(summary));
     const from = Date.parse(open.updatedAt) + 1;
     const catchUp = (world: VillageState) =>
       returnCatchupOpportunities(world, new Date(from), new Date(from + 3 * 3_600_000), 2, false).opportunities;
     const opportunity = catchUp(saved).find(({ kind, zoneId }) => kind === "world" && zoneId === "common");
     assert(opportunity);
-    const offscreen = structuredClone(saved);
+    const offscreen = await createVillageRepository(() => host.documents as any).readAuthority({ memories: true });
     const grant = admitDueWorldDevelopment(offscreen, opportunity.startsAt, opportunity.id);
     assert(grant?.situations.some(({ id }) => id === situationId));
     offscreen.narrative!.claims = [
@@ -455,6 +467,28 @@ await runCase("gm-effects/witnesses-and-zone-follow-up", async () => {
         fingerprint: backgroundRevision(grant),
       },
     ];
+    const ongoing = structuredClone(offscreen);
+    applyNarrativeDevelopment(ongoing, grant, {
+      severity: "gentle",
+      occurrence: "The crew is still working on the awning.",
+      situation: {
+        scope: "zone",
+        id: situationId,
+        expectedRevision: open.revision,
+        title,
+        summary: "The crew expects to finish after dark.",
+        status: "active",
+      },
+      room: [],
+      conditions: [],
+      weather: null,
+    });
+    const ongoingVenue = ongoing.venues[0],
+      ongoingZone = ongoingVenue.zones!.find(({ id }) => id === "common")!;
+    ongoingZone.observed = captureVisitedZone(ongoing, ongoingVenue, ongoingZone, grant.at);
+    assert.deepEqual(knownZoneStatuses(ongoingZone, grant.at), [
+      { id: situationId, text: summary, lastObserved: true },
+    ]);
     applyNarrativeDevelopment(offscreen, grant, {
       severity: "gentle",
       occurrence: "The aisle lies clear beside the stall.",
@@ -476,6 +510,12 @@ await runCase("gm-effects/witnesses-and-zone-follow-up", async () => {
         "The folded awning lies beside the north stall.",
       ),
     );
+    const venue = offscreen.venues[0],
+      zone = venue.zones!.find(({ id }) => id === "common")!;
+    assert.deepEqual(knownZoneStatuses(zone, grant.at), [{ id: situationId, text: summary }]);
+    zone.observed = captureVisitedZone(offscreen, venue, zone, grant.at);
+    assert.equal(knownZoneStatuses(zone, grant.at), undefined);
+    assert(zone.observed.description.includes("The folded awning lies beside the north stall."));
     const resolved = await send("resolve-zone-follow-up", "I check what happened to the awning.");
     assert.equal(calls, 2, "save and resolution each use one GM reply");
     assert.deepEqual(

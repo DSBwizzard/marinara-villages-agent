@@ -1,24 +1,59 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import type { VillageVenue } from "../../../shared/contracts/village.js";
-import { messageFrom, request } from "../../shared/api.js";
+import { splitVillagesParagraphs } from "../../../shared/helpers/scene-paragraphs.js";
+import { request } from "../../shared/api.js";
 import type { VenueScreenController } from "./screen-contracts.js";
 
 type Zone = NonNullable<VillageVenue["zones"]>[number];
 
+export function ZoneDescription({ zone, present }: { zone: Zone; present: boolean }) {
+  const details = splitVillagesParagraphs(zone.description ?? "");
+  return (
+    <>
+      <section className="villages-zone-details" aria-label="Description">
+        <h2>Description</h2>
+        {details.length > 0 && (
+          <div className="villages-zone-details-current">
+            {details.map((text, index) => (
+              <p key={index}>{text}</p>
+            ))}
+          </div>
+        )}
+      </section>
+      {!!zone.statuses?.length && (
+        <section className="villages-zone-details" aria-label="Status">
+          <h2>Status</h2>
+          {!present && <small>Last observed</small>}
+          <ul className="villages-zone-details-current villages-zone-status-list">
+            {zone.statuses.map((status) => (
+              <li key={status.id}>
+                {present && status.lastObserved && <small>Last observed</small>}
+                <p>{status.text}</p>
+                {status.restricted && <small>Ordinary use restricted</small>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
 export function ZoneAbout({
   place,
   zone,
+  present,
   controller,
   onDirtyChange,
 }: {
   place: VillageVenue;
   zone: Zone;
+  present: boolean;
   controller: VenueScreenController;
   onDirtyChange(dirty: boolean): void;
 }) {
-  const [details, setDetails] = useState<string[] | null>(null);
+  const [canPlan, setCanPlan] = useState(false);
   const [purpose, setPurpose] = useState<string | null>(null);
-  const [error, setError] = useState("");
 
   useEffect(() => {
     const abort = new AbortController();
@@ -27,14 +62,10 @@ export function ZoneAbout({
       { signal: abort.signal },
     ).then(
       (result) => {
-        if (abort.signal.aborted) return;
-        setDetails(result.details ?? null);
-        setError(result.details ? "" : "Visit this Zone to see current details.");
+        if (!abort.signal.aborted) setCanPlan(!!result.details);
       },
-      (cause) => {
-        if (abort.signal.aborted) return;
-        setDetails(null);
-        setError(messageFrom(cause, "Zone details are unavailable."));
+      () => {
+        if (!abort.signal.aborted) setCanPlan(false);
       },
     );
     return () => abort.abort();
@@ -47,7 +78,6 @@ export function ZoneAbout({
     return () => onDirtyChange(false);
   }, [changedPurpose, onDirtyChange]);
 
-  const knownDetails = details ?? (zone.description ? [zone.description] : []);
   return (
     <section className="villages-manage" aria-label="Zone profile">
       <div className="villages-manage-form villages-zone-fields">
@@ -64,20 +94,10 @@ export function ZoneAbout({
             />
           </label>
         ) : null}
-        <section className="villages-zone-details" aria-label="Description">
-          <h2>Description</h2>
-          {knownDetails.length > 0 ? (
-            <div className="villages-zone-details-current">
-              {knownDetails.map((text, index) => (
-                <p key={index}>{text}</p>
-              ))}
-            </div>
-          ) : null}
-          {error ? <p role="status">{error}</p> : null}
-        </section>
+        <ZoneDescription zone={zone} present={present} />
         <button
           type="button"
-          disabled={(!changedPurpose && !details) || controller.venueEditBusy}
+          disabled={(!changedPurpose && !canPlan) || controller.venueEditBusy}
           onClick={() => {
             onDirtyChange(false);
             const allZones = place.zones ?? [];

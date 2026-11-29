@@ -471,7 +471,7 @@ export function createSceneWriting({
             : "Propose native actions with commands. Change access only with a supplied access command."
           : "",
         tagged && mode === "chat" && !requestedMemory
-          ? 'For a consequential observed event whose outcome stays open, put [command]: {"type":"zone.follow-up","title":"Short label","summary":"One short third-person observation.","status":"active"} after its Narration. The game timestamps it. In a later Scene, a dated note is evidence of what happened then. Use its supplied ID as situationId and status:"resolved" once current narration establishes the outcome, or update the same ID if a new observation still leaves it open. Save lasting physical changes separately in for:"room" keeps.'
+          ? 'Save settled physical changes as short third-person for:"room" keeps for the Zone Description. For an observed event that still needs an outcome, put [command]: {"type":"zone.follow-up","title":"Short label","summary":"One short third-person observation.","status":"active"} after its Narration to record its Status. Use the supplied situationId when updating or resolving that Status. A dated observation describes what happened then. If the supplied circumstance command already records this event and its native restriction, use that command alone for its Status.'
           : "",
         taggedReply ? "" : nativeCommands ? NARRATION_RESPONSE : ordinarySceneCitationIds(positions),
         !scene.visitorIntroduction && (!nativeCommands || tagged) ? ordinarySceneKeepSources(tagged || positions) : "",

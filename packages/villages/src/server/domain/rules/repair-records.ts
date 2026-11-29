@@ -822,12 +822,24 @@ export function repairPlaceDirectory(state: VillageState, at?: string): RepairBr
       const conditions = (state.narrative?.conditions ?? []).filter(
         (condition) => condition.venueId === value.id && condition.zoneId === zone.id,
       );
+      const situations = (state.narrative?.situations ?? []).filter(
+        (situation) =>
+          situation.scope === "zone" &&
+          situation.targets.some((target) => target.venueId === value.id && target.zoneId === zone.id),
+      );
       items.push(
-        folder(id + "/conditions", "Conditions", "details", [
-          { id: repairId("new-condition", value.id, zone.id), title: "Add condition", icon: "details" as const },
+        folder(id + "/conditions", "Status", "details", [
+          { id: repairId("new-condition", value.id, zone.id), title: "Add Status", icon: "details" },
+          ...situations.map((situation) => ({
+            id: repairId("narrative-situation", situation.id),
+            title: situation.title,
+            summary: situation.summary.slice(0, 120),
+            icon: "details" as const,
+          })),
           ...conditions.map((condition) => ({
             id: repairId("narrative-condition", condition.id),
             title: condition.observation,
+            summary: condition.restriction === "ordinary-use" ? "Ordinary use restriction" : undefined,
             icon: "details" as const,
           })),
         ]),
@@ -859,8 +871,8 @@ export function repairPlaceDirectory(state: VillageState, at?: string): RepairBr
       details.push(folder(node + "/workers", "Workers", "people", personRows(value.workerIds ?? [])));
     }
     details.push(
-      folder(node + "/conditions", "Conditions", "details", [
-        { id: repairId("new-condition", value.id, ""), title: "Add condition", icon: "details" as const },
+      folder(node + "/conditions", "Status", "details", [
+        { id: repairId("new-condition", value.id, ""), title: "Add Status", icon: "details" as const },
         ...conditions.map((condition) => ({
           id: repairId("narrative-condition", condition.id),
           title: condition.observation,

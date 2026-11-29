@@ -15,7 +15,7 @@ import { planRoutineDays } from "../packages/villages/src/server/domain/rules/re
 import { routineRevision, routineRevisionMatches } from "../packages/villages/src/server/domain/rules/wish-policy.js";
 import { continuityRelationships } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
-// Test cases: native-repair/persona-capture, native-repair/private-facets, native-repair/project-controls, native-repair/visitor-controls, native-repair/metadata-identity, native-repair/weekly-correction, native-repair/physical-environment, native-repair/schedule-guard-cleanup, native-repair/expanded-editors, native-repair/scores, native-repair/snapshot-schedule, repair-familiar/work-booking, repair-familiar/place-ownership, native-repair/common-books, native-repair/undo, native-repair/repeated-undo, native-repair/offer-undo, native-repair/room, native-repair/circumstance, native-repair/founding-circumstance, native-repair/protected-circumstance, native-repair/stale, native-repair/checkpoint, native-repair/missing-page, native-repair/pending-target, native-repair/unread-targets, native-repair/recovery, native-repair/plan-allowance, repair-familiar/memory-accounts, repair-familiar/targets
+// Test cases: native-repair/persona-capture, native-repair/private-facets, native-repair/project-controls, native-repair/visitor-controls, native-repair/metadata-identity, native-repair/weekly-correction, native-repair/physical-environment, native-repair/schedule-guard-cleanup, native-repair/expanded-editors, native-repair/scores, native-repair/snapshot-schedule, repair-familiar/work-booking, repair-familiar/place-ownership, native-repair/common-books, native-repair/undo, native-repair/repeated-undo, native-repair/offer-undo, native-repair/room, native-repair/circumstance, native-repair/zone-status, native-repair/founding-circumstance, native-repair/protected-circumstance, native-repair/stale, native-repair/checkpoint, native-repair/missing-page, native-repair/pending-target, native-repair/unread-targets, native-repair/recovery, native-repair/plan-allowance, repair-familiar/memory-accounts, repair-familiar/targets
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createRepairGate } from "../packages/villages/src/server/adapters/storage/repair-gate.js";
@@ -62,6 +62,11 @@ import type { VillageState } from "../packages/villages/src/server/domain/models
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { socialPlanCandidates, acceptSocialPlan } from "../packages/villages/src/server/domain/rules/social-rules.js";
+import {
+  captureVisitedZone,
+  captureZoneObservation,
+  knownZoneStatuses,
+} from "../packages/villages/src/server/domain/rules/zone-observation.js";
 
 const at = "2026-11-09T12:00:00.000Z",
   later = "2026-11-09T13:00:00.000Z";
@@ -604,6 +609,55 @@ await runCase("native-repair/circumstance", async () => {
   assert(
     context.parts.some((part) => part.episodeIds.includes(episode.id) && part.block.text.includes("Steady rain.")),
   );
+});
+
+await runCase("native-repair/zone-status", async () => {
+  const f = await fixture();
+  await roomFixture(f);
+  await f.repository.mutateAuthority(
+    (state) => {
+      const venue = state.worldPlaces.places.lantern.location;
+      const zone = venue.zones!.find(({ id }) => id === "parlor")!;
+      zone.observed = captureZoneObservation(venue, zone, "Wooden tables.");
+      zone.observed.statuses = [{ id: "awning", text: "The awning is still burning.", revision: 1 }];
+      ensureNarrative(state, at).situations.push({
+        id: "awning",
+        revision: 1,
+        scope: "zone",
+        targets: [{ venueId: venue.id, zoneId: zone.id }],
+        title: "Awning",
+        summary: "The awning is still burning.",
+        status: "active",
+        updatedAt: at,
+      });
+      retainAdministrativeCircumstance(state, "awning", "previous-status", at);
+    },
+    { memories: true },
+  );
+  for (const [operationId, values] of [
+    ["correct-status", { summary: "Smoke drifts from the awning." }],
+    ["resolve-status", { status: "resolved" }],
+  ] as const) {
+    const record = await f.api.inspect(repairId("narrative-situation", "awning"));
+    const review = await f.api.prepare({
+      operationId,
+      recordId: record.id,
+      action: "correct",
+      values,
+      knowers: [],
+      expectedRecord: record.token!,
+    });
+    await f.api.apply(review.id, review.token);
+    f.reopen();
+    const state = await f.read();
+    const venue = state.worldPlaces.places.lantern.location;
+    const zone = venue.zones!.find(({ id }) => id === "parlor")!;
+    const projected =
+      operationId === "correct-status" ? [{ id: "awning", text: "Smoke drifts from the awning." }] : undefined;
+    assert.deepEqual(knownZoneStatuses(zone, later), projected);
+    zone.observed = captureVisitedZone(state, venue, zone, later);
+    assert.deepEqual(knownZoneStatuses(zone, later), projected);
+  }
 });
 
 await runCase("native-repair/founding-circumstance", async () => {

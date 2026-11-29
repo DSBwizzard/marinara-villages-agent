@@ -1,4 +1,4 @@
-import { observedZone } from "./zone-observation.js";
+import { knownZoneStatuses, observedZone } from "./zone-observation.js";
 import type { VenueScene } from "../models/scene-model.js";
 import {
   contactCanEnter,
@@ -359,6 +359,7 @@ export function villageSettings(
         const zone = {
           ...visible,
           observed: undefined,
+          statuses: knownZoneStatuses(originalZone, previewAt.toISOString()),
           picture: undefined,
           pictureReference: originalZone.picture?.reference,
           referencePending:

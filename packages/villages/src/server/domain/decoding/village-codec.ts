@@ -1555,10 +1555,27 @@ function readZoneObservation(value: unknown): import("../models/world.js").ZoneO
   if (typeof row.context !== "string" || typeof row.description !== "string") return undefined;
   const night = asRecord(row.night),
     image = coerceVenueImage(night.image);
+  const statuses = (Array.isArray(row.statuses) ? row.statuses : []).flatMap((value) => {
+    const status = asRecord(value);
+    return typeof status.id === "string" && typeof status.text === "string" && status.text.trim()
+      ? [
+          {
+            id: status.id,
+            text: status.text,
+            ...(typeof status.endsAt === "string" ? { endsAt: status.endsAt } : {}),
+            ...(status.restricted === true ? { restricted: true as const } : {}),
+            ...(status.lastObserved === true ? { lastObserved: true as const } : {}),
+            ...(typeof status.conditionId === "string" ? { conditionId: status.conditionId } : {}),
+            ...(typeof status.revision === "number" ? { revision: status.revision } : {}),
+          },
+        ]
+      : [];
+  });
   return {
     context: row.context,
     name: boundText(row.name, 100),
     description: row.description,
+    ...(statuses.length ? { statuses } : {}),
     ...(typeof row.overview === "string" ? { overview: boundText(row.overview, MAX_ZONE_OVERVIEW_LENGTH) } : {}),
     purpose: boundText(row.purpose, 240),
     roomSpecification:

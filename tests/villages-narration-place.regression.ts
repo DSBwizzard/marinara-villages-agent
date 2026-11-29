@@ -127,7 +127,7 @@ await runCase("narration-place/discovery", () => {
     );
   }
   assert.equal(
-    projectPlace(f.state, place).zones!.find((zone) => zone.id === "garden")!.description,
+    projectPlace(place, new Date(at)).zones!.find((zone) => zone.id === "garden")!.description,
     "",
     "unvisited remote room contents stay private",
   );

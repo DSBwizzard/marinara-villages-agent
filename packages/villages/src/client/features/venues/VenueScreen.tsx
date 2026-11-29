@@ -31,7 +31,7 @@ import { connectionProblem } from "../../../shared/helpers/zone-contact.js";
 import type { VillageVenue } from "../../../shared/contracts/village.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { ZoneImageControls } from "../../shared/ZoneImageControls.js";
-import { ZoneAbout } from "./ZoneAbout.js";
+import { ZoneAbout, ZoneDescription } from "./ZoneAbout.js";
 import { useVillageMutationLifetime } from "../../shared/mutation-lifetime.js";
 import { WorkspaceShell } from "../../shared/WorkspaceShell.js";
 import { useLetterFont } from "../../shared/letter-font-css.js";
@@ -691,11 +691,15 @@ export function VenueScreen({
                         key={place.id + selected.id}
                         place={place}
                         zone={selected}
+                        present={activeScene && room.placeId === place.id && room.zoneId === selected.id}
                         controller={controller}
                         onDirtyChange={setZoneAboutDirty}
                       />
-                    ) : selected.seen && selected.description ? (
-                      <p>{selected.description}</p>
+                    ) : selected.seen ? (
+                      <ZoneDescription
+                        zone={selected}
+                        present={activeScene && room.placeId === place.id && room.zoneId === selected.id}
+                      />
                     ) : null}
                     {venue && (
                       <VenueAccessPanel
