@@ -395,7 +395,8 @@ export function scheduledTrespassDestination(
   if (!venue?.access || !zone?.access || zone.kind !== "restricted" || !physicallyUsableZone(state, venue, zone, at))
     return;
   const { allowed, reason } = evaluateZoneAccess(venue, zone, residentId, { at, environment: state.narrative });
-  if (allowed || isTrespassReason(reason)) return { zone, reason: isTrespassReason(reason) ? reason : undefined };
+  if (accessibleVenueRoute(state, venue, residentId, zone.id, at, false, true, true))
+    return { zone, reason: !allowed && isTrespassReason(reason) ? reason : undefined };
 }
 
 /** An invalid destination becomes the assigned living space. */

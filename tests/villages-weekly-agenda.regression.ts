@@ -5,6 +5,7 @@ import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
+import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
 import {
@@ -247,6 +248,22 @@ await runCase("weekly-agenda/return-refresh", async () => {
   try {
     const host = await packagedSceneServer({
       configure(world) {
+        const mill = world.venues.find(({ id }) => id === "mill")!;
+        world.venues[world.venues.indexOf(mill)] = venueFixture({
+          ...mill,
+          zones: [
+            ...mill.zones!,
+            {
+              ...defaultVenueSpace("other"),
+              id: "store",
+              name: "Locked Store",
+              description: "A locked room with shelves for the mill's supplies.",
+              kind: "restricted",
+              seen: false,
+              connectedTo: ["common"],
+            },
+          ],
+        });
         const first = world.villagers[0]!;
         first.agenda = agendaFixture({ calendarVersion: 1, starterWeekThrough: "2026-11-09" });
         const second = structuredClone(first);
@@ -265,12 +282,20 @@ await runCase("weekly-agenda/return-refresh", async () => {
       requests.push(resident.name);
       if (resident.name === "Mara" && requests.filter((name) => name === "Mara").length === 1)
         return { content: "", finishReason: "stop" };
+      const store = resident.places.find(([, , zones]: any[]) =>
+        zones?.some(([, name]: [number, string]) => name === "Locked Store"),
+      );
+      assert.ok(store, "The native Agenda offers the restricted Zone explicitly.");
       return {
         content: JSON.stringify({
           plans: Object.fromEntries(
             resident.days.map(([id, date, count]: [string, string, number]) => [
               id,
-              Array.from({ length: count }, (_, slot) => `Prepare tray ${date} ${slot}`),
+              Array.from({ length: count }, (_, slot) =>
+                resident.name === "Mara" && slot === 0
+                  ? [`Check on a hidden keepsake ${date}`, store[0], store[2][0][0]]
+                  : `Prepare tray ${date} ${slot}`,
+              ),
             ]),
           ),
         }),
@@ -337,6 +362,14 @@ await runCase("weekly-agenda/return-refresh", async () => {
         assert.equal(resident.agenda?.weeklyFrom, "2026-11-10");
         assert.equal(resident.agenda?.weeklyThrough, "2026-11-16");
       }
+      const mara = state.villagers.find(({ characterId }) => characterId === "mara")!;
+      const scheduled = Object.values(mara.agenda?.plannedDays ?? {})
+        .flat()
+        .find((block) => block.trespass);
+      assert.equal(scheduled?.zoneId, "store", "An admitted native reply saves the scheduled trespass.");
+      const agenda = await host.app.inject("/api/villages/agendas?characterId=mara");
+      assert.equal(agenda.statusCode, 200, agenda.body);
+      assert.doesNotMatch(agenda.body, /hidden keepsake|Locked Store/);
     } finally {
       await host.stop();
     }

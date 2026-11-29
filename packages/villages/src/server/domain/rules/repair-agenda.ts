@@ -15,7 +15,7 @@ import {
 } from "./agenda-week.js";
 import { conflict, repairFieldError, VillagesRequestError } from "./errors.js";
 import { memoryHash } from "./memory-integrity.js";
-import { validateRoutineDay } from "./owned-routine.js";
+import { scheduledTrespassDestination, validateRoutineDay } from "./owned-routine.js";
 import { findLocation } from "./places.js";
 import { zoneActivityFits } from "./venue-presence.js";
 import { chooseAgendaZone, resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
@@ -379,6 +379,7 @@ export function applyAgendaRepair(
     }
     const edited = {
       ...block,
+      trespass: relocating ? undefined : block?.trespass,
       purpose,
       flexible,
       activity,
@@ -479,7 +480,9 @@ export function applyAgendaRepair(
     const venue = locationFor(block);
     if (!venue) continue;
     const zoneFor = (item: VillageAgendaBlock, at: Date) =>
-      chooseAgendaZone(venue, residentId, item, item.zoneId, state, { at }).id;
+      item.trespass
+        ? scheduledTrespassDestination(state, residentId, item, at)?.zone.id
+        : chooseAgendaZone(venue, residentId, item, item.zoneId, state, { at }).id;
     const available = zoneActivityFits(
       state,
       [residentId],

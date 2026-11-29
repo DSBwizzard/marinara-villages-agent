@@ -155,6 +155,10 @@ function nativeFixture(npc = false) {
   );
   zone.closed = true;
   assert.notEqual(villagePresence(reloaded, 720, now).get("a")?.zoneId, "garden");
+  zone.closed = false;
+  zone.access!.memberIds = [];
+  reloaded.venues[0]!.zones!.find((entry) => entry.id === "common")!.closed = true;
+  assert.notEqual(villagePresence(reloaded, 720, now).get("a")?.zoneId, "garden");
 }
 
 for (const mode of ["aside", "private", "legacy", "malformed", "narration", "stop", "specific", "conflict"]) {
