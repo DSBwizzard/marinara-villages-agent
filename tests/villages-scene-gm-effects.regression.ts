@@ -623,7 +623,7 @@ for (const scenario of scenarios)
             assert.equal(
               views(world, id).filter((row) => row.version.text === "Nell says she enjoys collecting pressed leaves.")
                 .length,
-              1,
+              id === "player" ? 0 : 1,
             );
           assert(!views(world, npc.id).some((row) => row.version.text.includes("important letter")));
           assert(
