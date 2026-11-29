@@ -1,4 +1,4 @@
-// Test cases: mail-delivery/shared-offer, mail-delivery/frozen-reading, mail-delivery/rollback, mail-delivery/private-context, mail-delivery/prior-routine, mail-delivery/unfitted-head, mail-delivery/history-provenance, mail-delivery/autonomous, mail-delivery/recovery-time, mail-delivery/group-context, mail-delivery/group-context-fences
+// Test cases: mail-delivery/shared-optional-memory, mail-delivery/shared-offer, mail-delivery/frozen-reading, mail-delivery/rollback, mail-delivery/private-context, mail-delivery/prior-routine, mail-delivery/unfitted-head, mail-delivery/history-provenance, mail-delivery/autonomous, mail-delivery/recovery-time, mail-delivery/group-context, mail-delivery/group-context-fences
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -43,7 +43,7 @@ const at = "2026-11-09T12:00:00.000Z",
   later = "2026-11-09T13:00:00.000Z",
   terms =
     "Visit the fair together on Saturday, only if Delia comes and the north path is open. Nobody must cancel work. 🌿";
-function fixture() {
+function fixture(incomingText?: string) {
   const state = { ...defaultVillageState(), seed: "world", setupAt: at };
   state.villagers = [
     { characterId: "mara", incarnation: "one", cardSnapshot: { name: "Mara" } },
@@ -55,7 +55,9 @@ function fixture() {
     at,
     from: { id: player.id, incarnation: player.incarnation },
     to: { id: mara.id, incarnation: mara.incarnation },
-    text: "Would you visit the fair with me on Saturday, only if Delia comes and the north path is open? Neither of us should cancel work.",
+    text:
+      incomingText ??
+      "Would you visit the fair with me on Saturday, only if Delia comes and the north path is open? Neither of us should cancel work.",
     requestId: "request",
   };
   state.mailbox = queueMailboxLetter(state.mailbox, state.seed, incoming, incoming.requestId, incoming.text);
@@ -120,6 +122,44 @@ await runCase("mail-delivery/shared-offer", () => {
   readDeliveredLetter(f.state, f.exchange.incoming.id + ":reply", later);
   acceptMailExchange(f.state, f.exchange, later);
   assert.deepEqual(f.state, before, "lost acknowledgements replay without extra learning, acts or changed timestamps");
+});
+
+await runCase("mail-delivery/shared-optional-memory", () => {
+  const text = "On clear mornings the starlings collect beside the mill.";
+  const f = fixture(text);
+  const { incoming } = f.exchange;
+  const exchange: MailExchange = {
+    ...f.exchange,
+    incoming,
+    incomingMeaning: {
+      keep: [{ id: "birds", for: ["player", "mara"], class: "information", text, source: ["letter"] }],
+      requires: ["birds"],
+    },
+    replyText: "I will look for them.",
+    replyMeaning: {
+      keep: [
+        {
+          id: "aside",
+          for: ["mara", "player"],
+          class: "information",
+          text: "Mara will look for the starlings.",
+          source: ["letter"],
+        },
+      ],
+      requires: ["aside"],
+    },
+  };
+  acceptMailExchange(f.state, exchange, at);
+  assert.equal(f.state.mailbox.messages[incoming.id].readAt, at);
+  assert.equal(f.state.mailbox.messages[incoming.id].text, text);
+  const replyId = incoming.id + ":reply";
+  assert.equal(f.state.mailbox.messages[replyId].readAt, undefined);
+  f.cold();
+  readDeliveredLetter(f.state, replyId, later);
+  assert.equal(f.state.mailbox.messages[replyId].readAt, later);
+  assert.equal(f.state.mailbox.messages[replyId].text, exchange.replyText);
+  assert(f.rows(f.mara).some((row) => row.version.text === text));
+  assert.deepEqual(f.rows(), []);
 });
 
 await runCase("mail-delivery/recovery-time", () => {

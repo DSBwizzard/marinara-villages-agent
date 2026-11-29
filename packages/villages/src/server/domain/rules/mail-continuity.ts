@@ -33,6 +33,20 @@ export type MailPublication = MailContinuityPlan & {
   reading?: MailContinuityPlan;
 };
 
+export function optionalPersonalMailKeep(state: VillageState, proposal: Record<string, unknown>) {
+  return (
+    !proposal.offer &&
+    !proposal.accept &&
+    !proposal.closeOffer &&
+    !proposal.relationship &&
+    (proposal.class === undefined ||
+      proposal.class === "experience" ||
+      proposal.class === "information" ||
+      proposal.class === "open-matter") &&
+    !state.continuity.records.some((record) => record.id === proposal.replace && record.offer)
+  );
+}
+
 /** One letter stage, shared meanings and its native envelope publish in the existing Village CAS. */
 export function acceptMailContinuity(state: VillageState, publication: MailPublication, acceptedAt: string) {
   const { text, phase } = publication,
@@ -197,6 +211,15 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     });
     if (links.length) letterLinks[continuityHolderKey(roomContext.holder)] = links;
   }
+  const completeOrigins = exactOrigins.filter((source) => source.excerpt.trim() === text.trim());
+  const exactLetterLinks = citedContinuityProvenance(captured, completeOrigins);
+  if (roomContext) {
+    const key = continuityHolderKey(roomContext.holder);
+    if (letterLinks[key]) exactLetterLinks[key] = letterLinks[key];
+  }
+  const includesPrivateHistory = Object.values(publication.historical).some(
+    (source) => source.kind === "private" || source.kind === "knowledge",
+  );
   const letterUnit = "mail:" + receipt.mail!.sourceHash;
   const written =
     phase === "read" &&
@@ -204,9 +227,10 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
       episode.commandReceipts.some((row) => row.mail?.phase === "written" && row.mail.id === mail.id),
     );
   const withheld = generated
-    ? Object.entries(captured).some(
+    ? (includesPrivateHistory && !completeOrigins.length && !Object.keys(exactLetterLinks).length) ||
+      Object.entries(captured).some(
         ([key, units]) =>
-          (key !== continuityHolderKey({ kind: "actor", ...mail.from }) && !letterLinks[key]?.length) ||
+          (key !== continuityHolderKey({ kind: "actor", ...mail.from }) && !exactLetterLinks[key]?.length) ||
           units.some((unit) => continuityUnitBlocked(unit, new Set(blocked[key] ?? []))),
       ) ||
       Object.entries(letterLinks).some(([key, units]) =>
@@ -233,15 +257,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     const effect: SceneEffectResult = { ...header, independent: true };
     try {
       const proposal = readContinuityProposal(raw);
-      if (
-        !proposal.replace &&
-        !proposal.offer &&
-        !proposal.accept &&
-        !proposal.closeOffer &&
-        !proposal.relationship &&
-        ["experience", "information", "open-matter"].includes(proposal.class ?? "experience")
-      )
-        optionalMemories.add(header.id);
+      if (optionalPersonalMailKeep(state, proposal)) optionalMemories.add(header.id);
       memoryRequire(!proposal.agenda, "A new Agenda item needs a Scene with its admitted schedule");
       memoryRequire(
         Array.isArray(proposal.for) &&

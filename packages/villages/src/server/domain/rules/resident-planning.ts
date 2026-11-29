@@ -244,7 +244,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                 : [],
             )
             .slice(-12),
-          protections: protections.filter((row) => row.for === id),
+          protections: protections.filter((row) => row.for === id).map((row) => ({ id: row.id })),
         };
       });
     return [
@@ -309,8 +309,13 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         calendar: context.moment,
         environment: context.environment,
         residents: context.residents,
-        continuity: capture.context.prompt,
-        room: capture.room ? { ...capture.room.packet, protections: capture.room.protections } : undefined,
+        continuity: {
+          ...capture.context.prompt,
+          protections: capture.context.prompt.protections.map(({ id, for: holder }) => ({ id, for: holder })),
+        },
+        room: capture.room
+          ? { ...capture.room.packet, protections: capture.room.protections.map(({ id }) => ({ id })) }
+          : undefined,
         nativeCalendar: capture.calendar,
         access: narrationAccessPrompt(capture.access),
         residences: narrationResidencePrompt(capture.residence),

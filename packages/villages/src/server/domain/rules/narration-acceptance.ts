@@ -9,6 +9,7 @@ import {
   applyContinuityWrite,
   continuityHolderKey,
   continuitySourceUnit,
+  continuityVersionUnit,
   continuityUnitBlocked,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
@@ -304,9 +305,12 @@ export function acceptNarrationContinuity(
   const scopesFor = (unit: string) => Object.keys(provenance).filter((key) => provenance[key]?.includes(unit));
   const blockedProof = (proof: ContinuityEvidence) => {
     const unit = continuitySourceUnit(proof);
+    const blockedIn = (blocked: ReadonlySet<string>) =>
+      continuityUnitBlocked(unit, blocked) ||
+      (proof.kind === "knowledge" && continuityUnitBlocked(continuityVersionUnit(proof.unitId), blocked));
     return (
-      continuityUnitBlocked(unit, descendantEpisodeBlocks(state.continuity, state.episodes.records)) ||
-      scopesFor(unit).some((key) => continuityUnitBlocked(unit, protectedByHolder[key]))
+      blockedIn(descendantEpisodeBlocks(state.continuity, state.episodes.records)) ||
+      scopesFor(unit).some((key) => blockedIn(protectedByHolder[key]))
     );
   };
   const heardHistorical = Object.entries(source.historical);
@@ -340,24 +344,32 @@ export function acceptNarrationContinuity(
     const id = source.labels[beat.id];
     const line = source.lines.find((row) => row.id === id)!;
     const refs = beat.kind === "dialogue" ? (beat.recall ?? []) : [];
-    const selected = heardHistorical
-      .filter(
-        ([ref, proof]) => refs.includes(ref) || (proof.excerpt.length >= 16 && line.content.includes(proof.excerpt)),
-      )
-      .map(([, proof]) => proof);
-    if (
-      refs.some((ref) => !Object.hasOwn(source.historical, ref)) ||
-      selected.some(
-        (proof) =>
-          blockedProof(proof) ||
-          (beat.kind === "dialogue" &&
-            !proof.perceptions.some(
-              (row) =>
-                row.actorId === beat.speakerId &&
-                (row.channel === "words" || row.channel === "sight" || row.channel === "private"),
-            )),
-      )
-    ) {
+    const speakerKnows = (proof: ContinuityEvidence) =>
+      beat.kind !== "dialogue" ||
+      proof.perceptions.some(
+        (row) =>
+          row.actorId === beat.speakerId &&
+          (row.channel === "words" || row.channel === "sight" || row.channel === "private"),
+      );
+    const explicit = refs.map((ref) => source.historical[ref]);
+    if (explicit.some((proof) => !proof || !speakerKnows(proof) || blockedProof(proof))) {
+      withheldRecall.add(id);
+      continue;
+    }
+    const echoed = heardHistorical
+      .map(([, proof]) => proof)
+      .filter((proof) => proof.excerpt.length >= 16 && line.content.includes(proof.excerpt));
+    const ownEchoes = echoed.filter((proof) => speakerKnows(proof) && !blockedProof(proof));
+    const established = [...explicit, ...ownEchoes];
+    const independentAudience = echoed.filter(
+      (proof) =>
+        proof.kind === "knowledge" &&
+        line.heardBy.includes(proof.actorId) &&
+        !blockedProof(proof) &&
+        established.some((origin) => origin.excerpt === proof.excerpt),
+    );
+    const selected = [...new Set([...established, ...independentAudience])];
+    if (echoed.some((proof) => !ownEchoes.some((eligible) => eligible.excerpt === proof.excerpt))) {
       withheldRecall.add(id);
       continue;
     }
