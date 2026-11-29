@@ -478,12 +478,12 @@ await runCase("weekly-agenda/visibility", () => {
     seenAt,
   );
   assert.equal(sighting.held, false, JSON.stringify(sighting.rejected));
-  const observed = agendaWeek(world, "mara", new Date(seenAt), false).days[0].blocks.find(
-    ({ source }) => source === "seen",
+  const reloaded = coerceVillageState(JSON.parse(JSON.stringify(world)));
+  assert(reloaded.continuity.versions.some(({ agenda }) => agenda?.kind === "seen"));
+  assert.deepEqual(
+    agendaWeek(reloaded, "mara", new Date(seenAt), false).days[0].blocks,
+    agendaWeek(state, "mara", new Date(seenAt), false).days[0].blocks,
   );
-  assert.equal(observed?.startMinute, 547);
-  assert.equal(observed?.endMinute, 548);
-  assert.equal(observed?.place, "The Mill");
   const actor = continuityActor(world, "mara")!;
   const player = continuityActor(world, "player")!;
   world.continuity = {

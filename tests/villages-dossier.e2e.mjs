@@ -485,10 +485,7 @@ await withBrowser(browser, async () => {
                         : []),
                     ]
                   : index === 1
-                    ? [
-                        { startMinute: 720, endMinute: 721, activity: "Seen here", place: "The Mill", source: "seen" },
-                        { startMinute: 960, endMinute: 1020, activity: "Sort maps", place: "The Mill", source: "told" },
-                      ]
+                    ? [{ startMinute: 960, endMinute: 1020, activity: "Sort maps", place: "The Mill", source: "told" }]
                     : [],
             }),
           ),
@@ -975,9 +972,7 @@ await withBrowser(browser, async () => {
       const planner = overview.getByRole("group", { name: "Day planner", exact: true });
       await planner.getByRole("button", { name: "Tuesday, Nov 17" }).click();
       const pm = planner.getByRole("group", { name: "PM", exact: true });
-      const sighting = pm.locator('[data-source="seen"]');
-      await expect(sighting).toBeVisible();
-      await expect(sighting).toHaveText(["12:00The Mill"]);
+      await expect(pm.getByRole("button")).toHaveCount(1);
       const disclosed = pm.getByRole("button", { name: "4:00–5:00 PM, Sort maps, The Mill", exact: true });
       await expect(disclosed).toBeVisible();
       await planner.screenshot({ path: resolve(output, `agenda-discoveries-${width}-${height}.png`) });
