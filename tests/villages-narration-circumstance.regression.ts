@@ -403,6 +403,7 @@ await runCase("narration-circumstance/room-damage", () => {
   const repaired = repair();
   assert.equal(repaired.held, false, JSON.stringify(repaired.rejected));
   assert.equal(f.state.narrative!.conditions[0].clearedAt, repairAt);
+  assert.equal(captureVisitedZone(f.state, venue, affected, repairAt).statuses, undefined);
   assert.equal(f.state.eventAttempts.attempts.length, 1, "repair consumes no new circumstance opportunity");
   assert.deepEqual(
     views().map(({ version }) => version.text),

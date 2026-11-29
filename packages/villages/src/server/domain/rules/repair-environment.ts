@@ -423,12 +423,17 @@ export function applyEnvironmentRepair(
     if (endsAt && endsAt <= row.startsAt) throw badRequest("Choose an end time after the condition begins.");
     const previousVenue = existing && findLocation(state, existing.venueId);
     const previousZone = previousVenue && venueZones(previousVenue).find((zone) => zone.id === existing.zoneId);
-    if (previousZone?.observed?.statuses)
-      previousZone.observed.statuses = previousZone.observed.statuses.filter(
-        ({ conditionId }) => conditionId !== row.id,
-      );
-    if (room?.observed && !row.clearedAt && (!row.endsAt || row.endsAt > at))
-      (room.observed.statuses ??= []).push(observeNarrativeCondition(row));
+    if (previousZone?.observed?.statuses) {
+      const stillObserved =
+        previousVenue?.id === row.venueId &&
+        previousZone.id === row.zoneId &&
+        !row.clearedAt &&
+        (!row.endsAt || row.endsAt > at);
+      previousZone.observed.statuses = previousZone.observed.statuses.flatMap((entry) => {
+        if (entry.conditionId !== row.id) return [entry];
+        return stillObserved ? [observeNarrativeCondition(row)] : [];
+      });
+    }
     if (existing) Object.assign(existing, row);
     else narrative.conditions.push(row);
   }

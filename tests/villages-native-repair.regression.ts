@@ -654,10 +654,43 @@ await runCase("native-repair/zone-status", async () => {
     const zone = venue.zones!.find(({ id }) => id === "parlor")!;
     const projected =
       operationId === "correct-status" ? [{ id: "awning", text: "Smoke drifts from the awning." }] : undefined;
-    assert.deepEqual(knownZoneStatuses(zone, later), projected);
-    zone.observed = captureVisitedZone(state, venue, zone, later);
-    assert.deepEqual(knownZoneStatuses(zone, later), projected);
+    const repairedAt = state.narrative!.situations.find(({ id }) => id === "awning")!.updatedAt;
+    assert.deepEqual(knownZoneStatuses(zone, repairedAt), projected);
+    zone.observed = captureVisitedZone(state, venue, zone, repairedAt);
+    assert.deepEqual(knownZoneStatuses(zone, repairedAt), projected);
   }
+  await f.repository.mutateAuthority(
+    (state) => {
+      state.narrative!.conditions.push({
+        id: "offscreen-condition",
+        revision: 1,
+        situationId: "awning",
+        venueId: "lantern",
+        zoneId: "parlor",
+        observation: "A covered bucket sits behind the counter.",
+        restriction: "none",
+        remedy: "",
+        startsAt: at,
+        endsAt: null,
+        clearedAt: null,
+      });
+      retainAdministrativeCircumstance(state, "awning", "unobserved-condition", at);
+    },
+    { memories: true },
+  );
+  const unseen = await f.api.inspect(repairId("narrative-condition", "offscreen-condition"));
+  const correction = await f.api.prepare({
+    operationId: "correct-unseen-condition",
+    recordId: unseen.id,
+    action: "correct",
+    values: { remedy: "Move the bucket away." },
+    knowers: [],
+    expectedRecord: unseen.token!,
+  });
+  await f.api.apply(correction.id, correction.token);
+  f.reopen();
+  const area = (await f.read()).worldPlaces.places.lantern.location.zones!.find(({ id }) => id === "parlor")!;
+  assert.equal(knownZoneStatuses(area, later), undefined, "repairing an unseen record does not grant player knowledge");
 });
 
 await runCase("native-repair/founding-circumstance", async () => {
