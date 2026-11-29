@@ -105,7 +105,7 @@ export function useVillagePresence(ports: {
 }) {
   const { visible, presenceSession, beginSnapshotRead, snapshot } = ports;
   const [returning, setReturning] = useState(true);
-  const [returnProblem, setReturnProblem] = useState("");
+  const [returnProblem, setReturnProblem] = useState<SupportNotice>();
   const retry = useRef<() => void>(() => {});
   useEffect(() => {
     if (!snapshot?.isFounded || !visible) {
@@ -114,7 +114,7 @@ export function useVillagePresence(ports: {
     }
     presenceSession.current ||= createVillagesClientId();
     setReturning(true);
-    setReturnProblem("");
+    setReturnProblem(undefined);
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let reading = false;
@@ -134,9 +134,10 @@ export function useVillagePresence(ports: {
         if (presence.snapshot) read.publish(presence.snapshot);
         checked = true;
         setReturning(false);
-        setReturnProblem("");
+        setReturnProblem(undefined);
       } catch (cause) {
-        if (!controller.signal.aborted && !checked) setReturnProblem(messageFrom(cause, "Couldn’t check the Village."));
+        if (!controller.signal.aborted && !checked)
+          setReturnProblem(requestNotice(cause, "catchup", messageFrom(cause, "Couldn’t check the Village.")));
       } finally {
         reading = false;
         if (!controller.signal.aborted) timer = setTimeout(() => void heartbeat(), 30_000);

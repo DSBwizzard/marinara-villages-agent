@@ -83,7 +83,7 @@ export function ReturnCatchup({
   children,
 }: {
   enabled: boolean;
-  returnCheck: { returning: boolean; returnProblem: string; retryReturn(): void };
+  returnCheck: { returning: boolean; returnProblem?: SupportNotice; retryReturn(): void };
   pendingOnSnapshot: boolean;
   onSettled: () => Promise<void>;
   menu: boolean;

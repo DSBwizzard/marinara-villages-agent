@@ -20,6 +20,7 @@ await withBrowser(browser, async () => {
       });
     });
     let reads = 0;
+    let failPresence = width === 390;
     let retries = 0;
     let agendaRetries = 0;
     let agendaRequestRetries = 0;
@@ -63,6 +64,16 @@ await withBrowser(browser, async () => {
         recovered++;
         batch = { ...batch, issue: "preparation" };
         value = {};
+      } else if (path.endsWith("/background/presence") && failPresence) {
+        failPresence = false;
+        await fulfill(route, {
+          status: 409,
+          json: {
+            error: "The Village return could not be checked.",
+            supportDiagnostic: { code: "WORLD_ACTION_BLOCKED" },
+          },
+        });
+        return;
       } else if (path.endsWith("/background/catchup")) {
         if (++reads === 1) {
           await fulfill(route, { status: 500, json: { error: "Catch-up status is unavailable." } });
@@ -95,9 +106,18 @@ await withBrowser(browser, async () => {
     await expect(dialog).toBeVisible({ timeout: 8000 });
     await expect(dialog).toContainText("Couldn’t finish an activity request.");
     await expect(dialog).toContainText("additional model request");
-    await expect(dialog.getByRole("button", { name: "Retry" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     assert.ok((await dialog.boundingBox()).width <= Math.min(768, width - 16));
     await expect(dialog.getByRole("heading", { name: "Catching up...", exact: true }).locator("*")).toHaveCount(0);
+    if (width === 390) {
+      const returnRow = dialog.getByRole("listitem").filter({ hasText: "The Village return could not be checked." });
+      await returnRow.getByRole("button", { name: "Copy error report", exact: true }).click();
+      const report = await page.evaluate(() => globalThis.catchupErrorReport);
+      assert.match(report, /Code: WORLD_ACTION_BLOCKED/);
+      assert.doesNotMatch(report, /background\/presence|The Village return could not be checked/);
+      await returnRow.getByRole("button", { name: "Retry return", exact: true }).click();
+      await expect(returnRow).toHaveCount(0);
+    }
     await dialog.getByRole("button", { name: "REPAIR", exact: true }).click();
     const recovery = page.locator(".villages-repair");
     await expect(recovery).toBeVisible();
