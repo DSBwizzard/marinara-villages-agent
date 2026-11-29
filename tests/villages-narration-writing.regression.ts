@@ -603,15 +603,58 @@ await runCase("narration-writing/departed-speaker", async () => {
 });
 await runCase("narration-writing/personal-memory", async () => {
   const text = "The player remembered my lantern and set aside the cloth I needed to finish it.";
-  for (const situation of ["witnessed", "unwitnessed", "routine"] as const) {
+  for (const situation of [
+    "witnessed",
+    "unwitnessed",
+    "routine",
+    "protected-clear",
+    "protected-missing",
+    "protected-conflict",
+  ] as const) {
     const f = fixture();
+    let protectedRoot: string | undefined;
+    if (situation.startsWith("protected-")) {
+      const holder = continuityActor(f.state, f.id)!;
+      retainNativeFact(
+        f.state,
+        {
+          id: "old-location",
+          kind: "initialization",
+          targetId: f.id,
+          revision: 1,
+          text: "The old path used to cross a stone bridge.",
+          witnesses: [f.id],
+        },
+        at,
+      );
+      const root = f.state.continuity.records[0];
+      const key = continuityHolderKey(holder);
+      protectedRoot = root.id;
+      f.state.continuity = protectContinuity(
+        f.state.continuity,
+        { id: root.id, recordRevision: root.revision, heads: { [key]: root.heads[key].revision } },
+        [holder],
+        "forget-the-bridge",
+        at,
+        { forget: true },
+      );
+    }
     const bystander = { characterId: "bystander", name: "Bystander", doing: "Listening", zoneId: "parlor" };
     f.state.villagers = [
       { characterId: bystander.characterId, incarnation: "by-the-lantern", cardSnapshot: { name: bystander.name } },
     ] as typeof f.state.villagers;
     f.scene.sceneAttendance!.occupants.push(bystander);
     const input = situation === "routine" ? '"Good evening."' : '"I saved some yellow cloth for your lantern."';
-    const keep = { for: [situation === "unwitnessed" ? bystander.characterId : f.id], class: "experience", text };
+    const keep = {
+      for: [situation === "unwitnessed" ? bystander.characterId : f.id],
+      class: "experience",
+      text,
+      ...(protectedRoot && situation !== "protected-missing"
+        ? {
+            protection: { roots: [protectedRoot], disposition: situation === "protected-clear" ? "clear" : "conflict" },
+          }
+        : {}),
+    };
     const response =
       situation === "routine"
         ? `[${f.id}]: Good evening.`
@@ -619,10 +662,15 @@ await runCase("narration-writing/personal-memory", async () => {
     f.respondWith(response);
     const reply = await f.writing.generate(f.scene, input, "chat", undefined, undefined, undefined, true);
     assert(f.messages().some(({ content }) => content.includes(PERSONAL_SCENE_MEMORY)));
+    assert.equal(
+      f.messages().some(({ content }) => content.includes('"protection":{"roots":["protected-root-id"]')),
+      !!protectedRoot,
+    );
     const accepted = acceptNarration(f.state, reply, "personal-memory", reply.readset.capturedAt);
     assert.equal(accepted.held, false, situation);
     assert.equal(f.calls.purchases, 1);
-    assert.equal(f.state.continuity.records.length, situation === "witnessed" ? 1 : 0, situation);
+    const saved = situation === "witnessed" || situation === "protected-clear";
+    assert.equal(f.state.continuity.records.length, Number(!!protectedRoot) + Number(saved), situation);
     for (const id of [f.id, "player", bystander.characterId]) {
       const learned = continuityViews(
         f.state.continuity,
@@ -632,7 +680,7 @@ await runCase("narration-writing/personal-memory", async () => {
       );
       assert.equal(
         learned.some(({ version }) => version.text === text),
-        situation === "witnessed" && id === f.id,
+        saved && id === f.id,
         situation + " " + id,
       );
     }
