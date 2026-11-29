@@ -10,7 +10,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
     !raw ||
     !Array.isArray(raw.segments) ||
     raw.segments.some((row: any) => !row || typeof row.text !== "string") ||
-    Object.keys(raw).some((key) => !["segments", "keep", "commands", "visit", "halt"].includes(key))
+    Object.keys(raw).some((key) => !["segments", "keep", "commands", "visit"].includes(key))
   )
     return content;
   const index = (id: unknown) =>
@@ -92,6 +92,5 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       ...notes.filter((row: any) => !spokenNotes.has(row)).map((row: any) => "[keep]: " + JSON.stringify(source(row))),
     );
   }
-  if (raw.halt) lines.push("[halt]: " + JSON.stringify(source(raw.halt)));
   return lines.join("\n");
 }

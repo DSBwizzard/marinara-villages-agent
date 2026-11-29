@@ -207,7 +207,6 @@ export function bindSceneSourcePositions(
         }
       : {}),
     ...(Array.isArray(raw.keep) ? { keep: raw.keep.map(resolveSources) } : {}),
-    ...(Object.hasOwn(raw, "halt") ? { halt: resolveSources(raw.halt) } : {}),
   };
 }
 
@@ -248,7 +247,7 @@ export function readSceneNarrationReply(
   if (recipient) {
     const segments = raw.segments;
     memoryRequire(
-      !raw.halt && !visit && (!Array.isArray(raw.commands) || raw.commands.length === 0),
+      !visit && (!Array.isArray(raw.commands) || raw.commands.length === 0),
       "a reminder reply cannot change the Scene",
     );
     memoryRequire(
@@ -352,7 +351,6 @@ export function readSceneNarrationReply(
     const commands = [...parsed.commands, ...(command ? [command] : [])];
     memoryRequire(commands.length + movements.length <= 16, "too many native Scene actions");
     if (movements.length) {
-      memoryRequire(!parsed.halt, "halt cannot assert resident movement");
       const ids = new Set([...parsed.keep, ...commands].map((row) => asRecord(row).id));
       let next = 0;
       for (const move of movements) {
@@ -399,18 +397,14 @@ export function readSceneNarrationReply(
     };
   }
   if (
-    (decorations === 2 || decorations === 3 || decorations === 4) &&
+    (decorations === 3 || decorations === 4) &&
     Array.isArray(raw.segments) &&
     raw.segments.every((row) => {
       const { kind } = asRecord(row);
       return kind === "dialogue" || kind === "narration";
     })
   ) {
-    if (raw.halt === null && Object.keys(raw).every((key) => key === "segments" || key === "halt")) {
-      const { halt: _halt, ...prose } = raw;
-      raw = prose;
-    } else if (
-      (decorations === 3 || decorations === 4) &&
+    if (
       typeof raw.leadSpeakerId === "string" &&
       speakers.includes(raw.leadSpeakerId) &&
       raw.segments.some((row) => {
