@@ -310,7 +310,9 @@ export function readContinuityProposal(raw: unknown, ordinaryScene = false) {
     "actor continuity text exceeds its bound",
   );
   memoryRequire(value.replace || !(value.accept || value.closeOffer), "an offer decision needs the supplied offer ID");
-  memoryRequire(value.replace || typeof text === "string", MISSING_CONTINUITY_TEXT);
+  const agendaDiscovery =
+    value.class === "information" && (value.agenda?.kind === "told" || value.agenda?.kind === "seen");
+  memoryRequire(value.replace || typeof text === "string" || agendaDiscovery, MISSING_CONTINUITY_TEXT);
   memoryRequire(
     value.for === "room"
       ? value.current === undefined &&

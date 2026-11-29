@@ -856,6 +856,7 @@ export function acceptNarrationContinuity(
               );
             sceneAgendaEvidence(scheduledWorld, write, readset, keep.sources, acceptedAt);
             memoryRequire(evidence.activity.trim(), "An Agenda item needs its actual activity");
+            if (evidence.kind !== "offer") write.text ??= evidence.activity;
           }
           const owner = write.owner;
           const { answer, ...changes } = write.relationship ?? {};

@@ -677,7 +677,7 @@ export function createSceneWriting({
                     : []),
                   ...(agendaOptions.length
                     ? [
-                        'Agenda discovery: information keep for:["player"],about:[actorId],agenda:{actorId,kind:"told"|"seen",time:{date,startMinute,endMinute,venueId,zoneId?}}. Copy the supplied slot and cite the witnessed line sharing it, or the observed activity in its Zone (captured minute through next minute).',
+                        'Agenda discovery: information keep for:["player"],about:[actorId],agenda:{actorId,kind:"told"|"seen",time:{date,startMinute,endMinute,venueId,zoneId?}}. Copy the supplied slot and cite the witnessed line sharing it, or the observed activity in its Zone (captured minute through next minute). Omit text and any separate recap of the slot.',
                       ]
                     : []),
                   ...(agendaVenues.length

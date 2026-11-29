@@ -6,7 +6,6 @@ const dayLabel = (date: string) =>
   new Intl.DateTimeFormat(undefined, { timeZone: "UTC", month: "short", day: "numeric" }).format(
     new Date(date + "T12:00:00Z"),
   );
-const sourceLabel = { told: "Told you", seen: "Observed", agreed: "Agreed with you" };
 type Block = AgendaWeek["days"][number]["blocks"][number] & { note?: string };
 const periods = ["AM", "PM"] as const;
 const periodOf = (minute: number) => (minute % 1440 < 720 ? "AM" : "PM");
@@ -81,34 +80,41 @@ export function AgendaPlanner<T extends Block>({
             </div>
             {blocks
               .filter((block) => periodOf(block.startMinute) === period)
-              .map((block, index) => (
-                <button
-                  type="button"
-                  disabled={disabled}
-                  key={index}
-                  className={P + "-planner-block"}
-                  data-source={block.source}
-                  data-resting={block.resting}
-                  aria-label={[
-                    blockTime(block, true),
-                    block.activity,
-                    block.place,
-                    block.note,
-                    block.source && sourceLabel[block.source],
-                  ]
-                    .filter(Boolean)
-                    .join(", ")}
-                  aria-pressed={visibleSelection === block}
-                  onClick={() => {
-                    setSelection(!onActivity && visibleSelection === block ? undefined : { date: day.date, block });
-                    onActivity?.(day, block);
-                  }}
-                >
-                  <span className={P + "-planner-time"}>{blockTime(block)}</span>
-                  <span className={P + "-planner-activity"}>{block.label ?? block.activity}</span>
-                  {onActivity && block.place ? <small className={P + "-planner-place"}>{block.place}</small> : null}
-                </button>
-              ))}
+              .map((block, index) =>
+                block.source === "seen" ? (
+                  <div key={index} className={P + "-planner-block"} data-source="seen">
+                    <span className={P + "-planner-time"}>{blockTime(block)}</span>
+                    {block.place ? <span className={P + "-planner-activity"}>{block.place}</span> : null}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    key={index}
+                    className={P + "-planner-block"}
+                    data-source={block.source}
+                    data-resting={block.resting}
+                    aria-label={[
+                      blockTime(block, true),
+                      block.activity,
+                      block.place,
+                      block.note,
+                      block.source === "agreed" ? "Agreed with you" : undefined,
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
+                    aria-pressed={visibleSelection === block}
+                    onClick={() => {
+                      setSelection(!onActivity && visibleSelection === block ? undefined : { date: day.date, block });
+                      onActivity?.(day, block);
+                    }}
+                  >
+                    <span className={P + "-planner-time"}>{blockTime(block)}</span>
+                    <span className={P + "-planner-activity"}>{block.label ?? block.activity}</span>
+                    {onActivity && block.place ? <small className={P + "-planner-place"}>{block.place}</small> : null}
+                  </button>
+                ),
+              )}
           </div>
         ))}
       </div>
@@ -119,7 +125,7 @@ export function AgendaPlanner<T extends Block>({
             visibleSelection.activity,
             visibleSelection.place,
             visibleSelection.note,
-            visibleSelection.source && sourceLabel[visibleSelection.source],
+            visibleSelection.source === "agreed" ? "Agreed with you" : undefined,
           ]
             .filter(Boolean)
             .join(", ")}
@@ -179,12 +185,12 @@ const agendaStyles = `
 .${P}-planner-period{display:grid;grid-template-columns:max-content minmax(0,1fr);align-content:start}
 .${P}-planner-period+.${P}-planner-period{border-inline-start:1px solid var(--planner-line);padding-inline-start:12px}
 .${P}-planner-period-label{grid-column:1/-1;font-weight:600;padding:2px 4px;border-block-end:1px solid var(--planner-line)}
-.${P}-day-planner button.${P}-planner-block{
- display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;gap:8px;width:100%;min-height:28px;
+.${P}-day-planner .${P}-planner-block{
+ display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;gap:8px;box-sizing:border-box;width:100%;min-height:28px;
  border:0;border-block-end:1px solid var(--planner-line);border-inline-start:7px solid var(--event-edge);border-radius:0;
  background:transparent;padding:4px 5px;text-align:start;font:inherit;
 }
-.${P}-day-planner button.${P}-planner-block:last-child{border-block-end:0}
+.${P}-day-planner .${P}-planner-block:last-child{border-block-end:0}
 .${P}-planner-block{--period-fill:var(--event-fill)}
 .${P}-day-planner button.${P}-planner-block[data-resting=true]{--period-fill:var(--rest-fill);border-inline-start-color:var(--rest-edge)}
 .${P}-day-planner button.${P}-planner-block:is(:hover,[aria-pressed=true]){background:var(--period-fill)}
@@ -197,7 +203,7 @@ const agendaStyles = `
 @container village-desk (max-width:700px){
  .${P}-planner-day{grid-template-columns:1fr}
  .${P}-planner-period+.${P}-planner-period{border-inline-start:0;padding:4px 0 0}
- .${P}-day-planner .${P}-planner-dates button,.${P}-day-planner button.${P}-planner-block{min-height:44px}
+  .${P}-day-planner .${P}-planner-dates button,.${P}-day-planner .${P}-planner-block{min-height:44px}
  .${P}-planner-dates button span{display:block}
 }
 `;

@@ -6,7 +6,7 @@ import { invalidatesRead, VILLAGE_ACCESS_DENIED } from "../../shared/api.js";
 import { RetainedView } from "../../shared/RetainedView.js";
 import { VenuePolaroid } from "../exploration/villages-venue-polaroid.js";
 import { PeopleBook } from "./PeopleBook.js";
-import { type RelationshipView, VillagesRelationships, RelationshipEntries } from "./villages-relationships.js";
+import { type RelationshipView, VillagesRelationships } from "./villages-relationships.js";
 import { VillagerSignature } from "./villages-signature.js";
 import { VillagerWishJournal } from "./villages-wish-journal.js";
 import type { ResidentSprite } from "../../../shared/contracts/village.js";
@@ -186,7 +186,6 @@ export function VillagerDossier({
   const content = useRef<HTMLDivElement>(null);
   const positions = useRef<Partial<Record<ProfileSection, number>>>({});
   const profile = relationships?.profiles?.find((person) => person.characterId === navigation.actorId);
-  const knownInformation = profile?.entries.filter((entry) => entry.kind === "information") ?? [];
   const name = villager?.name ?? "Former villager";
   const images = villager?.sprite?.images ?? [];
   const neutral =
@@ -470,23 +469,18 @@ export function VillagerDossier({
                                 ? "Profile information is still being prepared."
                                 : "Profile information is unavailable."}
                             </p>
-                          ) : villager || knownInformation.length ? (
+                          ) : villager && !visitor ? (
                             <div className={`${P}-dossier-sheet`}>
-                              {!visitor && inspectedSection("overview") && viewing !== false
-                                ? inspectors.overview
-                                : null}
-                              {!visitor ? (
-                                <WeeklyAgenda
-                                  key={inspect && viewing !== false ? "inspect" : "player"}
-                                  actorId={navigation.actorId}
-                                  inspect={inspect && viewing !== false}
-                                  refresh={`${villageDate}:${backgroundRevision}:${focusRevision}:${revision}`}
-                                  request={request}
-                                  date={agendaDate}
-                                  onDate={setAgendaDate}
-                                />
-                              ) : null}
-                              {knownInformation.length ? <RelationshipEntries entries={knownInformation} /> : null}
+                              {inspectedSection("overview") && viewing !== false ? inspectors.overview : null}
+                              <WeeklyAgenda
+                                key={inspect && viewing !== false ? "inspect" : "player"}
+                                actorId={navigation.actorId}
+                                inspect={inspect && viewing !== false}
+                                refresh={`${villageDate}:${backgroundRevision}:${focusRevision}:${revision}`}
+                                request={request}
+                                date={agendaDate}
+                                onDate={setAgendaDate}
+                              />
                             </div>
                           ) : null}
                           <div ref={setSignatureSurface} />
