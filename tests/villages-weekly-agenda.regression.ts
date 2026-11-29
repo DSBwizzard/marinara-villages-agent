@@ -420,7 +420,7 @@ await runCase("weekly-agenda/visibility", () => {
         id: "said",
         kind: "dialogue",
         speakerId: "mara",
-        text: "I sort maps here from nine until eleven this morning.",
+        text: "I'll be sorting maps here until eleven this morning.",
       },
     ],
     keep: [
@@ -428,7 +428,6 @@ await runCase("weekly-agenda/visibility", () => {
         for: ["player"],
         about: ["mara"],
         class: "information",
-        text: "Mara sorts maps here today from nine until eleven.",
         source: ["said"],
         agenda: {
           actorId: "mara",
@@ -444,11 +443,47 @@ await runCase("weekly-agenda/visibility", () => {
   const result = publish(said, "tell", "What are you doing today?");
   assert.equal(result.held, false, JSON.stringify(result.rejected));
   assert.deepEqual(
-    view().days[0].blocks.map(({ activity, source }) => [activity, source]),
-    [["Sort maps", "told"]],
+    view().days[0].blocks.map(({ startMinute, endMinute, activity, source }) => [
+      startMinute,
+      endMinute,
+      activity,
+      source,
+    ]),
+    [[540, 660, "Sort maps", "told"]],
   );
   const state = coerceVillageState(JSON.parse(JSON.stringify(world)));
   assert.deepEqual(agendaWeek(state, "mara", when, false), view());
+  const seenAt = "2026-11-10T09:07:00.000Z";
+  const sighting = publish(
+    {
+      segments: [{ id: "sighting", kind: "narration", text: "Mara bends over the maps." }],
+      keep: [
+        {
+          for: ["player"],
+          about: ["mara"],
+          class: "information",
+          source: [{ segment: "sighting", perceive: { kind: "seen", by: ["player"] } }],
+          agenda: {
+            actorId: "mara",
+            kind: "seen",
+            time: { ...time, date: "2026-11-10", startMinute: 547, endMinute: 548 },
+          },
+        },
+      ],
+    },
+    "see",
+    "I look around.",
+    world,
+    undefined,
+    seenAt,
+  );
+  assert.equal(sighting.held, false, JSON.stringify(sighting.rejected));
+  const reloaded = coerceVillageState(JSON.parse(JSON.stringify(world)));
+  assert(reloaded.continuity.versions.some(({ agenda }) => agenda?.kind === "seen"));
+  assert.deepEqual(
+    agendaWeek(reloaded, "mara", new Date(seenAt), false).days[0].blocks,
+    agendaWeek(state, "mara", new Date(seenAt), false).days[0].blocks,
+  );
   const actor = continuityActor(world, "mara")!;
   const player = continuityActor(world, "player")!;
   world.continuity = {
@@ -788,7 +823,6 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
             for: ["player"],
             about: ["mara"],
             class: "information",
-            text: "Mara sorts maps here today from nine until eleven.",
             source: [{ segment: 1 }],
             agenda: {
               actorId: "mara",

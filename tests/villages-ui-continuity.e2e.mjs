@@ -92,7 +92,7 @@ await withBrowser(browser, async () => {
           {
             id: characterId + "-routine",
             revision: 1,
-            kind: "information",
+            kind: "experience",
             text: summary,
             occurredAt: "2026-11-05T00:00:00Z",
             recordedAt: "2026-11-05T00:00:00Z",
@@ -243,12 +243,12 @@ await withBrowser(browser, async () => {
         ? page.getByRole("combobox", { name: "Section" }).selectOption({ label })
         : tabs.getByRole("button", { name: label, exact: true }).click();
     };
-    const overviewControl =
+    const relationshipControl =
       panelWidth <= 700
         ? page.getByRole("combobox", { name: "Section" })
-        : tabs.getByRole("button", { name: "Overview", exact: true });
+        : tabs.getByRole("button", { name: "Relationships", exact: true });
     const overview = page.getByRole("region", { name: "Overview content" });
-    await expect(overview.getByText(summary)).toBeVisible();
+    await expect(overview.getByRole("group", { name: "Day planner" })).toBeVisible();
 
     const scroller = page.locator(
       panelWidth <= 700 ? ".marinara-capability-villages-dossier-root" : ".marinara-capability-villages-dossier-book",
@@ -287,24 +287,25 @@ await withBrowser(browser, async () => {
     await page.evaluate(() => window.h.active(true));
     await expect(draft).toHaveValue("Unfinished identity");
     await expect(draft).toBeFocused();
-    await chooseSection("Overview");
+    await chooseSection("Relationships");
     await scroller.evaluate((element) => {
       element.style.height = "620px";
       element.style.maxHeight = "620px";
     });
-    const node = await overview.getByText(summary).elementHandle();
-    await overviewControl.focus();
+    const relationshipContent = page.getByRole("region", { name: "Relationships content" });
+    const node = await relationshipContent.getByText(summary).elementHandle();
+    await relationshipControl.focus();
     const pending = pause("/api/villages/relationships");
     await page.evaluate(() => window.h.refresh());
     await expect.poll(() => pending.started).toBeGreaterThan(0);
-    await expect(overview.getByText(summary)).toBeVisible();
+    await expect(relationshipContent.getByText(summary)).toBeVisible();
     assert.equal(await node.evaluate((element) => element.isConnected), true);
-    await expect(overviewControl).toBeFocused();
+    await expect(relationshipControl).toBeFocused();
     pending.gate.resolve();
     hold = null;
     summary = "Updated relationship";
     await page.evaluate(() => window.h.refresh());
-    await expect(overview.getByText(summary)).toBeVisible();
+    await expect(relationshipContent.getByText(summary)).toBeVisible();
     assert.equal(await node.evaluate((element) => element.isConnected), true, "Fresh content updates the same node");
     const failed = pause("/api/villages/relationships", 503);
     await page.evaluate(() => window.h.refresh());
@@ -312,15 +313,15 @@ await withBrowser(browser, async () => {
     failed.gate.resolve();
     hold = null;
     await expect(page.getByRole("alert").filter({ hasText: "Read unavailable" })).toBeVisible();
-    await expect(overview.getByText(summary)).toBeVisible();
+    await expect(relationshipContent.getByText(summary)).toBeVisible();
     const denied = pause("/api/villages/relationships", 403);
     await page.evaluate(() => window.h.refresh());
     await expect.poll(() => denied.started).toBeGreaterThan(0);
     denied.gate.resolve();
     hold = null;
-    await expect(overview.getByText(summary)).toHaveCount(0);
+    await expect(relationshipContent.getByText(summary)).toHaveCount(0);
     await page.evaluate(() => window.h.refresh());
-    await expect(overview.getByText(summary)).toBeVisible();
+    await expect(relationshipContent.getByText(summary)).toBeVisible();
 
     await chooseSection("Wishes");
     await page.getByRole("button", { name: "Open Wish: mara shared Wish" }).click();

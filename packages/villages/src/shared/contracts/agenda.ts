@@ -32,7 +32,7 @@ export type AgendaWeek = {
       label?: string;
       resting?: true;
       place?: string;
-      source?: "told" | "seen" | "agreed";
+      source?: "told" | "agreed";
     }[];
   }[];
 };
