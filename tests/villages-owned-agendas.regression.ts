@@ -21,6 +21,7 @@ import { routineRevision, routineRevisionMatches } from "../packages/villages/sr
 import {
   buildVillageAgendas,
   clearVillagerAgenda,
+  queuePendingAgendas,
 } from "../packages/villages/src/server/features/residents/resident-agendas.js";
 import { mutateVillageState, readVillageState } from "../packages/villages/src/server/features/world/village-store.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
@@ -719,6 +720,15 @@ async function main() {
     await buildVillageAgendas();
     await settleBackgroundWork();
     assert.equal(calls, 4, "A held Agenda does not retry on another visit.");
+    await mutateVillageState((value) => {
+      const agenda = value.villagers[0]!.agenda!;
+      agenda.personalizationPending = true;
+      delete agenda.personalizationFailure;
+    });
+    const reconciled = await queuePendingAgendas(await readVillageState(), today);
+    assert.equal(reconciled.villagers[0]!.agenda?.personalizationPending, false);
+    await settleBackgroundWork();
+    assert.equal(calls, 4, "A failed job whose fallback write was interrupted is adopted without another request.");
     await mutateVillageState((value) => {
       value.villagers[0]!.agenda = null;
       value.backgroundPace = "off";
