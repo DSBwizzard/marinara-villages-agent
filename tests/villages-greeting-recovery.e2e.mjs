@@ -339,10 +339,10 @@ await withBrowser(browser, async () => {
     const composer = f.page.getByRole("textbox", { name: "Message at The Mill" });
     await composer.fill("Keep this unsent draft.");
     await f.page.getByRole("button", { name: "Send", exact: true }).click();
-    await expectSceneError(f.page, "A line can be at most 4000 characters.");
+    await expectSceneError(f.page, "Shorten your message to 4,000 characters or fewer.");
     await f.focus();
     await expect(composer).toHaveValue("Keep this unsent draft.");
-    await expectSceneError(f.page, "A line can be at most 4000 characters.");
+    await expectSceneError(f.page, "Shorten your message to 4,000 characters or fewer.");
     await f.mount();
     await expect(f.page.getByText("The saved greeting.", { exact: true })).toBeVisible();
     await expect(f.page.getByRole("alert")).toHaveCount(0);

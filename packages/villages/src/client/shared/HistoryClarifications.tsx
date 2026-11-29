@@ -1,3 +1,4 @@
+import { ErrorNotice } from "./ErrorNotice.js";
 import { ELEMENT_TAG } from "./constants.js";
 import { useState, type ReactNode } from "react";
 import type { RelationshipInspectView } from "../../shared/contracts/relationships.js";
@@ -63,7 +64,7 @@ export function HistoryClarifications({
           </article>
         );
       })}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="preparation" message={error} /> : null}
     </>
   );
 }

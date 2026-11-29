@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useState, useLayoutEffect } from "react";
 import type { VillageVenue } from "../../../shared/contracts/village.js";
 import { HomeFields } from "../../shared/HomeFields.js";
@@ -73,7 +74,7 @@ export function VenueHomePanel({
           }}
           onZone={setSleep}
         />
-        {error && <p role="alert">{error}</p>}
+        {error && <ErrorNotice action="venue" message={error} />}
         <div className="villages-manage-actions">
           <button type="button" onClick={onBack}>
             Cancel

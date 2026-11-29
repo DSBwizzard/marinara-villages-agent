@@ -55,8 +55,10 @@ await withBrowser({ close: server.stop }, async () => {
     let rejectFirstReply;
     let dropFailedResponse = false;
     let inlineAside = true;
+    let completionRequests = 0;
     const complete = server.model.chatComplete;
     server.model.chatComplete = async (...args) => {
+      completionRequests++;
       if (inlineAside) {
         inlineAside = false;
         return {
@@ -82,6 +84,14 @@ await withBrowser({ close: server.stop }, async () => {
         return {
           finishReason: "stop",
           content: '[mara]: I see.\n[cue]: {"expression":"unavailable-fixture-expression"}',
+        };
+      if (rejected === "optional-continuity")
+        return {
+          finishReason: "stop",
+          content: JSON.stringify({
+            segments: [{ kind: "dialogue", speakerId: "mara", text: "The bell is ringing." }],
+            keep: [{ independent: true, id: "private-optional-effect", text: "Private continuity fixture." }],
+          }),
         };
       if (rejected === "continuity")
         return {
@@ -235,8 +245,8 @@ await withBrowser({ close: server.stop }, async () => {
         await chip.click();
         await expect(page.getByRole("button", { name: "Replay", exact: true })).toHaveCount(0);
         await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
-        await page.getByRole("button", { name: "Copy Discord report", exact: true }).click();
-        await expect(page.getByText("Anonymous report copied.")).toBeVisible();
+        await page.getByRole("button", { name: "Copy error report", exact: true }).click();
+        await expect(page.getByText("Error report copied.")).toBeVisible();
         const report = await page.evaluate(() => window.sceneReport);
         assert.match(report, /Server build: [a-f0-9]{16}/);
         assert.match(report, /Result: HTTP 502/);
@@ -281,13 +291,13 @@ await withBrowser({ close: server.stop }, async () => {
     await send.click();
     await expect(page.getByRole("button", { name: "1 Scene error", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "1 Scene error", exact: true }).click();
-    await page.getByRole("button", { name: "Copy Discord report", exact: true }).click();
-    await expect(page.getByText("Anonymous report copied.")).toBeVisible();
+    await page.getByRole("button", { name: "Copy error report", exact: true }).click();
+    await expect(page.getByText("Error report copied.")).toBeVisible();
     const report = await page.evaluate(() => window.sceneReport);
-    assert.match(report, /Villages Scene error trace · \d+\.\d+\.\d+/);
+    assert.match(report, /Villages Scene error report \| \d+\.\d+\.\d+/);
     assert.match(
       report,
-      /Send message\nRequest: POST \/api\/villages\/rooms\/turn\nResult: HTTP 400 · SCENE_MESSAGE_TOO_LONG/,
+      /Send message\nRequest: POST \/api\/villages\/rooms\/turn\nResult: HTTP 400, SCENE_MESSAGE_TOO_LONG/,
     );
     assert.match(report, /Cause: A line can be at most 4000 characters\./);
     assert.match(report, /Stage: input validation, before model dispatch/);
@@ -305,10 +315,10 @@ await withBrowser({ close: server.stop }, async () => {
     await expect(chip).toHaveAccessibleName("1 Scene error");
     await chip.click();
     await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Copy Discord report", exact: true }).click();
-    await expect(page.getByText("Anonymous report copied.")).toBeVisible();
+    await page.getByRole("button", { name: "Copy error report", exact: true }).click();
+    await expect(page.getByText("Error report copied.")).toBeVisible();
     const droppedReport = await page.evaluate(() => window.sceneReport);
-    assert.match(droppedReport, /Result: No HTTP response · NETWORK_ERROR/);
+    assert.match(droppedReport, /Result: No HTTP response, NETWORK_ERROR/);
     assert.match(droppedReport, /Validator: room_target_in_actor_memory at for/);
     assert.doesNotMatch(droppedReport, /reply held|writing-completion/);
     assert(!droppedReport.includes(turns.at(-1).input.submissionId));
@@ -332,8 +342,8 @@ await withBrowser({ close: server.stop }, async () => {
     await expect(chip).toHaveAccessibleName("1 Scene error");
     await chip.click();
     await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Copy Discord report", exact: true }).click();
-    await expect(page.getByText("Anonymous report copied.")).toBeVisible();
+    await page.getByRole("button", { name: "Copy error report", exact: true }).click();
+    await expect(page.getByText("Error report copied.")).toBeVisible();
     const parserReport = await page.evaluate(() => window.sceneReport);
     assert.match(parserReport, /Cause: invalid_reply/);
     assert.match(parserReport, /Reply parser: a private record was malformed \(invalid_private_record\)/);
@@ -382,6 +392,25 @@ await withBrowser({ close: server.stop }, async () => {
     await expect.poll(() => server.scene().submissions.at(-1)?.rememberFor).toBe("mara");
     await expect.poll(() => server.scene().submissions.at(-1)?.acceptance.status).toBe("applied");
     assert.equal(server.scene().lines.at(-1)?.kind, "whisper");
+    await composer.fill("A private fixture line.");
+    const beforeWarning = completionRequests;
+    rejectFirstReply = "optional-continuity";
+    await send.click();
+    await expect(page.getByText("The bell is ringing.", { exact: true })).toBeVisible();
+    assert.equal(server.scene().submissions.at(-1)?.acceptance.status, "applied");
+    assert.equal(server.scene().submissions.at(-1)?.acceptance.rejected.length, 1);
+    await page.reload();
+    await page.addScriptTag({ path: resolve("packages/villages/client.js") });
+    await chip.click();
+    await expect(page.getByText("Skipped a continuity update because it lacked required fields.")).toBeVisible();
+    await page.getByRole("button", { name: "Copy error report", exact: true }).click();
+    await expect(page.getByText("Error report copied.")).toBeVisible();
+    const optionalReport = await page.evaluate(() => window.sceneReport);
+    assert.match(optionalReport, /Outcome: Published the reply.*optional updates/);
+    assert.match(optionalReport, /required_field_missing at for/);
+    assert.match(optionalReport, /required_field_missing at source/);
+    assert.doesNotMatch(optionalReport, /private|The bell is ringing|revision|Draft:|View:/iu);
+    assert.equal(completionRequests, beforeWarning + 1, "copy and reload never request another completion");
   });
 });
 console.log("Packaged browser send, native persistence, replay and reload passed.");

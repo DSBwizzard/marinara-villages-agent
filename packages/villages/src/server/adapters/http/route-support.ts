@@ -1,5 +1,6 @@
-import { badRequest, statusCodeOf } from "../../domain/rules/errors.js";
-import { coerceWorkFailure, sceneFailureMetadata } from "../../domain/rules/work-failure.js";
+import { badRequest, EngineRefusal, statusCodeOf, VillagesRequestError } from "../../domain/rules/errors.js";
+import { readSupportDiagnostic } from "../../../shared/contracts/support-diagnostic.js";
+import { coerceWorkFailure, sceneFailureMetadata, supportWorkDiagnostic } from "../../domain/rules/work-failure.js";
 import { MAX_LOCATION_IMAGE_BASE64_LENGTH } from "../../domain/rules/image-limits.js";
 import { MAX_SUBMISSION_ID_LENGTH, MAX_TOWN_MAP_IMAGE_LENGTH } from "../../domain/rules/prompt-preset.js";
 import { villagesLogger } from "../engine/runtime-host.js";
@@ -57,8 +58,18 @@ export function fail(reply: FastifyReply, error: unknown, context: string) {
   const statusCode = statusCodeOf(error);
   const message = error instanceof Error ? error.message : "The village could not do that.";
   if (statusCode >= 500) villagesLogger().error(error, "[villages] %s failed", context);
-  const sceneFailure = sceneFailureMetadata(coerceWorkFailure((error as { failure?: unknown })?.failure));
-  return reply.code(statusCode).send({ error: message, code: (error as { code?: string })?.code, sceneFailure });
+  const workFailure = coerceWorkFailure((error as { failure?: unknown })?.failure);
+  const sceneFailure = sceneFailureMetadata(workFailure);
+  const supportDiagnostic =
+    readSupportDiagnostic({
+      code: error instanceof VillagesRequestError ? error.code : undefined,
+      engineStatus: error instanceof EngineRefusal ? error.engineStatus : undefined,
+    }) ??
+    supportWorkDiagnostic(workFailure) ??
+    (statusCode === 500 ? { code: "UNEXPECTED_SERVER_ERROR" } : undefined);
+  return reply
+    .code(statusCode)
+    .send({ error: message, code: (error as { code?: string })?.code, sceneFailure, supportDiagnostic });
 }
 export type CharacterParams = { characterId: string };
 export type VenueTurnBody = {

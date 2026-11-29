@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 import type { VillageSnapshot, VillageVenue } from "../../../shared/contracts/village.js";
 import { MapStage } from "./MapStage.js";
@@ -547,19 +548,13 @@ export function ExplorationScreen({
                   {error || settingsError || lastSceneEnding || markerError ? (
                     <div className={`${ELEMENT_TAG}-notice`}>
                       {error ? (
-                        <p role="alert" className={`${ELEMENT_TAG}-error`}>
-                          {error}
-                        </p>
+                        <ErrorNotice action="artwork" message={error} className={`${ELEMENT_TAG}-error`} />
                       ) : null}
                       {markerError ? (
-                        <p role="alert" className={`${ELEMENT_TAG}-error`}>
-                          {markerError}
-                        </p>
+                        <ErrorNotice action="artwork" message={markerError} className={`${ELEMENT_TAG}-error`} />
                       ) : null}
                       {settingsError ? (
-                        <p role="alert" className={`${ELEMENT_TAG}-error`}>
-                          {settingsError}
-                        </p>
+                        <ErrorNotice action="settings" message={settingsError} className={`${ELEMENT_TAG}-error`} />
                       ) : null}
                       {lastSceneEnding ? <p className={`${ELEMENT_TAG}-status`}>{lastSceneEnding}</p> : null}
                     </div>

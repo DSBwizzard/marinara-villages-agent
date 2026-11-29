@@ -1,7 +1,8 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef } from "react";
 import { heldSceneErrorMessage, sceneErrorMessage } from "./scene-error-message.js";
 import { anonymousSceneErrorReport, type SceneErrorReportItem } from "./scene-error-report.js";
 import { ELEMENT_TAG as tag } from "../../shared/constants.js";
+import { CopyErrorReport } from "../../shared/ErrorNotice.js";
 
 export type SceneErrorItem = SceneErrorReportItem & {
   actions?: ReactNode;
@@ -9,23 +10,11 @@ export type SceneErrorItem = SceneErrorReportItem & {
 };
 
 /** Presentation only. Opening details never starts recovery, replay or generation. */
-export function SceneErrorChip({ items, open, onOpen, context }: SceneChipProps) {
+export function SceneErrorChip({ items, open, onOpen }: SceneChipProps) {
   const label = "Scene errors";
   const id = useId();
   const anchor = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const [shareState, setShareState] = useState<"idle" | "copied" | "manual">("idle");
-  const copyOwner = useRef(0);
-  const errorKey = items
-    .map(
-      (item) =>
-        `${item.id}:${item.message}:${JSON.stringify(item.diagnostic ?? item.operation?.diagnostic ?? item.trace?.failure?.diagnostic)}`,
-    )
-    .join("\n");
-  useEffect(() => {
-    copyOwner.current++;
-    setShareState("idle");
-  }, [errorKey]);
   useEffect(() => {
     if (!items.length) {
       if (open) onOpen(false);
@@ -83,7 +72,7 @@ export function SceneErrorChip({ items, open, onOpen, context }: SceneChipProps)
         <section id={id} className={`${tag}-scene-error-panel`} aria-label={label}>
           <div className={`${tag}-scene-error-head`}>
             <h2>
-              {label} · {items.length}
+              {label} ({items.length})
             </h2>
             <button
               type="button"
@@ -106,9 +95,11 @@ export function SceneErrorChip({ items, open, onOpen, context }: SceneChipProps)
               ) : (
                 <div className={`${tag}-scene-error-message`}>
                   <span>
-                    {item.held && item.diagnostic
-                      ? heldSceneErrorMessage(item.diagnostic)
-                      : sceneErrorMessage(item.message)}
+                    {item.publishedWarning
+                      ? item.message
+                      : item.held && item.diagnostic
+                        ? heldSceneErrorMessage(item.diagnostic)
+                        : sceneErrorMessage(item.message)}
                   </span>
                 </div>
               )}
@@ -118,36 +109,7 @@ export function SceneErrorChip({ items, open, onOpen, context }: SceneChipProps)
             </div>
           ))}
           <div className={`${tag}-scene-error-detail`}>
-            <button
-              type="button"
-              onClick={() => {
-                const owner = copyOwner.current;
-                const text = anonymousSceneErrorReport(items, context);
-                const update = (state: "copied" | "manual") => {
-                  if (copyOwner.current === owner) setShareState(state);
-                };
-                try {
-                  void navigator.clipboard.writeText(text).then(
-                    () => update("copied"),
-                    () => update("manual"),
-                  );
-                } catch {
-                  update("manual");
-                }
-              }}
-            >
-              Copy Discord report
-            </button>
-            {shareState === "copied" ? <p role="status">Anonymous report copied.</p> : null}
-            {shareState === "manual" ? (
-              <textarea
-                autoComplete="off"
-                aria-label="Anonymous Discord report"
-                readOnly
-                value={anonymousSceneErrorReport(items, context)}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-            ) : null}
+            <CopyErrorReport report={anonymousSceneErrorReport(items)} />
           </div>
         </section>
       ) : null}
@@ -159,5 +121,4 @@ type SceneChipProps = {
   items: SceneErrorItem[];
   open: boolean;
   onOpen: (open: boolean) => void;
-  context?: Parameters<typeof anonymousSceneErrorReport>[1];
 };

@@ -100,6 +100,7 @@ export type FoundingScreenController = {
   readonly setupFocusIssue: FoundingState["setupFocusIssue"];
   readonly setupFoundingVillagerIds: FoundingState["setupFoundingVillagerIds"];
   readonly setupImageTarget: FoundingState["setupImageTarget"];
+  readonly setupArtworkFailure?: FoundingState["setupArtworkFailure"];
   readonly setupKeyboardSpot: FoundingState["setupKeyboardSpot"];
   readonly setupLoreTokenBudgetDraft: FoundingState["setupLoreTokenBudgetDraft"];
   readonly setupLorebookDraft: FoundingState["setupLorebookDraft"];

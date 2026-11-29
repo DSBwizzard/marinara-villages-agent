@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useState } from "react";
 import type { Keepsake } from "../../../shared/contracts/mailbox.js";
 import { request } from "../../shared/api.js";
@@ -43,7 +44,7 @@ export function KeepsakeCard({ scope, gift }: { scope: string; gift: Keepsake })
           {busy ? "Illustrating…" : "Generate illustration"}
         </button>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <ErrorNotice action="artwork" message={error} /> : null}
     </figure>
   );
 }

@@ -1,4 +1,5 @@
 import { readAgendaPurpose } from "../rules/agenda-flexibility.js";
+import { VillagesRequestError } from "../rules/errors.js";
 import { readResidenceAgreement } from "../rules/residence-agreement.js";
 import { readLoreUse } from "../../../shared/helpers/lore.js";
 import { emptyPlaceRegistry, findLocation, readPlaceRegistry } from "../rules/places.js";
@@ -1488,7 +1489,12 @@ export function coerceVillageState(
   { applySpriteDefaults = true, preserveCapturedAgenda = false } = {},
 ): VillageState {
   const raw = asRecord(value);
-  if (value != null && raw.version !== 20) throw new Error("Unsupported Village format. Start a fresh Village.");
+  if (value != null && raw.version !== 20)
+    throw new VillagesRequestError(
+      500,
+      "Unsupported Village format. Start a fresh Village.",
+      "VILLAGE_FORMAT_UNSUPPORTED",
+    );
   if (value != null)
     memoryRequire(
       raw.continuity && raw.episodes && raw.startingHistory && raw.mailbox && raw.residentPlans,

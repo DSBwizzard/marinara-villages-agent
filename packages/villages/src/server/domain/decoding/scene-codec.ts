@@ -96,7 +96,7 @@ export function coerceSession(value: unknown): VenueScene {
     Object.hasOwn(raw, "submissionHistory")
   )
     throw conflict("Stored Scene history requires explicit hydration.");
-  if (raw.version !== 5) throw conflict("Unsupported Scene format. Start a fresh Village.");
+  if (raw.version !== 5) throw conflict("Unsupported Scene format. Start a fresh Village.", "SCENE_FORMAT_UNSUPPORTED");
   const participants = Array.isArray(raw.participants)
     ? raw.participants
         .map((value) => {

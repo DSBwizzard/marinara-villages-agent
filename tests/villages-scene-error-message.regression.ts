@@ -77,41 +77,38 @@ assert.equal(
   "The game couldn’t confirm whether the reply finished.",
 );
 
-const report = anonymousSceneErrorReport(
-  [
-    {
-      id: "operation:private-request-id",
-      title: "Private title: Elder Mills",
-      message: "The reply used an invalid narrated sound. Exact private dialogue is here.",
-      trace: {
-        action: "move",
-        submissionId: "private-submission-id",
-        request: "POST /api/villages/rooms/zone",
-        status: 409,
-        code: "SCENE_STALE",
-        elapsedMs: 42,
-      },
-      operation: {
-        kind: "move",
-        status: "interrupted",
-        stage: "writing-completion:private-hash",
-        failureCause: "missing_result",
-      },
+const report = anonymousSceneErrorReport([
+  {
+    id: "operation:private-request-id",
+    title: "Private title: Elder Mills",
+    message: "The reply used an invalid narrated sound. Exact private dialogue is here.",
+    trace: {
+      action: "move",
+      submissionId: "private-submission-id",
+      request: "POST /api/villages/rooms/zone",
+      status: 409,
+      code: "SCENE_STALE",
+      elapsedMs: 42,
     },
-    {
-      id: "room",
-      title: "Private title",
-      message: "PRIVATE_CHAT_TEXT at https://private-host.example",
-      trace: {
-        action: "retry",
-        request: "GET /api/villages/rooms/private-scene/operations/private-attempt",
-        status: 502,
-        code: "SECRET_AUTH_TOKEN",
-      },
+    operation: {
+      kind: "move",
+      status: "interrupted",
+      stage: "writing-completion:private-hash",
+      failureCause: "missing_result",
     },
-  ],
-  { sceneStatus: "active", revision: 1, mobile: true, draftRetained: true },
-);
+  },
+  {
+    id: "room",
+    title: "Private title",
+    message: "PRIVATE_CHAT_TEXT at https://private-host.example",
+    trace: {
+      action: "retry",
+      request: "GET /api/villages/rooms/private-scene/operations/private-attempt",
+      status: 502,
+      code: "SECRET_AUTH_TOKEN",
+    },
+  },
+]);
 const connectionError =
   'GM connection is not configured: "private-connection-id".\nLanguage model connection not found';
 assert.equal(isSceneConnectionError(connectionError), true);
@@ -123,13 +120,13 @@ assert.doesNotMatch(
   anonymousSceneErrorReport([{ id: "connection", title: "Scene opening failed", message: connectionError }]),
   /private-connection-id/,
 );
-assert.match(report, /Scene: active · revision 1\nView: phone · Draft: retained/);
+assert.doesNotMatch(report, /revision|View:|Draft:/);
 assert.match(
   report,
-  /Move between Zones\nRequest: POST \/api\/villages\/rooms\/zone\nResult: HTTP 409 · SCENE_STALE · 42 ms/,
+  /Move between Zones\nRequest: POST \/api\/villages\/rooms\/zone\nResult: HTTP 409, SCENE_STALE, under 1 s/,
 );
 assert.match(report, /Cause: missing_result/);
-assert.match(report, /Saved request: interrupted · stage writing-completion/);
+assert.match(report, /Saved request: interrupted, stage writing-completion/);
 assert.match(report, /GET \/api\/villages\/rooms\/:scene\/operations\/:request/);
 assert.doesNotMatch(
   report,

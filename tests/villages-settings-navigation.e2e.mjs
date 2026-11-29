@@ -635,7 +635,8 @@ async function checkPackage(width) {
   await fulfill(heldConnectionSave, { status: 503, json: { error: "Connection save unavailable" } });
   await expect(systemConnection).toContainText("Engine default");
   const connectionError = models.getByRole("alert");
-  await expect(connectionError).toContainText("Connection save unavailable");
+  await expect(connectionError).toContainText("Couldn’t confirm the connection save.");
+  await expect(connectionError.getByRole("button", { name: "Copy error report" })).toBeVisible();
   await connectionError.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(systemConnection).toBeEnabled();
   await section("advanced", "Advanced");

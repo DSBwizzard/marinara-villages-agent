@@ -1,5 +1,6 @@
 import type { SetupMapRequest, VillageVenue, VillageVenueImage } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
+import { requestNotice, supportReason } from "../../shared/support-report.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { readFileAsDataUrl } from "../../shared/presentation.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
@@ -157,6 +158,7 @@ export function createFoundingGenerateSetupImage(ports: {
   };
   readonly setSelectedSetupVenueId: FoundingState["setSelectedSetupVenueId"];
   readonly setSetupImageTarget: FoundingState["setSetupImageTarget"];
+  readonly setSetupArtworkFailure: FoundingState["setSetupArtworkFailure"];
   readonly setSetupProblem: FoundingState["setSetupProblem"];
   readonly setSetupVenueBusy: FoundingState["setSetupVenueBusy"];
   readonly setSetupVenues: FoundingState["setSetupVenues"];
@@ -191,6 +193,7 @@ export function createFoundingGenerateSetupImage(ports: {
       selectedResidentAdmissions,
       setSelectedSetupVenueId,
       setSetupImageTarget,
+      setSetupArtworkFailure,
       setSetupProblem,
       setSetupVenueBusy,
       setSetupVenues,
@@ -296,7 +299,25 @@ export function createFoundingGenerateSetupImage(ports: {
         ),
       );
     } catch (cause) {
-      setSetupProblem(messageFrom(cause, "Venue art could not be generated."));
+      if (
+        setupImageContextKeyRef.current !== sourceKey ||
+        physicalImageKey(setupVenuesRef.current.find((row) => row.id === venue.id)) !== venueKey
+      )
+        return;
+      const notice = requestNotice(
+        cause,
+        area === "exterior" ? "foundingArt" : "artwork",
+        "Couldn’t generate the artwork.",
+      );
+      const message =
+        supportReason(notice.diagnostic) ??
+        (area === "exterior" ? "Couldn’t generate the Entrance artwork." : notice.message);
+      setSetupProblem(message);
+      setSetupArtworkFailure({
+        ...notice,
+        message,
+        diagnostic: notice.diagnostic ?? { code: "UNCLASSIFIED_IMAGE_FAILURE" },
+      });
     } finally {
       setSetupVenueBusy(false);
       setupImageClaim.current = false;

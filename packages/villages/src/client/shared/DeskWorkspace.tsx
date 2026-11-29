@@ -1,3 +1,4 @@
+import { ErrorNotice } from "./ErrorNotice.js";
 import {
   createContext,
   useContext,
@@ -163,9 +164,7 @@ export function DeskWorkspace({
           </button>
         </header>
         {artworkError ? (
-          <p role="alert" className={`${P}-desk-art-error`}>
-            {artworkError}
-          </p>
+          <ErrorNotice action="artwork" message={artworkError} className={`${P}-desk-art-error`} />
         ) : null}
         <div className={`${P}-desk-stage`}>
           <div ref={documentRef} className={`${P}-desk-document`} inert={phase === "closing" || phase === "preparing"}>

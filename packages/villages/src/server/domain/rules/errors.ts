@@ -21,8 +21,9 @@ export class EngineRefusal extends VillagesRequestError {
   constructor(
     readonly engineStatus: number,
     message: string,
+    code?: string,
   ) {
-    super(502, message);
+    super(502, message, code);
   }
 }
 

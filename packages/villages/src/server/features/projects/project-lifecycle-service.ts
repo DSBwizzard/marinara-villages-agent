@@ -55,7 +55,7 @@ export function createProjectLifecycle(ports: ProjectLifecyclePorts) {
           return;
         }
         if (flow.revision !== row.expectedRevision)
-          throw conflict("The Project design changed. Refresh and try again.");
+          throw conflict("The Project design changed. Refresh and try again.", "PROJECT_DESIGN_CHANGED");
         apply(state, project, row);
         const current = projectFor(state, id).lifecycle;
         current.commandReceipts = { ...current.commandReceipts, [requestId]: fingerprint };

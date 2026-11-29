@@ -1,6 +1,7 @@
 import type { PersonaResponse, VillageLorebookOption, VillageSnapshot } from "../../shared/contracts/village.js";
 import { useVisibleInterval } from "./activity.js";
 import { invalidatesRead, messageFrom, request } from "./api.js";
+import { requestNotice, supportReason, type SupportNotice } from "./support-report.js";
 import { createVillagesClientId } from "./request-id.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -67,8 +68,9 @@ export function useSnapshotReference(ports: {
 export function useLoadVillageSnapshot(ports: {
   readonly setError: React.Dispatch<React.SetStateAction<string>>;
   readonly beginSnapshotRead: () => SnapshotRead;
+  readonly setSnapshotFailure?: React.Dispatch<React.SetStateAction<SupportNotice | undefined>>;
 }) {
-  const { setError, beginSnapshotRead } = ports;
+  const { setError, beginSnapshotRead, setSnapshotFailure } = ports;
 
   return useCallback(
     async (options: { signal?: AbortSignal; quiet?: boolean } = {}) => {
@@ -77,14 +79,20 @@ export function useLoadVillageSnapshot(ports: {
         const next = await request<VillageSnapshot>("", {
           signal: options.signal,
         });
-        if (!options.signal?.aborted && read.publish(next)) setError("");
+        if (!options.signal?.aborted && read.publish(next)) {
+          setError("");
+          setSnapshotFailure?.(undefined);
+        }
       } catch (cause) {
         if (options.signal?.aborted || options.quiet || !read.isCurrent()) return;
         if (invalidatesRead(cause)) read.publish(null);
-        setError(messageFrom(cause, "Could not read the village."));
+        const notice = requestNotice(cause, "open", "Couldn’t load the Village.");
+        const message = supportReason(notice.diagnostic) ?? messageFrom(cause, notice.message);
+        setError(message);
+        setSnapshotFailure?.({ ...notice, message });
       }
     },
-    [beginSnapshotRead, setError],
+    [beginSnapshotRead, setError, setSnapshotFailure],
   );
 }
 

@@ -285,7 +285,7 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
             throw conflict("The repair recovery record is invalid.");
           const owned = context.getStore()?.owners?.filter((owner) => owner.active).length ?? 0;
           if (admission.exclusive || admission.active > owned)
-            throw conflict("Earlier Village work is still settling. Try again after it finishes.");
+            throw conflict("Earlier Village work is still settling. Try again after it finishes.", "STORAGE_SETTLING");
           admission.exclusive = activation;
           const recovering = beginMaintenance();
           const inventory: PageInventory = { active: true };

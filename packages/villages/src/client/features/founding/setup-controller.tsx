@@ -3,6 +3,7 @@ import { applyFoundingVenueDraft, foundingVenueDraftSource } from "../../../shar
 import { createVillagesClientId } from "../../shared/request-id.js";
 import type { VillageSnapshot } from "../../../shared/contracts/village.js";
 import type { FoundingSetting } from "../../../shared/contracts/founding.js";
+import { readSupportDiagnostic } from "../../../shared/contracts/support-diagnostic.js";
 import { messageFrom, request } from "../../shared/api.js";
 import { API_PATH } from "../../shared/constants.js";
 
@@ -289,6 +290,13 @@ export function createFoundingSuggestSetupVenues(ports: {
           venues: reviewed,
           sourceKey: setupBeginningSourceKey,
           replaceAll: replacing,
+          ...(result.imageError
+            ? {
+                artworkDiagnostic: readSupportDiagnostic(result.imageDiagnostic) ?? {
+                  code: "UNCLASSIFIED_IMAGE_FAILURE",
+                },
+              }
+            : {}),
         },
       }));
       setSetupSuggestionsKey(setupBeginningSourceKey);

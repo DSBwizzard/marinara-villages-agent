@@ -2,7 +2,9 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SceneView, VillageSnapshot, VillageVenue } from "../../../shared/contracts/village.js";
 import { MAX_PHYSICAL_DESIGN_LENGTH, MAX_PROJECT_DRAFTS } from "../../../shared/helpers/project-design.js";
 import { SpaceConnections } from "../../shared/SpaceConnections.js";
-import { messageFrom, request } from "../../shared/api.js";
+import { request } from "../../shared/api.js";
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { requestNotice } from "../../shared/support-report.js";
 import { ELEMENT_TAG as P } from "../../shared/constants.js";
 import { StorybookHeading } from "../../shared/StorybookHeading.js";
 import { readFileAsDataUrl } from "../../shared/presentation.js";
@@ -140,7 +142,7 @@ export function ProjectsPanel({
             : { ...previous, presentation: { ...previous.presentation, image } },
       );
     } catch (error) {
-      if (attempt.current()) workspace.field("error")(messageFrom(error, "The image could not be uploaded."));
+      if (attempt.current()) workspace.field("error")(requestNotice(error, "artwork", "Couldn’t upload the image."));
     } finally {
       attempt.finish();
     }
@@ -927,11 +929,7 @@ export function ProjectsPanel({
             ) : null}
           </article>
         ) : null}
-        {draft.error ? (
-          <p className="vp-error" role="alert">
-            {draft.error}
-          </p>
-        ) : null}
+        {draft.error ? <ErrorNotice className="vp-error" action="project" message={draft.error} /> : null}
       </main>
     </div>
   );

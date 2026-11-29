@@ -1,3 +1,4 @@
+import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useId, useState } from "react";
 import type {
@@ -122,7 +123,7 @@ export function VillagerSignature({
       {view?.status === "interrupted" ? (
         <p role="status">Generation was interrupted and may have been charged. Retry is deliberate.</p>
       ) : null}
-      {error || view?.error ? <p role="alert">{error || view?.error}</p> : null}
+      {error || view?.error ? <ErrorNotice action="person" message={error || view?.error} /> : null}
     </div>
   );
   return (
