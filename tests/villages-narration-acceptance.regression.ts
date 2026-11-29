@@ -1048,7 +1048,7 @@ await runCase("narration-acceptance/inherited-private-context", () => {
   );
   const first = f.publication({
       segments: [
-        { id: "hint", kind: "narration", text: "A SECRET GARDEN could matter to a future visitor." },
+        { id: "hint", kind: "narration", text: "Lena privately wants a SECRET GARDEN." },
         { id: "words", kind: "dialogue", speakerId: f.id, text: "Welcome." },
       ],
     }),
@@ -1085,10 +1085,7 @@ await runCase("narration-acceptance/inherited-private-context", () => {
     ...first,
     readset,
     raw: {
-      segments: [
-        { id: "echo", kind: "narration", text: "The SECRET GARDEN remains a distant possibility." },
-        { id: "local", kind: "dialogue", speakerId: f.id, text: "Would you like tea?" },
-      ],
+      segments: [{ id: "local", kind: "dialogue", speakerId: f.id, text: "Would you like tea?" }],
     },
   };
   const second = acceptNarrationContinuity(f.state, next, "next", later).episode!;

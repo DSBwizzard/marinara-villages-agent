@@ -931,6 +931,13 @@ await runCase("native-repair/recovery", async () => {
   await assert.rejects(f.api.apply(review.id, review.token), /injected/);
   assert(failed);
   f.hook(undefined);
+  const root = f.rows.get("villages-village")!;
+  f.rows.set("villages-village", { ...root, data: { ...root.data, version: 20 } });
+  const oldBytes = structuredClone([...f.rows]);
+  f.reopen();
+  await assert.rejects(f.api.index(), /Unsupported Village format/);
+  assert.deepEqual([...f.rows], oldBytes, "the prior-format root and ready journal remain untouched");
+  f.rows.set("villages-village", root);
   f.reopen();
   await f.api.index();
   const restored = await f.read();

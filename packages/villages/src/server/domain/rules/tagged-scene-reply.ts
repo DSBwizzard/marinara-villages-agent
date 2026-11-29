@@ -197,7 +197,7 @@ export function decodeTaggedSceneReply(
     const memory = /^\[memory\]\s*:\s*(.*)$/iu.exec(line);
     if (memory) {
       const record = parsePrivateRecord(memory[1]);
-      if (!record) break;
+      if (!record) continue;
       if (
         keep.length < 8 &&
         Object.keys(record).every((key) => key === "for" || key === "text" || key === "source") &&

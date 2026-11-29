@@ -252,7 +252,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
           bindSource(ref, owner) {
             if (ref === "letter") {
               memoryRequire(
-                !withheld || act || (proposal.replace && (proposal.accept || proposal.closeOffer)),
+                !withheld || act || proposal.offer || proposal.accept || proposal.closeOffer,
                 "letter ancestry is uncertain",
               );
               return mailEvidence(receipt.id, state.seed, receipt, act);

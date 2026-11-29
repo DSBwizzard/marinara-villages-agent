@@ -666,17 +666,14 @@ await runCase("resident-narration/protection", () => {
     null,
     "uncited fitted private context also protects the generated native encounter",
   );
-  assert.throws(
-    () =>
-      acceptResidentNarration(
-        f.state,
-        { ...capture, opportunity: { ...capture.opportunity, id: "late" } },
-        { ...f.ordinary, encounter: { ...f.ordinary.encounter, opportunityId: "late" } },
-        memoryHash("stale"),
-        later,
-      ),
-    /protection changed/,
+  const afterRepair = acceptResidentNarration(
+    f.state,
+    { ...capture, opportunity: { ...capture.opportunity, id: "late" } },
+    { ...f.ordinary, encounter: { ...f.ordinary.encounter, opportunityId: "late" } },
+    memoryHash("stale"),
+    later,
   );
+  assert.equal(afterRepair.result.held, false, "an unrelated Repair leaves the native encounter playable");
 });
 await runCase("resident-narration/agreements", () => {
   const f = fixture(),

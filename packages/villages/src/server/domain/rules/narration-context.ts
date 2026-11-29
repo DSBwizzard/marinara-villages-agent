@@ -355,6 +355,18 @@ export function narrationContinuityContext(
     scene.id,
     [...linkedIds],
     semantic,
+    [
+      "place:" + scene.placeId,
+      ...state.projects
+        .filter(
+          (project) =>
+            project.status !== "complete" &&
+            project.status !== "cancelled" &&
+            (project.venueId === scene.placeId || project.participantIds.some((id) => writerIds.includes(id))),
+        )
+        .slice(-15)
+        .map((project) => "project:" + project.id),
+    ],
   );
   const episodeOrder = new Map(state.episodes.records.map((row, index) => [row.id, index]));
   const contextScopes = new Map(

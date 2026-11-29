@@ -392,6 +392,7 @@ export function appendHistoryWithin<T>(rows: readonly T[], budget: number, weigh
 type RecallIndex = {
   byActor: Map<string, number[]>;
   byScene: Map<string, number[]>;
+  byContext: Map<string, number[]>;
   byTerm: Map<string, number[]>;
   byId: Map<string, number>;
 };
@@ -401,7 +402,13 @@ const episodeTerms = new WeakMap<AcceptedEpisode, string[]>();
 function recallIndex(records: AcceptedEpisode[]) {
   const cached = recallIndexes.get(records);
   if (cached) return cached;
-  const result: RecallIndex = { byActor: new Map(), byScene: new Map(), byTerm: new Map(), byId: new Map() };
+  const result: RecallIndex = {
+    byActor: new Map(),
+    byScene: new Map(),
+    byContext: new Map(),
+    byTerm: new Map(),
+    byId: new Map(),
+  };
   const add = (map: Map<string, number[]>, key: string, index: number) => {
     const posting = map.get(key) ?? [];
     if (!posting.length) map.set(key, posting);
@@ -410,6 +417,11 @@ function recallIndex(records: AcceptedEpisode[]) {
   for (const [index, episode] of records.entries()) {
     result.byId.set(episode.id, index);
     if (episode.sceneId) add(result.byScene, episode.sceneId, index);
+    if (episode.room) add(result.byContext, "place:" + episode.room.placeId, index);
+    for (const target of new Set(
+      episode.commandReceipts.filter((row) => row.kind === "project").map((row) => row.targetId),
+    ))
+      add(result.byContext, "project:" + target, index);
     for (const actor of episode.actors) add(result.byActor, continuityHolderKey({ kind: "actor", ...actor }), index);
     let words = episodeTerms.get(episode);
     if (!words) {
@@ -443,6 +455,7 @@ function recallCandidates(
   query: string,
   sceneId: string | undefined,
   linkedIds: readonly string[],
+  contextIds: readonly string[],
 ) {
   const index = recallIndex(records);
   const result = new Set<number>();
@@ -460,6 +473,7 @@ function recallCandidates(
     if (position !== undefined && applies(position)) result.add(position);
   }
   if (sceneId) add(index.byScene.get(sceneId) ?? [], 96);
+  for (const id of contextIds.slice(0, 16)) add(index.byContext.get(id) ?? [], 12);
   for (const holder of holders) add(index.byActor.get(continuityHolderKey(holder)) ?? [], 24);
   const postings = [...new Set(recallTerms(query))]
     .flatMap((term) => {
@@ -482,9 +496,10 @@ export function selectEpisodeHistory(
   sceneId?: string,
   linkedIds: readonly string[] = [],
   semantic?: RecallRanking["semantic"],
+  contextIds: readonly string[] = [],
 ) {
   memoryRequire(Number.isSafeInteger(bytes) && bytes >= 0, "invalid episode context budget");
-  const eligible = recallCandidates(collection.records, holders, query, sceneId, linkedIds);
+  const eligible = recallCandidates(collection.records, holders, query, sceneId, linkedIds, contextIds);
   const terms = new Set(recallTerms(query));
   const linked = new Set(linkedIds);
   const protections = gmProtections(
