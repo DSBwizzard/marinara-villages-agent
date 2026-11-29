@@ -1,4 +1,4 @@
-// Test cases: narration-acceptance/atomic-episode, narration-acceptance/important-retention, narration-acceptance/independent-failure, narration-acceptance/ordinary-dialogue, narration-acceptance/requested-memory, narration-acceptance/lost-ack, narration-acceptance/protection-race, narration-acceptance/conflicting-head, narration-acceptance/combined-source-order, narration-acceptance/frozen-source-scope, narration-acceptance/shared-room-provenance, narration-acceptance/player-movement, narration-acceptance/dropped-movement, narration-acceptance/inherited-private-context, narration-acceptance/inherited-room-context, narration-acceptance/anonymous-metadata, narration-acceptance/anonymous-experience, narration-acceptance/private-relationship-replay, narration-acceptance/romantic-interest, narration-acceptance/unspoken-relationship-answer, narration-acceptance/unwitnessed-relationship-and-room-target, narration-acceptance/passive-actor-notes, narration-acceptance/visitor-introduction
+// Test cases: narration-acceptance/atomic-episode, narration-acceptance/important-retention, narration-acceptance/independent-failure, narration-acceptance/ordinary-dialogue, narration-acceptance/requested-memory, narration-acceptance/lost-ack, narration-acceptance/protection-race, narration-acceptance/conflicting-head, narration-acceptance/combined-source-order, narration-acceptance/frozen-source-scope, narration-acceptance/shared-room-provenance, narration-acceptance/player-movement, narration-acceptance/dropped-movement, narration-acceptance/inherited-private-context, narration-acceptance/inherited-room-context, narration-acceptance/anonymous-metadata, narration-acceptance/anonymous-experience, narration-acceptance/private-relationship-replay, narration-acceptance/romantic-interest, narration-acceptance/unspoken-relationship-answer, narration-acceptance/unwitnessed-relationship-and-room-target, narration-acceptance/passive-actor-notes, narration-acceptance/visitor-introduction, narration-acceptance/fresh-memory-after-repair
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -1693,6 +1693,76 @@ await runCase("narration-acceptance/lost-ack", () => {
       ),
     /identity reused/,
   );
+});
+
+await runCase("narration-acceptance/fresh-memory-after-repair", () => {
+  for (const forget of [true, false]) {
+    const f = fixture('I think privately that the key was brass. "How did the repair go?"');
+    const oldText = "The village key is under the west bench.";
+    retainNativeFact(
+      f.state,
+      { id: "prior", kind: "initialization", targetId: f.id, revision: 1, text: oldText, witnesses: [f.id] },
+      at,
+    );
+    const holder = continuityActor(f.state, f.id)!;
+    const key = continuityHolderKey(holder);
+    const root = f.state.continuity.records[0];
+    f.state.continuity = protectContinuity(
+      f.state.continuity,
+      { id: root.id, recordRevision: root.revision, heads: { [key]: root.heads[key].revision } },
+      [holder],
+      "admin",
+      later,
+      forget ? { forget: true } : { text: "The key is in the lockbox." },
+    );
+    const text = "Mara mended the brass latch.";
+    const keep = { for: [f.id], class: "experience", text, source: [{ segment: "reply" }], independent: true };
+    const proposal = (id: string, memory: Record<string, unknown> = keep) =>
+      f.publication(
+        {
+          segments: [{ id: "reply", kind: "dialogue", speakerId: f.id, text: "I finally mended that latch." }],
+          keep: [memory],
+        },
+        id,
+      );
+    for (const [id, memory, reason] of [
+      ["replay", { ...keep, text: oldText }, /protected Memory text/],
+      ["conflict", { ...keep, protection: { roots: [root.id], disposition: "conflict" } }, /clear screening/],
+      [
+        "unverified",
+        { ...keep, source: [{ input: "How did the repair go?", ground: { kind: "spoken", to: [f.id] } }] },
+        /clear screening/,
+      ],
+      [
+        "private",
+        {
+          ...keep,
+          source: [{ input: "the key was brass", ground: { kind: "private" } }],
+          protection: { roots: [], disposition: "clear" },
+        },
+        /unwitnessed continuity support/,
+      ],
+    ] as const) {
+      const before = f.state.continuity;
+      const rejected = acceptNarrationContinuity(f.state, proposal(id, memory), id, later);
+      assert.match(rejected.rejected[0]?.reason ?? "", reason);
+      assert.equal(f.state.continuity, before);
+    }
+    const fresh = proposal("fresh");
+    assert.deepEqual(fresh.readset.admission.protectedRoots, [root.id]);
+    const applied = acceptNarrationContinuity(f.state, fresh, "fresh", later);
+    assert(!applied.held && applied.episode);
+    assert.deepEqual(applied.rejected, []);
+    const graph = episodeSourceGraph(f.state.episodes.records, holder);
+    const blocked = continuityProtectionUnits(f.state.continuity, holder, graph);
+    assert.deepEqual(
+      continuityViews(f.state.continuity, holder, later, blocked)
+        .map(({ version }) => version.text)
+        .sort(),
+      forget ? [text] : [text, "The key is in the lockbox."],
+    );
+    assert.equal(acceptNarrationContinuity(f.state, fresh, "fresh", later).replayed, true);
+  }
 });
 
 await runCase("narration-acceptance/protection-race", () => {

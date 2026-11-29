@@ -308,7 +308,29 @@ function checkProtection(
   sources: ContinuityEvidence[],
   context: ContinuityAdmission,
 ) {
-  if (context.protectedRoots.length)
+  const newWitnessedMemory =
+    context.allowFreshSceneMemory &&
+    !write.target &&
+    !write.parentId &&
+    !write.retire &&
+    !write.offer &&
+    !write.agenda &&
+    !write.relationship &&
+    (write.class === undefined || write.class === "experience" || write.class === "information") &&
+    write.holders.every(
+      (holder) =>
+        holder.kind === "actor" &&
+        holder.id !== "player" &&
+        sources.every(
+          (source) =>
+            source.episodeId === context.episodeId &&
+            source.unitId !== "input" &&
+            ((source.kind === "speech" && heardWords(source, holder.id)) ||
+              (source.kind === "observation" &&
+                source.perceptions.some((row) => row.actorId === holder.id && row.channel === "sight"))),
+        ),
+    );
+  if (context.protectedRoots.length && (!newWitnessedMemory || write.screening))
     memoryRequire(
       write.screening?.disposition === "clear" &&
         context.protectionFingerprint &&
@@ -343,14 +365,16 @@ function checkProtection(
         "protected continuity source replay",
       );
       const corrected = collection.versions.find((version) => version.id === protection.repair?.versionId)?.text;
-      if (holder.kind === "room" && write.text !== undefined && write.text !== corrected)
+      if ((holder.kind === "room" || newWitnessedMemory) && write.text !== undefined && write.text !== corrected)
         memoryRequire(
           !collection.versions.some(
             (version) =>
               protection.sourceUnits.includes(continuityVersionUnit(version.id)) &&
               version.text.trim() === write.text!.trim(),
           ),
-          "protected Room text cannot be restored",
+          holder.kind === "room"
+            ? "protected Room text cannot be restored"
+            : "protected Memory text cannot be restored",
         );
       if (record.id === write.target?.id) {
         memoryRequire(!protection.forgotten, "forgotten continuity target");

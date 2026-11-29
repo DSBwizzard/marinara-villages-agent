@@ -866,7 +866,7 @@ export function acceptNarrationContinuity(
             write = { ...write, relationship: changes };
           }
           assertFreshAppointmentDecision(scheduledWorld, write, readset.capturedAt);
-          const next = applyContinuityWrite(continuity, write, keep.admission);
+          const next = applyContinuityWrite(continuity, write, { ...keep.admission, allowFreshSceneMemory: true });
           if (write.closeOffer && (!readset.explicitSceneEvidence || write.closeOffer.by !== "player")) {
             const candidate = cloneAppointmentState(scheduledWorld);
             if (applySceneAppointment(candidate, next, write, keep.admission.operationId + ":" + id, acceptedAt))
