@@ -396,21 +396,32 @@ assert.equal(direct.state.foundingPreparation!.status, "pending");
 assert.equal(direct.state.venues.length, 4);
 const hall = direct.state.venues.find((venue) => venue.id === "hall")!;
 const entrance = hall.zones!.find((zone) => zone.id === "exterior")!;
-assert.equal(entrance.overview, "The approach inside the arcade.");
-assert.equal(entrance.observed?.overview, entrance.overview);
+assert.equal(entrance.overview, undefined);
+assert.equal(entrance.observed?.description, "The approach inside the arcade.\n\nA welcoming doorway");
 assert.deepEqual(projectZoneDetails(direct.state, hall, entrance.id, direct.state.setupAt).details, [
+  "The approach inside the arcade.",
   "A welcoming doorway",
 ]);
 const shared = hall.zones!.find((zone) => zone.id === "common:base")!;
-assert.equal(shared.overview, "A place for the household to gather.");
-assert.equal(shared.observed?.overview, shared.overview);
-assert.deepEqual(projectZoneDetails(direct.state, hall, shared.id, direct.state.setupAt).details, ["A table"]);
+assert.equal(shared.overview, undefined);
+assert.equal(shared.observed?.description, "A place for the household to gather.\n\nA table");
+assert.deepEqual(projectZoneDetails(direct.state, hall, shared.id, direct.state.setupAt).details, [
+  "A place for the household to gather.",
+  "A table",
+]);
 assert.equal(
-  direct.state.venues.find((venue) => venue.id === "same")!.zones!.find((zone) => zone.id === "private:same")!.overview,
-  "The astronomer’s sleeping quarters.",
+  direct.state.venues.find((venue) => venue.id === "same")!.zones!.find((zone) => zone.id === "private:same")!
+    .description,
+  "The astronomer’s sleeping quarters.\n\nA narrow oak bed",
 );
-assert.equal(observableRoomDescription(direct.state, "same", "private:same", direct.state.setupAt), "A narrow oak bed");
-assert.equal(observableRoomDescription(direct.state, "same", "common:base", direct.state.setupAt), "A table");
+assert.equal(
+  observableRoomDescription(direct.state, "same", "private:same", direct.state.setupAt),
+  "The astronomer’s sleeping quarters.\n\nA narrow oak bed",
+);
+assert.equal(
+  observableRoomDescription(direct.state, "same", "common:base", direct.state.setupAt),
+  "A place for the household to gather.\n\nA table",
+);
 assert(direct.calls.indexOf("validate-connections") < direct.calls.indexOf("persona:player"));
 assert(direct.calls.indexOf("cards") < direct.calls.indexOf("mutate"));
 assert.equal(direct.calls.filter((call) => call === "mutate").length, 2);

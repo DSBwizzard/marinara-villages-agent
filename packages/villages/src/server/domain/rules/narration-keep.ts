@@ -172,10 +172,19 @@ export function prepareContinuityKeep(
       fittedHeads.every((head) => head.current === fittedHeads[0].current),
       "new knower needs explicit standing for differing fitted heads",
     );
-  const text =
+  let text =
     typeof proposal.text === "string"
       ? proposal.text
       : (prior?.text ?? (learning ? description?.text : undefined) ?? "");
+  if (proposal.before !== undefined) {
+    const original = description?.text;
+    const start = original?.indexOf(proposal.before) ?? -1;
+    memoryRequire(
+      original && start >= 0 && original.lastIndexOf(proposal.before) === start && proposal.before !== text,
+      "The original words must appear exactly once in the supplied Zone detail.",
+    );
+    text = original.slice(0, start) + text + original.slice(start + proposal.before.length);
+  }
   const inheritedOwner = record
     ? record.owner
     : proposal.parent
@@ -265,7 +274,7 @@ export function prepareContinuityKeep(
     sourceIds: sources.map((source) => source.id),
     ...(relationship ? { relationship } : {}),
     ...(target ? { target } : {}),
-    ...(typeof proposal.text === "string" ? { text: proposal.text } : learning ? { text } : {}),
+    ...(typeof proposal.text === "string" || learning ? { text } : {}),
     ...(proposal.class ? { class: proposal.class } : learning ? { class: description!.class } : {}),
     ...(proposal.current !== undefined
       ? { current: proposal.current }

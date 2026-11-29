@@ -14,11 +14,7 @@ import type { VenueScene } from "../packages/villages/src/server/domain/models/s
 import { resolveZoneLayout, zoneLayoutKey } from "../packages/villages/src/shared/helpers/zone-layout.js";
 import { materializeConnections } from "../packages/villages/src/shared/helpers/zone-contact.js";
 import { venueZones } from "../packages/villages/src/server/domain/rules/venue-zones.js";
-import {
-  captureZoneObservation,
-  observedPictureKey,
-  observedZone,
-} from "../packages/villages/src/server/domain/rules/zone-observation.js";
+import { addRoomRepairRecords } from "../packages/villages/src/server/domain/rules/repair-rooms.js";
 
 // Synthetic independent stores; no Engine runtime, host bindings or providers.
 function fixture(name: string) {
@@ -232,26 +228,11 @@ async function main() {
     commands.renameVillageZone("venue", "restricted", { name: "Studio", description: "replacement" }),
   );
   await assert.rejects(() => commands.updateVillageVenue("venue", { description: "replacement" }), /Project/);
-  const zone = editVenue.zones[0];
-  initializeVenueAccess(editVenue);
-  zone.access!.managerIds = ["resident"];
-  zone.observed = captureZoneObservation(editVenue, zone, zone.description);
-  const overview = { overview: "A workshop in a covered arcade.", expectedOverview: "" };
-  await assert.rejects(commands.describeVillageZone("venue", "restricted", overview), /do not manage this Zone/);
-  zone.access!.managerIds = ["player"];
-  const pictureKey = observedPictureKey(edits.state, zone);
-  await commands.describeVillageZone("venue", "restricted", overview);
-  assert.equal(zone.description, beforeRename.description);
-  assert.equal(observedZone(zone, false).overview, overview.overview);
-  assert.equal(observedZone({ ...zone, observed: undefined }, false).overview, undefined);
-  assert.equal(observedPictureKey(edits.state, zone), pictureKey);
-  await assert.rejects(
-    commands.describeVillageZone("venue", "restricted", { ...overview, overview: "A stale overview." }),
-    /description changed/,
+  editVenue.zones[0].overview = "A workshop in a covered arcade.";
+  assert.deepEqual(
+    addRoomRepairRecords(edits.state).find((record) => record.location.zoneId === "restricted")?.source,
+    ["Previous Zone overview: A workshop in a covered arcade."],
   );
-  assert.equal(zone.overview, overview.overview);
-  await commands.describeVillageZone("venue", "restricted", overview);
-  assert.equal(zone.overview, overview.overview);
   editVenue.zones.push({ ...structuredClone(beforeRename), id: "exterior", kind: "exterior", name: "Exterior" });
   await commands.renameVillageZone("venue", "exterior", { name: "Front door" });
   assert.equal(

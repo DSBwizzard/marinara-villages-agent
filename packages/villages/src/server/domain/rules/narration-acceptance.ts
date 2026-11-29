@@ -72,6 +72,7 @@ const roomNoteFields = new Set(["id", "for", "text", "source", "requires", "inde
 const roomFactFields = new Set([
   ...roomNoteFields,
   "replace",
+  "before",
   "visibility",
   "knownBy",
   "expiresInMinutes",

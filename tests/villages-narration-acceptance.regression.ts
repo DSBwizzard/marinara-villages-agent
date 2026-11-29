@@ -1,4 +1,4 @@
-// Test cases: narration-acceptance/atomic-episode, narration-acceptance/important-retention, narration-acceptance/independent-failure, narration-acceptance/ordinary-dialogue, narration-acceptance/requested-memory, narration-acceptance/lost-ack, narration-acceptance/protection-race, narration-acceptance/conflicting-head, narration-acceptance/combined-source-order, narration-acceptance/frozen-source-scope, narration-acceptance/shared-room-provenance, narration-acceptance/player-movement, narration-acceptance/dropped-movement, narration-acceptance/inherited-private-context, narration-acceptance/inherited-room-context, narration-acceptance/anonymous-metadata, narration-acceptance/anonymous-experience, narration-acceptance/private-relationship-replay, narration-acceptance/romantic-interest, narration-acceptance/unspoken-relationship-answer, narration-acceptance/unwitnessed-relationship-and-room-target, narration-acceptance/passive-actor-notes, narration-acceptance/visitor-introduction
+// Test cases: narration-acceptance/atomic-episode, narration-acceptance/important-retention, narration-acceptance/independent-failure, narration-acceptance/ordinary-dialogue, narration-acceptance/requested-memory, narration-acceptance/lost-ack, narration-acceptance/protection-race, narration-acceptance/conflicting-head, narration-acceptance/combined-source-order, narration-acceptance/frozen-source-scope, narration-acceptance/shared-room-provenance, narration-acceptance/player-movement, narration-acceptance/dropped-movement, narration-acceptance/inherited-private-context, narration-acceptance/inherited-room-context, narration-acceptance/anonymous-metadata, narration-acceptance/anonymous-experience, narration-acceptance/private-relationship-replay, narration-acceptance/romantic-interest, narration-acceptance/unspoken-relationship-answer, narration-acceptance/unwitnessed-relationship-and-room-target, narration-acceptance/passive-actor-notes, narration-acceptance/visitor-introduction, narration-acceptance/zone-edit-and-return
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -34,12 +34,17 @@ import {
   type NarrationPublication,
 } from "../packages/villages/src/server/domain/rules/narration-acceptance.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
-import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import {
+  initializeRoomContinuity,
+  retainNativeFact,
+} from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
 import {
   encodeContinuityPages,
   decodeContinuityPagesSync,
 } from "../packages/villages/src/server/adapters/storage/continuity-pages.js";
+import { currentRoomViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
+import { narrationSceneNotices } from "../packages/villages/src/server/domain/rules/narration-notices.js";
 import { gmEpisodeView, actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { assertContinuityRetention } from "../packages/villages/src/server/domain/rules/continuity-retention.js";
 import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
@@ -55,6 +60,7 @@ const at = "2026-11-09T12:00:00.000Z",
 function fixture(
   input = "I think privately that I am nervous. I say, “My mother taught me weaving.”\n  🪑",
   visitor = false,
+  zoneDescription = "Wooden tables.",
 ) {
   const state: VillageState = { ...defaultVillageState(), seed: "world", setupAt: at, foundedAt: at };
   const place = establishPlace(
@@ -64,7 +70,7 @@ function fixture(
       description: "A restaurant.",
       controllers: ["mara"],
       people: [{ ref: "mara", name: "Mara", characterization: "A reserved host.", role: "Proprietor" }],
-      zones: [{ id: "parlor", name: "Parlor", kind: "public", description: "Wooden tables." }],
+      zones: [{ id: "parlor", name: "Parlor", kind: "public", description: zoneDescription }],
     },
     "lantern",
     "map",
@@ -157,6 +163,107 @@ function fixture(
     ],
   };
 }
+
+await runCase("narration-acceptance/zone-edit-and-return", () => {
+  const f = fixture(
+    "I throw a potion at the windows.",
+    false,
+    "Tall windows face the street. A sofa sits beside them.\n\nA rug covers the floor.",
+  );
+  const room = { kind: "room" as const, placeId: f.scene.placeId, zoneId: f.scene.zoneId! };
+  const venue = f.state.worldPlaces.places[f.scene.placeId].location;
+  initializeRoomContinuity(
+    f.state,
+    room.placeId,
+    room.zoneId,
+    venue.zones!.find((zone) => zone.id === room.zoneId)!.description,
+    "test-zone-initial",
+    at,
+  );
+  const texts = () =>
+    currentRoomViews(f.state.continuity, f.state.episodes, room, later).map((view) => view.version.text);
+  const entry = currentRoomViews(f.state.continuity, f.state.episodes, room, at).find((row) =>
+    row.version.text.startsWith("Tall windows"),
+  )!;
+  const observed = (text: string, requires?: string[]) => ({
+    kind: "narration",
+    id: "view",
+    text,
+    ...(requires ? { requires } : {}),
+  });
+  const keep = (before: string, text: string) => ({
+    id: "window",
+    for: "room",
+    replace: entry.id,
+    before,
+    text,
+    source: [{ segment: "view", perceive: { kind: "seen", by: ["player"] } }],
+  });
+  const bad = f.publication(
+    {
+      segments: [observed("The potion shrinks a window.", ["window"])],
+      keep: [keep("Blue shutters", "Tiny shutters")],
+    },
+    "bad-window",
+  );
+  assert.equal(acceptNarrationContinuity(f.state, bad, "bad-window", later).held, true);
+  assert.ok(texts().includes("Tall windows face the street. A sofa sits beside them."));
+
+  // An unmarked effect was published without a keep. The next ordinary visit
+  // starts active and the player says something unrelated to the window.
+  const missed = f.publication({ segments: [observed("The tall windows shrink to half their size.")] }, "missed");
+  const past = acceptNarrationContinuity(f.state, missed, "missed", later);
+  assert.equal(past.held, false);
+  assert.equal(
+    narrationSceneNotices(f.state, past.episode!).some((notice) => notice.text === "Zone changed"),
+    false,
+  );
+  assert.ok(texts().includes("Tall windows face the street. A sofa sits beside them."));
+  const returned = { ...f.scene, id: "return", status: "active" as const };
+  const returnContext = () =>
+    narrationContinuityContext(f.state, returned, venue, "return", "Good morning.", later, true);
+  const context = returnContext();
+  const prior = context.parts.find((part) => part.block.evidenceId === "prior-zone-narration")!;
+  assert.deepEqual(JSON.parse(prior.block.text).priorZoneNarration, ["The tall windows shrink to half their size."]);
+  assert.deepEqual(prior.sources, {}, "the earlier narration cannot authorize a write by itself");
+
+  const raw = {
+    segments: [observed("The windows are still short.", ["window"])],
+    keep: [keep("Tall windows", "Short windows")],
+  };
+  const resumed = {
+    ...missed,
+    raw,
+    responseDigest: memoryHash(raw),
+    readset: fittedNarrationReadset(
+      f.state,
+      context,
+      context.parts.flatMap((part) => (part.block.evidenceId ? [part.block.evidenceId] : [])),
+    ),
+  };
+  const committed = acceptNarrationContinuity(f.state, resumed, "return", later);
+  assert.equal(committed.held, false);
+  assert.deepEqual(
+    narrationSceneNotices(f.state, committed.episode!).map((notice) => notice.text),
+    ["Zone changed"],
+  );
+  assert.ok(texts().includes("Short windows face the street. A sofa sits beside them."));
+  assert.ok(texts().includes("A rug covers the floor."));
+  assert.equal(acceptNarrationContinuity(f.state, resumed, "return", later).replayed, true);
+
+  // A later committed change carries forward without restating old narration.
+  const returnAgain = narrationContinuityContext(
+    f.state,
+    { ...returned, id: "another-return" },
+    venue,
+    "another-return",
+    "Hello.",
+    later,
+    true,
+  );
+  assert.ok(!returnAgain.parts.some((part) => part.block.evidenceId === "prior-zone-narration"));
+  assertContinuityRetention(f.state.continuity, f.state.episodes);
+});
 
 await runCase("narration-acceptance/visitor-introduction", () => {
   const f = fixture("Hello, I'm glad I caught you.", true);

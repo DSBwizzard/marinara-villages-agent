@@ -233,7 +233,6 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
       name: source.name,
       form: source.form,
       description: source.description,
-      entranceOverview: source.zones!.find((zone) => zone.id === "exterior")?.overview ?? "",
       zones: source
         .zones!.filter((zone) => zone.kind !== "exterior")
         .map((zone) => ({
@@ -241,7 +240,6 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
           name: zone.name,
           purpose: zone.purpose,
           description: zone.description,
-          overview: zone.overview ?? "",
           private: source.privateSpaces!.some((room) => room.id === zone.id),
           entry: zone.access?.mode ?? "public",
           connectedTo: zone.connectedTo,
@@ -297,10 +295,10 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
             planDraft
               ? "Create a fresh plan of three or four distinct Venues. Use the setting, selected people as background and Venue ideas. Buildings may mix homes, workplaces and public spaces. Do not create one building per person. Include useful sleeping rooms without naming occupants. Return three or four rows in the response template order; the application supplies their Venue IDs."
               : "Redraft this one Venue's physical details. Keep every existing Zone ID exactly once. Preserve the existing uses, access and passages. Add only useful Zones, with at most six besides Entrance. Keep Entrance separate from the zones array.",
-            "Each Venue needs a short name, form (overall Venue description), entranceOverview (what the Entrance is), description (starting physical details of the Entrance) and zones. Each other Zone needs id, name, purpose, overview, description, private (boolean) and connectedTo (Zone IDs or exterior). Keep existing Zone IDs unchanged. New Zone IDs may be short unique labels. Use private:true for dedicated bedrooms. New Zones have no owner. Any Zone can be indoors or outdoors. Entrance is the always-accessible approach. Connections work in both directions and every Zone must connect to exterior. New entry may be public or permission-required; opening times stay manual.",
+            "Each Venue needs a short name, form (overall Venue description), description (the Entrance), and zones. Each other Zone needs id, name, purpose, description, private (boolean) and connectedTo (Zone IDs or exterior). Keep existing Zone IDs unchanged. New Zone IDs may be short unique labels. Use private:true for dedicated bedrooms. New Zones have no owner. Any Zone can be indoors or outdoors. Entrance is the always-accessible approach. Connections work in both directions and every Zone must connect to exterior. New entry may be public or permission-required; opening times stay manual.",
             "Fit the actual setting: rooms, tents, apartments, train cars and outdoor places are valid. Do not invent relationships or completed actions. Separate bedrooms do not assign anyone; sharing a building does not imply sharing a bedroom.",
             ZONE_DAY_NIGHT_INSTRUCTION,
-            "Keep names, forms and purposes short. Each Zone overview says what the place is in one short sentence. Each Zone description gives its starting physical details in one sentence, such as furnishings or their condition. Use the same split for Entrance. Return no commentary, Markdown or alternative answers.",
+            "Give each Zone, including Entrance, one description of what someone would find there when play begins. Keep new descriptions concise and carry forward established physical details on a redraft. Return no commentary, Markdown or alternatives.",
           ].join("\n"),
         },
         { text: persona ? `Player Persona: ${persona.name}\n${persona.identity}` : "" },
@@ -335,14 +333,12 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
               ...(planDraft ? {} : { id: row.id }),
               name: "",
               form: "",
-              entranceOverview: "",
               description: "",
               dayNight: false,
               zones: source.zones.map((zone) => ({
                 id: zone.id,
                 name: zone.name,
                 purpose: zone.purpose,
-                overview: zone.overview,
                 description: zone.description,
                 private: zone.private,
                 connectedTo: zone.connectedTo,

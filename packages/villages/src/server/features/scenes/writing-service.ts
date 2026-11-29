@@ -426,7 +426,7 @@ export function createSceneWriting({
               ? SCENE_NARRATION_FORMAT
               : ORDINARY_SCENE_FORMAT,
         tagged
-          ? 'Use an optional [keep]: {"for":["resident-id"],"class":"information","text":"Complete lasting meaning."} after its evidence. For a Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} List only actual knowers, and keep only meaningful changes. Use supplied IDs to revise or close existing meanings. A promise alone does not fulfill a Wish. Private evidence cannot teach another person. Zone facts use for:"room". Follow supplied Forget and Correct protections.'
+          ? 'Use an optional [keep]: {"for":["resident-id"],"class":"information","text":"Complete lasting meaning."} after its evidence. For a Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} Keep meaningful changes for actual knowers. Use supplied IDs to revise or close meanings. A promise alone leaves a Wish open. Follow Forget and Correct protections. Zone details use for:"room". To edit a phrase, give replace, before (exact old words), and text (new words).'
           : nativeCommands
             ? SCENE_NARRATION_KEEP
             : scene.visitorIntroduction

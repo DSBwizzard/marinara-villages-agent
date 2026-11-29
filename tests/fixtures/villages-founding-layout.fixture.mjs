@@ -484,7 +484,7 @@ export async function verifyFoundingLayout(group) {
                 path: resolve(process.env.VILLAGES_SCREENSHOT_DIR, `venue-intro-${view.width}.png`),
               });
             await advance();
-            const zoneExplanation = guide.getByText(/^Take the café’s back patio/);
+            const zoneExplanation = guide.getByText(/^In Description, tell me/);
             await expect(zoneExplanation).toBeVisible();
             await expect(button("Next")).toBeInViewport({ ratio: 1 });
             if (process.env.VILLAGES_SCREENSHOT_DIR)
@@ -2105,7 +2105,7 @@ export async function verifyFoundingLayout(group) {
         await retreat();
         await expect(root.getByText(/^Got a place in mind/)).toBeVisible();
         await retreat();
-        await expect(root.getByText(/^Take the café’s back patio/)).toBeVisible();
+        await expect(root.getByText(/^In Description, tell me/)).toBeVisible();
         await retreat();
         await expect(root.getByText(venueIntroOpening)).toBeVisible();
         await expect(work).toHaveCount(0);
@@ -2835,10 +2835,9 @@ export async function verifyFoundingLayout(group) {
         await sheet.getByRole("button", { name: "Zones", exact: true }).click();
         await common.click();
         await expect(sheet.getByRole("button", { name: "← Your home", exact: true })).toBeFocused();
-        const zoneDescription = "A sitting area for the household.";
-        const zoneDetails = "A green table and a folded blanket.";
+        const zoneDescription = "A sitting area for the household.\n\nA green table and a folded blanket.";
         await sheet.getByLabel("Description", { exact: true }).fill(zoneDescription);
-        await sheet.getByLabel("Zone details", { exact: true }).fill(zoneDetails);
+        await expect(sheet.getByLabel("Zone details", { exact: true })).toHaveCount(0);
         if (process.env.VILLAGES_SCREENSHOT_DIR)
           await page.screenshot({
             path: resolve(process.env.VILLAGES_SCREENSHOT_DIR, `founding-zone-fields-${view.width}.png`),
@@ -2868,10 +2867,8 @@ export async function verifyFoundingLayout(group) {
         await expect(sheet.getByLabel("Description", { exact: true })).toHaveValue(savedAppearance);
         await sheet.getByRole("button", { name: "Zones", exact: true }).click();
         await sheet.locator('[data-layout-zone="exterior"]').click();
-        const entranceDescription = "A covered approach from the arcade.";
-        const entranceDetails = "One cracked floor tile lies by the door.";
+        const entranceDescription = "A covered approach from the arcade, with one cracked floor tile by the door.";
         await sheet.getByLabel("Description", { exact: true }).fill(entranceDescription);
-        await sheet.getByLabel("Zone details", { exact: true }).fill(entranceDetails);
         await closeVenue();
         await advance();
 
@@ -3197,10 +3194,8 @@ export async function verifyFoundingLayout(group) {
           "The saved draft retains the location separately from the Village",
         );
         const submittedHome = payload.venues.find((venue) => venue.id === "founding-home:player");
-        assert.equal(submittedHome.zones.find((zone) => zone.id === "exterior").overview, entranceDescription);
-        assert.equal(submittedHome.description, entranceDetails);
-        assert.equal(submittedHome.spaces.find((zone) => zone.id === "common:base").overview, zoneDescription);
-        assert.equal(submittedHome.spaces.find((zone) => zone.id === "common:base").description, zoneDetails);
+        assert.equal(submittedHome.description, entranceDescription);
+        assert.equal(submittedHome.spaces.find((zone) => zone.id === "common:base").description, zoneDescription);
         assert.equal(payload.openingVenueId, undefined, "The server chooses the opening host");
         assert.equal(payload.worldRules, "The sun never sets.");
         assert.deepEqual(

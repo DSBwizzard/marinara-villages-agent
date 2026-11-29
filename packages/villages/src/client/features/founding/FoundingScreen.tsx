@@ -51,7 +51,7 @@ const PHONE_LAYOUT = "(max-width:727px)";
 const CHAPTER_MENUS = [undefined, "people", "maps", "venues", "review"] as const;
 const VENUE_INTRO = [
   "There’s our Map. Now let’s give your Villagers somewhere to go. A café is a Venue. Its counter and back patio are Zones, where Scenes happen.",
-  "Take the café’s back patio. **Description** tells me what the Zone is. **Zone details** tells me what’s there today. Two green tables and one umbrella that’s seen better days? That goes in **Zone details**.",
+  "In **Description**, tell me what we’d find there. The patio might have two green tables and an umbrella that’s seen better days. A line is plenty, or tell me exactly where everything goes.",
   "Got a place in mind? Choose **Add Venue**. Or choose **Draft All Venues** and I’ll sketch a starting set.",
   "Put your places on the Map, then open **Assignments** to choose who lives and works where. Look at us, doing municipal planning.",
 ] as const;

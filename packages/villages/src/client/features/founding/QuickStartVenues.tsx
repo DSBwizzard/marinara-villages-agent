@@ -13,8 +13,8 @@ import { FoundingAccess } from "./FoundingAccess.js";
 import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode } from "react";
 import { FoundingDialog } from "./FoundingDialog.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
-import { MAX_ZONE_OVERVIEW_LENGTH, type VillageVenue } from "../../../shared/contracts/village.js";
-import { patchFoundingEntrance } from "../../../shared/helpers/founding-venue-draft.js";
+import type { VillageVenue } from "../../../shared/contracts/village.js";
+import { foundingZoneDescription, patchFoundingEntrance } from "../../../shared/helpers/founding-venue-draft.js";
 import { FOUNDING_VENUE_LIMIT } from "../../../shared/helpers/founding-venues.js";
 import type { SetupVenueDraft, Portrait } from "../../shared/types.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
@@ -615,29 +615,15 @@ export function QuickStartVenues({
                     Description
                     <textarea
                       autoComplete="off"
-                      value={(zone ?? entrance)?.overview ?? ""}
-                      maxLength={MAX_ZONE_OVERVIEW_LENGTH}
-                      rows={2}
-                      onChange={(e) =>
-                        zone
-                          ? patchZone({ overview: e.target.value })
-                          : patch(patchFoundingEntrance(selected, { overview: e.target.value }))
-                      }
-                    />
-                  </label>
-                  <label>
-                    Zone details
-                    <textarea
-                      autoComplete="off"
-                      aria-label="Zone details"
+                      aria-label="Description"
                       {...errorProps(zoneId === "exterior" ? "description" : "zone-appearance")}
-                      value={zone ? zone.description : selected.description}
-                      maxLength={1000}
+                      value={foundingZoneDescription((zone ?? selected).description, (zone ?? entrance)?.overview)}
+                      maxLength={4000}
                       rows={3}
                       onChange={(e) =>
                         zone
-                          ? patchZone({ description: e.target.value })
-                          : patch({ ...selected, description: e.target.value })
+                          ? patchZone({ description: e.target.value, overview: undefined })
+                          : patch(patchFoundingEntrance(selected, { description: e.target.value }))
                       }
                     />
                     {fieldError(zoneId === "exterior" ? "description" : "zone-appearance")}

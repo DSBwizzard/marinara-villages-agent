@@ -1,14 +1,13 @@
-import { MAX_ZONE_OVERVIEW_LENGTH } from "../../../shared/contracts/village.js";
 import { rememberZoneArtwork, observedPictureKey } from "../../domain/rules/zone-observation.js";
 import { sceneActorIds } from "../../domain/rules/places.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import type { VenueScene } from "../../domain/models/scene-model.js";
 import type { VillageSnapshot, VillageState, VillageVenueImage } from "../../domain/models/world.js";
-import { badRequest, conflict, notFound, VillagesRequestError } from "../../domain/rules/errors.js";
+import { badRequest, conflict, notFound } from "../../domain/rules/errors.js";
 import { boundText, MAX_VENUE_NAME_LENGTH } from "../../domain/rules/prompt-preset.js";
 import { keepAgendaPlaces } from "../../domain/rules/resident-agenda.js";
 import { sceneryImageKey } from "../../domain/rules/scenery-context.js";
-import { applyAccessCommand, managesAccess, readAccessCommand } from "../../domain/rules/venue-access.js";
+import { applyAccessCommand, readAccessCommand } from "../../domain/rules/venue-access.js";
 import { venueAssignedCount, venueResidentIds } from "../../domain/rules/venue-model.js";
 import { resolveVenueZone, zoneClosed } from "../../domain/rules/venue-zones.js";
 import { readVenueImageContext } from "../../domain/rules/village-projections.js";
@@ -236,36 +235,6 @@ export function createVenueCommands({
     });
     return buildVillageSnapshot();
   }
-  async function describeVillageZone(venueId: string, zoneId: string, value: unknown): Promise<VillageSnapshot> {
-    const row = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-    if (
-      typeof row.overview !== "string" ||
-      row.overview.length > MAX_ZONE_OVERVIEW_LENGTH ||
-      typeof row.expectedOverview !== "string"
-    )
-      throw badRequest(`Keep the Zone description within ${MAX_ZONE_OVERVIEW_LENGTH} characters.`);
-    const overview = row.overview.trim();
-    await mutateVillageState((state) => {
-      const venue = state.venues.find((entry) => entry.id === venueId);
-      const zone = venue && resolveVenueZone(venue, zoneId);
-      if (!venue || !zone) throw notFound("That Zone is no longer here.");
-      if (!managesAccess(venue, zone.kind === "exterior" ? null : zone.id, "player"))
-        throw new VillagesRequestError(403, "You do not manage this Zone.");
-      if (!zone.observed) throw conflict("Visit this Zone before editing its description.");
-      const currentOverview = zone.overview ?? "";
-      if (currentOverview === overview) return false;
-      if (currentOverview !== row.expectedOverview)
-        throw conflict("The Zone description changed. Reopen the Zone to edit it.");
-      if (overview) {
-        zone.overview = overview;
-        zone.observed.overview = overview;
-      } else {
-        delete zone.overview;
-        delete zone.observed.overview;
-      }
-    });
-    return buildVillageSnapshot();
-  }
   async function deleteVillageVenue(venueId: string, confirmed: boolean): Promise<VillageSnapshot> {
     if (!confirmed) throw badRequest("Deleting a venue requires confirmation.");
     const dependencies = await previewVillageVenueDeletion(venueId);
@@ -295,7 +264,6 @@ export function createVenueCommands({
     changeVenueAccess,
     updateVillageVenue,
     renameVillageZone,
-    describeVillageZone,
     updateVenueZoneLayout,
     deleteVillageVenue,
   };

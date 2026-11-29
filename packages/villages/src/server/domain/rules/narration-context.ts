@@ -11,7 +11,7 @@ import { narrationPlaceContext } from "./narration-place.js";
 import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
 import { coerceSession } from "../decoding/scene-codec.js";
-import { episodeSourceGraph } from "../decoding/episode-codec.js";
+import { episodeSourceGraph, episodeUnit } from "../decoding/episode-codec.js";
 import { continuityActor } from "./continuity-actors.js";
 import {
   CONTINUITY_TEXT_BYTES,
@@ -26,7 +26,7 @@ import {
   continuityProtectionFingerprint,
 } from "./continuity.js";
 import { relationshipAttitudes, selectActorContinuity, selectRoomContinuity } from "./continuity-retrieval.js";
-import { appendHistoryWithin, selectEpisodeHistory } from "./episodes.js";
+import { appendHistoryWithin, gmEpisodeView, selectEpisodeHistory } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { estimatedTextTokens, recallOverlap, recallTerms } from "./text-recall.js";
 import { hasWritingEvidence, type VenueWritingBlock } from "./venue-writing.js";
@@ -179,6 +179,59 @@ function sourceScene(scene: VenueScene) {
   return snapshot;
 }
 
+/** Unrecorded descriptions from the last visit can inform a new observation in this Zone. */
+function priorZoneObservations(
+  state: VillageState,
+  room: Extract<ContinuityHolder, { kind: "room" }>,
+  player: Extract<ContinuityHolder, { kind: "actor" }>,
+) {
+  const roomKey = continuityHolderKey(room);
+  const roots = new Set(state.continuity.records.filter((record) => record.heads[roomKey]).map((record) => record.id));
+  const versions = state.continuity.versions.filter((version) => roots.has(version.rootId));
+  const saved = new Set(versions.flatMap((version) => version.sources.map(continuitySourceUnit)));
+  const lastChange = versions.reduce(
+    (revision, version) =>
+      version.room?.visibility === "observable" && !version.room.expiresAt
+        ? Math.max(revision, version.createdRevision)
+        : revision,
+    0,
+  );
+  const local = (episode: AcceptedEpisode) =>
+    episode.sceneId &&
+    episode.room?.placeId === room.placeId &&
+    episode.room.zoneId === room.zoneId &&
+    episode.segments.some(
+      (line) => line.kind === "narration" && line.zoneId === room.zoneId && line.heardBy.includes("player"),
+    );
+  const previous = state.episodes.records.findLast(local);
+  if (!previous) return [];
+  return state.episodes.records
+    .filter(
+      (episode) =>
+        episode.sceneId === previous.sceneId && local(episode) && episode.admittedContinuityRevision >= lastChange,
+    )
+    .slice(-4)
+    .flatMap((episode) => {
+      const view = gmEpisodeView(episode, state.continuity, [player], state.episodes);
+      return (view?.segments ?? []).flatMap((row) => {
+        const line = episode.segments.find((segment) => segment.id === row.id)!;
+        if (
+          line.kind !== "narration" ||
+          line.zoneId !== room.zoneId ||
+          !line.heardBy.includes("player") ||
+          line.contactHidden ||
+          line.presenceChange ||
+          line.content.length > 400 ||
+          !(("text" in row && row.text === line.content) || ("gmOnlyText" in row && row.gmOnlyText === line.content))
+        )
+          return [];
+        const unit = episodeUnit(episode, line.id);
+        return saved.has(unit) ? [] : [{ episodeId: episode.id, unit, text: line.content }];
+      });
+    })
+    .slice(-4);
+}
+
 /** Complete private entries and exchanges; aliases become authority only if their entire block survives fitting. */
 export function narrationContinuityContext(
   state: VillageState,
@@ -321,6 +374,32 @@ export function narrationContinuityContext(
     episodeIds: [],
     offered: [],
   });
+  const previousExchange = state.episodes.records.findLast((episode) => episode.sceneId === scene.id && episode.room);
+  if (previousExchange?.room?.zoneId !== scene.zoneId && !scene.visitorIntroduction && !requestedMemory) {
+    const player = actors.find((actor) => actor.id === "player")!;
+    const observations = priorZoneObservations(state, room, player);
+    if (observations.length) {
+      const units = observations.map((row) => row.unit);
+      parts.push({
+        ...emptyPart(),
+        readOnly: true,
+        episodeIds: [...new Set(observations.map((row) => row.episodeId))],
+        provenance: { [continuityHolderKey(room)]: units, [continuityHolderKey(player)]: units },
+        block: {
+          text: JSON.stringify({
+            priorZoneNarration: observations.map(({ text }) => text),
+            instruction:
+              "Before continuing, check these earlier observations against the current Zone. If a visible physical change clearly occurred, still holds, and is missing from the saved details, show it as a present observation and save the affected detail in this reply, even if the player did not mention it. Treat reports, hypotheticals, brief staging and contradicted or uncertain details as history. Use the new observation as evidence.",
+          }),
+          evidenceId: "prior-zone-narration",
+          optional: "memory",
+          ...(roomSelection.packet.entries.length
+            ? { requiresEvidence: [roomSelection.packet.entries.map(({ id }) => "room-context:" + id)] }
+            : {}),
+        },
+      });
+    }
+  }
   const relationships = relationshipAttitudes(state.continuity, holders);
   if (relationships.length)
     parts.push({
@@ -769,7 +848,13 @@ export function narrationContinuityContext(
     return false;
   };
   const earlyRecall = (opening || bookedRecall.length > 0) && tryOlder();
-  for (const part of optional.filter((part) => !actorFact(part))) takeRecall(part);
+  const priorZone = optional.find((part) => part.block.evidenceId === "prior-zone-narration");
+  if (priorZone) {
+    for (const part of optional.filter((part) => part.block.evidenceId?.startsWith("room-context:"))) takeRecall(part);
+    takeRecall(priorZone);
+  }
+  for (const part of optional.filter((part) => !actorFact(part) && !retained.has(part) && part !== priorZone))
+    takeRecall(part);
   let factsAdded = 0;
   for (const part of facts) {
     if (!takeRecall(part) || opening) continue;

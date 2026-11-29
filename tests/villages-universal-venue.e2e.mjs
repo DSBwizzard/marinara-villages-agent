@@ -63,7 +63,6 @@ await withBrowser(browser, async () => {
         id: "exterior",
         name: "Entrance",
         kind: "exterior",
-        overview: "An approach through a covered passage.",
         connectedTo: ["bay"],
         seen: true,
         description: place.description,
@@ -210,11 +209,6 @@ await withBrowser(browser, async () => {
           heldZoneSave = route;
           return;
         }
-      } else if (/\/venues\/[^/]+\/zones\/[^/]+\/description$/.test(path) && request.method() === "PUT") {
-        const zone = place.zones.find((zone) => zone.id === decodeURIComponent(path.split("/").at(-2)));
-        const { overview, expectedOverview } = request.postDataJSON();
-        assert.equal(expectedOverview, zone.overview ?? "");
-        zone.overview = overview;
       } else if (path.endsWith("/image/generate")) value = { ...snapshot };
       await fulfill(route, { json: authorSceneResponse(value, snapshot.worldScope) });
     });
@@ -374,11 +368,8 @@ await withBrowser(browser, async () => {
     await expect(profile.getByRole("heading", { name: "Workshop", exact: true })).toBeVisible();
     await expect(roomName).toHaveValue("Workshop");
     await chooseRoom("Entrance");
-    await expect(editor.getByRole("textbox", { name: "Description", exact: true })).toHaveValue(
-      place.zones[0].overview,
-    );
     await expect(
-      editor.getByRole("region", { name: "Zone details", exact: true }).getByText(place.description, { exact: true }),
+      editor.getByRole("region", { name: "Description", exact: true }).getByText(place.description, { exact: true }),
     ).toBeVisible();
     await expect(profile.getByText("Exterior", { exact: true })).toHaveCount(0);
     await expect(roomName).toBeVisible();
@@ -488,7 +479,7 @@ await withBrowser(browser, async () => {
     await expect(detail.getByRole("textbox", { name: "Description", exact: true })).toHaveValue("");
     await expect(
       detail
-        .getByRole("region", { name: "Zone details", exact: true })
+        .getByRole("region", { name: "Description", exact: true })
         .getByText("An open living area.", { exact: true }),
     ).toBeVisible();
     await viewFullImage.click();
@@ -600,25 +591,16 @@ await withBrowser(browser, async () => {
     if (width === 1366) {
       await tabs.getByRole("button", { name: "Zones", exact: true }).click();
       await chooseRoom("Harbour Lounge");
-      const description = profile.getByRole("textbox", { name: "Description", exact: true });
-      await expect(description).toBeEditable();
-      await description.fill("A lounge in a converted warehouse.");
       await profile.getByRole("textbox", { name: "Used for", exact: true }).fill("Serving coffee");
       await zoneBack.click();
       await page
         .getByRole("dialog", { name: "Confirm", exact: true })
         .getByRole("button", { name: "Cancel", exact: true })
         .click();
-      await expect(description).toHaveValue("A lounge in a converted warehouse.");
-      await profile.getByRole("button", { name: "Save description", exact: true }).click();
-      await expect(profile.getByRole("button", { name: "Save description", exact: true })).toHaveCount(0);
-      assert.deepEqual(writes.at(-1), {
-        path: "/api/villages/venues/" + place.id + "/zones/bay/description",
-        body: { overview: "A lounge in a converted warehouse.", expectedOverview: "" },
-      });
+      await expect(profile.getByRole("textbox", { name: "Description", exact: true })).toHaveCount(0);
       await expect(
         profile
-          .getByRole("region", { name: "Zone details", exact: true })
+          .getByRole("region", { name: "Description", exact: true })
           .getByText("An open living area.", { exact: true }),
       ).toBeVisible();
     }
@@ -627,7 +609,7 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("combobox", { name: "Venue", exact: true })).toHaveValue(place.id);
     if (width === 1366)
       await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Renovate Harbour Lounge");
-    assert.equal(writes.length, beforeName + (width === 1366 ? 2 : 1), "planning does not submit a Project");
+    assert.equal(writes.length, beforeName + 1, "planning does not submit a Project");
     await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
     await page
       .getByRole("navigation", { name: "Village exploration" })

@@ -8,10 +8,21 @@ export function foundingVenueDraftSource(venue: VillageVenue): VillageVenue {
   return { ...venue, presentation: { ...venue.presentation, x: null, y: null } };
 }
 
-export function patchFoundingEntrance(venue: VillageVenue, change: { name?: string; overview?: string }): VillageVenue {
+/** Old preview drafts may hold two descriptions. Preserve both in the single authored account. */
+export function foundingZoneDescription(description: string, overview?: string): string {
+  const legacy = overview?.trim();
+  return legacy && legacy !== description.trim() ? [legacy, description].filter(Boolean).join("\n\n") : description;
+}
+
+export function patchFoundingEntrance(
+  venue: VillageVenue,
+  change: { name?: string; description?: string },
+): VillageVenue {
   const entrance = venue.zones?.find((zone) => zone.id === "exterior");
+  const description = change.description ?? venue.description;
   return {
     ...venue,
+    description,
     zones: [
       {
         id: "exterior",
@@ -20,8 +31,9 @@ export function patchFoundingEntrance(venue: VillageVenue, change: { name?: stri
         purpose: "Arrival and approach",
         seen: true,
         ...entrance,
-        description: venue.description,
+        description,
         image: venue.presentation.image,
+        ...(change.description === undefined ? {} : { overview: undefined }),
         ...change,
       },
       ...(venue.zones ?? []).filter((zone) => zone.id !== "exterior"),
@@ -48,8 +60,8 @@ export function applyFoundingVenueDraft(venue: VillageVenue, plan: FoundingVenue
       ...zoneDayNightDefault(zone.dayNight),
       name: zone.name,
       purpose: zone.purpose,
-      description: zone.description,
-      ...(zone.overview === undefined ? {} : { overview: zone.overview }),
+      description: foundingZoneDescription(zone.description, zone.overview),
+      overview: undefined,
       connectedTo: zone.connectedTo,
     };
   });
@@ -69,7 +81,7 @@ export function applyFoundingVenueDraft(venue: VillageVenue, plan: FoundingVenue
     layout: spaces.length ? (privateSpaces.length ? "both" : "common") : privateSpaces.length ? "private" : "exterior",
     zoneLayout: resolveZoneLayout(["exterior", ...zones.map((zone) => zone.id)], venue.zoneLayout),
   };
-  return plan.entranceOverview === undefined
-    ? drafted
-    : patchFoundingEntrance(drafted, { overview: plan.entranceOverview });
+  return venue.zones?.some((zone) => zone.id === "exterior") || plan.entranceOverview
+    ? patchFoundingEntrance(drafted, { description: foundingZoneDescription(plan.description, plan.entranceOverview) })
+    : drafted;
 }

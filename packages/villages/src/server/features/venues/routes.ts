@@ -17,7 +17,6 @@ import {
   updateVillageVenue,
   renameVillageZone,
   updateVenueZoneLayout,
-  venueCommands,
 } from "./services.js";
 import { decideVillageVenueRequest } from "./venue-requests.js";
 
@@ -45,20 +44,6 @@ export function registerVenueAccessRoutes(engine: FastifyInstance) {
       return fail(reply, error, "changing access");
     }
   });
-  app.put<{ Params: { venueId: string; zoneId: string }; Body: unknown }>(
-    "/venues/:venueId/zones/:zoneId/description",
-    async (request, reply) => {
-      try {
-        return await venueCommands().describeVillageZone(
-          readPlaceId(request.params.venueId),
-          readPlaceId(request.params.zoneId),
-          request.body,
-        );
-      } catch (error) {
-        return fail(reply, error, "editing the Zone description");
-      }
-    },
-  );
   app.put<{ Params: { venueId: string; zoneId: string }; Body: unknown }>(
     "/venues/:venueId/zones/:zoneId/name",
     async (request, reply) => {
