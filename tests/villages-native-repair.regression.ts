@@ -691,6 +691,31 @@ await runCase("native-repair/zone-status", async () => {
   f.reopen();
   const area = (await f.read()).worldPlaces.places.lantern.location.zones!.find(({ id }) => id === "parlor")!;
   assert.equal(knownZoneStatuses(area, later), undefined, "repairing an unseen record does not grant player knowledge");
+  await f.repository.mutateAuthority(
+    (state) => {
+      const zone = state.worldPlaces.places.lantern.location.zones!.find(({ id }) => id === "parlor")!;
+      const condition = state.narrative!.conditions.find(({ id }) => id === "offscreen-condition")!;
+      zone.observed!.statuses = [
+        { id: "awning", conditionId: condition.id, revision: 1, text: "A bucket sits by the door." },
+      ];
+    },
+    { memories: true },
+  );
+  const changed = await f.api.inspect(unseen.id);
+  const update = await f.api.prepare({
+    operationId: "correct-newer-condition",
+    recordId: changed.id,
+    action: "correct",
+    values: { remedy: "Leave the bucket for the caretaker." },
+    knowers: [],
+    expectedRecord: changed.token!,
+  });
+  await f.api.apply(update.id, update.token);
+  f.reopen();
+  const known = (await f.read()).worldPlaces.places.lantern.location.zones!.find(({ id }) => id === "parlor")!;
+  assert.deepEqual(knownZoneStatuses(known, later), [
+    { id: "awning", text: "A bucket sits by the door.", lastObserved: true },
+  ]);
 });
 
 await runCase("native-repair/founding-circumstance", async () => {

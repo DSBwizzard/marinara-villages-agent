@@ -339,10 +339,14 @@ export function applyEnvironmentRepair(
       if (!observed?.statuses) continue;
       observed.statuses = observed.statuses.flatMap((entry) => {
         if (entry.id !== row.id || entry.conditionId) return [entry];
-        return row.status === "active" &&
-          targets.some((next) => next.venueId === target.venueId && next.zoneId === target.zoneId)
+        if (
+          row.status !== "active" ||
+          !targets.some((next) => next.venueId === target.venueId && next.zoneId === target.zoneId)
+        )
+          return [];
+        return entry.revision === existing?.revision
           ? [{ id: row.id, text: row.summary, revision: row.revision }]
-          : [];
+          : [{ ...entry, lastObserved: true as const }];
       });
     }
     if (existing) Object.assign(existing, row);
@@ -431,7 +435,10 @@ export function applyEnvironmentRepair(
         (!row.endsAt || row.endsAt > at);
       previousZone.observed.statuses = previousZone.observed.statuses.flatMap((entry) => {
         if (entry.conditionId !== row.id) return [entry];
-        return stillObserved ? [observeNarrativeCondition(row)] : [];
+        if (!stillObserved) return [];
+        return entry.revision === existing?.revision
+          ? [observeNarrativeCondition(row)]
+          : [{ ...entry, lastObserved: true as const }];
       });
     }
     if (existing) Object.assign(existing, row);

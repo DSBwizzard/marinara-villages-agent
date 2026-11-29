@@ -51,6 +51,7 @@ export function observeNarrativeCondition(condition: NarrativeCondition): ZoneSt
   return {
     id: condition.situationId,
     conditionId: condition.id,
+    revision: condition.revision,
     text: condition.observation,
     ...(condition.restriction === "ordinary-use" ? { restricted: true } : {}),
     ...(condition.endsAt ? { endsAt: condition.endsAt } : {}),
