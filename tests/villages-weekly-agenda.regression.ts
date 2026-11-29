@@ -1,11 +1,16 @@
-// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh
+// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/trespass-authorization, weekly-agenda/captured-trespass-slots
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
+import { createWeeklyAgenda } from "../packages/villages/src/server/features/residents/weekly-agenda-service.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
+import { accessibleVenueRoute } from "../packages/villages/src/server/domain/rules/venue-path.js";
+import { scheduledTrespassDestination } from "../packages/villages/src/server/domain/rules/owned-routine.js";
+import { villagePresence } from "../packages/villages/src/server/domain/rules/village-projections.js";
+import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
 import {
@@ -48,6 +53,7 @@ import {
   agendaCoverage,
   applyWeeklyAgenda,
   assertTodayAgendas,
+  weeklyTrespassFits,
 } from "../packages/villages/src/server/domain/rules/weekly-agenda.js";
 
 const at = "2026-11-10T08:00:00.000Z";
@@ -157,6 +163,176 @@ await runCase("weekly-agenda/coverage", () => {
   assert.doesNotThrow(() => assertTodayAgendas(restored, after));
 });
 
+await runCase("weekly-agenda/trespass-authorization", () => {
+  const { world, resident } = fixture();
+  const venue = (world.venues[0] = venueFixture({
+    ...world.venues[0],
+    zones: [
+      {
+        ...defaultVenueSpace("other"),
+        id: "hall",
+        name: "Staff Hall",
+        kind: "restricted",
+        connectedTo: ["exterior", "room"],
+      },
+      { ...defaultVenueSpace("other"), id: "room", name: "Room 3", kind: "restricted", connectedTo: ["hall"] },
+    ],
+  }));
+  const hall = venue.zones!.find(({ id }) => id === "hall")!;
+  const room = venue.zones!.find(({ id }) => id === "room")!;
+  const date = new Date(tomorrow + "T12:00:00Z");
+  const slot = { date: tomorrow, part: 2, startMinute: 720, endMinute: 780 };
+  const old = { startMinute: 720, endMinute: 780, venueId: "", activity: "Read at home", flexible: true };
+  resident.agenda = agendaFixture({ day: [old], plannedDays: { [tomorrow]: [old] } });
+  const choice = {
+    activity: "Check for a hidden keepsake",
+    venueId: venue.id,
+    zoneId: room.id,
+    trespass: true as const,
+  };
+  const fits = () => weeklyTrespassFits(world, resident.characterId, date, { ...choice, ...slot });
+  assert.equal(fits(), true, "Both restricted Zones can be crossed for this scheduled endpoint.");
+  assert.equal(accessibleVenueRoute(world, venue, "player", room.id, date), false);
+  assert.equal(accessibleVenueRoute(world, venue, resident.characterId, room.id, date), false);
+  hall.closed = true;
+  assert.equal(fits(), false);
+  hall.closed = false;
+  const banned = {
+    id: "ban",
+    zoneId: hall.id,
+    visitorId: resident.characterId,
+    issuerId: "player",
+    active: true,
+    issuedAt: at,
+    sourceLineIds: [],
+  };
+  venue.access!.bans.push(banned);
+  assert.equal(fits(), false, "An intermediate ban is still authoritative.");
+  venue.access!.bans.pop();
+
+  room.access!.mode = "public";
+  room.access!.visitorHours = [{ days: ["Wednesday"], start: "12:20", end: "12:40" }];
+  assert.equal(fits(), false, "A visit that becomes authorized halfway through is ineligible as a trespass.");
+  room.access!.mode = "permission-required";
+  room.access!.visitorHours = "always";
+  venue.access!.work = [
+    {
+      characterId: resident.characterId,
+      activity: "Work in Room 3",
+      zoneId: room.id,
+      accessZoneIds: [hall.id, room.id],
+      days: ["Wednesday"],
+      startMinute: 740,
+      endMinute: 760,
+    },
+  ];
+  assert.equal(fits(), false, "A shift that grants entry during the proposed visit invalidates the trespass slot.");
+  venue.access!.work = [];
+  const crowd = Array.from({ length: 4 }, (_, index) => {
+    const member = structuredClone(resident);
+    member.characterId = member.cardSnapshot.id = "occupant-" + index;
+    member.incarnation = member.characterId;
+    member.agenda = agendaFixture({ day: [{ ...old, venueId: venue.id, zoneId: room.id }] });
+    hall.access!.memberIds.push(member.characterId);
+    room.access!.memberIds.push(member.characterId);
+    return member;
+  });
+  world.villagers.push(...crowd);
+  assert.equal(fits(), false, "A full destination is ineligible even when the route is open.");
+  world.villagers.splice(1);
+  assert.equal(fits(), true);
+
+  room.access!.memberIds.push(resident.characterId);
+  const settled: string[] = [];
+  assert.equal(
+    applyWeeklyAgenda(world, resident, when, [slot], [choice], {
+      onSettledDate: (key) => settled.push(key),
+    }),
+    0,
+    "A grant issued after capture keeps the existing activity.",
+  );
+  assert.deepEqual(settled, [tomorrow], "The stale choice leaves a settled day for the existing job.");
+  assert.deepEqual(resident.agenda.plannedDays?.[tomorrow], [old]);
+  room.access!.memberIds = [];
+  assert.equal(applyWeeklyAgenda(world, resident, when, [slot], [choice]), 1);
+  assert.equal(villagePresence(world, 720, date).get(resident.characterId)?.zoneId, room.id);
+  let captured = captureSceneAttendance(world, venue.id, date);
+  assert.equal(
+    captured.occupants.find(({ characterId }) => characterId === resident.characterId)?.scheduledTrespass,
+    "permission-required",
+  );
+  assert(
+    !captured.occupants.some(({ characterId, zoneId }) => characterId === resident.characterId && zoneId === hall.id),
+  );
+
+  hall.closed = true;
+  planRoutineDays(world, when);
+  assert.equal(
+    resident.agenda.plannedDays?.[tomorrow]?.[0]?.trespass,
+    true,
+    "An access check preserves the saved intent.",
+  );
+  assert.notEqual(villagePresence(world, 720, date).get(resident.characterId)?.zoneId, room.id);
+  hall.closed = false;
+  room.access!.memberIds.push(resident.characterId);
+  assert.equal(scheduledTrespassDestination(world, resident.characterId, choice, date)?.requiresTrespass, true);
+  captured = captureSceneAttendance(world, venue.id, date);
+  assert.equal(
+    captured.occupants.find(({ characterId }) => characterId === resident.characterId)?.scheduledTrespass,
+    undefined,
+  );
+  hall.access!.memberIds.push(resident.characterId);
+  assert.equal(scheduledTrespassDestination(world, resident.characterId, choice, date)?.requiresTrespass, false);
+});
+
+await runCase("weekly-agenda/captured-trespass-slots", () => {
+  const { planner } = createWeeklyAgenda({} as never);
+  const slots = Array.from({ length: 4 }, (_, position) => ({
+    date: tomorrow,
+    part: 2,
+    startMinute: 720 + position * 45,
+    endMinute: 765 + position * 45,
+  }));
+  const resident = { id: "mara", incarnation: "mara-one", generatedAt: at, name: "Mara", slots, recent: [] };
+  const input = (captured: boolean) => ({
+    start: tomorrow,
+    end: tomorrow,
+    residents: [
+      {
+        ...resident,
+        places: [
+          {
+            id: "mill",
+            name: "Mill",
+            restrictedZones: [{ id: "room", name: "Room 3", ...(captured ? { slots: [0] } : {}) }],
+          },
+        ],
+      },
+    ],
+  });
+  const restore = (captured: boolean, rows: unknown[]) =>
+    planner.recoverSavedResult(input(captured), [
+      {
+        key: "weekly-agenda-v8",
+        status: "completed",
+        response: { content: JSON.stringify({ plans: { "1-1": rows } }), finishReason: "stop" },
+      } as never,
+    ])?.choices[0];
+  const ordinary = ["Sharpen pencils", "Bind a notebook", "Sort maps"];
+  const trespass = ["Check for a hidden keepsake", 1, 1];
+  assert.equal(restore(true, [trespass, ...ordinary])?.[0]?.trespass, true);
+  assert.equal(
+    restore(true, [null, trespass, ...ordinary])?.[0]?.activity,
+    ordinary[0],
+    "Removing an invalid earlier row cannot move a trespass into an offered slot.",
+  );
+  assert.equal(
+    restore(false, [null, trespass, ...ordinary])?.[0]?.trespass,
+    true,
+    "A saved response with the old capture format remains replayable.",
+  );
+});
+
 await runCase("weekly-agenda/pending-dates", () => {
   const { world, resident } = fixture();
   const bedtime = { startMinute: 0, endMinute: 420, activity: "Sleeping", venueId: "", essential: true };
@@ -249,21 +425,38 @@ await runCase("weekly-agenda/return-refresh", async () => {
     const host = await packagedSceneServer({
       configure(world) {
         const mill = world.venues.find(({ id }) => id === "mill")!;
-        world.venues[world.venues.indexOf(mill)] = venueFixture({
+        const updated = (world.venues[world.venues.indexOf(mill)] = venueFixture({
           ...mill,
           zones: [
             ...mill.zones!,
             {
               ...defaultVenueSpace("other"),
+              id: "staff-hall",
+              name: "Staff Hall",
+              description: "A corridor leading to a private room.",
+              kind: "restricted",
+              connectedTo: ["common", "store"],
+            },
+            {
+              ...defaultVenueSpace("other"),
+              id: "back-room",
+              name: "Back Room",
+              description: "Shelves reserved for members.",
+              kind: "restricted",
+              connectedTo: ["common"],
+            },
+            {
+              ...defaultVenueSpace("other"),
               id: "store",
-              name: "Locked Store",
+              name: "Room 3",
               description: "A locked room with shelves for the mill's supplies.",
               kind: "restricted",
               seen: false,
-              connectedTo: ["common"],
+              connectedTo: ["staff-hall"],
             },
           ],
-        });
+        }));
+        updated.zones!.find(({ id }) => id === "back-room")!.access!.memberIds.push("mara");
         const first = world.villagers[0]!;
         first.agenda = agendaFixture({ calendarVersion: 1, starterWeekThrough: "2026-11-09" });
         const second = structuredClone(first);
@@ -282,18 +475,34 @@ await runCase("weekly-agenda/return-refresh", async () => {
       requests.push(resident.name);
       if (resident.name === "Mara" && requests.filter((name) => name === "Mara").length === 1)
         return { content: "", finishReason: "stop" };
-      const store = resident.places.find(([, , zones]: any[]) =>
-        zones?.some(([, name]: [number, string]) => name === "Locked Store"),
-      );
-      assert.ok(store, "The native Agenda offers the restricted Zone explicitly.");
+      type OfferedZone = [number, string, [string, number[]][]];
+      const store = resident.places.find(([, , zones]: [number, string, OfferedZone[]?]) =>
+        zones?.some(([, name]) => name === "Room 3"),
+      ) as [number, string, OfferedZone[]] | undefined;
+      assert.ok(store, "The native Agenda offers the interior destination beyond a restricted approach.");
+      if (resident.name === "Mara")
+        assert(
+          !store[2].some(([, name]) => name === "Back Room"),
+          "Membership excludes the room from trespass offers.",
+        );
+      const room = store[2].find(([, name]) => name === "Room 3")!;
+      assert(room[2].length, "The offer identifies its permitted day and activity positions.");
+      if (resident.name === "Fenn") {
+        // A grant arrives after the request has captured its choices and before the reply is applied.
+        const saved = host.records.get("villages-village");
+        const data = structuredClone(saved.data);
+        const venue = data.venues.find(({ id }: { id: string }) => id === "mill");
+        venue.zones.find(({ id }: { id: string }) => id === "store").access.memberIds.push("fenn");
+        host.records.set(saved.id, { ...saved, revision: saved.revision + 1, data });
+      }
       return {
         content: JSON.stringify({
           plans: Object.fromEntries(
             resident.days.map(([id, date, count]: [string, string, number]) => [
               id,
               Array.from({ length: count }, (_, slot) =>
-                resident.name === "Mara" && slot === 0
-                  ? [`Check on a hidden keepsake ${date}`, store[0], store[2][0][0]]
+                slot + 1 === room[2].find(([day]) => day === id)?.[1][0]
+                  ? [`Check on a hidden keepsake ${date}`, store[0], room[0]]
                   : `Prepare tray ${date} ${slot}`,
               ),
             ]),
@@ -363,13 +572,35 @@ await runCase("weekly-agenda/return-refresh", async () => {
         assert.equal(resident.agenda?.weeklyThrough, "2026-11-16");
       }
       const mara = state.villagers.find(({ characterId }) => characterId === "mara")!;
-      const scheduled = Object.values(mara.agenda?.plannedDays ?? {})
-        .flat()
-        .find((block) => block.trespass);
-      assert.equal(scheduled?.zoneId, "store", "An admitted native reply saves the scheduled trespass.");
+      const scheduled = Object.entries(mara.agenda?.plannedDays ?? {})
+        .flatMap(([date, blocks]) => blocks.map((block) => ({ date, block })))
+        .find(({ block }) => block.trespass);
+      assert.equal(scheduled?.block.zoneId, "store", "An admitted native reply saves the scheduled trespass.");
+      const fenn = state.villagers.find(({ characterId }) => characterId === "fenn")!;
+      assert(
+        !Object.values(fenn.agenda?.plannedDays ?? {})
+          .flat()
+          .some(({ trespass }) => trespass),
+        "The newly authorized choice leaves the existing slot in place and costs no replacement request.",
+      );
       const agenda = await host.app.inject("/api/villages/agendas?characterId=mara");
       assert.equal(agenda.statusCode, 200, agenda.body);
-      assert.doesNotMatch(agenda.body, /hidden keepsake|Locked Store/);
+      assert.doesNotMatch(agenda.body, /hidden keepsake|Room 3/);
+
+      const active = host.records.get("villages-active-venue");
+      await host.documents.remove("villages", active.id, active.revision);
+      mock.timers.setTime(Date.parse(scheduled!.date) + scheduled!.block.startMinute * 60_000);
+      const position = async () => {
+        const snapshot = await host.app.inject("/api/villages");
+        assert.equal(snapshot.statusCode, 200, snapshot.body);
+        return snapshot.json().villagers.find(({ characterId }: { characterId: string }) => characterId === "mara")
+          .place;
+      };
+      const roomAt = new Date(Date.now());
+      const live = fixtureVillageState(host.records.get("villages-village").data, host.records);
+      assert.equal(villagePresence(live, scheduled!.block.startMinute, roomAt).get("mara")?.zoneId, "store");
+      assert.equal(await position(), null, "An unwitnessed scheduled trespass does not reveal the Venue.");
+      assert.deepEqual([...requests].sort(), ["Fenn", "Mara", "Mara"]);
     } finally {
       await host.stop();
     }

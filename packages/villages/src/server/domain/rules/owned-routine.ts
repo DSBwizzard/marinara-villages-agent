@@ -386,7 +386,7 @@ export function routineDay(
 export function scheduledTrespassDestination(
   state: VillageState,
   residentId: string,
-  block: VillageAgendaBlock,
+  block: Pick<VillageAgendaBlock, "trespass" | "venueId" | "zoneId">,
   at: Date,
 ) {
   if (!block.trespass || !block.venueId || !block.zoneId) return;
@@ -395,8 +395,11 @@ export function scheduledTrespassDestination(
   if (!venue?.access || !zone?.access || zone.kind !== "restricted" || !physicallyUsableZone(state, venue, zone, at))
     return;
   const { allowed, reason } = evaluateZoneAccess(venue, zone, residentId, { at, environment: state.narrative });
-  if (accessibleVenueRoute(state, venue, residentId, zone.id, at, false, true, true))
-    return { zone, reason: !allowed && isTrespassReason(reason) ? reason : undefined };
+  if (!allowed && !isTrespassReason(reason)) return;
+  if (allowed && accessibleVenueRoute(state, venue, residentId, zone.id, at, false, true, "authorized"))
+    return { zone, reason: undefined, requiresTrespass: false };
+  if (accessibleVenueRoute(state, venue, residentId, zone.id, at, false, true, "trespass"))
+    return { zone, reason: !allowed && isTrespassReason(reason) ? reason : undefined, requiresTrespass: true };
 }
 
 /** An invalid destination becomes the assigned living space. */
@@ -405,9 +408,10 @@ export function validateRoutineDay(
   resident: VillageVillager,
   state: VillageState,
   date: Date = new Date(),
+  preserveScheduledTrespass = false,
 ): VillageAgendaBlock[] {
   return blocks.map((block) => {
-    if (!block.venueId) return block;
+    if (!block.venueId || (preserveScheduledTrespass && block.trespass)) return block;
     const venue = state.venues.find((item) => item.id === block.venueId);
     const accessContext = {
       at: calendarAt(date, dayKey(date), block.startMinute),

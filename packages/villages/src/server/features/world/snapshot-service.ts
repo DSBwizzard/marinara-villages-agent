@@ -139,7 +139,7 @@ export function createVillageSnapshot({
         activity?.trespass &&
         destination.id === activity.venueId &&
         destination.zoneId === activity.zoneId &&
-        scheduledTrespassDestination(village, villager.characterId, activity, now)?.reason &&
+        scheduledTrespassDestination(village, villager.characterId, activity, now)?.requiresTrespass &&
         !(
           residenceAccess?.placeId === destination.id &&
           residenceAccess.zoneId === destination.zoneId &&

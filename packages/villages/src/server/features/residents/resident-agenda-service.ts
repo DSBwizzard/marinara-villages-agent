@@ -626,7 +626,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       const placed = new Set<string>();
       applyWeeklyAgenda(state, villager, now, starter.slots, starter.choices, {
         todayAfter,
-        onPlaced: (date) => placed.add(date),
+        onSettledDate: (date) => placed.add(date),
       });
       const first = shiftAgendaDate(calendarAt(now, starter.through, 720), 1 - AGENDA_WEEK_DAYS);
       if (hasUnfilledAgendaDate(villager, now, agendaDateKey(first), placed, todayAfter)) {

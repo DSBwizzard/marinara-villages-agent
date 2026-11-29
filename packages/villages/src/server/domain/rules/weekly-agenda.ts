@@ -210,35 +210,39 @@ export function weeklyChoiceBlock(
   };
 }
 
+export function weeklyTrespassFits(
+  state: VillageState,
+  residentId: string,
+  date: Date,
+  block: Pick<VillageAgendaBlock, "trespass" | "venueId" | "zoneId" | "startMinute" | "endMinute">,
+): boolean {
+  const { startMinute, endMinute, venueId, zoneId } = block;
+  const key = agendaDateKey(date);
+  const denied = (at: Date) => scheduledTrespassDestination(state, residentId, block, at)?.reason !== undefined;
+  if (!denied(calendarAt(date, key, startMinute)) || !denied(calendarAt(date, key, endMinute - 1))) return false;
+  let available = true;
+  return (
+    zoneActivityFits(
+      state,
+      [residentId],
+      venueId,
+      (at) => {
+        available &&= denied(at);
+        return available ? zoneId : undefined;
+      },
+      startMinute,
+      endMinute,
+      date,
+    ) && available
+  );
+}
+
 function venueFits(state: VillageState, residentId: string, date: Date, block: VillageAgendaBlock): boolean {
   if (!block.venueId) return true;
+  if (block.trespass) return weeklyTrespassFits(state, residentId, date, block);
   const venue = state.venues.find(({ id }) => id === block.venueId);
   const zone = venue && resolveVenueZone(venue, block.zoneId ?? "");
   if (!venue || !zone) return false;
-  if (block.trespass) {
-    let available = !!scheduledTrespassDestination(
-      state,
-      residentId,
-      block,
-      calendarAt(date, agendaDateKey(date), block.endMinute - 1),
-    );
-    return (
-      available &&
-      zoneActivityFits(
-        state,
-        [residentId],
-        venue.id,
-        (at) => {
-          available &&= !!scheduledTrespassDestination(state, residentId, block, at);
-          return available ? zone.id : undefined;
-        },
-        block.startMinute,
-        block.endMinute,
-        date,
-      ) &&
-      available
-    );
-  }
   const accessible = (at: Date) =>
     canOccupyZone(venue, zone, residentId, { at, environment: state.narrative }) &&
     accessibleVenueRoute(state, venue, residentId, zone.id, at);
@@ -271,12 +275,12 @@ export function applyWeeklyAgenda(
   {
     preserveThrough = "",
     todayAfter,
-    onPlaced,
+    onSettledDate,
     preserveDate,
   }: {
     preserveThrough?: string;
     todayAfter?: number;
-    onPlaced?: (date: string) => void;
+    onSettledDate?: (date: string) => void;
     preserveDate?: (date: string) => boolean;
   } = {},
 ): number {
@@ -296,6 +300,7 @@ export function applyWeeklyAgenda(
     const livePeriods = freeAgendaPeriods(agenda, date);
     let blocks = ordinaryAgendaBlocksFor(agenda, date);
     const before = placed;
+    let keptPreviousActivity = false;
     for (const [index, slot] of offered.entries()) {
       if (slot.date !== key) continue;
       const choice = choices[index];
@@ -306,7 +311,11 @@ export function applyWeeklyAgenda(
         const { endMinute } = block;
         if (endMinute - startMinute < minActivityMinutes) continue;
         const [plan] = validateRoutineDay([block], resident, state, date);
-        if (!plan || plan.venueId !== choice.venueId || !venueFits(state, resident.characterId, date, plan)) continue;
+        if (!plan || plan.venueId !== choice.venueId || !venueFits(state, resident.characterId, date, plan)) {
+          // A settled reply may outlive the access, route or capacity offered when it was captured.
+          keptPreviousActivity ||= choice.trespass === true;
+          continue;
+        }
         blocks = blocks.flatMap((block) =>
           block.endMinute <= startMinute || block.startMinute >= endMinute
             ? [block]
@@ -320,10 +329,11 @@ export function applyWeeklyAgenda(
         if (choice.maxMinutes !== undefined || choice.activity === AGENDA_NAP_ACTIVITY) break;
       }
     }
-    if (placed > before) {
-      (agenda.plannedDays ??= {})[key] = blocks.sort((a, b) => a.startMinute - b.startMinute);
+    if (placed > before || keptPreviousActivity) {
+      blocks = blocks.toSorted((a, b) => a.startMinute - b.startMinute);
+      (agenda.plannedDays ??= {})[key] = blocks;
       if (agenda.activeDay?.dateKey === key) agenda.activeDay.blocks = blocks;
-      onPlaced?.(key);
+      onSettledDate?.(key);
     }
   }
   return placed;

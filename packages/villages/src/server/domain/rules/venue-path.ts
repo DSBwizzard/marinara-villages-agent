@@ -5,7 +5,7 @@ import { evaluateZoneAccess } from "./venue-access.js";
 import { venueZones, zoneClosed } from "./venue-zones.js";
 import { ordinaryUseRestricted } from "./narrative-environment.js";
 
-/** A scheduled trespass can waive access only at its declared destination. */
+/** Scheduled Villager travel may cross restricted Zones with eligible access denials. */
 export function accessibleVenueRoute(
   state: Pick<VillageState, "projects" | "narrative">,
   venue: VillageVenue,
@@ -14,11 +14,17 @@ export function accessibleVenueRoute(
   at: Date,
   preparing = false,
   ordinary = true,
-  trespassAtDestination = false,
+  scheduled?: "authorized" | "trespass",
 ): boolean {
-  const zones = venueZones(venue),
-    reachable = new Set(["exterior"]),
-    queue = ["exterior"];
+  const zones = venueZones(venue);
+  if (
+    scheduled &&
+    (zones.find(({ id }) => id === "exterior")?.closed ||
+      ordinaryUseRestricted(state.narrative, at.toISOString(), venue.id, "exterior"))
+  )
+    return false;
+  const reachable = new Set(["exterior"]);
+  const queue = ["exterior"];
   for (const id of queue)
     for (const next of contactNeighborIds(zones, id)) {
       const zone = zones.find((row) => row.id === next)!;
@@ -27,9 +33,19 @@ export function accessibleVenueRoute(
       const access = evaluateZoneAccess(venue, zone, actor, {
         at,
         environment: state.narrative,
-        unavailable: (trespassAtDestination && zone.closed) || (!preparing && zoneClosed(state, venue, zone)),
+        unavailable: (!!scheduled && zone.closed) || (!preparing && zoneClosed(state, venue, zone)),
       });
-      if (!access.allowed && !(trespassAtDestination && next === targetId && isTrespassReason(access.reason))) continue;
+      if (
+        !access.allowed &&
+        !(
+          scheduled === "trespass" &&
+          zone.kind === "restricted" &&
+          venue.access &&
+          zone.access &&
+          isTrespassReason(access.reason)
+        )
+      )
+        continue;
       reachable.add(next);
       queue.push(next);
     }

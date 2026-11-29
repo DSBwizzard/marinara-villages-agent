@@ -38,7 +38,13 @@ export function planRoutineDays(state: VillageState, now: Date): void {
       }
       if (agenda.plannedDays[key]) {
         if (offset > 0)
-          agenda.plannedDays[key] = validateRoutineDay(ordinaryAgendaBlocksFor(agenda, date), resident, state, date);
+          agenda.plannedDays[key] = validateRoutineDay(
+            ordinaryAgendaBlocksFor(agenda, date),
+            resident,
+            state,
+            date,
+            true,
+          );
         continue;
       }
       const blocks = validateRoutineDay(
