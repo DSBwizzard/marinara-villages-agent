@@ -815,7 +815,7 @@ try {
   await restart(baseline);
   const validKeep = {
     id: "news",
-    for: ["player"],
+    for: ["aqua"],
     class: "information",
     text: "The harbour workshop is open.",
     source: [{ segment: "news" }],

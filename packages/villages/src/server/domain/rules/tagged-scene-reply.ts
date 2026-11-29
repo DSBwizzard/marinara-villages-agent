@@ -23,7 +23,7 @@ export const TAGGED_SCENE_FORMAT = [
 const effectLabel = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/u;
 const isEffectLabel = (value: unknown): value is string =>
   typeof value === "string" && value !== "self" && effectLabel.test(value);
-const controlPrefix = /^\s*!?\s*(keep|command|visit|cue|memory)(?:[\s:\]]|$)/iu;
+const controlPrefix = /^\s*!?\s*(keep|command|visit|cue)(?:[\s:\]]|$)/iu;
 const actionPrefix = /^\s*!?\s*(action)(?=[ \t]+[+-]?\d)/iu;
 const quotedSpeakerHeader = /^([^:\r\n]{1,100}):\s*(["“].*["”])$/u;
 const namedSpeakerHeader = /^([^:\r\n]{1,100}):[ \t]+(\S.*)$/u;
@@ -191,6 +191,15 @@ export function decodeTaggedSceneReply(
   for (const value of content.split(/\r?\n/u)) {
     const line = value.trim();
     if (!line) continue;
+    const memoryTag = readset.memoryLinks?.length ? /^\[memory\]\s*:\s*(.*)$/iu.exec(line) : null;
+    if (memoryTag) {
+      const alias = memoryTag[1];
+      if (/^m:[0-9a-f]{12}$/u.test(alias)) {
+        if (anchor?.kind === "dialogue" && !anchor.memoryLink) anchor.memoryLink = alias;
+        continue;
+      }
+      if (!speakers.has("memory") && !resolveAlias("memory")) continue;
+    }
     if (line.startsWith("```")) break;
     const pendingCrossing =
       readset.groundedEntrance && anchor && anchor === crossingAnchor && !anchor.text ? anchor : undefined;
@@ -203,7 +212,6 @@ export function decodeTaggedSceneReply(
     if (!header) {
       if (pendingCrossing) break;
       const malformed = line.startsWith("[") && reservedControl(line.slice(1));
-      if (malformed === "memory") continue;
       if (malformed && malformed !== "action") {
         issue = "invalid_private_record";
         break;
@@ -226,17 +234,6 @@ export function decodeTaggedSceneReply(
     const text = nestedIntroduction ? body.slice(introductionTag.length).trimStart() : (misplacedScope?.[2] ?? body);
     const control = speaker?.trim().toLowerCase();
     const reserved = reservedControl(speaker ?? "");
-    if (reserved === "memory") {
-      if (
-        control === "memory" &&
-        !meta.length &&
-        anchor?.kind === "dialogue" &&
-        !anchor.memoryLink &&
-        /^m:[0-9a-f]{12}$/u.test(text)
-      )
-        anchor.memoryLink = text;
-      continue;
-    }
     if (reserved && reserved !== "action") {
       if (pendingCrossing && reserved !== "command") break;
       if (control !== reserved || meta.length) {

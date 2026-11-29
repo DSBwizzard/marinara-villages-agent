@@ -61,6 +61,8 @@ import {
 
 import { sharedCharacterMemories } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 
+import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
+
 const at = "2026-11-09T12:00:00.000Z";
 function fixture(beforeRead?: () => void | Promise<void>, modelId = "fixture") {
   const state = { ...defaultVillageState(), seed: "world", setupAt: at, foundedAt: at };
@@ -2168,6 +2170,10 @@ await runCase("narration-writing/shared-memory", async () => {
   const empty = await turn("no-memory-link", "[Mara]: How can I help?");
   assert(!fPrompt().includes(instruction));
   assert.equal(empty.readset.memoryLinks, undefined);
+  const older = structuredClone(empty.readset);
+  older.source.scene.participants = older.source.scene.participants.map((person) => ({ ...person, name: "Memory" }));
+  const named = decodeTaggedSceneReply("[Memory]: I brought it.", older);
+  assert.equal((named.value?.segments as { text: string }[])[0].text, "I brought it.");
   retainNativeFact(
     f.state,
     {
