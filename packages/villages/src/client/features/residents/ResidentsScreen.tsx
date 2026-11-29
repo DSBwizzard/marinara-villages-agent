@@ -34,7 +34,6 @@ export function ResidentsScreen({
     busy,
     error,
     explorationReturnTab,
-    forgetMemory,
     loadMemoryLibrary,
     memoryLibrary,
     openMenu,
@@ -325,7 +324,6 @@ export function ResidentsScreen({
                   library={memoryLibrary}
                   busy={busy}
                   onQuery={(query, signal) => loadMemoryLibrary(signal, query)}
-                  onForget={(entry, knower) => memoryLibrary && void forgetMemory(entry, [knower], memoryLibrary)}
                 />
               </div>
             ),

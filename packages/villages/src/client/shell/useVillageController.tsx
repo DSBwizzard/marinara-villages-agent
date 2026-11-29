@@ -76,7 +76,6 @@ import { useProjectsState } from "../features/projects/useProjectsState.js";
 import { useRepairController } from "../features/repair/useRepairController.js";
 import {
   useApplyVillagerRefresh,
-  useForgetMemory,
   useLoadAgendas,
   useLoadMemoryLibrary,
   usePreviewVillagerRefresh,
@@ -577,8 +576,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setMemoryLibrary,
     worldScope: snapshot?.worldScope ?? "",
   });
-
-  const forgetMemory = useForgetMemory({ loadMemoryLibrary, setBusy, setError });
 
   /**
    * Read what each villager is privately after.
@@ -1337,7 +1334,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     exploreSheet,
     focusedProjectId,
     projectsController,
-    forgetMemory,
     foundVillage,
     generateSetupImage,
     generateSetupTownMap,

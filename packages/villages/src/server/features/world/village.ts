@@ -16,9 +16,3 @@ export async function buildVillageMemories(...args: Parameters<WorldCoordination
 export async function readVillageMemoryEvidence(...args: Parameters<WorldCoordination["readVillageMemoryEvidence"]>) {
   return binding.get().readVillageMemoryEvidence(...args);
 }
-export async function forgetMemory(...args: Parameters<WorldCoordination["forgetMemory"]>) {
-  return binding.get().forgetMemory(...args);
-}
-export async function correctMemory(...args: Parameters<WorldCoordination["correctMemory"]>) {
-  return binding.get().correctMemory(...args);
-}

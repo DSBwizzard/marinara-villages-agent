@@ -890,7 +890,6 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     // observe/write the clock or decode the same large authority record twice.
     readVillageAuthority: (options) => villageRepository.readAuthority({ ...options, memories: true }),
     // Manual history edits preserve current mechanics and do not reconcile the world.
-    mutateMemoryAuthority: (update) => villageRepository.mutateAuthority(update, { memories: true }),
     reconcileNarrative: narrative.reconcile,
     reconcileWeeklyAgenda: weeklyAgenda.reconcile,
     settleResidentAttendance: residentPlanning.settleAttendance,

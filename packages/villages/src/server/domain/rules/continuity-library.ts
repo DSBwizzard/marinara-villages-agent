@@ -141,6 +141,7 @@ export function continuityWishes(state: VillageState, actorId: string, inspectio
 
 export type MemoryQuery = {
   inspection?: boolean;
+  hideForgotten?: boolean;
   characterId?: string;
   query?: string;
   limit?: number;
@@ -604,7 +605,11 @@ export function continuityMemoryLibrary(state: VillageState, input: MemoryQuery,
   const terms = recallTerms(query);
   const rows = projections(state, holder, input.inspection === true, at)
     .map((row) => row.entry)
-    .filter((row) => input.inspection || ["experience", "information", "open-matter"].includes(row.kind))
+    .filter(
+      (row) =>
+        (!input.hideForgotten || !row.forgotten) &&
+        (input.inspection || ["experience", "information", "open-matter"].includes(row.kind)),
+    )
     .filter((row) =>
       terms.every((term) =>
         (row.text + " " + row.subjects.map((subject) => subject.name).join(" "))

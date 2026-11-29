@@ -232,7 +232,7 @@ Memories keep meaningful experiences, information, and open matters. Each belong
 
 The People overview and Venues page show each person's currently assigned home and workplaces. These public assignments update when they change; Memory corrections and Forget do not change them. Private Zones, current presence and schedules remain separate.
 
-The Memories page starts with your Persona and loads entries in batches. **Inspect** can show retained evidence and another person's continuity, including perspectives, Wishes, motivations and commitments. **Forget** suppresses a selected person's existing account; **Correct** changes its wording for selected people who already know it. These actions do not change physical gameplay facts or native permissions, teach new people, or rewrite admitted requests or earlier dialogue.
+The Memories page starts with your Persona and loads entries in batches. **Inspect** shows retained evidence and another person's active continuity, including perspectives, Wishes, motivations and commitments. To add, correct or forget a Memory, use **REPAIR → People**. Forget suppresses a selected person's existing account. Correct changes its wording for selected people who already know it. Both preserve earlier dialogue, physical gameplay facts and native permissions.
 
 ## Repair your world
 
