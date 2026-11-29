@@ -487,21 +487,23 @@ export function RoomPanel({
           : [],
     [room.liveReplyId, room.lines, fallbackLine],
   );
-  if (replyId && room.replyWarning)
+  if (replyId && room.replyWarning) {
+    const diagnostic = sceneFailureDiagnostic(room.replyWarningDiagnostic);
     errorItems.push({
       id: "optional:" + replyId,
       title: "Scene detail",
       message:
         room.replyWarning === "expression"
           ? "Couldn’t show the expression."
-          : sceneFailureDiagnostic(room.replyWarningDiagnostic)?.checks.some(
-                ({ code, path }) => code === "required_field_missing" && path[0] === "for",
-              )
-            ? "Skipped a continuity update because it lacked required fields."
-            : "Skipped an update that didn’t pass Scene checks.",
+          : diagnostic?.checks.some(({ code }) => code === "memory_source_ineligible")
+            ? "Skipped a Memory whose source was ineligible for recall. The reply was saved."
+            : diagnostic?.checks.some(({ code, path }) => code === "required_field_missing" && path[0] === "for")
+              ? "Skipped a continuity update because it lacked required fields."
+              : "Skipped an update that didn’t pass Scene checks.",
       publishedWarning: room.replyWarning,
-      diagnostic: room.replyWarningDiagnostic,
+      diagnostic,
     });
+  }
   const replyKey = JSON.stringify([worldScope, room.id, room.zoneArrivalId, replyId]);
   const steps = useMemo(
     () =>

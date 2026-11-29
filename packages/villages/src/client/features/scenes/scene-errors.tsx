@@ -11,7 +11,9 @@ export type SceneErrorItem = SceneErrorReportItem & {
 
 /** Presentation only. Opening details never starts recovery, replay or generation. */
 export function SceneErrorChip({ items, open, onOpen }: SceneChipProps) {
-  const label = "Scene errors";
+  const kind = items.every((item) => item.publishedWarning) ? "notice" : "error";
+  const label = "Scene " + kind + "s";
+  const countLabel = items.length + " Scene " + kind + (items.length === 1 ? "" : "s");
   const id = useId();
   const anchor = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -55,18 +57,18 @@ export function SceneErrorChip({ items, open, onOpen }: SceneChipProps) {
         ref={trigger}
         type="button"
         className={`${tag}-scene-error-trigger`}
-        aria-label={`${items.length} Scene ${items.length === 1 ? "error" : "errors"}`}
+        aria-label={countLabel}
         aria-expanded={open}
         aria-controls={id}
         onClick={() => onOpen(!open)}
       >
         <span className={`${tag}-scene-error-icon`} aria-hidden="true">
-          !
+          {kind === "notice" ? "i" : "!"}
         </span>
         <span aria-hidden="true">{items.length}</span>
       </button>
       <span className={`${tag}-visually-hidden`} role="status">
-        {`${items.length} Scene ${items.length === 1 ? "error" : "errors"}. Open the error chip for details.`}
+        {countLabel}. Open for details.
       </span>
       {open ? (
         <section id={id} className={`${tag}-scene-error-panel`} aria-label={label}>
@@ -109,7 +111,7 @@ export function SceneErrorChip({ items, open, onOpen }: SceneChipProps) {
             </div>
           ))}
           <div className={`${tag}-scene-error-detail`}>
-            <CopyErrorReport report={anonymousSceneErrorReport(items)} />
+            <CopyErrorReport report={anonymousSceneErrorReport(items)} kind={kind} />
           </div>
         </section>
       ) : null}

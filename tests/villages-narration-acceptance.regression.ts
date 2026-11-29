@@ -34,6 +34,8 @@ import {
   type NarrationPublication,
 } from "../packages/villages/src/server/domain/rules/narration-acceptance.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
+import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
+import { describeSceneReplyValidation } from "../packages/villages/src/server/features/scenes/error-details.js";
 import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
 import {
@@ -195,6 +197,60 @@ await runCase("narration-acceptance/redesign-evidence", () => {
   const replay = acceptNarrationContinuity(f.state, publication, "fresh-initial", later);
   assert.equal(replay.replayed, true);
   assert.equal(f.state.episodes.records.length, 1);
+  const diagnostic = describeSceneReplyValidation({
+    acceptance: { status: "applied", rejected: outcome.rejected },
+  } as Parameters<typeof describeSceneReplyValidation>[0]);
+  assert.deepEqual(diagnostic?.checks, [{ code: "memory_source_ineligible", path: ["source"] }]);
+
+  for (const [input, eligible, distant = false] of [
+    [`*I wave.* "${said}" (I think about a hidden stash.)`, true],
+    [`I privately think "${said}"`, false],
+    [`*I privately repeat ${said}* "${said}"`, false],
+    [`"${said}"`, false, true],
+  ] as const) {
+    const tagged = fixture(input);
+    if (distant) tagged.scene.sceneAttendance!.occupants[0].zoneId = "exterior";
+    const saved = tagged.publication({}, "tagged-exact-input");
+    saved.readset.taggedSceneReply = true;
+    saved.readset.playerNavigation = "explicit";
+    saved.readset.source.classifyPlayerSpeech = true;
+    const reply = [
+      distant ? "Narration: Rain taps against the window." : `[${tagged.id}]: I'll bring some cups.`,
+      "[memory]: " + JSON.stringify({ for: tagged.id, text: said, source: "input" }),
+    ].join("\n");
+    const parsed = decodeTaggedSceneReply(reply, saved.readset).value;
+    assert.ok(parsed);
+    saved.raw = parsed;
+    saved.responseDigest = memoryHash(reply);
+    const result = acceptNarrationContinuity(tagged.state, saved, "tagged-exact-input", later);
+    assert.equal(result.held, false);
+    assert.equal(result.episode?.segments.length, 1);
+    assert.equal(result.rejected.length, eligible ? 0 : 1, input);
+    assert.equal(tagged.state.continuity.records.length, eligible ? 1 : 0, input);
+    if (!eligible) continue;
+    const [version] = tagged.state.continuity.versions;
+    assert.equal(version.text, said);
+    assert.equal(version.sources[0].unitId, "input");
+    assert.equal(version.sources[0].excerpt, said);
+    assert.deepEqual(
+      version.sources[0].perceptions.map(({ actorId }) => actorId),
+      [tagged.id],
+    );
+    const holder = continuityActor(tagged.state, tagged.id)!;
+    const accepted = result.episode!;
+    assert.deepEqual(actorEpisodeView(accepted, tagged.state.continuity, holder, tagged.state.episodes)?.segments, []);
+    const record = tagged.state.continuity.records[0];
+    const key = continuityHolderKey(holder);
+    tagged.state.continuity = protectContinuity(
+      tagged.state.continuity,
+      { id: record.id, recordRevision: record.revision, heads: { [key]: record.heads[key].revision } },
+      [holder],
+      "forget-exact-input",
+      later,
+      { forget: true },
+    );
+    assert.deepEqual(actorEpisodeView(accepted, tagged.state.continuity, holder, tagged.state.episodes)?.input, []);
+  }
 });
 
 await runCase("narration-acceptance/visitor-introduction", () => {

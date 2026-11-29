@@ -20,8 +20,12 @@ Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText(
 }}});
 function App(){
   const [open,setOpen]=useState(false);
+  const notice = document.getElementById('root').dataset.warning === 'true';
   return <><style>{VILLAGES_SCENE_STYLES}</style><div style={{position:'relative',margin:16}}>
-    <SceneErrorChip open={open} onOpen={setOpen} items={[
+    <SceneErrorChip open={open} onOpen={setOpen} items={notice ? [{
+      id:'optional',title:'Scene detail',message:'The reply was saved.',publishedWarning:'detail',
+      diagnostic:{rejected:1,checks:[{code:'memory_source_ineligible',path:['source']}]}},
+    ] : [
       {id:'private-scene-id',title:'Breakwater Bungalow',message:'A line can be at most 4000 characters.',
         trace:{action:'send',request:'POST /api/villages/rooms/turn',status:400,code:'SCENE_MESSAGE_TOO_LONG',elapsedMs:8}},
       {id:'private-request',title:'Private name',message:'The Scene response was not complete JSON. Hide raw response.',
@@ -69,6 +73,22 @@ await withBrowser(browser, async () => {
     });
     await copy.click();
     await expect(panel.getByRole("textbox", { name: "Error report" })).toHaveValue(report);
+    await page.evaluate(() => {
+      document.getElementById("root").remove();
+      const replacement = document.createElement("div");
+      replacement.id = "root";
+      replacement.dataset.warning = "true";
+      document.body.append(replacement);
+      window.failCopy = false;
+    });
+    await page.addScriptTag({ content: built.outputFiles[0].text });
+    await page.getByRole("button", { name: "1 Scene notice", exact: true }).click();
+    const notice = page.getByRole("region", { name: "Scene notices", exact: true });
+    await expect(notice.getByText("The reply was saved.")).toBeVisible();
+    await notice.getByRole("button", { name: "Copy notice report", exact: true }).click();
+    await expect(notice.getByText("Notice report copied.")).toBeVisible();
+    assert.match(await page.evaluate(() => window.report), /Validator: memory_source_ineligible at source/);
+    await page.screenshot({ path: `.build-tmp/scene-errors/notices-${width}.png` });
     await page.close();
   }
 });

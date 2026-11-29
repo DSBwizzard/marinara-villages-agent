@@ -143,6 +143,18 @@ const heldReport = anonymousSceneErrorReport([
   },
 ]);
 assert.match(heldReport, /Operation code: missing_result\nPhase: reply validation\nValidator details: unavailable/);
+const optionalReport = anonymousSceneErrorReport([
+  {
+    id: "optional",
+    title: "Scene detail",
+    message: "Private Scene text",
+    publishedWarning: "detail",
+    diagnostic: { rejected: 1, checks: [{ code: "memory_source_ineligible", path: ["source"] }] },
+  },
+]);
+assert.match(optionalReport, /^Villages Scene notice report/);
+assert.match(optionalReport, /Validator: memory_source_ineligible at source/);
+assert.doesNotMatch(optionalReport, /Validator details: unavailable|Private Scene text/);
 const directFailure = sceneFailure(
   new VillageApiError("Private model text", 502, undefined, {
     failureCause: "invalid_reply",

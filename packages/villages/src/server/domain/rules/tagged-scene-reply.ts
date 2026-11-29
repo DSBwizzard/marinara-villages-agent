@@ -15,7 +15,7 @@ export const TAGGED_SCENE_FORMAT = [
   "Use the turn's narration format when supplied. Otherwise, for a narration-only reply write plain prose, and when mixing narration, dialogue or effects use Narration: text or [speaker-id]: spoken text. Use one Scene beat per line. A unique displayed speaker name also works in brackets. Omit code fences.",
   "Put each character's actual words on their own speaker line, even for a brief greeting amid an action. Describe the action in its own beat, then write [speaker-id]: Come in.",
   "[speaker-id] [whisper recipient-id]: text and [speaker-id] [shout]: text are optional. Put an aside on its own speaker line immediately after its main line. Use this two-line form.\n[speaker-id]: I'll be there.\n[speaker-id] [aside]: If I can find my boots.",
-  'An optional personal Memory is [memory]: {"for":"resident-id","text":"One remembered detail.","source":"h:ref"}. Omit source to cite the preceding witnessed beat. Use a fitted ref for earlier evidence.',
+  'For exact words the Player just spoke, use [memory]: {"for":"resident-id","text":"The exact spoken words, without quotation marks.","source":"input"}. The resident must have heard those words. For an earlier known detail, use [memory] with a fitted "h:" source. Omit source only for an independently witnessed preceding beat. Generated reactions that could draw on private information are ineligible. Leave out the Memory when the source is uncertain.',
   "Put each lasting proposal on its own [keep]: {…} or [command]: {…} line. These lines are private. Write any prose that asserts a lasting change as [!speaker-id]: text or Narration!: text immediately before its proposal.",
   "The game binds a proposal to the preceding beat. Commands get their anchor and default evidence from that beat. A keep may supply explicit evidence for other events.",
   "When a speaker recalls supplied earlier evidence, cite its exact ref in a private [recall h:ref] tag after the speaker ID. Use only refs the speaker knows.",
@@ -209,7 +209,7 @@ export function decodeTaggedSceneReply(
         record.text.length <= 600 &&
         (record.source === undefined
           ? Boolean(anchor?.text)
-          : typeof record.source === "string" && record.source.startsWith("h:"))
+          : record.source === "input" || (typeof record.source === "string" && record.source.startsWith("h:")))
       ) {
         let id: string;
         do id = "memory-" + ++effectIndex;
@@ -222,10 +222,12 @@ export function decodeTaggedSceneReply(
           text: record.text,
           independent: true,
           source: [
-            record.source ?? {
-              segment: anchor!.id,
-              ...(anchor!.kind === "narration" ? { perceive: { kind: "seen", by: [record.for] } } : {}),
-            },
+            record.source === "input"
+              ? { input: record.text, ground: { kind: "spoken", to: [record.for], at: "start" } }
+              : (record.source ?? {
+                  segment: anchor!.id,
+                  ...(anchor!.kind === "narration" ? { perceive: { kind: "seen", by: [record.for] } } : {}),
+                }),
           ],
         });
       }
