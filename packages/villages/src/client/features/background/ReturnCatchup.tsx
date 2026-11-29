@@ -321,7 +321,10 @@ export function ReturnCatchup({
         .villages-catchup-task p, .villages-catchup-card > p { margin:0; }
         .villages-catchup-task .villages-catchup-reason { font-size:.92em; }
         .villages-catchup-card .villages-catchup-reason:has(>button) { display:grid; gap:.3em; }
-        .villages-catchup-card .villages-catchup-reason > button { justify-self:start; max-width:100%; }
+        .villages-catchup-card .villages-catchup-reason > button {
+          justify-self:start; max-width:100%; min-height:44px; padding:.35em .7em;
+          border:1px solid #a87886; border-radius:.6rem; background:#453141; color:inherit; font:inherit;
+        }
         .villages-catchup-card progress {
           appearance:none; border:0; border-radius:1rem; width:100%; height:clamp(.46rem,1.28vw,1.12rem);
           background:#8a6676; overflow:hidden;
