@@ -5,15 +5,20 @@ import type { NarrativeCondition } from "../models/narrative-model.js";
 import type { ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
 import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { VenueScene } from "../models/scene-model.js";
-import { readNarrativeDevelopment, applyNarrativeDevelopment } from "./narrative-development.js";
+import {
+  readNarrativeDevelopment,
+  applyNarrativeDevelopment,
+  ensureNarrative,
+  mergeNarrativeAfter,
+} from "./narrative-development.js";
 import type { narrationCircumstanceFields } from "./narration-command-contract.js";
-import { reserveSceneNarrative } from "./scene-narrative.js";
+import { reserveSceneNarrative, SCENE_ZONE_FOLLOW_UP_PREFIX } from "./scene-narrative.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { narrationPositions, narrationWitnesses, type NarrationSourceContext } from "./narration-sources.js";
 import { activeNarrativeConditions } from "./narrative-environment.js";
 import { sceneContinuityView } from "./scene-continuity.js";
 import { currentRoomViews } from "./continuity-retrieval.js";
-import { continuityRootId } from "./continuity.js";
+import { continuityConstraints, continuityRootId } from "./continuity.js";
 import { readContinuityProposal } from "./narration-contract.js";
 import { asRecord } from "./coerce.js";
 import { findLocation } from "./places.js";
@@ -22,6 +27,95 @@ import { evaluateZoneAccess } from "./venue-access.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 
 type Command = z.infer<z.ZodObject<typeof narrationCircumstanceFields>>;
+
+/** An unfinished observation uses the existing situation history and review allowance when it is revisited. */
+export function applySceneZoneFollowUp(
+  state: VillageState,
+  {
+    situationId,
+    title,
+    summary,
+    status,
+  }: { situationId?: string; title: string; summary: string; status: "active" | "resolved" },
+  readset: NarrationReadset,
+  line: NarrationSourceContext["lines"][number],
+  sources: ContinuityEvidence[],
+  receiptId: string,
+): AcceptedEpisode["commandReceipts"][number] {
+  const room = readset.admission.room;
+  const at = readset.capturedAt;
+  const witnesses = narrationWitnesses(sources, ["sight"]);
+  const venue = room && findLocation(state, room.placeId);
+  const zone = venue && venueZones(venue).find(({ id }) => id === room.zoneId);
+  memoryRequire(
+    readset.taggedSceneReply &&
+      readset.zoneFollowUps &&
+      room &&
+      venue &&
+      zone &&
+      !zoneClosed(state, venue, zone) &&
+      room.placeId === readset.source.scene.placeId &&
+      line.zoneId === room.zoneId &&
+      line.kind === "narration" &&
+      sources.length === 1 &&
+      sources[0].unitId === line.id &&
+      sources[0].kind === "observation" &&
+      witnesses.includes("player"),
+    "a Zone follow-up needs the current observed result in its admitted Zone",
+  );
+  memoryRequire(
+    !continuityConstraints(state.continuity, [room]).some(
+      ({ forbidden }) => forbidden.includes(title) || forbidden.includes(summary),
+    ),
+    "the Zone follow-up would restore protected text",
+  );
+  const prior = situationId && state.narrative?.situations.find(({ id }) => id === situationId);
+  memoryRequire(
+    situationId
+      ? prior &&
+          prior.status === "active" &&
+          prior.scope === "zone" &&
+          prior.targets.length === 1 &&
+          prior.targets[0].venueId === room.placeId &&
+          prior.targets[0].zoneId === room.zoneId &&
+          readset.zoneFollowUps.some(({ id, revision }) => id === prior.id && revision === prior.revision)
+      : status === "active",
+    "the offered local Zone follow-up changed or was unavailable",
+  );
+  const narrative = ensureNarrative(state, at);
+  const situation = {
+    id: prior ? prior.id : SCENE_ZONE_FOLLOW_UP_PREFIX + receiptId,
+    scope: "zone" as const,
+    targets: [{ venueId: room.placeId, zoneId: room.zoneId }],
+    revision: (prior ? prior.revision : 0) + 1,
+    title,
+    summary,
+    status,
+    updatedAt: at,
+  };
+  const after = { situations: [situation], conditions: [] };
+  mergeNarrativeAfter(narrative, after);
+  narrative.revision++;
+  narrative.receipts.push({
+    id: receiptId,
+    at,
+    sourceId: readset.source.episodeId,
+    source: "scene",
+    occurrence: line.content.slice(0, 1200),
+    after,
+    resultFingerprint: memoryHash([situation, sources[0].id]),
+  });
+  return {
+    id: receiptId,
+    kind: "circumstance",
+    targetId: situation.id,
+    revision: situation.revision,
+    text: JSON.stringify({ at, situation: { title, summary, status }, conditions: [] }),
+    circumstance: { summary, status },
+    witnesses,
+    observedBy: witnesses,
+  };
+}
 
 function retainedRepairEntries(state: VillageState, condition: NarrativeCondition) {
   for (const origin of state.narrative?.receipts ?? []) {

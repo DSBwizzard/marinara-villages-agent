@@ -144,6 +144,11 @@ const saved = z
             agendaOptions.optional().safeParse(row.agendaOptions).success &&
             agendaVenues.optional().safeParse(row.agendaVenues).success &&
             repairs.safeParse(row.repairs).success &&
+            z
+              .array(z.object({ id, revision: z.number().int().positive().safe() }).strict())
+              .optional()
+              .safeParse(row.zoneFollowUps).success &&
+            (row.recordedWitnessKeeps === undefined || row.recordedWitnessKeeps === true) &&
             (row.circumstance === null || row.circumstance?.source === "scene") &&
             row.source?.scene?.version === 5 &&
             typeof row.source.seed === "string" &&

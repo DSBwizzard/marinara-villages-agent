@@ -326,8 +326,10 @@ export function decodeTaggedSceneReply(
         id = suppliedId;
       ids.add(id);
       const requires = proposal?.requires;
+      const witnessedKeep = readset.recordedWitnessKeeps && control === "keep" && proposal?.for === "witnesses";
       const invalid =
         (suppliedId !== undefined && id !== suppliedId) ||
+        (witnessedKeep && proposal.source !== undefined) ||
         (requires !== undefined &&
           (!Array.isArray(requires) || requires.length > 8 || !requires.every(isEffectLabel))) ||
         (proposal?.independent !== undefined && proposal.independent !== true);
@@ -407,7 +409,7 @@ export function decodeTaggedSceneReply(
         effect.source ??= [
           {
             segment: anchor.id,
-            ...(anchor.kind === "narration" ? { perceive: { kind: "seen", by: ["player"] } } : {}),
+            ...(anchor.kind === "narration" && !witnessedKeep ? { perceive: { kind: "seen", by: ["player"] } } : {}),
           },
         ];
       }
@@ -857,7 +859,10 @@ export function pruneTaggedSceneReply(
           (row) =>
             row.at === beat.id &&
             excluded.has(String(row.id)) &&
-            (row.type === "move" || row.type === "depart" || (row.type === undefined && beat.kind === "narration")),
+            (row.type === "move" ||
+              row.type === "depart" ||
+              row.type === "zone.follow-up" ||
+              (row.type === undefined && beat.kind === "narration")),
         ),
     );
     const next = retained.filter(

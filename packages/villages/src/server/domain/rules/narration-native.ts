@@ -40,7 +40,8 @@ import {
 import { narrationWitnesses, narrationPositions, narrationCommunication } from "./narration-sources.js";
 import { captureSceneLayout } from "./scene-layout.js";
 import { findLocation, findNpc } from "./places.js";
-import { applyNarrationCircumstance, applyNarrationRepair } from "./narration-circumstance.js";
+import { applyNarrationCircumstance, applyNarrationRepair, applySceneZoneFollowUp } from "./narration-circumstance.js";
+import { SCENE_ZONE_FOLLOW_UP_PREFIX } from "./scene-narrative.js";
 import { nativeCommand, readNarrationNativeCommand } from "./narration-command-contract.js";
 import { projectSpeechContext } from "./project-interpretation.js";
 import { applyNarrationAccess, assertNarrationDecision, narrationAccessScopes } from "./narration-access.js";
@@ -350,6 +351,16 @@ export function prepareNarrationNative(
     )
       memoryRequire(!readset.visitorIds?.includes(command.by), "the deciding character was a Visitor in this exchange");
     const receiptId = "native-" + memoryHash([readset.source.episodeId, effect.id]).slice(0, 40);
+    if (command.type === "zone.follow-up") {
+      memoryRequire(
+        !Object.values(native.receipts).some(({ targetId }) => targetId.startsWith(SCENE_ZONE_FOLLOW_UP_PREFIX)),
+        "one Scene reply may save one Zone follow-up",
+      );
+      return {
+        receipt: applySceneZoneFollowUp(candidate, command, readset, context.lines[row.segment], sources, receiptId),
+        sources,
+      };
+    }
     if (command.type === "circumstance") {
       if (!command.situation) {
         return {

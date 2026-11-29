@@ -17,6 +17,34 @@ import {
   type NarrationSourceOwner,
 } from "./narration-sources.js";
 
+/** A new shared fact may use the audience of its exact routed reply beat. */
+export function witnessedSceneKeep(note: Record<string, unknown>, context: NarrationSourceContext) {
+  const ref = Array.isArray(note.source) && note.source.length === 1 ? asRecord(note.source[0]) : {};
+  const segment = typeof ref.segment === "string" ? ref.segment : "";
+  const lineId = Object.hasOwn(context.labels, segment) && context.labels[segment];
+  const line = context.lines.find(({ id }) => id === lineId);
+  memoryRequire(
+    line &&
+      Object.keys(ref).length === 1 &&
+      Object.keys(note).every((key) => ["id", "for", "text", "source", "independent"].includes(key)),
+    "a witnessed memory needs one current Scene beat and a plain new fact",
+  );
+  // Narration records the player's view. Co-location alone gives other characters no sight evidence.
+  const by = context.actors
+    .filter(({ id }) =>
+      line.kind === "narration"
+        ? id === "player" && line.heardBy?.includes(id)
+        : id === line.speakerId || line.heardBy?.includes(id),
+    )
+    .map(({ id }) => id);
+  memoryRequire(by.length, "no admitted witness received the full Scene beat");
+  return {
+    ...note,
+    for: by,
+    source: [{ segment, perceive: { kind: line.kind === "narration" ? "seen" : "words", by } }],
+  };
+}
+
 /** Combine only explicitly cited projections of the same canonical source, never an unprovided audience. */
 function citedSources(values: ContinuityEvidence[]) {
   const result = new Map<string, ContinuityEvidence>();

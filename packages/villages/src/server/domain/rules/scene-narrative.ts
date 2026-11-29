@@ -10,6 +10,7 @@ import { admitNarrative, assertNarrativeAdmission } from "./narrative-developmen
 import { sceneContinuityView } from "./scene-continuity.js";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+export const SCENE_ZONE_FOLLOW_UP_PREFIX = "zone-follow-up:";
 function localFacts(state: VillageState, venueId: string, zoneId: string) {
   const relevant = (row: { venueId: string; zoneId: string }) => row.venueId === venueId && row.zoneId === zoneId;
   return [

@@ -426,7 +426,7 @@ export function createSceneWriting({
               ? SCENE_NARRATION_FORMAT
               : ORDINARY_SCENE_FORMAT,
         tagged
-          ? 'Use [keep] only for requested memories or lasting changes. The game already records routine crossings. After the evidence, write [keep]: {"for":["resident-id"],"text":"Complete lasting meaning."} for the actual knowers. Use class:"commitment" and owner for a promise. For a Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} Use supplied IDs to revise or close meanings. A promise alone leaves a Wish open. Follow Forget and Correct protections. Save lasting Zone changes with for:"room" and no class. For a phrase edit, give replace, before (exact old words), and text (new words).'
+          ? 'Use [keep] for requested memories or lasting changes. The game records routine crossings. After a beat with a new shared fact, write [keep]: {"for":"witnesses","text":"The lasting fact."}. The game uses that beat’s recorded audience. Use explicit holders, class:"commitment" and owner for a promise. For a Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} Use supplied IDs to revise or close meanings. A promise alone leaves a Wish open. Follow Forget and Correct protections. Zone edits use for:"room". Save just the changed physical detail in a short third-person phrase or sentence. Keep the player and live action out of it. For a phrase edit use replace, before (exact old words), and text (new words). A separate temporary detail with a predictable end may use expiresInMinutes.'
           : nativeCommands
             ? SCENE_NARRATION_KEEP
             : scene.visitorIntroduction
@@ -469,6 +469,9 @@ export function createSceneWriting({
           ? tagged
             ? "Put native actions on separate [command] lines. Change access only with a supplied access command."
             : "Propose native actions with commands. Change access only with a supplied access command."
+          : "",
+        tagged && mode === "chat" && !requestedMemory
+          ? 'For a consequential observed event whose outcome stays open, put [command]: {"type":"zone.follow-up","title":"Short label","summary":"One short third-person observation.","status":"active"} after its Narration. The game timestamps it. In a later Scene, a dated note is evidence of what happened then. Use its supplied ID as situationId and status:"resolved" once current narration establishes the outcome, or update the same ID if a new observation still leaves it open. Save lasting physical changes separately in for:"room" keeps.'
           : "",
         taggedReply ? "" : nativeCommands ? NARRATION_RESPONSE : ordinarySceneCitationIds(positions),
         !scene.visitorIntroduction && (!nativeCommands || tagged) ? ordinarySceneKeepSources(tagged || positions) : "",
@@ -786,10 +789,11 @@ export function createSceneWriting({
         ),
       )
       .map((visitor) => visitor.characterId);
+    const { zoneFollowUps, ...retainedReadset } = readset;
     const request: Request = {
       fitted,
       readset: {
-        ...readset,
+        ...retainedReadset,
         ...(scene.visitorIntroduction
           ? { visitorIntroductionFarewell: true as const }
           : { sceneFollowing: 2 as const }),
@@ -806,12 +810,14 @@ export function createSceneWriting({
             }
           : {}),
         ...(tagged && !requestedMemory && readset.repairs.length ? { terminalSceneRepair: true as const } : {}),
+        ...(tagged && mode === "chat" && !requestedMemory ? { zoneFollowUps: zoneFollowUps ?? [] } : {}),
         ...(groundedEntrance ? { groundedEntrance: true as const } : {}),
         ...(tagged
           ? {
               npcSpeakerNames,
               compactSceneDecisions: true as const,
               validateAppointmentAvailability: true as const,
+              recordedWitnessKeeps: true as const,
               relaxedNarrationProse: true as const,
             }
           : {}),
