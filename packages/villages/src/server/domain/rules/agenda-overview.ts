@@ -308,13 +308,15 @@ export function agendaWeek(world: VillageState, actorId: string, now: Date, insp
         ({ startMinute, endMinute, activity, label, purpose, restKind, venueId, zoneId, source }) => {
           const venue = findLocation(world, venueId);
           const zone = venue && zoneId && resolveVenueZone(venue, zoneId);
+          const showZone =
+            zone && (inspect || zone.seen || source === "agreed") && (source !== "seen" || zone.kind !== "exterior");
           return {
             startMinute,
             endMinute,
             activity,
             ...(label ? { label } : {}),
             ...(restingAgendaBlock({ activity, purpose, restKind }) ? { resting: true as const } : {}),
-            ...(venue ? { place: zone && (inspect || zone.seen || source === "agreed") ? zone.name : venue.name } : {}),
+            ...(venue ? { place: showZone ? zone.name : venue.name } : {}),
             ...(source ? { source } : {}),
           };
         },
