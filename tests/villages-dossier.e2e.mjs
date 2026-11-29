@@ -485,7 +485,7 @@ await withBrowser(browser, async () => {
                         : []),
                     ]
                   : index === 1
-                    ? [{ startMinute: 720, endMinute: 721, activity: "Seen here", place: "The Mill", source: "seen" }]
+                    ? [{ startMinute: 960, endMinute: 1020, activity: "Sort maps", place: "The Mill", source: "told" }]
                     : [],
             }),
           ),
@@ -967,7 +967,19 @@ await withBrowser(browser, async () => {
     await expect(overview.getByText("Mara has expressed an interest in talking again.")).toHaveCount(0);
     await expect(overview.getByText("Mara and Eli are friends")).toHaveCount(0);
     await expect(overview.getByText("Learn to swim")).toHaveCount(0);
-    await expect(overview.getByText("Often reads at the Mill")).toBeVisible();
+    await expect(overview.getByText("Often reads at the Mill")).toHaveCount(0);
+    if (exerciseActions) {
+      const planner = overview.getByRole("group", { name: "Day planner", exact: true });
+      await planner.getByRole("button", { name: "Tuesday, Nov 17" }).click();
+      const pm = planner.getByRole("group", { name: "PM", exact: true });
+      await expect(pm.getByRole("button")).toHaveCount(1);
+      const disclosed = pm.getByRole("button", { name: "4:00–5:00 PM, Sort maps, The Mill", exact: true });
+      await expect(disclosed).toBeVisible();
+      await planner.screenshot({ path: resolve(output, `agenda-discoveries-${width}-${height}.png`) });
+      await disclosed.click();
+      await expect(overview.getByRole("status")).toHaveText("4:00–5:00 PM, Sort maps, The Mill");
+      await planner.getByRole("button", { name: "Monday, Nov 16" }).click();
+    }
     if (width === 1440) {
       const planner = overview.getByRole("group", { name: "Day planner", exact: true });
       const maps = planner.getByRole("button", { name: /Review maps/ });
@@ -980,7 +992,6 @@ await withBrowser(browser, async () => {
       await tuesday.click();
       await expect(maps).toHaveCount(0);
       await expect(overview.getByRole("status")).toHaveCount(0);
-      await expect(planner.getByRole("button", { name: "12:00 PM, Seen here, The Mill, Observed" })).toBeVisible();
       await clickCharacterTool(page, "Inspect");
       await expect(tuesday).toHaveAttribute("aria-pressed", "true");
       await monday.click();
@@ -1256,6 +1267,7 @@ await withBrowser(browser, async () => {
     await chooseSection("Venues");
     await expect(profile.getByText(/Agenda destination/)).toHaveCount(0);
     await chooseSection("Relationships");
+    await expect(profile.getByText("Often reads at the Mill")).toHaveCount(0);
     const relationshipCards = profile.locator(".villages-relationship-scores > article");
     await expect(relationshipCards).toHaveCount(2);
     await expect(relationshipCards.nth(0).getByText("Rowan", { exact: true })).toHaveCount(0);

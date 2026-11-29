@@ -6,17 +6,15 @@ const dayLabel = (date: string) =>
   new Intl.DateTimeFormat(undefined, { timeZone: "UTC", month: "short", day: "numeric" }).format(
     new Date(date + "T12:00:00Z"),
   );
-const sourceLabel = { told: "Told you", seen: "Observed", agreed: "Agreed with you" };
 type Block = AgendaWeek["days"][number]["blocks"][number] & { note?: string };
 const periods = ["AM", "PM"] as const;
 const periodOf = (minute: number) => (minute % 1440 < 720 ? "AM" : "PM");
 const clockLabel = (minute: number) => `${Math.floor(minute / 60) % 12 || 12}:${String(minute % 60).padStart(2, "0")}`;
 
-function blockTime({ source, startMinute, endMinute }: Block, includePeriod = false) {
+function blockTime({ startMinute, endMinute }: Block, includePeriod = false) {
   const startPeriod = periodOf(startMinute);
   const endPeriod = periodOf(endMinute);
   const start = clockLabel(startMinute);
-  if (source === "seen") return includePeriod ? `${start} ${startPeriod}` : start;
   const end = clockLabel(endMinute);
   if (includePeriod && startPeriod !== endPeriod) return `${start} ${startPeriod}–${end} ${endPeriod}`;
   return `${start}–${end}${includePeriod ? ` ${endPeriod}` : ""}`;
@@ -94,7 +92,7 @@ export function AgendaPlanner<T extends Block>({
                     block.activity,
                     block.place,
                     block.note,
-                    block.source && sourceLabel[block.source],
+                    block.source === "agreed" ? "Agreed with you" : undefined,
                   ]
                     .filter(Boolean)
                     .join(", ")}
@@ -119,7 +117,7 @@ export function AgendaPlanner<T extends Block>({
             visibleSelection.activity,
             visibleSelection.place,
             visibleSelection.note,
-            visibleSelection.source && sourceLabel[visibleSelection.source],
+            visibleSelection.source === "agreed" ? "Agreed with you" : undefined,
           ]
             .filter(Boolean)
             .join(", ")}
@@ -197,7 +195,7 @@ const agendaStyles = `
 @container village-desk (max-width:700px){
  .${P}-planner-day{grid-template-columns:1fr}
  .${P}-planner-period+.${P}-planner-period{border-inline-start:0;padding:4px 0 0}
- .${P}-day-planner .${P}-planner-dates button,.${P}-day-planner button.${P}-planner-block{min-height:44px}
+  .${P}-day-planner .${P}-planner-dates button,.${P}-day-planner button.${P}-planner-block{min-height:44px}
  .${P}-planner-dates button span{display:block}
 }
 `;

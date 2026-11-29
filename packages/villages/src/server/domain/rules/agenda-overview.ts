@@ -149,12 +149,12 @@ function knownAgenda(world: VillageState, actorId: string, now: Date) {
     player,
     now.toISOString(),
     continuityProtectionUnits(world.continuity, player, episodeSourceGraph(world.episodes.records, player)),
-  ).flatMap<{ id: string; time: AgendaTime; activity: string; source: "told" | "seen" | "agreed" }>((row) => {
+  ).flatMap<{ id: string; time: AgendaTime; activity: string; source: "told" | "agreed" }>((row) => {
     const offer = row.offer && world.continuity.records.find((record) => record.id === row.id)?.offer;
     const fact = offer
       ? world.continuity.versions.find((version) => version.id === offer.termsVersionId)?.agenda
       : row.version.agenda;
-    if (!fact || row.repaired || row.version.closed || fact.actorId !== actorId) return [];
+    if (!fact || fact.kind === "seen" || row.repaired || row.version.closed || fact.actorId !== actorId) return [];
     if (fact.kind !== "offer")
       return row.version.about.some((subject) => subject.id === actorId && subject.incarnation === actor.incarnation)
         ? [{ ...fact, id: row.id, source: fact.kind }]
@@ -275,7 +275,7 @@ export function agendaWeek(world: VillageState, actorId: string, now: Date, insp
         label?: string;
         purpose?: VillageAgendaBlock["purpose"];
         restKind?: VillageAgendaBlock["restKind"];
-        source?: "told" | "seen" | "agreed";
+        source?: "told" | "agreed";
       })[] =
         inspect || shared
           ? effective.map((block) => {
@@ -519,6 +519,7 @@ export function sceneAgendaEvidence(
       "The player did not hear the resident share this Agenda entry",
     );
   } else {
+    // Older saved Scene replies can still contain sightings.
     const minute = at.getHours() * 60 + at.getMinutes();
     memoryRequire(
       time.date === agendaDateKey(at) &&

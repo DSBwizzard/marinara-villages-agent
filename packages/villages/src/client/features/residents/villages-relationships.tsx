@@ -16,7 +16,7 @@ export type { RelationshipProfile, RelationshipView } from "../../../shared/cont
 type Request = <T>(path: string, options?: RequestInit) => Promise<T>;
 const date = (at: string) => (at ? new Date(at).toLocaleString() : "");
 
-export function RelationshipEntries({
+function RelationshipEntries({
   entries,
   empty = "Nothing shared yet.",
 }: {
@@ -209,6 +209,7 @@ export function VillagesRelationships({
       ) : (
         view.profiles
           .filter((person) => !characterId || person.characterId === characterId)
+          .map((person) => ({ ...person, entries: person.entries.filter((entry) => entry.kind !== "information") }))
           .map((person) => (
             <section key={person.characterId}>
               {!characterId ? <h3>{person.name}</h3> : null}
