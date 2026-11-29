@@ -10,9 +10,21 @@ await withBrowser(browser, async () => {
     ["phone", 390, 844],
   ])
     await runCase("repair-ui/" + name, async () => {
-      const f = await repairBrowserFixture(browser, width, height, { history: 57, extraMemories: 60 }),
+      const f = await repairBrowserFixture(browser, width, height, {
+          history: 57,
+          extraMemories: 60,
+          agendaTrespass: true,
+        }),
         { page } = f;
       await page.getByRole("button", { name: "Repair Nora", exact: true }).click();
+      await f.section("agenda");
+      const trespass = page.getByRole("button", { name: /Look for a keepsake.*Planned trespass/ });
+      await expect(trespass).toBeVisible();
+      assert.equal(
+        await trespass.evaluate((row) => getComputedStyle(row).borderInlineStartColor),
+        "rgb(242, 145, 145)",
+      );
+      await noRepairScroll(page);
       await f.section("memories");
       const search = page.getByRole("searchbox", { name: "Find a memory", exact: true });
       await search.fill("Remote memory 59");

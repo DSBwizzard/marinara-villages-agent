@@ -255,6 +255,13 @@ await runCase("weekly-agenda/trespass-authorization", () => {
   assert.deepEqual(resident.agenda.plannedDays?.[tomorrow], [old]);
   room.access!.memberIds = [];
   assert.equal(applyWeeklyAgenda(world, resident, when, [slot], [choice]), 1);
+  const repair = agendaRepairRecords(world, resident, at).find(({ agenda }) => agenda?.date === tomorrow);
+  assert.equal(repair?.agenda?.blocks.find(({ activity }) => activity === choice.activity)?.trespass, true);
+  assert(
+    !agendaWeek(world, resident.characterId, when, false).days[1]?.blocks.some(
+      ({ activity }) => activity === choice.activity,
+    ),
+  );
   assert.equal(villagePresence(world, 720, date).get(resident.characterId)?.zoneId, room.id);
   let captured = captureSceneAttendance(world, venue.id, date);
   assert.equal(

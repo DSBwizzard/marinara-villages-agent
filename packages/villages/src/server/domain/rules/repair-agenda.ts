@@ -229,6 +229,7 @@ export function agendaRepairRecords(state: VillageState, resident: VillageVillag
           .filter(Boolean)
           .join(", "),
         ...(restingAgendaBlock(block) ? { resting: true as const } : {}),
+        ...(block.trespass ? { trespass: true as const } : {}),
         ...(booking?.source === "appointment" ? { source: "agreed" as const } : {}),
         ...(booking?.source === "project"
           ? { note: "Project reservation" }

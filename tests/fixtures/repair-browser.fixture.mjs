@@ -293,6 +293,9 @@ export async function repairBrowserFixture(browser, width = 1440, height = 900, 
       ],
       blocks: [
         { startMinute: 540, endMinute: 600, activity: "Reading", place: "Willow House", repairIndex: 0 },
+        ...(options.agendaTrespass
+          ? [{ startMinute: 600, endMinute: 660, activity: "Look for a keepsake", place: "Archive", trespass: true }]
+          : []),
         {
           startMinute: 900,
           endMinute: 960,
