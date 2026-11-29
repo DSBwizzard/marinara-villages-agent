@@ -1,4 +1,3 @@
-import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { PersonArrangements } from "../venues/PersonArrangements.js";
 import type { VillageSnapshot } from "../../../shared/contracts/village.js";
 import { request } from "../../shared/api.js";
@@ -29,7 +28,6 @@ export function ResidentsScreen({
   const canLeaveDocument = async () => !documentGuard?.guard.current || (await documentGuard.guard.current());
   const {
     element,
-    agendas,
     applyVillagerRefresh,
     busy,
     error,
@@ -44,7 +42,6 @@ export function ResidentsScreen({
     previewVillagerRefresh,
     refreshBusyId,
     refreshPreviews,
-    rewriteAgenda,
     screen,
     setFocusedProjectId,
     setFocusedRequestId,
@@ -75,7 +72,6 @@ export function ResidentsScreen({
     if (personProfile.actorId.startsWith("npc:")) return null;
     const visitor = snapshot?.visitors?.find((entry) => entry.characterId === personProfile.actorId);
     const person = visitor ?? snapshot?.villagers.find((entry) => entry.characterId === personProfile.actorId);
-    const selectedAgendas = (agendas ?? []).filter((entry) => entry.characterId === personProfile.actorId);
     const relevantVenues: DossierVenue[] = (snapshot?.settings.venues ?? []).map((venue) => {
       const connections: string[] = [];
       const home = (venue.residentIds ?? [venue.occupancy.residentCharacterId]).includes(personProfile.actorId);
@@ -177,46 +173,6 @@ export function ResidentsScreen({
     const wishInspection = (
       <VillagerWishJournal request={request} characterId={personProfile.actorId} prefix={ELEMENT_TAG} inspect />
     );
-    const agendaStatus = selectedAgendas[0]?.agenda;
-    const agendaJob = snapshot?.backgroundWork?.find(
-      ({ kind, subjectId }) => kind === "agenda" && subjectId === personProfile.actorId,
-    );
-    const failedAgendaJob = agendaJob && ["failed", "paused", "interrupted"].includes(agendaJob.status);
-    const agendaFailure = (failedAgendaJob && agendaJob.error) || agendaStatus?.personalizationFailure;
-    const preparingAgenda = agendaJob
-      ? ["queued", "running"].includes(agendaJob.status)
-      : agendaStatus?.personalizationPending && !agendaFailure;
-    const canRetryAgenda = !preparingAgenda && (failedAgendaJob || !!agendaFailure);
-    const failureDetail =
-      agendaJob?.failure?.cause === "output_limit" || agendaFailure?.startsWith("Response reached the output limit")
-        ? "The model’s reply was cut short."
-        : agendaJob?.failure?.cause === "empty_output"
-          ? "The model returned an empty reply."
-          : agendaFailure;
-    const agendaInspection = (
-      <div className={`${ELEMENT_TAG}-agenda-actions${canRetryAgenda ? ` ${ELEMENT_TAG}-dossier-warning` : ""}`}>
-        {canRetryAgenda ? (
-          <div className={`${ELEMENT_TAG}-agenda-warning-copy`}>
-            <ErrorNotice
-              action="agenda"
-              message={failureDetail || "Couldn’t refresh the Agenda."}
-              diagnostic={agendaJob?.supportDiagnostic}
-              outcome={agendaJob?.savedWork ? "held" : undefined}
-            />
-          </div>
-        ) : preparingAgenda ? (
-          <p role="status">Preparing Agenda…</p>
-        ) : null}
-        <button
-          type="button"
-          className={`${ELEMENT_TAG}-button`}
-          disabled={busy || preparingAgenda}
-          onClick={() => void rewriteAgenda(personProfile.actorId)}
-        >
-          {canRetryAgenda ? "Retry Agenda" : "Regenerate Agenda"}
-        </button>
-      </div>
-    );
     return (
       <>
         <VillagerDossier
@@ -316,7 +272,6 @@ export function ResidentsScreen({
           }
           inspectors={{
             wishes: wishInspection,
-            overview: agendaInspection,
             memories: (
               <div className={`${ELEMENT_TAG}-dossier-sheet`}>
                 <VillagerMemoriesPanel

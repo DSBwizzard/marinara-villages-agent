@@ -1,5 +1,5 @@
 import type { CapabilityLanguageModelMessage } from "@marinara-engine/shared";
-import type { CompactFoundingContext } from "./compact-founding-rules.js";
+import { routineDestinationZone, type CompactFoundingContext } from "./compact-founding-rules.js";
 import { LORE_REFERENCE_RULE } from "./lore-context.js";
 
 import { renderPlayerBackgroundContext } from "./player-background.js";
@@ -74,7 +74,11 @@ export function foundingRequestMessages(
             name: venue.name,
             form: venue.form,
             zones: venue.zones
-              ?.filter((zone) => zone.kind !== "personal")
+              ?.filter((zone) =>
+                task === "routine" && context.routineZoneFormat
+                  ? routineDestinationZone(zone)
+                  : zone.kind !== "personal",
+              )
               .map((zone) => ({ id: zone.id, name: zone.name })),
           },
     ),

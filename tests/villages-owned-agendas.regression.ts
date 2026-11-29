@@ -700,6 +700,25 @@ async function main() {
     assert.equal(calls, 2, "Local reads cannot purchase another retry.");
     assert.ok((await backgroundWorkSummaries()).some((job) => job.kind === "agenda" && job.status === "failed"));
     assert.ok(agendaBlocksFor((await readVillageState({ memories: true })).villagers[0]!.agenda!, next).length);
+    let preservedAgenda = "";
+    await mutateVillageState((value) => {
+      const agenda = value.villagers[0]!.agenda!;
+      agenda.personalizationPending = true;
+      preservedAgenda = agenda.generatedAt;
+    });
+    await clearVillagerAgenda("a", "initial-invalid");
+    await settleBackgroundWork();
+    const initialFailure = (await backgroundWorkSummaries()).find((job) => job.kind === "agenda");
+    assert.equal(initialFailure?.status, "failed");
+    assert.equal(initialFailure?.requests, 2, "Initial personalization makes exactly one fresh retry.");
+    const held = (await readVillageState()).villagers[0]!.agenda!;
+    assert.equal(held.personalizationPending, false);
+    assert.ok(held.personalizationFailure);
+    assert.equal(held.generatedAt, preservedAgenda, "The last valid schedule remains active.");
+    assert.equal(calls, 4);
+    await buildVillageAgendas();
+    await settleBackgroundWork();
+    assert.equal(calls, 4, "A held Agenda does not retry on another visit.");
     await mutateVillageState((value) => {
       value.villagers[0]!.agenda = null;
       value.backgroundPace = "off";
@@ -707,7 +726,7 @@ async function main() {
     });
     await reconcileVillage({ now: today });
     await settleBackgroundWork();
-    assert.equal(calls, 2, "Missing agendas cannot admit a paid request");
+    assert.equal(calls, 4, "Missing agendas cannot admit a paid request");
     assert.equal((await readVillageState({ memories: true })).villagers[0]!.agenda, null);
   } finally {
     stop();

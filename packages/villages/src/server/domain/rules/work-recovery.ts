@@ -108,15 +108,43 @@ export function backgroundRecoveryState(value: unknown): WorkRecoveryState {
   });
 }
 
+export function rejectedBackgroundStep(job: Job): number | null {
+  if (job.failedStep !== null) return job.failedStep;
+  const index = job.steps.length - 1;
+  const step = job.steps[index];
+  // Older Agenda jobs could save a rejected reply without marking its step.
+  return job.kind === "agenda" &&
+    job.status === "failed" &&
+    !job.hasResult &&
+    !job.partialResult &&
+    job.usageComplete &&
+    job.steps.length === 1 &&
+    job.failure?.cause === "missing_result" &&
+    job.failure.stage === "metadata" &&
+    step?.key === "founding-routine-v2" &&
+    step.status === "completed" &&
+    step.timing?.outcome === "complete"
+    ? index
+    : null;
+}
+
 export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
-  const failed = job.failedStep === null ? undefined : job.steps[job.failedStep];
+  const rejected = rejectedBackgroundStep(job);
+  const failed = rejected === null ? undefined : job.steps[rejected];
   return (
     job.kind !== "personal-mail" &&
     job.kind !== "weekly-agenda" &&
     !(
       job.kind === "agenda" &&
       record(job.input) &&
-      (typeof job.input.weekActionId === "string" || record(job.input.weekPlan))
+      (typeof job.input.weekActionId === "string" ||
+        (record(job.input.weekPlan) &&
+          (job.input.initialPersonalization !== true ||
+            job.input.foundingContract === 1 ||
+            !record(job.input.weekPlan.bootstrap) ||
+            !Array.isArray(job.input.weekPlan.residents) ||
+            job.input.weekPlan.residents.length !== 1)) ||
+        job.retrying)
     ) &&
     job.status === "failed" &&
     !job.automaticRetryUsed &&

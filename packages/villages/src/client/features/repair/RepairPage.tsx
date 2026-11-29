@@ -248,6 +248,7 @@ export function RepairPage({
   onRetryPreparation,
   jobs = [],
   onRetryWork,
+  onRegenerateAgenda,
   artwork,
   onCharacterTools,
 }: {
@@ -259,6 +260,7 @@ export function RepairPage({
   onRetryPreparation?(): Promise<void>;
   jobs?: BackgroundWork[];
   onRetryWork?(job: BackgroundWork): Promise<void>;
+  onRegenerateAgenda?(personId: string): Promise<void>;
   artwork?: import("../../shared/ZoneImageControls.js").ZoneArtworkCommands;
   onCharacterTools?(personId: string): void;
 }) {
@@ -859,6 +861,9 @@ export function RepairPage({
   const historySize = Math.max(1, Math.floor((space.height / space.scale - (small ? 56 : 80)) / (small ? 96 : 66)));
   const historyRow = history.find((entry) => entry.id === historyDetail);
   const days = c.records.flatMap((record) => (record.agenda ? [{ record, ...record.agenda }] : []));
+  const personAgendaJob = c.person && jobs.find((job) => job.kind === "agenda" && job.subjectId === c.person?.id);
+  const agendaInProgress = personAgendaJob && ["queued", "running"].includes(personAgendaJob.status);
+  const agendaNeedsRetry = personAgendaJob && ["failed", "paused", "interrupted"].includes(personAgendaJob.status);
   const visibleJobs = jobs.filter(
     (job) =>
       job.kind !== "personal-mail" &&
@@ -875,6 +880,18 @@ export function RepairPage({
       await onRetryWork?.(job);
     } catch (cause) {
       setProblem(messageFrom(cause, "Could not retry this work."));
+    } finally {
+      setRetrying("");
+    }
+  };
+
+  const regenerateAgenda = async (personId: string) => {
+    setRetrying(personId);
+    setProblem("");
+    try {
+      await onRegenerateAgenda?.(personId);
+    } catch (cause) {
+      setProblem(messageFrom(cause, "Could not regenerate this Agenda."));
     } finally {
       setRetrying("");
     }
@@ -1805,6 +1822,24 @@ export function RepairPage({
               </section>
             ) : c.topic === "people" && c.section === "agenda" ? (
               <section className="repair-directory">
+                {c.person && onRegenerateAgenda ? (
+                  <div className="repair-actions">
+                    {agendaInProgress ? <span role="status">Preparing Agenda…</span> : null}
+                    {agendaNeedsRetry ? (
+                      <span role="status">Couldn’t update the Agenda. The current schedule is still active.</span>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={c.busy || !!agendaInProgress || !!retrying}
+                      onClick={() => {
+                        if (agendaNeedsRetry && onRetryWork) void retry(personAgendaJob);
+                        else if (c.person) void regenerateAgenda(c.person.id);
+                      }}
+                    >
+                      {agendaNeedsRetry ? "Retry Agenda" : "Regenerate Agenda"}
+                    </button>
+                  </div>
+                ) : null}
                 <AgendaPlanner
                   days={days}
                   date={agendaDate}

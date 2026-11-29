@@ -115,6 +115,6 @@ export type Handler = {
   /** Fill in missing capture data for an explicit retry that will start a new request. */
   refreshRetryInput?(input: any, readState: () => Promise<VillageState>): Promise<unknown>;
   afterApply?(input: any, finite: boolean): Promise<void>;
-  afterFailure?(input: any): Promise<void>;
+  afterFailure?(input: any, job: Job): Promise<void>;
 };
 export type Ticket = { start(): Promise<void>; reject(error: Error): void };

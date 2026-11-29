@@ -28,6 +28,7 @@ import {
 } from "../packages/villages/src/server/domain/rules/background-revision.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
 import type { Job } from "../packages/villages/src/server/domain/models/background-model.js";
+import { rejectedBackgroundStep } from "../packages/villages/src/server/domain/rules/work-recovery.js";
 import { createBackgroundWork } from "../packages/villages/src/server/jobs/background-service.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import {
@@ -280,6 +281,22 @@ assert.throws(
 );
 assert.equal(Object.hasOwn(native.steps[0], "response"), false);
 assert.ok(JSON.stringify(native).length < 800);
+const oldAgendaFailure = {
+  ...job,
+  status: "failed",
+  failedStep: null,
+  usageComplete: true,
+  failure: {
+    cause: "missing_result",
+    stage: "metadata",
+    message: "Agenda activity has an unavailable Zone identifier.",
+  },
+  steps: [{ ...job.steps[0], key: "founding-routine-v2", timing: { outcome: "complete" } }],
+} as Job;
+assert.equal(rejectedBackgroundStep(oldAgendaFailure), 0, "A legacy rejected Agenda reply needs a fresh step.");
+assert.equal(rejectedBackgroundStep({ ...oldAgendaFailure, usageComplete: false }), null);
+assert.equal(rejectedBackgroundStep({ ...oldAgendaFailure, status: "interrupted" }), null);
+
 const priorReads = db.metrics().bodyReads;
 for (let index = 0; index < 40; index++)
   assert.equal((await store.decode(native)).steps[0].response!.content, completion.content);

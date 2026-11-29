@@ -34,7 +34,10 @@ export function weeklyAgendaResidents(state: Pick<VillageState, "villagers" | "f
   if (state.foundingPreparation && state.foundingPreparation.status !== "ready") return [];
   const started = state.villagers.some(({ agenda }) => agendaTracksDatedPlans(agenda));
   if (!started) return [];
-  return state.villagers.filter(({ agenda }) => agenda?.calendarVersion === 1);
+  return state.villagers.filter(
+    ({ agenda }) =>
+      agenda?.calendarVersion === 1 && (!agenda.personalizationFailure || !!agenda.personalizationPending),
+  );
 }
 
 export function agendaCoverage(state: Pick<VillageState, "villagers" | "foundingPreparation" | "timeZone">, now: Date) {

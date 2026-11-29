@@ -35,7 +35,7 @@ function Harness(){
  const loadAgendas=useLoadAgendas({worldScope:scope,setAgendas,setError,agendaRevision});
  const personProfile=useMemo(()=>navigation.actorId===actor?navigation:{actorId:actor,returnTo:'home'},[navigation,actor]);
  useResidentInspection({loadAgendas,personProfile,profileInspection:inspection,screen:active?'person':'home',visible});
- const regenerate=useRewriteAgenda({currentSnapshotRef,setAgendas,setError,setBusy:()=>{},retryWork:()=>{}});
+ const regenerate=useRewriteAgenda({currentSnapshotRef,setAgendas,loadSnapshot:async()=>{},retryWork:()=>{}});
  const [validating,setValidating]=useState(false),observed=useRef(''),completion=useRef({roomId:'',submissionId:''}),movement=useRef(''),seen=useRef(new Set());
  const noChange=useCallback(()=>{},[]);
  useSceneSelectionReset({snapshot:{isFounded:true,village:{instant:'same'}},loadSnapshot:noChange,observedRoomIdRef:observed,room:validating?{id:'saved-scene',status:'active'}:null,roomCompletionRef:completion,roomMoveOperationIdRef:movement,screen:'room',seenRoomEventIdsRef:seen,setLastSceneEnding:noChange,setRoom:noChange,setRoomContactBoundary:noChange,setRoomMoveZoneId:noChange,setRoomNotices:noChange,setRoomOpen:noChange,setRoomTargetId:noChange,setScreen:noChange});
@@ -237,8 +237,7 @@ await withBrowser(browser, async () => {
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     const tabs = page.getByRole("navigation", { name: "Villager profile sections" });
     const chooseSection = async (label) => {
-      if (["Agenda", "Venues"].includes(label))
-        return clickCharacterTool(page, label === "Agenda" ? "Inspect Agenda" : "Venue connections");
+      if (label === "Venues") return clickCharacterTool(page, "Venue connections");
       return panelWidth <= 700
         ? page.getByRole("combobox", { name: "Section" }).selectOption({ label })
         : tabs.getByRole("button", { name: label, exact: true }).click();
@@ -381,7 +380,7 @@ await withBrowser(browser, async () => {
     assert.equal(await privateNode.evaluate((element) => element.isConnected), true);
     privateRead.gate.resolve();
     hold = null;
-    await chooseSection("Agenda");
+    await chooseSection("Overview");
     await expect.poll(() => page.evaluate(() => window.h.agendas?.[0]?.name)).toBe("Current agenda");
     agendaName = "Returned agenda";
     const resumedAgenda = pause("/api/villages/agendas");
@@ -399,7 +398,7 @@ await withBrowser(browser, async () => {
     await chooseSection("Memories");
     await expect(page.getByText("Saved memory")).toBeVisible();
     await page.getByRole("searchbox", { name: "Search memories" }).fill("unfinished query");
-    await chooseSection("Agenda");
+    await chooseSection("Overview");
     await chooseSection("Memories");
     await expect(page.getByRole("searchbox", { name: "Search memories" })).toHaveValue("unfinished query");
     const memoryRead = pause("/api/villages/memories/inspect");

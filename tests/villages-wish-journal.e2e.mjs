@@ -210,8 +210,7 @@ await withBrowser(browser, async () => {
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     const nav = page.getByRole("navigation", { name: "Village exploration" });
     const chooseSection = async (label) => {
-      if (["Agenda", "Venues"].includes(label))
-        return clickCharacterTool(page, label === "Agenda" ? "Inspect Agenda" : "Venue connections");
+      if (label === "Venues") return clickCharacterTool(page, "Venue connections");
       return width <= 700
         ? page.getByRole("combobox", { name: "Section" }).selectOption({ label })
         : page

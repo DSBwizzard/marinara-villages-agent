@@ -55,6 +55,7 @@ import {
 } from "../../domain/rules/weekly-agenda.js";
 import { refreshWorkReservations } from "../../domain/rules/venue-work.js";
 import type { WorkFailure } from "../../domain/rules/work-failure.js";
+import { backgroundRecoveryState, rejectedBackgroundStep } from "../../domain/rules/work-recovery.js";
 export interface ResidentAgendaPorts {
   readVillageState: typeof readVillageState;
   mutateVillageState: typeof mutateVillageState;
@@ -252,19 +253,62 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
         seed: village.seed,
         characterId,
         foundingContract: founding ? 1 : undefined,
+        ...(founding ? {} : { initialPersonalization: true }),
         revision,
         ...(weekPlan ? { weekPlan } : {}),
         context: {
           ...context,
           activityLabelFormat: 2,
+          routineZoneFormat: 1,
         },
       },
     });
   }
 
   const agendaBackgroundHandler: Handler = {
+    async afterFailure(input, failed) {
+      if (input.foundingContract === 1 || typeof input.weekActionId === "string") return;
+      const rejected = rejectedBackgroundStep(failed);
+      const step = rejected !== null ? failed.steps[rejected] : undefined;
+      if (
+        failed.status !== "failed" ||
+        failed.partialResult ||
+        failed.hasResult ||
+        failed.replacement ||
+        failed.connectionPaused ||
+        (!failed.automaticRetryUsed && !failed.retrying && failed.failure?.cause !== "output_limit") ||
+        !["empty_output", "invalid_json", "missing_result", "duplicate_result", "output_limit"].includes(
+          failed.failure?.cause ?? "",
+        ) ||
+        backgroundRecoveryState(failed) !== "recoverable" ||
+        step?.status !== "completed" ||
+        step.timing?.outcome !== "complete" ||
+        !(step.responseRef || step.response)
+      )
+        return;
+      const job = await backgroundJobSnapshot("agenda", input.characterId);
+      if (
+        job?.status !== "failed" ||
+        job.id !== failed.id ||
+        job.instanceId !== failed.instanceId ||
+        job.attempt !== failed.attempt ||
+        job.replacement ||
+        job.seed !== input.seed ||
+        job.revision !== input.revision
+      )
+        return;
+      await mutateVillageState((state) => {
+        if (state.seed !== input.seed || agendaRevision(state, input.characterId) !== input.revision) return;
+        const agenda = state.villagers.find((entry) => entry.characterId === input.characterId)?.agenda;
+        if (!agenda?.personalizationPending) return;
+        agenda.personalizationPending = false;
+        agenda.personalizationFailure = "Couldn’t personalize the Agenda.";
+      });
+    },
     async refreshRetryInput(input, readState) {
       if (typeof input.weekActionId === "string") return weeklyAgenda.handler.refreshRetryInput!(input, readState);
+      if (!input.weekPlan && !input.context.routineZoneFormat)
+        return { ...input, context: { ...input.context, routineZoneFormat: 1 } };
     },
     recoverSavedResult: (input, steps) => {
       if (typeof input.weekActionId === "string") return weeklyAgenda.handler.recoverSavedResult!(input, steps);

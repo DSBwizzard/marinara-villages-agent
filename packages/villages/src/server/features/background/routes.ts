@@ -61,7 +61,21 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
   async function agendaView(): Promise<AgendaCatchupView | null> {
     const state = await readVillageSnapshot();
     const { residents, ready, prepared, start } = agendaCoverage(state, villageNow());
-    if (prepared.length === residents.length) return null;
+    if (prepared.length === residents.length) {
+      const held = state.villagers.filter(
+        ({ agenda }) => agenda?.personalizationFailure && !agenda.personalizationPending,
+      );
+      if (!held.length) return null;
+      const jobs = await backgroundWorkSummaries();
+      return jobs.some(
+        (job) =>
+          job.kind === "agenda" &&
+          job.status === "failed" &&
+          held.some(({ characterId }) => characterId === job.subjectId),
+      )
+        ? { expired: false, completed: residents.length, total: residents.length, personalizationHeld: true }
+        : null;
+    }
     const expired = ready.length !== residents.length;
     const finished = expired ? ready : prepared;
     const jobs = await backgroundWorkSummaries();

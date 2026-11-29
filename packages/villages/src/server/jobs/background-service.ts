@@ -52,6 +52,7 @@ import { supportWorkDiagnostic, type WorkFailure, WorkFailureError } from "../do
 import {
   backgroundRecoveryState,
   canAutomaticallyRetryBackgroundJob,
+  rejectedBackgroundStep,
   isBackgroundInput,
   isBackgroundRecoveryRecord,
 } from "../domain/rules/work-recovery.js";
@@ -1384,7 +1385,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       if (!automaticallyRetried)
         await handlers
           .get(job.kind)
-          ?.afterFailure?.(failedInput)
+          ?.afterFailure?.(failedInput, job)
           .catch((followup) =>
             villagesLogger().warn("[villages] could not save failed work status: %s", String(followup)),
           );
@@ -1423,8 +1424,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     if (recovered) {
       job.result = recovered.result;
       job.hasResult = true;
-    } else if (job.failedStep !== null) job.steps.splice(job.failedStep);
-    else if (job.steps.at(-1)?.status === "running") job.steps.pop();
+    } else {
+      const rejected = rejectedBackgroundStep(job);
+      if (rejected !== null) job.steps.splice(rejected);
+      else if (job.steps.at(-1)?.status === "running") job.steps.pop();
+    }
     job.failedStep = null;
     if (job.partialResult) {
       job.hasResult = false;
@@ -1649,7 +1653,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         attempt: job.attempt,
         completedSteps:
           job.completedCount ||
-          job.steps.filter((step, index) => step.status === "completed" && index !== job.failedStep).length,
+          job.steps.filter((step, index) => step.status === "completed" && index !== rejectedBackgroundStep(job))
+            .length,
         requests: job.requests,
         tokens: job.usageComplete ? job.tokens : null,
         error: job.error,
@@ -1716,9 +1721,10 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         handlers.get(job.kind)?.recoverSavedResult
           ? recoverSavedResult(await responses.decode(job))
           : undefined;
+      const rejected = rejectedBackgroundStep(job);
       const completedSteps =
         job.completedCount ||
-        job.steps.filter((step, i) => step.status === "completed" && (i !== job.failedStep || recovered)).length;
+        job.steps.filter((step, i) => step.status === "completed" && (i !== rejected || recovered)).length;
       const planned =
         job.kind === "agenda" ? agendaRequestCount(VILLAGE_WEEKDAYS) : job.kind === "weekly-agenda" ? 1 : null;
       previews.push({

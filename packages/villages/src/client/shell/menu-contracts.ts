@@ -45,6 +45,7 @@ export type MenuScreenController = {
   readonly setHousingVenueId: (id: string) => void;
   readonly projectsController: ProjectsController;
   readonly retryWork?: (job: import("../../shared/contracts/village.js").BackgroundWork) => Promise<void>;
+  readonly rewriteAgenda?: (personId: string) => Promise<void>;
   readonly writing: ReturnType<typeof import("../features/settings/WritingSettings.js").useVillageWriting>;
   readonly connections: ReturnType<typeof import("../features/settings/AgentConnections.js").useAgentConnections>;
   readonly busy: boolean;
