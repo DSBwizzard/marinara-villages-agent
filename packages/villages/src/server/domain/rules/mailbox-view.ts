@@ -14,7 +14,7 @@ import { villageWorldScope } from "./village-identity.js";
 import { memoryHash } from "./memory-integrity.js";
 import { continuityActor } from "./continuity-actors.js";
 import { findCardCharacter } from "./visitors.js";
-import { activityMoments } from "./activity-followup.js";
+import { findActivityMoment } from "./activity-followup.js";
 import { supportWorkDiagnostic } from "./work-failure.js";
 
 const peer = (message: MailboxMessage) => (message.from.id === "player" ? message.to : message.from);
@@ -33,7 +33,7 @@ export function readKeepsakes(village: VillageState): Keepsake[] {
         message.to.incarnation !== playerIncarnation ||
         message.from.id !== author.id ||
         message.from.incarnation !== author.incarnation ||
-        (keepsake.moment.startsWith("moment-") && !activityMoments(village, activity, keepsake.moment).length)
+        !findActivityMoment(village, activity, keepsake.moment)
       )
         return [];
       const resident = village.villagers.find(

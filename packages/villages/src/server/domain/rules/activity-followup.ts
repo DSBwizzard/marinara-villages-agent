@@ -84,6 +84,18 @@ export function activityMoments(
   return admitted.flatMap(({ episodeId, id }) => byId.get(key(episodeId, id)) ?? []);
 }
 
+export function findActivityMoment(state: VillageState, activity: SceneFollowup, id: string) {
+  if (id.startsWith("moment-")) return activityMoments(state, activity, id)[0];
+  // Earlier current-format Keepsakes saved the original ID. Verify that it picks one historical source
+  // before applying live witness and protection checks. An overlapping ID cannot prove which caption was written.
+  const originals = state.episodes.records.filter(
+    (episode) =>
+      episode.sceneId === activity.sceneId &&
+      (episode.segments.some((line) => line.id === id) || episode.grounding.some((source) => source.id === id)),
+  );
+  if (originals.length === 1) return activityMoments(state, activity, [{ id, episodeId: originals[0].id }])[0];
+}
+
 export function recordSceneFollowup(state: VillageState, scene: VenueScene) {
   if (
     scene.status !== "closed" ||

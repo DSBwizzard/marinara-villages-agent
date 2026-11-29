@@ -572,6 +572,13 @@ await runCase("resident-planning/activity-mail", async () => {
       const [letter] = Object.values(state.mailbox.messages);
       readDeliveredLetter(state, letter.id, at);
       assert.equal(readKeepsakes(state).length, 1);
+      const activity = state.residentPlans.activities![input.context.narration.opportunity.id];
+      activity.keepsake!.moment = moment.id;
+      assert.equal(
+        readKeepsakes(state).length,
+        1,
+        "A retained current-format Keepsake can still find its exact source",
+      );
     }
     state.continuity = protectContinuity(
       state.continuity,
@@ -585,6 +592,9 @@ await runCase("resident-planning/activity-mail", async () => {
       assert.throws(apply, /witnessed moments changed/);
       assert.deepEqual(state.mailbox.messages, {});
     } else if (change === "read gift") {
+      assert.equal(readKeepsakes(state).length, 0);
+      state.residentPlans.activities![input.context.narration.opportunity.id].keepsake!.moment =
+        activityMomentId(moment);
       assert.equal(readKeepsakes(state).length, 0);
     } else if (afterDelivery) {
       const [letter] = Object.values(state.mailbox.messages);
