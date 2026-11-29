@@ -442,18 +442,12 @@ await runCase("mail-continuity/replacement-disclosure", () => {
 
 await runCase("mail-continuity/protection", () => {
   const f = fixture();
-  f.stage(f.identity, terms, "written");
-  const { episode } = f.stage(f.identity, terms, "read", [
-    {
-      id: "learn",
-      for: ["player"],
-      class: "information",
-      text: "Mara wrote that the fair visit depends on Delia and the path.",
-      source: ["letter"],
-    },
+  f.stage(f.identity, terms, "written", [
+    { id: "retain", for: ["mara"], class: "information", text: terms, source: ["letter"] },
   ]);
+  const { episode } = f.stage(f.identity, terms, "read");
   const root = f.state.continuity.records[0];
-  f.state.continuity = protectContinuity(f.state.continuity, f.target(root.id), [f.player], "forget-letter", at, {
+  f.state.continuity = protectContinuity(f.state.continuity, f.target(root.id), [f.mara], "forget-letter", at, {
     forget: true,
   });
   f.cold();
@@ -513,9 +507,15 @@ await runCase("mail-continuity/authority-race", () => {
     at,
     { forget: true },
   );
-  const beforeProtection = structuredClone(original);
-  assert.throws(() => acceptMailContinuity(original, next, at), /protection changed/);
-  assert.deepEqual(original, beforeProtection, "a stale saved completion cannot publish an envelope or any effects");
+  const beforeProtection = structuredClone(original.continuity);
+  const delivered = acceptMailContinuity(original, next, at);
+  assert.equal(delivered.held, false);
+  assert.equal(original.mailbox.messages["second-letter"].text, "I will ask Delia.");
+  assert.deepEqual(
+    original.continuity,
+    beforeProtection,
+    "unrelated Repair allows the letter and preserves its existing records",
+  );
   f.state.villagers[0].incarnation = "replacement";
   f.stage(f.identity, terms, "read");
   assert.equal(

@@ -1008,10 +1008,11 @@ await runCase("repair-familiar/memory-accounts", async () => {
       knowers,
       values: {},
     });
-  const teach = await prepare(memory, "teach-key", "teach", ["player"]);
+  await assert.rejects(() => prepare(memory, "teach-player", "teach", ["player"]), /without an existing account/);
+  const teach = await prepare(memory, "teach-key", "teach", ["mara"]);
   await f.api.apply(teach.id, teach.token);
   assert(
-    continuityMemoryLibrary(await f.read(), { inspection: true, characterId: "player" }, later).entries.some((entry) =>
+    continuityMemoryLibrary(await f.read(), { inspection: true, characterId: "mara" }, later).entries.some((entry) =>
       entry.text.includes("brass key"),
     ),
   );

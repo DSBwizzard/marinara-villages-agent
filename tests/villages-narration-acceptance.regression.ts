@@ -1924,9 +1924,10 @@ await runCase("narration-acceptance/shared-room-provenance", () => {
     /widened its committed witnesses/,
     "a notification never becomes sight without code-recorded observation",
   );
-  assert(
-    result.episode!.holderDependencies![key]["version:" + roomVersion.id].length > 1,
-    "each actual observer owns its fitted private provenance even when explicit support is an independent native receipt",
+  assert.equal(
+    result.episode!.holderDependencies![key]["version:" + roomVersion.id].length,
+    1,
+    "an independent native receipt does not inherit a fitted private Memory",
   );
   f.state.continuity = protectContinuity(
     f.state.continuity,
@@ -1957,7 +1958,7 @@ await runCase("narration-acceptance/shared-room-provenance", () => {
     later,
     continuityProtectionUnits(cold.continuity, holder, episodeSourceGraph(cold.episodes.records, holder)),
   );
-  assert(!actorViews.some((view) => view.version.id === roomVersion.id));
+  assert(actorViews.some((view) => view.version.id === roomVersion.id));
   const roomViews = continuityViews(
     cold.continuity,
     room,
@@ -2080,7 +2081,7 @@ await runCase("narration-acceptance/inherited-room-context", () => {
     f.state,
     capture,
     { id: "room-note", at, from: continuityActor(f.state, f.id)!, to: continuityActor(f.state, "player")! },
-    "The blue cup is on the shelf.",
+    "A blue cup stands on the shelf.",
     "room-note",
     { keep: [], requires: [] },
     memoryHash("existing letter"),
@@ -2093,15 +2094,7 @@ await runCase("narration-acceptance/inherited-room-context", () => {
     },
   );
   const pub = f.publication({
-    segments: [{ id: "echo", kind: "narration", text: "A sketch of the blue cup on its shelf catches your eye." }],
-    keep: [
-      {
-        for: ["player"],
-        text: "The player saw a sketch of the blue cup.",
-        source: [{ segment: "echo", perceive: { kind: "seen", by: ["player"] } }],
-        protection: { roots: [other.id], disposition: "clear" },
-      },
-    ],
+    segments: [{ id: "echo", kind: "narration", text: "A blue cup stands on the shelf." }],
   });
   assert(pub.readset.admission.provenance![key]?.length, "the Scene really fits remote-room-derived history");
   assert.notEqual(pub.readset.admission.room!.placeId, room.placeId);
@@ -2146,12 +2139,8 @@ await runCase("narration-acceptance/inherited-room-context", () => {
     "Room protection also filters player-perceived Scene text after reload",
   );
   assert(
-    actorEpisodeView(
-      second,
-      cold.continuity,
-      continuityActor(f.state, "player")!,
-      cold.episodes,
-    )?.segments[0].text.includes("blue cup"),
+    cold.episodes.records.find((episode) => episode.id === second.id)?.segments[0].content.includes("blue cup"),
+    "the exact accepted playback remains available",
   );
 });
 

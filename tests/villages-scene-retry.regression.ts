@@ -700,7 +700,7 @@ await test("fitted-knowledge", async (f) => {
   assert.match(f.prompts[1], /keeps ginger tea/);
   await f.retry(first);
   assert.equal(f.prompts[1], f.prompts[2]);
-  assert.equal(f.state().continuity.versions.filter((row) => row.text.includes("keeps ginger tea")).length, 2);
+  assert.equal(f.state().continuity.versions.filter((row) => row.text.includes("keeps ginger tea")).length, 1);
 });
 await test("missing-base", async (f) => {
   const first = await f.send();

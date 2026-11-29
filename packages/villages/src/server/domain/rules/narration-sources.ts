@@ -682,7 +682,7 @@ function ordinarySpeechSpans(input: string) {
           masked
             .slice(previous)
             .replace(speech, "")
-            .replace(/[\s.,;:!?]/gu, ""),
+            .replace(/[\s.,;:!?\p{Extended_Pictographic}\u200d\ufe0f]/gu, ""),
         ) &&
           !/^[\s,.;:!?]*(?:I (?:say|ask|reply|answer|add)[\s,.;:!?]*)?$/iu.test(masked.slice(previous)))
       )

@@ -110,6 +110,7 @@ const context = (input = "Good morning."): NarrationSourceContext => ({
 
 await runCase("narration-sources/native-combination", () => {
   const state = { ...defaultVillageState(), seed: "world", setupAt: at };
+  state.villagers.push({ characterId: "mara", incarnation: "one" } as VillageState["villagers"][number]);
   for (const id of ["roof", "garden"])
     retainNativeFact(
       state,
@@ -119,18 +120,18 @@ await runCase("narration-sources/native-combination", () => {
         targetId: id,
         revision: 1,
         text: "The " + id + " project was completed.",
-        witnesses: ["player"],
+        witnesses: ["mara"],
       },
       at,
     );
   const captured = context();
-  captured.actors = [continuityActor(state, "player")!];
+  captured.actors = [continuityActor(state, "mara")!];
   captured.historical = Object.fromEntries(
     state.episodes.records.map((episode, index) => ["h:" + index, episode.grounding[0]]),
   );
   const prepared = prepareNarrationKeep(
     {
-      for: ["player"],
+      for: ["mara"],
       class: "experience",
       text: "The roof and garden projects were completed.",
       source: ["h:0", "h:1"],

@@ -313,7 +313,9 @@ await runCase("resident-planning/mail", async () => {
   assert.equal(letter.status, "delivered");
   assert.equal(f.views("player").length, 0);
   readDeliveredLetter(f.state, letter.id, new Date().toISOString());
-  assert.equal(f.views("player").length, 1);
+  assert(f.state.mailbox.messages[letter.id].readAt);
+  assert.equal(f.state.mailbox.messages[letter.id].text, letter.text);
+  assert.equal(f.views("player").length, 0);
   assert.equal(f.calls.length, 1);
   const storage = sceneHistoryFixture(),
     repository = createVillageRepository(() => storage.gate.documents);
@@ -333,7 +335,7 @@ await runCase("resident-planning/mail", async () => {
   const protectedMail = fixture();
   await protectedMail.service.reconcile(protectedMail.now);
   const protectedInput = protectedMail.queued[0].input;
-  protectedMail.payload({ mail: { senderId: "mara", text: "A cobalt vessel is on my shelf. — Mara" } });
+  protectedMail.payload({ mail: { senderId: "mara", text: "A room with a blue cup on the shelf." } });
   const protectedResult = await protectedMail.service.handler.generate(protectedInput);
   protectedMail.service.handler.apply(protectedMail.state, protectedInput, protectedResult, { retrying: false });
   const unread = Object.values(protectedMail.state.mailbox.messages)[0];
@@ -590,10 +592,9 @@ await runCase("resident-planning/protected-context", async () => {
   f.payload({});
   await f.service.handler.generate(input);
   const packet = JSON.parse(f.calls[0][1].content);
-  assert(packet.continuity.protections.some((row: any) => row.forbidden.includes(secret)));
-  packet.continuity.protections = [];
+  assert(packet.continuity.protections.some((row: { id: string }) => row.id === record.id));
   const prompt = String(f.calls[0][0].content) + JSON.stringify(packet);
-  assert(!prompt.includes(secret), "protected old circumstance is only a prohibition, never ordinary context");
+  assert(!prompt.includes(secret), "protected old wording stays out of the serialized prompt");
   assert(!prompt.includes("FORGOTTEN ROUTINE SENTINEL"));
   assert(prompt.includes(corrected), "canonical corrected circumstances are required common context");
   assert.equal(

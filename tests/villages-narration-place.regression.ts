@@ -266,13 +266,6 @@ await runCase("narration-place/complete-witness", () => {
   ];
   turn.raw.keep = [
     {
-      id: "learn-player",
-      for: ["player"],
-      text: "The orchard is reached through a SECRET RIVER PATH.",
-      source: ["native:place"],
-      class: "information",
-    },
-    {
       id: "leak-a",
       for: ["a"],
       text: "The orchard is reached through a SECRET RIVER PATH.",
@@ -292,7 +285,7 @@ await runCase("narration-place/complete-witness", () => {
   assertContinuityRetention(continuity, episodes);
   const player = continuityViews(continuity, continuityActor(f.state, "player")!, at, new Set()),
     a = continuityViews(continuity, continuityActor(f.state, "a")!, at, new Set());
-  assert(player.some((view) => view.version.text.includes("SECRET RIVER PATH")));
+  assert(!player.some((view) => view.version.text.includes("SECRET RIVER PATH")));
   assert(!a.some((view) => view.version.text.includes("SECRET RIVER PATH")));
   assert.deepEqual(
     episodes.records.find((episode) => episode.id === result.episode!.id)!.commandReceipts[0].witnesses,

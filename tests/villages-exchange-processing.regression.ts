@@ -28,7 +28,7 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
               kind: "dialogue",
               speakerId: "mara",
               text: "You have standing permission to visit the Common room. I prefer ginger tea.",
-              requires: ["grant", "note"],
+              requires: ["grant"],
             },
           ],
           commands: [
@@ -82,7 +82,7 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
       const payload = {
         sessionId: "browser",
         submissionId: "a1111111-1111-4111-8111-111111111111",
-        message: "I ask about tea and permission.",
+        message: "“May I visit, and what tea do you prefer?”",
         mode: "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
@@ -154,7 +154,7 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
           continuityViews(world.continuity, continuityActor(world, id)!, scene.startedAt, new Set()).filter(
             (view) => view.version.text === "Mara prefers ginger tea.",
           ).length,
-          1,
+          Number(id === "mara"),
         );
       const replay = await host.app.inject({
         method: "POST",

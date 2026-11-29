@@ -553,7 +553,7 @@ for (const scenario of scenarios)
               : leave
                 ? ""
                 : scenario === "npc"
-                  ? "I am waiting for an important letter."
+                  ? "“I am waiting for an important letter.”"
                   : scenario === "capacity"
                     ? "Mara and Bryn, come outside now."
                     : "Hello.",
@@ -610,7 +610,10 @@ for (const scenario of scenarios)
           const npc = Object.values(world.worldPlaces.npcs).find((row) => row.name === "Nell")!;
           assert(npc);
           const earlier = episode.grounding.find(
-            (source) => source.kind === "speech" && source.actorId === "player" && source.excerpt === payload.message,
+            (source) =>
+              source.kind === "speech" &&
+              source.actorId === "player" &&
+              source.excerpt === "I am waiting for an important letter.",
           );
           assert(earlier, "the original spoken excerpt has actual canonical grounding");
           assert(earlier.perceptions.some((row) => row.actorId === "mara"));
@@ -623,7 +626,7 @@ for (const scenario of scenarios)
             assert.equal(
               views(world, id).filter((row) => row.version.text === "Nell says she enjoys collecting pressed leaves.")
                 .length,
-              1,
+              Number(id !== "player"),
             );
           assert(!views(world, npc.id).some((row) => row.version.text.includes("important letter")));
           assert(

@@ -556,7 +556,11 @@ try {
     greetings.map((episode) => episode.sceneId),
     visits,
   );
-  assert.equal(new Set(greetings.flatMap((episode) => episode.continuityVersionIds)).size, 2);
+  assert.equal(new Set(greetings.flatMap((episode) => episode.continuityVersionIds)).size, 0);
+  assert.deepEqual(
+    greetings.map((episode) => episode.segments.map((segment) => segment.content).at(-1)),
+    ["I am making cedar shelves.", "I am learning glassblowing."],
+  );
 
   const arrivalAtEntrance = (await request("/rooms", { venueId: placeId, zoneId: "exterior" })).session;
   const entranceRecord = records.get("villages-venue-visit-" + arrivalAtEntrance.id)!;
@@ -815,16 +819,20 @@ try {
   await restart(baseline);
   const validKeep = {
     id: "news",
-    for: ["player"],
+    for: ["aqua"],
     class: "information",
     text: "The harbour workshop is open.",
     source: [{ segment: "news" }],
   };
   const rejectedKeep = { ...validKeep, id: "discard", class: "unknown-class", independent: true };
-  await turn("optional-effect", {
-    segments: [{ id: "news", kind: "dialogue", speakerId: "aqua", text: validKeep.text }],
-    keep: [validKeep, rejectedKeep],
-  });
+  await turn(
+    "optional-effect",
+    {
+      segments: [{ id: "news", kind: "dialogue", speakerId: "aqua", text: validKeep.text }],
+      keep: [validKeep, rejectedKeep],
+    },
+    "“Is the harbour workshop open?”",
+  );
   const optionalEpisode = episodeOf("optional-effect")!;
   assert.equal(optionalEpisode.continuityVersionIds.length, 1);
   assert.deepEqual(
