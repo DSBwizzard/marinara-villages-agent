@@ -476,7 +476,7 @@ await withBrowser(browser, async () => {
       await actions.screenshot({
         path: join(process.env.VILLAGES_FEEDBACK_SCREENSHOTS, `zone-artwork-actions-${width}.png`),
       });
-    await expect(detail.getByRole("textbox", { name: "Description", exact: true })).toHaveValue("");
+    await expect(detail.getByRole("textbox", { name: "Description", exact: true })).toHaveCount(0);
     await expect(
       detail
         .getByRole("region", { name: "Description", exact: true })
