@@ -1684,6 +1684,7 @@ await withBrowser(browser, async () => {
       "We closed the shutters just in time.",
     ]);
     await expect(shared.getByRole("button", { name: /Inspect|Correct|Forget/u })).toHaveCount(0);
+    await shared.locator("article").scrollIntoViewIfNeeded();
     await page.screenshot({ path: resolve(output, "shared-memories-" + width + "-" + height + ".png") });
     if (exerciseActions) {
       await chooseSection("Overview");

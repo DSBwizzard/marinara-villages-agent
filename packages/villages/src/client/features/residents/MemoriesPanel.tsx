@@ -63,7 +63,7 @@ export function VillagerMemoriesPanel({
   return (
     <div aria-label="Shared Memories">
       {entries.map(({ id, lines }) => (
-        <article key={id} className={`${ELEMENT_TAG}-dossier-sheet`}>
+        <article key={id} className={`${ELEMENT_TAG}-dossier-memory`}>
           {lines.map((line) => (
             <p key={line.id}>
               <q>{line.text}</q>

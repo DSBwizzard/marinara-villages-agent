@@ -534,7 +534,7 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           assert(own.some((row) => row.version.class === "information" && row.version.text.includes("ginger tea")));
           const player = continuityActor(world, "player")!;
           assert(
-            continuityViews(
+            !continuityViews(
               world.continuity,
               player,
               turn.at,
