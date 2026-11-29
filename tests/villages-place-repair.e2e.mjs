@@ -119,10 +119,13 @@ await withBrowser(browser, async () => {
       await expect(review).toBeEnabled();
       await venueName.fill("Hearth Alms Rooms");
       await expect(review).toBeDisabled();
-      if (width < 700)
-        await page.getByRole("combobox", { name: "Location repairs", exact: true }).selectOption("people");
-      else {
+      if (width < 700) {
+        const sections = page.getByRole("combobox", { name: "Location repairs", exact: true });
+        await expect(sections.locator('option[value="conditions"]')).toHaveCount(0);
+        await sections.selectOption("people");
+      } else {
         const nav = page.getByRole("navigation", { name: "Location repairs", exact: true });
+        await expect(nav.getByRole("button", { name: "Status", exact: true })).toHaveCount(0);
         const bounds = await nav
           .getByRole("button")
           .evaluateAll((nodes) =>

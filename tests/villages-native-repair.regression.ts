@@ -730,6 +730,14 @@ await runCase("native-repair/zone-status", async () => {
   await f.api.apply(creation.id, creation.token);
   const saved = (await f.read()).narrative!.conditions.find((row) => row.observation === observation)!;
   assert.deepEqual([saved.venueId, saved.zoneId, saved.restriction], ["lantern", "parlor", "none"]);
+  const { directory } = await f.api.list("places", "", 0, undefined, undefined, true);
+  const location = directory?.find((item) => item.id === "places")?.children?.find((item) => item.title === "Lantern");
+  assert(location?.children);
+  assert(!location.children.some((item) => item.title === "Status"));
+  const status = location.children
+    .find((item) => item.title === "Parlor")
+    ?.children?.find((item) => item.title === "Status");
+  assert(status?.children?.some((item) => item.id === repairId("narrative-condition", saved.id)));
 });
 
 await runCase("native-repair/founding-circumstance", async () => {

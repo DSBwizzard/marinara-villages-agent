@@ -858,7 +858,6 @@ export function repairPlaceDirectory(state: VillageState, at?: string): RepairBr
               : "Venue details",
       icon: ["hours-mode", "hours-period", "venue-ban"].includes(repairParts(record.id)[0]) ? "access" : "details",
     }));
-    const conditions = (state.narrative?.conditions ?? []).filter((condition) => condition.venueId === value.id);
     if (kind === "venue") {
       const personRows = (ids: string[]) =>
         ids.flatMap((personId) => {
@@ -870,16 +869,6 @@ export function repairPlaceDirectory(state: VillageState, at?: string): RepairBr
       details.push(folder(node + "/residents", "Residents", "people", personRows(venueResidentIds(value))));
       details.push(folder(node + "/workers", "Workers", "people", personRows(value.workerIds ?? [])));
     }
-    details.push(
-      folder(node + "/conditions", "Status", "details", [
-        { id: repairId("new-condition", value.id, ""), title: "Add Status", icon: "details" as const },
-        ...conditions.map((condition) => ({
-          id: repairId("narrative-condition", condition.id),
-          title: condition.observation,
-          icon: "details" as const,
-        })),
-      ]),
-    );
     return {
       ...folder(node, value.name, kind === "place" ? "places" : "venue", [...details, ...zones]),
       mapId: value.presentation.mapId,

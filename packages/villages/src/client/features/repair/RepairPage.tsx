@@ -414,7 +414,6 @@ export function RepairPage({
         ...(location?.icon === "venue" ? ([["people", "People & roles", "people"]] as typeof placeSections) : []),
         ["zones", "Zones", "zone"],
         ["access", "Access & hours", "access"],
-        ["conditions", "Status", "projects"],
         ["artwork", "Artwork", "artwork"],
       ];
   const placeNotebook = !!targetPlace && c.view !== "review";
