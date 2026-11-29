@@ -653,8 +653,7 @@ await runCase("narration-writing/single-request", async () => {
   assert.match(system, /Treat only quoted player text as spoken aloud/u);
   assert.match(system, /Unquoted text is action, narration, or internal thoughts/u);
   assert.match(system, /cannot be accessed by residents unless made observable/u);
-  assert.match(system, /HALT only if no natural continuation/u);
-  assert.match(system, /halt:\{reason,source\}/u);
+  assert.match(system, /Leave unsupported outcomes unresolved/u);
   const identity = messages.slice(0, cut).find((row) => row.content.includes("AUTHORED IDENTITY"));
   assert(identity);
   const facts = JSON.parse(identity.content.split("\n").find((line: string) => line.startsWith('{"player":'))!);
@@ -728,8 +727,7 @@ await runCase("narration-writing/single-request", async () => {
     .join("\n");
   assert.match(greeting, /Open the Scene from established presence/u);
   assert.match(greeting, /Treat only quoted player text as spoken aloud/u);
-  assert.match(greeting, /HALT only if no natural continuation/u);
-  assert.match(greeting, /\[halt\]: \{reason,source\}/u);
+  assert.match(greeting, /Leave unsupported outcomes unresolved/u);
   assert.doesNotMatch(greeting, /several substantial exchanges/u);
   const leaving = await deepSeek.writing.prepareVenueTurnMessages(deepSeek.scene, "I leave.", "leave");
   const departure = leaving.fitted.messages.map((row) => row.content).join("\n");

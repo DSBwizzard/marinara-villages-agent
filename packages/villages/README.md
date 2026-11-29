@@ -138,7 +138,7 @@ Heard asides appear above the Scene card beside the passage they accompany and r
 
 Each Zone has room for four villagers; your Persona does not use a villager slot. If a requested change in occupancy cannot be completed, Villages keeps your input as an editable draft and shows a notice. The whole turn stays outside the Scene, including any other dialogue in that input. It will not reveal a private reason such as unseen occupants.
 
-The GM first tries to continue in character. Attempts, threats, ordinary refusals, and plausible local damage can play out in the Scene. Permanent character loss, changes to the shared Village clock, and destruction of the playable Village can require **HALT**. The turn stays outside the story and the notice helps you revise your preserved draft. Recovery uses the saved reply or offers an explicit Retry when applicable.
+The GM continues in character from the current moment. Attempts, threats, ordinary refusals, and plausible local damage can play out in the Scene. The GM leaves unsupported outcomes, such as permanent character loss, Village-wide destruction, and skips in the shared clock, unresolved. You choose what to do next.
 
 ### Take breaks without losing your progress
 
@@ -302,7 +302,7 @@ A resident encounter can establish a meetup when both participants speak. The GM
 
 Quiet, Average, and Busy permit at most 2, 6, and 12 shared automatic reviews per Village-local day, at least 60, 30, and 15 minutes apart respectively. Midnight resets the allowance without shortening spacing. Automatic reviews begin after the opening gathering. Accepted due arrangements have priority. A new shared visit can warrant one review for that group and Zone per day. World reviews need a new active circumstance. An eligible review uses one model request, and one eligible automatic retry can buy another. Quiet outcomes, failures, and unknown outcomes count. Completed replies are reused. Unknown outcomes require deliberate recovery. Residents may initiate personal mail during eligible activity.
 
-**Consequence → Gentle / Moderate / Dramatic** controls introduced circumstances and event-driven escalation. Gentle is the default. It does not restrict ordinary character behavior or replace HALT. Lowering it preserves established facts and constrains uncommitted developments. Discover circumstances through ordinary visits, conversations, activities and memories; player assertions do not independently create external facts. Situations can remain quiet, develop or resolve without player involvement.
+**Consequence → Gentle / Moderate / Dramatic** controls introduced circumstances and event-driven escalation. Gentle is the default. Ordinary character behavior stays available. Lowering it preserves established facts and constrains uncommitted developments. Discover circumstances through ordinary visits, conversations, activities and memories; player assertions do not independently create external facts. Situations can remain quiet, develop or resolve without player involvement.
 
 An eligible new Scene turn can introduce a local environmental development through its existing GM request. It shares the background allowance and cadence, uses the independently selected existing Zone, and yields to accepted arrangements. The captured Scene must still match the target circumstances. Quiet is valid. Consequences settle before display; a stale generated draft remains recoverable. Village-wide weather developments use the background timeline. Existing action evidence and authority rules remain.
 
@@ -323,7 +323,6 @@ Use **Copy error report** on an error notice to share the build, affected action
 | Preparation stops             | Fix any connection problem, then retry unfinished work under **REPAIR → Recover work**. Completed tasks are kept. |
 | A Scene send fails            | Keep or edit the retained draft. An unchanged submission can reuse saved work.                                    |
 | Saved output needs applying   | Use **Replay saved work** when offered. This applies saved output without buying another interpretation.          |
-| A turn is held with HALT      | Read the notice and rewrite the preserved input. That turn has not become story history.                          |
 
 Failures do not automatically purchase replacement responses. Explicit interpretation, replacement, or generation retries may make another model request. A timed-out or interrupted provider request may already have been billed. Saved results reduce repeated work but cannot guarantee that every response survives a hard server crash.
 

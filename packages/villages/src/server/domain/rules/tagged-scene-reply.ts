@@ -23,7 +23,7 @@ export const TAGGED_SCENE_FORMAT = [
 const effectLabel = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/u;
 const isEffectLabel = (value: unknown): value is string =>
   typeof value === "string" && value !== "self" && effectLabel.test(value);
-const controlPrefix = /^\s*!?\s*(keep|command|visit|halt|cue)(?:[\s:\]]|$)/iu;
+const controlPrefix = /^\s*!?\s*(keep|command|visit|cue)(?:[\s:\]]|$)/iu;
 const actionPrefix = /^\s*!?\s*(action)(?=[ \t]+[+-]?\d)/iu;
 const quotedSpeakerHeader = /^([^:\r\n]{1,100}):\s*(["“].*["”])$/u;
 const namedSpeakerHeader = /^([^:\r\n]{1,100}):[ \t]+(\S.*)$/u;
@@ -157,7 +157,6 @@ export function decodeTaggedSceneReply(
     return actor === "player" ? (scene.zoneId ?? "") : contactPosition(scene, actor);
   };
   let visit: { segment: string; option: number; escort: boolean } | undefined;
-  let halt: Record<string, unknown> | undefined;
   let anchor: Beat | undefined;
   let actionAnchor: Beat | undefined;
   let crossingAnchor: Beat | undefined;
@@ -249,20 +248,6 @@ export function decodeTaggedSceneReply(
             // Presentation cues are optional.
           }
         }
-        continue;
-      }
-      if (control === "halt") {
-        const proposed = parsePrivateRecord(text);
-        if (!proposed) break;
-        if (proposed) {
-          try {
-            readNarrationReply({ segments: [], halt: proposed }, []);
-            halt ??= proposed;
-          } catch {
-            // Invalid control lines cannot become visible prose.
-          }
-        }
-        anchor = undefined;
         continue;
       }
       if (control === "visit") {
@@ -732,7 +717,7 @@ export function decodeTaggedSceneReply(
     if (anchor) segments.push(anchor);
   }
   const playable = authoritative ? segments.filter(({ text }) => text.length > 0) : segments;
-  if (!playable.length && !halt) {
+  if (!playable.length) {
     if (readset.groundedEntrance) return { value: null, issue: issue ?? "no_playable_lines" };
     const plain = plainNarration(
       content,
@@ -757,14 +742,13 @@ export function decodeTaggedSceneReply(
       keep,
       commands,
       ...(visit ? { visit } : {}),
-      ...(halt && !keep.length && !commands.length && !visit ? { halt } : {}),
     },
     true,
     readset.recognizeDirectOfferSpeech,
   );
   // Keep command and citation anchors tied to their exact original words and positions.
   let available = MAX_NARRATION_SEGMENTS - playable.length;
-  if (!available || commands.length || visit || halt) return { value: { ...raw, segments: playable } };
+  if (!available || commands.length || visit) return { value: { ...raw, segments: playable } };
   const cited = new Set<unknown>();
   for (const proposal of raw.keep as { source?: unknown }[]) {
     if (!Array.isArray(proposal.source)) continue;

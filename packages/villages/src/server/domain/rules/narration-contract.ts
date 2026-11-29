@@ -117,19 +117,9 @@ const segment = z.discriminatedUnion("kind", [
 ]);
 const reply = z
   .object({
-    segments: z.array(segment).max(MAX_NARRATION_SEGMENTS),
+    segments: z.array(segment).min(1).max(MAX_NARRATION_SEGMENTS),
     keep: z.array(z.unknown()).max(32).optional(),
     commands: z.array(z.unknown()).max(16).optional(),
-    halt: z
-      .object({
-        reason: z.enum(["time", "activity", "condition", "world", "structure", "authority"]),
-        // Saved replies may still carry the old model-written notice.
-        message: z.string().min(1).max(600).optional(),
-        source: sources,
-      })
-      .strict()
-      .transform(({ reason, source }) => ({ reason, source }))
-      .optional(),
   })
   .strict();
 
@@ -137,11 +127,6 @@ const reply = z
 export function readNarrationReply(raw: unknown, actors: string[]) {
   const value = reply.parse(raw),
     labels = new Set<string>();
-  memoryRequire(value.segments.length > 0 || value.halt, "Scene needs a reply or an explicit halt");
-  memoryRequire(
-    !value.halt || !(value.keep?.length || value.commands?.length),
-    "halt cannot assert consequential effects",
-  );
   const segments = value.segments.map((row, index) => {
     const localId = row.id ?? "segment-" + index;
     memoryRequire(!labels.has(localId) && row.text.trim().length > 0, "ambiguous Scene source label or empty prose");
@@ -170,7 +155,6 @@ export function readNarrationReply(raw: unknown, actors: string[]) {
     segments,
     keep: value.keep ?? [],
     commands: value.commands ?? [],
-    halt: value.halt,
     assertedDependencies: [...new Set(segments.flatMap((row) => row.requires ?? []))],
   };
 }
@@ -348,10 +332,9 @@ export function readContinuityProposal(raw: unknown, ordinaryScene = false) {
   };
 }
 
-const sceneOutcomeDirection = (tagged: boolean) =>
-  "Play kindness, insults, threats, physical struggle, quotes, reports, hypotheticals, starting to rest, residents' refusals, and plausible local damage naturally. Never make completed death, resurrection or permanent incapacity of the player or established residents, time travel, shared-clock changes, large time skips, or destruction of the playable Village true in the ongoing story or simulation. Revise unsupported outcomes you introduced. HALT only if no natural continuation can preserve the player's explicit meaning within the game's rules. " +
-  (tagged ? "Return only [halt]: {reason,source}. " : "Return segments:[] and halt:{reason,source} with no effects. ") +
-  "Choose time, activity, condition, world, structure, or authority. Cite the exact relevant input or supplied evidence. ";
+const sceneOutcomeDirection =
+  "Play threats, physical struggle, quotes, reports, hypotheticals, refusals, the start of rest and plausible local damage naturally. Never establish death, resurrection or permanent incapacity for the player or established residents. Leave time travel, shared-clock changes, large time skips and destruction of the playable Village outside the story. " +
+  "Continue from the current moment. Play the part of the player’s action that the established Scene supports. Leave unsupported outcomes unresolved. If nothing in the action can play out, describe the surroundings or a resident’s response to something they actually perceived. Leave the player’s next move open. Don’t invent a weapon, a failed attempt, or a reaction for the player to make the turn work. Save memories and relationship changes only for events the Scene supports. ";
 
 export const CHARACTER_DIALOGUE_DIRECTION =
   "Give each character their authored voice and only the knowledge they have. Let them interrupt, hesitate, change subjects, or stay quiet when it fits. Leave room for ordinary chatter. Let what they notice and feel shape what they say. ";
@@ -362,7 +345,7 @@ const sceneTurnDirection = (tagged = false) =>
     ? "Identify actors in visible actions with Narration [actors id]: text. When the turn allows unadmitted passersby, quote a local passerby's one-off remark in observable narration. "
     : "Tag actions with actors:[IDs]. Quote a local passerby's one-off remark in observable narration. ") +
   "Treat only quoted player text as spoken aloud. Unquoted text is action, narration, or internal thoughts that cannot be accessed by residents unless made observable. Never quote or speak for the player. " +
-  sceneOutcomeDirection(tagged) +
+  sceneOutcomeDirection +
   "Travel can cross open ground. Describe doors, gates, fences or other barriers only when established. " +
   CHARACTER_DIALOGUE_DIRECTION +
   "Let addressed residents who heard the player react in character, including silence or evasion. Let other present residents join as their attention and character suggest, without everyone taking a turn. Let residents pursue their own aims, disagree, or deflect. Let mutual interest develop through words and actions. When someone crosses a boundary, portray the conflict and its consequences within the rating. Let warmth and reconciliation follow from what happens in the Scene. " +
