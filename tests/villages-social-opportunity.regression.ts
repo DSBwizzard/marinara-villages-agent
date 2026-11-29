@@ -366,6 +366,8 @@ working = structuredClone(tracking);
 working.returnCatchup!.batch!.status = "failed";
 working.returnCatchup!.batch!.records![0]!.status = "queued";
 let releaseRetry: (() => void) | undefined;
+let decidingRetry = true;
+let settledScene = false;
 const retryInstance = "12345678-1234-4abc-8def-123456789abc";
 const retryOpportunity = working.returnCatchup!.batch!.opportunities![0]!;
 const retrySlot = backgroundSlotId({
@@ -380,6 +382,8 @@ const retryCoordinator = createReturnCatchup({
   },
   queue: async () => {},
   job: async () => ({ id: "1".repeat(64), instanceId: retryInstance, status: "failed", attempt: 1 }),
+  decidingAutomaticRetry: () => decidingRetry,
+  settleScene: async () => settledScene,
   retryJob: async (...args: unknown[]) => {
     assert.deepEqual(args, [retrySlot, 1, "retry-action", retryInstance]);
     return new Promise<void>((resolve) => {
@@ -389,6 +393,20 @@ const retryCoordinator = createReturnCatchup({
   hasPresence: () => true,
   now: () => afterTwoHours,
 } as any);
+working.returnCatchup!.batch!.status = "running";
+await retryCoordinator.advance();
+assert.equal(retryCoordinator.settlingScene(), true, "The Scene wait remains visible after the status check.");
+settledScene = true;
+await retryCoordinator.advance();
+assert.equal(retryCoordinator.settlingScene(), false);
+assert.equal(
+  working.returnCatchup!.batch!.status,
+  "running",
+  "A poll cannot interrupt the worker’s automatic retry decision.",
+);
+decidingRetry = false;
+await retryCoordinator.advance();
+assert.equal(working.returnCatchup!.batch!.status, "failed", "A settled failure needs a deliberate retry.");
 const retrying = retryCoordinator.retry("grounded-return", "retry-action");
 for (let count = 0; count < 20 && !releaseRetry; count++) await new Promise<void>((resolve) => setImmediate(resolve));
 assert.ok(releaseRetry);

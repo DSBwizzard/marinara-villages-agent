@@ -1,4 +1,6 @@
 import type { FastifyInstance } from "fastify";
+import type { Job } from "../../domain/models/background-model.js";
+import type { WorkFailure } from "../../domain/rules/work-failure.js";
 import { randomUUID } from "node:crypto";
 import { fail } from "../../adapters/http/route-support.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
@@ -21,48 +23,101 @@ import {
   prepareReturnCatchup,
   recordReturnVisibility,
   retryReturnCatchup,
+  settlingReturnScene,
 } from "./return-catchup.js";
 import { readVillageSnapshot } from "../world/village-store.js";
-import type { AgendaCatchupView } from "../../../shared/contracts/village.js";
+import type { AgendaCatchupView, ReturnCatchupView } from "../../../shared/contracts/village.js";
+
+function catchupFailureMessage(cause: WorkFailure["cause"] | undefined, agenda = false): string | undefined {
+  const source = agenda ? "planner" : "model";
+  switch (cause) {
+    case "empty_output":
+      return `The ${source} returned an empty reply.`;
+    case "output_limit":
+      return `The ${source}’s reply was cut short.`;
+    case "invalid_json":
+    case "invalid_reply":
+      return `Villages couldn’t read the ${source}’s reply.`;
+    case "missing_result":
+      return `The ${source}’s reply was missing required information.`;
+    case "duplicate_result":
+      return `The ${source} returned a duplicate result.`;
+    case "insufficient_budget":
+      return agenda ? "The System connection needs more room for the character card and its Agenda." : undefined;
+  }
+}
+
+function automaticRetryReason(job: Job | null, agenda = false): string | undefined {
+  if (!job?.automaticRetryUsed || job.retrying || job.connectionPaused || !["queued", "running"].includes(job.status))
+    return undefined;
+  return (
+    catchupFailureMessage(job.attemptHistory?.at(-1)?.failure?.cause, agenda) ?? "The previous attempt couldn’t finish."
+  );
+}
 
 export function registerBackgroundRoutes(engine: FastifyInstance) {
   const app = engine;
   async function agendaView(): Promise<AgendaCatchupView | null> {
-    const { residents, ready, prepared, start } = agendaCoverage(await readVillageSnapshot(), villageNow());
+    const state = await readVillageSnapshot();
+    const { residents, ready, prepared, start } = agendaCoverage(state, villageNow());
     if (prepared.length === residents.length) return null;
+    const expired = ready.length !== residents.length;
+    const finished = expired ? ready : prepared;
     const jobs = await backgroundWorkSummaries();
     const retryable = ["failed", "interrupted", "paused"];
-    const failed = residents.flatMap((resident) => {
-      if (prepared.includes(resident)) return [];
-      const initial = resident.agenda?.personalizationPending || resident.agenda?.personalizationFailure;
-      const job = jobs.find(
-        (candidate) =>
-          retryable.includes(candidate.status) &&
-          (candidate.id === backgroundSlotId({ kind: "weekly-agenda", subjectId: resident.incarnation }) ||
-            (initial && candidate.kind === "agenda" && candidate.subjectId === resident.characterId)),
-      );
-      return job ? [{ resident, job }] : [];
-    })[0];
+    const relevant = residents
+      .filter((resident) => !finished.includes(resident))
+      .flatMap((resident) => {
+        const weeklyId = backgroundSlotId({ kind: "weekly-agenda", subjectId: resident.incarnation });
+        const initial = resident.agenda?.personalizationPending || resident.agenda?.personalizationFailure;
+        return jobs
+          .filter(
+            (candidate) =>
+              candidate.id === weeklyId ||
+              (initial && candidate.kind === "agenda" && candidate.subjectId === resident.characterId),
+          )
+          .map((job) => ({ resident, job }));
+      });
+    const reviewing =
+      state.returnCatchup?.batch && ["queued", "running", "failed"].includes(state.returnCatchup.batch.status);
+    const needsAttention = (job: Pick<(typeof jobs)[number], "status" | "connectionPaused">) =>
+      retryable.includes(job.status) && (job.status !== "paused" || job.connectionPaused || !reviewing);
+    const failed = relevant.find(({ job }) => needsAttention(job));
+    let retryReason: string | undefined;
+    for (const { job: candidate } of relevant) {
+      if (candidate.kind !== "agenda" || candidate.attempt < 2 || !["queued", "running"].includes(candidate.status))
+        continue;
+      const saved = await backgroundJobSnapshot(candidate.kind, candidate.subjectId);
+      if (saved?.instanceId !== candidate.instanceId || saved.seed !== state.seed) continue;
+      retryReason = automaticRetryReason(saved, true);
+      if (retryReason) break;
+    }
     const legacy = !failed ? await backgroundJobSnapshot("weekly-agenda", "village") : null;
     const input = asRecord(legacy?.input);
     const startKey = agendaDateKey(start);
     const endKey = agendaDateKey(shiftAgendaDate(start, AGENDA_WEEK_DAYS - 1));
     const batchFailure =
       legacy &&
-      retryable.includes(legacy.status) &&
       typeof input.start === "string" &&
       typeof input.end === "string" &&
       input.start <= endKey &&
       startKey <= input.end
-        ? jobs.find((job) => job.id === backgroundSlotId({ kind: "weekly-agenda", subjectId: "village" }))
+        ? jobs.find(
+            (job) =>
+              job.id === backgroundSlotId({ kind: "weekly-agenda", subjectId: "village" }) &&
+              job.instanceId === legacy.instanceId &&
+              needsAttention(job),
+          )
         : undefined;
     const job = failed?.job ?? batchFailure;
     const reason = job?.failure;
     return {
-      expired: ready.length !== residents.length,
-      completed: prepared.length,
+      expired,
+      completed: finished.length,
       total: residents.length,
-      ...(ready.length !== residents.length &&
+      ...(relevant.some(({ job }) => job.status === "running") ? { working: true as const } : {}),
+      ...(retryReason ? { automaticRetryReason: retryReason } : {}),
+      ...(expired &&
       !job &&
       residents.some(
         (resident) =>
@@ -81,16 +136,11 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
             failure: {
               name: failed?.resident.cardSnapshot.name ?? "",
               message:
-                reason?.cause === "empty_output"
-                  ? "The planner returned an empty reply."
-                  : reason?.cause === "output_limit"
-                    ? "The planner’s reply was cut short."
-                    : reason?.message.startsWith("Not enough variety") ||
-                        reason?.message.startsWith("The model returned too few")
-                      ? reason.message
-                      : reason?.cause === "insufficient_budget"
-                        ? "The System connection needs more room for the character card and its Agenda."
-                        : "The Agenda couldn’t be prepared.",
+                catchupFailureMessage(reason?.cause, true) ??
+                (reason?.message.startsWith("Not enough variety") ||
+                reason?.message.startsWith("The model returned too few")
+                  ? reason.message
+                  : "The Agenda couldn’t be prepared."),
               id: job.id,
               expectedAttempt: job.attempt,
               expectedInstanceId: job.instanceId,
@@ -99,22 +149,46 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
         : {}),
     };
   }
-  async function returnView() {
+  async function returnView(): Promise<ReturnCatchupView | null> {
     const state = await readVillageSnapshot({ memories: true });
     const batch = state.returnCatchup?.batch;
     if (!batch) return null;
-    const current = batch.records?.find((row) => !["settled", "rejected"].includes(row.status));
+    const active = !["completed", "cancelled"].includes(batch.status);
+    const current = batch.records?.find(
+      (row) => !["settled", "rejected"].includes(row.status) && (row.status !== "held" || batch.status === "failed"),
+    );
     const opportunity = batch.opportunities?.find((row) => row.id === current?.opportunityId);
-    const job =
-      batch.status === "failed" && opportunity
+    const saved =
+      active && opportunity
         ? await backgroundJobSnapshot(
             opportunity.kind === "world" ? "world-development" : "resident-planning",
             returnCatchupSubject(batch.id, opportunity.id),
           )
         : null;
+    const job = saved?.seed === state.seed ? saved : null;
     const departureNeedsRecovery =
-      !["completed", "cancelled"].includes(batch.status) &&
-      (!state.returnCatchup?.capture || state.returnCatchup.deferredCaptureDamaged);
+      active && (!state.returnCatchup?.capture || state.returnCatchup.deferredCaptureDamaged);
+    const activity =
+      opportunity?.kind === "world"
+        ? "world"
+        : opportunity?.kind === "relationship"
+          ? "relationships"
+          : opportunity?.kind === "activity"
+            ? "followup"
+            : opportunity
+              ? "residents"
+              : undefined;
+    const retryReason =
+      batch.status === "running" && !departureNeedsRecovery && state.backgroundPace !== "off"
+        ? (automaticRetryReason(job) ??
+          (current?.automaticRetryUsed &&
+          current.status === "queued" &&
+          current.error &&
+          (!job ||
+            (job.attempt === 1 && !job.retrying && !job.connectionPaused && ["queued", "running"].includes(job.status)))
+            ? "Villages couldn’t start the review."
+            : undefined))
+        : undefined;
     return {
       id: batch.id,
       status: departureNeedsRecovery ? "failed" : batch.status,
@@ -122,6 +196,9 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       until: batch.until,
       completed: batch.records?.filter((row) => ["settled", "rejected"].includes(row.status)).length ?? 0,
       total: batch.records?.length ?? 0,
+      activity,
+      automaticRetryReason: retryReason,
+      failureMessage: batch.status === "failed" ? catchupFailureMessage(job?.failure?.cause) : undefined,
       issue: departureNeedsRecovery
         ? "authority"
         : batch.status !== "completed" && batch.status !== "cancelled" && state.backgroundPace === "off"
@@ -158,9 +235,9 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
   });
   app.get("/background/catchup", async (_request, reply) => {
     try {
-      const view = await returnView();
       await advanceReturnCatchup();
-      return { batch: view, agenda: await agendaView() };
+      const [batch, agenda] = await Promise.all([returnView(), agendaView()]);
+      return { batch, agenda, settlingScene: settlingReturnScene() };
     } catch (error) {
       return fail(reply, error, "checking Village catch-up");
     }
@@ -193,9 +270,8 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
     try {
       if (typeof request.body?.batchId !== "string" || typeof request.body.actionId !== "string")
         throw badRequest("Choose catch-up work to retry.");
-      const view = await returnView();
       await retryReturnCatchup(request.body.batchId, request.body.actionId);
-      return { batch: view };
+      return { batch: await returnView() };
     } catch (error) {
       return fail(reply, error, "retrying Village catch-up");
     }

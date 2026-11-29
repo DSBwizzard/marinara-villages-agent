@@ -1737,6 +1737,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     cancelReturnCatchup,
     registerBackgroundHandler,
     backgroundJobSnapshot: (kind: BackgroundKind, subjectId: string) => readJob(slotId({ kind, subjectId })),
+    decidingAutomaticRetry: (job: Job) => running.has(slotId(job)) && canAutomaticallyRetryBackgroundJob(job),
     backgroundStatus,
     hasVillagePresence,
     villageBackgroundPresence,

@@ -15,6 +15,9 @@ export function recordReturnVisibility(...args: Parameters<Service["recordVisibl
 export function checkingReturnCatchup(): boolean {
   return binding.maybe()?.checking() ?? false;
 }
+export function settlingReturnScene(): boolean {
+  return binding.maybe()?.settlingScene() ?? false;
+}
 export function advanceReturnCatchup() {
   return binding.get().advance();
 }

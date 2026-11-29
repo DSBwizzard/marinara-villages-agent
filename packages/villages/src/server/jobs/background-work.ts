@@ -75,6 +75,9 @@ export async function previewBackgroundJobs() {
 }
 
 /** Current server-only job ownership and admitted inputs. */
+export function decidingAutomaticRetry(job: Parameters<BackgroundWorkService["decidingAutomaticRetry"]>[0]): boolean {
+  return binding.get().decidingAutomaticRetry(job);
+}
 export function backgroundJobSnapshot(kind: BackgroundKind, subjectId: string) {
   return binding.get().backgroundJobSnapshot(kind, subjectId);
 }

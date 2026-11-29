@@ -242,6 +242,7 @@ import {
   backgroundJobSnapshot,
   backgroundWorkSummaries,
   configureBackgroundWork,
+  decidingAutomaticRetry,
   hasVillagePresence,
   previewBackgroundJobs,
   queueBackgroundJob,
@@ -1018,6 +1019,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
         ? narrative.queueReturnOpportunity(batchId, opportunity, capture)
         : residentPlanning.queueReturnOpportunity(batchId, opportunity, capture),
     job: backgroundJobSnapshot,
+    decidingAutomaticRetry,
     retryJob: retryBackgroundJob,
     afterSettle: () => reconcileVillage({ returning: true }),
     settleScene: settleReturnScene,

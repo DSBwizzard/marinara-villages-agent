@@ -152,6 +152,9 @@ export type ReturnCatchupView = {
   completed: number;
   total: number;
   issue: "preparation" | "generation" | "authority" | "review" | "pace" | null;
+  activity?: "world" | "residents" | "relationships" | "followup";
+  automaticRetryReason?: string;
+  failureMessage?: string;
 };
 
 export type AgendaCatchupView = {
@@ -159,6 +162,8 @@ export type AgendaCatchupView = {
   completed: number;
   total: number;
   admissionPending?: true;
+  working?: true;
+  automaticRetryReason?: string;
   failure?: {
     name: string;
     message: string;

@@ -6,11 +6,13 @@ import { snapshot as fixture, mapImage } from "./fixtures/villages-scene-browser
 const browser = await chromium.launch({ headless: true });
 await withBrowser(browser, async () => {
   for (const width of [1440, 390, 320]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const height = width === 320 ? 640 : width === 390 ? 844 : 900;
+    const page = await browser.newPage({ viewport: { width, height } });
     await mockEngineLookups(page);
     let reads = 0;
     let retries = 0;
     let agendaRetries = 0;
+    let agendaRequestRetries = 0;
     let recovered = 0;
     let agenda = null;
     let batch = {
@@ -20,6 +22,7 @@ await withBrowser(browser, async () => {
       total: 1,
       settlementRequired: false,
       issue: "generation",
+      activity: "residents",
     };
     await page.route("http://villages.test/", (route) =>
       fulfill(route, {
@@ -39,6 +42,13 @@ await withBrowser(browser, async () => {
         agendaRetries++;
         agenda = { ...agenda, admissionPending: false };
         value = { agenda };
+      } else if (path.endsWith("/background/retry")) {
+        agendaRequestRetries++;
+        const retry = route.request().postDataJSON();
+        assert.equal(retry.expectedAttempt, 2);
+        assert.equal(retry.expectedInstanceId, "retry-one");
+        agenda = { ...agenda, failure: undefined, working: true };
+        value = {};
       } else if (path.endsWith("/repair/catchup/departure")) {
         recovered++;
         batch = { ...batch, issue: "preparation" };
@@ -71,12 +81,13 @@ await withBrowser(browser, async () => {
     await page.goto("http://villages.test/");
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     await expect(page.getByRole("alert").filter({ hasText: "Catch-up status is unavailable" })).toBeVisible();
-    const dialog = page.getByRole("dialog", { name: "Welcome back" });
+    const dialog = page.getByRole("dialog", { name: "Village catch-up" });
     await expect(dialog).toBeVisible({ timeout: 8000 });
     await expect(dialog).toContainText("An activity request could not finish");
     await expect(dialog).toContainText("additional model request");
     await expect(dialog.getByRole("button", { name: "Retry" })).toBeVisible();
-    assert.ok((await dialog.boundingBox()).width <= 400, "Catch-up is a compact card on desktop and phone.");
+    assert.ok((await dialog.boundingBox()).width <= Math.min(768, width - 16));
+    await expect(dialog.getByRole("heading", { name: "Village catch-up", exact: true }).locator("*")).toHaveCount(0);
     await dialog.getByRole("button", { name: "REPAIR", exact: true }).click();
     const recovery = page.locator(".villages-repair");
     await expect(recovery).toBeVisible();
@@ -91,12 +102,60 @@ await withBrowser(browser, async () => {
     } else batch.issue = "preparation";
     await expect(dialog).toContainText("Catch-up could not get started", { timeout: 8000 });
     await expect(dialog).not.toContainText("additional model request");
-    await page.screenshot({ path: resolve(`.build-tmp/catchup-${width}.png`) });
+    await page.screenshot({ path: resolve(`.build-tmp/catchup-review-paused-${width}.png`) });
     await expect(dialog.getByRole("button", { name: /Skip|Continue/ })).toHaveCount(0);
     await dialog.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect(dialog).toContainText("Catching up with Village life");
+    const reviewRow = dialog.getByRole("listitem").filter({ hasText: "Reviewing the absence" });
+    await expect(reviewRow).toHaveAttribute("data-state", "running");
     assert.equal(retries, 1);
-    batch = { ...batch, status: "completed", completed: 1 };
+    if (width === 390) {
+      batch = { ...batch, automaticRetryReason: "The model returned an empty reply." };
+      await expect(reviewRow.getByRole("status")).toContainText("Retrying automatically", { timeout: 8000 });
+      await expect(reviewRow).toContainText("The model returned an empty reply.");
+      await expect(dialog.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+    }
+    agenda = {
+      expired: true,
+      completed: 2,
+      total: 3,
+      working: true,
+      automaticRetryReason: "The planner returned an empty reply.",
+    };
+    batch = { ...batch, status: "completed", completed: 1, automaticRetryReason: undefined };
+    const completedRow = dialog.getByRole("listitem").filter({ hasText: "Absence review complete" });
+    const agendaRow = dialog.getByRole("listitem").filter({ hasText: "Preparing today’s Agendas" });
+    await expect(completedRow).toHaveAttribute("data-state", "complete", { timeout: 8000 });
+    await expect(agendaRow).toHaveAttribute("data-state", "running");
+    await expect(agendaRow).toContainText("2 of 3 ready");
+    await expect(agendaRow.getByRole("status")).toContainText("Retrying automatically");
+    await expect(agendaRow).toContainText("The planner returned an empty reply.");
+    await expect(dialog.getByRole("button", { name: /Skip|Continue|^Retry/ })).toHaveCount(0);
+    const bounds = await dialog.boundingBox();
+    assert.ok(bounds.y > 0 && bounds.y + bounds.height < height, "The task list fits in the viewport.");
+    assert.equal(await dialog.evaluate((card) => card.scrollWidth > card.clientWidth), false);
+    await page.screenshot({ path: resolve(`.build-tmp/catchup-task-list-${width}.png`) });
+    if (width === 390) {
+      agenda = {
+        ...agenda,
+        working: false,
+        automaticRetryReason: undefined,
+        failure: {
+          name: "Mara",
+          message: "The planner returned an empty reply.",
+          id: "failed-agenda",
+          expectedAttempt: 2,
+          expectedInstanceId: "retry-one",
+        },
+      };
+      await expect(agendaRow).toHaveAttribute("data-state", "paused", { timeout: 8000 });
+      await expect(agendaRow).toContainText("2 of 3 ready");
+      await expect(agendaRow.getByRole("status")).toHaveCount(0);
+      await page.screenshot({ path: resolve(".build-tmp/catchup-retry-failed-390.png") });
+      await agendaRow.getByRole("button", { name: "Retry Mara", exact: true }).click();
+      assert.equal(agendaRequestRetries, 1);
+      await expect(agendaRow).toHaveAttribute("data-state", "running");
+    }
+    agenda = null;
     await expect(dialog).toBeHidden({ timeout: 8000 });
     agenda = { expired: false, completed: 1, total: 2 };
     const chip = page.getByRole("button", { name: "Preparing Agendas", exact: true });

@@ -30,6 +30,7 @@ type Ports = {
   ) => Promise<void>;
   job: typeof import("../../jobs/background-work.js").backgroundJobSnapshot;
   retryJob: typeof import("../../jobs/background-work.js").retryBackgroundJob;
+  decidingAutomaticRetry?: typeof import("../../jobs/background-work.js").decidingAutomaticRetry;
   hasPresence: () => boolean;
   now: () => Date;
   activityChanged?: () => void;
@@ -69,6 +70,19 @@ export function createReturnCatchup(ports: Ports) {
   let tail: Promise<unknown> = Promise.resolve();
   let advancing = false;
   let checks = 0;
+  let sceneChecks = 0;
+  let sceneBlocked = false;
+  async function settleScene(): Promise<boolean> {
+    if (!ports.settleScene) return true;
+    sceneChecks++;
+    try {
+      const settled = await ports.settleScene();
+      sceneBlocked = !settled;
+      return settled;
+    } finally {
+      sceneChecks--;
+    }
+  }
   function serial<T>(work: () => Promise<T>): Promise<T> {
     const result = tail.then(work, work);
     tail = result.catch(() => {});
@@ -94,8 +108,8 @@ export function createReturnCatchup(ports: Ports) {
     };
     const state = await readAuthority();
     const checkingScene = needsSceneSettlement(state);
-    if (checkingScene && ports.settleScene && !(await ports.settleScene()))
-      throw conflict("The saved Scene is still settling.");
+    if (!checkingScene && !sceneChecks) sceneBlocked = false;
+    if (checkingScene && !(await settleScene())) throw conflict("The saved Scene is still settling.");
     const scene = (await ports.readScene?.()) ?? null;
     const queued = await existingReturnActivities(state, state.returnCatchup?.capture, now, ports.job);
     if (!scene && state.foundingPreparation?.status === "ready" && !startingHistoryReady(state))
@@ -193,7 +207,7 @@ export function createReturnCatchup(ports: Ports) {
           capture = tracking?.capture;
         if (!batch || !["queued", "running", "failed"].includes(batch.status)) return;
         if (!capture || tracking?.deferredCaptureDamaged) return;
-        if (ports.settleScene && !(await ports.settleScene())) return;
+        if (!(await settleScene())) return;
         const scene = (await ports.readScene?.()) ?? null;
         if (!scene && state.foundingPreparation?.status === "ready" && !startingHistoryReady(state)) return;
         const now = ports.now();
@@ -243,7 +257,6 @@ export function createReturnCatchup(ports: Ports) {
             const row = world.returnCatchup!.batch!.records!.find((item) => item.opportunityId === opportunity.id)!;
             row.automaticRetryUsed = true;
             row.status = "queued";
-            row.error = undefined;
             world.returnCatchup!.batch!.status = "running";
           });
           continue;
@@ -301,6 +314,8 @@ export function createReturnCatchup(ports: Ports) {
           if (job.status === "queued" || job.status === "running" || (job.status === "paused" && !job.connectionPaused))
             return;
           if (["failed", "interrupted", "paused"].includes(job.status)) {
+            // A worker saves the failure before deciding whether to admit its automatic retry.
+            if (ports.decidingAutomaticRetry?.(job)) return;
             if (independent) {
               await update(batch.id, (world) => {
                 const row = world.returnCatchup!.batch!.records!.find((item) => item.opportunityId === opportunity.id)!;
@@ -389,9 +404,9 @@ export function createReturnCatchup(ports: Ports) {
       const job = await ports.job(kind, subjectId);
       await update(batch.id, (world) => {
         world.returnCatchup!.batch!.status = "running";
-        if (record.status === "held")
-          world.returnCatchup!.batch!.records!.find((row) => row.opportunityId === record.opportunityId)!.status =
-            "queued";
+        const row = world.returnCatchup!.batch!.records!.find((row) => row.opportunityId === record.opportunityId)!;
+        if (row.status === "held") row.status = "queued";
+        row.error = undefined;
       });
       try {
         if (job && ["failed", "interrupted", "paused"].includes(job.status))
@@ -407,5 +422,12 @@ export function createReturnCatchup(ports: Ports) {
       advancing = false;
     }
   }
-  return { prepare, recordVisible, advance, retry, checking: () => checks > 0 };
+  return {
+    prepare,
+    recordVisible,
+    advance,
+    retry,
+    checking: () => checks > 0,
+    settlingScene: () => sceneChecks > 0 || sceneBlocked,
+  };
 }
