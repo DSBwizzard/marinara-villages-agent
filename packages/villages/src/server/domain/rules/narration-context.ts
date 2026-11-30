@@ -102,7 +102,7 @@ function callbackView(
 ) {
   if (
     episode.commandReceipts.length ||
-    episode.grounding.length ||
+    episode.grounding.some(({ unitId, kind, act }) => unitId !== "input" || kind !== "speech" || act) ||
     episode.continuityVersionIds.length ||
     view.letters?.length ||
     view.segments.some((line) => line.projections.length)

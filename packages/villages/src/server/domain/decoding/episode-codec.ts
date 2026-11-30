@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AcceptedEpisode, EpisodeCollection } from "../models/episode-model.js";
+import { MAX_EPISODE_GROUNDING, type AcceptedEpisode, type EpisodeCollection } from "../models/episode-model.js";
 import { continuityEvidenceSchema, continuityHolderSchema } from "./continuity-codec.js";
 import { readSceneLines } from "../rules/scene-transcript.js";
 import { continuityHolderKey, continuitySourceUnit, continuityVersionUnit } from "../rules/continuity.js";
@@ -50,7 +50,7 @@ const episode = z
     privateInput: z.string().max(4000),
     actors: z.array(z.object({ id, incarnation: id, zoneId: id }).strict()).max(32),
     segments: z.array(z.unknown()).max(24),
-    grounding: z.array(continuityEvidenceSchema).max(1024),
+    grounding: z.array(continuityEvidenceSchema).max(MAX_EPISODE_GROUNDING),
     continuityVersionIds: ids,
     rejectedEffects: z
       .array(z.object({ id, reason: z.string().max(2000) }).strict())

@@ -1,6 +1,6 @@
 import type { ContinuityWrite } from "../models/continuity-model.js";
 import type { ContinuityCollection, ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
-import type { AcceptedEpisode } from "../models/episode-model.js";
+import { MAX_EPISODE_GROUNDING, type AcceptedEpisode } from "../models/episode-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
 import type { VillageState } from "../models/world.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
@@ -24,6 +24,7 @@ import {
   assertNarrationSourceOrder,
   bindNarrationReceipt,
   bindNarrationSource,
+  captureOrdinaryPlayerSpeech,
   readSceneNarrationReply,
   type NarrationSourceContext,
 } from "./narration-sources.js";
@@ -1039,6 +1040,11 @@ export function acceptNarrationContinuity(
     const prior = grounding.get(row.id);
     memoryRequire(!prior || memoryHash(prior) === memoryHash(row), "conflicting accepted source identity");
     grounding.set(row.id, row);
+  }
+  if (readset.capturePlayerSpeech && grounding.size < MAX_EPISODE_GROUNDING) {
+    const available = MAX_EPISODE_GROUNDING - grounding.size;
+    for (const row of captureOrdinaryPlayerSpeech(source, currentSources).slice(0, available))
+      grounding.set(row.id, row);
   }
   const versions = continuity.versions.slice(state.continuity.versions.length);
   const holderDependencies: NonNullable<AcceptedEpisode["holderDependencies"]> = {};

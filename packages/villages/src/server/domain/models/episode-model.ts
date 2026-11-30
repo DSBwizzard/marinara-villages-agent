@@ -1,6 +1,8 @@
 import type { ContinuityEvidence } from "./continuity-model.js";
 import type { VenueLine } from "./scene-model.js";
 
+export const MAX_EPISODE_GROUNDING = 1024;
+
 export type AcceptedEpisode = {
   format: 1;
   id: string;

@@ -143,6 +143,7 @@ export function createSceneWriting({
     trace?: GreetingTrace,
     freshReply = false,
     rememberFor?: string,
+    capturePlayerSpeech = false,
   ) {
     assertCurrentSceneGeneration(original);
     signal?.throwIfAborted();
@@ -790,6 +791,7 @@ export function createSceneWriting({
       fitted,
       readset: {
         ...readset,
+        ...(capturePlayerSpeech ? { capturePlayerSpeech: true as const } : {}),
         ...(scene.visitorIntroduction
           ? { visitorIntroductionFarewell: true as const }
           : { sceneFollowing: 2 as const }),
@@ -878,6 +880,7 @@ export function createSceneWriting({
     retry?: { request: Request; beforeDispatch: () => Promise<void> },
     freshReply = false,
     rememberFor?: string,
+    capturePlayerSpeech = false,
   ) {
     assertCurrentSceneGeneration(scene);
     return measurePipeline("Scene narration", { sceneId: scene.id, mode }, async () => {
@@ -895,7 +898,16 @@ export function createSceneWriting({
       } else {
         const prepared = retry
           ? await prepareRetryRequest(retry.request, scene, input, key)
-          : await prepareVenueTurnMessages(scene, input, mode, signal, trace, freshReply, rememberFor);
+          : await prepareVenueTurnMessages(
+              scene,
+              input,
+              mode,
+              signal,
+              trace,
+              freshReply,
+              rememberFor,
+              capturePlayerSpeech,
+            );
         request = prepared;
         signal?.throwIfAborted();
         await recordLoreUse(request.fitted.lore, `Scene · ${scene.placeName || "Exchange"}`);
