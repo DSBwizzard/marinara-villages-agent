@@ -744,6 +744,9 @@ export function createSceneWriting({
             ? (groundedEntrance
                 ? "Use a header for every beat, even for narration alone. Write natural prose after the header. Narration [scene]: text is for observable surroundings only, with no people acting or speaking. Narration [actors id]: text is for visible actions by the listed IDs. Keep those tags on marked beats such as Narration! [scene]: text for a lasting Room change. For a crossing or newcomer admission, write Narration!: your prose and put the matching command on the next line. For a returning NPC, write [return supplied-id]: followed by your arrival prose. Admit anyone new before they act or speak, including a passerby. Put all character speech on [speaker-id]: lines. "
                 : "Plain prose is enough for narration alone. Use Narration: text or [speaker-id]: text when mixing beats and effects. ") +
+              "Put only spoken words after a speaker header. Separate the action and speech like this:\n" +
+              "Narration [actors resident-id]: She folds her hands and lowers her voice.\n" +
+              "[resident-id]: I hoped you would stop by.\n" +
               "Put each lasting change on its own tag line." +
               (canInviteForVisit
                 ? "\nVisit invitations available in this Scene: " + JSON.stringify(visitOptions)
