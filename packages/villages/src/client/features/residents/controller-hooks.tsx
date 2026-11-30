@@ -1,47 +1,5 @@
-import { useFocusRevision, useVisibleInterval } from "../../shared/activity.js";
 import type { VillageVillagerView } from "../../../shared/contracts/village.js";
-import { useCallback, useEffect } from "react";
-
-export function useResidentInspection(ports: {
-  visible: boolean;
-  loadAgendas: (signal?: AbortSignal) => Promise<void>;
-  personProfile: import("./villages-dossier.js").DossierNavigation;
-  profileInspection: import("./villages-dossier.js").DossierSection;
-  screen: "home" | "menu" | "setup" | "preparing" | "venue" | "room" | "person";
-}) {
-  const { loadAgendas, personProfile, profileInspection, screen, visible } = ports;
-  const focusRevision = useFocusRevision(visible && screen === "person" && profileInspection === "overview");
-  useEffect(() => {
-    if (!visible || screen !== "person" || !personProfile || !profileInspection) return;
-    const controller = new AbortController();
-    if (profileInspection === "overview") {
-      void loadAgendas(controller.signal);
-    }
-    return () => controller.abort();
-  }, [screen, personProfile, profileInspection, loadAgendas, visible, focusRevision]);
-}
-
-export function useResidentAgendaPolling(ports: {
-  visible: boolean;
-  agendas: import("../../../shared/contracts/village.js").VillagerAgendaView[];
-  loadAgendas: (signal?: AbortSignal) => Promise<void>;
-  personProfile: import("./villages-dossier.js").DossierNavigation;
-  profileInspection: import("./villages-dossier.js").DossierSection;
-  screen: "home" | "menu" | "setup" | "preparing" | "venue" | "room" | "person";
-}) {
-  const { agendas, loadAgendas, personProfile, profileInspection, screen } = ports;
-  const pending =
-    screen === "person" &&
-    !!profileInspection &&
-    profileInspection === "overview" &&
-    agendas?.some(
-      (villager) =>
-        villager.characterId === personProfile?.actorId &&
-        villager.agenda?.personalizationPending &&
-        !villager.agenda.personalizationFailure,
-    );
-  useVisibleInterval((signal) => loadAgendas(signal), pending ? 5_000 : null, ports.visible);
-}
+import { useCallback } from "react";
 
 export function useResidentsStandingAt(ports: {
   snapshot: import("../../../shared/contracts/village.js").VillageSnapshot;

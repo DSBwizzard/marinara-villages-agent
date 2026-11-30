@@ -1,3 +1,4 @@
+import { VILLAGE_FORMAT } from "./village-format.js";
 import { readNarrationSubmission } from "./narration-submission.js";
 import type { VenueOperation } from "../models/operation-model.js";
 import type { ActiveVenue, VenueScene } from "../models/scene-model.js";
@@ -43,7 +44,7 @@ function readSceneContinuity(value: unknown): SceneContinuity | undefined {
   const decoded = coerceVillageState(
     {
       ...facts,
-      version: 20,
+      version: VILLAGE_FORMAT,
       setupAt: raw.setupAt,
       simulatedThrough: raw.capturedAt,
       continuity: emptyContinuity(),

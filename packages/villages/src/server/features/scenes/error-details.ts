@@ -18,6 +18,15 @@ const ruleChecks = new Map([
   ["continuity actor was not admitted", { code: "continuity_actor_not_admitted", path: ["for"] }],
   [ACTOR_MEMORY_TARGETS_ROOM, { code: "room_target_in_actor_memory", path: ["for"] }],
   [MISSING_CONTINUITY_TEXT, { code: "missing_continuity_text", path: ["text"] }],
+  ["Memory evidence is no longer eligible", { code: "memory_source_ineligible", path: ["source"] }],
+  [
+    "Memory note needs a short statement supported by its source",
+    { code: "memory_source_ineligible", path: ["source"] },
+  ],
+  [
+    "player speech needs an exact marked quotation in this Scene",
+    { code: "continuity_evidence_not_witnessed", path: ["source"] },
+  ],
   [MISSING_PRIVATE_STATE_EVIDENCE, { code: "missing_private_state_evidence", path: ["source"] }],
   [ROOM_OUTCOME_UNVERIFIED, { code: "room_outcome_unverified", path: ["source"] }],
   [SCENE_REPLY_NOT_PERCEIVED, { code: "no_perceived_scene_lines", path: ["segments"] }],

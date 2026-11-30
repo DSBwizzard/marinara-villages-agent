@@ -1,26 +1,23 @@
+import { episodeProtectionUnits } from "../decoding/episode-codec.js";
 import type { ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
 import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { VillageState } from "../models/world.js";
 import type { MailContinuityPlan } from "../models/social-mail.js";
-import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { readMailboxState, assertMailboxRetention } from "../decoding/mailbox-codec.js";
 import { continuityActor, relationshipActors, relationshipCalendar } from "./continuity-actors.js";
 import { capturedSceneCalendar } from "./scene-calendar.js";
 import {
   applyContinuityWrite,
-  assertContinuityProvenance,
-  assertContinuityKnowledge,
   continuityHolderKey,
-  continuityProtectionFingerprint,
-  continuityProtectionUnits,
+  continuityUnitBlocked,
   continuitySelfSource,
   continuitySourceUnit,
   continuityVersionId,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
-import { appendEpisode } from "./episodes.js";
+import { appendEpisode, episodeLinkedEvidenceBlocked } from "./episodes.js";
 import { mailReceipt, mailEvidence, type MailIdentity } from "./mail-evidence.js";
-import { prepareContinuityKeep } from "./narration-keep.js";
+import { citedContinuityProvenance, prepareContinuityKeep } from "./narration-keep.js";
 import { applySceneAppointment, assertFreshAppointmentDecision, cloneAppointmentState } from "./agenda-overview.js";
 import { readContinuityProposal, readNarrationEffectHeader } from "./narration-contract.js";
 import { selectSceneEffects, type SceneEffectResult } from "./scene-acceptance.js";
@@ -34,9 +31,22 @@ export type MailPublication = MailContinuityPlan & {
   replyTo?: string;
   phase: "written" | "read";
   reading?: MailContinuityPlan;
+  activityLinks?: readonly string[];
 };
 
-export class MailProtectionChanged extends Error {}
+export function optionalPersonalMailKeep(state: VillageState, proposal: Record<string, unknown>) {
+  return (
+    !proposal.offer &&
+    !proposal.accept &&
+    !proposal.closeOffer &&
+    !proposal.relationship &&
+    (proposal.class === undefined ||
+      proposal.class === "experience" ||
+      proposal.class === "information" ||
+      proposal.class === "open-matter") &&
+    !state.continuity.records.some((record) => record.id === proposal.replace && record.offer)
+  );
+}
 
 /** One letter stage, shared meanings and its native envelope publish in the existing Village CAS. */
 export function acceptMailContinuity(state: VillageState, publication: MailPublication, acceptedAt: string) {
@@ -123,15 +133,6 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
           (unit) => !roomContext.provenance.includes(unit),
         ),
     );
-  const protectionCurrent =
-    publication.admission.protectionFingerprint ===
-    continuityProtectionFingerprint(state.continuity, [
-      ...[mail.from, mail.to].map((party) => ({ kind: "actor" as const, ...party })),
-      ...references.filter((holder) => holder.id !== mail.from.id && holder.id !== mail.to.id),
-      ...(phase === "read" && !publication.keep.length ? [] : rooms),
-    ]);
-  if (!protectionCurrent && phase === "read") throw new MailProtectionChanged("mail continuity protection changed");
-  memoryRequire(protectionCurrent, "mail continuity protection changed");
   memoryRequire(
     references.every(
       (holder) =>
@@ -147,14 +148,6 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     memoryRequire(
       roomContext.holder.kind === "room" &&
         roomContext.provenance.every((unit) => publication.admission.provenance?.[key]?.includes(unit)),
-      "mail room context protection changed",
-    );
-    const roomProtectionCurrent =
-      roomContext.fingerprint === continuityProtectionFingerprint(state.continuity, [roomContext.holder]);
-    if (!roomProtectionCurrent && phase === "read" && publication.keep.length)
-      throw new MailProtectionChanged("mail room context protection changed");
-    memoryRequire(
-      roomProtectionCurrent || (phase === "read" && !publication.keep.length),
       "mail room context protection changed",
     );
     for (const unit of roomContext.provenance) {
@@ -187,16 +180,9 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
   const blocked = Object.fromEntries(
     contexts.map((actor) => [
       continuityHolderKey(actor),
-      [...continuityProtectionUnits(state.continuity, actor, episodeSourceGraph(state.episodes.records, actor))],
+      [...episodeProtectionUnits(state.continuity, actor, state.episodes.records)],
     ]),
   );
-  for (const actor of contexts.filter(
-    (holder) => !(holder.kind === "room" && phase === "read" && !publication.keep.length),
-  ))
-    assertContinuityProvenance(
-      publication.admission.provenance?.[continuityHolderKey(actor)] ?? [],
-      new Set(blocked[continuityHolderKey(actor)]),
-    );
   const relationshipAt = phase === "read" && reading ? acceptedAt : publication.admission.at;
   const admission = {
       ...publication.admission,
@@ -212,23 +198,72 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     },
     effects: SceneEffectResult[] = [],
     prepared = new Map<string, ReturnType<typeof prepareContinuityKeep>>();
-  const portrayedId = phase === "written" ? mail.from.id : mail.to.id,
-    fittedKnowledge = Object.values(publication.historical).filter((source) => source.kind === "knowledge");
-  for (const source of fittedKnowledge) {
+  const captured = publication.admission.provenance ?? {};
+  const writerKey = continuityHolderKey({ kind: "actor", ...mail.from });
+  const exactOrigins = generated
+    ? Object.values(publication.historical).filter(
+        (source) =>
+          source.excerpt.length >= 16 &&
+          text.includes(source.excerpt) &&
+          captured[writerKey]?.includes(continuitySourceUnit(source)) &&
+          source.perceptions.some(
+            ({ actorId, channel }) =>
+              actorId === mail.from.id && (channel === "words" || channel === "sight" || channel === "private"),
+          ),
+      )
+    : [];
+  const letterLinks = citedContinuityProvenance(captured, exactOrigins);
+  if (publication.activityLinks) {
     memoryRequire(
-      source.seed === state.seed &&
-        source.episodeId === receipt.id &&
-        (source.actorId === portrayedId || references.some((holder) => holder.id === source.actorId)),
-      "mail fitted knowledge changed its holder or stage",
+      generated && publication.activityLinks.every((unit) => captured[writerKey]?.includes(unit)),
+      "Activity letter linked evidence outside the admitted excerpts",
     );
-    assertContinuityKnowledge(
-      state.continuity,
-      source,
-      [...actors, ...references],
-      admission.continuityRevision!,
-      admission.sourceActors,
-    );
+    const recipientKey = continuityHolderKey({ kind: "actor", ...mail.to });
+    letterLinks[writerKey] = [...new Set([...(letterLinks[writerKey] ?? []), ...publication.activityLinks])];
+    letterLinks[recipientKey] = [...new Set(publication.activityLinks)];
   }
+  if (generated && roomContext) {
+    const links = roomContext.provenance.filter((unit) => {
+      const [, id] = JSON.parse(unit);
+      return state.continuity.versions.some((version) => version.id === id && version.text.trim() === text.trim());
+    });
+    if (links.length) letterLinks[continuityHolderKey(roomContext.holder)] = links;
+  }
+  const completeOrigins = exactOrigins.filter((source) => source.excerpt.trim() === text.trim());
+  const exactLetterLinks = citedContinuityProvenance(captured, completeOrigins);
+  if (roomContext) {
+    const key = continuityHolderKey(roomContext.holder);
+    if (letterLinks[key]) exactLetterLinks[key] = letterLinks[key];
+  }
+  const includesPrivateHistory = Object.values(publication.historical).some(
+    (source) => source.kind === "private" || source.kind === "knowledge",
+  );
+  const letterUnit = "mail:" + receipt.mail!.sourceHash;
+  const written =
+    phase === "read" &&
+    state.episodes.records.find((episode) =>
+      episode.commandReceipts.some((row) => row.mail?.phase === "written" && row.mail.id === mail.id),
+    );
+  const withheld = generated
+    ? (includesPrivateHistory && !completeOrigins.length && !Object.keys(exactLetterLinks).length) ||
+      Object.entries(captured).some(
+        ([key, units]) =>
+          (key !== writerKey && !exactLetterLinks[key]?.length) ||
+          units.some((unit) => continuityUnitBlocked(unit, new Set(blocked[key] ?? []))),
+      ) ||
+      Object.entries(letterLinks).some(([key, units]) =>
+        units.some((unit) => continuityUnitBlocked(unit, new Set(blocked[key] ?? []))),
+      )
+    : Boolean(
+        written &&
+        (written.withheldRecall?.length ||
+          written.commandReceipts.some(
+            (row) =>
+              row.mail &&
+              episodeLinkedEvidenceBlocked(written, "mail:" + row.mail.sourceHash, state.continuity, state.episodes),
+          )),
+      );
+  const optionalMemories = new Set<string>();
   for (const [ordinal, raw] of publication.keep.entries()) {
     let header: ReturnType<typeof readNarrationEffectHeader>;
     try {
@@ -237,9 +272,10 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
       effects.push({ id: "keep-" + ordinal, requires: [], failure: String(error).slice(0, 2000) });
       continue;
     }
-    const effect: SceneEffectResult = { ...header };
+    const effect: SceneEffectResult = { ...header, independent: true };
     try {
       const proposal = readContinuityProposal(raw);
+      if (optionalPersonalMailKeep(state, proposal)) optionalMemories.add(header.id);
       memoryRequire(!proposal.agenda, "A new Agenda item needs a Scene with its admitted schedule");
       memoryRequire(
         Array.isArray(proposal.for) &&
@@ -265,7 +301,20 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
           actors,
           subjects: admission.subjects,
           bindSource(ref, owner) {
-            if (ref === "letter") return mailEvidence(receipt.id, state.seed, receipt, act);
+            if (ref === "letter") {
+              memoryRequire(
+                !withheld ||
+                  act ||
+                  proposal.offer ||
+                  proposal.accept ||
+                  proposal.closeOffer ||
+                  (proposal.class && !["experience", "information", "open-matter"].includes(proposal.class)) ||
+                  (proposal.replace &&
+                    state.continuity.records.some((row) => row.id === proposal.replace && row.offer)),
+                "letter ancestry is uncertain",
+              );
+              return mailEvidence(receipt.id, state.seed, receipt, act);
+            }
             if (ref === "self") {
               memoryRequire(
                 owner.holder.kind === "actor" && owner.holder.id === (phase === "written" ? mail.from.id : mail.to.id),
@@ -292,7 +341,10 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
   let scheduledWorld = state;
   let selection: ReturnType<typeof selectSceneEffects>;
   for (;;) {
-    selection = selectSceneEffects(effects, publication.requires);
+    selection = selectSceneEffects(
+      effects,
+      publication.requires.filter((id) => !optionalMemories.has(id)),
+    );
     if (selection.held) return { ...selection, episode: undefined, replayed: false };
     continuity = state.continuity;
     scheduledWorld = state;
@@ -316,7 +368,10 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     if (!failed) break;
   }
   const versions = continuity.versions.slice(state.continuity.versions.length),
-    sources = [...fittedKnowledge, ...selection.acceptedIds.flatMap((id) => prepared.get(id)!.sources)],
+    sources = [
+      ...exactOrigins.filter((source) => source.kind === "knowledge"),
+      ...selection.acceptedIds.flatMap((id) => prepared.get(id)!.sources),
+    ],
     grounding = new Map<string, ContinuityEvidence>(),
     holderDependencies: NonNullable<AcceptedEpisode["holderDependencies"]> = {};
   for (const source of sources.filter((source) => source.episodeId === receipt.id)) {
@@ -324,36 +379,15 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     memoryRequire(!prior || memoryHash(prior) === memoryHash(source), "conflicting accepted mail source identity");
     grounding.set(source.id, source);
   }
-  const witness = actors.find((actor) => actor.id === (phase === "written" ? mail.from.id : mail.to.id))!;
-  holderDependencies[continuityHolderKey(witness)] = {
-    ["mail:" + receipt.mail!.sourceHash]:
-      phase === "written" && mail.from.id !== "player"
-        ? (admission.provenance?.[continuityHolderKey(witness)] ?? [])
-        : [],
-  };
-  for (const holder of references)
-    holderDependencies[continuityHolderKey(holder)] = {
-      ["mail:" + receipt.mail!.sourceHash]: admission.provenance?.[continuityHolderKey(holder)] ?? [],
-    };
-  for (const room of contexts.filter((holder) => holder.kind === "room"))
-    holderDependencies[continuityHolderKey(room)] = {
-      ...(mail.from.id !== "player"
-        ? { ["mail:" + receipt.mail!.sourceHash]: admission.provenance?.[continuityHolderKey(room)] ?? [] }
-        : {}),
-    };
+  for (const [key, links] of Object.entries(letterLinks)) holderDependencies[key] = { [letterUnit]: links };
   for (const version of versions) {
-    for (const room of contexts.filter((holder) => holder.kind === "room"))
-      (holderDependencies[continuityHolderKey(room)] ??= {})["version:" + version.id] =
-        admission.provenance?.[continuityHolderKey(room)] ?? [];
+    const unit = "version:" + version.id;
     const record = continuity.records.find((row) => row.id === version.rootId)!;
     for (const head of Object.values(record.heads).filter((head) => head.versionId === version.id)) {
       const key = continuityHolderKey(head.holder);
-      (holderDependencies[key] ??= {})["version:" + version.id] = [
-        ...new Set([
-          ...(admission.provenance?.[key] ?? []),
-          ...version.sources.filter((source) => source.kind !== "self").map(continuitySourceUnit),
-        ]),
-      ];
+      (holderDependencies[key] ??= {})[unit] = version.sources
+        .filter((source) => source.kind !== "self")
+        .map(continuitySourceUnit);
     }
   }
   for (const [key, units] of Object.entries(holderDependencies))
@@ -371,13 +405,17 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     privateInput: "",
     actors: actors.map(({ id, incarnation }) => ({ id, incarnation, zoneId: "native" })),
     segments: [],
+    ...(withheld ? { withheldRecall: [letterUnit] } : {}),
     grounding: [...grounding.values()],
     continuityVersionIds: versions.map((version) => version.id),
     offered: publication.offered,
     commandReceipts: [receipt],
-    dependencies: {},
+    dependencies:
+      written && !withheld
+        ? { [letterUnit]: [continuitySourceUnit(mailEvidence(written.id, state.seed, written.commandReceipts[0]))] }
+        : {},
     holderDependencies,
-    ...(roomContext ? { room: roomContext.holder } : {}),
+    ...(roomContext && holderDependencies[continuityHolderKey(roomContext.holder)] ? { room: roomContext.holder } : {}),
   };
   const episodes = appendEpisode(state.episodes, episode, state.seed),
     mailbox = readMailboxState(

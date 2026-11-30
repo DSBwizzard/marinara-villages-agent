@@ -409,7 +409,7 @@ for (const scenario of scenarios)
             {
               id: "earlier",
               for: ["mara"],
-              text: "Player said they were waiting for an important letter.",
+              text: "Player said they are waiting for an important letter.",
               source: [
                 {
                   input: "I am waiting for an important letter.",
@@ -553,7 +553,7 @@ for (const scenario of scenarios)
               : leave
                 ? ""
                 : scenario === "npc"
-                  ? "I am waiting for an important letter."
+                  ? "“I am waiting for an important letter.”"
                   : scenario === "capacity"
                     ? "Mara and Bryn, come outside now."
                     : "Hello.",
@@ -610,7 +610,10 @@ for (const scenario of scenarios)
           const npc = Object.values(world.worldPlaces.npcs).find((row) => row.name === "Nell")!;
           assert(npc);
           const earlier = episode.grounding.find(
-            (source) => source.kind === "speech" && source.actorId === "player" && source.excerpt === payload.message,
+            (source) =>
+              source.kind === "speech" &&
+              source.actorId === "player" &&
+              source.excerpt === "I am waiting for an important letter.",
           );
           assert(earlier, "the original spoken excerpt has actual canonical grounding");
           assert(earlier.perceptions.some((row) => row.actorId === "mara"));
@@ -618,14 +621,22 @@ for (const scenario of scenarios)
             !earlier.perceptions.some((row) => row.actorId === npc.id),
             "a later arrival cannot hear the original speech",
           );
-          assert(episode.segments.some((line) => line.speakerId === npc.id));
-          for (const id of ["mara", "player", npc.id])
+          const hobby = episode.segments.find((line) => line.speakerId === npc.id);
+          assert(hobby && hobby.content === "I enjoy collecting pressed leaves.");
+          assert(episode.grounding.some((source) => source.unitId === hobby.id && source.kind === "speech"));
+          assert(
+            episode.rejectedEffects?.some((effect) => effect.id === "hobby"),
+            "fresh GM prose cannot authorize a note",
+          );
+          for (const id of ["mara", "player", npc.id]) {
             assert.equal(
-              views(world, id).filter((row) => row.version.text === "Nell says she enjoys collecting pressed leaves.")
-                .length,
-              1,
+              views(world, id).filter(
+                (row) => row.version.text === "Player said they are waiting for an important letter.",
+              ).length,
+              Number(id === "mara"),
             );
-          assert(!views(world, npc.id).some((row) => row.version.text.includes("important letter")));
+            assert(!views(world, id).some((row) => row.version.text.includes("pressed leaves")));
+          }
           assert(
             !JSON.stringify(world.continuity).includes("new:nell"),
             "provisional references never enter canonical knowledge",

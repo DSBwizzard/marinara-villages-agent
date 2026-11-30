@@ -1091,7 +1091,7 @@ await runCase("continuity/parent-protection", () => {
         { ...replay, screening: { fingerprint: "old-screen", roots: [], disposition: "clear" } },
         { ...context("incomplete-screen", [motivation]), protectedRoots: [parentId], protectionFingerprint: "screen" },
       ),
-    /clear screening/,
+    /protected continuity source/,
   );
 });
 

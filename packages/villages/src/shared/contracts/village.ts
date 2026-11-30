@@ -831,6 +831,8 @@ export type MemoryListEntry = {
   forgotten: boolean;
   playerCorrection: boolean;
 };
+export type SharedMemory = { id: string; lines: { id: string; text: string; at: string }[] };
+
 export type MemoryLibrary = {
   inspection: boolean;
   seed: string;
@@ -886,10 +888,15 @@ export type VillageWritingView = {
   rating: "sfw" | "nsfw";
 };
 
+export type VillageEmbeddingChoice = "local" | "off" | `connection:${string}`;
+export type VillageEmbeddingStatus = "preparing" | "ready" | "unavailable";
+
 export type VillageConnectionSettings = {
   systemConnectionId: string;
   narrationConnectionId: string;
   imageConnectionId: string;
+  embedding?: VillageEmbeddingChoice;
+  embeddingStatus?: VillageEmbeddingStatus;
 };
 
 export type SetupMapRequest = {

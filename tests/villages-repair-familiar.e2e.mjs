@@ -47,6 +47,7 @@ await withBrowser(browser, async () => {
       await page.getByRole("button", { name: "Repair Nora", exact: true }).click();
       const partner = page.getByRole("combobox", { name: "Relationship with" });
       await expect(partner).toHaveValue('["relationship","nora","player"]');
+      await expect(partner.getByRole("option")).toHaveText(["You", "Ellis"]);
       await expect(page.getByRole("button", { name: "Back to Relationships" })).toHaveCount(0);
       const slider = page.getByRole("slider", { name: "Adjust Warmth", exact: true });
       await expect(slider).toHaveValue("50");

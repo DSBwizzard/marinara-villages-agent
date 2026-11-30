@@ -1,3 +1,4 @@
+import { VILLAGE_FORMAT } from "../../domain/decoding/village-format.js";
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
 import { VillagesRequestError } from "../../domain/rules/errors.js";
 import {
@@ -97,7 +98,7 @@ function historyBody(row: RepairDocument) {
   memoryObject(value, ["format", "world", "payload"]);
   memoryRequire(
     identity &&
-      value.format === 3 &&
+      value.format === 4 &&
       typeof value.world === "string" &&
       value.world === identity[1] &&
       typeof value.payload === "string",
@@ -241,7 +242,7 @@ export async function collectRetainedStorage(gate: RepairGate, removeSpriteFile?
       memoryRequire(row && row.kind === "memory-payload", "owned history is missing");
       memoryObject(row.data, ["format", "world", "payload"]);
       memoryRequire(
-        row.data.format === 3 &&
+        row.data.format === 4 &&
           row.data.world === HISTORY_ID.exec(head.id)?.[1] &&
           typeof row.data.payload === "string" &&
           memoryDigest(row.data.payload) === head.digest,
@@ -341,7 +342,7 @@ export async function collectRetainedStorage(gate: RepairGate, removeSpriteFile?
         memoryObject(row.data);
         memoryRequire(
           row.id === "villages-village" &&
-            row.data.version === 20 &&
+            row.data.version === VILLAGE_FORMAT &&
             typeof row.data.seed === "string" &&
             typeof row.data.setupAt === "string",
           "unsupported Village ownership",

@@ -67,6 +67,11 @@ const segment = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("dialogue"),
+      recall: z
+        .array(z.string().regex(/^h:[A-Za-z0-9.:-]{1,60}$/u))
+        .min(1)
+        .max(4)
+        .optional(),
       speakerId: id,
       speakerLabel: z.unknown().optional(),
       introduceName: z.literal(true).optional(),

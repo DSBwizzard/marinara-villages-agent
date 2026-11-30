@@ -186,7 +186,7 @@ await runCase("storage-fixture/world", async () => {
     root = authorVillageFixture(f.rows, state);
   f.rows.set("villages-village", f.row("villages-village", "village", root));
   for (const key of ["continuity", "episodes", "worldPlaces", "mailbox"]) assert(!Object.hasOwn(root, key));
-  assert.equal(f.rows.get(root.memoryHead.id).data.format, 3);
+  assert.equal(f.rows.get(root.memoryHead.id).data.format, 4);
   const cold = await createVillageRepository(() => f.documents).readAuthority({ memories: true });
   assert.deepEqual(cold.continuity, state.continuity);
   assert.deepEqual(cold.episodes, state.episodes);

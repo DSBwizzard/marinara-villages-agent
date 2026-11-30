@@ -33,7 +33,6 @@ await runCase("continuity-library/large-book", async () => {
       i === 0 ? ["player", "mara"] : ["player"],
       i === 0 ? "An old brass telescope was repaired." : "Public memory " + i,
     );
-  let writes = 0;
   const api = createWorldCoordination({
     readVillageAuthority: async () => state,
     readVillageState: async () => {
@@ -41,12 +40,6 @@ await runCase("continuity-library/large-book", async () => {
     },
     readScene: async () => {
       throw new Error("The source Scene was deleted.");
-    },
-    mutateMemoryAuthority: async (mutate: (draft: VillageState) => void) => {
-      const draft = structuredClone(state);
-      mutate(draft);
-      Object.assign(state, draft);
-      writes++;
     },
   } as any);
   const first = await api.buildVillageMemories({ limit: 50 });
@@ -77,22 +70,26 @@ await runCase("continuity-library/large-book", async () => {
   const source = await api.readVillageMemoryEvidence(oldest.id);
   assert.match(source.knowers[0].support[0].excerpt, /brass telescope/);
   assert.equal(source.target, undefined);
-  assert.equal(writes, 0, "paging and source inspection never learn or mutate history");
-  const inspected = await api.readVillageMemoryEvidence(oldest.id, true, "player");
-  await api.correctMemory(oldest.id, {
-    seed: state.seed,
-    operationId: "correct-oldest",
-    target: inspected.target!,
-    knowers: ["player"],
-    text: "Only the telescope mount was repaired.",
-  });
+  const inspected = inspectContinuityMemory(state, oldest.id, "player", true, at);
+  state.continuity = changeContinuityMemory(
+    state,
+    oldest.id,
+    {
+      seed: state.seed,
+      operationId: "correct-oldest",
+      target: inspected.target!,
+      knowers: ["player"],
+      text: "Only the telescope mount was repaired.",
+    },
+    "repair",
+    at,
+  );
   assert.equal((await api.buildVillageMemories({ query: "brass telescope" })).total, 0);
   assert.equal(
     (await api.buildVillageMemories({ inspection: true, characterId: "mara", query: "brass telescope" })).total,
     1,
   );
   await assert.rejects(() => api.buildVillageMemories({ limit: 50, cursor: first.next! }), /changed/);
-  assert.equal(writes, 1);
 });
 
 await runCase("continuity-library/private-revisions", () => {
@@ -158,10 +155,7 @@ await runCase("continuity-library/correction", () => {
     "forget",
     at,
   );
-  assert.equal(
-    continuityMemoryLibrary(state, { inspection: true, characterId: "mara" }, at).entries[0].forgotten,
-    true,
-  );
+  assert.equal(inspectContinuityMemory(state, entry.id, "mara", true, at).entry.forgotten, true);
   assert.equal(continuityMemoryLibrary(state, {}, at).entries.find((row) => row.id === entry.id)?.text, player.text);
   assert.equal(state.episodes.records.length, 3, "administration creates no fictional event or new native operation");
 });

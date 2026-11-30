@@ -1,10 +1,10 @@
+import { episodeProtectionUnits, episodeUnit } from "../decoding/episode-codec.js";
+import { readMailboxState } from "../decoding/mailbox-codec.js";
 import type { VillageState } from "../models/world.js";
 import type { MailContinuityPlan, MailRoomContext } from "../models/social-mail.js";
 import type { ContinuityCapture } from "../models/continuity-model.js";
 import { continuityActor } from "./continuity-actors.js";
-import { acceptMailContinuity, MailProtectionChanged, type MailPublication } from "./mail-continuity.js";
-import { readMailboxState } from "../decoding/mailbox-codec.js";
-import { gmEpisodeView } from "./episodes.js";
+import { acceptMailContinuity, optionalPersonalMailKeep, type MailPublication } from "./mail-continuity.js";
 import { mailStagePublication } from "./mail-context.js";
 import { continuityContextScopeKey } from "./continuity-context.js";
 import { episodeContextRooms } from "./episode-sources.js";
@@ -13,6 +13,7 @@ import { readNarrationEffectHeader } from "./narration-contract.js";
 import { mailReceipt, mailSourceHash, type MailIdentity } from "./mail-evidence.js";
 import { asRecord } from "./coerce.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
+import { activityMomentId, activityMoments, type ActivityMoment } from "./activity-followup.js";
 import { applyVisitPreference } from "./visitors.js";
 import { recordLetterPerception } from "./continuity-library.js";
 
@@ -35,7 +36,7 @@ const plan = ({
   reading: _reading,
   ...value
 }: MailPublication): MailContinuityPlan => value;
-function mailRows(meaning: MailMeaning, mail: MailIdentity) {
+function mailRows(state: VillageState, meaning: MailMeaning, mail: MailIdentity) {
   const rows: (Record<string, unknown> & { id: string })[] = meaning.keep.map((raw, index) => ({
       ...asRecord(raw),
       id: readNarrationEffectHeader(raw, "keep-" + index).id,
@@ -45,8 +46,18 @@ function mailRows(meaning: MailMeaning, mail: MailIdentity) {
       row.for.length > 0 &&
       new Set(row.for).size === row.for.length &&
       row.for.every((id) => id === mail.from.id || id === mail.to.id),
-    writer = rows.filter((row) => !valid(row) || (row.for as string[]).includes(mail.from.id)),
-    reader = rows.filter((row) => valid(row) && (row.for as string[]).includes(mail.to.id));
+    writer = rows.filter(
+      (row) =>
+        !valid(row) ||
+        ((row.for as string[]).includes(mail.from.id) &&
+          (mail.from.id !== "player" || !optionalPersonalMailKeep(state, row))),
+    ),
+    reader = rows.filter(
+      (row) =>
+        valid(row) &&
+        (row.for as string[]).includes(mail.to.id) &&
+        (mail.to.id !== "player" || !optionalPersonalMailKeep(state, row)),
+    );
   const labels = new Set(rows.map((row) => row.id));
   memoryRequire(
     labels.size === rows.length && meaning.requires.every((id) => labels.has(id)),
@@ -106,12 +117,18 @@ function deliverLetter(
   meaning: MailMeaning,
   digest: string,
   at: string,
-  options: { readNow: boolean; replyTo?: string; baseline?: VillageState; roomContext?: MailRoomContext },
+  options: {
+    readNow: boolean;
+    replyTo?: string;
+    baseline?: VillageState;
+    roomContext?: MailRoomContext;
+    activityLinks?: readonly string[];
+  },
 ) {
   const { readNow, replyTo, roomContext } = options,
     baseline = options.baseline ?? { ...state };
   const before = { ...state },
-    { writer, reader } = mailRows(meaning, mail);
+    { writer, reader } = mailRows(state, meaning, mail);
   const writing = mailStagePublication(
       capture,
       mail,
@@ -123,6 +140,7 @@ function deliverLetter(
       requestId,
       replyTo,
       roomContext,
+      options.activityLinks,
     ),
     candidate = { ...state },
     written = requireAccepted(acceptMailContinuity(candidate, writing, at)),
@@ -205,7 +223,7 @@ export function acceptMailExchange(state: VillageState, exchange: MailExchange, 
     before = { ...state },
     candidate = { ...state },
     digest = memoryHash(exchange),
-    writer = mailRows(exchange.incomingMeaning, incoming).writer,
+    writer = mailRows(state, exchange.incomingMeaning, incoming).writer,
     writing = mailStagePublication(
       capture,
       incoming,
@@ -240,13 +258,19 @@ export function acceptMailExchange(state: VillageState, exchange: MailExchange, 
   if (exchange.replyText) {
     const reply: MailIdentity = { id: incoming.id + ":reply", at: capture.at, from: incoming.to, to: incoming.from },
       replyCapture = afterMailWrites(capture, before, candidate),
-      keep = exchange.replyMeaning.keep.map((raw) => {
-        const value = asRecord(raw);
-        if (typeof value.replace !== "string" || !value.replace.startsWith("incoming:")) return raw;
+      droppedNotes = new Set<string>(),
+      keep = exchange.replyMeaning.keep.flatMap((raw, index) => {
+        const id = readNarrationEffectHeader(raw, "keep-" + index).id;
+        const value = { ...asRecord(raw), id } as Record<string, unknown>;
+        if (typeof value.replace !== "string" || !value.replace.startsWith("incoming:")) return [value];
         const root = delivered.roots.get(value.replace.slice("incoming:".length));
+        if (!root && optionalPersonalMailKeep(candidate, value)) {
+          droppedNotes.add(id);
+          return [];
+        }
         memoryRequire(root, "reply cites an unaccepted incoming meaning");
         supplyRoot(replyCapture, candidate, root, before);
-        return { ...value, replace: root };
+        return [{ ...value, replace: root }];
       });
     deliverLetter(
       candidate,
@@ -254,7 +278,7 @@ export function acceptMailExchange(state: VillageState, exchange: MailExchange, 
       reply,
       exchange.replyText,
       "reply-" + mailSourceHash(capture.seed, incoming, incoming.text).slice(0, 32),
-      { ...exchange.replyMeaning, keep },
+      { keep, requires: exchange.replyMeaning.requires.filter((id) => !droppedNotes.has(id)) },
       digest,
       at,
       { readNow: false, replyTo: incoming.id, baseline: before },
@@ -301,38 +325,45 @@ export function readDeliveredLetter(state: VillageState, id: string, at: string)
     written?.commandReceipts.some((row) => memoryHash(row) === memoryHash(receipt)),
     "delivered letter lost its writing receipt",
   );
-  const body = gmEpisodeView(written, state.continuity, [{ kind: "actor", ...letter.from }], state.episodes);
-  if (body?.letters?.some((row) => row.id === "mail:" + receipt.mail!.sourceHash)) {
-    try {
-      requireAccepted(
-        acceptMailContinuity(
-          state,
-          {
-            ...letter.reading,
-            mail: { id: letter.id, at: letter.at, from: letter.from, to: letter.to },
-            text: letter.text,
-            requestId: letter.requestId,
-            ...(letter.replyTo ? { replyTo: letter.replyTo } : {}),
-            phase: "read",
-          },
-          at,
-        ),
-      );
-      return;
-    } catch (error) {
-      if (!(error instanceof MailProtectionChanged)) throw error;
-    }
-  }
-  state.mailbox = readMailboxState(
-    {
-      ...state.mailbox,
-      revision: state.mailbox.revision + 1,
-      messages: {
-        ...state.mailbox.messages,
-        [id]: { ...letter, withheld: "protection-changed" },
+  const letterUnit = episodeUnit(written, "mail:" + receipt.mail!.sourceHash);
+  const writer = { kind: "actor" as const, ...letter.from };
+  const reader = { kind: "actor" as const, ...letter.to };
+  const readerKey = continuityHolderKey(reader);
+  const protectedAgreement = letter.reading.keep.some((row) => {
+    const proposal = asRecord(row);
+    return state.continuity.records.some(
+      (record) => record.id === proposal.replace && record.offer && record.protection[readerKey]?.forgotten,
+    );
+  });
+  if (
+    protectedAgreement ||
+    [writer, reader].some((holder) =>
+      episodeProtectionUnits(state.continuity, holder, state.episodes.records).has(letterUnit),
+    )
+  ) {
+    state.mailbox = readMailboxState(
+      {
+        ...state.mailbox,
+        revision: state.mailbox.revision + 1,
+        messages: { ...state.mailbox.messages, [id]: { ...letter, withheld: "protection-changed" } },
       },
-    },
-    state.seed,
+      state.seed,
+    );
+    return;
+  }
+  requireAccepted(
+    acceptMailContinuity(
+      state,
+      {
+        ...letter.reading,
+        mail: { id: letter.id, at: letter.at, from: letter.from, to: letter.to },
+        text: letter.text,
+        requestId: letter.requestId,
+        ...(letter.replyTo ? { replyTo: letter.replyTo } : {}),
+        phase: "read",
+      },
+      at,
+    ),
   );
 }
 
@@ -348,6 +379,109 @@ export function acceptResidentLetter(
   at: string,
   roomContext?: MailRoomContext,
 ) {
+  return publishResidentLetter(
+    state,
+    capture,
+    mail,
+    text,
+    requestId,
+    meaning,
+    responseDigest,
+    at,
+    () => {
+      memoryRequire(
+        capture.actors.every((actor) => continuityActor(state, actor.id)?.incarnation === actor.incarnation),
+        "autonomous mail context actor incarnation changed",
+      );
+      const scope = [
+        ...[...capture.actors, ...capture.references].map((actor) => ({ kind: "actor" as const, ...actor })),
+        ...episodeContextRooms({ actors: capture.actors }, Object.keys(capture.provenance)),
+      ];
+      memoryRequire(
+        capture.protection[continuityContextScopeKey(scope)] ===
+          continuityProtectionFingerprint(state.continuity, scope),
+        "autonomous mail context protection changed",
+      );
+    },
+    roomContext,
+  );
+}
+
+/** Only the witnessed excerpts actually sent in the one-author follow-up can authorize delivery. */
+export function acceptActivityLetter(
+  state: VillageState,
+  capture: ContinuityCapture,
+  mail: MailIdentity,
+  text: string,
+  activityId: string,
+  admitted: readonly ActivityMoment[],
+  keepsakeMoment: string | undefined,
+  responseDigest: string,
+  at: string,
+) {
+  const writer = { kind: "actor" as const, ...mail.from };
+  const activityLinks = admitted
+    .filter(
+      (moment) =>
+        activityMomentId(moment) === keepsakeMoment ||
+        text.trim() === moment.text.trim() ||
+        (moment.text.length >= 16 && text.includes(moment.text)) ||
+        text.includes('"' + moment.text + '"') ||
+        text.includes("“" + moment.text + "”"),
+    )
+    .map(({ unit }) => unit);
+  const scoped = {
+    ...capture,
+    references: [],
+    supplied: [],
+    protectedRoots: [],
+    offered: [],
+    historical: {},
+    sourceActors: {},
+    protection: { [continuityContextScopeKey([mail.from, mail.to])]: memoryHash(admitted) },
+    provenance: { [continuityHolderKey(writer)]: admitted.map(({ unit }) => unit) },
+    prompt: { entries: [], history: {}, protections: [] },
+  };
+  return publishResidentLetter(
+    state,
+    scoped,
+    mail,
+    text,
+    activityId,
+    { keep: [], requires: [] },
+    responseDigest,
+    at,
+    () => {
+      const activity = state.residentPlans.activities?.[activityId];
+      memoryRequire(
+        activity?.outcome === "pending" &&
+          activity.resident.id === mail.from.id &&
+          activity.resident.incarnation === mail.from.incarnation &&
+          mail.to.id === "player" &&
+          activity.playerIncarnation === mail.to.incarnation &&
+          admitted.length > 0 &&
+          memoryHash(activityMoments(state, activity, admitted)) === memoryHash(admitted),
+        "The Activity's witnessed moments changed.",
+      );
+    },
+    undefined,
+    activityLinks,
+  );
+}
+
+function publishResidentLetter(
+  state: VillageState,
+  capture: ContinuityCapture,
+  mail: MailIdentity,
+  text: string,
+  requestId: string,
+  meaning: MailMeaning,
+  responseDigest: string,
+  at: string,
+  assertCurrent: () => void,
+  roomContext?: MailRoomContext,
+  activityLinks?: readonly string[],
+) {
   const digest = memoryHash([
       capture,
       mailSourceHash(capture.seed, mail, text),
@@ -355,8 +489,9 @@ export function acceptResidentLetter(
       meaning,
       responseDigest,
       ...(roomContext ? [roomContext] : []),
+      ...(activityLinks?.length ? [activityLinks] : []),
     ]),
-    writer = mailRows(meaning, mail).writer,
+    writer = mailRows(state, meaning, mail).writer,
     writing = mailStagePublication(
       capture,
       mail,
@@ -368,6 +503,7 @@ export function acceptResidentLetter(
       requestId,
       undefined,
       roomContext,
+      activityLinks,
     ),
     prior = state.episodes.records.find((episode) => episode.id === writing.admission.episodeId);
   if (prior) {
@@ -378,22 +514,12 @@ export function acceptResidentLetter(
     );
     return [];
   }
-  memoryRequire(
-    capture.actors.every((actor) => continuityActor(state, actor.id)?.incarnation === actor.incarnation),
-    "autonomous mail context actor incarnation changed",
-  );
-  const scope = [
-    ...[...capture.actors, ...capture.references].map((actor) => ({ kind: "actor" as const, ...actor })),
-    ...episodeContextRooms({ actors: capture.actors }, Object.keys(capture.provenance)),
-  ];
-  memoryRequire(
-    capture.protection[continuityContextScopeKey(scope)] === continuityProtectionFingerprint(state.continuity, scope),
-    "autonomous mail context protection changed",
-  );
+  assertCurrent();
   const candidate = { ...state },
     result = deliverLetter(candidate, capture, mail, text, requestId, meaning, digest, at, {
       readNow: false,
       roomContext,
+      activityLinks,
     });
   state.continuity = candidate.continuity;
   state.episodes = candidate.episodes;

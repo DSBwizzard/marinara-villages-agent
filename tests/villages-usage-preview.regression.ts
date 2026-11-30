@@ -322,8 +322,8 @@ async function main() {
     await pending;
     assert.equal(
       a.calls.filter((call) => call.op === "get" && call.id === "villages-village").length,
-      2,
-      "agenda retry re-enters the actual forecast in A",
+      3,
+      "agenda retry checks the raw format and re-enters the actual forecast in A",
     );
     assert(a.calls.every((call) => call.owner));
     assert.equal(b.calls.length, 0);

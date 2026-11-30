@@ -348,7 +348,7 @@ export function worldRepairRecords(
       ),
   ];
   if (includeMemories) {
-    if (personId && continuityActor(state, personId))
+    if (personId && personId !== "player" && continuityActor(state, personId))
       add(
         ["new-memory", personId],
         "memories",
@@ -449,7 +449,11 @@ export function worldRepairRecords(
             : [
                 ...actions,
                 { id: "forget", label: "Forget" },
-                { id: "teach", label: "Add person" },
+                ...(people.some(
+                  (person) => person.id !== "player" && !rows.some((value) => value.person.id === person.id),
+                )
+                  ? [{ id: "teach", label: "Add person" }]
+                  : []),
                 ...(["desire", "commitment"].includes(row.version.class) && !row.record.offer && !row.version.agenda
                   ? row.version.closed
                     ? [{ id: "reopen", label: "Reopen" }]
@@ -460,7 +464,9 @@ export function worldRepairRecords(
                       ]
                   : []),
               ],
-          recipients: people.filter((person) => !rows.some((value) => value.person.id === person.id)),
+          recipients: people.filter(
+            (person) => person.id !== "player" && !rows.some((value) => value.person.id === person.id),
+          ),
           account: { personId: row.person.id, versionId: row.version.id },
           people: rows.map((value) => ({
             ...value.person,

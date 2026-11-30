@@ -123,7 +123,13 @@ export async function verifyFoundingLayout(group) {
         const artRequests = [];
         let modelSelection = { systemConnectionId: "talk", narrationConnectionId: "talk", imageConnectionId: "image" };
         const connectionRows = [
-          { id: "talk", name: "Language model", provider: "language", defaultForAgents: true },
+          {
+            id: "talk",
+            name: "Language model",
+            provider: "language",
+            defaultForAgents: true,
+            embeddingModel: "fixture-embedding",
+          },
           { id: "alt-talk", name: "Draft model", provider: "language" },
           {
             id: "image",
@@ -352,7 +358,18 @@ export async function verifyFoundingLayout(group) {
               persona: { ...personas[0], description: "A patient observer.", identity: "A patient observer." },
             });
           if (path.endsWith("/connections")) {
-            if (method === "PUT") modelSelection = { ...modelSelection, ...route.request().postDataJSON() };
+            if (method === "PUT") {
+              const patch = route.request().postDataJSON();
+              modelSelection = { ...modelSelection, ...patch };
+              if (patch.embedding !== undefined) {
+                modelSelection.embeddingStatus =
+                  patch.embedding === "local"
+                    ? "preparing"
+                    : patch.embedding.startsWith("connection:")
+                      ? "ready"
+                      : undefined;
+              }
+            }
             if (method === "GET" && holdConnectionRead) {
               connectionReadHeld = true;
               return;
@@ -906,15 +923,54 @@ export async function verifyFoundingLayout(group) {
             await expect(modelGate).toBeVisible();
           }
         }
+        const gateSize = await modelGate.evaluate((node) => ({
+          scrollHeight: node.scrollHeight,
+          clientHeight: node.clientHeight,
+        }));
         assert.ok(
-          await modelGate.evaluate((node) => node.scrollHeight <= node.clientHeight + 1),
-          "Connection setup fits without a scrollable body",
+          gateSize.scrollHeight <= gateSize.clientHeight + 1,
+          "Connection setup fits without scrolling at " +
+            view.width +
+            " by " +
+            view.height +
+            ": " +
+            JSON.stringify(gateSize),
         );
         await expect(modelGate.getByRole("button", { name: "Next" })).toBeInViewport({ ratio: 1 });
         if (process.env.VILLAGES_SCREENSHOT_DIR)
           await page.screenshot({
             path: resolve(process.env.VILLAGES_SCREENSHOT_DIR, "founding-models-" + view.width + ".png"),
           });
+        const embedding = models.getByRole("button", { name: /^Embedding / });
+        await expect(embedding).toContainText("No embedding model");
+        if (view.width === 1366 || (view.width === 390 && view.height === 844)) {
+          await embedding.click();
+          const picker = root.getByRole("dialog", { name: "Embedding", exact: true });
+          await expect(picker.getByRole("button", { name: "Engine local model" })).toBeVisible();
+          await expect(picker.getByRole("button", { name: "Play without embeddings" })).toBeVisible();
+          if (process.env.VILLAGES_SCREENSHOT_DIR)
+            await page.screenshot({
+              path: resolve(process.env.VILLAGES_SCREENSHOT_DIR, "embedding-picker-" + view.width + ".png"),
+            });
+          await picker.getByRole("button", { name: "Use an Engine connection" }).click();
+          const chooser = root.getByRole("dialog", { name: "Embedding connections", exact: true });
+          await expect(chooser).toContainText("Charges may apply");
+          await chooser.getByRole("button", { name: /Language model.*fixture-embedding/ }).click();
+          await expect(embedding).toContainText("Language model");
+          assert.equal(modelSelection.embedding, "connection:talk");
+          await embedding.click();
+          await picker.getByRole("button", { name: "Engine local model" }).click();
+          await expect(embedding).toContainText("Preparing local model");
+          await expect(modelGate.getByRole("button", { name: "Next", exact: true })).toBeEnabled();
+          if (view.width === 390) {
+            modelSelection.embeddingStatus = "unavailable";
+            await expect(embedding).toContainText("Unavailable");
+          } else {
+            await embedding.click();
+            await picker.getByRole("button", { name: "Play without embeddings" }).click();
+            await expect(embedding).toContainText("No embedding model");
+          }
+        }
         if (view.width === 390 && view.height === 844) {
           await system.click();
           const picker = page.getByRole("dialog", { name: "System", exact: true });

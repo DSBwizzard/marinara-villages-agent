@@ -290,7 +290,7 @@ await runCase("native-repair/repeated-undo", async () => {
         state,
         captureContinuityContext(state, ["player", "mara"], "winter", later),
         { id: "winter-letter", at: later, from, to },
-        "I now want to visit only in winter.",
+        "Visit only in winter.",
         "winter-letter",
         { keep: [], requires: [] },
         memoryHash("winter-letter"),
@@ -931,6 +931,13 @@ await runCase("native-repair/recovery", async () => {
   await assert.rejects(f.api.apply(review.id, review.token), /injected/);
   assert(failed);
   f.hook(undefined);
+  const root = f.rows.get("villages-village")!;
+  f.rows.set("villages-village", { ...root, data: { ...root.data, version: 20 } });
+  const oldBytes = structuredClone([...f.rows]);
+  f.reopen();
+  await assert.rejects(f.api.index(), /Unsupported Village format/);
+  assert.deepEqual([...f.rows], oldBytes, "the prior-format root and ready journal remain untouched");
+  f.rows.set("villages-village", root);
   f.reopen();
   await f.api.index();
   const restored = await f.read();
@@ -1001,10 +1008,11 @@ await runCase("repair-familiar/memory-accounts", async () => {
       knowers,
       values: {},
     });
-  const teach = await prepare(memory, "teach-key", "teach", ["player"]);
+  await assert.rejects(() => prepare(memory, "teach-player", "teach", ["player"]), /without an existing account/);
+  const teach = await prepare(memory, "teach-key", "teach", ["mara"]);
   await f.api.apply(teach.id, teach.token);
   assert(
-    continuityMemoryLibrary(await f.read(), { inspection: true, characterId: "player" }, later).entries.some((entry) =>
+    continuityMemoryLibrary(await f.read(), { inspection: true, characterId: "mara" }, later).entries.some((entry) =>
       entry.text.includes("brass key"),
     ),
   );
@@ -1237,7 +1245,42 @@ await runCase("repair-familiar/place-ownership", async () => {
 await runCase("native-repair/scores", async () => {
   const f = await fixture(),
     id = repairId("relationship", "mara", "leo");
-  assert((await f.api.list("people", "", 0, "mara", "relationships")).records.some((row) => row.id === id));
+  const impression = "The new neighbor seems reliable when it rains.";
+  await f.repository.mutateAuthority(
+    (state) => {
+      const npc = "npc:keeper";
+      state.worldPlaces.npcs[npc] = {
+        id: npc,
+        revision: 1,
+        name: "Keeper",
+        label: "Keeper",
+        characterization: "A caretaker.",
+        facts: [],
+        associations: [],
+        availability: "",
+        disabled: false,
+        source: "fixture",
+        updatedAt: at,
+      };
+      for (const holder of ["mara", npc])
+        addRepairMemory(state, holder + "-impression", holder, impression, at, undefined, {
+          class: "perspective",
+          subjects: [],
+          current: true,
+        });
+    },
+    { memories: true },
+  );
+  const relationships = await f.api.list("people", "", 0, "mara", "relationships");
+  assert(relationships.records.some((row) => row.id === id));
+  assert(relationships.records.every((row) => row.id.startsWith('["relationship",')));
+  assert.equal((await f.api.list("people", "reliable", 0, "mara", "relationships")).total, 0);
+  const memories = await f.api.list("people", "", 0, "mara", "memories");
+  const memory = memories.records.find((row) => row.title === impression)!;
+  assert((await f.api.inspect(memory.id, "mara")).actions.some((action) => action.id === "forget"));
+  assert(
+    (await f.api.list("people", "", 0, "npc:keeper", "relationships")).records.some((row) => row.title === impression),
+  );
   const request = {
     operationId: "exact-scores",
     recordId: id,

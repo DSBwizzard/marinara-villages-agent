@@ -1,6 +1,6 @@
 import { VILLAGES_PACKAGE_ID, villagesDocuments } from "../../adapters/engine/runtime-host.js";
 import { mutateDocument } from "../../adapters/storage/document-store.js";
-import { activityMoments } from "../../domain/rules/activity-followup.js";
+import { findActivityMoment } from "../../domain/rules/activity-followup.js";
 import { conflict, notFound } from "../../domain/rules/errors.js";
 import { readKeepsakes } from "../../domain/rules/mailbox-view.js";
 import { memoryHash } from "../../domain/rules/memory-integrity.js";
@@ -46,7 +46,7 @@ export async function keepsakeArt(scope: string, id: string, generate: boolean) 
       const state = await readVillageState({ memories: true });
       if (villageWorldScope(state) !== scope || current.keepsake?.moment !== activity.keepsake?.moment)
         throw conflict("The Keepsake changed.");
-      const moment = activityMoments(state, current).find((row) => row.id === current.keepsake?.moment);
+      const moment = current.keepsake && findActivityMoment(state, current, current.keepsake.moment);
       if (!moment) throw conflict("That moment is no longer available to illustrate.");
       return (
         "Create a storybook illustration of this moment shared by the player and the Villager. Use visual imagery without dialogue or captions.\n" +

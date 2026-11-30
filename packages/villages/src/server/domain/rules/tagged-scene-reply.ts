@@ -15,15 +15,17 @@ export const TAGGED_SCENE_FORMAT = [
   "Use the turn's narration format when supplied. Otherwise, for a narration-only reply write plain prose, and when mixing narration, dialogue or effects use Narration: text or [speaker-id]: spoken text. Use one Scene beat per line. A unique displayed speaker name also works in brackets. Omit code fences.",
   "Every speaker line contains only the words that character says aloud. Write gestures, facial expressions, and descriptions of how they speak on separate narration lines. Keep unspoken thoughts out of speaker lines.",
   "[speaker-id] [whisper recipient-id]: text and [speaker-id] [shout]: text are optional. Put an aside on its own speaker line immediately after its main line. Use this two-line form.\n[speaker-id]: I'll be there.\n[speaker-id] [aside]: If I can find my boots.",
+  'Save a Memory only for a meaningful detail worth recalling. Example after the Player says "I keep a spare key under the blue planter.": [memory]: {"for":"resident-id","text":"Player said they keep a spare key under the blue planter.","source":{"input":"I keep a spare key under the blue planter."}}. Use one complete statement the resident heard from the Player. If it starts with I, report it with they and only change the verb if needed. If it starts with The, A, An or There, use the unchanged statement with a lowercase opening. Preserve qualifiers and negation. A fitted "h:" reference can cite the Player’s earlier exact speech or a letter the resident read from the Player. For a letter, start the note with Read that. Leave out the note when the source or wording cannot fit this form.',
   "Put each lasting proposal on its own [keep]: {…} or [command]: {…} line. These lines are private. Write any prose that asserts a lasting change as [!speaker-id]: text or Narration!: text immediately before its proposal.",
   "The game binds a proposal to the preceding beat. Commands get their anchor and default evidence from that beat. A keep may supply explicit evidence for other events.",
+  "When a speaker recalls supplied earlier evidence, cite its exact ref in a private [recall h:ref] tag after the speaker ID. Use only refs the speaker knows.",
   "Do not repeat an outcome in other prose. Player movement and Village time come from the game. Show what people attempt and how they react.",
 ].join("\n");
 
 const effectLabel = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/u;
 const isEffectLabel = (value: unknown): value is string =>
   typeof value === "string" && value !== "self" && effectLabel.test(value);
-const controlPrefix = /^\s*!?\s*(keep|command|visit|cue)(?:[\s:\]]|$)/iu;
+const controlPrefix = /^\s*!?\s*(keep|command|visit|cue|memory)(?:[\s:\]]|$)/iu;
 const actionPrefix = /^\s*!?\s*(action)(?=[ \t]+[+-]?\d)/iu;
 const quotedSpeakerHeader = /^([^:\r\n]{1,100}):\s*(["“].*["”])$/u;
 const namedSpeakerHeader = /^([^:\r\n]{1,100}):[ \t]+(\S.*)$/u;
@@ -192,6 +194,42 @@ export function decodeTaggedSceneReply(
     const line = value.trim();
     if (!line) continue;
     if (line.startsWith("```")) break;
+    const memory = /^\[memory\]\s*:\s*(.*)$/iu.exec(line);
+    if (memory) {
+      const record = parsePrivateRecord(memory[1]);
+      if (!record) continue;
+      const input = asRecord(record.source);
+      if (
+        keep.length < 8 &&
+        Object.keys(record).every((key) => key === "for" || key === "text" || key === "source") &&
+        typeof record.for === "string" &&
+        record.for !== "player" &&
+        speakers.has(record.for) &&
+        typeof record.text === "string" &&
+        record.text.trim() &&
+        record.text.length <= 320 &&
+        ((Object.keys(input).length === 1 && typeof input.input === "string" && !!input.input.trim()) ||
+          (typeof record.source === "string" && record.source.startsWith("h:")))
+      ) {
+        let id: string;
+        do id = "memory-" + ++effectIndex;
+        while (ids.has(id));
+        ids.add(id);
+        keep.push({
+          id,
+          for: [record.for],
+          class: "information",
+          text: record.text,
+          independent: true,
+          source: [
+            typeof input.input === "string"
+              ? { input: input.input, ground: { kind: "spoken", to: [record.for], at: "start" } }
+              : record.source,
+          ],
+        });
+      }
+      continue;
+    }
     const pendingCrossing =
       readset.groundedEntrance && anchor && anchor === crossingAnchor && !anchor.text ? anchor : undefined;
     const namedSpeaker =
@@ -306,7 +344,7 @@ export function decodeTaggedSceneReply(
         mayUseId &&
         isEffectLabel(suppliedId) &&
         !ids.has(suppliedId) &&
-        !/^(missing|bad-visit|decision|arrival)-/u.test(suppliedId)
+        !/^(missing|bad-visit|decision|arrival|memory)-/u.test(suppliedId)
       )
         id = suppliedId;
       ids.add(id);
@@ -584,7 +622,13 @@ export function decodeTaggedSceneReply(
         const index = tag.indexOf(" ");
         const kind = index < 0 ? tag : tag.slice(0, index),
           target = tag.slice(index + 1).trim();
-        if (tag === "shout" && !beat.delivery) beat.delivery = "shout";
+        if (
+          kind === "recall" &&
+          /^h:[A-Za-z0-9.:-]{1,60}$/u.test(target) &&
+          ((beat.recall as string[] | undefined)?.length ?? 0) < 4
+        )
+          beat.recall = [...((beat.recall as string[] | undefined) ?? []), target];
+        else if (tag === "shout" && !beat.delivery) beat.delivery = "shout";
         else if (tag === "aside" && !beat.presentation) beat.presentation = "aside";
         else if (tag === "introduce" && introduction && !beat.introduceName) beat.introduceName = true;
         else if (tag === "appointment" && appointment && !beat.offerAppointment) beat.offerAppointment = true;

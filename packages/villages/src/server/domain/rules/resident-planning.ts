@@ -2,6 +2,7 @@ import type { CapabilityLanguageModelMessage } from "@marinara-engine/shared";
 import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
 import { z } from "zod";
 import { readResidentNarrationCapture } from "../decoding/resident-narration-codec.js";
+import { activityMomentId, type ActivityMoment } from "./activity-followup.js";
 import { socialPlanSchema } from "../decoding/resident-plans-codec.js";
 import type { ResidentNarrationCapture } from "../models/resident-narration.js";
 import {
@@ -136,7 +137,11 @@ export type ResidentPlanningContext = {
   residents: { characterId: string; name: string; profile: string }[];
   housing: { characterId: string; destinations: { id: string; name: string }[] }[];
   plans: SocialPlan[];
-  activity?: { purpose?: string; recentKeepsake?: true; moments: { id: string; text: string }[] };
+  activity?: {
+    purpose?: string;
+    recentKeepsake?: true;
+    moments: (Pick<ActivityMoment, "id" | "text"> | ActivityMoment)[];
+  };
   perception?: ReturnType<typeof perceptionPrompt>;
   narration: ResidentNarrationCapture;
 };
@@ -209,7 +214,12 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         content: JSON.stringify({
           player: context.playerPersonaName,
           resident: context.residents[0],
-          ...context.activity,
+          purpose: context.activity.purpose,
+          recentKeepsake: context.activity.recentKeepsake,
+          moments: context.activity.moments.map((moment) => ({
+            id: "episodeId" in moment ? activityMomentId(moment) : moment.id,
+            text: moment.text,
+          })),
         }),
       },
     ];
@@ -244,7 +254,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                 : [],
             )
             .slice(-12),
-          protections: protections.filter((row) => row.for === id),
+          protections: protections.filter((row) => row.for === id).map((row) => ({ id: row.id })),
         };
       });
     return [
@@ -273,10 +283,8 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     "You are the GM for one captured resident opportunity. Return one JSON object. A quiet result {} is valid; no daily quota or obligation to act. The player is absent: never invent player participation, knowledge, actions or consent.",
     "Cards govern complete identity. The shared continuity contains individual knowledge and private GM history, never a shared resident mind. Current desires, perspectives and commitments guide initiative naturally without a separate lifecycle review. A refusal remains meaningful; an unchanged desire is no reason to repeat a declined invitation.",
     "For encounter dialogue: " + CHARACTER_DIALOGUE_DIRECTION,
-    "Choose at most one source: encounter, reflection or mail. encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text}]} requires the offered encounter and two to eight short lines, with two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
+    "Choose at most one source: encounter or reflection. encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text}]} requires the offered encounter and two to eight short lines, with two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
     `reflection:{actorId,text} is one offered resident's brief private thought (max ${NARRATION_SEGMENT_CHARACTERS} characters). Use segment:reflection with private perception for its own grounded keep; it proves no external observation, consent or other person's response. No public learning from private reflection.`,
-    "mail:{senderId,text} is an exact personal letter to the player from one offered resident instead of an encounter/reflection. Source letter refers to its exact writing; keep may retain only its actual writer or future reader. Player learning happens only when they read it. A letter grants no access and performs no native action.",
-    PERSONAL_LETTER_INSTRUCTION,
     NARRATION_KEEP,
     RELATIONSHIP_DIRECTION,
     RELATIONSHIP_KEEP,
@@ -287,7 +295,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           JSON.stringify({ relationshipAnswersDue: capture.relationshipAnswerIds }),
         ]
       : []),
-    "Only an actual encounter may use commands:[{id?:label,at:line label,source:[current spoken line labels],requires?:[effect IDs],independent?:true,...}]. Each deciding actor must speak its complete decision now, to an actual participant. Supported: permission.grant or permission.revoke with by,visitor,venue,zone; access.decide with by,venue,zone,decision (invite-later,invite-outside-hours,ban-zone,ban-venue with visitor and optional accompanies; or access-management with the existing supplied management action); residence.request with by,venue; residence.decide with by,person,venue,approved; appointment with by,when:{dayOffset}|{weekday,afterToday?}|{date},minute?. No current-visit action or Scene ID. Use native:effect ID as a keep source for its actual result. Native authority and required household approvals remain mandatory; no immediate relocation. Reflections and letters perform no native commands.",
+    "Only an actual encounter may use commands:[{id?:label,at:line label,source:[current spoken line labels],requires?:[effect IDs],independent?:true,...}]. Each deciding actor must speak its complete decision now, to an actual participant. Supported: permission.grant or permission.revoke with by,visitor,venue,zone; access.decide with by,venue,zone,decision (invite-later,invite-outside-hours,ban-zone,ban-venue with visitor and optional accompanies; or access-management with the existing supplied management action); residence.request with by,venue; residence.decide with by,person,venue,approved; appointment with by,when:{dayOffset}|{weekday,afterToday?}|{date},minute?. No current-visit action or Scene ID. Use native:effect ID as a keep source for its actual result. Native authority and required household approvals remain mandatory; no immediate relocation. Reflections perform no native commands.",
     "Use keep and requires in this same object for consequential lasting meaning; no meaning object, separate Wish/relationship review or full input classification. requires lists effects necessary to the source's successful fiction. Only independent:true permits an unrelated optional effect to drop. Historical aliases remain scoped; self is only the portrayed non-player's own internal state. Native mechanics cannot be obtained through keep.",
     context.catchup
       ? "This is a bounded past opportunity. Only encounter or private reflection is available; native commands may bind an actually spoken appointment date only. No current access, mail, plan, housing or Agenda changes."
@@ -309,8 +317,13 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         calendar: context.moment,
         environment: context.environment,
         residents: context.residents,
-        continuity: capture.context.prompt,
-        room: capture.room ? { ...capture.room.packet, protections: capture.room.protections } : undefined,
+        continuity: {
+          ...capture.context.prompt,
+          protections: capture.context.prompt.protections.map(({ id, for: holder }) => ({ id, for: holder })),
+        },
+        room: capture.room
+          ? { ...capture.room.packet, protections: capture.room.protections.map(({ id }) => ({ id })) }
+          : undefined,
         nativeCalendar: capture.calendar,
         access: narrationAccessPrompt(capture.access),
         residences: narrationResidencePrompt(capture.residence),
@@ -340,7 +353,10 @@ export function readResidentPlanningProposal(
         !value.housingRequests.length &&
         (!value.mail ||
           (value.mail.senderId === actors[0] &&
-            (!value.mail.keepsake || context.activity.moments.some((row) => row.id === value.mail?.keepsake?.moment)))),
+            (!value.mail.keepsake ||
+              context.activity.moments.some(
+                (row) => ("episodeId" in row ? activityMomentId(row) : row.id) === value.mail?.keepsake?.moment,
+              )))),
       "Activity follow-up permits silence or one letter about a supplied moment",
     );
     return value;
@@ -489,7 +505,19 @@ const contextSchema = z
         purpose: z.string().min(1).max(240).optional(),
         recentKeepsake: z.literal(true).optional(),
         moments: z
-          .array(z.object({ id, text: z.string().min(1).max(1200) }).strict())
+          .array(
+            z.union([
+              z.object({ id, text: z.string().min(1).max(1200) }).strict(),
+              z
+                .object({
+                  id,
+                  text: z.string().min(1).max(1200),
+                  episodeId: id,
+                  unit: z.string().min(1).max(700),
+                })
+                .strict(),
+            ]),
+          )
           .min(1)
           .max(12),
       })
@@ -529,7 +557,9 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
     !!context.catchup === historical &&
       (capture.opportunity.kind === "activity") === !!context.activity &&
       (!context.activity ||
-        ((!value.catchup || value.catchup.until === capture.context.at) &&
+        ((context.activity.moments.every((moment) => "episodeId" in moment) ||
+          context.activity.moments.every((moment) => !("episodeId" in moment))) &&
+          (!value.catchup || value.catchup.until === capture.context.at) &&
           !value.socialPlan &&
           !context.housing.length &&
           !context.plans.length)) &&

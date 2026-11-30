@@ -67,13 +67,10 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       const prompt = messages.map((row) => row.content).join("\n");
       assert(prompt.includes("Scoped native access authority"));
       assert(prompt.includes("Access commands use supplied venue and zone IDs"));
-      if (calls === 2)
-        assert(
-          messages.some(
-            (row) => row.role === "user" && row.content.includes('"gmPrivateInput":' + JSON.stringify(message)),
-          ),
-          "ordinary GM history preserves the complete earlier contribution",
-        );
+      if (calls === 2) {
+        assert(prompt.includes("Tea?"), "ordinary GM history keeps the earlier witnessed words");
+        assert(!prompt.includes("silver key"), "the earlier private thought stays out of recall");
+      }
       return {
         finishReason: "stop",
         content: JSON.stringify({

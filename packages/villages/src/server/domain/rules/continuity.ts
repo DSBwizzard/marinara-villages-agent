@@ -156,7 +156,7 @@ export function assertContinuityProvenance(dependencies: readonly string[], bloc
       ? [dependency, continuityVersionUnit(unit[1])]
       : [dependency];
   });
-  memoryRequire(!units.some((unit) => blocked.has(unit)), "protected continuity source descendant");
+  memoryRequire(!units.some((unit) => continuityUnitBlocked(unit, blocked)), "protected continuity source descendant");
   return units;
 }
 export const continuitySourceUnit = (source: ContinuityEvidence) =>
@@ -168,6 +168,27 @@ export const continuitySourceUnit = (source: ContinuityEvidence) =>
         source.fingerprint,
         ...(source.range ? [source.range.start, source.range.end] : []),
       ]);
+/** A protected excerpt shadows overlapping excerpts, while leaving disjoint words usable. */
+export function continuityUnitBlocked(unit: string, blocked: ReadonlySet<string>) {
+  if (blocked.has(unit)) return true;
+  if (!blocked.size) return false;
+  const [episode, id, hash, start, end] = JSON.parse(unit);
+  if (typeof end !== "number") return false;
+  for (const candidate of blocked) {
+    const [otherEpisode, otherId, otherHash, otherStart, otherEnd] = JSON.parse(candidate);
+    if (
+      episode === otherEpisode &&
+      id === otherId &&
+      hash === otherHash &&
+      typeof otherStart === "number" &&
+      typeof otherEnd === "number" &&
+      otherStart < end &&
+      start < otherEnd
+    )
+      return true;
+  }
+  return false;
+}
 const unit = continuitySourceUnit;
 const same = (a: unknown, b: unknown) => memoryHash(a) === memoryHash(b);
 export const continuityRootId = (seed: string, operationId: string) =>
@@ -180,15 +201,41 @@ export function continuityProtectionUnits(
   holder: ContinuityHolder,
   graph: ReadonlyMap<string, ReadonlySet<string>>,
 ) {
-  const key = continuityHolderKey(holder),
-    blocked = new Set(collection.records.flatMap((row) => row.protection[key]?.sourceUnits ?? [])),
-    queue = [...blocked];
-  for (let index = 0; index < queue.length; index++)
-    for (const child of graph.get(queue[index]) ?? [])
+  const key = continuityHolderKey(holder);
+  return descendContinuityUnits(
+    new Set(collection.records.flatMap((row) => row.protection[key]?.sourceUnits ?? [])),
+    graph,
+  );
+}
+
+export function descendContinuityUnits(blocked: Set<string>, graph: ReadonlyMap<string, ReadonlySet<string>>) {
+  const queue = [...blocked];
+  const ranges = new Map<string, string[]>();
+  if (queue.some((unit) => JSON.parse(unit).length === 5)) {
+    for (const unit of graph.keys()) {
+      const value = JSON.parse(unit);
+      if (value.length !== 5) continue;
+      const key = JSON.stringify(value.slice(0, 3));
+      const group = ranges.get(key) ?? [];
+      if (!group.length) ranges.set(key, group);
+      group.push(unit);
+    }
+  }
+  for (let index = 0; index < queue.length; index++) {
+    const unit = queue[index];
+    const value = JSON.parse(unit);
+    const overlapping =
+      value.length === 5
+        ? (ranges.get(JSON.stringify(value.slice(0, 3))) ?? []).filter((candidate) =>
+            continuityUnitBlocked(candidate, new Set([unit])),
+          )
+        : [];
+    for (const child of [...(graph.get(unit) ?? []), ...overlapping])
       if (!blocked.has(child)) {
         blocked.add(child);
         queue.push(child);
       }
+  }
   return blocked;
 }
 
@@ -308,26 +355,16 @@ function checkProtection(
   sources: ContinuityEvidence[],
   context: ContinuityAdmission,
 ) {
-  if (context.protectedRoots.length)
-    memoryRequire(
-      write.screening?.disposition === "clear" &&
-        context.protectionFingerprint &&
-        write.screening.fingerprint === context.protectionFingerprint &&
-        write.screening.roots.every((id) => context.protectedRoots.includes(id)),
-      "continuity protection needs clear screening",
-    );
+  for (const [key, dependencies] of Object.entries(context.provenance ?? {}))
+    assertContinuityProvenance(dependencies, new Set(context.blockedSources?.[key] ?? []));
   for (const holder of write.holders) {
     const key = continuityHolderKey(holder);
-    const provenance = assertContinuityProvenance(
-      context.provenance?.[key] ?? [],
-      new Set(context.blockedSources?.[key] ?? []),
-    );
+    const blocked = new Set(context.blockedSources?.[key] ?? []);
     memoryRequire(
       !sources.some(
         (source) =>
-          context.blockedSources?.[key]?.includes(unit(source)) ||
-          (source.kind === "knowledge" &&
-            context.blockedSources?.[key]?.includes(continuityVersionUnit(source.unitId))),
+          continuityUnitBlocked(unit(source), blocked) ||
+          (source.kind === "knowledge" && blocked.has(continuityVersionUnit(source.unitId))),
       ),
       "protected continuity source descendant",
     );
@@ -337,26 +374,30 @@ function checkProtection(
       memoryRequire(
         !sources.some(
           (source) =>
-            protection.sourceUnits.includes(unit(source)) ||
+            continuityUnitBlocked(unit(source), new Set(protection.sourceUnits)) ||
             (source.kind === "knowledge" && protection.sourceUnits.includes(continuityVersionUnit(source.unitId))),
-        ) && !provenance.some((unit) => protection.sourceUnits.includes(unit)),
+        ),
         "protected continuity source replay",
       );
       const corrected = collection.versions.find((version) => version.id === protection.repair?.versionId)?.text;
-      if (holder.kind === "room" && write.text !== undefined && write.text !== corrected)
+      if (write.text !== undefined && write.text !== corrected) {
+        const plain = (text: string) => text.trim().replace(/^Player said:\s*/u, "");
         memoryRequire(
           !collection.versions.some(
             (version) =>
               protection.sourceUnits.includes(continuityVersionUnit(version.id)) &&
-              version.text.trim() === write.text!.trim(),
+              plain(version.text) === plain(write.text!),
           ),
-          "protected Room text cannot be restored",
+          holder.kind === "room"
+            ? "protected Room text cannot be restored"
+            : "protected continuity text cannot be restored",
         );
+      }
       if (record.id === write.target?.id) {
         memoryRequire(!protection.forgotten, "forgotten continuity target");
         const freshRoom =
           holder.kind === "room" &&
-          write.screening?.roots.includes(record.id) &&
+          sources.length > 0 &&
           sources.every(
             (source) =>
               source.episodeId === context.episodeId && (source.kind === "observation" || source.kind === "native"),

@@ -82,9 +82,12 @@ export function npcEncounterIndex(state: VillageState) {
               (perception) =>
                 perception.actorId === "player" &&
                 perception.channel === "sight" &&
-                view.segments.some(
+                episode.segments.some(
                   (line) =>
-                    line.id === source.unitId && line.channel === "sight" && line.text.includes(perception.text),
+                    line.id === source.unitId &&
+                    !line.contactHidden &&
+                    line.heardBy.includes("player") &&
+                    line.content.includes(perception.text),
                 ),
             ),
         )
@@ -103,7 +106,7 @@ export function npcEncounterIndex(state: VillageState) {
         !raw.contactHidden &&
         positions.has(raw.speakerId) &&
         positions.get(raw.speakerId) === positions.get("player") &&
-        view.segments.some((line) => line.id === raw.id && line.speakerId === raw.speakerId && line.channel === "words")
+        raw.heardBy.includes("player")
       )
         met.add(raw.speakerId);
     }

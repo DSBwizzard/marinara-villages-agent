@@ -19,6 +19,7 @@ export function mailStagePublication(
   requestId: string,
   replyTo?: string,
   roomContext?: MailRoomContext,
+  activityLinks?: readonly string[],
 ): MailPublication {
   const receipt = mailReceipt(capture.seed, mail, text, phase),
     parties = phase === "written" ? [mail.from] : [mail.from, mail.to],
@@ -74,6 +75,7 @@ export function mailStagePublication(
     requires,
     responseDigest,
     ...(roomContext ? { roomContext } : {}),
+    ...(phase === "written" && activityLinks?.length ? { activityLinks } : {}),
     admission: {
       seed: capture.seed,
       operationId: receipt.id,

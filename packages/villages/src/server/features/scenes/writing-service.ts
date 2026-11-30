@@ -96,6 +96,7 @@ export interface SceneWritingPorts {
   completeWithRoom: typeof import("../generation/model-requests.js").completeWithRoom;
   villagesConnectionIdFor: typeof import("../settings/connections.js").villagesConnectionIdFor;
   readVillageState: typeof import("../world/village-store.js").readVillageState;
+  embeddingRecall?: ReturnType<typeof import("./embedding-recall-service.js").createEmbeddingRecall>["ranking"];
 }
 export const VENUE_REPLY_MAX_TOKENS = 4096;
 export type SceneWritingRequest = {
@@ -121,6 +122,7 @@ export function createSceneWriting({
   completeWithRoom,
   villagesConnectionIdFor,
   readVillageState,
+  embeddingRecall,
 }: SceneWritingPorts) {
   async function resolveModel(connectionId: string | null) {
     try {
@@ -229,6 +231,8 @@ export function createSceneWriting({
       contactNeighbors(venue, "exterior", scene).some((id) =>
         scene.sceneAttendance?.layout?.some((zone) => zone.id === id && zone.kind === "public"),
       );
+    const semantic = await embeddingRecall?.(input, memoryHash([authority.seed, authority.setupAt]), signal);
+    signal?.throwIfAborted();
     const context = narrationContinuityContext(
       authority,
       scene,
@@ -239,6 +243,7 @@ export function createSceneWriting({
       true,
       tagged,
       rememberFor,
+      semantic,
     );
     let loreInspection: LoreInspection | undefined;
     let loreRequirements: number[][][] = [];
@@ -426,7 +431,7 @@ export function createSceneWriting({
               ? SCENE_NARRATION_FORMAT
               : ORDINARY_SCENE_FORMAT,
         tagged
-          ? 'Use an optional [keep]: {"for":["resident-id"],"class":"information","text":"Complete lasting meaning."} after its evidence. For a Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} List only actual knowers, and keep only meaningful changes. Use supplied IDs to revise or close existing meanings. A promise alone does not fulfill a Wish. Private evidence cannot teach another person. Room facts use for:"room". Follow supplied Forget and Correct protections.'
+          ? 'Use [memory] for an optional personal Memory that adds a meaningful takeaway. Cite the complete source sentence separately, and leave routine exchanges in the Scene. For a Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} List only actual knowers, and keep only meaningful changes. Use supplied IDs to revise or close existing meanings. A promise alone does not fulfill a Wish. Private evidence cannot teach another person. Room facts use for:"room". Use only evidence the resident actually received.'
           : nativeCommands
             ? SCENE_NARRATION_KEEP
             : scene.visitorIntroduction
@@ -596,9 +601,6 @@ export function createSceneWriting({
               JSON.stringify(rememberFor) +
               ". Give only that actor’s whispered reply to the player. Omit narration and other effects."
             : "",
-          !nativeCommands && context.protections.length
-            ? 'Check every proposed keep against the supplied protected meanings. Give protection.roots as the supplied root IDs and protection.disposition as "clear", "conflict", or "uncertain". Only clear may publish. Never restore a protected meaning through paraphrase, player input, or self attribution.'
-            : "",
           tagged && !requestedMemory && context.repairs.length
             ? 'End the reply with any completed repair. For a supplied repair the player witnesses, use one Narration!: line showing only the work, with the narration tag required for this turn. Leave access warnings and reopening to the game. Follow the work with one [keep]: {"id":"repair-1","for":"room","replace":"supplied-room-entry-id","text":"The corrected Room detail."} per linked entry, with distinct keep IDs. Use text:null only when the affected detail is gone. Finish with [command]: {"type":"circumstance","conditions":[{"id":"supplied-condition-id","clear":true}],"requires":["repair-1"]} with every keep ID in requires. All lines cite the same work beat by default. Incomplete work leaves the restriction in effect.'
             : !nativeCommands && !tagged && context.repairs.length
@@ -625,7 +627,6 @@ export function createSceneWriting({
             leadSpeakerId,
             movements: residentMovementPrompt(movementOptions),
             zoneContacts: scene.doorwayContacts?.map((contact) => contact.characterId) ?? [],
-            protections: context.protections,
             roomReferences: context.roomReferences,
             circumstance: narrationCircumstancePrompt(context.circumstance, nativeCommands),
             presentation: sprites.length
@@ -793,6 +794,7 @@ export function createSceneWriting({
       fitted,
       readset: {
         ...readset,
+        ...(tagged && mode === "chat" ? { source: { ...readset.source, classifyPlayerSpeech: true as const } } : {}),
         ...(scene.visitorIntroduction
           ? { visitorIntroductionFarewell: true as const }
           : { sceneFollowing: 2 as const }),

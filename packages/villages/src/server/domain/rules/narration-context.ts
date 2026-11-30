@@ -1,3 +1,4 @@
+import { episodeProtectionUnits } from "../decoding/episode-codec.js";
 import { findCardCharacter } from "./visitors.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { badRequest } from "./errors.js";
@@ -11,13 +12,11 @@ import { narrationPlaceContext } from "./narration-place.js";
 import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
 import { coerceSession } from "../decoding/scene-codec.js";
-import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor } from "./continuity-actors.js";
 import {
   CONTINUITY_TEXT_BYTES,
   continuityHolderKey,
   continuityKnowledge,
-  continuityProtectionUnits,
   continuitySourceUnit,
   continuityVersionUnit,
   continuityViews,
@@ -190,6 +189,7 @@ export function narrationContinuityContext(
   separateRecallFromEvidence = false,
   distinguishNpcMeetings = false,
   rememberFor?: string,
+  semantic?: import("./text-recall.js").RecallRanking["semantic"],
 ) {
   memoryRequire(state.seed === scene.villageSeed && scene.zoneId, "Scene continuity scope changed");
   const episodeId = sceneEpisodeId(state.seed, scene.id, operationId);
@@ -243,7 +243,7 @@ export function narrationContinuityContext(
       state.continuity,
       holder,
       at,
-      continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
+      episodeProtectionUnits(state.continuity, holder, state.episodes.records),
     ),
   );
   // Required entries have no heuristic token ceiling; the Engine must fit them intact before purchase.
@@ -336,7 +336,38 @@ export function narrationContinuityContext(
   // transcript below, with a separate ceiling on raw projection work.
   const transcriptBudget = 6_144;
   const recallBudget = 750;
-  const history = selectEpisodeHistory(state.episodes, state.continuity, holders, recallQuery, 256_000, scene.id);
+  const linkedIds = new Set<string>();
+  const termIds = new Set(
+    (state.residentPlans.appointments ?? [])
+      .filter(
+        (row) => !row.cancelled && row.time.venueId === scene.placeId && scene.activeIds.includes(row.resident.id),
+      )
+      .map((row) => row.termsVersionId),
+  );
+  for (const version of state.continuity.versions)
+    if (termIds.has(version.id)) for (const proof of version.sources) linkedIds.add(proof.episodeId);
+  const history = selectEpisodeHistory(
+    state.episodes,
+    state.continuity,
+    holders,
+    recallQuery,
+    256_000,
+    scene.id,
+    [...linkedIds],
+    semantic,
+    [
+      "place:" + scene.placeId,
+      ...state.projects
+        .filter(
+          (project) =>
+            project.status !== "complete" &&
+            project.status !== "cancelled" &&
+            (project.venueId === scene.placeId || project.participantIds.some((id) => writerIds.includes(id))),
+        )
+        .slice(-15)
+        .map((project) => "project:" + project.id),
+    ],
+  );
   const episodeOrder = new Map(state.episodes.records.map((row, index) => [row.id, index]));
   const contextScopes = new Map(
     [...actors, ...npcCandidates.map((row) => row.holder)].map((holder) => [holder.id, holder.incarnation]),
@@ -351,7 +382,6 @@ export function narrationContinuityContext(
         episode,
         offeredView,
         holders,
-        actors,
         transcript ? contextScopes : new Map(contextScopes),
         () => `h:${exchangeNumber}.${++localAlias}`,
         offeredView === view ? undefined : new Set(offeredView.segments.map((line) => line.id)),
@@ -527,13 +557,7 @@ export function narrationContinuityContext(
             ]),
           ).values(),
         ];
-      if (
-        owners.some((holder) =>
-          continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)).has(
-            unit,
-          ),
-        )
-      )
+      if (owners.some((holder) => episodeProtectionUnits(state.continuity, holder, state.episodes.records).has(unit)))
         continue;
       parts.push({
         ...emptyPart(),
@@ -633,9 +657,9 @@ export function narrationContinuityContext(
         text: JSON.stringify(
           readOnlyRecall && plainRecall
             ? {
-                recalledFacts: entries.map(({ id: _alias, for: actor, ...meaning }) => ({
+                recalledFacts: entries.map(({ id: source, for: actor, ...meaning }) => ({
                   ...meaning,
-                  knownBy: [actor],
+                  knownBy: [{ actor, source }],
                 })),
               }
             : { privateContinuity: entries.map(modelMemory) },
@@ -653,7 +677,11 @@ export function narrationContinuityContext(
         prior.holders.push(knower);
         prior.part.block.text = JSON.stringify(
           readOnlyRecall && prior.part.plainRecall
-            ? { recalledFacts: [{ ...meaning, knownBy: prior.holders.map(({ for: actor }) => actor) }] }
+            ? {
+                recalledFacts: [
+                  { ...meaning, knownBy: prior.holders.map(({ for: actor, source }) => ({ actor, source })) },
+                ],
+              }
             : { privateContinuity: [{ id: prior.holders[0].source, ...modelMemory(meaning), holders: prior.holders }] },
         );
         prior.part.sources[source] = part.sources[source];
@@ -778,9 +806,7 @@ export function narrationContinuityContext(
   }
   if (!opening && !factsAdded && !earlyRecall) tryOlder();
   const evidenceIds = new Set([...retained].map((part) => part.block.evidenceId));
-  const bounded = parts
-    .filter((part) => retained.has(part) && hasWritingEvidence(part.block, evidenceIds))
-    .map((part): Part => (readOnlyRecall && part.plainRecall ? { ...part, readOnly: true } : part));
+  const bounded = parts.filter((part) => retained.has(part) && hasWritingEvidence(part.block, evidenceIds));
   const provenanceKeys = [...new Set(bounded.flatMap((part) => Object.keys(part.provenance)))];
   const references = episodeContextActors({ actors, room }, provenanceKeys);
   const roomReferences = episodeContextRooms({ actors, room }, provenanceKeys);
@@ -792,10 +818,7 @@ export function narrationContinuityContext(
       ]),
     ).values(),
   ]);
-  const codeRequestedMemory =
-    requestedMemory?.recipientId &&
-    !protections.length &&
-    !continuityConstraints(state.continuity, roomReferences).length;
+  const codeRequestedMemory = Boolean(requestedMemory?.recipientId);
   return {
     episodeId,
     actors,

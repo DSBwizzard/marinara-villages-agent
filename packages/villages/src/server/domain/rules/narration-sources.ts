@@ -12,6 +12,7 @@ import { assertContinuityKnowledge, continuityHolderKey, continuitySelfSource } 
 import { asRecord } from "./coerce.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import {
+  MAX_NARRATION_SEGMENTS,
   narrationSourceSchema,
   readContinuityProposal,
   readNarrationReply,
@@ -46,6 +47,7 @@ export type NarrationSourceContext = {
   episodeId: string;
   input: string;
   rememberFor?: string;
+  classifyPlayerSpeech?: true;
   actors: Actor[];
   subjects?: { id: string; incarnation: string }[];
   visitorTrips?: { characterId: string; arrivedAt: string; leavesAt: string }[];
@@ -657,6 +659,91 @@ export function narrationPositions(
   return Object.fromEntries(context.actors.map((actor) => [actor.id, position(context, actor.id, moment)]));
 }
 
+/** Game Mode marks spoken words with double quotes outside action and thought markup. */
+export function ordinarySpeechSpans(input: string) {
+  const speech = /"[^"\r\n]*(?:"|$)|“[^”\r\n]*(?:”|$)/gu;
+  const privateOrAction = /(?:\*\*[^*\r\n]*\*\*|\*[^*\r\n]*\*|_[^_\r\n]*_|\([^()\r\n]*\))/gu;
+  const spans: { text: string; start: number; end: number; occurrence: number }[] = [];
+  let base = 0;
+  for (const line of input.split("\n")) {
+    const masked = line.replace(privateOrAction, (match) => " ".repeat(match.length));
+    let previous = 0;
+    for (const quote of masked.matchAll(speech)) {
+      const start = base + quote.index + 1,
+        end = start + quote[0].length - 2;
+      const opener = quote[0][0],
+        closer = opener === "“" ? "”" : '"';
+      const before = masked.slice(previous, quote.index).trimStart();
+      previous = quote.index + quote[0].length;
+      if (
+        quote[0].at(-1) !== closer ||
+        !(/^[\s,.;:!?]*$/u.test(before) || /(?:^|[.!?]\s+)I (?:say|ask|reply|answer|add)[\s,:]*$/iu.test(before)) ||
+        (/\S/u.test(
+          masked
+            .slice(previous)
+            .replace(speech, "")
+            .replace(/[\s.,;:!?\p{Extended_Pictographic}\u200d\ufe0f]/gu, ""),
+        ) &&
+          !/^[\s,.;:!?]*(?:I (?:say|ask|reply|answer|add)[\s,.;:!?]*)?$/iu.test(masked.slice(previous)))
+      )
+        continue;
+      const text = input.slice(start, end);
+      if (!text.trim() || /[\\\r\n]/u.test(text)) continue;
+      let occurrence = 1;
+      for (let index = input.indexOf(text); index >= 0 && index < start; index = input.indexOf(text, index + 1))
+        occurrence++;
+      spans.push({ text, start, end, occurrence });
+    }
+    base += line.length + 1;
+  }
+  return spans.slice(0, MAX_NARRATION_SEGMENTS);
+}
+
+/** Save routed evidence independently of any proposed change to what a character remembers. */
+export function captureSceneEvidence(context: NarrationSourceContext, captureInput: boolean) {
+  const proofs: ContinuityEvidence[] = [];
+  if (context.rememberFor && context.input.trim()) {
+    proofs.push(
+      bindNarrationSource(
+        {
+          input: context.input.trim(),
+          ground: {
+            kind: "spoken",
+            delivery: "whisper",
+            targetId: context.rememberFor,
+            to: [context.rememberFor],
+            at: "start",
+          },
+        },
+        context,
+      ),
+    );
+  }
+  if (captureInput && !context.rememberFor) {
+    const moment = { index: 0, side: "before" as const };
+    const positions = narrationPositions(context, moment);
+    const origin = positions.player;
+    const to = context.actors.filter(({ id }) => origin && positions[id] === origin).map(({ id }) => id);
+    for (const { text, occurrence } of ordinarySpeechSpans(context.input)) {
+      proofs.push(
+        bindNarrationSource({ input: text, occurrence, ground: { kind: "spoken", to, at: "start" } }, context),
+      );
+    }
+  }
+  for (const [segment, id] of Object.entries(context.labels)) {
+    const line = context.lines.find((candidate) => candidate.id === id);
+    if (!line || line.contactReport || line.presenceChange || line.contactHidden) continue;
+    if (line.kind === "narration") {
+      if (line.heardBy.length)
+        proofs.push(bindNarrationSource({ segment, perceive: { kind: "seen", by: line.heardBy } }, context));
+      const acoustic = [...(line.soundOnly?.characterIds ?? []), ...(line.soundOnly?.player ? ["player"] : [])];
+      if (acoustic.length)
+        proofs.push(bindNarrationSource({ segment, perceive: { kind: "sound-only", by: acoustic } }, context));
+    } else proofs.push(bindNarrationSource({ segment }, context));
+  }
+  return proofs;
+}
+
 /** Only fitted aliases, code-routed segments and exact consequential excerpts can become evidence. */
 export function bindNarrationSource(
   raw: unknown,
@@ -719,6 +806,13 @@ export function bindNarrationSource(
         ? { ...ref.ground, to: [context.rememberFor], delivery: "whisper" as const, targetId: context.rememberFor }
         : ref.ground;
     if (context.rememberFor) memoryRequire(ground?.kind === "spoken", "the reminder was submitted as spoken words");
+    if (context.classifyPlayerSpeech && !context.rememberFor && ground?.kind === "spoken")
+      memoryRequire(
+        (!ground.delivery || ground.delivery === "ordinary") &&
+          (!ground.at || ground.at === "start") &&
+          ordinarySpeechSpans(context.input).some((spoken) => spoken.start <= span.start && spoken.end >= span.end),
+        "player speech needs an exact marked quotation in this Scene",
+      );
     if (ground?.kind === "spoken" || ground?.kind === "visible-action") {
       memoryRequire(moment, "perception needs its captured moment");
       const origin = position(context, "player", moment);

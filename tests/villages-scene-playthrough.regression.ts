@@ -291,7 +291,7 @@ for (const rating of ["sfw", "nsfw"] as const)
           {
             for: ["mara"],
             class: "information",
-            text: "Player prefers strong ginger tea.",
+            text: "Player said they prefer strong ginger tea.",
             source: [inputEvidence(tea)],
           },
         ],
@@ -369,7 +369,7 @@ for (const rating of ["sfw", "nsfw"] as const)
           ),
         );
       await send("remember-tea", "What kind of tea did I say I like?", (messages) => {
-        assert(messages.some((row) => row.content.includes("Player prefers strong ginger tea.")));
+        assert(messages.some((row) => row.content.includes("Player said they prefer strong ginger tea.")));
         assert(
           !messages.some((row) => row.content.includes("I'm going to want some space.")),
           "bounded history omitted the first exchange",

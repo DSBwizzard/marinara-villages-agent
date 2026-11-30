@@ -6,7 +6,7 @@ import type {
   ContinuityWrite,
 } from "../models/continuity-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
-import { continuityHolderKey, ownedContinuityClass } from "./continuity.js";
+import { continuityHolderKey, continuitySourceUnit, ownedContinuityClass } from "./continuity.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
 import { readContinuityProposal, readNarrationEffectHeader } from "./narration-contract.js";
@@ -49,6 +49,16 @@ function citedSources(values: ContinuityEvidence[]) {
   return [...result.values()];
 }
 
+export function citedContinuityProvenance(inventory: ContinuityAdmission["provenance"], sources: ContinuityEvidence[]) {
+  const cited = new Set(sources.map(continuitySourceUnit));
+  return Object.fromEntries(
+    Object.entries(inventory ?? {}).flatMap(([key, units]) => {
+      const exact = units.filter((unit) => cited.has(unit));
+      return exact.length ? [[key, exact]] : [];
+    }),
+  );
+}
+
 /** Bind model meaning to the actual fitted read set; revisions, incarnations and fingerprints are code-owned. */
 export function prepareContinuityKeep(
   raw: unknown,
@@ -62,6 +72,7 @@ export function prepareContinuityKeep(
     ordinaryDialogue?: true;
     ordinaryReplyRecovery?: true;
     explicitSceneEvidence?: true;
+    validateMemory?(text: string, sources: ContinuityEvidence[]): void;
   },
 ) {
   const proposal = readContinuityProposal(raw, sourceContext.ordinaryReplyRecovery || sourceContext.ordinaryDialogue),
@@ -74,7 +85,7 @@ export function prepareContinuityKeep(
       admission.episodeId === sourceContext.episodeId,
     "continuity admission identity changed",
   );
-  const holders: ContinuityHolder[] =
+  const proposedHolders: ContinuityHolder[] =
     proposal.for === "room"
       ? [admission.room].filter(Boolean)
       : proposal.for.map((id) => {
@@ -85,7 +96,6 @@ export function prepareContinuityKeep(
           );
           return actor;
         });
-  memoryRequire(holders.length > 0, "room continuity was not admitted");
   const fittedTarget = proposal.replace
     ? admission.supplied.find((target) => target.id === proposal.replace)
     : undefined;
@@ -93,6 +103,27 @@ export function prepareContinuityKeep(
   memoryRequire(!proposal.replace || target, "continuity target was not fitted");
   const record = target && collection.records.find((row) => row.id === target.id);
   memoryRequire(!target || record, "fitted continuity root is missing");
+  const priorVersion = collection.versions.find((version) =>
+    proposedHolders.some((holder) => record?.heads[continuityHolderKey(holder)]?.versionId === version.id),
+  );
+  const memoryClass = proposal.class ?? priorVersion?.class ?? "experience";
+  const personal =
+    proposal.for !== "room" &&
+    ["experience", "information", "open-matter"].includes(memoryClass) &&
+    !proposal.agenda &&
+    !priorVersion?.agenda &&
+    !proposal.relationship &&
+    !proposal.offer &&
+    !proposal.accept &&
+    !proposal.closeOffer &&
+    !record?.offer;
+  const holders = personal
+    ? proposedHolders.filter((holder) => holder.kind !== "actor" || holder.id !== "player")
+    : proposedHolders;
+  memoryRequire(
+    holders.length > 0,
+    personal ? "personal Memory needs a resident who witnessed the evidence" : "room continuity was not admitted",
+  );
   for (const holder of holders)
     if (target && !Object.hasOwn(target.heads, continuityHolderKey(holder))) {
       memoryRequire(
@@ -196,6 +227,26 @@ export function prepareContinuityKeep(
   };
   const sources = citedSources(proposal.source.map((ref) => sourceContext.bindSource(ref, sourceOwner)));
   assertNarrationSourceOrder(sources);
+  const provenance = citedContinuityProvenance(admission.provenance, sources);
+  if (sourceContext.validateMemory && personal && (typeof proposal.text === "string" || learning)) {
+    sourceContext.validateMemory(text, sources);
+  } else if (
+    personal &&
+    !target &&
+    holders.some((holder) => collection.records.some((record) => record.protection[continuityHolderKey(holder)]))
+  )
+    memoryRequire(
+      sources.some(
+        (source) =>
+          (source.kind === "speech" ||
+            source.kind === "observation" ||
+            source.kind === "written" ||
+            source.kind === "knowledge") &&
+          (source.excerpt.trim() === text.trim() ||
+            (source.actorId === "player" && "Player said: " + source.excerpt.trim() === text.trim())),
+      ),
+      "a fresh Memory needs exact evidence when Repair protects the holder’s earlier account",
+    );
   const speaker = holders[0];
   const dialogueOwner =
     sourceContext.ordinaryDialogue &&
@@ -306,10 +357,12 @@ export function prepareContinuityKeep(
   };
   return {
     header,
+    personal,
     write,
     admission: {
       ...admission,
       sources,
+      provenance,
       supplied: target ? admission.supplied.map((row) => (row.id === target.id ? target : row)) : admission.supplied,
     },
     sources,
@@ -327,6 +380,7 @@ export function prepareNarrationKeep(
   ordinaryReplyRecovery?: true,
   recognizeDirectOfferSpeech?: NarrationReadset["recognizeDirectOfferSpeech"],
   explicitSceneEvidence?: true,
+  validateMemory?: (text: string, sources: ContinuityEvidence[]) => void,
 ) {
   if (ordinaryReplyRecovery) {
     const row = asRecord(raw);
@@ -407,6 +461,7 @@ export function prepareNarrationKeep(
     ordinaryDialogue,
     ordinaryReplyRecovery,
     explicitSceneEvidence,
+    validateMemory,
     bindSource: (ref, owner) => bindNarrationSource(ref, sourceContext, owner),
     resolveTarget: (id) => {
       if (!id.startsWith("h:")) return id;

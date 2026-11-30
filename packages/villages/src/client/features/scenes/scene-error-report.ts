@@ -186,7 +186,8 @@ export type SceneErrorReportItem = {
 };
 
 export function anonymousSceneErrorReport(items: SceneErrorReportItem[]) {
-  const lines = supportReportHeader("Villages Scene error report");
+  const noticesOnly = items.length > 0 && items.every((item) => item.publishedWarning);
+  const lines = supportReportHeader(noticesOnly ? "Villages Scene notice report" : "Villages Scene error report");
   for (const [index, item] of items.slice(0, 8).entries()) {
     const { trace, operation } = item;
     const support = readSupportDiagnostic(trace?.supportDiagnostic);

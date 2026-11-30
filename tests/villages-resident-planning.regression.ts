@@ -1,6 +1,6 @@
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery
+// Test cases: resident-planning/one-gm, resident-planning/housing, resident-planning/reflection, resident-planning/mail, resident-planning/activity-mail, resident-planning/pre-spend, resident-planning/paid-hold, resident-planning/independent, resident-planning/catchup, resident-planning/catchup-relationship, resident-planning/live-perception, resident-planning/strict-input, resident-planning/protected-context, resident-planning/live-scene, resident-planning/mail-initiative, resident-planning/delayed-meeting, resident-planning/background-recovery
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -27,11 +27,22 @@ import {
 import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import {
+  applyContinuityWrite,
   continuityHolderKey,
   continuityViews,
   protectContinuity,
 } from "../packages/villages/src/server/domain/rules/continuity.js";
+import { readKeepsakes } from "../packages/villages/src/server/domain/rules/mailbox-view.js";
+import { recallEpisodeSpeech } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { readDeliveredLetter } from "../packages/villages/src/server/domain/rules/mail-delivery.js";
+import {
+  activityMomentId,
+  recordSceneFollowup,
+} from "../packages/villages/src/server/domain/rules/activity-followup.js";
+import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
+import { narrationContinuityContext } from "../packages/villages/src/server/domain/rules/narration-context.js";
+import { fittedNarrationReadset } from "../packages/villages/src/server/domain/rules/narration-context.js";
+import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import type { VillageState, ResidentPlanningOpportunity } from "../packages/villages/src/server/domain/models/world.js";
@@ -44,6 +55,7 @@ import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zon
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { socialPlanCandidates, acceptSocialPlan } from "../packages/villages/src/server/domain/rules/social-rules.js";
 import { ZonedDate } from "../packages/villages/src/shared/helpers/zoned-date.js";
+import { configureBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context.js";
 import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
 import { createBackgroundWork } from "../packages/villages/src/server/jobs/background-service.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
@@ -290,11 +302,20 @@ await runCase("resident-planning/reflection", async () => {
   f.payload({ reflection: { actorId: "mara", text: "x".repeat(2001) } });
   await assert.rejects(f.service.handler.generate(input), /at most 2000|<=2000/);
 });
+function savedPlanningReply(input: any, payload: unknown, fingerprint?: string) {
+  return {
+    key: "resident-planning:gm:" + input.context.narration.opportunity.id + (fingerprint ? ":scoped" : ""),
+    status: "completed",
+    ...(fingerprint ? { fingerprint } : {}),
+    response: { finishReason: "stop", content: JSON.stringify(payload) },
+  } as any;
+}
+
 await runCase("resident-planning/mail", async () => {
   const f = fixture();
   await f.service.reconcile(f.now);
   const input = f.queued[0].input;
-  f.payload({
+  const authored = {
     mail: { senderId: "mara", text: "Dear friend, the common room has a blue cup on its shelf. — Mara" },
     keep: [
       {
@@ -306,15 +327,36 @@ await runCase("resident-planning/mail", async () => {
       },
     ],
     requires: ["remember"],
-  });
-  const result = await f.service.handler.generate(input);
+  };
+  f.payload(authored);
+  await assert.rejects(() => f.service.handler.generate(input), /witnessed Activity/);
+  assert.doesNotMatch(JSON.stringify(f.calls[0]), /mail:\{senderId,text\}/);
+  const result = f.service.handler.recoverSavedResult!(input, [savedPlanningReply(input, authored)]);
   f.service.handler.apply(f.state, input, result, { retrying: false });
   const letter = Object.values(f.state.mailbox.messages)[0];
   assert.equal(letter.status, "delivered");
   assert.equal(f.views("player").length, 0);
   readDeliveredLetter(f.state, letter.id, new Date().toISOString());
-  assert.equal(f.views("player").length, 1);
+  assert(f.state.mailbox.messages[letter.id].readAt);
+  assert.equal(f.state.mailbox.messages[letter.id].text, letter.text);
+  assert.equal(f.views("player").length, 0);
   assert.equal(f.calls.length, 1);
+  const release = configureBackgroundContext(f.background);
+  try {
+    const saved = savedPlanningReply(input, authored);
+    const readSavedCheckpoint = (key: string) => (key === saved.key ? saved.response : undefined);
+    const noProvider = Object.assign(
+      async () => {
+        throw Error("Saved response must bypass provider dispatch");
+      },
+      { readSavedCheckpoint },
+    );
+    const startupReplay = await f.background.backgroundCalls.run(noProvider, () => f.service.handler.generate(input));
+    assert.deepEqual(startupReplay, result);
+    assert.equal(f.calls.length, 1);
+  } finally {
+    release();
+  }
   const storage = sceneHistoryFixture(),
     repository = createVillageRepository(() => storage.gate.documents);
   try {
@@ -333,8 +375,9 @@ await runCase("resident-planning/mail", async () => {
   const protectedMail = fixture();
   await protectedMail.service.reconcile(protectedMail.now);
   const protectedInput = protectedMail.queued[0].input;
-  protectedMail.payload({ mail: { senderId: "mara", text: "A cobalt vessel is on my shelf. — Mara" } });
-  const protectedResult = await protectedMail.service.handler.generate(protectedInput);
+  const protectedResult = protectedMail.service.handler.recoverSavedResult!(protectedInput, [
+    savedPlanningReply(protectedInput, { mail: { senderId: "mara", text: "A room with a blue cup on the shelf." } }),
+  ]);
   protectedMail.service.handler.apply(protectedMail.state, protectedInput, protectedResult, { retrying: false });
   const unread = Object.values(protectedMail.state.mailbox.messages)[0];
   assert.equal(unread.reading!.keep.length, 0);
@@ -350,8 +393,230 @@ await runCase("resident-planning/mail", async () => {
   const lastRevision = protectedMail.state.mailbox.revision;
   readDeliveredLetter(protectedMail.state, unread.id, new Date().toISOString());
   assert.equal(protectedMail.state.mailbox.revision, lastRevision);
-  assert.equal(protectedMail.calls.length, 1);
+  assert.equal(protectedMail.calls.length, 0);
 });
+await runCase("resident-planning/activity-mail", async () => {
+  const separate = "Mara prefers tea without sugar.";
+  const secret = "Leo has a private letter about his appointment.";
+  for (const change of [
+    "unrelated",
+    "witnessed",
+    "short quote",
+    "truncated quote",
+    "reader scope",
+    "gift",
+    "read gift",
+  ] as const) {
+    const afterDelivery = !["unrelated", "witnessed"].includes(change);
+    const gift = change === "gift" || change === "read gift";
+    const exact =
+      change === "short quote"
+        ? "Meet at dusk"
+        : change === "truncated quote"
+          ? "I marked the old footbridge on this map. ".repeat(35)
+          : "I marked the old footbridge on this map.";
+    const note = change === "truncated quote" ? "The old footbridge is marked." : exact;
+    const f = fixture(),
+      { state, now, at, zone } = f,
+      venue = state.venues[0];
+    const source = zoneEventScene(
+      coerceSession({
+        version: 5,
+        id: "shared-activity",
+        placeId: venue.id,
+        placeName: venue.name,
+        zoneId: zone,
+        villageSeed: state.seed,
+        sceneRevision: 1,
+        startedAt: at,
+        lastActivityAt: at,
+        status: "active",
+        activeIds: ["mara"],
+        participants: [{ characterId: "mara", name: "Mara", doing: "Talking" }],
+        sceneAttendance: {
+          capturedAt: at,
+          layout: captureSceneLayout(venue),
+          occupants: [{ characterId: "mara", name: "Mara", doing: "Talking", zoneId: zone }],
+        },
+      }),
+      venue,
+    );
+    const publish = (id: string, spoken: string, retain = false) => {
+      const thought = "PRIVATE PLAYER THOUGHT ABOUT A COIN";
+      const context = narrationContinuityContext(state, source, venue, id, thought, at);
+      const raw = {
+        segments: [{ id: "map", kind: "dialogue", speakerId: "mara", text: spoken }],
+        ...(retain
+          ? { keep: [{ id: "trail", for: ["mara"], class: "information", text: note, source: ["map"] }] }
+          : {}),
+      };
+      const result = acceptNarration(
+        state,
+        {
+          raw,
+          responseDigest: memoryHash(raw),
+          readset: fittedNarrationReadset(
+            state,
+            context,
+            context.parts.flatMap(({ block }) => (block.evidenceId ? [block.evidenceId] : [])),
+          ),
+        },
+        id,
+        at,
+      );
+      assert.equal(result.held, false, JSON.stringify(result.rejected));
+      return result.episode!;
+    };
+    const episode = publish("shared-turn", exact, change !== "reader scope");
+    if (change === "reader scope") {
+      const reader = { kind: "actor" as const, ...continuityActor(state, "player")! };
+      const evidence = recallEpisodeSpeech(episode, episode.segments[0].id, state.continuity, reader, state.episodes);
+      assert(evidence);
+      state.continuity = applyContinuityWrite(
+        state.continuity,
+        {
+          id: "reader-exact-head",
+          class: "information",
+          holders: [reader],
+          sourceIds: [evidence.id],
+          text: note,
+        },
+        {
+          seed: state.seed,
+          episodeId: episode.id,
+          operationId: episode.operationId,
+          actors: episode.actors,
+          at,
+          sources: [evidence],
+          supplied: [],
+          protectedRoots: [],
+        },
+      );
+    }
+    if (change === "reader scope") {
+      const added = state.continuity.versions.at(-1)!;
+      state.episodes = {
+        ...state.episodes,
+        records: state.episodes.records.map((row) =>
+          row.id === episode.id ? { ...row, continuityVersionIds: [...row.continuityVersionIds, added.id] } : row,
+        ),
+      };
+    }
+    for (const [id, text] of [
+      ["mara", separate],
+      ["leo", secret],
+    ]) {
+      retainNativeFact(
+        state,
+        { id: "separate-" + id, kind: "initialization", targetId: id, revision: 1, text, witnesses: [id] },
+        at,
+        { class: "information", owner: continuityActor(state, id)! },
+      );
+    }
+    const closed = coerceSession({ ...source, status: "closed", endReason: "player", endedAt: at });
+    closed.submissions = [
+      {
+        id: "shared-turn",
+        at,
+        message: "A thought",
+        mode: "chat",
+        targetId: "",
+        requestFingerprint: "",
+        acceptance: { status: "applied", rejected: [] },
+        episodeId: episode.id,
+      },
+    ];
+    recordSceneFollowup(state, closed);
+    await f.service.reconcile(now);
+    const input = f.queued[0].input;
+    assert(input.context.activity);
+    const moment = input.context.activity.moments[0];
+    const reply = {
+      mail: {
+        senderId: "mara",
+        text:
+          change === "short quote"
+            ? "I remember when you said “" + exact + "”."
+            : gift
+              ? "I enjoyed seeing you."
+              : "Dear friend, " + moment.text + " — Mara",
+        ...(gift ? { keepsake: { moment: activityMomentId(moment), caption: exact } } : {}),
+      },
+    };
+    f.payload(reply);
+    const result = await f.service.handler.generate(input);
+    const prompt = JSON.stringify(f.calls[0]);
+    assert(prompt.includes(exact.slice(0, 1200)));
+    for (const privateText of [secret, separate, "PRIVATE PLAYER THOUGHT", "blue cup", "episodeId"])
+      assert(!prompt.includes(privateText), privateText);
+    assert.throws(
+      () => f.service.handler.recoverSavedResult!(input, [savedPlanningReply(input, reply, "0".repeat(64))]),
+      /exact dispatched prompt/,
+    );
+    const recovered = f.service.handler.recoverSavedResult!(input, [
+      savedPlanningReply(input, reply, result.activityPrompt),
+    ]);
+    assert.deepEqual(recovered, result);
+    const holder = {
+      kind: "actor" as const,
+      ...continuityActor(state, change === "reader scope" ? "player" : "mara")!,
+    };
+    const key = continuityHolderKey(holder);
+    const targetText = change === "unrelated" ? separate : note;
+    const retained = state.continuity.versions.find((row) => row.text === targetText);
+    assert(retained, targetText);
+    const record = state.continuity.records.find((row) => row.heads[key]?.versionId === retained.id)!;
+    const apply = () => f.service.handler.apply(state, input, recovered, { retrying: false });
+    if (afterDelivery) apply();
+    if (change === "read gift") {
+      const [letter] = Object.values(state.mailbox.messages);
+      readDeliveredLetter(state, letter.id, at);
+      assert.equal(readKeepsakes(state).length, 1);
+      const activity = state.residentPlans.activities![input.context.narration.opportunity.id];
+      activity.keepsake!.moment = moment.id;
+      assert.equal(
+        readKeepsakes(state).length,
+        1,
+        "A retained current-format Keepsake can still find its exact source",
+      );
+    }
+    state.continuity = protectContinuity(
+      state.continuity,
+      { id: record.id, recordRevision: record.revision, heads: { [key]: record.heads[key].revision } },
+      [holder],
+      "protect-" + change,
+      at,
+      change === "truncated quote" ? { text: "The route was unmarked." } : { forget: true },
+    );
+    if (change === "witnessed") {
+      assert.throws(apply, /witnessed moments changed/);
+      assert.deepEqual(state.mailbox.messages, {});
+    } else if (change === "read gift") {
+      assert.equal(readKeepsakes(state).length, 0);
+      state.residentPlans.activities![input.context.narration.opportunity.id].keepsake!.moment =
+        activityMomentId(moment);
+      assert.equal(readKeepsakes(state).length, 0);
+    } else if (afterDelivery) {
+      const [letter] = Object.values(state.mailbox.messages);
+      assert(letter);
+      readDeliveredLetter(state, letter.id, at);
+      assert.equal(state.mailbox.messages[letter.id].withheld, "protection-changed");
+      assert.equal(state.mailbox.messages[letter.id].readAt, undefined);
+    } else {
+      publish("new-turn", "I added a newer note to the same map.");
+      apply();
+      apply();
+      const letters = Object.values(state.mailbox.messages);
+      assert.equal(letters.length, 1);
+      assert.equal(letters[0].text, reply.mail.text);
+      assert.equal(letters[0].readAt, undefined);
+      readDeliveredLetter(state, letters[0].id, at);
+      assert.equal(state.mailbox.messages[letters[0].id].readAt, at);
+    }
+    assert.equal(f.calls.length, 1);
+  }
+});
+
 await runCase("resident-planning/pre-spend", async () => {
   for (const changed of ["room", "attendance"]) {
     const f = fixture();
@@ -590,10 +855,9 @@ await runCase("resident-planning/protected-context", async () => {
   f.payload({});
   await f.service.handler.generate(input);
   const packet = JSON.parse(f.calls[0][1].content);
-  assert(packet.continuity.protections.some((row: any) => row.forbidden.includes(secret)));
-  packet.continuity.protections = [];
+  assert(packet.continuity.protections.some((row: { id: string }) => row.id === record.id));
   const prompt = String(f.calls[0][0].content) + JSON.stringify(packet);
-  assert(!prompt.includes(secret), "protected old circumstance is only a prohibition, never ordinary context");
+  assert(!prompt.includes(secret), "protected old wording stays out of the serialized prompt");
   assert(!prompt.includes("FORGOTTEN ROUTINE SENTINEL"));
   assert(prompt.includes(corrected), "canonical corrected circumstances are required common context");
   assert.equal(
@@ -735,8 +999,9 @@ await runCase("resident-planning/mail-initiative", async () => {
   const first = f.queued[0].input,
     offered = first.context.narration.context.offered.find((row: any) => row.holder.id === "mara").ids;
   assert(offered.length > 0 && offered.length < 20, "the actual bounded capture leaves some motives for later");
-  f.payload({ mail: { senderId: "mara", text: "Dear friend, how have you been? — Mara" } });
-  const result = await f.service.handler.generate(first);
+  const result = f.service.handler.recoverSavedResult!(first, [
+    savedPlanningReply(first, { mail: { senderId: "mara", text: "Dear friend, how have you been? — Mara" } }),
+  ]);
   f.service.handler.apply(f.state, first, result, { retrying: false });
   const written = f.state.episodes.records.at(-1)!;
   assert.deepEqual(

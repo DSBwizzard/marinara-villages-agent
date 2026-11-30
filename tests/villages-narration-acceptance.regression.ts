@@ -1,4 +1,4 @@
-// Test cases: narration-acceptance/atomic-episode, narration-acceptance/important-retention, narration-acceptance/independent-failure, narration-acceptance/ordinary-dialogue, narration-acceptance/requested-memory, narration-acceptance/lost-ack, narration-acceptance/protection-race, narration-acceptance/conflicting-head, narration-acceptance/combined-source-order, narration-acceptance/frozen-source-scope, narration-acceptance/shared-room-provenance, narration-acceptance/player-movement, narration-acceptance/dropped-movement, narration-acceptance/inherited-private-context, narration-acceptance/inherited-room-context, narration-acceptance/anonymous-metadata, narration-acceptance/anonymous-experience, narration-acceptance/private-relationship-replay, narration-acceptance/romantic-interest, narration-acceptance/unspoken-relationship-answer, narration-acceptance/unwitnessed-relationship-and-room-target, narration-acceptance/passive-actor-notes, narration-acceptance/visitor-introduction
+// Test cases: narration-acceptance/redesign-evidence, narration-acceptance/atomic-episode, narration-acceptance/important-retention, narration-acceptance/independent-failure, narration-acceptance/ordinary-dialogue, narration-acceptance/requested-memory, narration-acceptance/lost-ack, narration-acceptance/protection-race, narration-acceptance/conflicting-head, narration-acceptance/combined-source-order, narration-acceptance/frozen-source-scope, narration-acceptance/shared-room-provenance, narration-acceptance/player-movement, narration-acceptance/dropped-movement, narration-acceptance/inherited-private-context, narration-acceptance/inherited-room-context, narration-acceptance/anonymous-metadata, narration-acceptance/anonymous-experience, narration-acceptance/private-relationship-replay, narration-acceptance/romantic-interest, narration-acceptance/unspoken-relationship-answer, narration-acceptance/unwitnessed-relationship-and-room-target, narration-acceptance/passive-actor-notes, narration-acceptance/visitor-introduction
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -34,6 +34,9 @@ import {
   type NarrationPublication,
 } from "../packages/villages/src/server/domain/rules/narration-acceptance.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
+import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
+import { addRepairMemory } from "../packages/villages/src/server/domain/rules/repair-memory.js";
+import { describeSceneReplyValidation } from "../packages/villages/src/server/features/scenes/error-details.js";
 import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
 import {
@@ -157,6 +160,288 @@ function fixture(
     ],
   };
 }
+
+await runCase("narration-acceptance/redesign-evidence", () => {
+  const said = "The blue kettle is ready.";
+  const f = fixture('*I wave.* "' + said + '" (I think "The buried gold is in the shed.")');
+  const speech = { input: said, ground: { kind: "spoken", to: [f.id], at: "start" } };
+  const note = "Player said the blue kettle is ready.";
+  const raw = {
+    segments: [{ kind: "dialogue", speakerId: f.id, text: "You will find the stash in the outbuilding." }],
+    keep: [
+      { id: "kettle", for: [f.id, "player"], class: "information", text: note, source: [speech], independent: true },
+      {
+        id: "unfounded",
+        for: [f.id],
+        class: "information",
+        text: "There is a stash.",
+        source: [speech],
+        independent: true,
+      },
+    ],
+  };
+  const publication = f.publication(raw, "fresh-initial");
+  publication.readset.taggedSceneReply = true;
+  publication.readset.playerNavigation = "explicit";
+  publication.readset.source.classifyPlayerSpeech = true;
+  const outcome = acceptNarrationContinuity(f.state, publication, "fresh-initial", later);
+  assert.equal(outcome.held, false);
+  const episode = outcome.episode!;
+  assert.equal(episode.segments.length, 1, "the published exchange still has its dialogue");
+  const witness = continuityActor(f.state, f.id)!;
+  const player = continuityActor(f.state, "player")!;
+  const seen = actorEpisodeView(episode, f.state.continuity, witness, f.state.episodes)!;
+  assert.deepEqual([...new Set(seen.input.map((row) => row.text))], [said]);
+  assert.deepEqual(seen.segments, [], "an unverified paraphrase stays out of character recall");
+  assert.equal(f.state.continuity.records.length, 1);
+  assert(Object.hasOwn(f.state.continuity.records[0].heads, continuityHolderKey(witness)));
+  assert(!Object.hasOwn(f.state.continuity.records[0].heads, continuityHolderKey(player)));
+  const replay = acceptNarrationContinuity(f.state, publication, "fresh-initial", later);
+  assert.equal(replay.replayed, true);
+  assert.equal(f.state.episodes.records.length, 1);
+  const diagnostic = describeSceneReplyValidation({
+    acceptance: { status: "applied", rejected: outcome.rejected },
+  } as Parameters<typeof describeSceneReplyValidation>[0]);
+  assert.deepEqual(diagnostic?.checks, [{ code: "memory_source_ineligible", path: ["source"] }]);
+
+  for (const [input, eligible, distant = false, meaning = note, excerpt = said] of [
+    [`*I wave.* "${said}" (I think about a hidden stash.)`, true],
+    [
+      '"I have more cups in the kitchen."',
+      true,
+      false,
+      "Player said they have more cups in the kitchen.",
+      "I have more cups in the kitchen.",
+    ],
+    [
+      '"I leave at 6 a.m. Monday if skies clear."',
+      false,
+      false,
+      "Player said they leave at 6 a.m.",
+      "I leave at 6 a.m.",
+    ],
+    [
+      '"I will sell it... If you find my dog first."',
+      false,
+      false,
+      "Player said they will sell it...",
+      "I will sell it...",
+    ],
+    [`"${said}"`, false, false, said],
+    [
+      `"${said}" I think the hidden stash is in the shed.`,
+      false,
+      false,
+      "Player said the hidden stash is in the shed.",
+    ],
+    [
+      '"I never left Mara near the docks."',
+      false,
+      false,
+      "Player said they left Mara near the docks.",
+      "I never left Mara near the docks.",
+    ],
+    ['"I never said the blue kettle is ready."', false, false, note, "the blue kettle is ready."],
+    [`I privately think "${said}"`, false],
+    [`*I privately repeat ${said}* "${said}"`, false],
+    [`"${said}"`, false, true],
+  ] as const) {
+    const tagged = fixture(input);
+    if (distant) tagged.scene.sceneAttendance!.occupants[0].zoneId = "exterior";
+    const saved = tagged.publication({}, "tagged-exact-input");
+    if (eligible)
+      addRepairMemory(tagged.state, "unrelated-repair", tagged.id, "Mara keeps her coat by the door.", later);
+    saved.readset.taggedSceneReply = true;
+    saved.readset.playerNavigation = "explicit";
+    saved.readset.source.classifyPlayerSpeech = true;
+    const reply = [
+      distant ? "Narration: Rain taps against the window." : `[${tagged.id}]: I'll bring some cups.`,
+      "[memory]: " + JSON.stringify({ for: tagged.id, text: meaning, source: { input: excerpt } }),
+    ].join("\n");
+    const parsed = decodeTaggedSceneReply(reply, saved.readset).value;
+    assert.ok(parsed);
+    saved.raw = parsed;
+    saved.responseDigest = memoryHash(reply);
+    const result = acceptNarrationContinuity(tagged.state, saved, "tagged-exact-input", later);
+    assert.equal(result.held, false);
+    assert.equal(result.episode?.segments.length, 1);
+    assert.equal(result.rejected.length, eligible ? 0 : 1, input);
+    const written = tagged.state.continuity.versions.filter((version) => !version.administrative);
+    assert.equal(written.length, eligible ? 1 : 0, input);
+    if (!eligible) continue;
+    const [version] = written;
+    assert.equal(version.text, meaning);
+    assert.equal(version.sources[0].unitId, "input");
+    assert.equal(version.sources[0].excerpt, excerpt);
+    assert.deepEqual(
+      version.sources[0].perceptions.map(({ actorId }) => actorId),
+      [tagged.id],
+    );
+    const holder = continuityActor(tagged.state, tagged.id)!;
+    const accepted = result.episode!;
+    if (input.includes("think"))
+      assert.deepEqual(
+        actorEpisodeView(accepted, tagged.state.continuity, holder, tagged.state.episodes)?.segments,
+        [],
+      );
+    assert.equal(acceptNarrationContinuity(tagged.state, saved, "tagged-exact-input", later).replayed, true);
+    const record = tagged.state.continuity.records.find((row) => row.id === version.rootId)!;
+    const key = continuityHolderKey(holder);
+    tagged.state.continuity = protectContinuity(
+      tagged.state.continuity,
+      { id: record.id, recordRevision: record.revision, heads: { [key]: record.heads[key].revision } },
+      [holder],
+      "forget-exact-input",
+      later,
+      { forget: true },
+    );
+    assert.deepEqual(actorEpisodeView(accepted, tagged.state.continuity, holder, tagged.state.episodes)?.input, []);
+  }
+
+  const older = fixture('"The chapel doors are open."');
+  function taggedPublication(operation: string, raw: Record<string, unknown> = {}) {
+    const publication = older.publication(raw, operation);
+    publication.readset.taggedSceneReply = true;
+    publication.readset.playerNavigation = "explicit";
+    publication.readset.source.classifyPlayerSpeech = true;
+    return publication;
+  }
+  const past = acceptNarrationContinuity(
+    older.state,
+    taggedPublication("earlier-source", { segments: older.response() }),
+    "earlier-source",
+    at,
+  );
+  const heard = past.episode!.grounding.find((source) => source.unitId === "input" && source.kind === "speech")!;
+  const resident = continuityActor(older.state, older.id)!;
+  function olderProposal(operation: string) {
+    const publication = taggedPublication(operation);
+    publication.readset.source.historical["h:prior"] = heard;
+    publication.readset.admission.provenance = {
+      [continuityHolderKey(resident)]: [continuitySourceUnit(heard)],
+    };
+    publication.raw = decodeTaggedSceneReply(
+      `[${older.id}]: The lighthouse is closed.\n` +
+        "[memory]: " +
+        JSON.stringify({ for: older.id, text: "Player said the chapel doors are open.", source: "h:prior" }) +
+        "\n[keep]: " +
+        JSON.stringify({
+          id: "generated-beat",
+          for: [older.id],
+          class: "information",
+          text: "Heard that the lighthouse is closed.",
+          source: [{ segment: 1 }],
+          independent: true,
+        }),
+      publication.readset,
+    ).value!;
+    publication.responseDigest = memoryHash(publication.raw);
+    return publication;
+  }
+  const recalled = acceptNarrationContinuity(older.state, olderProposal("older-note"), "older-note", later);
+  assert.equal(recalled.held, false);
+  assert.deepEqual(
+    recalled.rejected.map((effect) => effect.id),
+    ["generated-beat"],
+  );
+  assert.equal(older.state.continuity.versions[0].sources[0].episodeId, past.episode!.id);
+  const pending = olderProposal("older-stale");
+  const record = older.state.continuity.records[0];
+  const key = continuityHolderKey(resident);
+  older.state.continuity = protectContinuity(
+    older.state.continuity,
+    { id: record.id, recordRevision: record.revision, heads: { [key]: record.heads[key].revision } },
+    [resident],
+    "forget-past-source",
+    later,
+    { forget: true },
+  );
+  const stale = acceptNarrationContinuity(older.state, pending, "older-stale", later);
+  assert.equal(stale.held, false);
+  assert.equal(stale.episode?.segments.length, 1);
+  assert.equal(stale.rejected.length, 2);
+  assert.equal(older.state.continuity.records.length, 1);
+
+  const qualified = fixture('"I leave at 6 a.m. Monday if skies clear."');
+  const initial = qualified.publication({ segments: qualified.response() }, "qualified");
+  initial.readset.taggedSceneReply = true;
+  initial.readset.playerNavigation = "explicit";
+  initial.readset.source.classifyPlayerSpeech = true;
+  const qualifiedEpisode = acceptNarrationContinuity(qualified.state, initial, "qualified", at).episode!;
+  const original = qualifiedEpisode.grounding.find((source) => source.unitId === "input" && source.kind === "speech")!;
+  const clipped = "I leave at 6 a.m.";
+  const laterRequest = qualified.publication({}, "qualified-recall");
+  laterRequest.readset.taggedSceneReply = true;
+  laterRequest.readset.source.historical["h:clipped"] = {
+    ...original,
+    excerpt: clipped,
+    range: { start: original.range!.start, end: original.range!.start + clipped.length },
+  };
+  laterRequest.raw = decodeTaggedSceneReply(
+    `[${qualified.id}]: I see.\n` +
+      "[memory]: " +
+      JSON.stringify({ for: qualified.id, text: "Player said they leave at 6 a.m.", source: "h:clipped" }),
+    laterRequest.readset,
+  ).value!;
+  laterRequest.responseDigest = memoryHash(laterRequest.raw);
+  const clippedProposal = acceptNarrationContinuity(qualified.state, laterRequest, "qualified-recall", later);
+  assert.equal(clippedProposal.held, false);
+  assert.equal(clippedProposal.rejected.length, 1);
+  assert.equal(qualified.state.continuity.records.length, 0);
+
+  const privateAccount = fixture(`"${said}"`, true);
+  const other = Object.keys(privateAccount.state.worldPlaces.npcs)[0];
+  const privateId = addRepairMemory(
+    privateAccount.state,
+    "private-account",
+    other,
+    "A hidden purse is in the shed.",
+    at,
+  );
+  const savedPrivate = privateAccount.state.continuity.records[0];
+  const privateKey = continuityHolderKey(continuityActor(privateAccount.state, other)!);
+  const attempted = privateAccount.publication(
+    {
+      segments: privateAccount.response(),
+      keep: [
+        {
+          id: "inherit-private-text",
+          replace: privateId,
+          for: [privateAccount.id],
+          class: "information",
+          source: [{ input: said, ground: { kind: "spoken", to: [privateAccount.id], at: "start" } }],
+          independent: true,
+        },
+        {
+          id: "words-as-action",
+          for: [privateAccount.id],
+          class: "information",
+          text: note,
+          source: [{ input: said, ground: { kind: "visible-action", to: [privateAccount.id], at: "start" } }],
+          independent: true,
+        },
+      ],
+    },
+    "private-conflicts",
+  );
+  attempted.readset.taggedSceneReply = true;
+  attempted.readset.playerNavigation = "explicit";
+  attempted.readset.source.classifyPlayerSpeech = true;
+  attempted.readset.admission.supplied = [
+    {
+      id: privateId,
+      recordRevision: savedPrivate.revision,
+      heads: { [privateKey]: savedPrivate.heads[privateKey].revision },
+    },
+  ];
+  const rejected = acceptNarrationContinuity(privateAccount.state, attempted, "private-conflicts", later);
+  assert.equal(rejected.held, false);
+  assert.deepEqual(
+    rejected.rejected.map((effect) => effect.id),
+    ["inherit-private-text", "words-as-action"],
+  );
+  assert.equal(privateAccount.state.continuity.versions.length, 1);
+});
 
 await runCase("narration-acceptance/visitor-introduction", () => {
   const f = fixture("Hello, I'm glad I caught you.", true);
@@ -367,11 +652,8 @@ await runCase("narration-acceptance/requested-memory", () => {
     protectedWorld.id,
   );
   assert(screened.readset.requestedMemory && screened.readset.admission.protectedRoots.length);
-  assert.equal(screened.readset.codeRequestedMemory, undefined);
-  assert.throws(
-    () => acceptNarrationContinuity(protectedWorld.state, screened, "screened", later),
-    /can only save the explicit reminder/,
-  );
+  assert.equal(screened.readset.codeRequestedMemory, true);
+  assert.equal(acceptNarrationContinuity(protectedWorld.state, screened, "screened", later).held, false);
   const collision = fixture(input);
   const collisionPublication = collision.publication(
     { segments: collision.response(), keep: [{ ...collision.keep, id: "remember-fact" }] },
@@ -1012,7 +1294,7 @@ await runCase("narration-acceptance/inherited-private-context", () => {
   );
   const first = f.publication({
       segments: [
-        { id: "hint", kind: "narration", text: "A SECRET GARDEN could matter to a future visitor." },
+        { id: "hint", kind: "narration", text: "Lena privately wants a SECRET GARDEN." },
         { id: "words", kind: "dialogue", speakerId: f.id, text: "Welcome." },
       ],
     }),
@@ -1049,10 +1331,7 @@ await runCase("narration-acceptance/inherited-private-context", () => {
     ...first,
     readset,
     raw: {
-      segments: [
-        { id: "echo", kind: "narration", text: "The SECRET GARDEN remains a distant possibility." },
-        { id: "local", kind: "dialogue", speakerId: f.id, text: "Would you like tea?" },
-      ],
+      segments: [{ id: "local", kind: "dialogue", speakerId: f.id, text: "Would you like tea?" }],
     },
   };
   const second = acceptNarrationContinuity(f.state, next, "next", later).episode!;
@@ -1087,16 +1366,20 @@ await runCase("narration-acceptance/inherited-private-context", () => {
         "private protection follows two generated exchanges after cold reload",
       );
       assert(
-        view!.segments.some((line) => "text" in line),
-        "actual local words retain their audience",
+        ep.segments.some((line) => line.speakerId === f.id && line.heardBy.includes("player")),
+        "actual local words remain in witnessed playback",
       );
     }
     const race = {
       ...f.state,
       continuity: changed,
-      episodes: { ...f.state.episodes, records: f.state.episodes.records.slice(0, -1) },
+      episodes: {
+        ...f.state.episodes,
+        revision: f.state.episodes.revision - 1,
+        records: f.state.episodes.records.slice(0, -1),
+      },
     };
-    assert.throws(() => acceptNarrationContinuity(race, next, "next", later), /protection changed/);
+    assert.equal(acceptNarrationContinuity(race, next, "next", later).held, false);
   }
   retainNativeFact(
     f.state,
@@ -1138,10 +1421,11 @@ await runCase("narration-acceptance/anonymous-metadata", () => {
     const f = fixture("What was that? Кафе 🪑");
     f.scene.sceneAttendance!.occupants[0].zoneId = "exterior";
     const publication = f.publication({
-      segments: [{ kind: "dialogue", id: "remote", speakerId: f.id, text: "My secret words.", requires: ["listen"] }],
+      segments: [{ kind: "dialogue", id: "remote", speakerId: f.id, text: "My secret words.", requires: [] }],
       keep: [
         {
           id: "listen",
+          independent: true,
           for: ["player"],
           text: "I heard indistinct voices outside.",
           ...(identify ? { about: [f.id] } : {}),
@@ -1149,17 +1433,11 @@ await runCase("narration-acceptance/anonymous-metadata", () => {
         },
       ],
     });
-    const before = structuredClone(f.state);
     publication.readset.source.scene.contactGeneration!.hearing = undefined;
     const result = acceptNarrationContinuity(f.state, publication, "submission", later);
-    assert.equal(result.held, identify, "anonymous sound cannot identify its hidden speaker through about metadata");
-    if (identify) {
-      assert.deepEqual(f.state, before, "a required privacy failure holds the whole purchased response");
-    } else {
-      const source = f.state.continuity.versions[0].sources[0];
-      assert.equal(source.perceptions.find((row) => row.actorId === "player")?.channel, "sound-only");
-      assert.equal(result.episode!.privateInput, f.input);
-    }
+    assert.equal(result.held, false, "an ineligible personal note does not block the heard sound");
+    assert.equal(f.state.continuity.versions.length, 0, "a player account never gains identity from anonymous sound");
+    assert.equal(result.episode!.privateInput, f.input);
   }
 });
 
@@ -1350,7 +1628,7 @@ await runCase("narration-acceptance/anonymous-experience", () => {
       continue;
     }
     assert.equal(result.episode!.segments[0].content, "Weaving takes real patience.");
-    assert.equal(f.state.continuity.versions.length, variant === "witnessed" ? 2 : 0);
+    assert.equal(f.state.continuity.versions.length, variant === "witnessed" ? 1 : 0);
     assert.equal(result.rejected.length, variant === "optional" ? 1 : 0);
     if (variant === "optional") {
       assert.match(result.rejected[0].reason, /unwitnessed continuity support/);
@@ -1724,9 +2002,11 @@ await runCase("narration-acceptance/protection-race", () => {
       later,
       forget ? { forget: true } : { text: "The corrected detail." },
     );
-    const before = structuredClone(f.state);
-    assert.throws(() => acceptNarrationContinuity(f.state, publication, "submission", later), /protection changed/);
-    assert.deepEqual(f.state, before, "even no-keep prose is held at the fresh protection boundary");
+    const before = structuredClone(f.state.continuity);
+    const accepted = acceptNarrationContinuity(f.state, publication, "submission", later);
+    assert.equal(accepted.held, false, "an unrelated Repair leaves dialogue playable");
+    assert.equal(accepted.episode?.segments.length, 1);
+    assert.deepEqual(f.state.continuity, before);
   }
 });
 
@@ -1890,9 +2170,10 @@ await runCase("narration-acceptance/shared-room-provenance", () => {
     /widened its committed witnesses/,
     "a notification never becomes sight without code-recorded observation",
   );
-  assert(
-    result.episode!.holderDependencies![key]["version:" + roomVersion.id].length > 1,
-    "each actual observer owns its fitted private provenance even when explicit support is an independent native receipt",
+  assert.equal(
+    result.episode!.holderDependencies![key]["version:" + roomVersion.id].length,
+    1,
+    "an independent native receipt does not inherit a fitted private Memory",
   );
   f.state.continuity = protectContinuity(
     f.state.continuity,
@@ -1923,7 +2204,7 @@ await runCase("narration-acceptance/shared-room-provenance", () => {
     later,
     continuityProtectionUnits(cold.continuity, holder, episodeSourceGraph(cold.episodes.records, holder)),
   );
-  assert(!actorViews.some((view) => view.version.id === roomVersion.id));
+  assert(actorViews.some((view) => view.version.id === roomVersion.id));
   const roomViews = continuityViews(
     cold.continuity,
     room,
@@ -2046,7 +2327,7 @@ await runCase("narration-acceptance/inherited-room-context", () => {
     f.state,
     capture,
     { id: "room-note", at, from: continuityActor(f.state, f.id)!, to: continuityActor(f.state, "player")! },
-    "The blue cup is on the shelf.",
+    "A blue cup stands on the shelf.",
     "room-note",
     { keep: [], requires: [] },
     memoryHash("existing letter"),
@@ -2059,15 +2340,7 @@ await runCase("narration-acceptance/inherited-room-context", () => {
     },
   );
   const pub = f.publication({
-    segments: [{ id: "echo", kind: "narration", text: "A sketch of the blue cup on its shelf catches your eye." }],
-    keep: [
-      {
-        for: ["player"],
-        text: "The player saw a sketch of the blue cup.",
-        source: [{ segment: "echo", perceive: { kind: "seen", by: ["player"] } }],
-        protection: { roots: [other.id], disposition: "clear" },
-      },
-    ],
+    segments: [{ id: "echo", kind: "narration", text: "A blue cup stands on the shelf." }],
   });
   assert(pub.readset.admission.provenance![key]?.length, "the Scene really fits remote-room-derived history");
   assert.notEqual(pub.readset.admission.room!.placeId, room.placeId);
@@ -2112,12 +2385,8 @@ await runCase("narration-acceptance/inherited-room-context", () => {
     "Room protection also filters player-perceived Scene text after reload",
   );
   assert(
-    actorEpisodeView(
-      second,
-      cold.continuity,
-      continuityActor(f.state, "player")!,
-      cold.episodes,
-    )?.segments[0].text.includes("blue cup"),
+    cold.episodes.records.find((episode) => episode.id === second.id)?.segments[0].content.includes("blue cup"),
+    "the exact accepted playback remains available",
   );
 });
 

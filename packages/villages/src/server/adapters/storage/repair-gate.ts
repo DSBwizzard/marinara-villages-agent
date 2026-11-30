@@ -1,3 +1,4 @@
+import { assertVillageFormat } from "../../domain/decoding/village-format.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
 type CapabilityDocumentRecord = NonNullable<Awaited<ReturnType<CapabilityDocumentStore["getById"]>>>;
@@ -19,6 +20,7 @@ export type { RepairDocument, RepairWrite, RepairRead, RepairTransaction } from 
 
 const PACKAGE = "villages";
 const CONTROL = "villages-repair-control";
+const VILLAGE_ROOT = "villages-village";
 const simulations = new WeakMap<CapabilityDocumentStore, () => boolean>();
 export const isRepairSimulation = (documents: CapabilityDocumentStore) => simulations.get(documents)?.() ?? false;
 type PageInventory = { active: boolean; pages?: Promise<Map<string, CapabilityDocumentRecord | null>> };
@@ -69,7 +71,7 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
       const value = Reflect.get(target, key);
       if (key === "update")
         return async (input: Parameters<CapabilityDocumentStore["update"]>[0]) => {
-          if (input.packageId === PACKAGE && input.id === "villages-village" && Object.hasOwn(input, "data")) {
+          if (input.packageId === PACKAGE && input.id === VILLAGE_ROOT && Object.hasOwn(input, "data")) {
             const before = await target.getById(PACKAGE, input.id);
             if (before && before.revision === input.expectedRevision)
               await retainReplacedBackgroundReceipts(raw, before, input.data);
@@ -79,7 +81,7 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
       if (key === "remove")
         return async (...args: Parameters<CapabilityDocumentStore["remove"]>) => {
           const [packageId, id, expectedRevision] = args;
-          if (packageId === PACKAGE && id === "villages-village") {
+          if (packageId === PACKAGE && id === VILLAGE_ROOT) {
             const before = await target.getById(packageId, id);
             if (before && before.revision === expectedRevision) await retainReplacedBackgroundReceipts(raw, before);
           }
@@ -210,6 +212,10 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
     return data;
   }
   async function replay(pending: { id: string; writes: ReplayWrite[] }) {
+    const root = await raw.getById(PACKAGE, VILLAGE_ROOT);
+    if (root) assertVillageFormat(root.data);
+    const after = pending.writes.find((write) => write.id === VILLAGE_ROOT)?.after;
+    if (after) assertVillageFormat(after.data);
     const prepared: { write: ReplayWrite; current: CapabilityDocumentRecord | null }[] = [];
     for (const write of pending.writes) {
       requireAlive();
@@ -229,7 +235,7 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
         if (current && !(await raw.remove(PACKAGE, id, current.revision))) throw conflict("Repair deletion changed.");
       } else {
         let data = write.after.data;
-        if (id === "villages-village" && current)
+        if (id === VILLAGE_ROOT && current)
           data = { ...(data as object), clock: (current.data as Record<string, unknown>).clock };
         const fields = { ...write.after, data, packageId: PACKAGE, updatedAt: new Date().toISOString() };
         if (current) {
@@ -258,6 +264,8 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
             throw conflict("REPAIR is saving. Try again after it finishes.");
           const observedEpoch = admission.epoch,
             row = await raw.getById(PACKAGE, CONTROL);
+          const root = await raw.getById(PACKAGE, VILLAGE_ROOT);
+          if (root) assertVillageFormat(root.data);
           requireAlive();
           if (observedEpoch !== admission.epoch || admission.maintenance) continue;
           if (admission.exclusive && !(context.getStore()?.administrative && admission.exclusive === activation))
@@ -542,7 +550,7 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
             if (repairDocumentDigest(clean(current)) !== repairDocumentDigest(write.before))
               throw conflict("A reviewed record changed. Review the repair again.");
             const after = write.after ? structuredClone(write.after) : null;
-            if (after?.id === "villages-village" && current)
+            if (after?.id === VILLAGE_ROOT && current)
               after.data = { ...(after.data as object), clock: (current.data as Record<string, unknown>).clock };
             staged.set(id, { before: clean(current), after });
             if (after) revisions.set(id, (current?.revision ?? 0) + 1);

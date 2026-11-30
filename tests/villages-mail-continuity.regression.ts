@@ -1,6 +1,7 @@
 // Test cases: mail-continuity/written-private, mail-continuity/read-terms, mail-continuity/written-consent, mail-continuity/read-no-consent, mail-continuity/stage-identity, mail-continuity/replacement-disclosure, mail-continuity/protection, mail-continuity/source-integrity, mail-continuity/scene-context, mail-continuity/accepted-replay, mail-continuity/authority-race, mail-continuity/optional-effects, mail-continuity/private-reader, mail-continuity/fitted-knowledge
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
+import { retainAuthoredNote } from "./helpers/continuity.fixture.js";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
 import type { AcceptedEpisode } from "../packages/villages/src/server/domain/models/episode-model.js";
@@ -442,18 +443,12 @@ await runCase("mail-continuity/replacement-disclosure", () => {
 
 await runCase("mail-continuity/protection", () => {
   const f = fixture();
-  f.stage(f.identity, terms, "written");
-  const { episode } = f.stage(f.identity, terms, "read", [
-    {
-      id: "learn",
-      for: ["player"],
-      class: "information",
-      text: "Mara wrote that the fair visit depends on Delia and the path.",
-      source: ["letter"],
-    },
+  f.stage(f.identity, terms, "written", [
+    { id: "retain", for: ["mara"], class: "information", text: terms, source: ["letter"] },
   ]);
+  const { episode } = f.stage(f.identity, terms, "read");
   const root = f.state.continuity.records[0];
-  f.state.continuity = protectContinuity(f.state.continuity, f.target(root.id), [f.player], "forget-letter", at, {
+  f.state.continuity = protectContinuity(f.state.continuity, f.target(root.id), [f.mara], "forget-letter", at, {
     forget: true,
   });
   f.cold();
@@ -513,9 +508,15 @@ await runCase("mail-continuity/authority-race", () => {
     at,
     { forget: true },
   );
-  const beforeProtection = structuredClone(original);
-  assert.throws(() => acceptMailContinuity(original, next, at), /protection changed/);
-  assert.deepEqual(original, beforeProtection, "a stale saved completion cannot publish an envelope or any effects");
+  const beforeProtection = structuredClone(original.continuity);
+  const delivered = acceptMailContinuity(original, next, at);
+  assert.equal(delivered.held, false);
+  assert.equal(original.mailbox.messages["second-letter"].text, "I will ask Delia.");
+  assert.deepEqual(
+    original.continuity,
+    beforeProtection,
+    "unrelated Repair allows the letter and preserves its existing records",
+  );
   f.state.villagers[0].incarnation = "replacement";
   f.stage(f.identity, terms, "read");
   assert.equal(
@@ -552,10 +553,10 @@ await runCase("mail-continuity/authority-race", () => {
       },
       at,
     );
-  assert.equal(authorWrite.held, true);
+  assert.equal(authorWrite.held, false);
   assert(authorWrite.rejected.some((failure) => failure.reason.includes("actual writer or reader")));
-  assert.deepEqual(beforeRead, untouched);
-  assert.equal(beforeRead.mailbox.messages[h.identity.id].readAt, undefined);
+  assert.deepEqual(beforeRead.continuity, untouched.continuity);
+  assert.equal(beforeRead.mailbox.messages[h.identity.id].readAt, at);
   const originalHead = beforeRead.continuity.records[0].heads[continuityHolderKey(h.mara)];
   assert.equal(beforeRead.continuity.versions.find((version) => version.id === originalHead.versionId)!.text, terms);
 });
@@ -613,8 +614,9 @@ await runCase("mail-continuity/private-reader", () => {
     },
     at,
   );
-  assert.equal(invalid.held, true);
-  assert.equal(unread.mailbox.messages.incoming.readAt, undefined);
+  assert.equal(invalid.held, false);
+  assert(invalid.rejected.some((row) => row.id === "invent-player-decision"));
+  assert.equal(unread.mailbox.messages.incoming.readAt, at);
   f.cold();
 });
 
@@ -641,11 +643,9 @@ await runCase("mail-continuity/fitted-knowledge", () => {
       [privateView],
     );
   assert.equal(generated.episode.continuityVersionIds.length, 0, "ordinary generated mail needs no fake Memory");
-  assert(generated.episode.grounding.some((source) => source.kind === "knowledge"));
+  assert(!generated.episode.grounding.some((source) => source.kind === "knowledge"));
   const own = { ...f.identity, id: "own-old-note", from: f.identity.to, to: f.identity.from };
-  f.stage(own, "An old plan I wrote down.", "written", [
-    { id: "own-memory", for: ["player"], text: "I wrote an old plan.", source: ["letter"] },
-  ]);
+  retainAuthoredNote(f.state, "private-plan", "I wrote an old plan.", ["player"], at);
   const ownView = f.rows()[0],
     incoming = { ...own, id: "independent-question" },
     exact = "Would you consider the fair visit?",
@@ -702,8 +702,8 @@ await runCase("mail-continuity/fitted-knowledge", () => {
     "received words are independent of the reader's private interpretation",
   );
   assert(
-    !f.rows(f.mara).some((view) => view.version.text.includes("this question privately")),
-    "the derived private reader meaning still follows its context dependency",
+    f.rows(f.mara).some((view) => view.version.text.includes("this question privately")),
+    "independent private reflection survives unrelated earlier Forget",
   );
 });
 
@@ -870,6 +870,7 @@ await runCase("mail-continuity/scene-context", () => {
     operationId: "old-conversation",
     sceneId: "old-scene",
     commandReceipts: [],
+    dependencies: {},
     holderDependencies: {},
     actors: [
       { id: "player", incarnation: f.player.incarnation, zoneId },

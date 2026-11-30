@@ -7,7 +7,7 @@ import type { VillageMemoryWrite, VillageRepository } from "../../domain/models/
 import type { VillageState } from "../../domain/models/world.js";
 import { asRecord } from "../../domain/rules/coerce.js";
 import { memoryObject, memoryRequire } from "../../domain/rules/memory-integrity.js";
-import { VillagesRequestError } from "../../domain/rules/errors.js";
+import { VILLAGE_FORMAT, assertVillageFormat } from "../../domain/decoding/village-format.js";
 import { VILLAGES_PACKAGE_ID } from "../engine/runtime-host.js";
 import { assertVenueOwnership } from "../operations/operation-context.js";
 import { MAX_WRITE_ATTEMPTS } from "./document-store.js";
@@ -37,12 +37,7 @@ export function readVillageRoot(record: CapabilityDocumentRecord | null) {
   );
   const raw = record.data;
   memoryObject(raw);
-  if (raw.version !== 20)
-    throw new VillagesRequestError(
-      500,
-      "Unsupported Village format. Start a fresh Village.",
-      "VILLAGE_FORMAT_UNSUPPORTED",
-    );
+  assertVillageFormat(raw);
   memoryRequire(!historyFields.some((key) => Object.hasOwn(raw, key)), "history cannot be stored in the Village root");
   readMemoryHead(raw.memoryHead);
   if (raw.sceneRetry !== undefined) {
@@ -147,7 +142,7 @@ export function createVillageRepository(
             const changed = await update(state);
             assertVenueOwnership();
             if (changed === false) return;
-            memoryRequire(state.version === 20, "invalid Village mutation format");
+            memoryRequire(state.version === VILLAGE_FORMAT, "invalid Village mutation format");
             memoryRequire(
               loaded || identity === JSON.stringify([state.seed, state.setupAt]),
               "world reset requires Memories",

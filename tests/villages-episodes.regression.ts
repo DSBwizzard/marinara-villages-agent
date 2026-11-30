@@ -223,13 +223,24 @@ await runCase("episodes/offstage-context", async () => {
       reference.grounding = historyOnly ? [] : [snapshot];
       reference.admittedContinuityRevision = state.continuity.revision;
       reference.holderDependencies = {
-        [key]: Object.fromEntries(
-          reference.segments.map((line) => [line.id, [continuitySourceUnit(historyOnly ? origin : snapshot)]]),
-        ),
+        [key]: { [reference.segments[0].id]: [continuitySourceUnit(historyOnly ? origin : snapshot)] },
       };
       state.episodes = appendEpisode(state.episodes, reference, "world");
       assertContinuityRetention(state.continuity, state.episodes);
       const saved = state.episodes.records.at(-1)!;
+      const downstream = episode("descendant", '"Is that so?"', "I hear you mean a hidden garden.");
+      downstream.actors = reference.actors;
+      downstream.segments[0] = {
+        ...downstream.segments[0],
+        speakerId: leo.id,
+        name: "Leo",
+        heardBy: ["player", leo.id],
+      };
+      downstream.holderDependencies = {
+        [continuityHolderKey(leo)]: { [downstream.segments[0].id]: [episodeUnit(saved, saved.segments[0].id)] },
+      };
+      state.episodes = appendEpisode(state.episodes, downstream, "world");
+      const derivative = state.episodes.records.at(-1)!;
       if (!present)
         assert.equal(
           projectActorEpisode(saved, state.continuity, mara, state.episodes),
@@ -262,6 +273,7 @@ await runCase("episodes/offstage-context", async () => {
           view.segments.some((line) => line.text === "This is ordinary local conversation."),
           "unaffected residents retain what they actually heard",
         );
+        assert.equal(projectActorEpisode(derivative, changed, leo, state.episodes)?.segments.length, 0);
         const selected = selectEpisodeHistory(state.episodes, changed, [player, leo], "SECRET GARDEN", 100000);
         assert(!JSON.stringify(selected).includes("SECRET GARDEN"));
         const encoded = encodeContinuityPages(
@@ -1012,9 +1024,10 @@ await runCase("episodes/repeated-correction", async () => {
   assert.deepEqual(actorEpisodeView(cold.episodes.records[1], cold.continuity, owner, cold.episodes)?.segments, []);
   assert.equal(
     actorEpisodeView(cold.episodes.records[1], cold.continuity, player, cold.episodes)?.segments.length,
-    1,
-    "another holder keeps what they actually heard",
+    0,
+    "a disclosure derived from a protected private correction stays out of the listener’s recall",
   );
+  assert(cold.episodes.records[1].segments.some((line) => line.heardBy.includes("player")));
   assert.equal(
     continuityViews(cold.continuity, player, secondAt, new Set())[0].version.text,
     "The roof repairs were completed.",

@@ -1227,10 +1227,12 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       });
     };
     complete.signal = controller.signal;
-    complete.readSavedCheckpoint = (key) => {
+    complete.readSavedCheckpoint = (key, fingerprint) => {
       const index = job!.steps.findIndex((step) => step.key === key && step.status === "completed");
       const saved = job!.steps[index]?.response;
       if (!saved) return;
+      if (fingerprint !== undefined && job!.steps[index].fingerprint !== fingerprint)
+        throw new Obsolete("The generation inputs changed; saved responses cannot be mixed.");
       lastIndex = index;
       replayed = true;
       return saved;

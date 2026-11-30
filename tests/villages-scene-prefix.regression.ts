@@ -123,17 +123,8 @@ await runCase("scene-prefix/current-native-context", async () => {
         assert(packet?.calendar.instant, "the exact captured native clock remains available");
         calendars.push(packet.calendar.instant);
         assert.equal(packet.calendar.date.length, 10);
-        assert(Array.isArray(packet.protections));
-        assert.equal(packet.protections.length > 0, change === "protected");
-        if (change === "protected")
-          assert(
-            packet.protections.some(
-              (row: any) =>
-                row.forgotten &&
-                row.for === "mara" &&
-                row.forbidden.includes("PRIVATE FORGOTTEN OBSERVATORY GREETING."),
-            ),
-          );
+        assert(!stable.includes("PRIVATE FORGOTTEN OBSERVATORY GREETING"));
+        assert(!changing.includes("PRIVATE FORGOTTEN OBSERVATORY GREETING"));
         assert(changing.includes("Scoped native access authority"));
         return {
           content: JSON.stringify({ segments: [{ kind: "dialogue", speakerId: "mara", text: "Morning." }] }),

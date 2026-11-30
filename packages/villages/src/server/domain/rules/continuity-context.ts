@@ -1,3 +1,4 @@
+import { episodeProtectionUnits } from "../decoding/episode-codec.js";
 import { knownCardCharacters } from "./visitors.js";
 import type { VillageState } from "../models/world.js";
 import type { ContinuityCapture, ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
@@ -9,11 +10,9 @@ import {
   continuityHolderKey,
   continuityKnowledge,
   continuityProtectionFingerprint,
-  continuityProtectionUnits,
   continuitySourceUnit,
   continuityViews,
 } from "./continuity.js";
-import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { selectEpisodeHistory } from "./episodes.js";
 import { projectEpisodeRecall } from "./episode-recall.js";
 import { relationshipAttitudes, selectActorContinuity } from "./continuity-retrieval.js";
@@ -60,7 +59,7 @@ export function captureContinuityContext(
         state.continuity,
         holder,
         at,
-        continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
+        episodeProtectionUnits(state.continuity, holder, state.episodes.records),
       ),
     ),
     selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
@@ -94,7 +93,7 @@ export function captureContinuityContext(
   const contextScopes = new Map(holders.map((holder) => [holder.id, holder.incarnation])),
     interactions = history.episodes.map((view) => {
       const episode = state.episodes.records.find((episode) => episode.id === view.id)!,
-        recall = projectEpisodeRecall(state, episode, view, holders, holders, contextScopes, sourceAlias);
+        recall = projectEpisodeRecall(state, episode, view, holders, contextScopes, sourceAlias);
       Object.assign(historical, recall.sources);
       for (const [key, units] of Object.entries(recall.provenance))
         provenance[key] = [...new Set([...(provenance[key] ?? []), ...units])];

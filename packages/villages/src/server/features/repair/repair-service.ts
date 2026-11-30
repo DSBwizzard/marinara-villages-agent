@@ -608,6 +608,10 @@ export function createRepairService(ports: RepairPorts) {
       personId === "player"
         ? "Your Persona"
         : (findCardCharacter(state, personId ?? "")?.cardSnapshot.name ?? (npc ? npc.label || npc.name : undefined));
+    const scorePicker =
+      topic === "people" &&
+      section === "relationships" &&
+      records.some((record) => repairParts(record.id)[0] === "relationship");
     const creation = memoryList
       ? records.find(
           (r) =>
@@ -631,10 +635,11 @@ export function createRepairService(ports: RepairPorts) {
               ? ["home", "home-proposal", "work", "work-proposal"].includes(repairParts(r.id)[0]) &&
                 repairParts(r.id)[1] === personId
               : memoryList
-                ? (section === "relationships" && repairParts(r.id)[0] === "relationship") ||
-                  (r.topic === "memories" &&
+                ? scorePicker
+                  ? repairParts(r.id)[0] === "relationship"
+                  : r.topic === "memories" &&
                     (section === "memories" ||
-                      (section === "wishes" ? /^(desire|commitment)/u : /^perspective/u).test(r.summary)))
+                      (section === "wishes" ? /^(desire|commitment)/u : /^perspective/u).test(r.summary))
                 : r.topic === "people" &&
                   repairParts(r.id)[1] === personId &&
                   (section === "agenda"

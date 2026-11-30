@@ -801,6 +801,16 @@ export const VILLAGES_FORGING_STYLES = `
 .villages-forging-v2 .marinara-capability-villages-model-readiness { align-self:start; color:var(--founding-error); font-size:.75rem; white-space:nowrap; }
 .villages-forging-v2 .marinara-capability-villages-model-readiness[data-valid] { color:var(--founding-foreground); }
 .villages-founding-connections .marinara-capability-villages-model-readiness { position:absolute; top:.6rem; right:.65rem; }
+@media(max-width:727px) and (max-height:720px) {
+  .villages-forging-v2 .villages-founding-overlay>dialog.villages-founding-dialog.villages-founding-connections { max-height:100%; }
+  .villages-founding-connections .marinara-capability-villages-model-rows { gap:.3rem; }
+  .villages-founding-connections .marinara-capability-villages-model-rows>.marinara-capability-villages-model-row {
+    padding-block:.35rem;
+    line-height:1.2;
+  }
+  .villages-founding-connections .marinara-capability-villages-model-assignment { margin-top:.15rem; }
+  .villages-forging-v2 dialog.villages-founding-connections .villages-founding-connections-footer>.villages-forging-primary { margin-top:0; }
+}
 .villages-forging-v2 .villages-founding-image-recommendation>footer { display:grid; grid-template-columns:minmax(0,1fr); gap:.5rem; }
 .villages-forging-v2 .villages-founding-image-recommendation[data-compact=true]>footer>button { width:100%; min-width:0; white-space:normal; }
 .villages-founding-appearance-options { display:grid; gap:.25rem; margin:0; padding:.6rem; border:1px solid var(--founding-line); border-radius:.6rem; }

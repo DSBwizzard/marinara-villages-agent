@@ -14,7 +14,6 @@ In a Scene, an NPC can speak under a recognizable role such as **Pastry seller**
 
 Server-side name, Map, Location and text indexes select a small set of relevant NPCs before generation. Scene candidate profiles and identity references are bounded; NPC Memories use the shared local recall budget. Saved identities and history can grow with play without becoming a whole-world prompt or background simulation. Bulk records remain in the existing immutable history pages; cold reads still hydrate retained history. No separate NPC director, periodic biography rewrite or management model call is used. New names cannot copy established identities or shortened names. A Location's established controller or resident remains that person when absent; its name does not create a substitute or grant authority.
 
-
 A Location can host ordinary activity and retain supported nonstructural changes to its rooms. Controllers can issue entry permission or consent within their recorded scope. Authority comes from the saved controller record.
 
 After an admitted visit, **Add as Venue** admits the saved Location and selects an ordinary map position. Venue Classes are removed. Prepared locations enter directly on their first Visit; their layout and supporting identities stay intact. Admission is one server transaction with current world, Location and map revisions, request replay protection and a capacity check. Conclude the current Scene first. A reported or unvisited destination cannot be admitted. Admission creates no Project, objectives, lead, deadline or pending capacity reservation. Actual structural work uses ordinary Renovation after admission; building a new structure uses a New Venue Project.
@@ -25,5 +24,4 @@ The existing limits remain: 16 Venues across the whole Village, two active Proje
 
 Private Location/NPC records and source receipts use the existing immutable history pages and Village CAS. Every NPC is inspectable through REPAIR. Its identity, appearance, Map, location associations, availability and disabled state can be corrected; Memories use the existing correction/Forget controls. Corrections use reviewed changes, Undo and checkpoints. Disabling a record stops its future use. Existing Scenes retain their admitted sources and witnesses; identity edits do not rewrite played dialogue or Memories. Legacy directory visibility flags remain readable but no longer control People.
 
-
-The current build requires a fresh format-20 Village. Older saves are rejected and their storage remains intact.
+The current build requires a fresh format-21 Village. Older saves are rejected and their storage remains intact.

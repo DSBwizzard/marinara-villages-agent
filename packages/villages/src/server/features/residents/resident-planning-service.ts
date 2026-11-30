@@ -2,13 +2,16 @@ import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
 import type { Handler } from "../../domain/models/background-model.js";
+import { readSavedBackgroundCheckpoint } from "../../adapters/operations/background-context.js";
+import type { CapabilityLanguageModelCompletion } from "@marinara-engine/shared";
 import type { ResidentPlanningOpportunity, ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
-import { activityMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
+import { activityMoments, keepsakeAvailable, type ActivityMoment } from "../../domain/rules/activity-followup.js";
+import { backgroundRevision } from "../../domain/rules/background-revision.js";
 import { dueRelationshipAnswers, perceptionPrompt } from "../../domain/rules/continuity-library.js";
 import { activityDate, eventAttemptAvailable } from "../../domain/rules/event-attempts.js";
 import { extractModelJsonObject } from "../../domain/rules/json-reply.js";
-import { acceptResidentLetter } from "../../domain/rules/mail-delivery.js";
+import { acceptActivityLetter, acceptResidentLetter } from "../../domain/rules/mail-delivery.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
 import { villageCurrentSetting } from "../../domain/rules/prompt-preset.js";
 import { residenceProposal } from "../../domain/rules/residence-agreement.js";
@@ -54,7 +57,11 @@ import {
 } from "../../domain/rules/social-rules.js";
 import { venueZones } from "../../domain/rules/venue-zones.js";
 import { venueResidentIds } from "../../domain/rules/venue-model.js";
-import { fitVenueWritingMessages, venueCardProfile } from "../../domain/rules/venue-writing.js";
+import {
+  assembleVenueWritingMessages,
+  fitVenueWritingMessages,
+  venueCardProfile,
+} from "../../domain/rules/venue-writing.js";
 import { deriveVillageMoment } from "../../domain/rules/village-clock.js";
 import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
 import { completionFailure, WorkFailureError } from "../../domain/rules/work-failure.js";
@@ -74,6 +81,41 @@ export type ResidentPlanningPorts = {
   villagesConnectionIdFor: typeof import("../settings/connections.js").villagesConnectionIdFor;
   completeWithRoom: typeof import("../generation/model-requests.js").completeWithRoom;
 };
+
+function admittedActivityMoments(context: ResidentPlanningContext) {
+  const moments = context.activity?.moments;
+  return moments?.every((moment): moment is ActivityMoment => "episodeId" in moment) ? moments : undefined;
+}
+
+const planningCheckpoint = (input: ResidentPlanningInput) =>
+  "resident-planning:gm:" + input.context.narration.opportunity.id;
+function planningPromptFingerprint(context: ResidentPlanningContext) {
+  const [instruction, prompt] = buildResidentPlanningMessages(context);
+  return backgroundRevision(
+    assembleVenueWritingMessages([{ text: String(instruction.content) }], String(prompt.content)),
+  );
+}
+
+function readPlanningReply(
+  completion: CapabilityLanguageModelCompletion,
+  context: ResidentPlanningContext,
+  scoped: boolean,
+) {
+  const payload = extractModelJsonObject(completion);
+  memoryRequire(
+    payload && !completionFailure(completion, "resident-planning", 4096),
+    "saved resident response is incomplete",
+  );
+  const proposal = readResidentPlanningProposal(payload, context);
+  const admitted = admittedActivityMoments(context);
+  memoryRequire(!scoped || !proposal.mail || !!admitted, "Only a witnessed Activity can start a new autonomous letter");
+  memoryRequire(!admitted || scoped, "Activity letter lost its exact dispatched prompt");
+  return {
+    proposal,
+    responseDigest: memoryHash(completion.content),
+    ...(admitted ? { activityPrompt: planningPromptFingerprint(context) } : {}),
+  };
+}
 
 /** One captured GM choice and its native/continuity consequences share the job's Village CAS. */
 export function createResidentPlanning(ports: ResidentPlanningPorts) {
@@ -156,15 +198,27 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       relationship = opportunity.kind === "relationship";
     memoryRequire(
       relationship ||
-        (context.setting === villageCurrentSetting(state) && (!!catchup || state.backgroundPace !== "off")),
+        ((!!context.activity || context.setting === villageCurrentSetting(state)) &&
+          (!!catchup || state.backgroundPace !== "off")),
       "resident planning setting or pace changed",
     );
     if (context.activity) {
       const activity = state.residentPlans.activities?.[opportunity.id];
+      const resident = context.narration.actors[0];
       const current =
         activity?.outcome === "pending" &&
+        activity.resident.id === resident.id &&
+        activity.resident.incarnation === resident.incarnation &&
+        activity.playerIncarnation === continuityActor(state, "player")?.incarnation &&
         (activity.purpose ?? "") === (context.activity.purpose ?? "") &&
-        memoryHash(activityMoments(state, activity)) === memoryHash(context.activity.moments);
+        (() => {
+          const admitted = admittedActivityMoments(context);
+          const current = activityMoments(state, activity, admitted);
+          return (
+            memoryHash(admitted ? current : current.map(({ id, text }) => ({ id, text }))) ===
+            memoryHash(context.activity!.moments)
+          );
+        })();
       if (catchup && !current) throw new ReturnOpportunityUnavailable("The Activity’s witnessed moments changed.");
       memoryRequire(current, "The Activity's witnessed moments changed.");
     }
@@ -471,7 +525,17 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     },
     async generate(raw) {
       const input = readResidentPlanningInput(raw),
-        state = await ports.readVillageState({ memories: true }),
+        key = planningCheckpoint(input);
+      const prior = readSavedBackgroundCheckpoint(key);
+      if (prior) return readPlanningReply(prior, input.context, false);
+      const checkpoint = key + ":scoped";
+      const replay = readSavedBackgroundCheckpoint(checkpoint, planningPromptFingerprint(input.context));
+      if (replay) return readPlanningReply(replay, input.context, true);
+      memoryRequire(
+        !input.context.activity || admittedActivityMoments(input.context),
+        "The saved Activity has no exact witnessed excerpts.",
+      );
+      const state = await ports.readVillageState({ memories: true }),
         relationship = input.context.narration.opportunity.kind === "relationship";
       if (!input.context.perception || input.catchup) assertCurrent(state, input);
       if (relationship && (!input.context.perception || input.catchup))
@@ -495,7 +559,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         ),
         completion = await ports.completeWithRoom(model, fitted.messages, fitted.maxTokens ?? output, {
           responseFormat: { type: "json_object" },
-          checkpointId: "resident-planning:gm:" + input.context.narration.opportunity.id,
+          checkpointId: checkpoint,
           beforeBackgroundDispatch: async () => {
             const latest = await ports.readVillageState({ memories: true });
             if (!input.context.perception || input.catchup) assertCurrent(latest, input);
@@ -526,10 +590,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           responseDiagnostics: responseDiagnostics(model, completion, fitted.maxTokens ?? output, payload),
         });
       try {
-        return {
-          proposal: readResidentPlanningProposal(payload, input.context),
-          responseDigest: memoryHash(completion.content),
-        };
+        return readPlanningReply(completion, input.context, true);
       } catch (error) {
         throw new WorkFailureError({
           cause: "missing_result",
@@ -541,20 +602,18 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     },
     recoverSavedResult(raw, steps) {
       const input = readResidentPlanningInput(raw),
+        key = planningCheckpoint(input),
         saved = steps.filter(
-          (step) =>
-            step.status === "completed" &&
-            step.key === "resident-planning:gm:" + input.context.narration.opportunity.id,
+          (step) => step.status === "completed" && (step.key === key || step.key === key + ":scoped"),
         );
       memoryRequire(saved.length === 1 && saved[0].response, "resident activity needs its exact saved GM response");
-      const completion = saved[0].response,
-        payload = extractModelJsonObject(completion),
-        failure = completionFailure(completion, "resident-planning", 4096);
-      memoryRequire(payload && !failure, "saved resident response is incomplete");
-      return {
-        proposal: readResidentPlanningProposal(payload, input.context),
-        responseDigest: memoryHash(completion.content),
-      };
+      const scoped = saved[0].key === key + ":scoped";
+      if (scoped)
+        memoryRequire(
+          saved[0].fingerprint === planningPromptFingerprint(input.context),
+          "Activity letter lost its exact dispatched prompt",
+        );
+      return readPlanningReply(saved[0].response, input.context, scoped);
     },
     valid(state, raw, admission) {
       const input = readResidentPlanningInput(raw),
@@ -616,34 +675,48 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const from = continuityActor(next, proposal.mail.senderId)!,
           to = continuityActor(next, "player")!;
         const letterId = "resident-mail-" + memoryHash([state.seed, opportunity.id]).slice(0, 32);
-        acceptResidentLetter(
-          next,
-          capture.context,
-          {
-            id: letterId,
-            at: capture.context.at,
-            from,
-            to,
-          },
-          proposal.mail.text,
-          opportunity.id,
-          { keep: proposal.keep, requires: proposal.requires },
-          saved.responseDigest,
-          at,
-          capture.room
-            ? {
-                holder: capture.room.holder,
-                provenance: capture.room.provenance,
-                fingerprint: capture.room.fingerprint,
-                protectedRoots: capture.room.protections.map((row) => row.id),
-              }
-            : undefined,
-        );
-        if (input.context.activity) {
-          const activity = next.residentPlans.activities![opportunity.id];
+        const mail = { id: letterId, at: capture.context.at, from, to };
+        const admitted = admittedActivityMoments(input.context);
+        const activity = next.residentPlans.activities?.[opportunity.id];
+        const keepsake = activity && keepsakeAvailable(next, activity, at) ? proposal.mail.keepsake : undefined;
+        if (admitted) {
+          memoryRequire(
+            saved.activityPrompt === planningPromptFingerprint(input.context),
+            "Activity letter lost its exact dispatched prompt",
+          );
+          acceptActivityLetter(
+            next,
+            capture.context,
+            mail,
+            proposal.mail.text,
+            opportunity.id,
+            admitted,
+            keepsake?.moment,
+            saved.responseDigest,
+            at,
+          );
+        } else
+          acceptResidentLetter(
+            next,
+            capture.context,
+            mail,
+            proposal.mail.text,
+            opportunity.id,
+            { keep: proposal.keep, requires: proposal.requires },
+            saved.responseDigest,
+            at,
+            capture.room
+              ? {
+                  holder: capture.room.holder,
+                  provenance: capture.room.provenance,
+                  fingerprint: capture.room.fingerprint,
+                  protectedRoots: capture.room.protections.map((row) => row.id),
+                }
+              : undefined,
+          );
+        if (activity) {
           activity.outcome = "letter";
-          if (proposal.mail.keepsake && keepsakeAvailable(next, activity, at))
-            activity.keepsake = { letterId, ...proposal.mail.keepsake };
+          if (keepsake) activity.keepsake = { letterId, ...keepsake };
         }
       } else if (input.context.activity) {
         next.residentPlans.activities![opportunity.id].outcome = "quiet";

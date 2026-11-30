@@ -168,16 +168,13 @@ assert(
 );
 assert(
   scenePromptPacket(prompt, "recalledFacts").recalledFacts.some(
-    (row: { knownBy: string[]; text: string }) =>
-      row.knownBy.includes("reserved") && row.text === "Reserved and the player are discussing the violin.",
+    (row: { knownBy: { actor: string; source: string }[]; text: string }) =>
+      row.knownBy.some((witness) => witness.actor === "reserved" && witness.source.startsWith("h:")) &&
+      row.text === "Reserved and the player are discussing the violin.",
   ),
 );
 assert(!notes.some((row) => row.text === old), "Forgotten history cannot reappear as resident knowledge");
-assert(
-  scenePromptPacket(prompt, "calendar").protections.some(
-    (row: { for: string; forbidden: string[] }) => row.for === "outgoing" && row.forbidden.includes(old),
-  ),
-);
+assert(!prompt.includes(old), "Routine prompts omit forgotten wording in every block");
 
 const reserved = participants.find((row) => row.characterId === "reserved")!;
 const one = await prepareScenePrompt(state, cards[1], "greet", "", {
