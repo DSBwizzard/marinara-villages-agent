@@ -987,10 +987,14 @@ await withBrowser(browser, async () => {
         exact: true,
       });
       await expect(disclosed).toBeVisible();
-      assert.equal(
-        await disclosed.evaluate((row) => getComputedStyle(row).borderInlineStartColor),
-        "rgb(242, 145, 145)",
+      const marker = await disclosed.evaluate(
+        (row, desk) => ({
+          theme: row.closest(desk)?.getAttribute("data-theme"),
+          color: getComputedStyle(row).borderInlineStartColor,
+        }),
+        `.${P}-desk-workspace`,
       );
+      assert.equal(marker.color, marker.theme === "day" ? "rgb(171, 57, 57)" : "rgb(242, 145, 145)");
       await planner.screenshot({ path: resolve(output, `agenda-discoveries-${width}-${height}.png`) });
       await disclosed.click();
       await expect(overview.getByRole("status")).toHaveText("4:00–5:00 PM, Sort maps, The Mill, Planned trespass");
