@@ -13,6 +13,7 @@ export function zoneActivityFits(
   startMinute: number,
   endMinute: number,
   date: Date,
+  checkCapacity = true,
 ): boolean {
   if (actorIds.length > MAX_ZONE_VILLAGERS) return false;
   const boundaries = new Set([startMinute]);
@@ -22,6 +23,7 @@ export function zoneActivityFits(
     if (minute > startMinute && minute < endMinute) boundaries.add(minute);
   };
   for (const resident of state.villagers) {
+    if (!checkCapacity) break;
     if (!resident.agenda) continue;
     for (const block of agendaBlocksFor(resident.agenda, date)) {
       include(block.startMinute);
@@ -36,6 +38,7 @@ export function zoneActivityFits(
       if (minute >= startMinute && minute < endMinute && agendaDateKey(at) === dateKey) exact.push([at, minute]);
     };
     for (const venue of state.venues) {
+      if (!checkCapacity && venue.id !== venueId) continue;
       for (const hours of [
         venue.access?.visitorHours,
         ...(venue.zones ?? []).map((entry) => entry.access?.visitorHours),
@@ -76,7 +79,7 @@ export function zoneActivityFits(
     ...exact,
   ]) {
     const zoneId = typeof zone === "string" ? zone : zone(at, minute);
-    if (!zoneId) continue;
+    if (!zoneId || !checkCapacity) continue;
     const others = [...villagePresence(state, minute, at)].filter(
       ([id, position]) => !actorIds.includes(id) && position.id === venueId && position.zoneId === zoneId,
     );

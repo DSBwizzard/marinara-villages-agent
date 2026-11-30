@@ -36,6 +36,7 @@ import {
   AGENDA_WEEK_DAYS,
   agendaActivityKey as clean,
   agendaCalendar,
+  agendaPlanningStart,
   agendaCoverage,
   agendaReadyOn,
   hasUnfilledAgendaDate,
@@ -46,6 +47,7 @@ import {
   weeklyAgendaSlots,
   weeklyAgendaVenues,
   weeklyTrespassFits,
+  weeklyVenueFits,
   type WeeklyAgendaChoice,
   type WeeklyAgendaSlot,
 } from "../../domain/rules/weekly-agenda.js";
@@ -65,7 +67,8 @@ const BATCH_STEP = "weekly-agenda-v6";
 const SLEEP_STEP = "weekly-agenda-v7";
 const LEGACY_CARD_STEP = "weekly-agenda-v8";
 const CARD_STEP = "weekly-agenda-v9";
-const usesCharacterCard = (step: string) => step === LEGACY_CARD_STEP || step === CARD_STEP;
+const DAY_PLAN_STEP = "weekly-agenda-v10";
+const usesCharacterCard = (step: string) => step === LEGACY_CARD_STEP || step === CARD_STEP || step === DAY_PLAN_STEP;
 const inclusiveRest = (step: string) =>
   step === REST_STEP || step === BATCH_STEP || step === SLEEP_STEP || usesCharacterCard(step);
 const keyedWeek = (step: string) => step === KEYED_STEP || inclusiveRest(step);
@@ -78,6 +81,7 @@ type Input = {
   coverage?: true;
   distinctDailyActivities?: true;
   bootstrap?: { describe: boolean };
+  rebuildDays?: true;
   residents: Array<{
     id: string;
     incarnation: string;
@@ -95,6 +99,7 @@ type Input = {
       id: string;
       name: string;
       restrictedZones?: { id: string; name: string; slots?: number[] }[];
+      ordinaryZones?: { id: string; name: string; slots: number[] }[];
     }>;
     slots: WeeklyAgendaSlot[];
   }>;
@@ -119,6 +124,7 @@ function captureWeek(
   characterId?: string,
   coverage = false,
   residents = state.villagers,
+  rebuildDays = false,
 ): Input {
   const days = Array.from({ length: AGENDA_WEEK_DAYS }, (_, index) => shiftAgendaDate(start, index));
   const daysByDate = new Map(days.map((day) => [agendaDateKey(day), day]));
@@ -128,6 +134,7 @@ function captureWeek(
   return {
     start: agendaDateKey(start),
     end: agendaDateKey(days.at(-1)!),
+    ...(rebuildDays ? { rebuildDays: true as const } : {}),
     setting: [state.setting, state.worldRules].filter(Boolean).join("\n").trim().slice(0, 640),
     residents: residents.flatMap((resident) => {
       if (characterId !== undefined && resident.characterId !== characterId) return [];
@@ -137,7 +144,15 @@ function captureWeek(
         characterId === undefined &&
         (coverage ? agendaReadyOn(agenda, agendaDateKey(day)) : agendaDateKey(day) <= preparedAgendaThrough(agenda))
           ? []
-          : weeklyAgendaSlots(agenda, day, resident.characterId),
+          : weeklyAgendaSlots(
+              agenda,
+              day,
+              resident.characterId,
+              rebuildDays,
+              rebuildDays && agendaDateKey(day) === current
+                ? agendaPlanningStart(agenda, day, today.getHours() * 60 + today.getMinutes())
+                : 0,
+            ),
       );
       if (!slots.length && !coverage) return [];
       const recent = [
@@ -190,7 +205,41 @@ function captureWeek(
               );
               return eligible.length ? [{ id: zone.id, name: zone.name, slots: eligible }] : [];
             });
-            return { id, name, ...(restrictedZones?.length ? { restrictedZones } : {}) };
+            const ordinaryZones = rebuildDays
+              ? zones?.flatMap((zone) => {
+                  const eligible = slots.flatMap(({ date, startMinute, endMinute }, index) =>
+                    weeklyVenueFits(
+                      state,
+                      resident.characterId,
+                      daysByDate.get(date)!,
+                      {
+                        venueId: id,
+                        zoneId: zone.id,
+                        exactZone: true,
+                        startMinute,
+                        endMinute,
+                      },
+                      false,
+                    )
+                      ? [index]
+                      : [],
+                  );
+                  if (!eligible.length) return [];
+                  return [
+                    {
+                      id: zone.id,
+                      name: zone.kind === "exterior" ? zone.name + " (outside)" : zone.name,
+                      slots: eligible,
+                    },
+                  ];
+                })
+              : undefined;
+            return {
+              id,
+              name,
+              ...(restrictedZones?.length ? { restrictedZones } : {}),
+              ...(ordinaryZones?.length ? { ordinaryZones } : {}),
+            };
           }),
           slots,
         },
@@ -213,15 +262,24 @@ function agendaDayId(resident: number, day: number) {
   return `${resident + 1}-${day + 1}`;
 }
 
-function offeredTrespassSlot(
+function offeredPositions(slots: readonly WeeklyAgendaSlot[], eligible: number[], resident: number) {
+  const included = new Set(eligible);
+  return agendaDays(slots).flatMap(([, indices], day) => {
+    const positions = indices.flatMap((slot, index) => (included.has(slot) ? [index + 1] : []));
+    return positions.length ? [[agendaDayId(resident, day), positions]] : [];
+  });
+}
+
+function offeredZoneSlot(
   resident: Input["residents"][number],
   choice: WeeklyAgendaChoice,
   slot: WeeklyAgendaSlot | undefined,
 ) {
-  if (!choice.trespass) return true;
-  const zone = resident.places
-    .find(({ id }) => id === choice.venueId)
-    ?.restrictedZones?.find(({ id }) => id === choice.zoneId);
+  if (!choice.zoneId) return true;
+  const place = resident.places.find(({ id }) => id === choice.venueId);
+  const zone = (choice.trespass ? place?.restrictedZones : place?.ordinaryZones)?.find(
+    ({ id }) => id === choice.zoneId,
+  );
   // Older saved requests did not include slot eligibility. Current authority still checks them at placement.
   if (!zone?.slots) return !!zone;
   if (!slot) return false;
@@ -241,6 +299,7 @@ function agendaChoice(
   places: Input["residents"][number]["places"],
   current = false,
   namedNaps = false,
+  exactVisits = false,
 ): WeeklyAgendaChoice | null {
   if (current && !Array.isArray(row)) {
     const { kind, minutes, label } = asRecord(row);
@@ -260,8 +319,8 @@ function agendaChoice(
     const choice = agendaChoice([label, 0], places);
     return choice ? { ...choice, maxMinutes: minutes } : null;
   }
-  if (!Array.isArray(row) || (row.length !== 2 && row.length !== 3)) return null;
-  const [title, place, restrictedZone] = row;
+  if (!Array.isArray(row) || (row.length !== 2 && row.length !== 3 && !(exactVisits && row.length === 4))) return null;
+  const [title, place, selectedZone, mode] = row;
   const activity = typeof title === "string" ? title.trim() : "";
   if (
     activity.length > 80 ||
@@ -275,9 +334,15 @@ function agendaChoice(
     return null;
   if (row.length === 3) {
     const destination = places[place - 1];
-    const zone = Number.isInteger(restrictedZone) && destination?.restrictedZones?.[restrictedZone - 1];
+    const zone = Number.isInteger(selectedZone) && destination?.restrictedZones?.[selectedZone - 1];
     return zone ? { activity, venueId: destination.id, zoneId: zone.id, trespass: true } : null;
   }
+  if (row.length === 4) {
+    const destination = places[place - 1];
+    const zone = mode === "visit" && Number.isInteger(selectedZone) && destination?.ordinaryZones?.[selectedZone - 1];
+    return zone ? { activity, venueId: destination.id, zoneId: zone.id } : null;
+  }
+  if (exactVisits && place !== 0) return null;
   return { activity, venueId: place === 0 ? "" : places[place - 1]!.id };
 }
 
@@ -330,14 +395,15 @@ function parseWeek(
             resident.places,
             inclusiveRest(step),
             usesCharacterCard(step),
+            step === DAY_PLAN_STEP,
           );
           if (!choice) continue;
           usableToday++;
           const offered = resident.slots[capturedSlots[position]!];
           const slot = (slotsForResident ?? resident.slots)[slots[nextSlot]!]!;
           if (
-            !offeredTrespassSlot(resident, choice, offered) ||
-            (slot !== offered && !offeredTrespassSlot(resident, choice, slot))
+            !offeredZoneSlot(resident, choice, offered) ||
+            (slot !== offered && !offeredZoneSlot(resident, choice, slot))
           )
             continue;
           const key = clean(choice.activity);
@@ -523,7 +589,7 @@ export function createWeeklyAgenda(ports: {
       throw conflict("Wait for Village time to catch up before regenerating this Agenda.");
     refreshWorkReservations(state, today);
     const input: Input = {
-      ...captureWeek(state, today, shiftAgendaDate(today, 1), characterId),
+      ...captureWeek(state, today, shiftAgendaDate(today, 1), characterId, false, state.villagers, true),
       weekActionId: actionId,
     };
     if (!input.residents.length) throw conflict("There is no flexible time to regenerate in the next seven days.");
@@ -591,7 +657,7 @@ export function createWeeklyAgenda(ports: {
       const prior = await ports.job(KIND, subjectId);
       if (!weeklyAgendaDue(prior, state.seed, startKey)) continue;
       const input: Input = {
-        ...captureWeek(authority, today, start, undefined, true, [resident]),
+        ...captureWeek(authority, today, start, undefined, true, [resident], true),
         coverage: true,
         distinctDailyActivities: true,
       };
@@ -634,7 +700,7 @@ export function createWeeklyAgenda(ports: {
         const { today } = agendaCoverage(state, ports.now());
         const start = calendarAt(today, input.start, 720);
         const refreshed = {
-          ...captureWeek(state, today, start, undefined, true, [resident]),
+          ...captureWeek(state, today, start, undefined, true, [resident], input.rebuildDays === true),
           coverage: true as const,
           distinctDailyActivities: true as const,
         };
@@ -708,7 +774,11 @@ export function createWeeklyAgenda(ports: {
       );
       const step =
         legacy?.key ??
-        (input.residents.every((resident) => resident.characterText !== undefined) ? CARD_STEP : SLEEP_STEP);
+        (input.rebuildDays
+          ? DAY_PLAN_STEP
+          : input.residents.every((resident) => resident.characterText !== undefined)
+            ? CARD_STEP
+            : SLEEP_STEP);
       const model = await ports.models().resolveForRequest({ connectionId: await ports.connection("system") });
       const count = input.residents.reduce((sum, resident) => sum + resident.slots.length, 0);
       const output = Math.min(
@@ -717,15 +787,24 @@ export function createWeeklyAgenda(ports: {
       );
       const instruction = inclusiveRest(step)
         ? [
-            "Plan the entire coming week of free time for each listed resident.",
+            step === DAY_PLAN_STEP
+              ? "Plan the entire coming week for each listed resident around commitments and protected rest. Plan errands, personal responsibilities, hobbies and downtime in the supplied periods. Let recurring habits vary in timing and frequency from day to day."
+              : "Plan the entire coming week of free time for each listed resident.",
             "Return a JSON object with plans. Each supplied [day ID, date, activity count] needs that ID in plans and an activity list of the requested length, in chronological order.",
-            "An activity is a short label string at home or [label string, place number] at a listed place. For a short nap or quiet break at home, use {kind:'nap'|'break',minutes:30|45|60,label?:string}. Supply a short descriptive label for a break. Include naps and breaks when they suit the resident. Vary their days, timing, and duration.",
+            ...(step === DAY_PLAN_STEP
+              ? [
+                  "Each day lists its activity periods in minutes from midnight. For an activity at home use a short label string. For an ordinary outing use [label, place number, ordinary Zone number, 'visit']. A place is [number, name, trespass Zones, ordinary Zones]. A Zone with listed positions can be used only at those positions, numbered from 1. Match the activity to the actual Zone. Use an outside Entrance only for activities that happen outdoors.",
+                  "For a short nap or quiet break at home, use {kind:'nap'|'break',minutes:30|45|60,label?:string}. Supply a short descriptive label for a break. Include naps and breaks when they suit the resident. Vary their days, timing, and duration.",
+                ]
+              : [
+                  "An activity is a short label string at home or [label string, place number] at a listed place. For a short nap or quiet break at home, use {kind:'nap'|'break',minutes:30|45|60,label?:string}. Supply a short descriptive label for a break. Include naps and breaks when they suit the resident. Vary their days, timing, and duration.",
+                ]),
             ...(usesCharacterCard(step)
               ? ["Give a nap its own short descriptive label. Reserve the title Sleeping for regular overnight sleep."]
               : []),
             ...(input.residents.some(({ places }) => places.some(({ restrictedZones }) => restrictedZones?.length))
               ? [
-                  step === CARD_STEP
+                  step === CARD_STEP || step === DAY_PLAN_STEP
                     ? "A place may list numbered restricted Zones. Use [observable activity label, place number, restricted Zone number] for intentional trespass with a concrete purpose. Judge their willingness from the behavior and goals described in the resident's card. If unauthorized entry is an established habit or pursuit, several visits in a week can fit, each with its own purpose or a different step toward the same goal. For a resident who usually respects these boundaries, favor lawful activities. Plan an exception only when a compelling situation already present gives them a reason to cross. This schedules only their presence and activity. Leave access, detection and outcomes to the game."
                     : "A place may list numbered restricted Zones. Use [observable activity label, place number, restricted Zone number] only for an intentional trespass that makes sense for this resident and their circumstances. Use sparingly. This schedules only their presence and activity, without establishing access, detection or outcomes.",
                 ]
@@ -804,32 +883,61 @@ export function createWeeklyAgenda(ports: {
             ...(inclusiveRest(step) && plan.facts?.length ? { facts: plan.facts } : {}),
             ...(inclusiveRest(step) && plan.lore?.length ? { lore: plan.lore } : {}),
             ...(plan.setup ? { setup: { id: String(resident + 1), describe: plan.setup.describe } } : {}),
-            places: plan.places.map(({ name, restrictedZones }, index) =>
-              restrictedZones?.length
+            places: plan.places.map(({ name, restrictedZones, ordinaryZones }, index) =>
+              step === DAY_PLAN_STEP
                 ? [
                     index + 1,
                     name,
-                    restrictedZones.map((zone, zoneIndex) => [
-                      zoneIndex + 1,
+                    (restrictedZones ?? []).map((zone, i) => [
+                      i + 1,
                       zone.name,
-                      ...(zone.slots
-                        ? [
-                            agendaDays(plan.slots).flatMap(([, slots], day) => {
-                              const positions = slots.flatMap((slot, index) =>
-                                zone.slots!.includes(slot) ? [index + 1] : [],
-                              );
-                              return positions.length ? [[agendaDayId(resident, day), positions]] : [];
-                            }),
-                          ]
-                        : []),
+                      offeredPositions(plan.slots, zone.slots ?? [], resident),
+                    ]),
+                    (ordinaryZones ?? []).map((zone, i) => [
+                      i + 1,
+                      zone.name,
+                      ...(zone.slots.length === plan.slots.length
+                        ? []
+                        : [offeredPositions(plan.slots, zone.slots, resident)]),
                     ]),
                   ]
-                : [index + 1, name],
+                : restrictedZones?.length
+                  ? [
+                      index + 1,
+                      name,
+                      restrictedZones.map((zone, zoneIndex) => [
+                        zoneIndex + 1,
+                        zone.name,
+                        ...(zone.slots
+                          ? [
+                              agendaDays(plan.slots).flatMap(([, slots], day) => {
+                                const positions = slots.flatMap((slot, index) =>
+                                  zone.slots!.includes(slot) ? [index + 1] : [],
+                                );
+                                return positions.length ? [[agendaDayId(resident, day), positions]] : [];
+                              }),
+                            ]
+                          : []),
+                      ]),
+                    ]
+                  : [index + 1, name],
             ),
             ...(step !== SLOT_STEP
               ? {
                   days: agendaDays(plan.slots).map(([date, slots], day) =>
-                    keyedWeek(step) ? [agendaDayId(resident, day), date, slots.length] : [date, slots.length],
+                    step === DAY_PLAN_STEP
+                      ? [
+                          agendaDayId(resident, day),
+                          date,
+                          slots.length,
+                          slots.map((index) => {
+                            const slot = plan.slots[index]!;
+                            return [slot.startMinute, slot.endMinute];
+                          }),
+                        ]
+                      : keyedWeek(step)
+                        ? [agendaDayId(resident, day), date, slots.length]
+                        : [date, slots.length],
                   ),
                 }
               : {
@@ -907,10 +1015,11 @@ export function createWeeklyAgenda(ports: {
             const placed = new Set<string>();
             applyWeeklyAgenda(state, probe, now, plan.slots, result[index]!, {
               preserveDate,
+              rebuild: input.rebuildDays,
               todayAfter,
               onSettledDate: (date) => placed.add(date),
             });
-            if (hasUnfilledAgendaDate(resident, now, input.start, placed, todayAfter, preserveDate))
+            if (hasUnfilledAgendaDate(resident, now, input.start, placed, todayAfter, preserveDate, input.rebuildDays))
               return {
                 cause: "missing_result",
                 stage: KIND,
@@ -934,14 +1043,19 @@ export function createWeeklyAgenda(ports: {
           if (input.weekActionId === undefined) {
             applyWeeklyAgenda(state, resident, now, plan.slots, result[index]!, {
               preserveThrough: preparedAgendaThrough(resident.agenda),
+              rebuild: input.rebuildDays,
             });
           } else {
             const probe = { ...resident, agenda: structuredClone(resident.agenda) };
             const placed = new Set<string>();
             applyWeeklyAgenda(state, probe, now, plan.slots, result[index]!, {
+              rebuild: input.rebuildDays,
               onSettledDate: (date) => placed.add(date),
             });
-            if (!placed.size || hasUnfilledAgendaDate(resident, now, input.start, placed, undefined))
+            if (
+              !placed.size ||
+              hasUnfilledAgendaDate(resident, now, input.start, placed, undefined, undefined, input.rebuildDays)
+            )
               return {
                 cause: "missing_result",
                 stage: KIND,

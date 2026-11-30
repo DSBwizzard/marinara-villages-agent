@@ -51,3 +51,14 @@ export function accessibleVenueRoute(
     }
   return reachable.has(targetId);
 }
+
+export function scheduledVisitZone(
+  state: Pick<VillageState, "projects" | "narrative">,
+  venue: VillageVenue,
+  actor: string,
+  zoneId: string | undefined,
+  at: Date,
+) {
+  if (zoneId && accessibleVenueRoute(state, venue, actor, zoneId, at, false, true, "authorized"))
+    return venueZones(venue).find((zone) => zone.id === zoneId);
+}

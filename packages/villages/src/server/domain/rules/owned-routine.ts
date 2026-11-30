@@ -411,7 +411,7 @@ export function validateRoutineDay(
   preserveScheduledTrespass = false,
 ): VillageAgendaBlock[] {
   return blocks.map((block) => {
-    if (!block.venueId || (preserveScheduledTrespass && block.trespass)) return block;
+    if (!block.venueId || (preserveScheduledTrespass && (block.trespass || block.exactZone))) return block;
     const venue = state.venues.find((item) => item.id === block.venueId);
     const accessContext = {
       at: calendarAt(date, dayKey(date), block.startMinute),
@@ -439,6 +439,7 @@ export function validateRoutineDay(
         venueId: "",
         zoneId: undefined,
         trespass: undefined,
+        exactZone: undefined,
         activity: "Taking care of their own affairs",
         purpose: "unplanned",
         flexible: true,

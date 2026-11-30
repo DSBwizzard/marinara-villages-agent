@@ -7,6 +7,7 @@ import { homeBuildingOptions } from "./prompt-preset.js";
 import { MAX_ZONE_VILLAGERS, venueResidentIds } from "./venue-model.js";
 import { canOccupyZone, chooseAgendaZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { evaluateZoneAccess } from "./venue-access.js";
+import { scheduledVisitZone } from "./venue-path.js";
 import { deriveVillageMoment } from "./village-clock.js";
 
 export { readPlayerIdentity } from "./player-identity.js";
@@ -29,9 +30,14 @@ function preferredVillagerPlace(
   const scheduled = agenda?.trespass
     ? scheduledTrespassDestination(village, villager.characterId, agenda, at)
     : undefined;
-  if (venue && (!agenda?.trespass || scheduled)) {
+  const exact =
+    agenda?.exactZone && venue
+      ? scheduledVisitZone(village, venue, villager.characterId, agenda.zoneId, at)
+      : undefined;
+  if (venue && (!agenda?.trespass || scheduled) && (!agenda?.exactZone || exact)) {
     const zone =
       scheduled?.zone ??
+      exact ??
       chooseAgendaZone(venue, villager.characterId, agenda, agenda?.zoneId, village, {
         at,
       });
@@ -51,9 +57,22 @@ function preferredVillagerPlace(
   const home = village.venues.find((entry) => venueResidentIds(entry).includes(villager.characterId));
   if (!home) return null;
   const building = homeBuildingOptions().find((option) => option.kind === home.occupancy.homeKind);
-  const zone = chooseAgendaZone(home, villager.characterId, agenda, agenda?.zoneId, village, {
-    at,
-  });
+  const preferredHome = chooseAgendaZone(
+    home,
+    villager.characterId,
+    agenda,
+    agenda?.exactZone ? undefined : agenda?.zoneId,
+    village,
+    {
+      at,
+    },
+  );
+  const zone = agenda?.exactZone
+    ? [preferredHome, ...venueZones(home)].find((entry) =>
+        scheduledVisitZone(village, home, villager.characterId, entry.id, at),
+      )
+    : preferredHome;
+  if (!zone) return null;
   return {
     id: home.id,
     name: building?.name ?? home.name,
@@ -97,21 +116,30 @@ export function villagePresence(
       positions?.get(resident.characterId) ?? preferredVillagerPlace(village, resident, minuteOfDay, at)!;
     const origin = findLocation(village, preferred.id)!;
     const home = village.venues.find((venue) => venueResidentIds(venue).includes(resident.characterId));
-    const destinations = [...new Set([origin, home, ...village.venues].filter((venue) => !!venue))];
+    const block = !positions?.has(resident.characterId) && agendaAt(resident.agenda, minuteOfDay, at);
+    const fullOuting = block && block.exactZone && block.venueId === origin.id && block.zoneId === preferred.zoneId;
+    const destinations = [
+      ...new Set(
+        [origin, home, ...village.venues].filter(
+          (venue) => !!venue && (!fullOuting || venue !== origin || venue === home),
+        ),
+      ),
+    ];
     let placed = false;
     for (const venue of destinations) {
       for (const zone of venueZones(venue)) {
         // Other households' interiors are never a generic overflow destination.
         if (venue !== origin && venue !== home && zone.kind !== "exterior") continue;
-        if (
-          zoneClosed(village, venue, zone) ||
-          !(venue.access
-            ? evaluateZoneAccess(venue, zone, resident.characterId, {
-                at,
-              }).allowed
-            : canOccupyZone(venue, zone, resident.characterId))
-        )
-          continue;
+        const allowed =
+          block && block.exactZone
+            ? !!scheduledVisitZone(village, venue, resident.characterId, zone.id, at)
+            : !zoneClosed(village, venue, zone) &&
+              (venue.access
+                ? evaluateZoneAccess(venue, zone, resident.characterId, {
+                    at,
+                  }).allowed
+                : canOccupyZone(venue, zone, resident.characterId));
+        if (!allowed) continue;
         if (
           place(resident, {
             id: venue.id,

@@ -51,6 +51,7 @@ export type VillageAgendaBlock = {
   endMinute: number;
   venueId: string;
   zoneId?: string;
+  exactZone?: true;
   trespass?: true;
   activity: string;
 };

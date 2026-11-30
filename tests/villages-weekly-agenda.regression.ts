@@ -1,8 +1,9 @@
-// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/trespass-authorization, weekly-agenda/captured-trespass-slots
+// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/trespass-authorization, weekly-agenda/captured-trespass-slots, weekly-agenda/rebuild-and-zone-outings
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
+import { ZonedDate } from "../packages/villages/src/shared/helpers/zoned-date.js";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { createWeeklyAgenda } from "../packages/villages/src/server/features/residents/weekly-agenda-service.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
@@ -51,9 +52,12 @@ import { planRoutineDays } from "../packages/villages/src/server/domain/rules/re
 import {
   agendaCalendar,
   agendaCoverage,
+  agendaPlanningStart,
   applyWeeklyAgenda,
   assertTodayAgendas,
+  weeklyAgendaSlots,
   weeklyTrespassFits,
+  weeklyVenueFits,
 } from "../packages/villages/src/server/domain/rules/weekly-agenda.js";
 
 const at = "2026-11-10T08:00:00.000Z";
@@ -316,6 +320,7 @@ await runCase("weekly-agenda/captured-trespass-slots", () => {
             id: "mill",
             name: "Mill",
             restrictedZones: [{ id: "room", name: "Room 3", ...(captured ? { slots: [0] } : {}) }],
+            ordinaryZones: [{ id: "common", name: "Bar Room", slots: [0] }],
           },
         ],
       },
@@ -342,6 +347,109 @@ await runCase("weekly-agenda/captured-trespass-slots", () => {
     true,
     "A saved response with the old capture format remains replayable.",
   );
+  const visit = ["Play pool", 1, 1, "visit"];
+  assert.equal(restore(true, [visit, ...ordinary], "weekly-agenda-v10")?.[0]?.zoneId, "common");
+  assert.equal(restore(true, [null, visit, ...ordinary], "weekly-agenda-v10")?.[0]?.activity, ordinary[0]);
+});
+
+await runCase("weekly-agenda/rebuild-and-zone-outings", () => {
+  const { world, resident } = fixture();
+  const base = world.venues[0]!;
+  const venue = (world.venues[0] = venueFixture({
+    ...base,
+    zones: [
+      ...(base.zones ?? []),
+      { ...defaultVenueSpace("public"), id: "hall", name: "Hall", kind: "public", connectedTo: ["exterior", "bar"] },
+      { ...defaultVenueSpace("public"), id: "bar", name: "Bar Room", kind: "public", connectedTo: ["hall"] },
+    ],
+  }));
+  const room = venue.zones!.find(({ id }) => id === "bar")!;
+  room.access!.visitorHours = [{ days: ["Wednesday"], start: "07:00", end: "16:00" }];
+  const date = new ZonedDate(tomorrow + "T12:00:00Z", "UTC");
+  const rest = { startMinute: 0, endMinute: 420, venueId: "", essential: true, activity: "Resting in chambers" };
+  const chores = {
+    startMinute: 420,
+    endMinute: 1440,
+    venueId: "",
+    flexible: false,
+    activity: "Copy records for hours",
+  };
+  resident.agenda = agendaFixture({
+    day: [rest, chores],
+    plannedDays: { [tomorrow]: [rest, chores] },
+    reservations: [
+      {
+        id: "appointment",
+        source: "appointment",
+        dateKey: tomorrow,
+        startMinute: 600,
+        endMinute: 660,
+        venueId: "",
+        activity: "Keep appointment",
+        replaces: "flexible",
+      },
+    ],
+  });
+  const slots = weeklyAgendaSlots(resident.agenda, date, resident.characterId, true);
+  assert.equal(slots[0]!.startMinute, 420);
+  assert(slots.every((slot) => slot.endMinute <= 600 || slot.startMinute >= 660));
+  const slot = (startMinute: number, endMinute: number) => ({ date: tomorrow, part: 2, startMinute, endMinute });
+  const pool = { activity: "Play pool", venueId: venue.id, zoneId: room.id };
+  const outside = { activity: "Watch the street", venueId: venue.id, zoneId: "exterior" };
+  const at = (minute: number) => new ZonedDate(date.getTime() + (minute - 720) * 60_000, "UTC");
+  assert.equal(weeklyVenueFits(world, resident.characterId, date, { ...slot(900, 990), ...pool }, false), false);
+  assert.equal(weeklyVenueFits(world, resident.characterId, date, { ...slot(1200, 1260), ...outside }, false), true);
+  const hall = venue.zones!.find(({ id }) => id === "hall")!;
+  hall.closed = true;
+  assert.equal(
+    weeklyVenueFits(world, resident.characterId, date, { ...slot(720, 780), ...pool, exactZone: true }, false),
+    false,
+  );
+  hall.closed = false;
+  const placed = applyWeeklyAgenda(
+    world,
+    resident,
+    new ZonedDate(when, "UTC"),
+    [slot(720, 780), slot(900, 990), slot(1200, 1260)],
+    [pool, { ...pool, activity: "Play after closing" }, outside],
+    { rebuild: true },
+  );
+  assert.equal(placed, 2);
+  const agenda = agendaBlocksFor(resident.agenda, date);
+  assert(!agenda.some(({ activity }) => activity === chores.activity || activity === "Play after closing"));
+  assert(agenda.some(({ activity, purpose }) => activity === rest.activity && purpose === "rest"));
+  assert(agenda.some(({ activity }) => activity === "Keep appointment"));
+  const restored = coerceVillageState(JSON.parse(JSON.stringify(world)));
+  assert(
+    agendaBlocksFor(restored.villagers[0]!.agenda!, date).some(
+      ({ activity, exactZone }) => activity === pool.activity && exactZone,
+    ),
+  );
+  assert.equal(villagePresence(world, 730, at(730)).get(resident.characterId)?.zoneId, room.id);
+  room.access!.visitorHours = [{ days: ["Wednesday"], start: "07:00", end: "12:00" }];
+  assert.notEqual(
+    villagePresence(world, 730, at(730)).get(resident.characterId)?.id,
+    venue.id,
+    "A room that closes after scheduling cannot redirect an indoor activity to the Entrance.",
+  );
+  assert.equal(villagePresence(world, 1210, at(1210)).get(resident.characterId)?.zoneId, "exterior");
+  venue.residentIds = [resident.characterId];
+  hall.closed = true;
+  room.access!.visitorHours = [{ days: ["Wednesday"], start: "07:00", end: "16:00" }];
+  assert.notEqual(
+    villagePresence(world, 730, at(730)).get(resident.characterId)?.zoneId,
+    room.id,
+    "Fallback at a Villager's home still checks the route to its Zones.",
+  );
+  resident.agenda.activeDay = {
+    dateKey: tomorrow,
+    weekday: "Wednesday",
+    blocks: [rest, chores],
+    scheduleInformed: true,
+  };
+  assert.equal(agendaPlanningStart(resident.agenda, date, 480), 1440, "An activity already underway keeps its time.");
+  resident.agenda.repairedDays = [tomorrow];
+  assert.deepEqual(weeklyAgendaSlots(resident.agenda, date, resident.characterId, true), []);
 });
 
 await runCase("weekly-agenda/pending-dates", () => {

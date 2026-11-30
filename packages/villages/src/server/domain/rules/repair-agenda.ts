@@ -16,6 +16,7 @@ import {
 import { conflict, repairFieldError, VillagesRequestError } from "./errors.js";
 import { memoryHash } from "./memory-integrity.js";
 import { scheduledTrespassDestination, validateRoutineDay } from "./owned-routine.js";
+import { scheduledVisitZone } from "./venue-path.js";
 import { findLocation } from "./places.js";
 import { zoneActivityFits } from "./venue-presence.js";
 import { chooseAgendaZone, resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
@@ -381,6 +382,7 @@ export function applyAgendaRepair(
     const edited = {
       ...block,
       trespass: relocating ? undefined : block?.trespass,
+      exactZone: relocating ? undefined : block?.exactZone,
       purpose,
       flexible,
       activity,
@@ -483,7 +485,9 @@ export function applyAgendaRepair(
     const zoneFor = (item: VillageAgendaBlock, at: Date) =>
       item.trespass
         ? scheduledTrespassDestination(state, residentId, item, at)?.zone.id
-        : chooseAgendaZone(venue, residentId, item, item.zoneId, state, { at }).id;
+        : item.exactZone
+          ? scheduledVisitZone(state, venue, residentId, item.zoneId, at)?.id
+          : chooseAgendaZone(venue, residentId, item, item.zoneId, state, { at }).id;
     const available = zoneActivityFits(
       state,
       [residentId],
@@ -500,6 +504,8 @@ export function applyAgendaRepair(
         }
         const prior = scheduledBefore.find((item) => minute >= item.startMinute && minute < item.endMinute);
         const samePlacement = prior && locationFor(prior)?.id === venue.id && zone === zoneFor(prior, at);
+        if (block.exactZone && !zone && !samePlacement)
+          throw timeError("This Zone is unavailable for part of that time. Choose another time or Zone.");
         return samePlacement && !checkZone ? undefined : zone;
       },
       block.startMinute,

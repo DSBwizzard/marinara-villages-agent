@@ -397,6 +397,9 @@ function coerceAgenda(value: unknown, preserveCapturedAgenda: boolean): VillageA
               endMinute,
               venueId: asTrimmedString(item.venueId),
               zoneId: asTrimmedString(item.zoneId) || undefined,
+              ...(item.exactZone === true && asTrimmedString(item.venueId) && asTrimmedString(item.zoneId)
+                ? { exactZone: true as const }
+                : {}),
               ...(item.trespass === true && asTrimmedString(item.venueId) && asTrimmedString(item.zoneId)
                 ? { trespass: true as const }
                 : {}),

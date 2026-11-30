@@ -22,7 +22,7 @@ const block = (startMinute: number, endMinute: number, venueId: string, activity
   activity,
 });
 
-const openDay = (): VillageAgendaBlock[] => [
+export const openDay = (): VillageAgendaBlock[] => [
   {
     ...block(0, 1440, "", "Taking care of their own affairs"),
     purpose: "unplanned",
@@ -103,6 +103,9 @@ export function completeAgendaWeek(
                 ? { restKind: row.restKind }
                 : {}),
               zoneId: typeof row.zoneId === "string" ? row.zoneId : undefined,
+              ...(row.exactZone === true && venueId && typeof row.zoneId === "string" && row.zoneId
+                ? { exactZone: true as const }
+                : {}),
               ...(row.trespass === true && venueId && typeof row.zoneId === "string" && row.zoneId
                 ? { trespass: true as const }
                 : {}),
@@ -188,7 +191,10 @@ export function activeAgendaSleep(agenda: VillageAgenda | null, now: Date) {
   if (blocks !== day.blocks) return blocks;
 }
 
-function withoutInterval(block: VillageAgendaBlock, interval: Pick<VillageAgendaBlock, "startMinute" | "endMinute">) {
+export function withoutInterval(
+  block: VillageAgendaBlock,
+  interval: Pick<VillageAgendaBlock, "startMinute" | "endMinute">,
+) {
   if (!intersects(block, interval)) return [block];
   return [
     ...(block.startMinute < interval.startMinute ? [{ ...block, endMinute: interval.startMinute }] : []),
