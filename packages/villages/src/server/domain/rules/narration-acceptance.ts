@@ -1,4 +1,5 @@
 import type { ContinuityWrite } from "../models/continuity-model.js";
+import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import type { ContinuityCollection, ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
 import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
@@ -1088,7 +1089,7 @@ export function acceptNarrationContinuity(
     responseDigest: digest,
     admittedContinuityRevision: readset.continuityRevision,
     privateInput: source.input,
-    ...(source.sayLength === undefined ? {} : { inputForReplyOnly: true as const }),
+    ...(sceneInputComposition(source) === undefined ? {} : { inputForReplyOnly: true as const }),
     actors: source.actors.map((actor) => ({
       id: actor.id,
       incarnation: actor.incarnation,

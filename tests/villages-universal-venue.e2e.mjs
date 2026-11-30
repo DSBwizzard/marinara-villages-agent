@@ -694,7 +694,7 @@ await withBrowser(browser, async () => {
       .click();
     await expect(page.getByRole("main", { name: "Projects" })).toBeVisible();
     await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
-    await expect(composer).toHaveValue("An unsent Scene draft.");
+    await expect(composer).toHaveText("An unsent Scene draft.");
     assert.deepEqual(
       writes.slice(beforeSceneBrowse).filter((write) => !write.path.endsWith("/rooms/activity")),
       [],

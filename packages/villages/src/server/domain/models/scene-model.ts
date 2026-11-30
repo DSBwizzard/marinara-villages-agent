@@ -44,6 +44,7 @@ export type VenueSubmission = {
   targetId: string;
   rememberFor?: string;
   sayLength?: number;
+  composition?: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
   at: string;
   requestFingerprint: string;
   /** The existing Scene outbox owns the purchased fit until its episode is published. */

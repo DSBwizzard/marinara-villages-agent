@@ -205,7 +205,7 @@ export function createSceneCommands({
   const requestFingerprint = (
     input: Pick<
       VenueTurnInput,
-      "mode" | "targetId" | "message" | "contact" | "trespassReaction" | "rememberFor" | "sayLength"
+      "mode" | "targetId" | "message" | "contact" | "trespassReaction" | "rememberFor" | "sayLength" | "composition"
     >,
   ) =>
     memoryHash([
@@ -216,6 +216,7 @@ export function createSceneCommands({
       ...(input.trespassReaction ? [input.trespassReaction] : []),
       ...(input.rememberFor ? [{ rememberFor: input.rememberFor }] : []),
       ...(input.sayLength === undefined ? [] : [{ sayLength: input.sayLength }]),
+      ...(input.composition === undefined ? [] : [{ composition: input.composition }]),
     ]);
   async function publishNarration(
     scene: VenueScene,
@@ -242,7 +243,7 @@ export function createSceneCommands({
         undefined,
         fresh,
         input.rememberFor,
-        input.sayLength,
+        input.composition ?? input.sayLength,
       );
       if (fresh) transient = generated;
       assertVenueOwnership();
@@ -265,6 +266,7 @@ export function createSceneCommands({
           targetId: input.targetId,
           ...(input.rememberFor ? { rememberFor: input.rememberFor } : {}),
           ...(input.sayLength === undefined ? {} : { sayLength: input.sayLength }),
+          ...(input.composition === undefined ? {} : { composition: input.composition }),
           requestFingerprint: requestFingerprint(input),
           at: generated.readset.capturedAt,
           acceptance: { status: "pending", rejected: [] },
@@ -1308,6 +1310,7 @@ export function createSceneCommands({
     contact?: ContactIntent;
     rememberFor?: string;
     sayLength?: number;
+    composition?: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
     targetId: string;
     submissionId: string;
     expectedSceneRevision?: number;
@@ -1327,6 +1330,7 @@ export function createSceneCommands({
       ...(input.contact ? { contact: input.contact } : {}),
       ...(input.rememberFor ? { rememberFor: input.rememberFor } : {}),
       ...(input.sayLength === undefined ? {} : { sayLength: input.sayLength }),
+      ...(input.composition === undefined ? {} : { composition: input.composition }),
     };
   }
   async function abandonFailedRequest(

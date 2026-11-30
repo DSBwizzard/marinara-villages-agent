@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { validSceneSayLength } from "../../../shared/helpers/scene-composer.js";
+import {
+  MAX_SCENE_PARTS,
+  sameSceneComposition,
+  sceneInputComposition,
+  validSceneComposition,
+  validSceneSayLength,
+} from "../../../shared/helpers/scene-composer.js";
 import { agendaOptions, agendaVenues } from "./agenda-codec.js";
 import type { VenueSubmission } from "../models/scene-model.js";
 import { memoryRequire } from "../rules/memory-integrity.js";
@@ -96,6 +102,10 @@ const saved = z
     targetId: z.string().max(200),
     rememberFor: id.optional(),
     sayLength: z.number().int().nonnegative().optional(),
+    composition: z
+      .array(z.object({ kind: z.enum(["say", "do"]), end: z.number().int().positive() }).strict())
+      .max(MAX_SCENE_PARTS)
+      .optional(),
     requestFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
     at,
     acceptance: z
@@ -208,9 +218,14 @@ export function readNarrationSubmission(value: unknown): VenueSubmission {
   memoryRequire(
     (row.sayLength === undefined ||
       (row.mode === "chat" && !row.rememberFor && validSceneSayLength(row.message, row.sayLength))) &&
+      (row.composition === undefined ||
+        (row.mode === "chat" &&
+          !row.rememberFor &&
+          row.sayLength === undefined &&
+          validSceneComposition(row.message, row.composition))) &&
       (!row.narration ||
         (row.narration.readset.source.input === row.message &&
-          row.narration.readset.source.sayLength === row.sayLength)),
+          sameSceneComposition(sceneInputComposition(row.narration.readset.source), sceneInputComposition(row)))),
     "saved private submission changed",
   );
   return structuredClone(row) as VenueSubmission;

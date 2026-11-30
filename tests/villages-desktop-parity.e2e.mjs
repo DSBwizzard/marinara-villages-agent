@@ -498,7 +498,7 @@ await withBrowser(browser, async () => {
     await actions.click();
     await page.keyboard.press("Escape");
     await expect(actions).toBeFocused();
-    await expect(composer).toHaveValue("My response.");
+    await expect(composer).toHaveText("My response.");
     assert.equal(lastTurn, null, "opening Venue actions does not send the draft");
     assert.equal(lastClose, null, "opening Venue actions does not conclude the Scene");
     while (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())

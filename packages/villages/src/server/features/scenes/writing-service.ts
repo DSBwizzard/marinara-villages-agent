@@ -4,7 +4,13 @@ import type { LoreInspection } from "../../../shared/contracts/lore.js";
 import { admissionLoreContext } from "../../../shared/helpers/resident-admission.js";
 import { recordLoreUse } from "../../adapters/observability/runtime-debug.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
-import { sceneComposerParts, sceneSpokenSpans } from "../../../shared/helpers/scene-composer.js";
+import {
+  sceneDraftParts,
+  sceneSayPieces,
+  sceneCompositionFields,
+  sceneInputComposition,
+  type SceneComposition,
+} from "../../../shared/helpers/scene-composer.js";
 import { sceneAgendaContext } from "../../domain/rules/agenda-overview.js";
 import type { NarrationReadset, SceneSpeechAction } from "../../domain/models/narration-model.js";
 import type { GreetingTrace, VenueScene } from "../../domain/models/scene-model.js";
@@ -134,14 +140,20 @@ export function createSceneWriting({
       );
     }
   }
-  const requestKey = (scene: VenueScene, input: string, mode: string, rememberFor?: string, sayLength?: number) =>
+  const requestKey = (
+    scene: VenueScene,
+    input: string,
+    mode: string,
+    rememberFor?: string,
+    inputComposition?: SceneComposition,
+  ) =>
     memoryHash([
       scene.id,
       venueOperationId(),
       mode,
       input,
       ...(rememberFor ? [rememberFor] : []),
-      ...(sayLength === undefined ? [] : [{ sayLength }]),
+      ...(inputComposition === undefined ? [] : [sceneCompositionFields(inputComposition)]),
     ]);
   async function prepareVenueTurnMessages(
     original: VenueScene,
@@ -151,12 +163,12 @@ export function createSceneWriting({
     trace?: GreetingTrace,
     freshReply = false,
     rememberFor?: string,
-    sayLength?: number,
+    inputComposition?: SceneComposition,
   ) {
     assertCurrentSceneGeneration(original);
     signal?.throwIfAborted();
     const started = performance.now();
-    const key = requestKey(original, input, mode, rememberFor, sayLength),
+    const key = requestKey(original, input, mode, rememberFor, inputComposition),
       saved = freshReply ? undefined : venueSavedCheckpoint?.<Request>("writing-request:" + key);
     if (saved) {
       assertRequestIdentity(saved, original, input);
@@ -318,7 +330,17 @@ export function createSceneWriting({
         ? sceneVisitOptions(access, scene.placeId, selectedIds, localVisitZones, calendar, venue)
         : [];
     const canInviteForVisit = visitOptions.length > 0;
-    const composition = sayLength === undefined ? undefined : sceneComposerParts(input, sayLength);
+    const composition =
+      inputComposition === undefined
+        ? undefined
+        : sceneDraftParts(input, inputComposition).flatMap<{
+            kind: "spoken" | "private" | "attempt";
+            text: string;
+          }>(({ kind, text }) =>
+            kind === "say"
+              ? sceneSayPieces(text, Array.isArray(inputComposition)).filter((piece) => piece.text.trim())
+              : [{ kind: "attempt" as const, text }],
+          );
     const movementOptions = residentMovementOptions(
       village,
       venue,
@@ -740,11 +762,9 @@ export function createSceneWriting({
       "Narration",
       "## Scene reply reminder\n" +
         (composition
-          ? "The player explicitly spoke " +
-            JSON.stringify(sceneSpokenSpans(composition.say).map(({ text }) => text)) +
-            " and attempted " +
-            JSON.stringify(composition.action) +
-            ". Other Say text is GM context only. Do not repeat or attribute it to residents. Cite only the declared spoken passages as player speech and only the Do section as player action.\n"
+          ? "Play the author's current submission in this exact order: " +
+            JSON.stringify(composition) +
+            ". Spoken is audible dialogue, attempt is what the player tries, and private is context for this reply only. Never repeat or attribute private context to residents. A Do attempt alone is not proof of a completed action.\n"
           : "") +
         (!tagged && canInviteForVisit
           ? 'Start with "visit" when the reply grants entry to any listed Zone, followed by "segments". Otherwise start with "segments".\n'
@@ -822,7 +842,9 @@ export function createSceneWriting({
       fitted,
       readset: {
         ...readset,
-        ...(sayLength === undefined ? {} : { source: { ...readset.source, sayLength } }),
+        ...(inputComposition === undefined
+          ? {}
+          : { source: { ...readset.source, ...sceneCompositionFields(inputComposition) } }),
         ...(scene.visitorIntroduction
           ? { visitorIntroductionFarewell: true as const }
           : { sceneFollowing: 2 as const }),
@@ -911,11 +933,17 @@ export function createSceneWriting({
     retry?: { request: Request; beforeDispatch: () => Promise<void> },
     freshReply = false,
     rememberFor?: string,
-    sayLength?: number,
+    inputComposition?: SceneComposition,
   ) {
     assertCurrentSceneGeneration(scene);
     return measurePipeline("Scene narration", { sceneId: scene.id, mode }, async () => {
-      const key = requestKey(scene, input, mode, rememberFor, retry?.request.readset.source.sayLength ?? sayLength),
+      const key = requestKey(
+          scene,
+          input,
+          mode,
+          rememberFor,
+          sceneInputComposition(retry?.request.readset.source) ?? inputComposition,
+        ),
         completionStage = "writing-completion:" + key;
       const savedRequest = freshReply ? undefined : venueSavedCheckpoint?.<Request>("writing-request:" + key);
       const savedCompletion = freshReply
@@ -929,7 +957,16 @@ export function createSceneWriting({
       } else {
         const prepared = retry
           ? await prepareRetryRequest(retry.request, scene, input, key)
-          : await prepareVenueTurnMessages(scene, input, mode, signal, trace, freshReply, rememberFor, sayLength);
+          : await prepareVenueTurnMessages(
+              scene,
+              input,
+              mode,
+              signal,
+              trace,
+              freshReply,
+              rememberFor,
+              inputComposition,
+            );
         request = prepared;
         signal?.throwIfAborted();
         await recordLoreUse(request.fitted.lore, `Scene · ${scene.placeName || "Exchange"}`);

@@ -6,7 +6,13 @@ import { hasPublishedRoomSubmission } from "./villages-room-reading.js";
 import { request } from "../../shared/api.js";
 import type { RoomOperation } from "../../../shared/contracts/village.js";
 import type { SceneFailure } from "./scene-error-report.js";
-import { validSceneSayLength } from "../../../shared/helpers/scene-composer.js";
+import {
+  sameSceneComposition,
+  sceneInputComposition,
+  validSceneComposition,
+  validSceneSayLength,
+  type SceneComposition,
+} from "../../../shared/helpers/scene-composer.js";
 import type { ScenesState } from "./useScenesState.js";
 
 type Pending = {
@@ -14,7 +20,7 @@ type Pending = {
   submissionId: string;
   text: string;
   rememberFor?: string;
-  sayLength?: number;
+  composition?: SceneComposition;
   started: number;
   editVersion: number;
   changed?: boolean;
@@ -28,8 +34,12 @@ export function sceneSubmissionText(operation: RoomOperation | null, submissionI
 export function sceneSubmissionReminder(operation: RoomOperation | null, submissionId: string): string | undefined {
   if (operation?.id === submissionId) return operation.submittedRememberFor ?? operation.input?.rememberFor;
 }
-export function sceneSubmissionSayLength(operation: RoomOperation | null, submissionId: string): number | undefined {
-  if (operation?.id === submissionId) return operation.submittedSayLength ?? operation.input?.sayLength;
+export function sceneSubmissionComposition(
+  operation: RoomOperation | null,
+  submissionId: string,
+): SceneComposition | undefined {
+  if (operation?.id === submissionId)
+    return operation.submittedComposition ?? operation.submittedSayLength ?? sceneInputComposition(operation.input);
 }
 function writeSession(key: string, text: string) {
   if (!key) return;
@@ -47,14 +57,17 @@ function readSession(key: string) {
     return null;
   }
 }
-function readSceneDraft(key: string): { text: string; editVersion: number; sayLength?: number } | null {
+function readDraftComposition(text: string, value: unknown): SceneComposition | undefined {
+  if (validSceneComposition(text, value) || validSceneSayLength(text, value)) return value;
+}
+function readSceneDraft(key: string): { text: string; editVersion: number; composition?: SceneComposition } | null {
   try {
     const saved = JSON.parse(readSession(key) ?? "null");
     if (typeof saved?.text !== "string" || !Number.isSafeInteger(saved.editVersion)) return null;
     return {
       text: saved.text,
       editVersion: saved.editVersion,
-      sayLength: validSceneSayLength(saved.text, saved.sayLength) ? saved.sayLength : undefined,
+      composition: readDraftComposition(saved.text, saved.composition ?? saved.sayLength),
     };
   } catch {
     return null;
@@ -110,7 +123,7 @@ export function useTurnRecovery(ports: {
   useLayoutEffect(() => {
     owner.current = null;
     const draft = readSceneDraft(key);
-    let saved: Pending | null = null;
+    let saved: (Pending & { sayLength?: number }) | null = null;
     try {
       saved = JSON.parse(readSession(attemptKey) ?? "null");
     } catch {
@@ -118,13 +131,15 @@ export function useTurnRecovery(ports: {
     }
     if (saved?.sceneId !== sceneId || typeof saved?.text !== "string" || typeof saved.submissionId !== "string")
       saved = null;
-    if (saved && !validSceneSayLength(saved.text, saved.sayLength)) saved.sayLength = undefined;
+    if (saved) saved.composition = readDraftComposition(saved.text, saved.composition ?? saved.sayLength);
     if (editVersion) editVersion.current = draft?.editVersion ?? saved?.editVersion ?? 0;
     if (draft && sceneId) {
       draftParts.current =
-        draft.sayLength === undefined ? null : { sceneId, text: draft.text, sayLength: draft.sayLength };
+        draft.composition === undefined ? null : { sceneId, text: draft.text, composition: draft.composition };
       setRoomDraft(
-        saved?.editVersion === draft.editVersion && saved.text === draft.text && saved.sayLength === draft.sayLength
+        saved?.editVersion === draft.editVersion &&
+          saved.text === draft.text &&
+          sameSceneComposition(saved.composition, draft.composition)
           ? ""
           : draft.text,
       );
@@ -145,8 +160,8 @@ export function useTurnRecovery(ports: {
     }
     if (ports.draft !== undefined) {
       const parts = draftParts.current;
-      const sayLength = parts?.sceneId === sceneId && parts?.text === ports.draft ? parts.sayLength : undefined;
-      writeSession(key, JSON.stringify({ text: ports.draft, editVersion: editVersion?.current ?? 0, sayLength }));
+      const composition = parts?.sceneId === sceneId && parts?.text === ports.draft ? parts.composition : undefined;
+      writeSession(key, JSON.stringify({ text: ports.draft, editVersion: editVersion?.current ?? 0, composition }));
     }
   }, [key, ports.draft, editVersion, draftParts, sceneId]);
   const finish = useCallback(() => {
@@ -165,7 +180,7 @@ export function useTurnRecovery(ports: {
       changed?: boolean,
       trace?: SceneFailure["trace"],
       rememberFor?: string,
-      sayLength?: number,
+      composition?: SceneComposition,
     ) => {
       recordTurnTiming(latest.current.room.id, submissionId, "recoveryStarted");
       const attempt = {
@@ -178,7 +193,7 @@ export function useTurnRecovery(ports: {
         changed,
         trace,
         rememberFor,
-        sayLength,
+        composition,
       };
       track({ ...attempt, failure: undefined });
       owner.current = attempt;
@@ -198,15 +213,15 @@ export function useTurnRecovery(ports: {
             if (restore) {
               if (current) return current;
               latest.current.draftParts.current =
-                pending.sayLength === undefined
+                pending.composition === undefined
                   ? null
-                  : { sceneId: pending.sceneId, text: pending.text, sayLength: pending.sayLength };
+                  : { sceneId: pending.sceneId, text: pending.text, composition: pending.composition };
               return pending.text;
             }
             const parts = latest.current.draftParts.current;
-            const sayLength =
-              parts?.sceneId === pending.sceneId && parts.text === current ? parts.sayLength : undefined;
-            return current === pending.text && sayLength === pending.sayLength ? "" : current;
+            const composition =
+              parts?.sceneId === pending.sceneId && parts.text === current ? parts.composition : undefined;
+            return current === pending.text && sameSceneComposition(composition, pending.composition) ? "" : current;
           });
       };
       const reportFailure = (message: string) =>
@@ -281,7 +296,7 @@ export function useTurnRecovery(ports: {
           pending.changed &&
           (acceptedText !== pending.text ||
             sceneSubmissionReminder(operation, pending.submissionId) !== pending.rememberFor ||
-            sceneSubmissionSayLength(operation, pending.submissionId) !== pending.sayLength)
+            !sameSceneComposition(sceneSubmissionComposition(operation, pending.submissionId), pending.composition))
         ) {
           finishDraft(true);
           reportFailure("An earlier version of this message went through.");

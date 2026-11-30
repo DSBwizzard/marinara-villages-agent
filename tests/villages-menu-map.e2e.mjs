@@ -374,7 +374,7 @@ await withBrowser(browser, async () => {
     await expect(page.locator("[data-desk]")).toHaveAttribute("data-desk", "places");
     await expect(page.locator("[data-desk]")).toHaveAttribute("data-phase", "open");
     await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
-    await expect(composer).toHaveValue("An unfinished thought");
+    await expect(composer).toHaveText("An unfinished thought");
     assert.equal(writes.length, beforeBrowsing, "map browsing preserves the active Scene without world commands");
     await page.getByRole("button", { name: "Venue actions", exact: true }).click();
     await page.getByRole("menuitem", { name: "Map", exact: true }).click();

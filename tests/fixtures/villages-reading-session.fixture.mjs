@@ -108,7 +108,7 @@ export async function checkReadingSessionLifecycle(browser) {
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(trigger).toBeFocused();
-    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveValue("Unsent draft");
+    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveText("Unsent draft");
     await page.evaluate(() => {
       const h = window.h,
         arrival = h.line("arrival-return", "You arrive back at Workshop.");

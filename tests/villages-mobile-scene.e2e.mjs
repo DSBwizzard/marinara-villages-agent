@@ -285,8 +285,10 @@ await withBrowser(browser, async () => {
         Math.abs(scene.y + scene.height - inputAtBottom.y - inputAtBottom.height) <= 10,
         "input touches Scene bottom when actionable",
       );
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const composingCast = await boxes();
       await composer.fill("A very long draft that wraps. ".repeat(35));
-      assert.deepEqual(await boxes(), baseline, "draft height does not move the cast");
+      assert.deepEqual(await boxes(), composingCast, "draft height does not move the cast");
       assert.ok(await composer.evaluate((el) => el.scrollHeight > el.clientHeight));
       if (mobile && count === 1 && mode === "sprites") {
         const reminder = page.getByLabel("Whisper a reminder", { exact: true });
@@ -312,7 +314,7 @@ await withBrowser(browser, async () => {
       // Restore deliberately focuses the reading region on the next frame.
       // Finish that transition before simulating a tap into the composer.
       await expect(page.getByRole("button", { name: "Venue actions" })).toBeFocused();
-      await expect(composer).toHaveValue("Preserve this draft.");
+      await expect(composer).toHaveText("Preserve this draft.");
       assert.equal(await reading.innerText(), text);
       if (width === 390) {
         await composer.focus();
@@ -333,15 +335,23 @@ await withBrowser(browser, async () => {
             },
             "the keyboard preserves sprite scale and horizontal positions",
           );
-          assert.ok(y <= baseline[index].y, "the keyboard may lift the cast into view");
+          assert.ok(y <= composingCast[index].y, "the keyboard may lift the cast into view");
         }
         const keyboardInput = await input.boundingBox();
         assert.ok(Math.abs(keyboardInput.y + keyboardInput.height - (height - 280)) <= 10);
         await expect(reading).toBeHidden();
+        await composer.press("End");
+        await page.getByRole("button", { name: "Do", exact: true }).click();
+        await expect(composer).toBeFocused();
+        await expect(host).toHaveAttribute("data-scene-keyboard", "");
+        await page.keyboard.insertText("I sit down.");
+        await expect(composer.locator('[data-scene-mode="do"]')).toHaveText("I sit down.");
+        await page.getByRole("button", { name: "Say", exact: true }).click();
+        await composer.fill("Preserve this draft.");
         await screenshot("keyboard");
         await page.getByRole("button", { name: "Done", exact: true }).click();
         assert.equal(
-          await page.locator("textarea[data-villages-scene-composer]").evaluate((el) => el === document.activeElement),
+          await page.locator("[data-villages-scene-composer]").evaluate((el) => el === document.activeElement),
           false,
           "Done dismisses keyboard focus",
         );
@@ -350,10 +360,10 @@ await withBrowser(browser, async () => {
           window.sceneViewport.dispatchEvent(new Event("resize"));
         });
         await expect(host).not.toHaveAttribute("data-scene-keyboard", "");
-        await expect.poll(boxes).toEqual(baseline);
+        await expect.poll(boxes).toEqual(composingCast);
         await expect(reading).toBeVisible();
         assert.equal(await reading.innerText(), text);
-        await expect(composer).toHaveValue("Preserve this draft.");
+        await expect(composer).toHaveText("Preserve this draft.");
       }
       await screenshot();
       if (count === 4 && mode === "sprites") {

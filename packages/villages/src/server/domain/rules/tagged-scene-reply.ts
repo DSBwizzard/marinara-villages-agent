@@ -1,4 +1,5 @@
 import { asRecord } from "./coerce.js";
+import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import { agendaEvidence } from "../decoding/agenda-codec.js";
 import { venueWorkSchema, workTime } from "../../../shared/helpers/venue-work.js";
 import { npcNameKey } from "./npc-index.js";
@@ -93,7 +94,7 @@ export function decodeTaggedSceneReply(
   if (content.length > MODEL_JSON_MAX_CHARACTERS) return { value: null, issue: "reply_limits" };
   const scene = readset.source.scene;
   const authoritative = readset.authoritativeSceneBeats === true;
-  const authoredDecisions = readset.source.sayLength !== undefined;
+  const authoredDecisions = sceneInputComposition(readset.source) !== undefined;
   const followSpeech = (agrees: boolean, to: unknown, trespass: boolean) => {
     const room = scene.sceneAttendance?.layout?.find(({ id }) => id === to)?.name;
     if (!agrees) return to ? "I won't cross with you." : "I'll stop following here.";

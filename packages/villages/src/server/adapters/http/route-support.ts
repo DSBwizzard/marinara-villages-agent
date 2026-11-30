@@ -82,6 +82,7 @@ export type VenueTurnBody = {
   expectedSceneRevision?: unknown;
   rememberFor?: unknown;
   sayLength?: unknown;
+  composition?: unknown;
   retryOfAttemptId?: string;
   replaceOfOperationId?: string;
 };

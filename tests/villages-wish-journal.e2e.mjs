@@ -405,12 +405,12 @@ await withBrowser(browser, async () => {
       .getByRole("button", { name: "People", exact: true })
       .focus();
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveValue("Unsaved Scene draft");
+    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveText("Unsaved Scene draft");
     await expect(reader).toHaveText(readingText);
     assert.equal(await retainedReader.evaluate((node) => node.isConnected), true);
     assert.equal(await reader.evaluate((node) => node.scrollTop), readingScroll);
 
-    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveValue("Unsaved Scene draft");
+    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveText("Unsaved Scene draft");
     assert.equal(writes, 2, "The only writes are explicit following and Scene entry");
     assert.deepEqual(errors, []);
     await page.close();

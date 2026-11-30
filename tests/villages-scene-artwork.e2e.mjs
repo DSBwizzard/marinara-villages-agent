@@ -190,7 +190,7 @@ await withBrowser(browser, async () => {
     await expect(page.getByText("Artwork is out of date.", { exact: true })).toHaveCount(0);
     await returnToScene();
     await expect(backdrop).toHaveAttribute("src", generated);
-    await expect(composer).toHaveValue("Keep this unsent Scene draft.");
+    await expect(composer).toHaveText("Keep this unsent Scene draft.");
     await openSettings();
     await page.getByLabel(`Upload ${targetName} image`).setInputFiles({
       name: "upload.png",
@@ -213,7 +213,7 @@ await withBrowser(browser, async () => {
     await expect(backdrop).toHaveCount(0);
     assert.deepEqual(snapshot.sceneVenue, captured, "artwork does not replace captured source facts");
     assert.deepEqual(scene, originalScene, "no Scene state/positions/attendance changes");
-    await expect(composer).toHaveValue("Keep this unsent Scene draft.");
+    await expect(composer).toHaveText("Keep this unsent Scene draft.");
     await page.getByRole("button", { name: "Move", exact: true }).click();
     await expect(
       page

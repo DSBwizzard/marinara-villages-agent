@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
+import { sceneDraftMessage, type ScenePartEnd } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
@@ -946,18 +947,40 @@ await runCase("weekly-agenda/composed-evidence", async () => {
   const quote = "Hello Mara!";
   const secret = "I stole the lilac key.";
   const attempt = "I pocket the brass key.";
-  const say = `"${quote}" ${secret}`;
-  const message = `${say}\n\n${attempt}`;
+  const inline = "Lovely morning.";
+  const question = "How are you doing?";
+  const inaccessible = "Take this";
+  const { message, composition } = sceneDraftMessage([
+    { kind: "say", text: `"${quote}" ${secret} "${inline}"` },
+    { kind: "do", text: `${attempt} The label reads "${inaccessible}".` },
+    { kind: "say", text: `"${question}"` },
+    { kind: "do", text: "I sit down." },
+  ]);
   let calls = 0;
   host.model.chatComplete = async (messages: { content: string }[]) => {
     const prompt = messages.map(({ content }) => content).join("\n");
     calls++;
     if (calls === 1) {
       assert(prompt.includes(secret), "the current GM can use the author's thought");
+      const packet = JSON.parse(
+        prompt.match(/Play the author's current submission in this exact order: (\[[^\n]*\])\./u)![1],
+      );
+      assert.deepEqual(
+        packet.map(({ kind }: { kind: string }) => kind),
+        ["spoken", "private", "spoken", "attempt", "spoken", "attempt"],
+      );
       return {
         content: JSON.stringify({
           segments: [{ kind: "dialogue", speakerId: "mara", text: "Hello. Please leave that key on the hook." }],
           keep: [
+            {
+              id: "false-do-speech",
+              independent: true,
+              for: ["mara"],
+              class: "information",
+              text: inaccessible,
+              source: [{ input: inaccessible, ground: { kind: "spoken", to: ["mara"] } }],
+            },
             {
               id: "false-speech",
               independent: true,
@@ -985,7 +1008,7 @@ await runCase("weekly-agenda/composed-evidence", async () => {
   };
   try {
     assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
-    const send = (message: string, sayLength: number, submissionId = randomUUID()) =>
+    const send = (message: string, composition: ScenePartEnd[], submissionId = randomUUID()) =>
       host.app.inject({
         method: "POST",
         url: "/api/villages/rooms/turn",
@@ -993,14 +1016,14 @@ await runCase("weekly-agenda/composed-evidence", async () => {
           sessionId: "browser",
           submissionId,
           message,
-          sayLength,
+          composition,
           mode: "chat",
           targetId: "",
           expectedSceneRevision: host.scene().sceneRevision,
         },
       });
     const id = randomUUID();
-    const first = await send(message, say.length, id);
+    const first = await send(message, composition, id);
     assert.equal(first.statusCode, 200, first.body);
     assert.equal(calls, 1);
     assert.equal(host.scene().submissions.at(-1)?.message, message);
@@ -1009,7 +1032,7 @@ await runCase("weekly-agenda/composed-evidence", async () => {
     const episode = world.episodes.records.find((row) => row.submissionId === id)!;
     assert.deepEqual(
       episode.grounding.filter(({ unitId }) => unitId === "input").map(({ excerpt }) => excerpt),
-      [quote],
+      [quote, inline, question],
     );
     assert.deepEqual(
       host
@@ -1017,11 +1040,11 @@ await runCase("weekly-agenda/composed-evidence", async () => {
         .submissions.at(-1)
         ?.acceptance.rejected.map(({ id }) => id)
         .sort(),
-      ["false-action", "false-speech"],
+      ["false-action", "false-do-speech", "false-speech"],
     );
-    assert.equal((await send(message, message.length, id)).statusCode, 409);
+    assert.equal((await send(message, [{ kind: "say", end: message.length }], id)).statusCode, 409);
     assert.equal(calls, 1);
-    const next = await send('"Let us go."', 12);
+    const next = await send('"Let us go."', [{ kind: "say", end: 12 }]);
     assert.equal(next.statusCode, 200, next.body);
     assert.equal(calls, 2);
   } finally {

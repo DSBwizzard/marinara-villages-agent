@@ -1,6 +1,7 @@
 import type { SpeechDelivery, SpeechPresentation } from "../helpers/scene-speech.js";
 import type { StagingCue } from "../helpers/scene-staging.js";
 import type { PlayerBackground } from "./player-background.js";
+import type { ScenePartEnd } from "../helpers/scene-composer.js";
 
 /** Client-visible wire data. Private saved-world and Scene records stay on the server. */
 
@@ -733,6 +734,7 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
   submittedMessage?: string;
   submittedRememberFor?: string;
   submittedSayLength?: number;
+  submittedComposition?: ScenePartEnd[];
   id: string;
   kind: string;
   attemptId: string;
@@ -750,6 +752,7 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
     targetId?: string;
     rememberFor?: string;
     sayLength?: number;
+    composition?: ScenePartEnd[];
     contact?: { kind?: string; boundaryZoneId?: string };
   };
 };

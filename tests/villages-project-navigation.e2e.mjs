@@ -108,7 +108,7 @@ async function checkMapPlacement(width, activeScene = false) {
       .locator(".marinara-capability-villages-desk-header")
       .getByRole("button", { name: "Return to Scene", exact: true })
       .click();
-    await expect(page.getByRole("textbox", { name: "Message at The Mill", exact: true })).toHaveValue(
+    await expect(page.getByRole("textbox", { name: "Message at The Mill", exact: true })).toHaveText(
       "An unsent Scene draft.",
     );
     await page.getByRole("button", { name: "Venue actions", exact: true }).click();
@@ -153,7 +153,7 @@ async function checkMapPlacement(width, activeScene = false) {
       .getByRole("button", { name: "Return to Scene", exact: true })
       .click();
     const composer = page.getByRole("textbox", { name: "Message at The Mill", exact: true });
-    await expect(composer).toHaveValue("An unsent Scene draft.");
+    await expect(composer).toHaveText("An unsent Scene draft.");
     assert(await composer.evaluate((node) => node === window.retainedComposer), "the original Scene stays mounted");
     await page.getByRole("button", { name: "Move", exact: true }).click();
     await expect(

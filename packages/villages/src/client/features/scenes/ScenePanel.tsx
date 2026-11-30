@@ -1,10 +1,12 @@
 import { hasPublishedRoomSubmission } from "./villages-room-reading";
 import {
-  sceneComposerMessage,
-  sceneComposerParts,
+  sceneDraftParts,
+  sceneDraftSpeech,
   sceneIsOnlySpeech,
-  sceneSpokenSpans,
+  type SceneComposition,
+  type SceneMode,
 } from "../../../shared/helpers/scene-composer.js";
+import { SceneComposer, type SceneComposerHandle } from "./SceneComposer.js";
 import {
   useCallback,
   useEffect,
@@ -49,7 +51,6 @@ import { groupSceneMoments, speechDelivery } from "../../../shared/helpers/scene
 import { SceneAsides } from "./villages-scene-asides.js";
 import { isAttributedSceneDialogue, sceneDialogueNodes } from "./scene-dialogue.js";
 import { selectSpriteImage } from "./villages-sprite-stage";
-import { shouldSubmitVenueKey } from "./villages-venue-send";
 import { SceneActionIcon } from "./SceneActionIcon.js";
 import { LoreActivitySlot } from "../../shared/LoreActivity.js";
 import { SceneMoveDialog, type SceneMoveZone } from "./SceneMoveDialog.js";
@@ -186,7 +187,7 @@ export function RoomPanel({
   speechColors,
   picture,
   draft,
-  draftSayLength,
+  draftComposition,
   recoveryDestination,
   contactRecovery,
   onRetryContact,
@@ -240,7 +241,7 @@ export function RoomPanel({
   /** The picture of the place, or `""` for one that has never been drawn. */
   picture: string;
   draft: string;
-  draftSayLength: number;
+  draftComposition: SceneComposition;
   recoveryDestination: string;
   contactRecovery: import("./useScenesState.js").ContactRecovery | null;
   onRetryContact: () => void;
@@ -257,7 +258,7 @@ export function RoomPanel({
   playerPortrait: Portrait | undefined;
   portraits: PortraitMap;
   sprites: Record<string, ResidentSprite | null>;
-  onDraft: (value: string, sayLength: number) => void;
+  onDraft: (value: string, composition: SceneComposition) => void;
   onSend: () => void;
   onRemember?: (recipientId: string) => void;
   onRetryReply?: () => void;
@@ -298,9 +299,8 @@ export function RoomPanel({
   const [openMemory, setOpenMemory] = useState<RoomRecordEvent | null>(null);
   const memoryTriggerRef = useRef<HTMLButtonElement | null>(null);
   const memoryCloseRef = useRef<HTMLButtonElement | null>(null);
-  const composerRef = useRef<HTMLTextAreaElement | null>(null);
-  const actionRef = useRef<HTMLTextAreaElement | null>(null);
-  const [actionOpen, setActionOpen] = useState(false);
+  const composerRef = useRef<SceneComposerHandle>(null);
+  const [composerMode, setComposerMode] = useState<SceneMode>("say");
   const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const historyRef = useRef<HTMLDivElement | null>(null);
   const transcriptTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -639,55 +639,19 @@ export function RoomPanel({
   const agendaWaiting = useAgendaWaiting();
   const canRetryReply = canCompose && !canReadNext && !historyOpen && !busy && !!room.retryReply && !!onRetryReply;
   const canSend = canCompose && !historyOpen && !busy && !contactRecovery && !agendaWaiting;
-  const { say, action } = sceneComposerParts(draft, draftSayLength);
-  const showAction = canCompose && (actionOpen || !!action);
-  const spoken = sceneSpokenSpans(say);
-  const editComposer = (say: string, action: string) => {
-    const { message, sayLength } = sceneComposerMessage(say, action);
-    onDraft(message, sayLength);
-  };
-  const canRemind = canSend && !action && sceneIsOnlySpeech(say);
+  const draftParts = sceneDraftParts(draft, draftComposition);
+  const spoken = sceneDraftSpeech(draft, draftComposition);
+  const canRemind =
+    canSend && draftParts.length === 1 && draftParts[0].kind === "say" && sceneIsOnlySpeech(draftParts[0].text);
   const retryingReminder =
     room.operation?.input?.rememberFor &&
     room.operation.input.message === draft &&
     (room.operation.status !== "complete" || room.operation.error);
   const sendLabel = busy ? "Sending" : retryingReminder ? "Send reminder" : "Send";
   const travel = room.travel;
-  const resizeComposer = useCallback(() => {
-    for (const field of [composerRef.current, actionRef.current]) {
-      if (!field) continue;
-      const style = window.getComputedStyle(field);
-      const lineHeight = Number.parseFloat(style.lineHeight);
-      const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
-      const oneLine = Math.ceil(lineHeight + padding);
-      const twoLines = Math.ceil(lineHeight * 2 + padding);
-      field.style.height = "auto";
-      field.style.height = `${Math.min(Math.max(field.scrollHeight, oneLine), twoLines)}px`;
-      field.style.overflowY = field.scrollHeight > twoLines + 1 ? "auto" : "hidden";
-    }
-  }, []);
-
-  useLayoutEffect(() => {
-    resizeComposer();
-  }, [canCompose, draft, resizeComposer, showAction]);
-
-  useEffect(() => {
-    const frame = composerRef.current?.parentElement;
-    if (!frame) return;
-    let width = frame.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (frame.clientWidth === width) return;
-      width = frame.clientWidth;
-      resizeComposer();
-    });
-    observer.observe(frame);
-    return () => observer.disconnect();
-  }, [canCompose, resizeComposer]);
-
   const submitComposer = () => {
     if (!canSend || !draft.trim()) return;
     setActionsView(null);
-    setActionOpen(false);
     onSend();
   };
 
@@ -1422,113 +1386,83 @@ export function RoomPanel({
               </p>
             ) : null}
             <div className={`${ELEMENT_TAG}-composer-row`}>
-              <span className={`${ELEMENT_TAG}-chat-input`}>
-                <label htmlFor={`${room.id}-say`}>Say</label>
-                <textarea
-                  autoComplete="off"
+              <div className={`${ELEMENT_TAG}-chat-input ${ELEMENT_TAG}-scene-composer-box`}>
+                <SceneComposer
+                  key={room.id}
                   ref={composerRef}
-                  id={`${room.id}-say`}
-                  data-villages-scene-composer
-                  className={`${ELEMENT_TAG}-textarea`}
-                  rows={1}
-                  value={say}
-                  disabled={!canCompose}
-                  onChange={(event) => editComposer(event.target.value, action)}
-                  onKeyDown={(event) => {
-                    if (shouldSubmitVenueKey(event.key, event.shiftKey, event.nativeEvent.isComposing, sendOnEnter)) {
-                      event.preventDefault();
-                      submitComposer();
-                    }
-                  }}
-                  placeholder="Start a line with quotes to speak"
-                  aria-label={`Message at ${room.placeName}`}
+                  label={`Message at ${room.placeName}`}
+                  value={draft}
+                  composition={draftComposition}
+                  enabled={canCompose}
+                  sendOnEnter={sendOnEnter}
+                  onDraft={onDraft}
+                  onMode={setComposerMode}
+                  onSend={submitComposer}
                 />
-                <button
-                  type="button"
-                  className={`${ELEMENT_TAG}-scene-do-toggle`}
-                  aria-expanded={showAction}
-                  aria-controls={`${room.id}-do`}
-                  disabled={!canCompose}
-                  onClick={() => {
-                    if (action) actionRef.current?.focus();
-                    else setActionOpen(!showAction);
-                  }}
-                >
-                  Do
-                </button>
-                <button
-                  type="button"
-                  className={`${ELEMENT_TAG}-chat-send`}
-                  onClick={submitComposer}
-                  disabled={!canSend || !draft.trim()}
-                  aria-label={sendLabel}
-                  title={sendLabel}
-                >
-                  <SceneControlIcon name={busy ? "sending" : "send"} />
-                </button>
-                {onRemember && activeParticipants.length ? (
-                  <details className={`${ELEMENT_TAG}-scene-reminder`}>
-                    <summary
-                      aria-label="Whisper a reminder"
-                      aria-disabled={!canRemind}
-                      onClick={(event) => {
-                        if (!canRemind) event.preventDefault();
-                      }}
-                    >
-                      Remind
-                    </summary>
-                    {canRemind ? (
-                      <div className={`${ELEMENT_TAG}-room-actions-menu ${ELEMENT_TAG}-scene-reminder-targets`}>
-                        {activeParticipants.map(({ characterId, name }) => (
-                          <button
-                            key={characterId}
-                            type="button"
-                            onClick={(event) => {
-                              event.currentTarget.closest("details")?.removeAttribute("open");
-                              onRemember(characterId);
-                            }}
-                          >
-                            Remind {name}
-                          </button>
-                        ))}
-                      </div>
-                    ) : null}
-                  </details>
-                ) : null}
-              </span>
+                <div className={`${ELEMENT_TAG}-scene-composer-tools`}>
+                  <div role="group" aria-label="Typing mode" className={`${ELEMENT_TAG}-scene-mode-switch`}>
+                    {(["say", "do"] as const).map((kind) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        aria-pressed={composerMode === kind}
+                        disabled={!canCompose}
+                        onPointerDown={(event) => event.preventDefault()}
+                        onClick={() => composerRef.current?.switchTo(kind)}
+                      >
+                        {kind === "say" ? "Say" : "Do"}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className={`${ELEMENT_TAG}-chat-send`}
+                    onClick={submitComposer}
+                    disabled={!canSend || !draft.trim()}
+                    aria-label={sendLabel}
+                    title={sendLabel}
+                  >
+                    <SceneControlIcon name={busy ? "sending" : "send"} />
+                  </button>
+                  {onRemember && activeParticipants.length ? (
+                    <details className={`${ELEMENT_TAG}-scene-reminder`}>
+                      <summary
+                        aria-label="Whisper a reminder"
+                        aria-disabled={!canRemind}
+                        onClick={(event) => {
+                          if (!canRemind) event.preventDefault();
+                        }}
+                      >
+                        Remind
+                      </summary>
+                      {canRemind ? (
+                        <div className={`${ELEMENT_TAG}-room-actions-menu ${ELEMENT_TAG}-scene-reminder-targets`}>
+                          {activeParticipants.map(({ characterId, name }) => (
+                            <button
+                              key={characterId}
+                              type="button"
+                              onClick={(event) => {
+                                event.currentTarget.closest("details")?.removeAttribute("open");
+                                onRemember(characterId);
+                              }}
+                            >
+                              Remind {name}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </details>
+                  ) : null}
+                </div>
+              </div>
               <button
                 type="button"
                 className={`${ELEMENT_TAG}-chat-keyboard-done`}
-                onClick={() => {
-                  composerRef.current?.blur();
-                  actionRef.current?.blur();
-                }}
+                onClick={() => composerRef.current?.blur()}
               >
                 Done
               </button>
             </div>
-            {showAction ? (
-              <div className={`${ELEMENT_TAG}-chat-input ${ELEMENT_TAG}-scene-action-input`}>
-                <textarea
-                  autoComplete="off"
-                  ref={actionRef}
-                  id={`${room.id}-do`}
-                  className={`${ELEMENT_TAG}-textarea`}
-                  rows={1}
-                  value={action}
-                  disabled={!canCompose}
-                  onChange={(event) => editComposer(say, event.target.value)}
-                  onKeyDown={(event) => {
-                    if (shouldSubmitVenueKey(event.key, event.shiftKey, event.nativeEvent.isComposing, sendOnEnter)) {
-                      event.preventDefault();
-                      submitComposer();
-                    }
-                  }}
-                  aria-label="Do"
-                  placeholder="Describe what you try"
-                />
-              </div>
-            ) : null}
           </div>
         ) : null}
       </div>

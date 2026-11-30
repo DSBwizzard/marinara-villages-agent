@@ -341,7 +341,7 @@ await withBrowser(browser, async () => {
     await f.page.getByRole("button", { name: "Send", exact: true }).click();
     await expectSceneError(f.page, "Shorten your message to 4,000 characters or fewer.");
     await f.focus();
-    await expect(composer).toHaveValue("Keep this unsent draft.");
+    await expect(composer).toHaveText("Keep this unsent draft.");
     await expectSceneError(f.page, "Shorten your message to 4,000 characters or fewer.");
     await f.mount();
     await expect(f.page.getByText("The saved greeting.", { exact: true })).toBeVisible();

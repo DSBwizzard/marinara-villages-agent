@@ -1,4 +1,9 @@
 import { createVillagesClientId } from "../../shared/request-id.js";
+import {
+  sameSceneComposition,
+  sceneInputComposition,
+  type ScenePartEnd,
+} from "../../../shared/helpers/scene-composer.js";
 
 export function shouldSubmitVenueKey(key: string, shiftKey: boolean, composing: boolean, sendOnEnter = false): boolean {
   return sendOnEnter && key === "Enter" && !shiftKey && !composing;
@@ -14,6 +19,7 @@ type SceneSendInput = {
   targetId?: string;
   rememberFor?: string;
   sayLength?: number;
+  composition?: ScenePartEnd[];
   contact?: { kind?: string; boundaryZoneId?: string };
 };
 type SavedSceneRequest = {
@@ -50,7 +56,7 @@ export function sceneResend(
     prior.mode === input.mode &&
     (prior.targetId || "") === (input.targetId || "") &&
     prior.rememberFor === input.rememberFor &&
-    prior.sayLength === input.sayLength &&
+    sameSceneComposition(sceneInputComposition(prior), sceneInputComposition(input)) &&
     prior.contact?.kind === input.contact?.kind &&
     prior.contact?.boundaryZoneId === input.contact?.boundaryZoneId;
   if (same && !saved.freshReply && saved.acceptance !== "held" && saved.acceptance !== "abandoned")

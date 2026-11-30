@@ -1,4 +1,5 @@
 import { villageNow } from "../../adapters/time/clock-gate.js";
+import { sameSceneComposition, sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import { appendSceneInput } from "../../domain/rules/scene-input.js";
 import { applyAcceptedSceneDelta } from "../../domain/rules/scene-delta.js";
 import { appendVisitorIntroductionTutorial } from "../../domain/rules/visitor-introduction.js";
@@ -42,7 +43,7 @@ function matchesSceneRequest(scene: VenueScene, turn: VenueSubmission) {
     source?.scene.id === scene.id &&
     source.scene.villageSeed === scene.villageSeed &&
     source.input === turn.message &&
-    source.sayLength === turn.sayLength
+    sameSceneComposition(sceneInputComposition(source), sceneInputComposition(turn))
   );
 }
 
@@ -93,7 +94,7 @@ export function createSceneProgress({
             episode.operationId === marker.episodeId &&
             episode.submissionId === turn.id &&
             episode.privateInput === turn.message &&
-            !!episode.inputForReplyOnly === (turn.sayLength !== undefined) &&
+            !!episode.inputForReplyOnly === (sceneInputComposition(turn) !== undefined) &&
             episode.responseDigest === marker.digest,
           "committed Scene reply changed",
         );

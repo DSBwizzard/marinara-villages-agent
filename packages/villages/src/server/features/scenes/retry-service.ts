@@ -1,4 +1,5 @@
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
+import { sameSceneComposition, sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import { VILLAGES_PACKAGE_ID } from "../../adapters/engine/runtime-host.js";
 import {
   createMemoryPayloadStore,
@@ -214,7 +215,7 @@ export function createSceneRetry(ports: RetryPorts) {
           original.readset.source.operationId === admitted.retry.originalOperationId &&
             original.readset.source.scene.id === live.id &&
             original.readset.source.input === admitted.turn.message &&
-            original.readset.source.sayLength === admitted.turn.sayLength,
+            sameSceneComposition(sceneInputComposition(original.readset.source), sceneInputComposition(admitted.turn)),
           "Scene Retry request ownership changed",
         );
         const starting = admitted.retry.before

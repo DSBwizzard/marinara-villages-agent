@@ -183,14 +183,28 @@ await withBrowser({ close: server.stop }, async () => {
     }
     await expect(composer).toBeVisible();
     const say = '"Hello from browser!" I hope she did not see the key.';
+    const attempt = 'I look at the "side door".';
+    const question = '"How are you doing?"';
+    const last = "I flop onto the couch.";
     await composer.fill(say);
     await expect(page.getByText("Spoken “Hello from browser!”", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Do", exact: true }).click();
-    await page.getByRole("textbox", { name: "Do", exact: true }).fill("I look at the door.");
+    await expect(composer).toBeFocused();
+    await page.keyboard.insertText(attempt);
+    await page.getByRole("button", { name: "Say", exact: true }).click();
+    await page.keyboard.insertText(question);
+    await page.getByRole("button", { name: "Do", exact: true }).click();
+    await page.keyboard.insertText(last);
+    await expect(page.getByText("Spoken “Hello from browser!” “How are you doing?”", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => turns.length).toBe(1);
-    assert.equal(turns[0].input.sayLength, say.length);
-    assert.equal(turns[0].input.message, say + "\n\nI look at the door.");
+    assert.equal(turns[0].input.message, [say, attempt, question, last].join("\n\n"));
+    assert.deepEqual(turns[0].input.composition, [
+      { kind: "say", end: say.length },
+      { kind: "do", end: say.length + attempt.length + 2 },
+      { kind: "say", end: say.length + attempt.length + question.length + 4 },
+      { kind: "do", end: turns[0].input.message.length },
+    ]);
     assert.equal(server.calls(), 1, "one combined GM response");
     const main = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === mainText);
     const aside = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === asideText);
@@ -246,7 +260,7 @@ await withBrowser({ close: server.stop }, async () => {
       assert.equal(turns.at(-1).response.statusCode, 502);
       assert.notEqual(failedTurn()?.acceptance.status, "applied");
       assert.equal(failedTurn()?.narration, undefined);
-      await expect(composer).toHaveValue(original);
+      await expect(composer).toHaveText(original);
       const chip = page.getByRole("button", { name: /^\d+ Scene errors?$/ });
       await expect(chip).toHaveCount(1);
       await expect(chip).toHaveAccessibleName("1 Scene error");
@@ -285,7 +299,7 @@ await withBrowser({ close: server.stop }, async () => {
           return composer.isVisible();
         })
         .toBe(true);
-      await expect(composer).toHaveValue("");
+      await expect(composer).toHaveText("");
     }
     assert.equal(server.calls(), 3, "each deliberate replacement makes one request");
     const receipt = await server.app.inject({
@@ -311,14 +325,14 @@ await withBrowser({ close: server.stop }, async () => {
     assert.match(report, /Cause: A line can be at most 4000 characters\./);
     assert.match(report, /Stage: input validation, before model dispatch/);
     assert.doesNotMatch(report, /Private story text|The Mill|Mara|Original error|Scene ID/);
-    await expect(composer).toHaveValue(oversized);
+    await expect(composer).toHaveText(oversized);
     assert.equal(server.calls(), 3, "the repeatable error occurs before buying another reply");
     await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
     await composer.fill("I knock the cup to the floor.");
     rejectFirstReply = "continuity";
     dropFailedResponse = true;
     await send.click();
-    await expect(composer).toHaveValue("I knock the cup to the floor.");
+    await expect(composer).toHaveText("I knock the cup to the floor.");
     await expect(send).toBeEnabled();
     const chip = page.getByRole("button", { name: /^\d+ Scene errors?$/ });
     await expect(chip).toHaveAccessibleName("1 Scene error");
@@ -344,10 +358,10 @@ await withBrowser({ close: server.stop }, async () => {
     assert.equal(malformed.response.json().sceneFailure.failureCause, "invalid_reply");
     assert.equal(server.scene().operation.failure.responseDiagnostics.parseStatus, "invalid");
     assert.doesNotMatch(JSON.stringify(server.scene().operation), /Private parser text|Private replacement/);
-    await expect(composer).toHaveValue(draft);
+    await expect(composer).toHaveText(draft);
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
-    await expect(composer).toHaveValue(draft);
+    await expect(composer).toHaveText(draft);
     await expect(chip).toHaveAccessibleName("1 Scene error");
     await chip.click();
     await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
@@ -389,12 +403,12 @@ await withBrowser({ close: server.stop }, async () => {
     await page.getByLabel("Whisper a reminder", { exact: true }).click();
     await page.getByRole("button", { name: "Remind Mara", exact: true }).click();
     await expect.poll(() => turns.at(-1).input.rememberFor).toBe("mara");
-    await expect(composer).toHaveValue('"The bay opens at sunrise."');
+    await expect(composer).toHaveText('"The bay opens at sunrise."');
     await composer.fill("Good morning again.");
     await send.click();
     await expect.poll(() => turns.at(-1).input.message).toBe("Good morning again.");
     assert.equal(turns.at(-1).input.rememberFor, undefined, "An edited draft can be sent as ordinary dialogue");
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     await composer.fill('"Winter tea is at noon."');
     await page.getByLabel("Whisper a reminder", { exact: true }).click();
     await page.getByRole("button", { name: "Remind Mara", exact: true }).click();

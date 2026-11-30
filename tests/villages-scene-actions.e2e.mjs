@@ -175,7 +175,7 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "Venue actions", exact: true }).click();
     await expect(page.getByRole("menuitem", { name: "Start a spinoff", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
-    await expect(composer).toHaveValue("Keep this draft");
+    await expect(composer).toHaveText("Keep this draft");
     assert.deepEqual(
       await composer.boundingBox(),
       composerBefore,
@@ -184,7 +184,7 @@ await withBrowser(browser, async () => {
     if (process.env.VILLAGES_VISUAL_OUTPUT)
       await page.screenshot({ path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, "scene-actions-" + width + ".png") });
     await expect(page.getByRole("menuitemradio")).toHaveCount(0);
-    await expect(composer).toHaveValue("Keep this draft");
+    await expect(composer).toHaveText("Keep this draft");
     let finishContact;
     heldContact = new Promise((done) => {
       finishContact = done;
@@ -195,7 +195,7 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await contactStarted;
     await expect(composer).toBeEditable();
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     await expect(page.getByRole("button", { name: "Sending", exact: true })).toBeDisabled();
     await composer.fill("Typed while the reply was pending");
     await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
@@ -213,7 +213,7 @@ await withBrowser(browser, async () => {
       await next.click();
     }
     await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
-    await expect(composer).toHaveValue("Typed while the reply was pending");
+    await expect(composer).toHaveText("Typed while the reply was pending");
     const preservedDraft = "Draft survives Zone changes. ".repeat(35);
     await composer.fill(preservedDraft);
     const dockAtBottom = async (selector) => {
@@ -223,13 +223,13 @@ await withBrowser(browser, async () => {
     await dockAtBottom('[class$="-chat-vn"]');
     if (process.env.VILLAGES_VISUAL_OUTPUT)
       await page.screenshot({ path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, "chat-ready-" + width + ".png") });
-    await expect(composer).toHaveValue(preservedDraft);
+    await expect(composer).toHaveText(preservedDraft);
     const picker = page.getByRole("dialog", { name: "Move to Zone" });
     const selectMove = async () => {
       await page.getByRole("button", { name: "Move", exact: true }).click();
       await expect(picker.getByRole("button", { name: "Close Move to Zone" })).toBeFocused();
       assert.ok((await picker.boundingBox()).height < 800, "The route diagram fits the Scene viewport");
-      await expect(composer).toHaveValue(preservedDraft);
+      await expect(composer).toHaveText(preservedDraft);
       await dockAtBottom('[class$="-chat-vn"]');
     };
     scene.sceneRevision++;
@@ -256,7 +256,7 @@ await withBrowser(browser, async () => {
     await picker.getByRole("button", { name: "Move", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
-    await expect(composer).toHaveValue(preservedDraft);
+    await expect(composer).toHaveText(preservedDraft);
     assert.equal(moves, 1);
     assert.equal(scene.lines.length, lineCount + moves, "movement appends an arrival without deleting history");
     assert.equal(scene.submissions.length, 0);
@@ -264,13 +264,13 @@ await withBrowser(browser, async () => {
       await selectMove();
       await picker.getByRole("button", { name: zoneId === "hall" ? "Common Space" : "Entrance", exact: true }).click();
       await picker.getByRole("button", { name: "Move", exact: true }).click();
-      await expect(composer).toHaveValue(preservedDraft);
+      await expect(composer).toHaveText(preservedDraft);
       await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
       await expect(page.locator('[class$="-chat-cast-person"]')).toHaveCount(zoneId === "hall" ? 1 : 0);
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     }
     assert.equal(moves, 5, "selection immediately navigates repeatedly without Send");
-    await expect(composer).toHaveValue(preservedDraft);
+    await expect(composer).toHaveText(preservedDraft);
     assert.ok(await composer.evaluate((field) => field.scrollHeight > field.clientHeight));
     await expect(composer).toHaveCSS("overflow-y", "auto");
     const frame = await page.locator('[class$="-chat-vn"]').boundingBox();
@@ -292,7 +292,7 @@ await withBrowser(browser, async () => {
     await composer.fill(finalMessage);
     await page.getByRole("button", { name: "Venue actions", exact: true }).click();
     assert.equal(lastClose, undefined, "opening Venue actions does not end the Scene");
-    await expect(composer).toHaveValue(finalMessage);
+    await expect(composer).toHaveText(finalMessage);
     await page.getByRole("menuitem", { name: "Conclude", exact: true }).click();
     await expect(page.getByRole("button", { name: "Return to map", exact: true }).first()).toBeVisible();
     assert.equal(lastClose.message, undefined, "Conclude closes without sending the unfinished draft");

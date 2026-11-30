@@ -146,7 +146,7 @@ await withBrowser({ close: server.stop }, async () => {
     await sceneError.click();
     const retry = phone.getByRole("button", { name: "Retry", exact: true });
     await expect(retry).toHaveCount(0);
-    await expect(phoneComposer).toHaveValue("Should we wait for the rain?");
+    await expect(phoneComposer).toHaveText("Should we wait for the rain?");
     assert.equal(attempts, 1);
     const failed = turns.at(-1).input;
     assert(!server.scene().lines.some((line) => line.inputOf === failed.submissionId));
@@ -160,7 +160,7 @@ await withBrowser({ close: server.stop }, async () => {
     await phone.addScriptTag({ path: resolve("packages/villages/client.js") });
     await sceneError.click();
     await expect(retry).toHaveCount(0);
-    await expect(phoneComposer).toHaveValue(failed.message);
+    await expect(phoneComposer).toHaveText(failed.message);
     assert.equal(attempts, 1, "reload does not retry a paid reply");
     failedRetryExpected = false;
     await phone.getByRole("button", { name: "Close Scene errors" }).click();

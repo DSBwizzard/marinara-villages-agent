@@ -1048,6 +1048,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
                   submittedMessage: latest.message,
                   ...(latest.rememberFor ? { submittedRememberFor: latest.rememberFor } : {}),
                   ...(latest.sayLength === undefined ? {} : { submittedSayLength: latest.sayLength }),
+                  ...(latest.composition === undefined ? {} : { submittedComposition: latest.composition }),
                 }
               : {}),
           }
@@ -1075,6 +1076,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
                   submittedMessage: saved.message,
                   ...(saved.rememberFor ? { submittedRememberFor: saved.rememberFor } : {}),
                   ...(saved.sayLength === undefined ? {} : { submittedSayLength: saved.sayLength }),
+                  ...(saved.composition === undefined ? {} : { submittedComposition: saved.composition }),
                 }
               : {}),
             replyReady: !saved || sceneTurnPublished(saved),

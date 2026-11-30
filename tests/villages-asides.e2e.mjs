@@ -253,7 +253,7 @@ await withBrowser(browser, async () => {
       assert.equal(spriteBox.height, originalSpriteHeight, "keyboard leaves sprite scale unchanged");
       assert.ok(spriteBox.y + 24 < composerBox.y, "the keyboard posture keeps the cast above the composer");
       await expect(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
-      await expect(composer).toHaveValue("A draft to keep.");
+      await expect(composer).toHaveText("A draft to keep.");
       await page.screenshot({ path: resolve(output, `asides-keyboard-${width}x${height}.png`) });
       await page.evaluate((height) => {
         window.sceneViewport.height = height;
@@ -268,7 +268,7 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("menuitem", { name: "Settings", exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Venue actions" }).click();
       await expect(band).toBeVisible();
-      await expect(composer).toHaveValue("A draft to keep.");
+      await expect(composer).toHaveText("A draft to keep.");
     }
     await page.getByRole("button", { name: "Transcript", exact: true }).click();
     await expect(page.getByRole("log", { name: "Scene history" })).toContainText("Save me the good chair.");

@@ -190,6 +190,7 @@ await withBrowser(browser, async () => {
               mode: input.mode,
               targetId: input.targetId,
               ...(input.sayLength === undefined ? {} : { sayLength: input.sayLength }),
+              ...(input.composition ? { composition: input.composition } : {}),
               ...(input.contact ? { contact: input.contact } : {}),
             },
           };
@@ -296,7 +297,7 @@ await withBrowser(browser, async () => {
           };
           const before = turns.length;
           await load();
-          await expect(composer).toHaveValue(message);
+          await expect(composer).toHaveText(message);
           await expect(page.getByText(/Saved Contact action/)).toBeVisible();
           assert.equal(turns.length, before, "restoration never sends a request");
           if (edit) await composer.fill(message + " changed");
@@ -323,11 +324,11 @@ await withBrowser(browser, async () => {
             .poll(
               async () =>
                 ((await next.count()) > 0 && (await next.isEnabled())) ||
-                ((await composer.isVisible()) && (await composer.inputValue()) === ""),
+                ((await composer.isVisible()) && (await composer.textContent()).trim() === ""),
             )
             .toBe(true);
           while ((await next.count()) > 0 && (await next.isEnabled())) await next.click();
-          await expect(composer).toHaveValue("");
+          await expect(composer).toHaveText("");
         }
       }
     }
@@ -376,7 +377,7 @@ await withBrowser(browser, async () => {
     };
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(page.getByText(/Saved Contact action/)).toBeVisible();
-    await expect(composer).toHaveValue("My newer unsent draft");
+    await expect(composer).toHaveText("My newer unsent draft");
     const beforeConflict = turns.length;
     session.operation = {
       ...session.operation,
@@ -399,7 +400,7 @@ await withBrowser(browser, async () => {
     await closeSceneErrors(page);
     releaseReview();
     await expect(page.getByText("A newer saved call", { exact: true })).toBeVisible();
-    await expect(composer).toHaveValue("My newer unsent draft");
+    await expect(composer).toHaveText("My newer unsent draft");
     session.operation = { ...session.operation, attemptId: "attempt-three" };
     await page.getByRole("button", { name: "Replace with draft", exact: true }).click();
     await expectSceneError(page, "The Scene changed during the request.");
@@ -407,7 +408,7 @@ await withBrowser(browser, async () => {
     session.operation = null;
     await page.getByRole("button", { name: "Review latest saved action", exact: true }).click();
     await expect(page.getByRole("button", { name: "Retry original action", exact: true })).toHaveCount(0);
-    await expect(composer).toHaveValue("My newer unsent draft");
+    await expect(composer).toHaveText("My newer unsent draft");
     assert.equal(turns.length, beforeConflict, "reviewing a completed action does not send");
     session.operation = {
       id: "held-outcome",
@@ -427,7 +428,7 @@ await withBrowser(browser, async () => {
     failure = "native-hold";
     await page.getByRole("button", { name: "Retry original action", exact: true }).click();
     await expect.poll(() => turns.length).toBe(beforeConflict + 1);
-    await expect(composer).toHaveValue("My newer unsent draft");
+    await expect(composer).toHaveText("My newer unsent draft");
     session.operation = null;
     turns.length = 0;
     session.currentTime = "Tuesday, 17 November · 15:52";
@@ -435,14 +436,14 @@ await withBrowser(browser, async () => {
     await expect(composer).toBeVisible();
     await composer.fill("First line");
     await composer.press("Enter");
-    await expect(composer).toHaveValue("First line\n");
+    await expect(composer).toHaveText("First line\n");
     assert.equal(turns.length, 0, "Enter is disabled by default");
 
     failure = "sound";
     await composer.fill("Original draft");
     await send.click();
     await expect(composer).toBeEnabled();
-    await expect(composer).toHaveValue("Original draft");
+    await expect(composer).toHaveText("Original draft");
     const failurePanel = await openSceneErrors(page);
     const errorChip = page.getByRole("button", { name: "1 Scene error", exact: true });
     await expect(errorChip).toBeVisible();
@@ -478,10 +479,14 @@ await withBrowser(browser, async () => {
     await page.screenshot({ path: `.build-tmp/scene-status/friendly-error-${mobile ? "mobile" : "desktop"}.png` });
     await closeSceneErrors(page);
     assert.equal(turns.length, 1, "no automatic resend");
-    await expect(page.getByText("Original draft", { exact: true }).and(page.locator(":not(textarea)"))).toHaveCount(0);
+    await expect(
+      page
+        .getByText("Original draft", { exact: true })
+        .and(page.locator(":not([data-villages-scene-composer], [data-villages-scene-composer] *)")),
+    ).toHaveCount(0);
     await composer.fill("Revised draft");
     await send.click();
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
     assert.equal(turns.length, 2);
     assert.equal(turns[1].replaceOfOperationId, turns[0].submissionId);
@@ -491,7 +496,7 @@ await withBrowser(browser, async () => {
     failure = "normal";
     await composer.fill("Same draft");
     await send.click();
-    await expect(composer).toHaveValue("Same draft");
+    await expect(composer).toHaveText("Same draft");
     await expect(composer).toBeEnabled();
     await page.waitForTimeout(1700);
     assert.equal(turns.length, 3, "recovery waits do not send");
@@ -501,11 +506,11 @@ await withBrowser(browser, async () => {
       .poll(
         async () =>
           ((await retryNext.count()) > 0 && (await retryNext.isEnabled())) ||
-          ((await composer.isVisible()) && (await composer.inputValue()) === ""),
+          ((await composer.isVisible()) && (await composer.textContent()).trim() === ""),
       )
       .toBe(true);
     while ((await retryNext.count()) > 0 && (await retryNext.isEnabled())) await retryNext.click();
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
     assert.equal(turns[3].message, "Same draft");
     assert.equal(turns[3].submissionId, turns[2].submissionId);
@@ -516,15 +521,15 @@ await withBrowser(browser, async () => {
     await composer.fill("Reload draft");
     await send.click();
     await expectSceneError(page, "The request contains invalid details.");
-    await expect(composer).toHaveValue("Reload draft");
+    await expect(composer).toHaveText("Reload draft");
     await expect(composer).toBeEnabled();
     await load();
-    await expect(composer).toHaveValue("Reload draft");
+    await expect(composer).toHaveText("Reload draft");
     await composer.fill("Edited after reload");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(composer).toHaveValue("Edited after reload");
+    await expect(composer).toHaveText("Edited after reload");
     await send.click();
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
 
     failure = "reads";
@@ -536,13 +541,15 @@ await withBrowser(browser, async () => {
     await expect.poll(() => turns.length).toBe(beforeUnreadable + 1);
     await expectSceneError(page, "The request contains invalid details.");
     await expect(composer).toBeEnabled();
-    await expect(composer).toHaveValue("Unreadable recovery draft");
+    await expect(composer).toHaveText("Unreadable recovery draft");
     await expect(
-      page.getByText("Unreadable recovery draft", { exact: true }).and(page.locator(":not(textarea)")),
+      page
+        .getByText("Unreadable recovery draft", { exact: true })
+        .and(page.locator(":not([data-villages-scene-composer], [data-villages-scene-composer] *)")),
     ).toHaveCount(0);
     await expect.poll(() => hideReads).toBe(false);
     await send.click();
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
     assert.equal(turns.at(-1).retryOfAttemptId, "failed-attempt");
 
@@ -578,13 +585,15 @@ await withBrowser(browser, async () => {
         .poll(
           async () =>
             ((await next.count()) > 0 && (await next.isEnabled())) ||
-            ((await composer.isVisible()) && (await composer.isEnabled()) && (await composer.inputValue()) === ""),
+            ((await composer.isVisible()) &&
+              (await composer.isEnabled()) &&
+              (await composer.textContent()).trim() === ""),
           { message: "Recover the dropped reply (" + lost + ")" },
         )
         .toBe(true);
       while ((await next.count()) > 0 && (await next.isEnabled())) await next.click();
       await expect(composer).toBeEnabled();
-      await expect(composer).toHaveValue("");
+      await expect(composer).toHaveText("");
       await expect(page.locator("." + tag + "-room-error")).toHaveCount(0);
       assert.equal(session.submissions.filter((entry) => entry.id === turns.at(-1).submissionId).length, 1);
       assert.equal(turns.length, beforeLost + 1, "recovery never resends a completed turn");
@@ -609,14 +618,14 @@ await withBrowser(browser, async () => {
     await composer.fill("Enabled Enter");
     const beforeEnter = turns.length;
     await composer.press("Shift+Enter");
-    await expect(composer).toHaveValue("Enabled Enter\n");
+    await expect(composer).toHaveText("Enabled Enter\n");
     assert.equal(turns.length, beforeEnter);
     await composer.evaluate((input) =>
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true })),
     );
     assert.equal(turns.length, beforeEnter, "IME composition does not send");
     await composer.press("Enter");
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
     assert.equal(turns.length, beforeEnter + 1);
     savedChangeRecovery = {
@@ -633,7 +642,7 @@ await withBrowser(browser, async () => {
     await page.screenshot({ path: `.build-tmp/scene-status/held-reply-${mobile ? "mobile" : "desktop"}.png` });
     await closeSceneErrors(page);
     await expect(send).toBeEnabled();
-    await expect(composer).toHaveValue("Keep this draft during recovery");
+    await expect(composer).toHaveText("Keep this draft during recovery");
     assert.equal(replays, 0, "Viewing a held reply does not replay it");
     savedChangeRecovery = null;
     session.operation = null;
@@ -650,7 +659,7 @@ await withBrowser(browser, async () => {
     await send.click();
     await expect(page.locator(`.${tag}-room-time`)).toHaveText("Monday, 2 November · 11:57");
     while ((await liveNext.count()) > 0 && (await liveNext.isEnabled())) await liveNext.click();
-    await expect(composer).toHaveValue("Mara, dinner tomorrow sounds good.");
+    await expect(composer).toHaveText("Mara, dinner tomorrow sounds good.");
     await expect(send).toBeEnabled();
     await expect(page.locator(`.${tag}-room-time`)).toHaveText("Monday, 2 November · 11:57");
     assert.equal(turns.length, beforeLiveSend + 1, "an audience change never automatically resends");
@@ -658,7 +667,7 @@ await withBrowser(browser, async () => {
     await page.screenshot({ path: `.build-tmp/scene-status/live-stale-${mobile ? "mobile" : "desktop"}.png` });
     await composer.fill("Hello Eli.");
     await send.click();
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     assert.equal(turns.at(-1).expectedSceneRevision, session.sceneRevision - 1);
     const beforePreflight = turns.length;
     const preflight = Promise.withResolvers();
@@ -675,7 +684,7 @@ await withBrowser(browser, async () => {
     await expect(composer).toBeEditable();
     await expect(send).toBeEnabled({ timeout: 12_000 });
     assert.equal(turns.length, beforePreflight, "a timed-out preflight never posts a turn");
-    await expect(composer).toHaveValue("Draft with a stalled status read");
+    await expect(composer).toHaveText("Draft with a stalled status read");
     preflight.resolve();
     for (const edit of [false, true]) {
       const original = "Unadmitted draft " + edit;
@@ -697,22 +706,22 @@ await withBrowser(browser, async () => {
       const dropped = turns.at(-1).submissionId;
       await expect(composer).toBeEditable();
       if (edit) {
-        await expect(composer).toHaveValue(original);
+        await expect(composer).toHaveText(original);
         await composer.press("End");
         await composer.pressSequentially(" with edits");
-        await expect(composer).toHaveValue(original + " with edits");
+        await expect(composer).toHaveText(original + " with edits");
         await load();
       }
       const message = edit ? original + " with edits" : original;
       staleStatus.resolve();
-      await expect(composer).toHaveValue(message);
+      await expect(composer).toHaveText(message);
       await expect(send).toBeEnabled({ timeout: 12_000 });
       await expect(page.getByRole("button", { name: "Resend", exact: true })).toHaveCount(0);
       await send.click();
       await expect.poll(() => turns.length).toBe(beforeDrop + 2);
       assert.equal(turns.at(-1).submissionId, dropped, "a delayed original can only claim the same submission");
       assert.equal(turns.at(-1).message, message);
-      await expect(composer).toHaveValue("");
+      await expect(composer).toHaveText("");
       assert.equal(session.submissions.filter((item) => item.id === dropped).length, 1);
     }
     assert.deepEqual(errors, []);

@@ -226,7 +226,7 @@ await withBrowser(browser, async () => {
       .getByRole("button", { name: "Return to Scene", exact: true })
       .click();
     await expect(text).toHaveText(last);
-    await expect(draft).toHaveValue("Draft retained across dossier navigation");
+    await expect(draft).toHaveText("Draft retained across dossier navigation");
     await expect(draft).toBeEnabled();
     if (mobile) {
       await draft.focus();
