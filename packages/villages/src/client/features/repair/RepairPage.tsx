@@ -613,9 +613,7 @@ export function RepairPage({
       else groups.push([field]);
     }
     if (isMemory && selected?.source.length && space.height < 520)
-      groups.push([
-        { key: "__evidence", label: "Original conversation", type: "text", value: selected.source.join("\n\n") },
-      ]);
+      groups.push([{ key: "__evidence", label: "Source excerpt", type: "text", value: selected.source.join("\n\n") }]);
     return groups;
   }, [
     fields,
@@ -1636,12 +1634,7 @@ export function RepairPage({
                     </div>
                   ) : null}
                   {showingEvidence ? (
-                    <PagedText
-                      label="Original conversation"
-                      value={selected.source.join("\n\n")}
-                      readOnly
-                      rows={proseRows}
-                    />
+                    <PagedText label="Source excerpt" value={selected.source.join("\n\n")} readOnly rows={proseRows} />
                   ) : c.draft.action === "teach" ? (
                     <label className="repair-field">
                       Add person
@@ -1731,8 +1724,8 @@ export function RepairPage({
                   ) : null}
                   {isMemory && selected.source.length && space.height >= 520 ? (
                     <section className="repair-evidence">
-                      <h3>Original conversation</h3>
-                      <PagedText label="Original conversation" readOnly value={selected.source.join("\n\n")} rows={3} />
+                      <h3>Source excerpt</h3>
+                      <PagedText label="Source excerpt" readOnly value={selected.source.join("\n\n")} rows={3} />
                     </section>
                   ) : null}
                   {!fields.length && selected.source.length ? (

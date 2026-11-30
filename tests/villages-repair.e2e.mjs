@@ -17,6 +17,9 @@ await withBrowser(browser, async () => {
       const search = page.getByRole("searchbox", { name: "Find a memory", exact: true });
       await search.fill("Remote memory 59");
       await page.getByRole("button", { name: "Remote memory 59", exact: true }).click();
+      if (name === "phone") await page.getByRole("button", { name: "Next", exact: true }).click();
+      await expect(page.getByRole("textbox", { name: "Source excerpt", exact: true })).toBeVisible();
+      if (name === "phone") await page.getByRole("button", { name: "Previous", exact: true }).click();
       const field = page.getByRole("textbox", { name: "Memory", exact: true });
       const text = "I kept every word.\n\n" + "The café has a brass key, a notebook and a 🌼 flower.\n".repeat(12);
       await field.fill(text);

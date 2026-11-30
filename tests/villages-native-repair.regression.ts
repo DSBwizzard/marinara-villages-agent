@@ -1245,7 +1245,42 @@ await runCase("repair-familiar/place-ownership", async () => {
 await runCase("native-repair/scores", async () => {
   const f = await fixture(),
     id = repairId("relationship", "mara", "leo");
-  assert((await f.api.list("people", "", 0, "mara", "relationships")).records.some((row) => row.id === id));
+  const impression = "The new neighbor seems reliable when it rains.";
+  await f.repository.mutateAuthority(
+    (state) => {
+      const npc = "npc:keeper";
+      state.worldPlaces.npcs[npc] = {
+        id: npc,
+        revision: 1,
+        name: "Keeper",
+        label: "Keeper",
+        characterization: "A caretaker.",
+        facts: [],
+        associations: [],
+        availability: "",
+        disabled: false,
+        source: "fixture",
+        updatedAt: at,
+      };
+      for (const holder of ["mara", npc])
+        addRepairMemory(state, holder + "-impression", holder, impression, at, undefined, {
+          class: "perspective",
+          subjects: [],
+          current: true,
+        });
+    },
+    { memories: true },
+  );
+  const relationships = await f.api.list("people", "", 0, "mara", "relationships");
+  assert(relationships.records.some((row) => row.id === id));
+  assert(relationships.records.every((row) => row.id.startsWith('["relationship",')));
+  assert.equal((await f.api.list("people", "reliable", 0, "mara", "relationships")).total, 0);
+  const memories = await f.api.list("people", "", 0, "mara", "memories");
+  const memory = memories.records.find((row) => row.title === impression)!;
+  assert((await f.api.inspect(memory.id, "mara")).actions.some((action) => action.id === "forget"));
+  assert(
+    (await f.api.list("people", "", 0, "npc:keeper", "relationships")).records.some((row) => row.title === impression),
+  );
   const request = {
     operationId: "exact-scores",
     recordId: id,
