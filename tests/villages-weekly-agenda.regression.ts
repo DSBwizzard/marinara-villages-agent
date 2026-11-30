@@ -1045,7 +1045,7 @@ await runCase("weekly-agenda/held-decision", async () => {
     return {
       content:
         calls === 1
-          ? "[mara]: That would be lovely.\\n[action 9000]: Come through."
+          ? "[mara]: That would be lovely.\n[action 9000]: Come through."
           : "[mara]: The kitchen is still locked.",
       finishReason: "stop",
     };

@@ -1650,6 +1650,63 @@ await runCase("native-repair/metadata-identity", async () => {
   );
 });
 
+await runCase("native-repair/visitor-controls", async () => {
+  const f = await fixture();
+  await f.repository.mutateAuthority(
+    (state) => {
+      const copy = state.villagers[0]!;
+      state.visitors = [
+        {
+          ...structuredClone(copy),
+          characterId: "guest-one",
+          cardSnapshot: { ...copy.cardSnapshot, id: "guest-one" },
+          incarnation: "guest-one",
+          visitsEnabled: true,
+          visitsRevision: "one",
+          trip: { arrivedAt: "2026-11-20T10:00:00.000Z", leavesAt: "2026-11-21T10:00:00.000Z" },
+        },
+        {
+          ...structuredClone(copy),
+          characterId: "guest-two",
+          cardSnapshot: { ...copy.cardSnapshot, id: "guest-two" },
+          incarnation: "guest-two",
+          visitsEnabled: true,
+          visitsRevision: "two",
+          trip: { arrivedAt: "2026-11-22T10:00:00.000Z", leavesAt: "2026-11-23T10:00:00.000Z" },
+        },
+      ];
+    },
+    { memories: true },
+  );
+  const id = repairId("visitor", "guest-one"),
+    record = await f.api.inspect(id);
+  const local = (await import("../packages/villages/src/server/domain/rules/repair-time.js")).repairLocalTime;
+  const zone = (await f.read()).timeZone;
+  await assert.rejects(
+    () =>
+      f.api.prepare({
+        recordId: id,
+        expectedRecord: record.token!,
+        operationId: "guest-overlap",
+        action: "correct",
+        values: { leavesAt: local("2026-11-22T11:00:00.000Z", zone) },
+        knowers: [],
+      }),
+    /Another Visitor/,
+  );
+  const review = await f.api.prepare({
+    recordId: id,
+    expectedRecord: record.token!,
+    operationId: "guest-disable",
+    action: "correct",
+    values: { visitsEnabled: false },
+    knowers: [],
+  });
+  await f.api.apply(review.id, review.token);
+  f.reopen();
+  assert.equal((await f.read()).visitors![0]!.visitsEnabled, false);
+});
+
 await runCase("native-repair/persona-capture", async () => {
   const f = await fixture();
   await f.repository.mutateAuthority((state) => {

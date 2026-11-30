@@ -207,6 +207,7 @@ export function prepareContinuityKeep(
     sourceContext.exactObservedMemory &&
     proposal.for !== "room" &&
     !proposal.agenda &&
+    !record?.offer &&
     !proposal.offer &&
     !proposal.accept &&
     !proposal.closeOffer &&
