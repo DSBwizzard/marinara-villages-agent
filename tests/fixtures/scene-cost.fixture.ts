@@ -239,7 +239,7 @@ function response(id: SceneCostCase, messages: any[]) {
       for: [actor, "player"],
       class: "information",
       independent: true,
-      text: "I like hot ginger tea.",
+      text: "Player said they like hot ginger tea.",
       source: [{ input: "I like hot ginger tea.", ground: { kind: "spoken", to: [actor], at: "start" } }],
     },
     stance = {
