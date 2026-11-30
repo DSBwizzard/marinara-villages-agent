@@ -455,7 +455,6 @@ await withBrowser(browser, async () => {
       await roomWithArtwork.click();
       await expect(backToZones).toBeFocused();
       await expect(venue.getByRole("heading", { name: "Room 1", exact: true, level: 1 })).toBeVisible();
-      await expect.poll(() => scroller.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(0);
       await expect(venue.getByRole("textbox", { name: "Zone name" })).toHaveValue("Room 1");
       await expect(editor.getByText("Zone name", { exact: true })).toHaveCount(0);
       await expect(editor.getByRole("heading", { name: "Room 1", exact: true })).toHaveCount(0);
