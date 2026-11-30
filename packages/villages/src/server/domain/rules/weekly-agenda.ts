@@ -226,13 +226,15 @@ export function weeklyRestPlans(
   days: readonly Date[],
   residentId: string,
   restFlexibility = agenda.restFlexibility ?? defaultRestFlexibility,
+  continuousRest = true,
 ) {
   return planDatedRest(
     agenda,
-    days,
+    days.filter((date) => !lockedAgendaDay(agenda, date, true)),
     residentId,
     (date, rest) => weeklyAgendaSlots(agenda, date, residentId, true, 0, rest).length > 0,
     restFlexibility,
+    continuousRest,
   );
 }
 
@@ -375,6 +377,7 @@ export function applyWeeklyAgenda(
     rebuild = false,
     varyRest = false,
     restFlexibility,
+    continuousRest = true,
   }: {
     preserveThrough?: string;
     todayAfter?: number;
@@ -383,6 +386,7 @@ export function applyWeeklyAgenda(
     rebuild?: boolean;
     varyRest?: boolean;
     restFlexibility?: RestFlexibility;
+    continuousRest?: boolean;
   } = {},
 ): number {
   const agenda = resident.agenda;
@@ -393,14 +397,18 @@ export function applyWeeklyAgenda(
     ? weeklyRestPlans(
         agenda,
         dates
-          .filter((key) => key > today && key > preserveThrough && !preserveDate?.(key))
+          .filter(
+            (key) => key > today && key !== agenda.activeDay?.dateKey && key > preserveThrough && !preserveDate?.(key),
+          )
           .map((key) => calendarAt(now, key, 720))
           .filter((date) => weeklyAgendaSlots(agenda, date, resident.characterId, rebuild).length > 0),
         resident.characterId,
         restFlexibility,
+        continuousRest,
       )
     : undefined;
   let placed = 0;
+  const settled = new Map<string, VillageAgendaBlock[]>();
   for (const key of dates) {
     const planToday = key === today && todayAfter !== undefined;
     if (
@@ -454,12 +462,19 @@ export function applyWeeklyAgenda(
           blocks = fillPlan([...activities, ...rest]);
         } else blocks = oldDay;
       }
-      blocks = blocks.toSorted((a, b) => a.startMinute - b.startMinute);
-      (agenda.plannedDays ??= {})[key] = blocks;
-      if (rest && !agenda.datedRestDays?.includes(key)) (agenda.datedRestDays ??= []).push(key);
-      if (agenda.activeDay?.dateKey === key) agenda.activeDay.blocks = blocks;
-      onSettledDate?.(key);
+      settled.set(
+        key,
+        blocks.toSorted((a, b) => a.startMinute - b.startMinute),
+      );
     }
+  }
+  // A changed rest window may remove time on one date and add it on another. Publish both together.
+  if (continuousRest && datedRest && [...datedRest.keys()].some((key) => !settled.has(key))) return 0;
+  for (const [key, blocks] of settled) {
+    (agenda.plannedDays ??= {})[key] = blocks;
+    if (datedRest?.has(key) && !agenda.datedRestDays?.includes(key)) (agenda.datedRestDays ??= []).push(key);
+    if (agenda.activeDay?.dateKey === key) agenda.activeDay.blocks = blocks;
+    onSettledDate?.(key);
   }
   return placed;
 }

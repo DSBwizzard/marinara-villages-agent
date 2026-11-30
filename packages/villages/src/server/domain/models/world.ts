@@ -45,7 +45,8 @@ export type AgendaPurpose = "ordinary" | "rest" | "work" | "repair" | "unplanned
 
 export type VillageAgendaBlock = {
   restKind?: "sleep" | "other" | "nap";
-  /** Usual start minute of this dated rest fragment, even when it shifts clear of the usual window. */
+  /** Nominal start shared by every dated fragment. Older saves use a minute local to each fragment. */
+  restOriginDate?: string;
   restOriginMinute?: number;
   purpose?: AgendaPurpose;
   essential?: boolean;

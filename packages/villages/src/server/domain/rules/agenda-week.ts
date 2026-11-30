@@ -106,7 +106,12 @@ export function completeAgendaWeek(
               Number.isInteger(row.restOriginMinute) &&
               row.restOriginMinute >= 0 &&
               row.restOriginMinute < 1440
-                ? { restOriginMinute: row.restOriginMinute }
+                ? {
+                    restOriginMinute: row.restOriginMinute,
+                    ...(typeof row.restOriginDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.restOriginDate)
+                      ? { restOriginDate: row.restOriginDate }
+                      : {}),
+                  }
                 : {}),
               zoneId: typeof row.zoneId === "string" ? row.zoneId : undefined,
               ...(row.exactZone === true && venueId && typeof row.zoneId === "string" && row.zoneId

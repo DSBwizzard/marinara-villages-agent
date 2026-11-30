@@ -91,6 +91,7 @@ type Input = {
   bootstrap?: { describe: boolean };
   rebuildDays?: true;
   varyRest?: true;
+  continuousRest?: true;
   residents: Array<{
     id: string;
     incarnation: string;
@@ -136,6 +137,7 @@ function captureWeek(
   residents = state.villagers,
   rebuildDays = false,
   varyRest = rebuildDays,
+  continuousRest = varyRest,
 ): Input {
   const days = Array.from({ length: AGENDA_WEEK_DAYS }, (_, index) => shiftAgendaDate(start, index));
   const daysByDate = new Map(days.map((day) => [agendaDateKey(day), day]));
@@ -147,6 +149,7 @@ function captureWeek(
     end: agendaDateKey(days.at(-1)!),
     ...(rebuildDays ? { rebuildDays: true as const } : {}),
     ...(varyRest ? { varyRest: true as const } : {}),
+    ...(continuousRest ? { continuousRest: true as const } : {}),
     setting: [state.setting, state.worldRules].filter(Boolean).join("\n").trim().slice(0, 640),
     residents: residents.flatMap((resident) => {
       if (characterId !== undefined && resident.characterId !== characterId) return [];
@@ -176,6 +179,8 @@ function captureWeek(
               .filter(({ day, unvaried }) => agendaDateKey(day) > current && unvaried.length)
               .map(({ day }) => day),
             resident.characterId,
+            undefined,
+            continuousRest,
           )
         : undefined;
       const slots = dateSlots.flatMap(({ day, unvaried }) => {
@@ -743,6 +748,7 @@ export function createWeeklyAgenda(ports: {
             [resident],
             input.rebuildDays === true,
             input.varyRest === true,
+            input.continuousRest === true,
           ),
           coverage: true as const,
           distinctDailyActivities: true as const,
@@ -1071,6 +1077,7 @@ export function createWeeklyAgenda(ports: {
               rebuild: input.rebuildDays,
               varyRest: input.varyRest,
               restFlexibility,
+              continuousRest: input.continuousRest === true,
               todayAfter,
               onSettledDate: (date) => placed.add(date),
             });
@@ -1101,6 +1108,7 @@ export function createWeeklyAgenda(ports: {
               rebuild: input.rebuildDays,
               varyRest: input.varyRest,
               restFlexibility,
+              continuousRest: input.continuousRest === true,
             });
           } else {
             const probe = { ...resident, agenda: structuredClone(resident.agenda) };
@@ -1109,6 +1117,7 @@ export function createWeeklyAgenda(ports: {
               rebuild: input.rebuildDays,
               varyRest: input.varyRest,
               restFlexibility,
+              continuousRest: input.continuousRest === true,
               onSettledDate: (date) => placed.add(date),
             });
             if (

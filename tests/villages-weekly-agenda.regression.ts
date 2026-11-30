@@ -1,4 +1,4 @@
-// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/trespass-authorization, weekly-agenda/captured-trespass-slots, weekly-agenda/rebuild-and-zone-outings, weekly-agenda/dated-rest
+// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/trespass-authorization, weekly-agenda/captured-trespass-slots, weekly-agenda/rebuild-and-zone-outings, weekly-agenda/dated-rest, weekly-agenda/continuous-rest
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
@@ -657,6 +657,134 @@ await runCase("weekly-agenda/dated-rest", () => {
   const afterLock = pending.get(agendaDateKey(days[2]!));
   assert((beforeLock?.find((block) => block.endMinute === 1440)?.startMinute ?? 1380) === 1380);
   assert((afterLock?.find((block) => block.startMinute === 0)?.endMinute ?? 420) === 420);
+});
+
+await runCase("weekly-agenda/continuous-rest", () => {
+  const { world, resident } = fixture();
+  const first = new ZonedDate(tomorrow + "T12:00:00Z", "UTC");
+  const days = Array.from({ length: 7 }, (_, index) => shiftAgendaDate(first, index));
+  const origin = agendaDateKey(days[2]!);
+  const following = agendaDateKey(days[3]!);
+  const profile = (startMinute: number, endMinute: number) => {
+    const { agenda } = starterAgendaBase(
+      { routine: "A routine", rest: [{ kind: "sleep", startMinute, endMinute }] },
+      tomorrow,
+      1,
+    );
+    agenda.restFlexibility = { timingMinutes: 120, shorterMinutes: 0, longerMinutes: 0 };
+    return agenda;
+  };
+  const agenda = (resident.agenda = profile(1380, 420));
+  const seeds = Array.from({ length: 100 }, (_, index) => "cross-midnight-" + index);
+  const afterMidnight = (rest: ReturnType<typeof weeklyRestPlans>) =>
+    rest.get(following)?.find(({ restOriginDate }) => restOriginDate === origin);
+  const seed = seeds.find((seed) => afterMidnight(weeklyRestPlans(agenda, days, seed))?.startMinute === 60);
+  assert(seed, "An 11 PM sleeper can go to bed at 1 AM.");
+  resident.characterId = seed;
+  resident.cardSnapshot.id = seed;
+  const rest = weeklyRestPlans(agenda, days, seed);
+  assert.equal(afterMidnight(rest)?.endMinute, 540, "The eight-hour sleep stays whole until 9 AM.");
+  assert(rest.get(origin)?.every((block) => block.restOriginDate !== origin && block.endMinute < 1440));
+  assert(
+    weeklyRestPlans(agenda, days, seed, undefined, false)
+      .get(origin)
+      ?.some((block) => block.endMinute === 1440),
+  );
+
+  const booked = structuredClone(agenda);
+  booked.reservations = [
+    {
+      id: "opening",
+      source: "work",
+      dateKey: following,
+      startMinute: 510,
+      endMinute: 600,
+      venueId: "",
+      activity: "Open the store",
+      replaces: "routine",
+    },
+  ];
+  assert.notEqual(afterMidnight(weeklyRestPlans(booked, days, seed))?.startMinute, 60);
+  const locked = { ...agenda, repairedDays: [following] };
+  assert(!afterMidnight(weeklyRestPlans(locked, days, seed)));
+
+  const slots = days.flatMap((day) => weeklyAgendaSlots(agenda, day, seed, true, 0, rest.get(agendaDateKey(day))));
+  const choices = slots.map(() => ({ activity: "Plan at home", venueId: "" }));
+  const now = new ZonedDate(when, "UTC");
+  const before = structuredClone(agenda);
+  assert.equal(
+    applyWeeklyAgenda(
+      world,
+      resident,
+      now,
+      slots,
+      choices.map((choice, index) => (slots[index]!.date === following ? null : choice)),
+      { rebuild: true, varyRest: true },
+    ),
+    0,
+  );
+  assert.deepEqual(agenda, before, "A missing day cannot publish just one side of a rest change.");
+  assert(applyWeeklyAgenda(world, resident, now, slots, choices, { rebuild: true, varyRest: true }));
+  agenda.weeklyFrom = tomorrow;
+  agenda.weeklyThrough = agendaDateKey(days.at(-1)!);
+  const restored = coerceVillageState(JSON.parse(JSON.stringify(world))).villagers[0]!.agenda!;
+  assert(restored.datedRestDays?.includes(origin));
+  assert(!agendaBlocksFor(restored, days[2]!).some((block) => block.restKind && block.endMinute === 1440));
+  assert.equal(
+    agendaBlocksFor(restored, days[3]!).find(({ restOriginDate }) => restOriginDate === origin)?.startMinute,
+    60,
+  );
+  restored.restFlexibility = { timingMinutes: 0, shorterMinutes: 0, longerMinutes: 0 };
+  const reset = weeklyRestPlans(restored, days, seed);
+  assert(
+    reset
+      .get(origin)
+      ?.some((block) => block.restOriginDate === origin && block.startMinute === 1380 && block.endMinute === 1440),
+  );
+  assert.deepEqual(
+    reset
+      .get(following)
+      ?.filter((block) => block.restOriginDate === origin)
+      .map(({ startMinute, endMinute }) => [startMinute, endMinute]),
+    [[0, 420]],
+  );
+
+  const charge = starterAgendaBase(
+    {
+      routine: "A recharge routine",
+      rest: [{ kind: "other", label: "Recharging", startMinute: 30, endMinute: 60 }],
+    },
+    tomorrow,
+    1,
+  ).agenda;
+  charge.starterWeekThrough = "2026-11-10";
+  charge.restFlexibility = agenda.restFlexibility;
+  charge.reservations = [
+    [0, 30],
+    [60, 1440],
+  ].map(([startMinute, endMinute], index) => ({
+    id: "charged-work-" + index,
+    source: "work",
+    dateKey: origin,
+    startMinute: startMinute!,
+    endMinute: endMinute!,
+    venueId: "",
+    activity: "Watch the workshop",
+    replaces: "routine",
+  }));
+  const chargePlan = weeklyRestPlans(charge, days, seed);
+  assert(chargePlan.get(agendaDateKey(days[1]!))?.some((block) => block.restOriginDate === origin));
+  assert.deepEqual(chargePlan.get(origin), [], "An empty nominal day still suppresses recurring recharge.");
+
+  const early = profile(30, 270);
+  assert(
+    seeds.some((seed) =>
+      weeklyRestPlans(early, days, seed)
+        .get(origin)
+        ?.some((block) => block.restOriginDate === following && block.startMinute === 1380 && block.endMinute === 1440),
+    ),
+    "A 12:30 AM rest can begin at 11 PM the previous day.",
+  );
 });
 
 await runCase("weekly-agenda/pending-dates", () => {
