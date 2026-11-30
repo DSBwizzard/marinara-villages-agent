@@ -149,6 +149,7 @@ await runCase("scene-text/quote-format", () => {
     `[reserved]: ${literal}`,
     '[reserved]: "The rail is oak."',
     '[keep]: {"for":["reserved"],"class":"information","text":"Oak.","source":[{"speakerId":"reserved","quote":"The rail is oak."}]}',
+    '[reserved]: " "',
   ].join("\n");
   const legacy = decodeTaggedSceneReply(reply, readset).value!;
   assert.equal((legacy.segments as { text: string }[])[0].text, `"${speech}"`);
@@ -156,7 +157,7 @@ await runCase("scene-text/quote-format", () => {
   const formatted = decodeTaggedSceneReply(reply, { ...readset, quotedTaggedSpeech: true }).value!;
   assert.deepEqual(
     (formatted.segments as { text: string }[]).map(({ text }) => text),
-    [speech, mixed, literal, "The rail is oak."],
+    [speech, mixed, literal, "The rail is oak.", '" "'],
   );
   assert.deepEqual((formatted.keep as { source: unknown }[])[0].source, [{ segment: "beat-4" }]);
 });

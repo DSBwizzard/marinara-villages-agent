@@ -95,7 +95,10 @@ export function decodeTaggedSceneReply(
   if (content.length > MODEL_JSON_MAX_CHARACTERS) return { value: null, issue: "reply_limits" };
   const scene = readset.source.scene;
   const authoritative = readset.authoritativeSceneBeats === true;
-  const spokenText = (text: string) => (readset.quotedTaggedSpeech ? (speechFrame.exec(text)?.[1] ?? text) : text);
+  const spokenText = (text: string) => {
+    const inner = readset.quotedTaggedSpeech ? speechFrame.exec(text)?.[1] : undefined;
+    return inner?.trim() ? inner : text;
+  };
   const followSpeech = (agrees: boolean, to: unknown, trespass: boolean) => {
     const room = scene.sceneAttendance?.layout?.find(({ id }) => id === to)?.name;
     if (!agrees) return to ? "I won't cross with you." : "I'll stop following here.";
