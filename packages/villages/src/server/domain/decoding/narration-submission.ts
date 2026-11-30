@@ -117,8 +117,6 @@ const saved = z
           return (
             row.format === 1 &&
             (row.visitorIntroductionFarewell === undefined || row.visitorIntroductionFarewell === true) &&
-            (row.quotedTaggedSpeech === undefined ||
-              (row.quotedTaggedSpeech === true && row.taggedSceneReply === true)) &&
             (row.terminalSceneRepair === undefined ||
               (row.terminalSceneRepair === true && row.taggedSceneReply === true)) &&
             typeof row.setupAt === "string" &&

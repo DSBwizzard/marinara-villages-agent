@@ -1,4 +1,4 @@
-// Test cases: scene-text/order, scene-text/inline-aside, scene-text/private-witnesses, scene-text/rejection, scene-text/quote-format
+// Test cases: scene-text/order, scene-text/inline-aside, scene-text/private-witnesses, scene-text/rejection
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { lineStagingCues } from "../packages/villages/src/shared/helpers/scene-staging.js";
@@ -138,30 +138,6 @@ await runCase("scene-text/inline-aside", () => {
   );
   assert.equal((parse(Array(24).fill(privateLine).join("\n")).segments as unknown[]).length, 24);
 });
-await runCase("scene-text/quote-format", () => {
-  const readset = { source: { scene }, npcCandidates: [], authoritativeSceneBeats: true } as NarrationReadset;
-  const speech = String.raw`I called it \"mine\".`;
-  const mixed = '"Take a seat." She moves the chair.';
-  const literal = "“Keep out”";
-  const reply = [
-    `[reserved]: "${speech}"`,
-    `[reserved]: ${mixed}`,
-    `[reserved]: ${literal}`,
-    '[reserved]: "The rail is oak."',
-    '[keep]: {"for":["reserved"],"class":"information","text":"Oak.","source":[{"speakerId":"reserved","quote":"The rail is oak."}]}',
-    '[reserved]: " "',
-  ].join("\n");
-  const legacy = decodeTaggedSceneReply(reply, readset).value!;
-  assert.equal((legacy.segments as { text: string }[])[0].text, `"${speech}"`);
-
-  const formatted = decodeTaggedSceneReply(reply, { ...readset, quotedTaggedSpeech: true }).value!;
-  assert.deepEqual(
-    (formatted.segments as { text: string }[]).map(({ text }) => text),
-    [speech, mixed, literal, "The rail is oak.", '" "'],
-  );
-  assert.deepEqual((formatted.keep as { source: unknown }[])[0].source, [{ segment: "beat-4" }]);
-});
-
 await runCase("scene-text/rejection", () => {
   for (const reply of [
     { segments: [{ kind: "dialogue", speakerId: "player", text: "Invented consent." }] },

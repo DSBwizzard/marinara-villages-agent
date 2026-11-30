@@ -36,7 +36,6 @@ export type NarrationReadset = {
   sceneSpeechActions?: SceneSpeechAction[];
   strictSceneReply?: true;
   taggedSceneReply?: true;
-  quotedTaggedSpeech?: true;
   authoritativeSceneBeats?: true;
   groundedEntrance?: true;
   terminalSceneRepair?: true;
