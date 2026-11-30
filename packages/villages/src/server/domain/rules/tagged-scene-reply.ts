@@ -93,13 +93,6 @@ export function decodeTaggedSceneReply(
   if (content.length > MODEL_JSON_MAX_CHARACTERS) return { value: null, issue: "reply_limits" };
   const scene = readset.source.scene;
   const authoritative = readset.authoritativeSceneBeats === true;
-  const followSpeech = (agrees: boolean, to: unknown, trespass: boolean) => {
-    const room = scene.sceneAttendance?.layout?.find(({ id }) => id === to)?.name;
-    if (!agrees) return to ? "I won't cross with you." : "I'll stop following here.";
-    if (trespass)
-      return room ? `I'll cross into ${room} with you, even without permission.` : "I'll sneak in with you.";
-    return room ? `I'll go with you to ${room}.` : "I'll follow you.";
-  };
   const invitationSpeech = (actor: unknown, location: unknown, zone: unknown, afterHours: boolean, escort: boolean) => {
     const venue = readset.access.find(({ venueId }) => venueId === location);
     const room =
@@ -135,7 +128,7 @@ export function decodeTaggedSceneReply(
   };
   const reservedControl = (text: string) =>
     (controlPrefix.exec(text) ??
-      (readset.sceneSpeechActions?.length ? actionPrefix.exec(text) : null))?.[1].toLowerCase();
+      (readset.sceneVisitOptions?.length ? actionPrefix.exec(text) : null))?.[1].toLowerCase();
   const knownNames = new Map(Object.entries(readset.npcSpeakerNames ?? {}));
   const newcomers = new Map<string, string>();
   const arrivalZones = new Map<string, string>();
@@ -355,7 +348,7 @@ export function decodeTaggedSceneReply(
       }
       if (playerDecision && anchor) {
         if (effect.type === "move.decide" && anchor.speakerId === effect.who && typeof effect.agrees === "boolean") {
-          anchor.text = followSpeech(effect.agrees, effect.to, effect.trespass === true);
+          anchor.targetId = "player";
           actionAnchor = anchor;
         } else if (effect.type === "access.decide" && anchor.speakerId === effect.by) {
           if (isPlayerVisitInvitation(decision)) {
@@ -527,17 +520,10 @@ export function decodeTaggedSceneReply(
       const token = markedSpeaker ? speaker.slice(1) : speaker;
       const action =
         reserved === "action" ? /^action[ \t]+([1-9]\d?)(?:[ \t]+(escort))?$/iu.exec(speaker.trim()) : null;
-      const choice = action ? readset.sceneSpeechActions?.[Number(action[1]) - 1] : undefined;
+      const option = action ? Number(action[1]) : 0;
+      const choice = readset.sceneVisitOptions?.[option - 1];
       const escort = !!action?.[2];
-      if (
-        reserved === "action" &&
-        (!choice ||
-          !speakers.has(choice.actorId) ||
-          commands.length + Number(!!visit) >= 16 ||
-          (choice.kind === "visit"
-            ? !!visit || readset.sceneVisitOptions?.[choice.option - 1]?.actorId !== choice.actorId
-            : escort))
-      ) {
+      if (reserved === "action" && (!choice || !speakers.has(choice.actorId) || commands.length >= 16 || visit)) {
         issue = "invalid_action_option";
         continue;
       }
@@ -608,7 +594,7 @@ export function decodeTaggedSceneReply(
       }
       if (
         !valid ||
-        (choice?.kind === "visit" && beat.presentation === "aside") ||
+        (choice && beat.presentation === "aside") ||
         ((appointment || work) && (beat.presentation === "aside" || (beat.targetId && beat.targetId !== "player")))
       ) {
         issue = "invalid_dialogue_tag";
@@ -685,30 +671,10 @@ export function decodeTaggedSceneReply(
         actionAnchor = beat;
       }
       if (choice) {
-        if (choice.kind === "visit") {
-          visit = { segment: id, option: choice.option, escort };
-          bind(beat, "scene-visit");
-          if (authoritative) {
-            const option = readset.sceneVisitOptions![choice.option - 1];
-            beat.text = invitationSpeech(choice.actorId, option.venueId, option.zoneId, !!option.afterHours, escort);
-          }
-        } else {
-          let effectId = "action-" + id;
-          while (ids.has(effectId)) effectId += "-";
-          ids.add(effectId);
-          commands.push({
-            id: effectId,
-            type: "move.decide",
-            who: choice.actorId,
-            at: id,
-            agrees: choice.agrees,
-            ...(choice.to ? { to: choice.to } : {}),
-            ...(choice.trespass ? { trespass: true } : {}),
-            source: [{ segment: id }],
-          });
-          bind(beat, effectId);
-          if (authoritative) beat.text = followSpeech(choice.agrees, choice.to, !!choice.trespass);
-        }
+        visit = { segment: id, option, escort };
+        bind(beat, "scene-visit");
+        if (authoritative)
+          beat.text = invitationSpeech(choice.actorId, choice.venueId, choice.zoneId, !!choice.afterHours, escort);
         actionAnchor = beat;
       }
       if (authoritative && introduction) actionAnchor = beat;
