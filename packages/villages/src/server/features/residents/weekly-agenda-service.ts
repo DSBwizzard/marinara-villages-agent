@@ -97,6 +97,7 @@ type Input = {
     incarnation: string;
     generation?: string;
     generatedAt: string;
+    restRequired?: boolean;
     restFlexibility?: RestFlexibility;
     name: string;
     brief?: string;
@@ -210,6 +211,7 @@ function captureWeek(
           incarnation: resident.incarnation,
           generation: resident.agendaGeneration,
           generatedAt: agenda.generatedAt,
+          ...(agenda.restRequired !== undefined ? { restRequired: agenda.restRequired } : {}),
           ...(varyRest && agenda.restFlexibility ? { restFlexibility: { ...agenda.restFlexibility } } : {}),
           name: resident.cardSnapshot.name,
           brief: characterBrief(resident.cardSnapshot),
@@ -526,6 +528,7 @@ function prepareStarter(
     throw error;
   }
   const { agenda, first } = base;
+  if (resident.restRequired !== undefined) agenda.restRequired = resident.restRequired;
   if (step === REST_PROFILE_STEP) {
     const restFlexibility = readRestFlexibility(setup.restFlexibility);
     if (restFlexibility) agenda.restFlexibility = restFlexibility;
@@ -580,7 +583,13 @@ export function createWeeklyAgenda(ports: {
     lore: string[],
   ): Input {
     const resident = state.villagers.find(({ characterId }) => characterId === residentId)!;
-    const agenda = { generatedAt: "", routineSummary: "", day: [], week: workingAgendaWeek() };
+    const agenda = {
+      generatedAt: "",
+      routineSummary: "",
+      day: [],
+      week: workingAgendaWeek(),
+      restRequired: resident.agenda?.restRequired,
+    };
     const input = captureWeek(state, agendaCalendar(state, ports.now()), start, residentId, false, [
       { ...resident, agenda },
     ]);
@@ -1063,14 +1072,15 @@ export function createWeeklyAgenda(ports: {
             : sameResident(row, plan),
         );
         if (resident?.agenda) {
-          // Use the limits captured with the offered slots, even if Repair changed them since then.
+          // A saved reply uses the rest policy that shaped its offered slots.
+          const existing = resident.agenda;
+          const admitted = { ...resident, agenda: { ...existing, restRequired: plan.restRequired } };
+          const probe = { ...admitted, agenda: structuredClone(admitted.agenda) };
           const restFlexibility = readRestFlexibility(plan.restFlexibility) ?? defaultRestFlexibility;
           if (input.coverage || (input.weekActionId === undefined && resident.agenda.calendarVersion === 1)) {
             const today = agendaDateKey(now);
             const todayAfter = now.getHours() * 60 + now.getMinutes();
-            const existing = resident.agenda;
             const preserveDate = (date: string) => agendaReadyOn(existing, date);
-            const probe = { ...resident, agenda: structuredClone(resident.agenda) };
             const placed = new Set<string>();
             applyWeeklyAgenda(state, probe, now, plan.slots, result[index]!, {
               preserveDate,
@@ -1081,7 +1091,7 @@ export function createWeeklyAgenda(ports: {
               todayAfter,
               onSettledDate: (date) => placed.add(date),
             });
-            if (hasUnfilledAgendaDate(resident, now, input.start, placed, todayAfter, preserveDate, input.rebuildDays))
+            if (hasUnfilledAgendaDate(admitted, now, input.start, placed, todayAfter, preserveDate, input.rebuildDays))
               return {
                 cause: "missing_result",
                 stage: KIND,
@@ -1091,6 +1101,7 @@ export function createWeeklyAgenda(ports: {
             const adjacent = agendaDateKey(shiftAgendaDate(calendarAt(now, first, 720), -1));
             resident.agenda = {
               ...probe.agenda,
+              restRequired: existing.restRequired,
               weeklyFrom:
                 existing.weeklyFrom &&
                 existing.weeklyThrough &&
@@ -1103,15 +1114,15 @@ export function createWeeklyAgenda(ports: {
             continue;
           }
           if (input.weekActionId === undefined) {
-            applyWeeklyAgenda(state, resident, now, plan.slots, result[index]!, {
+            applyWeeklyAgenda(state, probe, now, plan.slots, result[index]!, {
               preserveThrough: preparedAgendaThrough(resident.agenda),
               rebuild: input.rebuildDays,
               varyRest: input.varyRest,
               restFlexibility,
               continuousRest: input.continuousRest === true,
             });
+            resident.agenda = { ...probe.agenda, restRequired: existing.restRequired };
           } else {
-            const probe = { ...resident, agenda: structuredClone(resident.agenda) };
             const placed = new Set<string>();
             applyWeeklyAgenda(state, probe, now, plan.slots, result[index]!, {
               rebuild: input.rebuildDays,
@@ -1122,7 +1133,7 @@ export function createWeeklyAgenda(ports: {
             });
             if (
               !placed.size ||
-              hasUnfilledAgendaDate(resident, now, input.start, placed, undefined, undefined, input.rebuildDays)
+              hasUnfilledAgendaDate(admitted, now, input.start, placed, undefined, undefined, input.rebuildDays)
             )
               return {
                 cause: "missing_result",
@@ -1132,6 +1143,7 @@ export function createWeeklyAgenda(ports: {
             const tomorrow = agendaDateKey(shiftAgendaDate(now, 1));
             resident.agenda = {
               ...probe.agenda,
+              restRequired: existing.restRequired,
               manualWeek: {
                 actionId: input.weekActionId,
                 through: input.end,

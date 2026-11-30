@@ -467,6 +467,34 @@ await runCase("weekly-agenda/dated-rest", () => {
   const profile = (rest: unknown[]) => starterAgendaBase({ routine: "A settled routine", rest }, tomorrow, 1).agenda;
   const overnight = { kind: "sleep", startMinute: 1380, endMinute: 420 };
   const agenda = (resident.agenda = profile([overnight]));
+  const awake = { ...profile([overnight]), restRequired: false };
+  const awakeResident = { ...resident, agenda: awake };
+  const awakeSlots = days.flatMap((day) => weeklyAgendaSlots(awake, day, seed, true));
+  assert.equal(weeklyRestPlans(awake, days, seed).size, 0);
+  assert.equal(awakeSlots[0]!.startMinute, 0);
+  assert.equal(awakeSlots.at(-1)!.endMinute, 1440);
+  assert(
+    applyWeeklyAgenda(
+      world,
+      awakeResident,
+      new ZonedDate(when, "UTC"),
+      awakeSlots,
+      awakeSlots.map(() => ({ activity: "Polish the brass fittings", venueId: "" })),
+      { rebuild: true, varyRest: true },
+    ) > 0,
+  );
+  assert(Object.values(awake.plannedDays!).every((blocks) => blocks.every((block) => !block.restKind)));
+  assert(
+    awake.week!.Monday!.some((block) => block.restKind === "sleep"),
+    "Keep the resident's rest template.",
+  );
+  const awakeSaved = coerceVillageState({ ...world, villagers: [awakeResident] }).villagers[0]!.agenda!;
+  assert.equal(awakeSaved.restRequired, false);
+  awakeSaved.restRequired = true;
+  assert([...weeklyRestPlans(awakeSaved, days, seed).values()].flat().some((block) => block.restKind === "sleep"));
+  const firstRest = { ...profile([]), restRequired: true };
+  assert(weeklyAgendaSlots(firstRest, days[0]!, seed, true)[0]!.startMinute >= 420);
+  assert([...weeklyRestPlans(firstRest, days, seed).values()].flat().some((block) => block.restKind === "sleep"));
   agenda.reservations = [
     {
       id: "dawn-duty",

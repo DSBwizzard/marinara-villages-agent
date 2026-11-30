@@ -10,6 +10,7 @@ export type VillageAgenda = {
   recentChanges?: import("../decoding/agenda-codec.js").AgendaChange[];
   plannedDays?: Record<string, VillageAgendaBlock[]>;
   datedRestDays?: string[];
+  restRequired?: boolean;
   restFlexibility?: import("../rules/agenda-rest-profile.js").RestFlexibility;
   manualWeek?: { actionId: string; through: string; from?: string };
   weeklyFrom?: string;

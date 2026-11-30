@@ -23,7 +23,7 @@ import { zoneActivityFits } from "./venue-presence.js";
 import { canOccupyZone, resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { hashString, VILLAGE_WEEKDAYS } from "./village-clock.js";
 import { conflict } from "./errors.js";
-import { fixedDayCommitment, planDatedRest, scheduledRest } from "./agenda-rest.js";
+import { defaultRequiredRest, fixedDayCommitment, planDatedRest, scheduledRest } from "./agenda-rest.js";
 import { defaultRestFlexibility, type RestFlexibility } from "./agenda-rest-profile.js";
 
 export { AGENDA_WEEK_DAYS, agendaReadyOn };
@@ -124,6 +124,16 @@ function fillPlan(protectedBlocks: VillageAgendaBlock[]) {
   return [...protectedBlocks, ...free].sort((a, b) => a.startMinute - b.startMinute);
 }
 
+function releaseRequiredRest(blocks: VillageAgendaBlock[], preserveBefore: number) {
+  return blocks.flatMap((block) => {
+    if (fixedDayCommitment(block) || !scheduledRest(block) || block.endMinute <= preserveBefore) return [block];
+    return [
+      ...(block.startMinute < preserveBefore ? [{ ...block, endMinute: preserveBefore }] : []),
+      { ...openDay()[0]!, startMinute: Math.max(preserveBefore, block.startMinute), endMinute: block.endMinute },
+    ];
+  });
+}
+
 function planningDay(
   agenda: VillageAgenda,
   date: Date,
@@ -131,8 +141,29 @@ function planningDay(
   preserveBefore = 0,
   datedRest?: readonly VillageAgendaBlock[],
 ) {
-  const original = ordinaryAgendaBlocksFor(agenda, date, false, rebuild && preserveBefore > 0);
-  if (!rebuild) return original;
+  const captured = ordinaryAgendaBlocksFor(agenda, date, false, rebuild && preserveBefore > 0);
+  if (agenda.repairedWeek?.[VILLAGE_WEEKDAYS[(date.getDay() + 6) % 7]!]) return captured;
+  const original = agenda.restRequired === false ? releaseRequiredRest(captured, preserveBefore) : captured;
+  const fallback = (protectedBlocks: VillageAgendaBlock[]) => {
+    if (original.some(scheduledRest)) return [];
+    const key = agendaDateKey(date);
+    const occupied = [...protectedBlocks, ...(agenda.reservations ?? []).filter((row) => row.dateKey === key)];
+    return defaultRequiredRest(agenda).flatMap((block) => {
+      let parts =
+        block.endMinute > preserveBefore
+          ? [{ ...block, startMinute: Math.max(block.startMinute, preserveBefore) }]
+          : [];
+      for (const reservation of occupied) parts = parts.flatMap((part) => withoutInterval(part, reservation));
+      return parts;
+    });
+  };
+  if (!rebuild) {
+    const rest = fallback(original.filter((block) => !openBlock(block)));
+    if (!rest.length) return original;
+    let blocks = original;
+    for (const block of rest) blocks = blocks.flatMap((part) => withoutInterval(part, block));
+    return [...blocks, ...rest].sort((a, b) => a.startMinute - b.startMinute);
+  }
   const protectedBlocks = original.flatMap((block) => {
     const rest = scheduledRest(block);
     if (rest) return datedRest ? [] : [rest];
@@ -141,7 +172,8 @@ function planningDay(
       ? [{ ...block, endMinute: Math.min(block.endMinute, preserveBefore) }]
       : [];
   });
-  return fillPlan([...protectedBlocks, ...(datedRest ?? [])]);
+  const rest = datedRest ?? fallback(protectedBlocks);
+  return fillPlan([...protectedBlocks, ...rest]);
 }
 
 function freeAgendaPeriods(agenda: VillageAgenda, date: Date, blocks: VillageAgendaBlock[], preserveBefore = 0) {
@@ -456,7 +488,8 @@ export function applyWeeklyAgenda(
     if (placed > before || keptPreviousActivity) {
       if (rebuild && placed === before) {
         const oldDay = ordinaryAgendaBlocksFor(agenda, date);
-        if (rest) {
+        if (agenda.restRequired === false) blocks = releaseRequiredRest(oldDay, preserveBefore);
+        else if (rest) {
           let activities = oldDay.filter((block) => !scheduledRest(block));
           for (const block of rest) activities = activities.flatMap((entry) => withoutInterval(entry, block));
           blocks = fillPlan([...activities, ...rest]);
@@ -472,7 +505,8 @@ export function applyWeeklyAgenda(
   if (continuousRest && datedRest && [...datedRest.keys()].some((key) => !settled.has(key))) return 0;
   for (const [key, blocks] of settled) {
     (agenda.plannedDays ??= {})[key] = blocks;
-    if (datedRest?.has(key) && !agenda.datedRestDays?.includes(key)) (agenda.datedRestDays ??= []).push(key);
+    if ((datedRest?.has(key) || agenda.restRequired === false) && !agenda.datedRestDays?.includes(key))
+      (agenda.datedRestDays ??= []).push(key);
     if (agenda.activeDay?.dateKey === key) agenda.activeDay.blocks = blocks;
     onSettledDate?.(key);
   }

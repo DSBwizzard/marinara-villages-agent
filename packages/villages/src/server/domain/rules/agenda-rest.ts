@@ -43,6 +43,46 @@ function restBlocks(blocks: readonly VillageAgendaBlock[]) {
   return blocks.flatMap((block) => scheduledRest(block) ?? []);
 }
 
+export function hasRoutineRest(agenda: VillageAgenda) {
+  const profile = agenda.routineProfile;
+  return (
+    (!!profile &&
+      !profile.baseWeek &&
+      (profile.rhythm.length > 0 ||
+        profile.activities.some((activity) =>
+          fixedRestAgendaBlock({ ...activity, startMinute: 0, endMinute: activity.duration }),
+        ))) ||
+    [agenda.day, ...Object.values(agenda.week ?? {}), ...Object.values(profile?.baseWeek ?? {})].some((day) =>
+      day.some((block) => !!scheduledRest(block)),
+    )
+  );
+}
+
+export function defaultRequiredRest(agenda: VillageAgenda): VillageAgendaBlock[] {
+  return agenda.restRequired === true && !hasRoutineRest(agenda)
+    ? [
+        {
+          startMinute: 0,
+          endMinute: 420,
+          venueId: "",
+          activity: "Sleeping",
+          purpose: "rest",
+          restKind: "sleep",
+          essential: true,
+        },
+        {
+          startMinute: 1380,
+          endMinute: 1440,
+          venueId: "",
+          activity: "Sleeping",
+          purpose: "rest",
+          restKind: "sleep",
+          essential: true,
+        },
+      ]
+    : [];
+}
+
 function restKind(block: VillageAgendaBlock) {
   return block.restKind === "other" || (block.purpose === "rest" && !block.restKind && block.activity !== "Sleeping")
     ? block.activity
@@ -258,7 +298,7 @@ export function planDatedRest(
   flexibility: RestFlexibility,
   continuous: boolean,
 ) {
-  if (!days.length) return new Map<string, VillageAgendaBlock[]>();
+  if (!days.length || agenda.restRequired === false) return new Map<string, VillageAgendaBlock[]>();
   const offsets = [0];
   for (let shift = REST_TIMING_STEP; shift <= flexibility.timingMinutes; shift += REST_TIMING_STEP)
     offsets.push(-shift, shift);
@@ -272,7 +312,11 @@ export function planDatedRest(
       })
       .map(dayKey),
   );
-  const usualRest = (date: Date) => restBlocks(agenda.week?.[VILLAGE_WEEKDAYS[(date.getDay() + 6) % 7]!] ?? agenda.day);
+  const fallbackRest = defaultRequiredRest(agenda);
+  const usualRest = (date: Date) =>
+    fallbackRest.length
+      ? fallbackRest
+      : restBlocks(agenda.week?.[VILLAGE_WEEKDAYS[(date.getDay() + 6) % 7]!] ?? agenda.day);
   const first = days[0]!;
   const last = days.at(-1)!;
   const shift = (date: Date, amount: number) =>
@@ -290,7 +334,7 @@ export function planDatedRest(
       ...ordinary.filter(fixedDayCommitment),
       ...(agenda.reservations ?? []).filter(({ dateKey }) => dateKey === key),
     ];
-    if (!agenda.datedRestDays?.includes(key) && editable.has(key)) {
+    if ((!agenda.datedRestDays?.includes(key) || (agenda.restRequired === true && !rest.length)) && editable.has(key)) {
       for (const template of templates[index]!) {
         if (
           !rest.some((block) => overlaps(block, template)) &&

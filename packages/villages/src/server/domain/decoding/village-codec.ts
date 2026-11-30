@@ -416,6 +416,7 @@ function coerceAgenda(value: unknown, preserveCapturedAgenda: boolean): VillageA
     generatedAt: asIsoString(raw.generatedAt) ?? "",
   };
   const fallback = workingAgendaWeek();
+  if (typeof raw.restRequired === "boolean") agenda.restRequired = raw.restRequired;
   const restFlexibility = readRestFlexibility(raw.restFlexibility);
   if (restFlexibility) agenda.restFlexibility = restFlexibility;
   if (raw.calendarVersion === 1) agenda.calendarVersion = 1;

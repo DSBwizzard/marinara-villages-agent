@@ -11,10 +11,13 @@ const restSettings = {
   title: "Rest settings",
   summary: "Applies when the Agenda next plans future dates. Use 15-minute increments.",
   fields: [
-    { key: "timingMinutes", label: "Start and end can shift (minutes)", value: 30, max: 180 },
-    { key: "shorterMinutes", label: "Rest can be shorter by (minutes)", value: 60, max: 240 },
-    { key: "longerMinutes", label: "Rest can be longer by (minutes)", value: 60, max: 240 },
-  ].map((field) => ({ ...field, type: "number", min: 0, step: 15 })),
+    { key: "restRequired", label: "Requires a rest period", value: true, type: "boolean" },
+    ...[
+      { key: "timingMinutes", label: "Start and end can shift (minutes)", value: 30, max: 180 },
+      { key: "shorterMinutes", label: "Rest can be shorter by (minutes)", value: 60, max: 240 },
+      { key: "longerMinutes", label: "Rest can be longer by (minutes)", value: 60, max: 240 },
+    ].map((field) => ({ ...field, type: "number", min: 0, step: 15 })),
+  ],
   source: [],
   related: [],
   actions: [{ id: "correct", label: "Modify" }],
@@ -42,6 +45,9 @@ await withBrowser(browser, async () => {
       );
       await noRepairScroll(page);
       await page.getByRole("button", { name: "Rest settings", exact: true }).click();
+      const requiresRest = page.getByRole("checkbox", { name: "Requires a rest period" });
+      await expect(requiresRest).toBeChecked();
+      await requiresRest.uncheck();
       const timing = page.getByRole("spinbutton", { name: "Start and end can shift (minutes)" });
       await expect(timing).toHaveValue("30");
       await timing.press("ArrowUp");
@@ -50,6 +56,9 @@ await withBrowser(browser, async () => {
       await page.getByRole("button", { name: "Review changes", exact: true }).click();
       await expect(page.getByRole("heading", { name: "Review changes" })).toBeVisible();
       assert(f.calls.some((call) => call.body?.recordId === restSettings.id && call.body.values?.timingMinutes === 45));
+      assert(
+        f.calls.some((call) => call.body?.recordId === restSettings.id && call.body.values?.restRequired === false),
+      );
       await page.getByRole("button", { name: "Back", exact: true }).click();
       await page.getByRole("button", { name: "Discard", exact: true }).click();
       await f.section("memories");

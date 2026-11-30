@@ -3,6 +3,7 @@ import { repairClockMinutes } from "../../../shared/helpers/repair-clock.js";
 import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { AgendaPurpose, VillageAgendaBlock, VillageState, VillageVillager } from "../models/world.js";
 import { composeAgenda } from "./agenda-composition.js";
+import { hasRoutineRest } from "./agenda-rest.js";
 import {
   defaultRestFlexibility,
   readRestFlexibility,
@@ -45,15 +46,23 @@ export function restSettingsRepairRecord(resident: VillageVillager): RepairRecor
     topic: "people",
     title: "Rest settings",
     summary: "Applies when the Agenda next plans future dates. Use 15-minute increments.",
-    fields: (Object.keys(restSettingLabels) as (keyof typeof restSettingLabels)[]).map((key) => ({
-      key,
-      label: restSettingLabels[key],
-      type: "number",
-      value: settings[key],
-      min: 0,
-      max: restFlexibilityLimits[key],
-      step: REST_TIMING_STEP,
-    })),
+    fields: [
+      {
+        key: "restRequired",
+        label: "Requires a rest period",
+        type: "boolean",
+        value: resident.agenda.restRequired ?? hasRoutineRest(resident.agenda),
+      },
+      ...(Object.keys(restSettingLabels) as (keyof typeof restSettingLabels)[]).map((key): RepairField => ({
+        key,
+        label: restSettingLabels[key],
+        type: "number",
+        value: settings[key],
+        min: 0,
+        max: restFlexibilityLimits[key],
+        step: REST_TIMING_STEP,
+      })),
+    ],
     related: [],
     source: [],
     actions: [{ id: "correct", label: "Modify" }],
@@ -63,12 +72,16 @@ export function restSettingsRepairRecord(resident: VillageVillager): RepairRecor
 export function applyRestSettingsRepair(state: VillageState, residentId: string, values: Record<string, RepairValue>) {
   const agenda = state.villagers.find((resident) => resident.characterId === residentId)?.agenda;
   if (!agenda) throw conflict("This person's Agenda changed.");
+  if (typeof values.restRequired !== "boolean")
+    throw repairFieldError("restRequired", "Choose whether this person needs rest.");
   const settings = readRestFlexibility(values);
   if (!settings) {
     const field = Object.keys(restSettingLabels).find((key) => Number(values[key]) % REST_TIMING_STEP !== 0);
     throw repairFieldError(field ?? "timingMinutes", "Use 15-minute increments within the allowed range.");
   }
   agenda.restFlexibility = settings;
+  if (values.restRequired !== (agenda.restRequired ?? hasRoutineRest(agenda)))
+    agenda.restRequired = values.restRequired;
 }
 
 export function routineRepairRecord(resident: VillageVillager): RepairRecord | undefined {
