@@ -293,9 +293,14 @@ await withBrowser(browser, async () => {
         await composer.fill('"Hello!" I hope nobody saw the key.');
         await expect(reminder).toHaveAttribute("aria-disabled", "true");
         await composer.fill('"Hello!"');
+        await expect(page.getByText("Spoken “Hello!”", { exact: true })).toBeVisible();
+        await page.evaluate(
+          () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
+        const beforeReminder = await boxes();
         await reminder.click();
         await expect(page.getByRole("button", { name: "Remind " + residents[0].name, exact: true })).toBeVisible();
-        assert.deepEqual(await boxes(), baseline, "opening the reminder chooser does not move the cast");
+        assert.deepEqual(await boxes(), beforeReminder, "opening the reminder chooser does not move the cast");
         await reminder.click();
       }
       await composer.fill("Preserve this draft.");
