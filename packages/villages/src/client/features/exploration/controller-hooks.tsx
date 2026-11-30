@@ -13,11 +13,12 @@ export function useExplorationOutsideClick(ports: {
   const { closeExploration, element, exploreSheet, openPlaceId, screen, setExploreSheet, setOpenPlaceId } = ports;
   useEffect(() => {
     if (screen !== "home" || (!exploreSheet && !openPlaceId)) return;
-    const onDesk = (target: EventTarget | null) =>
-      target instanceof Element && !!target.closest(`.${ELEMENT_TAG}-desk-workspace:not([data-desk="none"])`);
+    const keepsExplorationOpen = (target: EventTarget | null) =>
+      target instanceof Element &&
+      !!target.closest(`.${ELEMENT_TAG}-desk-workspace:not([data-desk="none"]), .villages-agenda-activity`);
     const outside = (event: PointerEvent) => {
       if (
-        onDesk(event.target) ||
+        keepsExplorationOpen(event.target) ||
         !(event.target instanceof Element) ||
         !element.contains(event.target) ||
         event.target.closest(
@@ -46,7 +47,7 @@ export function useExplorationOutsideClick(ports: {
       if (
         event.key === "Escape" &&
         !event.defaultPrevented &&
-        !onDesk(event.target) &&
+        !keepsExplorationOpen(event.target) &&
         element.contains(event.target as Node)
       )
         closeExploration();
