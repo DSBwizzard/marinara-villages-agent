@@ -14,7 +14,8 @@ import { contactPosition } from "./venue-contact.js";
 export const TAGGED_SCENE_FORMAT = [
   "Use the turn's narration format when supplied. Otherwise, for a narration-only reply write plain prose, and when mixing narration, dialogue or effects use Narration: text or [speaker-id]: spoken text. Use one Scene beat per line. A unique displayed speaker name also works in brackets. Omit code fences.",
   "Every speaker line contains only the words that character says aloud. Write gestures, facial expressions, and descriptions of how they speak on separate narration lines. Keep unspoken thoughts out of speaker lines.",
-  "[speaker-id] [whisper recipient-id]: text and [speaker-id] [shout]: text are optional. Put an aside on its own speaker line immediately after its main line. Use this two-line form.\n[speaker-id]: I'll be there.\n[speaker-id] [aside]: If I can find my boots.",
+  "Wrap the spoken words in one pair of straight double quotes. Use curly quotes for any quotation within the speech. Omit the outer formatting quotes when citing the exact words.",
+  '[speaker-id] [whisper recipient-id]: "text" and [speaker-id] [shout]: "text" are optional. Put an aside immediately after its main line.\n[speaker-id]: "I\'ll be there."\n[speaker-id] [aside]: "If I can find my boots."',
   "Put each lasting proposal on its own [keep]: {…} or [command]: {…} line. These lines are private. Write any prose that asserts a lasting change as [!speaker-id]: text or Narration!: text immediately before its proposal.",
   "The game binds a proposal to the preceding beat. Commands get their anchor and default evidence from that beat. A keep may supply explicit evidence for other events.",
   "Do not repeat an outcome in other prose. Player movement and Village time come from the game. Show what people attempt and how they react.",
@@ -28,6 +29,7 @@ const actionPrefix = /^\s*!?\s*(action)(?=[ \t]+[+-]?\d)/iu;
 const quotedSpeakerHeader = /^([^:\r\n]{1,100}):\s*(["“].*["”])$/u;
 const namedSpeakerHeader = /^([^:\r\n]{1,100}):[ \t]+(\S.*)$/u;
 const quotedInlineAside = /^("[^"]+"|“[^“”]+”)[ \t]+\[aside\][ \t]+("[^"]+"|“[^“”]+”)$/u;
+const speechFrame = /^"((?:[^"\\]|\\.)+)"$/u;
 const privateNpcHandle = /\[((?:npc|new):[A-Za-z0-9_.:-]+)\]/gu;
 const npcHandle = /^(?:npc|new):[A-Za-z0-9_.:-]+$/u;
 const agendaTerms = agendaEvidence.omit({ actorId: true, kind: true });
@@ -93,6 +95,7 @@ export function decodeTaggedSceneReply(
   if (content.length > MODEL_JSON_MAX_CHARACTERS) return { value: null, issue: "reply_limits" };
   const scene = readset.source.scene;
   const authoritative = readset.authoritativeSceneBeats === true;
+  const spokenText = (text: string) => (readset.quotedTaggedSpeech ? (speechFrame.exec(text)?.[1] ?? text) : text);
   const followSpeech = (agrees: boolean, to: unknown, trespass: boolean) => {
     const room = scene.sceneAttendance?.layout?.find(({ id }) => id === to)?.name;
     if (!agrees) return to ? "I won't cross with you." : "I'll stop following here.";
@@ -575,7 +578,7 @@ export function decodeTaggedSceneReply(
             ? "Appointment offered."
             : work
               ? "Work proposed."
-              : text,
+              : spokenText(text),
         requires: requirements,
         ...(choice || work ? { targetId: "player" } : {}),
       };
@@ -779,12 +782,12 @@ export function decodeTaggedSceneReply(
     const [, main, aside] = match;
     available--;
     return [
-      { ...beat, text: main },
+      { ...beat, text: spokenText(main) },
       {
         id: asideId,
         kind: "dialogue",
         speakerId: beat.speakerId,
-        text: aside,
+        text: spokenText(aside),
         presentation: "aside",
         ...(beat.delivery ? { delivery: beat.delivery } : {}),
         ...(beat.targetId ? { targetId: beat.targetId } : {}),

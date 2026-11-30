@@ -170,8 +170,8 @@ await withBrowser({ close: server.stop }, async () => {
     await page.goto("http://villages.test/");
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     const composer = page.getByRole("textbox", { name: "Message at The Mill" });
-    const mainText = '"Hello there."';
-    const asideText = '"A word off to the side."';
+    const mainText = "Hello there.";
+    const asideText = "A word off to the side.";
     const mainDialogue = page.locator("p.marinara-capability-villages-chat-vn-text").filter({ hasText: mainText });
     const floatingAside = page.getByLabel("Asides", { exact: true }).getByText(asideText, { exact: true });
     async function expectFloatingAside() {

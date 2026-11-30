@@ -273,13 +273,13 @@ await runCase("packaged-scene/narration-and-speech", async () => {
   let calls = 0;
   host.model.chatComplete = async (messages: { content: string }[]) => {
     calls++;
-    assert.match(messages.at(-1)!.content, /Narration \[actors resident-id\]: .+\n\[resident-id\]: /u);
+    assert.match(messages.at(-1)!.content, /Narration \[actors resident-id\]: .+\n\[resident-id\]: "/u);
     return {
       finishReason: "stop",
       content: [
         `Narration [actors mara]: ${action}`,
-        `[mara]: ${speech}`,
-        `[mara] [whisper player]: ${whisper}`,
+        `[mara]: "${speech}"`,
+        `[mara] [whisper player]: "${whisper}"`,
         '[keep]: {"for":["unadmitted"],"class":"information","text":"An invalid optional update."}',
       ].join("\n"),
     };
