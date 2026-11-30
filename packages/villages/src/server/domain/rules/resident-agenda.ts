@@ -67,6 +67,8 @@ export function planRoutineDays(state: VillageState, now: Date): void {
     const today = agendaDateKey(now);
     const oldest = agendaDateKey(shiftAgendaDate(now, -AGENDA_WEEK_DAYS));
     for (const key of Object.keys(agenda.plannedDays)) if (key < oldest) delete agenda.plannedDays[key];
+    if (agenda.datedRestDays)
+      agenda.datedRestDays = agenda.datedRestDays.filter((key) => Object.hasOwn(agenda.plannedDays!, key));
     if (agenda.repairedDays) {
       agenda.repairedDays = agenda.repairedDays.filter(
         (key) => key >= today && Object.hasOwn(agenda.plannedDays!, key),

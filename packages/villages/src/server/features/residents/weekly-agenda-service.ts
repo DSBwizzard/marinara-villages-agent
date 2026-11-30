@@ -4,7 +4,7 @@ import type { readVillageLore } from "../../adapters/engine/lorebooks.js";
 import { admissionLoreContext } from "../../../shared/helpers/resident-admission.js";
 import { calendarAt } from "../../../shared/helpers/zoned-date.js";
 import type { Handler, Step } from "../../domain/models/background-model.js";
-import type { VillageState } from "../../domain/models/world.js";
+import type { VillageAgendaBlock, VillageState } from "../../domain/models/world.js";
 import { backgroundRevision } from "../../domain/rules/background-revision.js";
 import {
   agendaDateKey,
@@ -46,6 +46,7 @@ import {
   weeklyAgendaDue,
   weeklyAgendaSlots,
   weeklyAgendaVenues,
+  weeklyRestPlans,
   weeklyTrespassFits,
   weeklyVenueFits,
   type WeeklyAgendaChoice,
@@ -82,6 +83,7 @@ type Input = {
   distinctDailyActivities?: true;
   bootstrap?: { describe: boolean };
   rebuildDays?: true;
+  varyRest?: true;
   residents: Array<{
     id: string;
     incarnation: string;
@@ -125,6 +127,7 @@ function captureWeek(
   coverage = false,
   residents = state.villagers,
   rebuildDays = false,
+  varyRest = rebuildDays,
 ): Input {
   const days = Array.from({ length: AGENDA_WEEK_DAYS }, (_, index) => shiftAgendaDate(start, index));
   const daysByDate = new Map(days.map((day) => [agendaDateKey(day), day]));
@@ -135,25 +138,42 @@ function captureWeek(
     start: agendaDateKey(start),
     end: agendaDateKey(days.at(-1)!),
     ...(rebuildDays ? { rebuildDays: true as const } : {}),
+    ...(varyRest ? { varyRest: true as const } : {}),
     setting: [state.setting, state.worldRules].filter(Boolean).join("\n").trim().slice(0, 640),
     residents: residents.flatMap((resident) => {
       if (characterId !== undefined && resident.characterId !== characterId) return [];
       const agenda = resident.agenda;
       if (!agenda || agenda.personalizationPending) return [];
-      const slots = days.flatMap((day) =>
-        characterId === undefined &&
-        (coverage ? agendaReadyOn(agenda, agendaDateKey(day)) : agendaDateKey(day) <= preparedAgendaThrough(agenda))
-          ? []
-          : weeklyAgendaSlots(
-              agenda,
-              day,
-              resident.characterId,
-              rebuildDays,
-              rebuildDays && agendaDateKey(day) === current
-                ? agendaPlanningStart(agenda, day, today.getHours() * 60 + today.getMinutes())
-                : 0,
-            ),
+      const slotsFor = (day: Date, rest?: readonly VillageAgendaBlock[]) =>
+        weeklyAgendaSlots(
+          agenda,
+          day,
+          resident.characterId,
+          rebuildDays,
+          rebuildDays && agendaDateKey(day) === current
+            ? agendaPlanningStart(agenda, day, today.getHours() * 60 + today.getMinutes())
+            : 0,
+          rest,
+        );
+      const offeredDays = days.filter(
+        (day) =>
+          characterId !== undefined ||
+          (coverage ? !agendaReadyOn(agenda, agendaDateKey(day)) : agendaDateKey(day) > preparedAgendaThrough(agenda)),
       );
+      const dateSlots = offeredDays.map((day) => ({ day, unvaried: slotsFor(day) }));
+      const datedRest = varyRest
+        ? weeklyRestPlans(
+            agenda,
+            dateSlots
+              .filter(({ day, unvaried }) => agendaDateKey(day) > current && unvaried.length)
+              .map(({ day }) => day),
+            resident.characterId,
+          )
+        : undefined;
+      const slots = dateSlots.flatMap(({ day, unvaried }) => {
+        const rest = datedRest?.get(agendaDateKey(day));
+        return rest ? slotsFor(day, rest) : unvaried;
+      });
       if (!slots.length && !coverage) return [];
       const recent = [
         ...new Set(
@@ -700,7 +720,16 @@ export function createWeeklyAgenda(ports: {
         const { today } = agendaCoverage(state, ports.now());
         const start = calendarAt(today, input.start, 720);
         const refreshed = {
-          ...captureWeek(state, today, start, undefined, true, [resident], input.rebuildDays === true),
+          ...captureWeek(
+            state,
+            today,
+            start,
+            undefined,
+            true,
+            [resident],
+            input.rebuildDays === true,
+            input.varyRest === true,
+          ),
           coverage: true as const,
           distinctDailyActivities: true as const,
         };
@@ -1016,6 +1045,7 @@ export function createWeeklyAgenda(ports: {
             applyWeeklyAgenda(state, probe, now, plan.slots, result[index]!, {
               preserveDate,
               rebuild: input.rebuildDays,
+              varyRest: input.varyRest,
               todayAfter,
               onSettledDate: (date) => placed.add(date),
             });
@@ -1044,12 +1074,14 @@ export function createWeeklyAgenda(ports: {
             applyWeeklyAgenda(state, resident, now, plan.slots, result[index]!, {
               preserveThrough: preparedAgendaThrough(resident.agenda),
               rebuild: input.rebuildDays,
+              varyRest: input.varyRest,
             });
           } else {
             const probe = { ...resident, agenda: structuredClone(resident.agenda) };
             const placed = new Set<string>();
             applyWeeklyAgenda(state, probe, now, plan.slots, result[index]!, {
               rebuild: input.rebuildDays,
+              varyRest: input.varyRest,
               onSettledDate: (date) => placed.add(date),
             });
             if (

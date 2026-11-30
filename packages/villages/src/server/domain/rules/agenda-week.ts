@@ -153,7 +153,12 @@ function withRecurringRest(
   const windows = base.filter(
     (block) => (block.restKind || block.activity === "Sleeping") && !flexibleAgendaBlock(block),
   );
-  if (!windows.length || agenda.repairedDays?.includes(key)) return blocks;
+  if (
+    !windows.length ||
+    agenda.repairedDays?.includes(key) ||
+    (agenda.datedRestDays?.includes(key) && (agenda.plannedDays?.[key] || agenda.activeDay?.dateKey === key))
+  )
+    return blocks;
   let result = blocks;
   // Existing commitments keep their times when composing a dated plan with recurring sleep.
   const commitments = (agenda.reservations ?? []).filter((entry) => entry.dateKey === key && entry.source !== "work");

@@ -431,6 +431,16 @@ function coerceAgenda(value: unknown, preserveCapturedAgenda: boolean): VillageA
       .map(([key, blocks]) => [key, completeAgendaWeek({ Monday: blocks }, datedFallback).Monday!]),
   );
   const manualWeek = asRecord(raw.manualWeek);
+  if (Array.isArray(raw.datedRestDays)) {
+    const days = [
+      ...new Set(
+        raw.datedRestDays.filter(
+          (key): key is string => typeof key === "string" && Object.hasOwn(agenda.plannedDays!, key),
+        ),
+      ),
+    ];
+    if (days.length) agenda.datedRestDays = days;
+  }
   if (typeof raw.starterWeekFrom === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.starterWeekFrom))
     agenda.starterWeekFrom = raw.starterWeekFrom;
   if (typeof raw.starterWeekThrough === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.starterWeekThrough))
