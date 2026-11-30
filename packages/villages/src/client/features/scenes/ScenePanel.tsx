@@ -273,7 +273,7 @@ export function RoomPanel({
   movementZones: SceneMoveZone[];
   movementPositions?: ZoneLayout;
   movementLighting?: "day" | "night";
-  onMovementTarget: (id: string, trespass?: boolean, companions?: string[]) => void;
+  onMovementTarget: (id: string, trespass?: boolean) => void;
   onTravel?: () => void;
   currentZoneLabel: string;
 }) {

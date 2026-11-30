@@ -11,7 +11,6 @@ import {
 import { operationSummary } from "../../adapters/operations/operation-context.js";
 
 import { badRequest } from "../../domain/rules/errors.js";
-import { readMovementCompanions } from "../../domain/rules/scene-trespass.js";
 import { publicSceneChanges } from "../../domain/rules/scene-public.js";
 import { readVenueOperation } from "../../jobs/venue-coordinator.js";
 import { assertFoundedVillageReady } from "../founding/preparation.js";
@@ -69,7 +68,6 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
       zoneId?: unknown;
       expectedSceneRevision?: unknown;
       travel?: { sourceId?: unknown; offerId?: unknown };
-      follow?: unknown;
     };
   }>("/rooms", async (request, reply) => {
     try {
@@ -89,7 +87,6 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
           request.body?.expectedSceneRevision === undefined
             ? undefined
             : readSceneRevision(request.body.expectedSceneRevision),
-          request.body?.follow === true,
         ),
       };
     } catch (error) {
@@ -104,8 +101,6 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
       retryOfAttemptId?: string;
       operationId?: unknown;
       trespass?: unknown;
-      companions?: unknown;
-      follow?: unknown;
     };
   }>("/rooms/zone", async (request, reply) => {
     try {
@@ -117,8 +112,6 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
           request.body?.retryOfAttemptId,
           request.body?.operationId === undefined ? undefined : readSubmissionId(request.body.operationId),
           request.body?.trespass === true,
-          readMovementCompanions(request.body?.companions),
-          request.body?.follow === true,
         ),
       };
     } catch (error) {

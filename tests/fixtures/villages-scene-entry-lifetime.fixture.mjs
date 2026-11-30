@@ -174,7 +174,6 @@ root.render(window.strict?<StrictMode><Harness/></StrictMode>:<Harness/>);
         assert.deepEqual(f.requests[0].body, {
           venueId: "other",
           zoneId: "private-room",
-          follow: true,
           ...(initial === null ? {} : { expectedSceneRevision: 0 }),
         });
         assert.deepEqual(f.requests[1].body, { sessionId: "A-new" });
@@ -202,7 +201,6 @@ root.render(window.strict?<StrictMode><Harness/></StrictMode>:<Harness/>);
           assert.deepEqual(f.requests[0].body, {
             sessionId: "A",
             zoneId: "exterior",
-            follow: true,
             expectedSceneRevision: 0,
           });
         if (kind === "greet") assert.deepEqual(f.requests[0].body, { sessionId: "A" });

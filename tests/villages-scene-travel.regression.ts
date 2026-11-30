@@ -1036,7 +1036,7 @@ await runCase("scene-travel/named-companions", async () => {
       zoneId: "foyer",
       operationId: "go-to-foyer",
       expectedSceneRevision: session.sceneRevision,
-      follow: true,
+      companions: ["iris"],
     });
     assert.equal(moved.statusCode, 200, moved.body);
     const after = moved.json().session;

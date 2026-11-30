@@ -82,16 +82,7 @@ assert.throws(() => sceneResend(interruptedMove, { zoneId: "exterior" }, "new"),
 assert.throws(
   () => sceneResend(interruptedMove, { zoneId: "common", follow: true }, "new"),
   /Recover the saved request/,
-  "An old failed move keeps its original party until explicitly recovered",
-);
-const partyMove = { ...interruptedMove, input: { zoneId: "common", companions: ["b", "a"] } };
-assert.deepEqual(sceneResend(partyMove, { zoneId: "common", companions: ["a", "b"] }, "new"), {
-  submissionId: "original",
-  retryOfAttemptId: "attempt",
-});
-assert.throws(
-  () => sceneResend(partyMove, { zoneId: "common", companions: ["a"] }, "new"),
-  /Recover the saved request/,
+  "A Move cannot reuse an operation admitted under different input",
 );
 assert.throws(
   () => sceneResend(interruptedMove, { mode: "chat", message: "Hello" }, "new"),
