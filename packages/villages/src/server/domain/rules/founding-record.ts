@@ -74,7 +74,7 @@ export function parsePlace(value: unknown): VillageVenue {
     id,
     name,
     form,
-    description,
+    description: zones[0].description,
     layoutVersion: 1,
     zones,
     spaces: zones.filter((zone) => zone.kind !== "exterior" && zone.kind !== "personal"),

@@ -16,6 +16,7 @@ export function ZoneImageControls({
   disabled,
   canGenerate = true,
   editable = true,
+  confirmRemove = false,
   onGenerate,
   onUpload,
   onRemove,
@@ -26,6 +27,7 @@ export function ZoneImageControls({
   disabled?: boolean;
   canGenerate?: boolean;
   editable?: boolean;
+  confirmRemove?: boolean;
   onGenerate(): void;
   onUpload(file: File): void;
   onRemove(): void;
@@ -33,6 +35,8 @@ export function ZoneImageControls({
 }) {
   const upload = useRef<HTMLInputElement>(null);
   const [fullImage, setFullImage] = useState<string | null>(null);
+  const [removingImage, setRemovingImage] = useState<string>();
+  const confirmingRemoval = confirmRemove && editable && !!removingImage && removingImage === imageUrl;
   return (
     <section className={`${P}-zone-artwork`} aria-label="Zone image">
       <h3>Image</h3>
@@ -50,8 +54,12 @@ export function ZoneImageControls({
         <button type="button" disabled={!imageUrl} onClick={() => setFullImage(imageUrl ?? null)}>
           View fullsize
         </button>
-        {editable && (
-          <button type="button" disabled={disabled || !imageUrl} onClick={onRemove}>
+        {editable && !confirmingRemoval && (
+          <button
+            type="button"
+            disabled={disabled || !imageUrl}
+            onClick={confirmRemove ? () => setRemovingImage(imageUrl) : onRemove}
+          >
             Remove image
           </button>
         )}
@@ -70,6 +78,25 @@ export function ZoneImageControls({
           }}
         />
       </div>
+      {confirmingRemoval && (
+        <div className="repair-local-actions" role="group" aria-label="Remove this image?">
+          <span>Remove this image?</span>
+          <button type="button" onClick={() => setRemovingImage(undefined)}>
+            Keep image
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            data-destructive="true"
+            onClick={() => {
+              setRemovingImage(undefined);
+              onRemove();
+            }}
+          >
+            Remove image
+          </button>
+        </div>
+      )}
       {children}
       {fullImage && (
         <ModalDialog title={name} className={`${P}-zone-image-viewer`} onClose={() => setFullImage(null)}>

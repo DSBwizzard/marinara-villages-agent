@@ -19,7 +19,7 @@ import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
 import { narrationProtectionFingerprint } from "./narration-context.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
-import { prepareNarrationKeep } from "./narration-keep.js";
+import { prepareNarrationKeep, witnessedSceneKeep } from "./narration-keep.js";
 import {
   assertNarrationSourceOrder,
   bindNarrationReceipt,
@@ -38,6 +38,7 @@ import type { ContactMove } from "./venue-contact.js";
 import { contactPosition } from "./venue-contact.js";
 import { episodeContextActors, episodeContextRooms, sceneEpisodeId } from "./episode-sources.js";
 import { activeNarrativeConditions } from "./narrative-environment.js";
+import { SCENE_ZONE_FOLLOW_UP_PREFIX } from "./scene-narrative.js";
 import {
   applySceneAppointment,
   assertFreshAppointmentDecision,
@@ -71,6 +72,7 @@ const roomNoteFields = new Set(["id", "for", "text", "source", "requires", "inde
 const roomFactFields = new Set([
   ...roomNoteFields,
   "replace",
+  "before",
   "visibility",
   "knownBy",
   "expiresInMinutes",
@@ -577,8 +579,13 @@ export function acceptNarrationContinuity(
         !roomArray || Object.keys(note).every((field) => roomFactFields.has(field)),
         ACTOR_MEMORY_TARGETS_ROOM,
       );
+      const proposal = roomArray
+        ? { ...note, for: "room" }
+        : readset.recordedWitnessKeeps && note.for === "witnesses"
+          ? witnessedSceneKeep(note, source)
+          : raw;
       const keep = prepareNarrationKeep(
-        roomArray ? { ...note, for: "room" } : raw,
+        proposal,
         index,
         state.continuity,
         admission,
@@ -890,7 +897,12 @@ export function acceptNarrationContinuity(
           continuity = next;
         }
         const receipt = native.receipts[id];
-        if (receipt && ["circumstance", "access"].includes(receipt.kind) && receipt.witnesses.length) {
+        if (
+          receipt &&
+          ["circumstance", "access"].includes(receipt.kind) &&
+          receipt.witnesses.length &&
+          !receipt.targetId.startsWith(SCENE_ZONE_FOLLOW_UP_PREFIX)
+        ) {
           const evidence = bindNarrationSource("native:" + id, source);
           continuity = applyContinuityWrite(
             continuity,

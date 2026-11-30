@@ -15,8 +15,8 @@ export const TAGGED_SCENE_FORMAT = [
   "Use the turn's narration format when supplied. Otherwise, for a narration-only reply write plain prose, and when mixing narration, dialogue or effects use Narration: text or [speaker-id]: spoken text. Use one Scene beat per line. A unique displayed speaker name also works in brackets. Omit code fences.",
   "Every speaker line contains only the words that character says aloud. Write gestures, facial expressions, and descriptions of how they speak on separate narration lines. Keep unspoken thoughts out of speaker lines.",
   "[speaker-id] [whisper recipient-id]: text and [speaker-id] [shout]: text are optional. Put an aside on its own speaker line immediately after its main line. Use this two-line form.\n[speaker-id]: I'll be there.\n[speaker-id] [aside]: If I can find my boots.",
-  "Put each lasting proposal on its own [keep]: {…} or [command]: {…} line. These lines are private. Write any prose that asserts a lasting change as [!speaker-id]: text or Narration!: text immediately before its proposal.",
-  "The game binds a proposal to the preceding beat. Commands get their anchor and default evidence from that beat. A keep may supply explicit evidence for other events.",
+  "Put each lasting proposal on its own private [keep]: {…} or [command]: {…} line. Put a Zone edit right after the Narration beat that shows the lasting result and before any reactions. Let that beat supply its source. Mark other asserted outcomes with [!speaker-id]: or Narration!: before the proposal.",
+  "The preceding beat supplies the anchor and default evidence. Cite the exact excerpt for actor memories that depend on the player's own words or actions.",
   "Do not repeat an outcome in other prose. Player movement and Village time come from the game. Show what people attempt and how they react.",
 ].join("\n");
 
@@ -311,12 +311,21 @@ export function decodeTaggedSceneReply(
         id = suppliedId;
       ids.add(id);
       const requires = proposal?.requires;
+      const witnessedKeep = readset.recordedWitnessKeeps && control === "keep" && proposal?.for === "witnesses";
       const invalid =
         (suppliedId !== undefined && id !== suppliedId) ||
+        (witnessedKeep && proposal.source !== undefined) ||
         (requires !== undefined &&
           (!Array.isArray(requires) || requires.length > 8 || !requires.every(isEffectLabel))) ||
         (proposal?.independent !== undefined && proposal.independent !== true);
-      const effect: Record<string, unknown> = proposal && !invalid ? { ...proposal, id } : { id };
+      const zoneOutcome =
+        control === "keep" &&
+        proposal?.for === "room" &&
+        proposal.visibility !== "concealed" &&
+        anchor?.kind === "narration" &&
+        !!anchor.text;
+      const effect: Record<string, unknown> =
+        proposal && !invalid ? { ...proposal, id } : zoneOutcome ? { id, for: "room" } : { id };
       const crossing = control === "command" && (effect.type === "move" || effect.type === "depart");
       if (pendingCrossing && !crossing) break;
       if (anchor && nativeAnchors.has(anchor) && !crossing && !(control === "command" && effect.type === "npc.admit"))
@@ -339,7 +348,7 @@ export function decodeTaggedSceneReply(
         (control !== "keep" || slot.kind !== "offer" || slot.actorId !== anchor.speakerId)
       )
         continue;
-      if (anchor && anchor !== actionAnchor && (control === "command" || marked)) bind(anchor, id);
+      if (anchor && anchor !== actionAnchor && (control === "command" || marked || zoneOutcome)) bind(anchor, id);
       if (authoritative && crossing && anchor?.kind === "narration") {
         if (!readset.groundedEntrance) {
           const name = scene.participants.find(({ characterId }) => characterId === effect.who)?.name ?? "Someone";
@@ -385,7 +394,7 @@ export function decodeTaggedSceneReply(
         effect.source ??= [
           {
             segment: anchor.id,
-            ...(anchor.kind === "narration" ? { perceive: { kind: "seen", by: ["player"] } } : {}),
+            ...(anchor.kind === "narration" && !witnessedKeep ? { perceive: { kind: "seen", by: ["player"] } } : {}),
           },
         ];
       }
@@ -795,7 +804,7 @@ export function decodeTaggedSceneReply(
   return { value: { ...raw, segments: recovered }, ...(recovered.length > playable.length ? { repaired: true } : {}) };
 }
 
-/** A failed crossing also invalidates later prose written against the tentative positions. */
+/** Later prose can assume a crossing or a visible Zone outcome succeeded. */
 export function pruneTaggedSceneReply(
   raw: Record<string, unknown>,
   failed: Set<string>,
@@ -807,6 +816,9 @@ export function pruneTaggedSceneReply(
   const segments = (raw.segments as Beat[]) ?? [];
   const visit = asRecord(raw.visit);
   const excluded = new Set(failed);
+  const zoneUpdates = new Set(
+    keep.filter((row) => row.for === "room" && row.visibility !== "concealed").map((row) => row.id),
+  );
   const losesSource = (row: Record<string, unknown>, visible: Set<string>) =>
     Array.isArray(row.source) &&
     row.source.some((ref) => {
@@ -824,13 +836,18 @@ export function pruneTaggedSceneReply(
       if (!validAnchors.has(String(row.at)) || losesSource(row, validAnchors)) excluded.add(String(row.id));
     for (const row of keep) if (losesSource(row, validAnchors)) excluded.add(String(row.id));
     if (raw.visit && !validAnchors.has(String(visit.segment))) excluded.add("scene-visit");
-    cut = segments.findIndex((beat) =>
-      commands.some(
-        (row) =>
-          row.at === beat.id &&
-          excluded.has(String(row.id)) &&
-          (row.type === "move" || row.type === "depart" || (row.type === undefined && beat.kind === "narration")),
-      ),
+    cut = segments.findIndex(
+      (beat) =>
+        (beat.kind === "narration" && beat.requires.some((id) => zoneUpdates.has(id) && excluded.has(id))) ||
+        commands.some(
+          (row) =>
+            row.at === beat.id &&
+            excluded.has(String(row.id)) &&
+            (row.type === "move" ||
+              row.type === "depart" ||
+              row.type === "zone.follow-up" ||
+              (row.type === undefined && beat.kind === "narration")),
+        ),
     );
     const next = retained.filter(
       (beat) => (cut < 0 || segments.indexOf(beat) < cut) && !beat.requires.some((id) => excluded.has(id)),

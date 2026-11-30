@@ -14,6 +14,7 @@ import type { VenueScene } from "../packages/villages/src/server/domain/models/s
 import { resolveZoneLayout, zoneLayoutKey } from "../packages/villages/src/shared/helpers/zone-layout.js";
 import { materializeConnections } from "../packages/villages/src/shared/helpers/zone-contact.js";
 import { venueZones } from "../packages/villages/src/server/domain/rules/venue-zones.js";
+import { addRoomRepairRecords } from "../packages/villages/src/server/domain/rules/repair-rooms.js";
 
 // Synthetic independent stores; no Engine runtime, host bindings or providers.
 function fixture(name: string) {
@@ -227,6 +228,11 @@ async function main() {
     commands.renameVillageZone("venue", "restricted", { name: "Studio", description: "replacement" }),
   );
   await assert.rejects(() => commands.updateVillageVenue("venue", { description: "replacement" }), /Project/);
+  editVenue.zones[0].overview = "A workshop in a covered arcade.";
+  assert.deepEqual(
+    addRoomRepairRecords(edits.state).find((record) => record.location.zoneId === "restricted")?.source,
+    ["Previous Zone overview: A workshop in a covered arcade."],
+  );
   editVenue.zones.push({ ...structuredClone(beforeRename), id: "exterior", kind: "exterior", name: "Exterior" });
   await commands.renameVillageZone("venue", "exterior", { name: "Front door" });
   assert.equal(

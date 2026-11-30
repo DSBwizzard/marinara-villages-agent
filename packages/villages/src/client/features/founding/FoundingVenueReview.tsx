@@ -63,6 +63,7 @@ export function FoundingVenueReview({
                   name: zone.name,
                   purpose: zone.purpose,
                   description: zone.description,
+                  overview: zone.overview,
                   ...(zone.dayNight === undefined ? {} : { dayNight: zone.dayNight }),
                   connectedTo: [...new Set([...(old.connectedTo ?? []), ...(zone.connectedTo ?? [])])],
                 }

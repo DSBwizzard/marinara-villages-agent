@@ -709,7 +709,7 @@ export function RoomPanel({
       data-open={open ? "true" : "false"}
       data-ended={ended ? "true" : "false"}
       data-opening-error={room.status === "opening" && !!error ? "true" : "false"}
-      aria-label={`${room.area === "outside" ? "Outside" : "Inside"} ${room.placeName}`}
+      aria-label={currentZoneLabel + " at " + room.placeName}
     >
       {/*
         Who is here, said once in words.
@@ -736,9 +736,7 @@ export function RoomPanel({
             <span className={`${ELEMENT_TAG}-chat-vignette`} />
           </>
         ) : (
-          <span className={`${ELEMENT_TAG}-chat-scene-placeholder`}>
-            {room.area === "outside" ? "Exterior not drawn yet" : "Interior / space not drawn yet"}
-          </span>
+          <span className={`${ELEMENT_TAG}-chat-scene-placeholder`}>Zone artwork not drawn yet</span>
         )}
       </div>
 

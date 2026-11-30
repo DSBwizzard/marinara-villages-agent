@@ -83,7 +83,7 @@ export function foundingVenueIssues(venues: readonly VillageVenue[], existing = 
       add("placement", "Place this Venue on the map.");
     if (!venue.name.trim()) add("name", "Add a Venue name.");
     if (!venue.form?.trim()) add("form", "Describe what this place looks like.");
-    if (!venue.description.trim()) add("description", "Describe the Exterior.", "exterior");
+    if (!venue.description.trim()) add("description", "Describe the Entrance.", "exterior");
     if (!existing && venue.layoutVersion === 1 && !venue.layout) add("layout", "Choose the Venue’s Zones.");
     if (
       (venue.residentIds ?? []).some((id) =>
@@ -99,7 +99,7 @@ export function foundingVenueIssues(venues: readonly VillageVenue[], existing = 
         if (!zone.purpose?.trim()) add("zone-purpose", "Describe what the Zone is used for.", zone.id);
       }
       if ((!existing || !privateZone) && !zone.description.trim())
-        add("zone-appearance", "Describe the Zone appearance.", zone.id);
+        add("zone-appearance", "Describe the Zone.", zone.id);
       if (privateZone && !zone.access && !zone.ownerId && !zone.controllerIds?.length)
         add("controller", "Choose a controller for this Zone.", zone.id);
     }

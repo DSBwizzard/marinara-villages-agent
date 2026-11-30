@@ -126,6 +126,26 @@ export function narrationSceneNotices(
   if (!episode.continuityVersionIds.length) return [...notices.values()];
 
   const accepted = new Set(episode.continuityVersionIds);
+  const room = episode.room;
+  if (
+    room &&
+    state.continuity.versions.some(
+      (version) =>
+        accepted.has(version.id) &&
+        version.room?.visibility === "observable" &&
+        version.id === continuityVersionId(state.seed, version.operationId, room) &&
+        version.sources.some(
+          (source) =>
+            source.episodeId === episode.id &&
+            source.kind === "observation" &&
+            !blocked.has(continuitySourceUnit(source)) &&
+            source.perceptions.some(({ actorId, channel }) => actorId === player.id && channel === "sight"),
+        ),
+    )
+  ) {
+    const id = "notice:" + memoryHash([episode.id, "zone", room]);
+    notices.set(id, { id, kind: "venue", text: "Zone changed" });
+  }
   const views = continuityViews(state.continuity, player, episode.acceptedAt, blocked);
   for (const view of views) {
     const { version } = view;

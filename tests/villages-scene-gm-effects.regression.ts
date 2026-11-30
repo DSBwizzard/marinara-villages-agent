@@ -1,4 +1,4 @@
-// Test cases: gm-effects/npc, gm-effects/project-chat, gm-effects/project-leave, gm-effects/project-greet, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish
+// Test cases: gm-effects/npc, gm-effects/project-chat, gm-effects/project-leave, gm-effects/project-greet, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish, gm-effects/tagged-crossing-and-lasting-changes, gm-effects/tagged-zone-rejection, gm-effects/witnesses-and-zone-follow-up
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -9,9 +9,21 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import { continuityViews, continuityGuidesHolder } from "../packages/villages/src/server/domain/rules/continuity.js";
 import { continuityWishes } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
-import { ensureNarrative, admitNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
+import {
+  ensureNarrative,
+  admitNarrative,
+  admitDueWorldDevelopment,
+  applyNarrativeDevelopment,
+} from "../packages/villages/src/server/domain/rules/narrative-development.js";
+import { backgroundRevision } from "../packages/villages/src/server/domain/rules/background-revision.js";
+import {
+  captureVisitedZone,
+  knownZoneStatuses,
+} from "../packages/villages/src/server/domain/rules/zone-observation.js";
+import { returnCatchupOpportunities } from "../packages/villages/src/server/domain/rules/return-catchup-opportunities.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
+import type { VillageVenue } from "../packages/villages/src/shared/contracts/village.js";
 import { currentRoomViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import {
   observableRoomDescription,
@@ -188,6 +200,329 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     assert(!resident.some((text) => text.includes("meet by the pond")));
     assert(!views(world, "player").some(({ version }) => version.text === wish));
     assert.equal(calls, 3);
+  } finally {
+    await host.stop();
+  }
+});
+
+await runCase("gm-effects/tagged-crossing-and-lasting-changes", async () => {
+  const host = await packagedSceneServer();
+  try {
+    const read = () => createVillageRepository(() => host.documents as any).readAuthority({ memories: true });
+    const before = await read();
+    const room = { kind: "room" as const, placeId: "mill", zoneId: "common" };
+    const [bench] = currentRoomViews(before.continuity, before.episodes, room, before.foundedAt);
+    const promise = "I promise to bring you a cushion tomorrow.";
+    const crossing = (to: string) => ["Narration!:", "[command]: " + JSON.stringify({ type: "move", who: "mara", to })];
+    let calls = 0;
+    host.model.chatComplete = async (messages, options) => {
+      assert.equal(options?.responseFormat, undefined);
+      assert(++calls <= 2, "each Scene exchange makes one GM request");
+      const reply = crossing(calls === 1 ? "exterior" : "common");
+      if (calls === 2) {
+        const target = messages
+          .flatMap(({ content }) => content.split("\n"))
+          .filter((line) => line.startsWith('{"roomEntry":'))
+          .map((line) => JSON.parse(line).roomEntry)
+          .find(({ text }) => text === bench.version.text);
+        assert(target, "the exact saved Zone detail is available for editing");
+        reply.push(
+          `[!mara]: ${promise}`,
+          "[keep]: " + JSON.stringify({ for: ["mara", "player"], owner: "mara", class: "commitment", text: promise }),
+          "Narration: Mara repositions the bench beside the window.",
+          "[keep]: " +
+            JSON.stringify({
+              for: "room",
+              replace: target.id,
+              before: "against a plaster wall",
+              text: "beside the window",
+            }),
+        );
+      }
+      return { content: reply.join("\n"), finishReason: "stop", usage: { inputTokens: 10, outputTokens: 10 } };
+    };
+    const send = async (submissionId: string, message: string, arrival: string) => {
+      const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      assert.equal(active.statusCode, 200, active.body);
+      const response = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId,
+          message,
+          mode: "chat",
+          expectedSceneRevision: host.scene().sceneRevision,
+        },
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      const scene = host.scene();
+      assert.equal(scene.accompanying?.find(({ characterId }) => characterId === "mara")?.zoneId, arrival);
+      assert.equal(scene.submissions.at(-1)?.acceptance.status, "applied");
+      assert.deepEqual(scene.submissions.at(-1)?.acceptance.rejected, []);
+      return read();
+    };
+    const moved = await send("routine-crossing", '"I’ll stay here while you check the entrance."', "exterior");
+    assert.deepEqual(views(moved, "mara"), views(before, "mara"), "the crossing needs no extra memory");
+    assert.equal(moved.episodes.records.at(-1)?.commandReceipts.length, 1);
+    assert.equal(calls, 1);
+
+    const saved = await send("promise-and-zone-edit", '"Mara, come back when you’re done."', "common");
+    const episode = saved.episodes.records.at(-1)!;
+    assert.equal(calls, 2);
+    for (const id of ["mara", "player"]) {
+      const commitment = views(saved, id).find(({ version }) => version.text === promise)?.version;
+      assert.equal(commitment?.class, "commitment");
+      assert(commitment.sources.some(({ excerpt }) => excerpt === promise));
+    }
+    assert.equal(
+      observableRoomDescription(saved, "mill", "common", episode.capturedAt),
+      "A wooden bench stands beside the window.",
+    );
+    assert(
+      host
+        .scene()
+        .submissions.at(-1)
+        ?.recordEvents?.some(({ text }) => text === "Zone changed"),
+    );
+  } finally {
+    await host.stop();
+  }
+});
+
+await runCase("gm-effects/tagged-zone-rejection", async () => {
+  const host = await packagedSceneServer();
+  try {
+    const input = "I jostle the lantern stand beside the bench.";
+    const prefix = "Mara looks up from her book.";
+    const damage = "The bench is left with a charred edge.";
+    const reaction = "We should sand that scorch mark down tomorrow.";
+    const update = {
+      for: "room",
+      text: damage,
+      source: [{ input, ground: { kind: "visible-action", to: ["player"] } }],
+    };
+    const replies = [
+      ["Narration: The lantern wobbles, but Mara steadies it before it spills."],
+      [`Narration: ${prefix}`, `Narration: ${damage}`, "[keep]: " + JSON.stringify(update), `[mara]: ${reaction}`],
+      [`Narration: ${damage}`, "[keep]: " + JSON.stringify({ ...update, independent: false })],
+    ];
+    let calls = 0;
+    host.model.chatComplete = async () => ({
+      content: replies[calls++].join("\n"),
+      finishReason: "stop",
+      usage: { inputTokens: 10, outputTokens: 10 },
+    });
+    const send = async (submissionId: string) => {
+      const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      assert.equal(active.statusCode, 200, active.body);
+      return host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId,
+          message: input,
+          mode: "chat",
+          expectedSceneRevision: active.json().session.sceneRevision,
+        },
+      });
+    };
+    const nearMiss = await send("lantern-near-miss");
+    assert.equal(nearMiss.statusCode, 200, nearMiss.body);
+    assert.match(nearMiss.body, /Mara steadies it before it spills/u);
+    assert.deepEqual(host.scene().submissions.at(-1)?.acceptance.rejected, []);
+    const denied = await send("unverified-zone-change");
+    assert.equal(denied.statusCode, 200, denied.body);
+    assert(denied.body.includes(prefix));
+    assert(!denied.body.includes(damage) && !denied.body.includes(reaction));
+    const turn = host.scene().submissions.at(-1)!;
+    assert.match(turn.acceptance.rejected[0]?.reason, /room condition needs an actual outcome/u);
+    assert(!turn.recordEvents?.some(({ text }) => text === "Zone changed"));
+
+    const empty = await send("malformed-zone-change");
+    assert.equal(empty.statusCode, 502, empty.body);
+    assert.equal(calls, 3, "rejecting and trimming never makes a second model request");
+    const scene = host.scene();
+    assert(!scene.lines.some(({ content }) => content.includes(damage) || content.includes(reaction)));
+    const world = await createVillageRepository(() => host.documents as any).readAuthority({ memories: true });
+    assert.equal(
+      observableRoomDescription(world, "mill", "common", turn.at),
+      "A wooden bench stands against a plaster wall.",
+    );
+  } finally {
+    await host.stop();
+  }
+});
+
+await runCase("gm-effects/witnesses-and-zone-follow-up", async () => {
+  const host = await packagedSceneServer({
+    configure(world) {
+      const mara = world.villagers[0];
+      world.villagers.push({
+        ...mara,
+        characterId: "bryn",
+        incarnation: "bryn:packaged",
+        cardSnapshot: { ...mara.cardSnapshot, id: "bryn", name: "Bryn" },
+      });
+    },
+    configureScene(scene) {
+      const bryn = { characterId: "bryn", zoneId: "common", name: "Bryn", doing: "Sorting tools" };
+      scene.participants.push(bryn);
+      scene.activeIds.push(bryn.characterId);
+      scene.accompanying!.push(bryn);
+      scene.sceneAttendance!.occupants.push(bryn);
+    },
+  });
+  try {
+    const fact = "The wool shipment is due on Friday.";
+    const secondFact = "The mill closes early on Mondays.";
+    const summary = "Workers cleared the aisle. The loose awning still hung over the stall.";
+    const title = "Loose awning";
+    const damage = "The north stall has a bent awning support.";
+    let situationId = "";
+    let calls = 0;
+    host.model.chatComplete = async (messages) => {
+      const prompt = messages.map(({ content }) => content).join("\n");
+      const reply =
+        ++calls === 1
+          ? [
+              `[mara] [whisper player]: ${fact}`,
+              "[keep]: " + JSON.stringify({ for: "witnesses", text: fact }),
+              `[mara]: ${secondFact}`,
+              "[keep]: " + JSON.stringify({ for: "witnesses", text: secondFact }),
+              "Narration: The north stall's awning support bends and the fabric drops into the aisle. Workers pull the crates clear, then stop to assess the loose awning.",
+              "[keep]: " + JSON.stringify({ for: "room", text: damage }),
+              "[command]: " + JSON.stringify({ type: "zone.follow-up", title, summary, status: "active" }),
+            ]
+          : [
+              "Narration: Workers take down the loose awning and stack the canvas beside the stall.",
+              "[command]: " +
+                JSON.stringify({
+                  type: "zone.follow-up",
+                  situationId,
+                  title,
+                  summary: "Workers took down the loose awning.",
+                  status: "resolved",
+                }),
+            ];
+      if (calls === 2) assert(prompt.includes(situationId) && prompt.includes(summary));
+      return { content: reply.join("\n"), finishReason: "stop", usage: { inputTokens: 10, outputTokens: 10 } };
+    };
+    const send = async (submissionId: string, message: string) => {
+      const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      assert.equal(active.statusCode, 200, active.body);
+      const response = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId,
+          message,
+          mode: "chat",
+          expectedSceneRevision: active.json().session.sceneRevision,
+        },
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.deepEqual(host.scene().submissions.at(-1)?.acceptance.rejected, []);
+      return createVillageRepository(() => host.documents as any).readAuthority({ memories: true });
+    };
+    const saved = await send("witnesses-and-open-zone", "I talk with Mara and look towards the stall.");
+    assert.equal(calls, 1);
+    for (const actor of ["mara", "player", "bryn"]) {
+      assert.equal(
+        views(saved, actor).some(({ version }) => version.text === fact),
+        actor !== "bryn",
+      );
+      assert(views(saved, actor).some(({ version }) => version.text === secondFact));
+    }
+    const [open] = saved.narrative!.situations;
+    situationId = open.id;
+    assert.equal(open.status, "active");
+    assert.equal(open.summary, summary);
+    assert.equal(saved.narrative!.conditions.length, 0);
+    assert(observableRoomDescription(saved, "mill", "common", open.updatedAt).includes(damage));
+    assert(!observableRoomDescription(saved, "mill", "common", open.updatedAt).includes(summary));
+    const snapshot = await host.app.inject({ method: "GET", url: "/api/villages" });
+    assert.equal(snapshot.statusCode, 200);
+    const publicVenue: VillageVenue = snapshot.json().settings.venues[0];
+    const current = publicVenue.zones!.find(({ id }) => id === "common")!;
+    assert.deepEqual(current.statuses, [{ id: situationId, text: summary }]);
+    assert(current.description.includes(damage));
+    assert(!current.description.includes(summary));
+    const from = Date.parse(open.updatedAt) + 1;
+    const catchUp = (world: VillageState) =>
+      returnCatchupOpportunities(world, new Date(from), new Date(from + 3 * 3_600_000), 2, false).opportunities;
+    const opportunity = catchUp(saved).find(({ kind, zoneId }) => kind === "world" && zoneId === "common");
+    assert(opportunity);
+    const offscreen = await createVillageRepository(() => host.documents as any).readAuthority({ memories: true });
+    const grant = admitDueWorldDevelopment(offscreen, opportunity.startsAt, opportunity.id);
+    assert(grant?.situations.some(({ id }) => id === situationId));
+    offscreen.narrative!.claims = [
+      {
+        id: grant.id,
+        attemptId: grant.sourceId,
+        venueId: "mill",
+        zoneId: "common",
+        fingerprint: backgroundRevision(grant),
+      },
+    ];
+    const ongoing = structuredClone(offscreen);
+    applyNarrativeDevelopment(ongoing, grant, {
+      severity: "gentle",
+      occurrence: "The crew is still working on the awning.",
+      situation: {
+        scope: "zone",
+        id: situationId,
+        expectedRevision: open.revision,
+        title,
+        summary: "The crew expects to finish after dark.",
+        status: "active",
+      },
+      room: [],
+      conditions: [],
+      weather: null,
+    });
+    const ongoingVenue = ongoing.venues[0],
+      ongoingZone = ongoingVenue.zones!.find(({ id }) => id === "common")!;
+    ongoingZone.observed = captureVisitedZone(ongoing, ongoingVenue, ongoingZone, grant.at);
+    assert.deepEqual(knownZoneStatuses(ongoingZone, grant.at), [
+      { id: situationId, text: summary, lastObserved: true },
+    ]);
+    applyNarrativeDevelopment(offscreen, grant, {
+      severity: "gentle",
+      occurrence: "The aisle lies clear beside the stall.",
+      situation: {
+        scope: "zone",
+        id: situationId,
+        expectedRevision: open.revision,
+        title,
+        summary: "The awning lies folded beside the stall.",
+        status: "resolved",
+      },
+      room: [{ text: "The folded awning lies beside the north stall." }],
+      conditions: [],
+      weather: null,
+    });
+    assert.equal(offscreen.narrative!.situations[0]?.status, "resolved");
+    assert(
+      observableRoomDescription(offscreen, "mill", "common", grant.at).includes(
+        "The folded awning lies beside the north stall.",
+      ),
+    );
+    const venue = offscreen.venues[0],
+      zone = venue.zones!.find(({ id }) => id === "common")!;
+    assert.deepEqual(knownZoneStatuses(zone, grant.at), [{ id: situationId, text: summary }]);
+    zone.observed = captureVisitedZone(offscreen, venue, zone, grant.at);
+    assert.equal(knownZoneStatuses(zone, grant.at), undefined);
+    assert(zone.observed.description.includes("The folded awning lies beside the north stall."));
+    const resolved = await send("resolve-zone-follow-up", "I check what happened to the awning.");
+    assert.equal(calls, 2, "save and resolution each use one GM reply");
+    assert.deepEqual(
+      resolved.narrative!.situations.map(({ id, status, revision }) => ({ id, status, revision })),
+      [{ id: situationId, status: "resolved", revision: 2 }],
+    );
+    assert(!catchUp(resolved).some(({ kind }) => kind === "world"));
   } finally {
     await host.stop();
   }

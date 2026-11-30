@@ -263,6 +263,7 @@ export type VillageVenueZone = VillageVenueSpace & {
   access?: import("../../../shared/helpers/venue-access.js").ZoneAccessPolicy;
   accessView?: import("../../../shared/helpers/venue-access.js").ZoneAccessView;
   purpose?: string;
+  overview?: string;
   controllerIds?: string[];
   preparation?: PrivateSpacePreparation;
   closed?: boolean;
@@ -278,6 +279,8 @@ export type ZoneObservation = {
   context: string;
   name: string;
   description: string;
+  statuses?: ZoneStatusObservation[];
+  overview?: string;
   purpose?: string;
   roomSpecification?: string;
   form?: string;
@@ -286,6 +289,11 @@ export type ZoneObservation = {
   daylight?: boolean;
   night?: ZonePicture["night"];
   pictureContext?: string;
+};
+export type ZoneStatusObservation = import("../../../shared/contracts/village.js").ZoneStatus & {
+  endsAt?: string;
+  conditionId?: string;
+  revision?: number;
 };
 export type VillageZoneDraft = Pick<
   VillageVenueZone,

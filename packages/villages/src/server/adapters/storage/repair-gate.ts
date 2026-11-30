@@ -3,6 +3,7 @@ import type { CapabilityDocumentStore } from "@marinara-engine/shared";
 type CapabilityDocumentRecord = NonNullable<Awaited<ReturnType<CapabilityDocumentStore["getById"]>>>;
 import { createActivationBinding } from "../engine/activation-scope.js";
 import { conflict, VillagesRequestError } from "../../domain/rules/errors.js";
+import { REPAIR_PLAN_STALE, REPAIR_SAVE_UNCERTAIN } from "../../../shared/contracts/repair.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { createRepairTransactionCodec, type ReplayWrite } from "./repair-transaction-codec.js";
 import { BACKGROUND_COMPLETION_KIND, retainReplacedBackgroundReceipts } from "./background-completions.js";
@@ -507,11 +508,11 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
   async function guards(transaction: RepairTransaction) {
     for (const expected of transaction.reads)
       if (repairDocumentDigest(clean(await physicalGet(PACKAGE, expected.id))) !== expected.digest)
-        throw conflict("A reviewed record changed. Review the repair again; your draft is kept.");
+        throw conflict("A reviewed record changed. Check your draft and save again.", REPAIR_PLAN_STALE);
     for (const expected of transaction.lists) {
       const current = await raw.list(PACKAGE, expected.kind);
       if (repairDigest(current.map(clean).sort((a, b) => a!.id.localeCompare(b!.id))) !== expected.digest)
-        throw conflict("Related records changed. Review the repair again.");
+        throw conflict("Related records changed. Check your draft and save again.", REPAIR_PLAN_STALE);
     }
   }
   async function simulate<T>(
@@ -578,7 +579,13 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
     return alone(async () => {
       await guards(transaction);
       await validate?.();
-      await publish(id, transaction);
+      try {
+        await publish(id, transaction);
+      } catch (error) {
+        if (error instanceof VillagesRequestError)
+          throw new VillagesRequestError(error.statusCode, error.message, REPAIR_SAVE_UNCERTAIN);
+        throw error;
+      }
     });
   }
   async function commitSceneRetry(id: string, plan: () => Promise<void>, signal?: AbortSignal) {

@@ -17,6 +17,13 @@ export type VillageCircumstance = {
 
 export type FoundingCircumstance = { scope: "village" | "zone"; summary: string; venueId: string; zoneId: string };
 
+export type ZoneStatus = {
+  id: string;
+  text: string;
+  restricted?: true;
+  lastObserved?: true;
+};
+
 export type ResidenceAgreement = {
   requestId: string;
   requiredIds: string[];
@@ -359,6 +366,8 @@ export type VillageVenueImage = {
   id: string;
 };
 
+export const MAX_ZONE_OVERVIEW_LENGTH = 400;
+
 /**
  * One place in the village, which is every square of the picture anybody has
  * named: a shop, a harbour, a house somebody lives in.
@@ -406,6 +415,7 @@ export type VillageVenue = {
       purpose?: string;
       access?: import("../helpers/venue-access.js").ZoneAccessPolicy;
       accessView?: import("../helpers/venue-access.js").ZoneAccessView;
+      statuses?: ZoneStatus[];
       controllerIds?: string[];
       preparation?: { status: "pending" | "ready" | "failed"; error?: string };
       seen?: boolean;
@@ -422,6 +432,7 @@ export type VillageVenue = {
     accessView?: import("../helpers/venue-access.js").ZoneAccessView;
     controllerIds?: string[];
     description: string;
+    overview?: string;
     dayNight?: boolean;
     daylightReady?: boolean;
     nightImage?: VillageVenueImage;

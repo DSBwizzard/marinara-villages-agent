@@ -11,6 +11,7 @@ import { memoryPayload } from "../packages/villages/src/server/adapters/storage/
 
 const state = defaultVillageState();
 state.seed = "world";
+const at = new Date("2026-11-03T12:00:00.000Z");
 const place = establishPlace(
   state,
   {
@@ -26,20 +27,20 @@ const place = establishPlace(
   "place:lantern",
   "map",
   "request:test",
-  "2026-11-03T12:00:00.000Z",
+  at.toISOString(),
   true,
 );
 assert.equal(state.venues.length, 0, "A discovered Place consumes no Venue slot");
 assert.equal(findLocation(state, place.id), place.location);
 assert.equal(findNpc(state, "npc:place:lantern:jo")?.name, "Jo");
 assert.deepEqual(place.location.access?.managerIds, ["npc:place:lantern:jo"]);
-const projected = projectPlace(state, place);
+const projected = projectPlace(place, at);
 place.location.zones!.find((zone) => zone.id === "kitchen")!.picture = {
   base: { id: "secret", ref: "global-gallery:secret", url: "/api/global-gallery/file/secret.png" },
   baseline: "Private kitchen details",
   context: "Hidden interior context",
 };
-assert.equal(projectPlace(state, place).zones?.find((zone) => zone.id === "kitchen")?.picture, undefined);
+assert.equal(projectPlace(place, at).zones?.find((zone) => zone.id === "kitchen")?.picture, undefined);
 assert.equal(projected.access, undefined);
 assert.equal(projected.zones?.find((zone) => zone.id === "kitchen")?.name, "Kitchen");
 assert.equal(projected.zones?.find((zone) => zone.id === "kitchen")?.description, "");
@@ -68,7 +69,7 @@ for (const missing of ["ledger", "zone-policy"] as const) {
   assert.deepEqual(incomplete, before, "decoding never constructs missing authority or changes saved evidence");
 }
 assert.deepEqual(restored.places[place.id].location.access, place.location.access);
-assert.equal(projectPlace(state, place).access, undefined, "the required saved ledger stays private");
+assert.equal(projectPlace(place, at).access, undefined, "the required saved ledger stays private");
 
 restored.places[place.id].location.name = "Renamed";
 assert.equal(state.worldPlaces.places[place.id].location.name, "The Lantern");
@@ -197,6 +198,6 @@ assert.throws(
   const next = establishPlace(world, draft, "light-place", "map", "test", "2026-11-05T13:00:00Z", true, first);
   assert.equal(next.location.zones![0].dayNight, true, "preparing a Place uses its automatic lighting decision");
   assert.equal(next.location.zones![1].dayNight, false);
-  assert.equal(projectPlace(world, next).zones![1].description, "");
-  assert.equal(projectPlace(world, next).zones![1].dayNight, undefined, "hidden lighting metadata remains private");
+  assert.equal(projectPlace(next, at).zones![1].description, "");
+  assert.equal(projectPlace(next, at).zones![1].dayNight, undefined, "hidden lighting metadata remains private");
 }

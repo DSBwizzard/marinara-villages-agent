@@ -6,7 +6,7 @@ const code = await build({
   stdin: {
     loader: "tsx",
     resolveDir: process.cwd(),
-    contents: `import {syncVillagesStyles} from './packages/villages/src/client/entry/styles.js';syncVillagesStyles();import {createRoot} from 'react-dom/client';import {useRepairController} from './packages/villages/src/client/features/repair/useRepairController.js';import {RepairPage} from './packages/villages/src/client/features/repair/RepairPage.js';function App(){const c=useRepairController(true,async(kind)=>{window.appliedKind=kind;return window.repairRefresh ? await window.repairRefresh : null;});window.c=c;return <RepairPage controller={c} jobs={window.fixtureJobs||[]} onRetryWork={async job=>{window.retryJobs.push(job.id)}} onCharacterTools={id=>{window.characterTools=id}} artwork={{placeBusyId:"",drawPlaceImage:async()=>{},keepPlaceImage:async()=>{},dropPlaceImage:async()=>{}}} onBack={()=>{window.leftRepair=true}}/>}createRoot(document.getElementById('root')).render(<App/>);`,
+    contents: `import {syncVillagesStyles} from './packages/villages/src/client/entry/styles.js';syncVillagesStyles();import {createRoot} from 'react-dom/client';import {useRepairController} from './packages/villages/src/client/features/repair/useRepairController.js';import {RepairPage} from './packages/villages/src/client/features/repair/RepairPage.js';function App(){const c=useRepairController(true,async(kind)=>{window.appliedKind=kind;return window.repairRefresh ? await window.repairRefresh : null;});window.c=c;return <RepairPage controller={c} jobs={window.fixtureJobs||[]} onRetryWork={async job=>{window.retryJobs.push(job.id)}} onCharacterTools={id=>{window.characterTools=id}} artwork={{placeBusyId:"",drawPlaceImage:async()=>{},keepPlaceImage:async()=>{},dropPlaceImage:async(...target)=>{window.removedImages.push(target)}}} onBack={()=>{window.leftRepair=true}}/>}createRoot(document.getElementById('root')).render(<App/>);`,
   },
   bundle: true,
   write: false,
@@ -144,7 +144,7 @@ const venueDetails = {
   fields: [
     { key: "name", label: "Name", type: "text", multiline: false, value: "Hearth Alms Rooms" },
     { key: "form", label: "Physical form", type: "text", value: "A village inn" },
-    { key: "description", label: "Exterior description", type: "text", value: "A welcoming inn beside the green." },
+    { key: "description", label: "Entrance appearance", type: "text", value: "A welcoming inn beside the green." },
     { key: "category", label: "Category", type: "text", value: "Hospitality" },
   ],
 };
@@ -189,6 +189,25 @@ const directory = [
   { id: "places", title: "Locations", icon: "places", children: [] },
 ];
 export async function repairBrowserFixture(browser, width = 1440, height = 900, options = {}) {
+  const locations = options.directory ?? structuredClone(directory);
+  if (options.zoneDetails || options.zoneStatuses) {
+    const zone = locations[0].children[0].children.find((item) => item.icon === "zone");
+    zone.children.push(
+      ...(options.zoneDetails ?? []).map((record) => ({
+        id: record.id,
+        title: record.title,
+        summary: record.fields[0]?.value,
+        icon: "details",
+      })),
+    );
+    if (options.zoneStatuses)
+      zone.children.push({
+        id: zone.id + "/conditions",
+        title: "Status",
+        icon: "details",
+        children: options.zoneStatuses.map(({ id, title }) => ({ id, title, icon: "details" })),
+      });
+  }
   const page = await browser.newPage({
     viewport: { width, height },
     isMobile: options.mobile,
@@ -198,6 +217,7 @@ export async function repairBrowserFixture(browser, width = 1440, height = 900, 
   const calls = [],
     reviews = new Map(),
     gates = new Map();
+  const applied = new Set();
   let version = 0;
   const world = {
     id: '["world"]',
@@ -382,7 +402,10 @@ export async function repairBrowserFixture(browser, width = 1440, height = 900, 
         source: [],
       };
     }
-    const native = options.records?.find((record) => record.id === id);
+    const native =
+      options.zoneDetails?.find((record) => record.id === id) ??
+      options.zoneStatuses?.find((record) => record.id === id) ??
+      options.records?.find((record) => record.id === id);
     if (native) return structuredClone(native);
     const found = [
       world,
@@ -451,7 +474,7 @@ export async function repairBrowserFixture(browser, width = 1440, height = 900, 
     calls.push({ path, url: url.toString(), body });
     if (path.endsWith("/records")) {
       if (url.searchParams.get("topic") === "places")
-        return answer(route, "places", { records: [], total: 0, directory: options.directory ?? directory });
+        return answer(route, "places", { records: [], total: 0, directory: locations });
       const section = url.searchParams.get("section"),
         topic = url.searchParams.get("topic");
       let records =
@@ -501,29 +524,50 @@ export async function repairBrowserFixture(browser, width = 1440, height = 900, 
         values = Object.entries(body.values).filter(([key, value]) =>
           record.fields.some((field) => field.key === key && field.value !== value),
         );
+      const statusAddition = body.recordId.startsWith('["new-condition",') && body.action === "add";
       const review = {
         id: body.operationId,
         token: "review-" + body.operationId,
         kind: "repair",
         title: record.title,
-        changes: values.length
-          ? values.map(([key, value]) => ({
-              label: record.fields.find((field) => field.key === key)?.label ?? key,
-              before: String(record.fields.find((field) => field.key === key)?.value ?? ""),
-              after: String(value),
-            }))
-          : [{ label: "Action", before: "Current", after: body.action }],
+        changes: statusAddition
+          ? record.fields
+              .filter(({ key }) => ["venueId", "zoneId", "observation"].includes(key))
+              .map((field) => {
+                const value = body.values[field.key];
+                return {
+                  label: field.label,
+                  before: "",
+                  after: field.options?.find((option) => option.value === value)?.label ?? value,
+                };
+              })
+          : values.length
+            ? values.map(([key, value]) => ({
+                label: record.fields.find((field) => field.key === key)?.label ?? key,
+                before: String(record.fields.find((field) => field.key === key)?.value ?? ""),
+                after: String(value),
+              }))
+            : [{ label: "Action", before: "Current", after: body.action }],
         affected: [record.title],
         related: [],
         checkpoint: false,
         undoAvailable: true,
       };
+      if (statusAddition)
+        review.confirmation = {
+          title: "Add Status",
+          action: "Add Status",
+          effects: [],
+          changes: review.changes,
+        };
+      if (body.action === "correct" && options.directRepairs?.includes(record.id)) review.confirmation = null;
       reviews.set(review.id, { review, body });
       return answer(route, "review", review);
     }
     if (path.endsWith("/apply")) {
       const pending = reviews.get(body.id);
       assert(pending);
+      if (applied.has(body.id)) return fulfill(route, { json: {} });
       if (pending.body) {
         const edit = pending.body,
           record = localMemories.find((record) => record.id === edit.recordId);
@@ -551,6 +595,15 @@ export async function repairBrowserFixture(browser, width = 1440, height = 900, 
         canUndo: false,
         action: "Updated",
       });
+      applied.add(body.id);
+      if (options.loseFirstApply && applied.size === 1) {
+        if (options.loseFirstApply === "conflict")
+          return fulfill(route, {
+            status: 409,
+            json: { error: "Save result uncertain", code: "repair-save-uncertain" },
+          });
+        return route.abort();
+      }
       return fulfill(route, { json: {} });
     }
     if (path.endsWith("/restore")) {
@@ -602,6 +655,7 @@ export async function repairBrowserFixture(browser, width = 1440, height = 900, 
   await page.evaluate((jobs) => {
     window.fixtureJobs = jobs;
     window.retryJobs = [];
+    window.removedImages = [];
   }, options.jobs ?? []);
   await page.addScriptTag({ content: code.outputFiles[0].text });
   await expect(page.getByRole("button", { name: "Repair Nora", exact: true })).toBeVisible();

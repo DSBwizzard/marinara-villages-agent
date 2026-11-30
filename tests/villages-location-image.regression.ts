@@ -201,17 +201,23 @@ async function main() {
         venueFixture({
           residentIds: [null].filter((id) => typeof id === "string" && !!id),
           id: "mill",
-          name: "the mill pond",
-          form: "where the grain is ground",
+          name: "the bookstore",
+          form: "a storefront within a shopping mall",
+          description: "An enclosed mall corridor with fluorescent lighting.",
         }),
       ],
     }).venues[0]!,
   );
-  for (const fact of ["the mill pond", "where the grain is ground", setting])
+  for (const fact of [
+    "the bookstore",
+    "a storefront within a shopping mall",
+    "An enclosed mall corridor with fluorescent lighting.",
+    setting,
+  ])
     assert.ok(exteriorPrompt.includes(fact), `${fact} informs the exterior image`);
   assert.doesNotMatch(exteriorPrompt, /fine drizzle|09:30/);
   assert.match(exteriorPrompt, /stable daytime lighting/);
-  assert.match(exteriorPrompt, /entrance and approach, not its enterable interior/u);
+  assert.match(exteriorPrompt, /Show the described approach to the bookstore/u);
   assert.match(exteriorPrompt, /recognizable at thumbnail size/u);
   const interiorPrompt = buildLocationPrompt(
     village,
@@ -232,7 +238,7 @@ async function main() {
     "",
     "interior",
   );
-  assert.match(interiorPrompt, /interior view/u);
+  assert.match(interiorPrompt, /indoors, sheltered or open to the sky/u);
   assert.match(interiorPrompt, /A timbered room/u);
   for (const prompt of [exteriorPrompt, interiorPrompt]) {
     assert.match(prompt, /eye-level landscape view/u);
@@ -1325,10 +1331,13 @@ async function main() {
     assert.match(draws().at(-1)?.body?.appearance ?? "", /copper stove/u);
     assert.match(
       draws().at(-1)?.body?.appearance ?? "",
-      /Public exterior context for architectural continuity only: Blue slate roof/u,
+      /Public Entrance context for architectural continuity only: Blue slate roof/u,
     );
-    assert.match(draws().at(-1)?.body?.appearance ?? "", /do not depict this exterior or infer hidden contents/u);
-    assert.match(draws().at(-1)?.body?.appearance ?? "", /Do not invent or show adjoining rooms/u);
+    assert.match(draws().at(-1)?.body?.appearance ?? "", /Keep the Entrance and hidden contents out of the frame/u);
+    assert.match(
+      draws().at(-1)?.body?.appearance ?? "",
+      /Keep other Zones and hidden private contents out of the frame/u,
+    );
 
     const specificZone = await post("/api/villages/setup/venue-image/generate", {
       ...foundingImageInput,

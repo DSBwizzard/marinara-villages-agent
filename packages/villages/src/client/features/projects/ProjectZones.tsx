@@ -317,10 +317,10 @@ export function ProjectZones({
                 {existingRoom && (!mobile || editorPage === "appearance") ? roomEditor(selected.id) : null}
                 {specificationOnly ? (
                   <label>
-                    Room specification
+                    Zone specification
                     <textarea
                       autoComplete="off"
-                      aria-label="Room Specification"
+                      aria-label="Zone specification"
                       rows={4}
                       maxLength={4000}
                       value={selected.roomSpecification ?? ""}
@@ -344,16 +344,16 @@ export function ProjectZones({
               <div className="vp-zone-options">
                 {privateRoom && renovation && !existingRoom && (!mobile || optionPage === "main") ? (
                   <label>
-                    Room use
+                    Zone use
                     <select
-                      aria-label="Room use"
+                      aria-label="Zone use"
                       value={selected.kind}
                       onChange={(event) =>
                         patch({ kind: event.target.value as "personal" | "restricted", controllerIds: [] })
                       }
                     >
                       <option value="restricted">Shared Zone</option>
-                      <option value="personal">Personal room</option>
+                      <option value="personal">Personal Zone</option>
                     </select>
                   </label>
                 ) : null}

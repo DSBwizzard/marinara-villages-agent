@@ -42,7 +42,7 @@ import {
 } from "./episode-sources.js";
 import { capturePlaceContext, npcProfile } from "./places.js";
 import { npcEncounterIndex } from "./npc-encounters.js";
-import { offerSceneNarrative } from "./scene-narrative.js";
+import { offerSceneNarrative, SCENE_ZONE_FOLLOW_UP_PREFIX } from "./scene-narrative.js";
 import { nativeCircumstanceRoots } from "./native-continuity.js";
 import { sceneRepairOffers } from "./narration-circumstance.js";
 import { sceneSpriteSelection } from "./sprite-expressions.js";
@@ -59,6 +59,7 @@ type Part = {
   plainRecall?: true;
   readOnly?: true;
   openOffer?: true;
+  zoneFollowUp?: NonNullable<NarrationReadset["zoneFollowUps"]>[number];
 };
 
 function sharedLoreWords(
@@ -475,6 +476,9 @@ export function narrationContinuityContext(
   const emitted = new Set<string>();
   const episodesById = new Map(state.episodes.records.map((episode) => [episode.id, episode]));
   for (const { situation, episode, receipt, roots: rootIds } of circumstances) {
+    const zoneFollowUp = situation.id.startsWith(SCENE_ZONE_FOLLOW_UP_PREFIX)
+      ? { zoneFollowUp: { id: situation.id, revision: situation.revision } }
+      : {};
     const roots = new Set(rootIds);
     const groups = new Map<
       string,
@@ -502,6 +506,7 @@ export function narrationContinuityContext(
     for (const [key, group] of groups)
       parts.push({
         ...group.part,
+        ...zoneFollowUp,
         block: {
           text: JSON.stringify({
             currentCircumstance: {
@@ -510,6 +515,7 @@ export function narrationContinuityContext(
               targets: situation.targets,
               text: group.text,
               knownFor: group.knownFor,
+              ...(zoneFollowUp.zoneFollowUp ? { lastObservedAt: situation.updatedAt } : {}),
             },
           }),
           evidenceId: "circumstance-context:" + memoryHash([episode.id, receipt.id, key]),
@@ -539,6 +545,7 @@ export function narrationContinuityContext(
         ...emptyPart(),
         episodeIds: [episode.id],
         provenance: Object.fromEntries(owners.map((holder) => [continuityHolderKey(holder), [unit]])),
+        ...zoneFollowUp,
         block: {
           text: JSON.stringify({
             privateWorldCircumstance: {
@@ -546,6 +553,7 @@ export function narrationContinuityContext(
               scope: situation.scope,
               targets: situation.targets,
               text: receipt.text,
+              ...(zoneFollowUp.zoneFollowUp ? { lastObservedAt: situation.updatedAt } : {}),
               knowledge: "GM context only; no character audience",
             },
           }),
@@ -902,6 +910,11 @@ export function fittedNarrationReadset(
   );
   const references = episodeContextActors({ actors: context.actors, room: context.room }, Object.keys(provenance));
   const candidates = context.npcCandidates.filter((row) => evidenceIds.includes("npc-candidate:" + row.npc.id));
+  const zoneFollowUps = [
+    ...new Map(
+      parts.flatMap(({ zoneFollowUp }) => (zoneFollowUp ? [[zoneFollowUp.id, zoneFollowUp] as const] : [])),
+    ).values(),
+  ];
   return {
     format: 1,
     setupAt: state.setupAt,
@@ -945,6 +958,7 @@ export function fittedNarrationReadset(
     },
     offered: [...offered.values()].filter((row) => context.actors.some((actor) => actor.id === row.holder.id)),
     circumstance: context.circumstance,
+    ...(zoneFollowUps.length ? { zoneFollowUps } : {}),
     repairs: context.repairs.filter(
       (repair) =>
         evidenceIds.includes("repair-context:" + repair.id) &&

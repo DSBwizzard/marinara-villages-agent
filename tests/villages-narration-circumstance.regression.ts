@@ -6,6 +6,10 @@ import { runCase } from "../scripts/test-cases.mjs";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import { readNarrativeState } from "../packages/villages/src/server/domain/decoding/narrative-codec.js";
 import { ensureNarrative, admitNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
+import {
+  captureVisitedZone,
+  knownZoneStatuses,
+} from "../packages/villages/src/server/domain/rules/zone-observation.js";
 import { captureSceneContinuity } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { synchronizeVenueZones } from "../packages/villages/src/server/domain/rules/venue-zones.js";
@@ -187,6 +191,45 @@ await runCase("narration-circumstance/room-damage", () => {
     ["unrelated"],
   );
   const conditions = f.state.narrative!.conditions;
+  const affected = f.venue.zones!.find(({ id }) => id === f.room.zoneId)!;
+  const observation = captureVisitedZone(f.state, f.venue, affected, at);
+  assert.deepEqual(knownZoneStatuses({ ...affected, observed: observation }, at), [
+    {
+      id: conditions[0].situationId,
+      text: conditions[0].observation,
+      restricted: true,
+    },
+  ]);
+  const resolvedEvent = structuredClone(f.state);
+  resolvedEvent.narrative!.situations.find(({ id }) => id === conditions[0].situationId)!.status = "resolved";
+  assert.deepEqual(
+    knownZoneStatuses({ ...affected, observed: captureVisitedZone(resolvedEvent, f.venue, affected, at) }, at),
+    [
+      {
+        id: conditions[0].situationId,
+        text: conditions[0].observation,
+        restricted: true,
+      },
+    ],
+  );
+  const timed = structuredClone(f.state);
+  timed.narrative!.conditions[0].endsAt = "2026-11-10T12:02:00.000Z";
+  const timedObservation = captureVisitedZone(timed, f.venue, affected, at);
+  assert.equal(knownZoneStatuses({ ...affected, observed: timedObservation }, "2026-11-10T12:03:00.000Z"), undefined);
+  timed.narrative!.conditions.push({
+    ...timed.narrative!.conditions[0],
+    id: "remaining-restriction",
+    observation: "Barriers still block the hall.",
+    endsAt: "2026-11-10T12:04:00.000Z",
+  });
+  const twoConditions = captureVisitedZone(timed, f.venue, affected, at);
+  assert.deepEqual(knownZoneStatuses({ ...affected, observed: twoConditions }, "2026-11-10T12:03:00.000Z"), [
+    {
+      id: conditions[0].situationId,
+      text: "Barriers still block the hall.",
+      restricted: true,
+    },
+  ]);
   const views = () => currentRoomViews(f.state.continuity, f.state.episodes, f.room, at);
   const glass = views().find((row) => row.version.text === "Glass shards litter the floor.")!;
   assert.deepEqual(conditions[0].repairEntries, [f.window.id, glass.id]);
@@ -319,13 +362,13 @@ await runCase("narration-circumstance/room-damage", () => {
       variant === "incomplete" ? [beforeWork] : [beforeWork, work],
     );
     assert.equal(taggedState.narrative!.conditions[0].clearedAt, variant === "incomplete" ? null : repairAt);
-    const accessNotices = narrationSceneNotices(taggedState, episode, venue.id).filter(({ kind }) => kind === "venue");
+    const venueNotices = narrationSceneNotices(taggedState, episode, venue.id).filter(({ kind }) => kind === "venue");
     assert.deepEqual(
-      accessNotices.map(({ text }) => text),
+      venueNotices.map(({ text }) => text),
       variant === "reopened"
-        ? ["Repair restriction lifted"]
+        ? ["Repair restriction lifted", "Zone changed"]
         : variant === "other restriction"
-          ? ["Ordinary use still restricted"]
+          ? ["Ordinary use still restricted", "Zone changed"]
           : [],
     );
   }
@@ -360,6 +403,7 @@ await runCase("narration-circumstance/room-damage", () => {
   const repaired = repair();
   assert.equal(repaired.held, false, JSON.stringify(repaired.rejected));
   assert.equal(f.state.narrative!.conditions[0].clearedAt, repairAt);
+  assert.equal(captureVisitedZone(f.state, venue, affected, repairAt).statuses, undefined);
   assert.equal(f.state.eventAttempts.attempts.length, 1, "repair consumes no new circumstance opportunity");
   assert.deepEqual(
     views().map(({ version }) => version.text),

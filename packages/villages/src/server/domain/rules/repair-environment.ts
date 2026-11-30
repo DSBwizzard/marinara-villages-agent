@@ -1,6 +1,7 @@
 import type { RepairRecord, RepairField, RepairRequest } from "../../../shared/contracts/repair.js";
 import type { VillageState } from "../models/world.js";
 import { ensureNarrative } from "./narrative-development.js";
+import { observeNarrativeCondition } from "./narrative-environment.js";
 import { findLocation } from "./places.js";
 import { venueZones } from "./venue-zones.js";
 import { repairLocalTime, repairInstant } from "./repair-time.js";
@@ -81,7 +82,7 @@ export function environmentRepairRecords(state: VillageState, at: string): Repai
     scoped = false,
   ): RepairField[] => [
     ...targets(venueId, zoneId, scoped),
-    { key: "observation", label: "Condition", type: "text", value: observation },
+    { key: "observation", label: "Status description", type: "text", value: observation },
     {
       key: "restriction",
       label: "Ordinary activities",
@@ -148,10 +149,10 @@ export function environmentRepairRecords(state: VillageState, at: string): Repai
         situation.revision,
       ),
     );
-  const creation = (venueId = "", zoneId = "") =>
-    row(
+  const creation = (venueId = "", zoneId = ""): RepairRecord => ({
+    ...row(
       ["new-condition", venueId, zoneId],
-      "Add condition",
+      "Add Status",
       [
         {
           key: "situationId",
@@ -165,8 +166,10 @@ export function environmentRepairRecords(state: VillageState, at: string): Repai
         },
         ...conditionFields(venueId, zoneId, "", "", "none", null, !!venueId),
       ],
-      [{ id: "add", label: "Add condition" }],
-    );
+      [{ id: "add", label: "Add Status" }],
+    ),
+    ...(zoneId ? { creating: true } : {}),
+  });
   rows.push(creation());
   for (const place of places) {
     rows.push(creation(place.id));
@@ -195,7 +198,7 @@ export function environmentRepairRecords(state: VillageState, at: string): Repai
               ? [
                   {
                     key: "repair:" + id,
-                    label: "Linked room detail",
+                    label: "Linked Zone detail",
                     type: "text" as const,
                     value: version.text,
                     group: "Physical correction",
@@ -205,7 +208,7 @@ export function environmentRepairRecords(state: VillageState, at: string): Repai
           }),
           {
             key: "cleared",
-            label: "Condition",
+            label: "Availability",
             type: "choice",
             value: condition.clearedAt ? "yes" : "no",
             options: [
@@ -332,6 +335,22 @@ export function applyEnvironmentRepair(
       targets,
       updatedAt: at,
     };
+    for (const target of existing?.targets ?? []) {
+      const venue = findLocation(state, target.venueId);
+      const observed = venue && venueZones(venue).find((zone) => zone.id === target.zoneId)?.observed;
+      if (!observed?.statuses) continue;
+      observed.statuses = observed.statuses.flatMap((entry) => {
+        if (entry.id !== row.id || entry.conditionId) return [entry];
+        if (
+          row.status !== "active" ||
+          !targets.some((next) => next.venueId === target.venueId && next.zoneId === target.zoneId)
+        )
+          return [];
+        return entry.revision === existing?.revision
+          ? [{ id: row.id, text: row.summary, revision: row.revision }]
+          : [{ ...entry, lastObserved: true as const }];
+      });
+    }
     if (existing) Object.assign(existing, row);
     else narrative.situations.push(row);
     situationId = row.id;
@@ -408,6 +427,22 @@ export function applyEnvironmentRepair(
       clearedAt: values.cleared === "yes" ? at : null,
     };
     if (endsAt && endsAt <= row.startsAt) throw badRequest("Choose an end time after the condition begins.");
+    const previousVenue = existing && findLocation(state, existing.venueId);
+    const previousZone = previousVenue && venueZones(previousVenue).find((zone) => zone.id === existing.zoneId);
+    if (previousZone?.observed?.statuses) {
+      const stillObserved =
+        previousVenue?.id === row.venueId &&
+        previousZone.id === row.zoneId &&
+        !row.clearedAt &&
+        (!row.endsAt || row.endsAt > at);
+      previousZone.observed.statuses = previousZone.observed.statuses.flatMap((entry) => {
+        if (entry.conditionId !== row.id) return [entry];
+        if (!stillObserved) return [];
+        return entry.revision === existing?.revision
+          ? [observeNarrativeCondition(row)]
+          : [{ ...entry, lastObserved: true as const }];
+      });
+    }
     if (existing) Object.assign(existing, row);
     else narrative.conditions.push(row);
   }

@@ -151,7 +151,7 @@ await withBrowser(browser, async () => {
     await composer.fill("Keep this unsent Scene draft.");
     await expect(backdrop).toHaveAttribute("src", old);
     const openZonePicture = async () => {
-      const editor = page.getByRole("region", { name: "Edit room details", exact: true });
+      const editor = page.getByRole("region", { name: "Edit Zone details", exact: true });
       if (!(await editor.isVisible())) {
         await page.getByRole("button", { name: "Zones", exact: true }).click();
         await page

@@ -10,8 +10,7 @@ import {
 } from "../../domain/rules/scene-trespass.js";
 import { recordSceneFollowup } from "../../domain/rules/activity-followup.js";
 import { WorkFailureError } from "../../domain/rules/work-failure.js";
-import { captureZoneObservation } from "../../domain/rules/zone-observation.js";
-import { observableRoomDescription } from "../../domain/rules/zone-picture.js";
+import { captureVisitedZone } from "../../domain/rules/zone-observation.js";
 import { findLocation, hasAssociatedNpc } from "../../domain/rules/places.js";
 import { randomInt, randomUUID } from "node:crypto";
 import { VILLAGES_PACKAGE_ID } from "../../adapters/engine/runtime-host.js";
@@ -655,7 +654,7 @@ export function createSceneCommands({
       )
         return;
       zone.seen = true;
-      zone.observed = captureZoneObservation(venue, zone, observableRoomDescription(state, venue.id, zone.id, at));
+      zone.observed = captureVisitedZone(state, venue, zone, at);
     });
   }
   async function queueZonePicture(session: VenueScene) {

@@ -557,7 +557,7 @@ export function worldRepairRecords(
         ["room", root.id],
         "places",
         venue!.name + ", " + zone.name,
-        expires ? "Timed room detail" : "Room detail",
+        expires ? "Timed Zone detail" : "Zone detail",
         [text("text", "Text", version.text), ...roomRepairFields(state, version.room)],
         {
           revision: root.revision,
@@ -619,7 +619,7 @@ export function worldRepairRecords(
       [
         text("name", "Name", venue.name),
         text("form", "Physical form", venue.form ?? ""),
-        text("description", "Exterior description", venue.description),
+        text("description", "Entrance appearance", venue.description),
         text("category", "Category", venue.category),
         text("venueType", "Venue type", venue.venueType ?? ""),
         ...(["x", "y"] as const)
@@ -722,7 +722,7 @@ export function worldRepairRecords(
                 ],
           ),
           text("purpose", "Used for", zone.purpose ?? ""),
-          text("roomSpecification", "Room details", zone.roomSpecification ?? ""),
+          text("roomSpecification", "Zone specification", zone.roomSpecification ?? ""),
           { key: "seen", label: "Player has seen this Zone", type: "boolean", value: zone.seen ?? false },
           ...(zone.kind === "exterior"
             ? []
@@ -822,12 +822,24 @@ export function repairPlaceDirectory(state: VillageState, at?: string): RepairBr
       const conditions = (state.narrative?.conditions ?? []).filter(
         (condition) => condition.venueId === value.id && condition.zoneId === zone.id,
       );
+      const situations = (state.narrative?.situations ?? []).filter(
+        (situation) =>
+          situation.scope === "zone" &&
+          situation.targets.some((target) => target.venueId === value.id && target.zoneId === zone.id),
+      );
       items.push(
-        folder(id + "/conditions", "Conditions", "details", [
-          { id: repairId("new-condition", value.id, zone.id), title: "Add condition", icon: "details" as const },
+        folder(id + "/conditions", "Status", "details", [
+          { id: repairId("new-condition", value.id, zone.id), title: "Add Status", icon: "details" },
+          ...situations.map((situation) => ({
+            id: repairId("narrative-situation", situation.id),
+            title: situation.title,
+            summary: situation.summary.slice(0, 120),
+            icon: "details" as const,
+          })),
           ...conditions.map((condition) => ({
             id: repairId("narrative-condition", condition.id),
             title: condition.observation,
+            summary: condition.restriction === "ordinary-use" ? "Ordinary use restriction" : undefined,
             icon: "details" as const,
           })),
         ]),
@@ -846,7 +858,6 @@ export function repairPlaceDirectory(state: VillageState, at?: string): RepairBr
               : "Venue details",
       icon: ["hours-mode", "hours-period", "venue-ban"].includes(repairParts(record.id)[0]) ? "access" : "details",
     }));
-    const conditions = (state.narrative?.conditions ?? []).filter((condition) => condition.venueId === value.id);
     if (kind === "venue") {
       const personRows = (ids: string[]) =>
         ids.flatMap((personId) => {
@@ -858,16 +869,6 @@ export function repairPlaceDirectory(state: VillageState, at?: string): RepairBr
       details.push(folder(node + "/residents", "Residents", "people", personRows(venueResidentIds(value))));
       details.push(folder(node + "/workers", "Workers", "people", personRows(value.workerIds ?? [])));
     }
-    details.push(
-      folder(node + "/conditions", "Conditions", "details", [
-        { id: repairId("new-condition", value.id, ""), title: "Add condition", icon: "details" as const },
-        ...conditions.map((condition) => ({
-          id: repairId("narrative-condition", condition.id),
-          title: condition.observation,
-          icon: "details" as const,
-        })),
-      ]),
-    );
     return {
       ...folder(node, value.name, kind === "place" ? "places" : "venue", [...details, ...zones]),
       mapId: value.presentation.mapId,

@@ -65,6 +65,8 @@ export type NarrationReadset = {
   offered: AcceptedEpisode["offered"];
   npcCandidates: { npc: import("./places.js").NpcIdentity; incarnation: string; offered: string[]; met?: boolean }[];
   circumstance: import("./narrative-model.js").NarrativeAdmission | null;
+  zoneFollowUps?: { id: string; revision: number }[];
+  recordedWitnessKeeps?: true;
   repairs: { id: string; revision: number; entries: string[] }[];
   projects: import("../rules/project-interpretation.js").ProjectSpeechContext[];
   visibleAccessZones?: string[];

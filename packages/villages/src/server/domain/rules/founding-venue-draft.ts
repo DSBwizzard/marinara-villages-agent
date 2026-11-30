@@ -102,9 +102,9 @@ export function parseFoundingVenueDraft(
   const returned = row.zones.map(asRecord);
   const ids = returned.map((zone) => asTrimmedString(zone.id));
   if (ids.some((id) => !id || id === "exterior" || id.length > 300) || new Set(ids).size !== ids.length)
-    throw badRequest("The draft needs distinct indoor Zones; Entrance stays separate.");
+    throw badRequest("Give each draft Zone a distinct ID. Entrance stays separate.");
   if (existing.some((old) => !ids.includes(old.id)))
-    throw badRequest("Preserve every existing Zone exactly once. The draft omitted a current room.");
+    throw badRequest("Preserve every existing Zone exactly once. The draft omitted an existing Zone.");
   // Bind only additional rooms to the admitted ID bank; never guess a renamed existing room.
   const free = newIds.filter((id) => !ids.includes(id));
   const aliases = new Map<string, string>();

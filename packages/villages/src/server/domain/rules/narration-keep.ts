@@ -17,6 +17,34 @@ import {
   type NarrationSourceOwner,
 } from "./narration-sources.js";
 
+/** A new shared fact may use the audience of its exact routed reply beat. */
+export function witnessedSceneKeep(note: Record<string, unknown>, context: NarrationSourceContext) {
+  const ref = Array.isArray(note.source) && note.source.length === 1 ? asRecord(note.source[0]) : {};
+  const segment = typeof ref.segment === "string" ? ref.segment : "";
+  const lineId = Object.hasOwn(context.labels, segment) && context.labels[segment];
+  const line = context.lines.find(({ id }) => id === lineId);
+  memoryRequire(
+    line &&
+      Object.keys(ref).length === 1 &&
+      Object.keys(note).every((key) => ["id", "for", "text", "source", "independent"].includes(key)),
+    "a witnessed memory needs one current Scene beat and a plain new fact",
+  );
+  // Narration records the player's view. Co-location alone gives other characters no sight evidence.
+  const by = context.actors
+    .filter(({ id }) =>
+      line.kind === "narration"
+        ? id === "player" && line.heardBy?.includes(id)
+        : id === line.speakerId || line.heardBy?.includes(id),
+    )
+    .map(({ id }) => id);
+  memoryRequire(by.length, "no admitted witness received the full Scene beat");
+  return {
+    ...note,
+    for: by,
+    source: [{ segment, perceive: { kind: line.kind === "narration" ? "seen" : "words", by } }],
+  };
+}
+
 /** Combine only explicitly cited projections of the same canonical source, never an unprovided audience. */
 function citedSources(values: ContinuityEvidence[]) {
   const result = new Map<string, ContinuityEvidence>();
@@ -172,10 +200,19 @@ export function prepareContinuityKeep(
       fittedHeads.every((head) => head.current === fittedHeads[0].current),
       "new knower needs explicit standing for differing fitted heads",
     );
-  const text =
+  let text =
     typeof proposal.text === "string"
       ? proposal.text
       : (prior?.text ?? (learning ? description?.text : undefined) ?? "");
+  if (proposal.before !== undefined) {
+    const original = description?.text;
+    const start = original?.indexOf(proposal.before) ?? -1;
+    memoryRequire(
+      original && start >= 0 && original.lastIndexOf(proposal.before) === start && proposal.before !== text,
+      "The original words must appear exactly once in the supplied Zone detail.",
+    );
+    text = original.slice(0, start) + text + original.slice(start + proposal.before.length);
+  }
   const inheritedOwner = record
     ? record.owner
     : proposal.parent
@@ -265,7 +302,7 @@ export function prepareContinuityKeep(
     sourceIds: sources.map((source) => source.id),
     ...(relationship ? { relationship } : {}),
     ...(target ? { target } : {}),
-    ...(typeof proposal.text === "string" ? { text: proposal.text } : learning ? { text } : {}),
+    ...(typeof proposal.text === "string" || learning ? { text } : {}),
     ...(proposal.class ? { class: proposal.class } : learning ? { class: description!.class } : {}),
     ...(proposal.current !== undefined
       ? { current: proposal.current }

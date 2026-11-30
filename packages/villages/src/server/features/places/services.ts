@@ -86,7 +86,7 @@ export async function readPlace(id: string) {
   if (venue) return { promoted: true, id };
   const place = state.worldPlaces.places[id];
   if (!place || place.disabled || !place.knownBy.includes("player")) throw notFound("That Place is not known.");
-  return { ...placeSummary(place), prepared: place.prepared === true, location: projectPlace(state, place) };
+  return { ...placeSummary(place), prepared: place.prepared === true, location: projectPlace(place, villageNow()) };
 }
 
 export async function admitPlace(id: string, value: unknown) {

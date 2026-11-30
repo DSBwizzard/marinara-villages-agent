@@ -32,7 +32,7 @@ export function ProjectRoomEditor({
         }
       },
       (reason) => {
-        if (!controller.signal.aborted) setError(messageFrom(reason, "Room details are unavailable."));
+        if (!controller.signal.aborted) setError(messageFrom(reason, "Zone details are unavailable."));
       },
     );
     return () => controller.abort();
@@ -49,12 +49,16 @@ export function ProjectRoomEditor({
   return (
     <div className="vp-room-edits">
       {editable && error ? <p role="status">{error}</p> : null}
-      {editable && !entries && !error ? <p role="status">Loading Room details…</p> : null}
+      {editable && !entries && !error ? <p role="status">Loading Zone details…</p> : null}
       {editable && entries ? (
         <>
           <div className="vp-room-picker">
             {entries.length ? (
-              <select aria-label="Room entry" value={selected} onChange={(event) => setSelected(event.target.value)}>
+              <select
+                aria-label="Zone detail to edit"
+                value={selected}
+                onChange={(event) => setSelected(event.target.value)}
+              >
                 <option value="">New detail</option>
                 {entries.map((row) => (
                   <option key={row.id} value={row.id}>
@@ -83,7 +87,7 @@ export function ProjectRoomEditor({
           {entry ? (
             <textarea
               autoComplete="off"
-              aria-label="Room detail"
+              aria-label="Zone detail"
               rows={4}
               maxLength={16000}
               value={pending ? (pending.text ?? entry.text) : entry.text}
@@ -93,8 +97,8 @@ export function ProjectRoomEditor({
           ) : (
             <textarea
               autoComplete="off"
-              aria-label="New Room detail"
-              placeholder="New Room detail"
+              aria-label="New Zone detail"
+              placeholder="New Zone detail"
               rows={3}
               maxLength={16000}
               value={addition}
@@ -104,7 +108,7 @@ export function ProjectRoomEditor({
         </>
       ) : null}
       {queued.length ? (
-        <ul aria-label="Planned Room edits">
+        <ul aria-label="Planned Zone edits">
           {queued.map((edit, index) => (
             <li key={edit.entryId ?? index}>
               <span>{edit.text === null ? "Remove entry" : edit.text}</span>

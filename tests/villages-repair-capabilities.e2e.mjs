@@ -38,7 +38,7 @@ await withBrowser(browser, async () => {
           } catch (error) {
             throw new Error(record.id + ", step " + step + ": " + error.message, { cause: error });
           }
-          await expect(page.getByRole("button", { name: "Review changes", exact: true })).toBeVisible();
+          await expect(page.locator("[data-save-repair]")).toBeVisible();
           const next = page.getByRole("button", { name: "Next", exact: true });
           if (!(await next.count()) || (await next.isDisabled())) break;
           await next.click();
@@ -76,7 +76,7 @@ await withBrowser(browser, async () => {
       }
       await expect(field).toBeVisible();
     };
-    const review = page.getByRole("button", { name: "Review changes", exact: true });
+    const review = page.locator("[data-save-repair]");
     const scope = page.getByRole("combobox", { name: "Scope", exact: true });
     await show(scope);
     await scope.selectOption("zone");
@@ -99,7 +99,7 @@ await withBrowser(browser, async () => {
     await show(title);
     await title.fill("Summer market");
     await review.click();
-    const comparison = page.locator(".repair-review");
+    const comparison = page.locator(".repair-confirmation");
     await expect(comparison.getByRole("group", { name: "Title after" })).toHaveText("Summer market");
     const { values } = calls.findLast((call) => call.path.endsWith("/review")).body;
     assert.equal(values.summary, "The stalls are open.\r\nThe roads are clear.");
@@ -122,7 +122,7 @@ await withBrowser(browser, async () => {
         await window.c.chooseTopic("world");
         await window.c.open(id);
       }, schedule.id);
-      const review = page.getByRole("button", { name: "Review changes", exact: true });
+      const review = page.locator("[data-save-repair]");
       const frequency = page.getByRole("combobox", { name: "Schedule", exact: true });
       const day = page.getByRole("combobox", { name: "Day for weekly snapshots", exact: true });
       await frequency.selectOption("weekly");
@@ -138,11 +138,13 @@ await withBrowser(browser, async () => {
       if (savedFrequency === "daily") {
         await page.locator('[id="repair-field-time"]').fill("21:00");
         await review.click();
-        await expect(page.locator(".repair-review").getByRole("group", { name: "Time after" })).toHaveText("21:00");
+        await expect(page.locator(".repair-confirmation").getByRole("group", { name: "Time after" })).toHaveText(
+          "21:00",
+        );
         const { values } = calls.findLast((call) => call.path.endsWith("/review")).body;
         assert.equal(values.weekday, "3");
         await expect(
-          page.locator(".repair-review").getByRole("heading", { name: "Day for weekly snapshots" }),
+          page.locator(".repair-confirmation").getByRole("heading", { name: "Day for weekly snapshots" }),
         ).toHaveCount(0);
       }
       await page.close();

@@ -75,7 +75,8 @@ await withBrowser(browser, async () => {
         connectedTo: ["exterior", "alcove", "workshop"],
         seen: true,
         pictureGenerateAvailable: true,
-        description: "An open living area.",
+        description: "An open living area.\n\nA wide window faces the lane.",
+        statuses: [{ id: "beam", text: "A loose beam blocks the bay.", restricted: true }],
         image: null,
         accessView: access(false),
       },
@@ -128,7 +129,10 @@ await withBrowser(browser, async () => {
       if (path.endsWith("/rooms/active")) value = { session };
       else if (path.includes("/projects/rooms/")) {
         const zone = place.zones.find((row) => row.id === decodeURIComponent(path.split("/").at(-1)));
-        value = { entries: zone?.seen ? [{ id: "room-detail", version: "v1", text: zone.description }] : null };
+        value = {
+          entries: zone?.seen ? [{ id: "room-detail", version: "v1", text: zone.description }] : null,
+          details: zone?.seen ? [zone.description] : null,
+        };
       } else if (path.endsWith("/rooms") && request.method() === "POST") {
         session = {
           version: 2,
@@ -337,7 +341,7 @@ await withBrowser(browser, async () => {
     await expect(layout).toHaveCount(0);
     await tabs.getByRole("button", { name: "Zones", exact: true }).click();
     const roomButton = (name) => picker.getByRole("button", { name: new RegExp(`^${name}\\b`) });
-    const editor = profile.getByRole("region", { name: "Edit room details", exact: true });
+    const editor = profile.getByRole("region", { name: "Edit Zone details", exact: true });
     const zoneBack = profile.locator(`.${prefix}-venue-navigation button`).first();
     const roomName = profile.getByLabel("Zone name", { exact: true });
     const chooseRoom = async (name) => {
@@ -365,7 +369,12 @@ await withBrowser(browser, async () => {
     await expect(profile.getByRole("heading", { name: "Workshop", exact: true })).toBeVisible();
     await expect(roomName).toHaveValue("Workshop");
     await chooseRoom("Entrance");
-    await expect(editor.getByRole("textbox", { name: "Description", exact: true })).toHaveValue(place.description);
+    await expect(
+      editor.getByRole("region", { name: "Description", exact: true }).getByText(place.description, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      editor.getByRole("region", { name: "Status", exact: true }).getByText("No current updates."),
+    ).toBeVisible();
     await expect(profile.getByText("Exterior", { exact: true })).toHaveCount(0);
     await expect(roomName).toBeVisible();
     await expect(profile.getByText("Access options", { exact: true })).toHaveCount(0);
@@ -385,6 +394,7 @@ await withBrowser(browser, async () => {
     }
     assert.equal(writes.length, 0, "browsing does not visit or generate");
     place.zones[1].accessView = access(true);
+    place.zones[1].accessView.decision.canManage = true;
     place.zones[2].accessView = access(true);
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await chooseRoom("Main Bay");
@@ -470,7 +480,14 @@ await withBrowser(browser, async () => {
       await actions.screenshot({
         path: join(process.env.VILLAGES_FEEDBACK_SCREENSHOTS, `zone-artwork-actions-${width}.png`),
       });
-    await expect(detail.getByRole("textbox", { name: "Description", exact: true })).toHaveValue("An open living area.");
+    await expect(detail.getByRole("textbox", { name: "Description", exact: true })).toHaveCount(0);
+    await expect(detail.getByRole("region", { name: "Description", exact: true }).locator("p")).toHaveText([
+      "An open living area.",
+      "A wide window faces the lane.",
+    ]);
+    const status = detail.getByRole("region", { name: "Status", exact: true });
+    await expect(status.getByText("A loose beam blocks the bay.", { exact: true })).toBeVisible();
+    await expect(status.getByText("Ordinary use restricted", { exact: true })).toBeVisible();
     await viewFullImage.click();
     const viewer = page.getByRole("dialog", { name: "Main Bay", exact: true });
     const fullArtwork = viewer.getByRole("img", { name: "Main Bay", exact: true });
@@ -580,16 +597,18 @@ await withBrowser(browser, async () => {
     if (width === 1366) {
       await tabs.getByRole("button", { name: "Zones", exact: true }).click();
       await chooseRoom("Harbour Lounge");
-      const description = profile.getByRole("textbox", { name: "Description", exact: true });
-      await expect(description).toBeEditable();
-      await description.fill("A restored living area with a new counter.");
       await profile.getByRole("textbox", { name: "Used for", exact: true }).fill("Serving coffee");
       await zoneBack.click();
       await page
         .getByRole("dialog", { name: "Confirm", exact: true })
         .getByRole("button", { name: "Cancel", exact: true })
         .click();
-      await expect(description).toHaveValue("A restored living area with a new counter.");
+      await expect(profile.getByRole("textbox", { name: "Description", exact: true })).toHaveCount(0);
+      await expect(
+        profile
+          .getByRole("region", { name: "Description", exact: true })
+          .getByText("An open living area.", { exact: true }),
+      ).toBeVisible();
     }
     await profile.getByRole("button", { name: "Plan a renovation", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Renovation", exact: true })).toBeVisible();

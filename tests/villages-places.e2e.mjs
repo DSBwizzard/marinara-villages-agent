@@ -174,6 +174,11 @@ await withBrowser(browser, async () => {
       ).toHaveCount(0);
       await expect(profile.getByRole("switch")).toHaveCount(0);
       await profile.getByRole("button", { name: "← The Lantern", exact: true }).click();
+      await profile.getByRole("button", { name: /Private kitchen/ }).click();
+      const unvisitedStatus = profile.getByRole("region", { name: "Status", exact: true });
+      await expect(unvisitedStatus).toHaveText(/No current updates\./);
+      await expect(profile.getByRole("region", { name: "Description", exact: true })).toHaveCount(0);
+      await profile.getByRole("button", { name: "← The Lantern", exact: true }).click();
       await profile.getByRole("button", { name: "About", exact: true }).click();
       await expect(profile.getByRole("button", { name: "Add as Venue", exact: true })).toHaveCount(0);
       await profile.getByRole("button", { name: "Visit location", exact: true }).click();

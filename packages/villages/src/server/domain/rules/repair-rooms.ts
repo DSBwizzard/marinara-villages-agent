@@ -43,7 +43,7 @@ export function addRoomRepairRecords(
       title: "Add room detail",
       summary: "Add room detail",
       fields: [{ key: "text", label: "Room detail", type: "text" as const, value: "" }, ...roomRepairFields(state)],
-      source: [],
+      source: zone.overview ? ["Previous Zone overview: " + zone.overview] : [],
       actions: [{ id: "correct", label: "Add detail" }],
       related: [],
       location: {

@@ -7,7 +7,10 @@ import { currentRoomViews } from "../packages/villages/src/server/domain/rules/c
 import { continuityHolderKey, protectContinuity } from "../packages/villages/src/server/domain/rules/continuity.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
-import { projectRoomEntries } from "../packages/villages/src/server/domain/rules/project-room-edits.js";
+import {
+  projectRoomEntries,
+  projectZoneDetails,
+} from "../packages/villages/src/server/domain/rules/project-room-edits.js";
 import { captureZoneObservation } from "../packages/villages/src/server/domain/rules/zone-observation.js";
 import { observableRoomDescription } from "../packages/villages/src/server/domain/rules/zone-picture.js";
 import { admitLocation } from "../packages/villages/src/server/domain/rules/place-admission.js";
@@ -66,6 +69,8 @@ await runCase("project-room-edits/scoped-completion", async () => {
   const first = entries(f.state())![0];
   await f.mutate((state) => replace(state, first.id, first.text, true, ["b"]));
   const [bench, lamp, curtains] = entries(f.state())!;
+  const details = (state: VillageState) => projectZoneDetails(state, state.venues[0], room.zoneId, at).details;
+  assert.deepEqual(details(f.state()), [bench.text, lamp.text, curtains.text]);
   const planned = [
     { zoneId: room.zoneId, entryId: bench.id, version: bench.version, text: "A padded bench." },
     { zoneId: room.zoneId, entryId: curtains.id, version: curtains.version, text: null },
@@ -91,6 +96,7 @@ await runCase("project-room-edits/scoped-completion", async () => {
     );
   });
   assert.equal(entries(f.state()), null, "an unobserved update never crosses the Room authoring read boundary");
+  assert.equal(details(f.state()), null);
   const unrelated = view(f.state()).find((row) => row.id === lamp.id);
   await f.service.startProjectConstruction(id, f.body(id), now);
   await f.mutate((state) => reconcileProjectLifecycles(state, due));
@@ -121,7 +127,7 @@ await runCase("project-room-edits/stale-and-reapproval", async () => {
   const id = await renovation(f, { roomEdits: [proposal] });
   await f.agree(id);
   await f.mutate((state) => replace(state, bench.id, "An oak sofa.", true));
-  await assert.rejects(f.service.startProjectConstruction(id, f.body(id), now), /planned Room changed/);
+  await assert.rejects(f.service.startProjectConstruction(id, f.body(id), now), /planned Zone changed/);
   const saved = f.get(id).lifecycle!.change!;
   await f.service.reviseRenovationProject(
     id,
@@ -147,7 +153,7 @@ await runCase("project-room-edits/stale-and-reapproval", async () => {
     reconcileProjectLifecycles(state, due);
   });
   assert.equal(f.get(id).status, "paused");
-  assert.match(f.get(id).lifecycle!.blockedReason, /planned Room changed/);
+  assert.match(f.get(id).lifecycle!.blockedReason, /planned Zone changed/);
   assert(!view(f.state()).some((row) => row.version.text === proposal.text));
 });
 

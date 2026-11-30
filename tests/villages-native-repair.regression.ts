@@ -15,7 +15,7 @@ import { planRoutineDays } from "../packages/villages/src/server/domain/rules/re
 import { routineRevision, routineRevisionMatches } from "../packages/villages/src/server/domain/rules/wish-policy.js";
 import { continuityRelationships } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
-// Test cases: native-repair/persona-capture, native-repair/private-facets, native-repair/project-controls, native-repair/visitor-controls, native-repair/metadata-identity, native-repair/weekly-correction, native-repair/physical-environment, native-repair/schedule-guard-cleanup, native-repair/expanded-editors, native-repair/scores, native-repair/snapshot-schedule, repair-familiar/work-booking, repair-familiar/place-ownership, native-repair/common-books, native-repair/undo, native-repair/repeated-undo, native-repair/offer-undo, native-repair/room, native-repair/circumstance, native-repair/founding-circumstance, native-repair/protected-circumstance, native-repair/stale, native-repair/checkpoint, native-repair/missing-page, native-repair/pending-target, native-repair/unread-targets, native-repair/recovery, native-repair/plan-allowance, repair-familiar/memory-accounts, repair-familiar/targets
+// Test cases: native-repair/persona-capture, native-repair/private-facets, native-repair/project-controls, native-repair/visitor-controls, native-repair/metadata-identity, native-repair/weekly-correction, native-repair/physical-environment, native-repair/schedule-guard-cleanup, native-repair/expanded-editors, native-repair/scores, native-repair/snapshot-schedule, repair-familiar/work-booking, repair-familiar/place-ownership, native-repair/common-books, native-repair/undo, native-repair/repeated-undo, native-repair/offer-undo, native-repair/room, native-repair/circumstance, native-repair/zone-status, native-repair/founding-circumstance, native-repair/protected-circumstance, native-repair/stale, native-repair/checkpoint, native-repair/missing-page, native-repair/pending-target, native-repair/unread-targets, native-repair/recovery, native-repair/plan-allowance, repair-familiar/memory-accounts, repair-familiar/targets
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createRepairGate } from "../packages/villages/src/server/adapters/storage/repair-gate.js";
@@ -62,6 +62,11 @@ import type { VillageState } from "../packages/villages/src/server/domain/models
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { socialPlanCandidates, acceptSocialPlan } from "../packages/villages/src/server/domain/rules/social-rules.js";
+import {
+  captureVisitedZone,
+  captureZoneObservation,
+  knownZoneStatuses,
+} from "../packages/villages/src/server/domain/rules/zone-observation.js";
 
 const at = "2026-11-09T12:00:00.000Z",
   later = "2026-11-09T13:00:00.000Z";
@@ -523,7 +528,7 @@ async function roomFixture(f: Awaited<ReturnType<typeof fixture>>) {
 await runCase("native-repair/room", async () => {
   const f = await fixture(),
     room = await roomFixture(f),
-    record = (await f.api.list("places")).records.find((row) => row.summary === "Room detail")!;
+    record = (await f.api.list("places")).records.find((row) => row.summary === "Zone detail")!;
   const before = await room.context();
   assert(JSON.stringify(before.parts).includes("Wooden tables."));
   const review = await f.prepare(record.id, "change-room", "Painted green tables.", []);
@@ -604,6 +609,162 @@ await runCase("native-repair/circumstance", async () => {
   assert(
     context.parts.some((part) => part.episodeIds.includes(episode.id) && part.block.text.includes("Steady rain.")),
   );
+});
+
+await runCase("native-repair/zone-status", async () => {
+  const f = await fixture();
+  await f.repository.mutateAuthority(
+    (state) => {
+      establishPlace(
+        state,
+        {
+          name: "Library",
+          description: "A village library.",
+          controllers: [],
+          people: [],
+          zones: [{ id: "parlor", name: "Study", kind: "public", description: "A reading desk." }],
+        },
+        "library",
+        "map",
+        "library-request",
+        at,
+        true,
+      );
+    },
+    { memories: true },
+  );
+  await roomFixture(f);
+  await f.repository.mutateAuthority(
+    (state) => {
+      const venue = state.worldPlaces.places.lantern.location;
+      const zone = venue.zones!.find(({ id }) => id === "parlor")!;
+      zone.observed = captureZoneObservation(venue, zone, "Wooden tables.");
+      zone.observed.statuses = [{ id: "awning", text: "The awning is still burning.", revision: 1 }];
+      ensureNarrative(state, at).situations.push({
+        id: "awning",
+        revision: 1,
+        scope: "zone",
+        targets: [{ venueId: venue.id, zoneId: zone.id }],
+        title: "Awning",
+        summary: "The awning is still burning.",
+        status: "active",
+        updatedAt: at,
+      });
+      retainAdministrativeCircumstance(state, "awning", "previous-status", at);
+    },
+    { memories: true },
+  );
+  for (const [operationId, values] of [
+    ["correct-status", { summary: "Smoke drifts from the awning." }],
+    ["resolve-status", { status: "resolved" }],
+  ] as const) {
+    const record = await f.api.inspect(repairId("narrative-situation", "awning"));
+    const review = await f.api.prepare({
+      operationId,
+      recordId: record.id,
+      action: "correct",
+      values,
+      knowers: [],
+      expectedRecord: record.token!,
+    });
+    await f.api.apply(review.id, review.token);
+    f.reopen();
+    const state = await f.read();
+    const venue = state.worldPlaces.places.lantern.location;
+    const zone = venue.zones!.find(({ id }) => id === "parlor")!;
+    const projected =
+      operationId === "correct-status" ? [{ id: "awning", text: "Smoke drifts from the awning." }] : undefined;
+    const repairedAt = state.narrative!.situations.find(({ id }) => id === "awning")!.updatedAt;
+    assert.deepEqual(knownZoneStatuses(zone, repairedAt), projected);
+    zone.observed = captureVisitedZone(state, venue, zone, repairedAt);
+    assert.deepEqual(knownZoneStatuses(zone, repairedAt), projected);
+  }
+  await f.repository.mutateAuthority(
+    (state) => {
+      state.narrative!.conditions.push({
+        id: "offscreen-condition",
+        revision: 1,
+        situationId: "awning",
+        venueId: "lantern",
+        zoneId: "parlor",
+        observation: "A covered bucket sits behind the counter.",
+        restriction: "none",
+        remedy: "",
+        startsAt: at,
+        endsAt: null,
+        clearedAt: null,
+      });
+      retainAdministrativeCircumstance(state, "awning", "unobserved-condition", at);
+    },
+    { memories: true },
+  );
+  const unseen = await f.api.inspect(repairId("narrative-condition", "offscreen-condition"));
+  const correction = await f.api.prepare({
+    operationId: "correct-unseen-condition",
+    recordId: unseen.id,
+    action: "correct",
+    values: { remedy: "Move the bucket away." },
+    knowers: [],
+    expectedRecord: unseen.token!,
+  });
+  await f.api.apply(correction.id, correction.token);
+  f.reopen();
+  const area = (await f.read()).worldPlaces.places.lantern.location.zones!.find(({ id }) => id === "parlor")!;
+  assert.equal(knownZoneStatuses(area, later), undefined, "repairing an unseen record does not grant player knowledge");
+  await f.repository.mutateAuthority(
+    (state) => {
+      const zone = state.worldPlaces.places.lantern.location.zones!.find(({ id }) => id === "parlor")!;
+      const condition = state.narrative!.conditions.find(({ id }) => id === "offscreen-condition")!;
+      zone.observed!.statuses = [
+        { id: "awning", conditionId: condition.id, revision: 1, text: "A bucket sits by the door." },
+      ];
+    },
+    { memories: true },
+  );
+  const changed = await f.api.inspect(unseen.id);
+  const update = await f.api.prepare({
+    operationId: "correct-newer-condition",
+    recordId: changed.id,
+    action: "correct",
+    values: { remedy: "Leave the bucket for the caretaker." },
+    knowers: [],
+    expectedRecord: changed.token!,
+  });
+  await f.api.apply(update.id, update.token);
+  f.reopen();
+  const known = (await f.read()).worldPlaces.places.lantern.location.zones!.find(({ id }) => id === "parlor")!;
+  assert.deepEqual(knownZoneStatuses(known, later), [
+    { id: "awning", text: "A bucket sits by the door.", lastObserved: true },
+  ]);
+  const add = await f.api.inspect(repairId("new-condition", "lantern", "parlor"));
+  assert.equal(add.creating, true);
+  const observation = "A caretaker sorts the spare panes.";
+  const creation = await f.api.prepare({
+    operationId: "add-scoped-status",
+    recordId: add.id,
+    action: "add",
+    values: { observation },
+    knowers: [],
+    expectedRecord: add.token!,
+  });
+  assert.equal(creation.confirmation, null);
+  assert.deepEqual(creation.changes, [
+    { label: "Location", before: "", after: "Lantern" },
+    { label: "Zone", before: "", after: "Parlor" },
+    { label: "Status description", before: "", after: observation },
+  ]);
+  assert(!(await f.read()).narrative!.conditions.some((row) => row.observation === observation));
+  await f.api.apply(creation.id, creation.token);
+  const saved = (await f.read()).narrative!.conditions.find((row) => row.observation === observation)!;
+  assert.deepEqual([saved.venueId, saved.zoneId, saved.restriction], ["lantern", "parlor", "none"]);
+  const { directory } = await f.api.list("places", "", 0, undefined, undefined, true);
+  const location = directory?.find((item) => item.id === "places")?.children?.find((item) => item.title === "Lantern");
+  assert(location?.children);
+  assert(!location.children.some((item) => item.title === "Status"));
+  const status = location.children
+    .find((item) => item.title === "Parlor")
+    ?.children?.find((item) => item.title === "Status");
+  assert(status?.children?.some((item) => item.id === repairId("narrative-condition", saved.id)));
 });
 
 await runCase("native-repair/founding-circumstance", async () => {
@@ -735,7 +896,7 @@ await runCase("native-repair/stale", async () => {
   await f.repository.mutateAuthority((state) => {
     state.name = "Concurrent title";
   });
-  await assert.rejects(f.api.apply(review.id, review.token), /changed|review/i);
+  await assert.rejects(f.api.apply(review.id, review.token), { code: "repair-plan-stale" });
   assert.equal(remembered(await f.read(), "mara").text, "Visit the fair, only if Delia comes.");
   await f.repository.mutateAuthority((state) => {
     state.villagers[0].incarnation = "replacement";
@@ -1441,13 +1602,17 @@ await runCase("native-repair/weekly-correction", async () => {
         expectedRecord: record.token!,
       });
       await f.api.apply(review.id, review.token);
+      return review;
     };
-    await edit("Reading maps", "", "remove-activity");
+    const renamed = await edit("Reading maps", "Reading an atlas", "correct");
+    assert.equal(renamed.confirmation, null);
+    const removal = await edit("Reading an atlas", "", "remove-activity");
+    assert.equal(removal.confirmation?.target, "Reading an atlas");
     let state = await f.read();
     const date = new Date(JSON.parse(day.id)[2] + "T12:00:00Z");
     assert(agendaBlocksFor(state.villagers[0].agenda!, date).some((b) => b.activity === "Sleep" && b.essential));
     assert(agendaBlocksFor(state.villagers[0].agenda!, date).some((b) => b.activity === "Walking"));
-    assert(!agendaBlocksFor(state.villagers[0].agenda!, date).some((b) => b.activity === "Reading maps"));
+    assert(!agendaBlocksFor(state.villagers[0].agenda!, date).some((b) => b.activity === "Reading an atlas"));
     const prior = routineRevision(state.villagers[0].agenda!);
     await edit("Walking", "Tending herbs", "correct", "weekly", { purpose: "repair", flexible: true });
     f.reopen();
@@ -1508,6 +1673,7 @@ await runCase("native-repair/physical-environment", async () => {
       expectedRecord: record.token!,
     });
     await f.api.apply(review.id, review.token);
+    return review;
   };
   const venue = (await f.read()).venues[0]!;
   await apply(
@@ -1527,12 +1693,17 @@ await runCase("native-repair/physical-environment", async () => {
   const zone = state.venues[0]!.zones!.find((z) => z.name === "Reading nook")!;
   assert(zone.connectedTo!.includes("exterior"));
   assert(state.venues[0]!.zones!.find((z) => z.id === "exterior")!.connectedTo!.includes(zone.id));
-  await apply(
+  const conditionReview = await apply(
     repairId("new-condition", venue.id, zone.id),
     "add-condition",
     { observation: "The bench needs repair.", remedy: "Mend the bench.", restriction: "ordinary-use", endsAt: "" },
     "add",
   );
+  assert(conditionReview.confirmation?.effects.includes("Restricts ordinary use until cleared."));
+  assert.deepEqual(conditionReview.changes.slice(-2), [
+    { label: "Ordinary activities", before: "", after: "Require corrective work first" },
+    { label: "Corrective work", before: "", after: "Mend the bench." },
+  ]);
   state = await f.read();
   const condition = state.narrative!.conditions.at(-1)!;
   assert.equal(condition.zoneId, zone.id);

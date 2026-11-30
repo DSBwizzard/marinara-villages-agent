@@ -448,7 +448,7 @@ await withBrowser(browser, async () => {
     if (mobile && height === 580) {
       await tabs.getByRole("button", { name: "Zones", exact: true }).click();
       const list = venue.getByRole("region", { name: "Zones", exact: true });
-      const editor = venue.getByRole("region", { name: "Edit room details", exact: true });
+      const editor = venue.getByRole("region", { name: "Edit Zone details", exact: true });
       const backToZones = venue.locator("." + P + "-venue-navigation button").first();
       const arrival = home.locator("[data-arrival]");
       const scroller = arrival.locator("." + P + "-workspace-content");

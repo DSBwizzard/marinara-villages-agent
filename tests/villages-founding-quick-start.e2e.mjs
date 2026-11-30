@@ -117,12 +117,13 @@ await withBrowser(browser, async () => {
           ...row,
           name: "Draft Cafe " + index,
           form: "A two-floor cafe.",
-          description: "A brick entrance.",
+          description: row.spaces.length ? "New mosaic tiles by the door." : "A brick entrance.",
           layout: "both",
           zones: [
             ...(row.spaces.length || row.privateSpaces.length
               ? [...row.spaces, ...row.privateSpaces].map((zone) => ({
                   ...zone,
+                  description: "New furnishing for " + zone.name,
                   private: row.privateSpaces.some((room) => room.id === zone.id),
                 }))
               : [
@@ -217,6 +218,8 @@ await withBrowser(browser, async () => {
       await expect.poll(() => page.evaluate(() => window.quickState.venues.length)).toBe(4);
       const manual = await page.evaluate(() => structuredClone(window.quickState.venues));
       assert.equal(manual.at(-1).spaces[0].connectedTo, undefined, "A new Venue uses its default Entrance passage");
+      assert.equal(manual[0].description, "A brick entrance.");
+      assert.equal(manual[0].spaces[0].description, "Tables and a counter.");
       await page.evaluate(() => window.redraftSelected());
       await expect
         .poll(() =>
@@ -224,7 +227,11 @@ await withBrowser(browser, async () => {
         )
         .toBe("review");
       await button("Use changes").click();
-      assert.deepEqual(await page.evaluate(() => window.quickState.venues[0].destinations), manual[0].destinations);
+      const redrafted = await page.evaluate(() => structuredClone(window.quickState.venues[0]));
+      assert.equal(redrafted.description, "New mosaic tiles by the door.");
+      assert.equal(redrafted.spaces[0].description, "New furnishing for Cafe floor");
+      assert.equal(redrafted.privateSpaces[0].description, "New furnishing for Bedroom");
+      assert.deepEqual(redrafted.destinations, manual[0].destinations);
       assert.deepEqual(await page.evaluate(() => window.quickState.venues[0].access.work), manual[0].access.work);
       assert.equal(await page.evaluate(() => window.quickState.venues[0].occupancy.playerHome), true);
       assert.deepEqual(
@@ -276,6 +283,8 @@ await withBrowser(browser, async () => {
       const added = await page.evaluate(() => structuredClone(window.quickState.venues));
       assert.deepEqual(added.slice(0, -1), beforeAddition);
       assert.equal(added.at(-1).name, "Draft Cafe 0");
+      assert.equal(added.at(-1).description, "A brick entrance.");
+      assert.equal(added.at(-1).spaces[0].description, "Tables and a counter.");
       assert.equal(await page.evaluate(() => window.quickState.workspace.suggestionRequest), undefined);
       assert.equal(calls, 7, "Reload only reads the admitted Add Venue request");
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);

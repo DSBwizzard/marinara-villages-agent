@@ -15,7 +15,7 @@ export function venueImageCompositionPrompt(area: "exterior" | "interior"): stri
   return (
     "Create one continuous, eye-level landscape view from a viewpoint appropriate to the setting's inhabitants. Fill the canvas with scenery to every edge. This image is a background for chatting in the selected Venue Zone; use a readable sense of depth, balanced detail and a calm composition that works behind chat overlays. " +
     (area === "exterior"
-      ? "The same exterior image also identifies the Venue in a small Polaroid. Keep its entrance and distinctive visible features clear and comfortably within the image, recognizable at thumbnail size. "
+      ? "The Entrance image also identifies the Venue in a small Polaroid. Keep its entrance and distinctive visible features clear and comfortably within the image, recognizable at thumbnail size. "
       : "Depict only the selected Zone as experienced from within it, with its defining furnishings and usable space clearly visible. ") +
     "The current Zone description is the physical account for this enduring image. Do not add incidental arrangements from conversation. Render only the place: no people, animals, writing, numerals, labels, interface graphics, icons or markers. Do not draw an overhead map, floor plan, cutaway, collage, photograph frame, decorative border or blank panel for chat. The application supplies the Polaroid frame and chat interface."
   );
@@ -42,16 +42,16 @@ export function buildLocationPrompt(
   return [
     venueImageCompositionPrompt(area),
     area === "exterior"
-      ? `A wide, empty exterior view of ${venue.name} and its approach in ${village.name}. Show its described entrance and approach, not its enterable interior. For a room within a larger place, the approach can be a corridor; do not invent a detached building or outdoor surroundings.`
-      : `A wide, empty interior view of ${spaceLabel || "the described space"} at ${venue.name} in ${village.name}. Show the room from inside; do not show the building exterior.`,
+      ? `Show the described approach to ${venue.name} at eye level. It may be an indoor corridor, enclosed concourse, sheltered passage or open-air space. Follow the supplied enclosure and lighting. Keep other Zones out of the frame.`
+      : `A wide, empty view of ${spaceLabel || "the described space"} at ${venue.name}. Show the selected Zone from a viewpoint within it. It may be indoors, sheltered or open to the sky. Use the described enclosure and lighting.`,
     building ? `Building type: ${building}.` : "",
     venue.layoutVersion === 1
-      ? `Physical layout: ${JSON.stringify(venueZones(venue).map((zone) => ({ kind: zone.kind, purpose: zone.purpose })))}. Do not invent absent or adjoining interiors, or reveal private contents outside this depicted area.`
+      ? `Physical layout: ${JSON.stringify(venueZones(venue).map((zone) => ({ kind: zone.kind, purpose: zone.purpose })))}. Do not invent unseen Zones or reveal private contents outside the selected Zone.`
       : "",
     venue.residentIds?.length && !building ? "This venue is also a villager's residence." : "",
     form ? `Venue form: ${form}.` : "",
     approvedDescription
-      ? `Approved description of this ${outside ? "venue (show exterior cues only)" : "space"}: ${approvedDescription}.`
+      ? `Approved description of this ${outside ? "Venue approach" : "Zone"}: ${approvedDescription}.`
       : "",
     setting.length > 0 ? `Village setting and theme: ${setting}.` : "",
     village.worldRules ? `Standing world rules: ${village.worldRules}` : "",

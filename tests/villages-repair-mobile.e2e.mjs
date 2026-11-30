@@ -76,16 +76,17 @@ await withBrowser(browser, async () => {
         await page.setViewportSize({ width, height: 425 });
         await field.evaluate((element) => element.scrollIntoView({ block: "center" }));
         await expect(field).toBeInViewport({ ratio: 1 });
-        await expect(page.getByRole("button", { name: "Review changes", exact: true })).toBeInViewport({ ratio: 1 });
+        await page.locator("[data-save-repair]").scrollIntoViewIfNeeded();
+        await expect(page.locator("[data-save-repair]")).toBeInViewport({ ratio: 1 });
         await expect(page.getByRole("button", { name: "← Return to village", exact: true })).toBeInViewport({
           ratio: 1,
         });
         await page.setViewportSize({ width, height });
         await expect(field).toHaveValue("Ellis loaned me the key.");
       }
-      await page.getByRole("button", { name: "Review changes", exact: true }).tap();
+      await page.locator("[data-save-repair]").tap();
       await expect(page.getByRole("button", { name: "Save changes", exact: true })).toBeVisible();
-      await page.getByRole("button", { name: "Before", exact: true }).tap();
+      await expect(page.locator(".repair-confirmation").getByRole("group", { name: "Memory before" })).toBeVisible();
       await fits();
       await page.getByRole("button", { name: "Save changes", exact: true }).tap();
       await expect(field).toHaveValue("Ellis loaned me the key.");
@@ -134,7 +135,7 @@ await withBrowser(browser, async () => {
       const warmth = page.getByRole("spinbutton", { name: "Warmth", exact: true });
       const slider = page.getByRole("slider", { name: "Adjust Warmth", exact: true });
       const romance = page.getByRole("slider", { name: "Adjust Romantic interest", exact: true });
-      const reviewButton = page.getByRole("button", { name: "Review changes", exact: true });
+      const reviewButton = page.locator("[data-save-repair]");
       const footer = page.locator(".repair-footer");
       await expect(warmth).toHaveValue("0");
       await expect(reviewButton).toBeDisabled();
@@ -157,7 +158,7 @@ await withBrowser(browser, async () => {
 
       await romance.press("ArrowRight");
       await reviewButton.tap();
-      const review = page.locator(".repair-review");
+      const review = page.locator(".repair-confirmation");
       await expect(review.getByRole("group", { name: "Romantic interest before" })).toHaveText("0");
       await expect(review.getByRole("group", { name: "Romantic interest after" })).toHaveText("1");
       await expect(review.getByRole("heading", { name: "Warmth", exact: true })).toHaveCount(0);
@@ -165,7 +166,7 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("button", { name: "Save changes", exact: true })).toBeInViewport({ ratio: 1 });
       await noRepairScroll(page);
 
-      await page.getByRole("button", { name: "Back", exact: true }).tap();
+      await page.getByRole("button", { name: "Back to editing", exact: true }).tap();
       await slider.press("ArrowLeft");
       await reviewButton.tap();
       await expect(review.getByRole("group", { name: "Warmth after" })).toHaveText("-1");

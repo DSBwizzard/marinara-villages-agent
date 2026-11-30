@@ -13,7 +13,7 @@ import type {
   RepairValue,
   RepairWorldSection,
 } from "../../../shared/contracts/repair.js";
-import { REPAIR_NO_CHANGES } from "../../../shared/contracts/repair.js";
+import { REPAIR_NO_CHANGES, REPAIR_PLAN_STALE, REPAIR_SAVE_UNCERTAIN } from "../../../shared/contracts/repair.js";
 import { repairClockMinutes } from "../../../shared/helpers/repair-clock.js";
 import { request, messageFrom, VillageApiError } from "../../shared/api.js";
 import { requestNotice, type SupportNotice } from "../../shared/support-report.js";
@@ -96,11 +96,14 @@ export function useRepairController(
   const pending = useRef<RepairRequest | null>(null),
     checkpointRequest = useRef<{ title: string; operationId: string } | null>(null);
   const reviewRef = useRef<Pick<RepairReview, "id" | "token"> | null>(null);
+  const applyAttempt = useRef<RepairReview | null>(null);
   const savedRefresh = useRef<((ticket: number) => Promise<void>) | null>(null);
   const abandonReview = () => {
     const retained = reviewRef.current;
     reviewRef.current = null;
-    if (retained) void request("/repair/cancel", { method: "POST", body: JSON.stringify(retained) }).catch(() => {});
+    if (retained && applyAttempt.current?.id !== retained.id)
+      void request("/repair/cancel", { method: "POST", body: JSON.stringify(retained) }).catch(() => {});
+    applyAttempt.current = null;
     pending.current = null;
     setReview(null);
   };
@@ -169,6 +172,7 @@ export function useRepairController(
           epoch.current++;
           world.current = identity;
           pending.current = null;
+          applyAttempt.current = null;
           setDrafts({});
           setSelected(null);
           setReview(null);
@@ -266,6 +270,7 @@ export function useRepairController(
     }
   };
   const load = (nextTopic: RecordTopic = topic, start = 0, search = collectionQuery, openId?: string) => {
+    if (applyAttempt.current) return;
     savedRefresh.current = null;
     abandonReview();
     epoch.current++;
@@ -275,6 +280,7 @@ export function useRepairController(
     });
   };
   const searchRecords = (search: string, start = 0, status = memoryState) => {
+    if (applyAttempt.current) return;
     savedRefresh.current = null;
     setCollectionQuery(search);
     setMemoryState(status);
@@ -283,6 +289,7 @@ export function useRepairController(
     return act((ticket) => fetchRecords(topic, start, search, person, section, ticket, status));
   };
   const chooseTopic = (nextTopic: RecordTopic, search = "", worldPart: RepairWorldSection = "setting") => {
+    if (applyAttempt.current) return;
     invalidate();
     setPerson(null);
     setPlaceDirectory([]);
@@ -300,6 +307,7 @@ export function useRepairController(
     });
   };
   const choosePerson = (who: RepairPerson, part: RepairPersonSection = "relationships", openId?: string) => {
+    if (applyAttempt.current) return;
     invalidate();
     setPerson(who);
     setTopic("people");
@@ -314,6 +322,7 @@ export function useRepairController(
     });
   };
   const chooseSection = (part: Section) => {
+    if (applyAttempt.current) return;
     invalidate();
     setSection(part);
     setQuery("");
@@ -325,6 +334,7 @@ export function useRepairController(
     });
   };
   const showHub = () => {
+    if (applyAttempt.current) return;
     invalidate();
     setPerson(null);
     setQuery("");
@@ -333,6 +343,7 @@ export function useRepairController(
     void act(() => readIndex());
   };
   const showHistory = () => {
+    if (applyAttempt.current) return;
     invalidate();
     setPerson(null);
     collection.current = "history";
@@ -395,6 +406,7 @@ export function useRepairController(
     );
   };
   const closeAgendaEditor = () => {
+    if (applyAttempt.current) return;
     abandonReview();
     epoch.current++;
     setSelected(null);
@@ -402,6 +414,7 @@ export function useRepairController(
     setFailure(undefined);
   };
   const open = (id: string, pick?: AgendaPick) => {
+    if (applyAttempt.current) return;
     savedRefresh.current = null;
     abandonReview();
     epoch.current++;
@@ -501,8 +514,8 @@ export function useRepairController(
     }
     update({ values, linkedChoices });
   };
-  const prepare = () => {
-    if (!selected || !draft || !canReview) return;
+  const save = () => {
+    if (!selected || !draft || !canReview || busy || applyAttempt.current) return;
     return act(async (ticket) => {
       const memoryStatusOnly = selected.topic === "memories" && ["forget", "remember"].includes(draft.action);
       const values = Object.fromEntries(
@@ -523,78 +536,118 @@ export function useRepairController(
         method: "POST",
         body: JSON.stringify(pending.current),
       });
-      if (!current(ticket)) return;
+      if (!current(ticket)) {
+        void request("/repair/cancel", {
+          method: "POST",
+          body: JSON.stringify({ id: result.id, token: result.token }),
+        }).catch(() => {});
+        return;
+      }
       reviewRef.current = { id: result.id, token: result.token };
+      if (result.confirmation === null) {
+        await applyReview(result, ticket);
+        return;
+      }
       setReview(result);
       setRestoreAcknowledged(false);
       setView("review");
     });
   };
-  const apply = () =>
-    act(async (ticket) => {
-      if (!review) return;
-      setSaving(true);
+  const applyReview = async (review: RepairReview, ticket: number) => {
+    if (!current(ticket)) return;
+    setSaving(true);
+    const retry = applyAttempt.current?.id === review.id;
+    applyAttempt.current = review;
+    try {
       try {
         await request("/repair/apply", {
           method: "POST",
           body: JSON.stringify({ id: review.id, token: review.token }),
         });
-        if (!current(ticket)) return;
-        reviewRef.current = null;
-        if (selected && review.kind === "repair") {
-          const key = draftKey(selected.id, agendaPick);
-          setDrafts((prior) => {
-            const next = { ...prior };
-            delete next[key];
-            return next;
-          });
-        }
-        pending.current = null;
-        if (review.kind !== "restore") {
-          setReview(null);
-          setSelected(null);
-          setAgendaPick(undefined);
-          setView("loading");
-        }
-        const refresh = async (refreshTicket: number) => {
-          try {
-            await readIndex();
-            if (!current(refreshTicket)) return;
-            const kept = await onApplied(review.kind);
-            if (!current(refreshTicket)) return;
-            if (kept) setPreservedDraft(kept);
-            if (review.kind === "restore") setView("restored");
-            else {
-              const page = await fetchRecords(topic, offset, collectionQuery, person, section, refreshTicket);
-              if (!current(refreshTicket)) return;
-              const contains = (rows: RepairBrowseItem[]): boolean =>
-                rows.some((row) => row.id === selected?.id || contains(row.children ?? []));
-              if (
-                selected &&
-                !selected.creating &&
-                !selected.agendaDay &&
-                (page?.records.some((row) => row.id === selected.id) || contains(page?.directory ?? []))
-              )
-                await fetchRecord(selected.id, refreshTicket, undefined, true);
-              else if (person && section === "home")
-                await showRecords(topic, offset, collectionQuery, person, section, refreshTicket);
-              else setView(collection.current);
-              if (current(refreshTicket)) {
-                savedRefresh.current = null;
-                setNotice("Saved");
-              }
-            }
-          } catch (cause) {
-            if (review.kind !== "restore") throw new RepairRefreshError(cause);
-            throw cause;
+      } catch (cause) {
+        if (
+          cause instanceof VillageApiError &&
+          cause.status >= 400 &&
+          cause.status < 500 &&
+          cause.code !== REPAIR_SAVE_UNCERTAIN &&
+          (!retry || cause.status === 404 || cause.code === REPAIR_PLAN_STALE)
+        ) {
+          applyAttempt.current = null;
+          if (
+            current(ticket) &&
+            review.kind === "repair" &&
+            (cause.status === 404 || cause.code === REPAIR_PLAN_STALE)
+          ) {
+            abandonReview();
+            setView(selected && !agendaPick ? "edit" : collection.current);
           }
-        };
-        if (review.kind !== "restore") savedRefresh.current = refresh;
-        await refresh(ticket);
-      } finally {
-        setSaving(false);
+        } else if (current(ticket)) {
+          setReview(review);
+          setView("review");
+        }
+        throw cause;
       }
-    });
+      applyAttempt.current = null;
+      if (!current(ticket)) return;
+      reviewRef.current = null;
+      if (selected && review.kind === "repair") {
+        const key = draftKey(selected.id, agendaPick);
+        setDrafts((prior) => {
+          const next = { ...prior };
+          delete next[key];
+          return next;
+        });
+      }
+      pending.current = null;
+      if (review.kind !== "restore") {
+        setReview(null);
+        setSelected(null);
+        setAgendaPick(undefined);
+        setView("loading");
+      }
+      const refresh = async (refreshTicket: number) => {
+        try {
+          await readIndex();
+          if (!current(refreshTicket)) return;
+          const kept = await onApplied(review.kind);
+          if (!current(refreshTicket)) return;
+          if (kept) setPreservedDraft(kept);
+          if (review.kind === "restore") setView("restored");
+          else {
+            const page = await fetchRecords(topic, offset, collectionQuery, person, section, refreshTicket);
+            if (!current(refreshTicket)) return;
+            const contains = (rows: RepairBrowseItem[]): boolean =>
+              rows.some((row) => row.id === selected?.id || contains(row.children ?? []));
+            if (
+              selected &&
+              !selected.creating &&
+              !selected.agendaDay &&
+              (page?.records.some((row) => row.id === selected.id) || contains(page?.directory ?? []))
+            )
+              await fetchRecord(selected.id, refreshTicket, undefined, true);
+            else if (person && section === "home")
+              await showRecords(topic, offset, collectionQuery, person, section, refreshTicket);
+            else setView(collection.current);
+            if (current(refreshTicket)) {
+              savedRefresh.current = null;
+              setNotice("Saved");
+            }
+          }
+        } catch (cause) {
+          if (review.kind !== "restore") throw new RepairRefreshError(cause);
+          throw cause;
+        }
+      };
+      if (review.kind !== "restore") savedRefresh.current = refresh;
+      await refresh(ticket);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const apply = () => {
+    const plan = applyAttempt.current ?? review;
+    if (plan && !saving && !busy) return act((ticket) => applyReview(plan, ticket));
+  };
   const undo = (id: string) => {
     invalidate();
     setView("history");
@@ -685,6 +738,7 @@ export function useRepairController(
     errorField: failure?.field,
     busy,
     saving,
+    retryingSave: !!applyAttempt.current && !saving,
     query,
     setQuery,
     offset,
@@ -717,7 +771,7 @@ export function useRepairController(
     setField,
     update,
     discard,
-    prepare,
+    save,
     apply,
     undo,
     restore,
@@ -725,11 +779,13 @@ export function useRepairController(
     deleteCheckpoint,
     readIndex,
     backFromReview: () => {
+      if (applyAttempt.current) return;
       abandonReview();
       epoch.current++;
       setView(selected && !agendaPick ? "edit" : collection.current);
     },
     leave: () => {
+      if (applyAttempt.current) return;
       epoch.current++;
       if (reviewRef.current) {
         abandonReview();

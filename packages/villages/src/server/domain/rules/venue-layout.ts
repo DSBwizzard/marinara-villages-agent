@@ -12,6 +12,8 @@ import type {
   VillageVenueZone,
   VillageZoneDraft,
 } from "../models/world.js";
+import { MAX_ZONE_OVERVIEW_LENGTH } from "../../../shared/contracts/village.js";
+import { foundingZoneDescription } from "../../../shared/helpers/founding-venue-draft.js";
 import { asRecord, asTrimmedString } from "./coerce.js";
 import { badRequest, conflict } from "./errors.js";
 import { readZonePolicy } from "./venue-access.js";
@@ -130,18 +132,26 @@ export function readBaseVenueLayout(
         }
       : undefined;
   };
+  const readDescription = (value: unknown, legacy: unknown) => {
+    const description = asTrimmedString(value);
+    if (!options.founding || legacy === undefined) return description;
+    if (typeof legacy !== "string" || legacy.length > MAX_ZONE_OVERVIEW_LENGTH)
+      throw badRequest("The older Zone description is invalid.");
+    const combined = foundingZoneDescription(description, legacy);
+    if (combined.length > 4000)
+      throw badRequest("Shorten the combined Zone description to 4,000 characters before founding.");
+    return combined;
+  };
+  const entrance = (Array.isArray(row.zones) ? row.zones : []).map(asRecord).find((zone) => zone.id === "exterior");
   const result: VillageVenueZone[] = [
     {
       ...defaultVenueSpace("exterior"),
       ...daylight(row),
       id: "exterior",
-      name:
-        asTrimmedString(
-          (Array.isArray(row.zones) ? row.zones.map(asRecord).find((zone) => zone.id === "exterior") : undefined)?.name,
-        ).slice(0, 100) || "Entrance",
+      name: asTrimmedString(entrance?.name).slice(0, 100) || "Entrance",
       kind: "exterior",
       purpose: "Arrival and approach",
-      description: asTrimmedString(row.description),
+      description: readDescription(row.description, entrance?.overview),
       image: image(asRecord(row.presentation).image),
       picture: picture(row, image(asRecord(row.presentation).image)),
       freezePicture: row.freezePicture === true,
@@ -155,7 +165,7 @@ export function readBaseVenueLayout(
     const area = asRecord(raw);
     const id = asTrimmedString(area.id) || (isPrivate ? "private:base" : "common:base");
     if (Buffer.byteLength(id) > 160) throw badRequest("A Zone ID must fit within 160 UTF-8 bytes.");
-    const description = asTrimmedString(area.description);
+    const description = readDescription(area.description, area.overview);
     const roomSpecification = asTrimmedString(area.roomSpecification ?? (isPrivate ? area.description : ""));
     if (roomSpecification.length > 4000) throw badRequest("Room specification must be at most 4000 characters.");
     if (description.length > 4000 || (!isPrivate && !description))

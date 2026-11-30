@@ -1,132 +1,129 @@
 import { useEffect, useLayoutEffect, useState } from "react";
-import type { ProjectRoomEntry, VillageVenue } from "../../../shared/contracts/village.js";
-import { messageFrom, request } from "../../shared/api.js";
+import type { VillageVenue } from "../../../shared/contracts/village.js";
+import { splitVillagesParagraphs } from "../../../shared/helpers/scene-paragraphs.js";
+import { request } from "../../shared/api.js";
 import type { VenueScreenController } from "./screen-contracts.js";
 
 type Zone = NonNullable<VillageVenue["zones"]>[number];
-export function planZoneRenovation(
-  place: VillageVenue,
-  zone: Zone,
-  controller: VenueScreenController,
-  change: { description?: string; purpose?: string; assignment?: string },
-  entries: ProjectRoomEntry[] = [],
-) {
-  const zones = (place.zones ?? [])
-    .filter((row) => row.kind !== "exterior")
-    .map((row) =>
-      row.id !== zone.id
-        ? row
-        : {
-            ...row,
-            ...(change.purpose !== undefined ? { purpose: change.purpose } : {}),
-            ...(change.assignment !== undefined
-              ? {
-                  kind: change.assignment ? ("personal" as const) : ("public" as const),
-                  ownerId: change.assignment === "vacant" ? undefined : change.assignment || undefined,
-                }
-              : {}),
-          },
-    );
-  controller.planVenueRenovation(place, {
-    title: `Renovate ${zone.name}`,
-    detail: `Update ${zone.name}.`,
-    zones,
-    base: structuredClone({ zones: place.zones, form: place.form }),
-    roomEdits:
-      change.description === undefined
-        ? []
-        : [
-            ...entries.map((entry) => ({ zoneId: zone.id, entryId: entry.id, version: entry.version, text: null })),
-            ...(change.description.trim() ? [{ zoneId: zone.id, text: change.description.trim() }] : []),
-          ],
-  });
+
+export function ZoneDescription({
+  zone,
+  present,
+  showDescription = true,
+}: {
+  zone: Zone;
+  present: boolean;
+  showDescription?: boolean;
+}) {
+  const details = splitVillagesParagraphs(zone.description ?? "");
+  return (
+    <>
+      {showDescription && (
+        <section className="villages-zone-details" aria-label="Description">
+          <h2>Description</h2>
+          {details.length > 0 && (
+            <div className="villages-zone-details-current">
+              {details.map((text, index) => (
+                <p key={index}>{text}</p>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+      <section className="villages-zone-details" aria-label="Status">
+        <h2>Status</h2>
+        {zone.statuses?.length ? (
+          <>
+            {!present && <small>Last observed</small>}
+            <ul className="villages-zone-details-current villages-zone-status-list">
+              {zone.statuses.map((status) => (
+                <li key={status.id}>
+                  {present && status.lastObserved && <small>Last observed</small>}
+                  <p>{status.text}</p>
+                  {status.restricted && <small>Ordinary use restricted</small>}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <small>No current updates.</small>
+        )}
+      </section>
+    </>
+  );
 }
 
 export function ZoneAbout({
   place,
   zone,
+  present,
   controller,
   onDirtyChange,
 }: {
   place: VillageVenue;
   zone: Zone;
+  present: boolean;
   controller: VenueScreenController;
   onDirtyChange(dirty: boolean): void;
 }) {
-  const [entries, setEntries] = useState<ProjectRoomEntry[] | null>(null);
-  const [description, setDescription] = useState<string | null>(null);
+  const [canPlan, setCanPlan] = useState(false);
   const [purpose, setPurpose] = useState<string | null>(null);
-  const [error, setError] = useState("");
 
   useEffect(() => {
     const abort = new AbortController();
-    void request<{ entries: ProjectRoomEntry[] | null }>(
-      `/projects/rooms/${encodeURIComponent(place.id)}/${encodeURIComponent(zone.id)}`,
+    void request<{ details: string[] | null }>(
+      "/projects/rooms/" + encodeURIComponent(place.id) + "/" + encodeURIComponent(zone.id),
       { signal: abort.signal },
     ).then(
       (result) => {
-        if (abort.signal.aborted) return;
-        if (Array.isArray(result.entries)) setEntries(result.entries);
-        else setError("Visit this Zone to edit its description.");
+        if (!abort.signal.aborted) setCanPlan(!!result.details);
       },
-      (cause) => {
-        if (!abort.signal.aborted) setError(messageFrom(cause, "Room details are unavailable."));
+      () => {
+        if (!abort.signal.aborted) setCanPlan(false);
       },
     );
     return () => abort.abort();
-  }, [place.id, zone.id]);
-  const original = entries?.map((entry) => entry.text).join("\n\n") ?? zone.description;
-  const value = description ?? original;
+  }, [place.id, zone.id, zone.description]);
+
   const usedFor = purpose ?? zone.purpose ?? "";
-  const changed = (description !== null && value !== original) || usedFor !== (zone.purpose ?? "");
+  const changedPurpose = usedFor !== (zone.purpose ?? "");
   useLayoutEffect(() => {
-    onDirtyChange(changed);
+    onDirtyChange(changedPurpose);
     return () => onDirtyChange(false);
-  }, [changed, onDirtyChange]);
+  }, [changedPurpose, onDirtyChange]);
+
   return (
-    <section className="villages-manage" aria-label="Zone details">
+    <section className="villages-manage" aria-label="Zone profile">
       <div className="villages-manage-form villages-zone-fields">
-        <label>
-          Description
-          <textarea
-            autoComplete="off"
-            aria-label="Description"
-            rows={3}
-            maxLength={16000}
-            readOnly={!entries}
-            value={value}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </label>
-        {zone.kind !== "exterior" && (
+        {zone.kind !== "exterior" ? (
           <label>
             Used for
             <textarea
               autoComplete="off"
               aria-label="Used for"
-              rows={2}
+              rows={1}
               maxLength={240}
               value={usedFor}
-              onChange={(e) => setPurpose(e.target.value)}
+              onChange={(event) => setPurpose(event.target.value)}
             />
           </label>
-        )}
-        {error && <p role="status">{error}</p>}
+        ) : null}
+        <ZoneDescription zone={zone} present={present} />
         <button
           type="button"
-          disabled={!changed || (description !== null && !entries) || controller.venueEditBusy}
+          disabled={(!changedPurpose && !canPlan) || controller.venueEditBusy}
           onClick={() => {
             onDirtyChange(false);
-            planZoneRenovation(
-              place,
-              zone,
-              controller,
-              {
-                ...(description !== null && value !== original ? { description: value } : {}),
-                ...(usedFor !== (zone.purpose ?? "") ? { purpose: usedFor } : {}),
-              },
-              entries ?? [],
-            );
+            const allZones = place.zones ?? [];
+            controller.planVenueRenovation(place, {
+              title: "Renovate " + zone.name,
+              detail: "Update " + zone.name + ".",
+              zones: allZones
+                .filter((row) => row.kind !== "exterior")
+                .map((row) => (row.id === zone.id && changedPurpose ? { ...row, purpose: usedFor } : row)),
+              base: structuredClone({ zones: place.zones, form: place.form }),
+              roomEdits: [],
+            });
           }}
         >
           Plan a renovation
