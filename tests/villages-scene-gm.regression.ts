@@ -1,4 +1,4 @@
-// Test cases: packaged-scene/ordinary, packaged-scene/invitation, packaged-scene/revoked, packaged-scene/refused, packaged-scene/banned, packaged-scene/escort-ban, packaged-scene/strict-reply
+// Test cases: packaged-scene/ordinary, packaged-scene/invitation, packaged-scene/revoked, packaged-scene/refused, packaged-scene/banned, packaged-scene/escort-ban, packaged-scene/strict-reply, packaged-scene/narration-and-speech
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -263,6 +263,93 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       await host.stop();
     }
   });
+
+await runCase("packaged-scene/narration-and-speech", async () => {
+  const host = await packagedSceneServer();
+  const action = "Mara sets her cup down and lowers her voice.";
+  const speech = "I read “Please wait here” on the sign.";
+  const whisper = "I think someone is waiting.";
+  const thought = "*I wonder if I should leave.*";
+  let calls = 0;
+  host.model.chatComplete = async (messages: { content: string }[]) => {
+    calls++;
+    assert.match(messages.at(-1)!.content, /Narration \[actors resident-id\]: .+\n\[resident-id\]: /u);
+    return {
+      finishReason: "stop",
+      content: [
+        `Narration [actors mara]: ${action}`,
+        `[mara]: ${speech}`,
+        `[mara] [whisper player]: ${whisper}`,
+        '[keep]: {"for":["unadmitted"],"class":"information","text":"An invalid optional update."}',
+      ].join("\n"),
+    };
+  };
+  try {
+    const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    assert.equal(active.statusCode, 200, active.body);
+    const request = {
+      method: "POST" as const,
+      url: "/api/villages/rooms/turn",
+      payload: {
+        sessionId: "browser",
+        submissionId: "narration-and-speech",
+        message: thought,
+        mode: "chat",
+        targetId: "",
+        expectedSceneRevision: host.scene().sceneRevision,
+      },
+    };
+    const response = await host.app.inject(request);
+    assert.equal(response.statusCode, 200, response.body);
+    const expected = [
+      ["narration", "__venue_scene__", action],
+      ["dialogue", "mara", speech],
+      ["whisper", "mara", whisper],
+    ];
+    const turn = host.scene().submissions.at(-1)!;
+    assert.equal(turn.acceptance.status, "applied");
+    assert.equal(turn.acceptance.rejected.length, 1);
+    const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
+    const episode = world.episodes.records.find(({ id }) => id === turn.episodeId)!;
+    assert.deepEqual(
+      episode.segments.map(({ kind, speakerId, content }) => [kind, speakerId, content]),
+      expected,
+    );
+    assert.deepEqual(
+      episode.segments.slice(1).map(({ zoneId, heardBy }) => [zoneId, heardBy]),
+      [
+        ["common", ["mara", "player"]],
+        ["common", ["mara", "player"]],
+      ],
+    );
+    assert.deepEqual(episode.commandReceipts, []);
+    const recall = actorEpisodeView(episode, world.continuity, continuityActor(world, "mara")!, world.episodes)!;
+    assert.deepEqual(recall.input, []);
+    assert.deepEqual(
+      recall.segments.map(({ channel, text }) => [channel, text]),
+      [
+        ["words", speech],
+        ["words", whisper],
+      ],
+    );
+    const replay = await host.app.inject(request);
+    assert.equal(replay.statusCode, 200, replay.body);
+    assert.equal(calls, 1);
+    assert.deepEqual(
+      replay
+        .json()
+        .session.lines.filter(({ role }: { role: string }) => role === "assistant")
+        .map(({ kind, speakerId, content }: { kind: string; speakerId: string; content: string }) => [
+          kind,
+          speakerId,
+          content,
+        ]),
+      expected,
+    );
+  } finally {
+    await host.stop();
+  }
+});
 
 await runCase("packaged-scene/strict-reply", async () => {
   const host = await packagedSceneServer();
