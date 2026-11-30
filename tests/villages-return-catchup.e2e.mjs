@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium, expect, fulfill, mockEngineLookups, withBrowser } from "./fixtures/browser-diagnostics.mjs";
+import { placesPage } from "./fixtures/villages-places.fixture.mjs";
 import { snapshot as fixture, mapImage } from "./fixtures/villages-scene-browser.fixture.mjs";
 
 const browser = await chromium.launch({ headless: true });
 await withBrowser(browser, async () => {
   for (const width of [1440, 390, 320]) {
     const height = width === 320 ? 640 : width === 390 ? 844 : 900;
-    const page = await browser.newPage({ viewport: { width, height } });
+    const page = await browser.newPage({ viewport: { width, height }, hasTouch: width < 600 });
     await mockEngineLookups(page);
     await page.addInitScript(() => {
       Object.defineProperty(navigator, "clipboard", {
@@ -43,7 +44,7 @@ await withBrowser(browser, async () => {
       }),
     );
     await page.route("**/api/villages**", async (route) => {
-      const path = new URL(route.request().url()).pathname;
+      const { pathname: path, searchParams } = new URL(route.request().url());
       let value = structuredClone(fixture);
       if (path.endsWith("/background/catchup/retry")) {
         retries++;
@@ -97,6 +98,7 @@ await withBrowser(browser, async () => {
         };
       else if (path.endsWith("/town-map")) value = { image: mapImage };
       else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
+      else if (path.endsWith("/places")) value = placesPage(fixture, searchParams.get("query") ?? "");
       await fulfill(route, { status: 200, json: value });
     });
     await page.goto("http://villages.test/");
@@ -206,6 +208,31 @@ await withBrowser(browser, async () => {
     await expect(page.getByText("1 of 2 ready", { exact: true })).toBeVisible();
     await page.screenshot({ path: resolve(`.build-tmp/agenda-chip-venue-${width}.png`) });
     await page.getByRole("button", { name: "Back to map", exact: true }).click();
+    await page
+      .getByRole("navigation", { name: "Village exploration" })
+      .getByRole("button", { name: "Locations", exact: true })
+      .click();
+    const locations = page.locator('[data-desk="places"]');
+    await expect(locations).toHaveAttribute("data-phase", "open");
+    const locationSearch = locations.getByRole("searchbox", { name: "Search locations" });
+    await locationSearch.fill("Market");
+    await expect(locations.getByRole("button", { name: /^The Market/ })).toBeVisible();
+    const toggleAgenda = () => (width < 600 ? chip.tap() : chip.click());
+    await toggleAgenda();
+    const agendaDetails = page.getByRole("region", { name: "Agenda preparation" });
+    await expect(agendaDetails).toContainText("1 of 2 ready");
+    await expect(locationSearch).toBeVisible();
+    await page.screenshot({ path: resolve(`.build-tmp/agenda-chip-locations-${width}.png`) });
+    await toggleAgenda();
+    await expect(agendaDetails).toBeHidden();
+    await chip.press("Enter");
+    await expect(agendaDetails).toBeVisible();
+    await chip.press("Escape");
+    await expect(agendaDetails).toBeHidden();
+    await expect(locationSearch).toBeVisible();
+    await expect(locationSearch).toHaveValue("Market");
+    await locations.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
+    await expect(locations).toHaveCount(0);
     const people = page.getByRole("button", { name: "People", exact: true });
     if (!(await people.isVisible())) await page.getByRole("button", { name: "More", exact: true }).click();
     await people.click();
