@@ -691,7 +691,7 @@ export function createSceneWriting({
                       ]
                     : []),
                   JSON.stringify({
-                    agendaOptions,
+                    agendaOptions: agendaOptions.map(({ trespass: _trespass, ...option }) => option),
                     ...agendaFacts,
                     ...(agendaVenues.length
                       ? tagged

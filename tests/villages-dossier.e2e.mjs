@@ -485,7 +485,16 @@ await withBrowser(browser, async () => {
                         : []),
                     ]
                   : index === 1
-                    ? [{ startMinute: 960, endMinute: 1020, activity: "Sort maps", place: "The Mill", source: "told" }]
+                    ? [
+                        {
+                          startMinute: 960,
+                          endMinute: 1020,
+                          activity: "Sort maps",
+                          place: "The Mill",
+                          source: "told",
+                          trespass: true,
+                        },
+                      ]
                     : [],
             }),
           ),
@@ -973,11 +982,18 @@ await withBrowser(browser, async () => {
       await planner.getByRole("button", { name: "Tuesday, Nov 17" }).click();
       const pm = planner.getByRole("group", { name: "PM", exact: true });
       await expect(pm.getByRole("button")).toHaveCount(1);
-      const disclosed = pm.getByRole("button", { name: "4:00–5:00 PM, Sort maps, The Mill", exact: true });
+      const disclosed = pm.getByRole("button", {
+        name: "4:00–5:00 PM, Sort maps, The Mill, Planned trespass",
+        exact: true,
+      });
       await expect(disclosed).toBeVisible();
+      assert.equal(
+        await disclosed.evaluate((row) => getComputedStyle(row).borderInlineStartColor),
+        "rgb(242, 145, 145)",
+      );
       await planner.screenshot({ path: resolve(output, `agenda-discoveries-${width}-${height}.png`) });
       await disclosed.click();
-      await expect(overview.getByRole("status")).toHaveText("4:00–5:00 PM, Sort maps, The Mill");
+      await expect(overview.getByRole("status")).toHaveText("4:00–5:00 PM, Sort maps, The Mill, Planned trespass");
       await planner.getByRole("button", { name: "Monday, Nov 16" }).click();
     }
     if (width === 1440) {

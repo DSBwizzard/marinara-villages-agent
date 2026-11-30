@@ -64,6 +64,7 @@ export function sceneAgendaContext(
   const option = (actorId: string, block: VillageAgendaBlock, date: string) => ({
     actorId,
     activity: block.activity,
+    ...(block.trespass ? { trespass: true as const } : {}),
     time: {
       date,
       startMinute: block.startMinute,
@@ -149,7 +150,7 @@ function knownAgenda(world: VillageState, actorId: string, now: Date) {
     player,
     now.toISOString(),
     continuityProtectionUnits(world.continuity, player, episodeSourceGraph(world.episodes.records, player)),
-  ).flatMap<{ id: string; time: AgendaTime; activity: string; source: "told" | "agreed" }>((row) => {
+  ).flatMap<{ id: string; time: AgendaTime; activity: string; source: "told" | "agreed"; trespass?: true }>((row) => {
     const offer = row.offer && world.continuity.records.find((record) => record.id === row.id)?.offer;
     const fact = offer
       ? world.continuity.versions.find((version) => version.id === offer.termsVersionId)?.agenda
@@ -157,7 +158,7 @@ function knownAgenda(world: VillageState, actorId: string, now: Date) {
     if (!fact || fact.kind === "seen" || row.repaired || row.version.closed || fact.actorId !== actorId) return [];
     if (fact.kind !== "offer")
       return row.version.about.some((subject) => subject.id === actorId && subject.incarnation === actor.incarnation)
-        ? [{ ...fact, id: row.id, source: fact.kind }]
+        ? [{ id: row.id, time: fact.time, activity: fact.activity, source: fact.kind, trespass: fact.trespass }]
         : [];
     if (
       !row.offer?.participants.some((party) => party.id === actorId && party.incarnation === actor.incarnation) ||
@@ -211,9 +212,19 @@ function knownAgenda(world: VillageState, actorId: string, now: Date) {
         booked,
         termsVersionId: offer.termsVersionId,
       });
-    return booked ? [{ ...fact, id: row.id, source: "agreed" as const }] : [];
+    return booked ? [{ time: fact.time, activity: fact.activity, id: row.id, source: "agreed" as const }] : [];
   });
   return { resident, actor, player, known, pending };
+}
+
+function agendaSlotKey({
+  activity,
+  startMinute,
+  endMinute,
+  venueId,
+  zoneId,
+}: Omit<AgendaTime, "date"> & { activity: string }) {
+  return memoryHash([activity, startMinute, endMinute, venueId, zoneId]);
 }
 
 export function agendaWeek(world: VillageState, actorId: string, now: Date, inspect: boolean): AgendaWeek {
@@ -265,6 +276,13 @@ export function agendaWeek(world: VillageState, actorId: string, now: Date, insp
         date = agendaDateKey(day);
       const visible = known.filter((row) => row.time.date === date);
       const effective = resident.agenda ? agendaBlocksFor(resident.agenda, day).filter(scheduledAgendaActivity) : [];
+      const disclosed = visible.map(({ time, activity, source, trespass }) => ({
+        ...time,
+        activity,
+        source,
+        trespass,
+      }));
+      const disclosedTrespass = new Set(disclosed.filter((block) => block.trespass).map(agendaSlotKey));
       const authoredShifts = new Set(
         resident.agenda?.reservations
           ?.filter((row) => row.dateKey === date && row.source === "work")
@@ -276,10 +294,11 @@ export function agendaWeek(world: VillageState, actorId: string, now: Date, insp
         purpose?: VillageAgendaBlock["purpose"];
         restKind?: VillageAgendaBlock["restKind"];
         source?: "told" | "agreed";
+        trespass?: true;
       })[] =
         inspect || shared
           ? effective
-              .filter((block) => inspect || !block.trespass)
+              .filter((block) => inspect || !block.trespass || disclosedTrespass.has(agendaSlotKey(block)))
               .map((block) => {
                 const activity =
                   !block.commitmentId &&
@@ -305,9 +324,11 @@ export function agendaWeek(world: VillageState, actorId: string, now: Date, insp
                   )?.source,
                 };
               })
-          : visible.map(({ time, activity, source }) => ({ ...time, activity, source }));
+          : disclosed.filter(
+              (block) => block.source !== "told" || block.trespass || !disclosedTrespass.has(agendaSlotKey(block)),
+            );
       const blocks = times.map(
-        ({ startMinute, endMinute, activity, label, purpose, restKind, venueId, zoneId, source }) => {
+        ({ startMinute, endMinute, activity, label, purpose, restKind, venueId, zoneId, source, trespass }) => {
           const venue = findLocation(world, venueId);
           const zone = venue && zoneId && resolveVenueZone(venue, zoneId);
           return {
@@ -316,6 +337,7 @@ export function agendaWeek(world: VillageState, actorId: string, now: Date, insp
             activity,
             ...(label ? { label } : {}),
             ...(restingAgendaBlock({ activity, purpose, restKind }) ? { resting: true as const } : {}),
+            ...(trespass ? { trespass } : {}),
             ...(venue ? { place: zone && (inspect || zone.seen || source === "agreed") ? zone.name : venue.name } : {}),
             ...(source ? { source } : {}),
           };
@@ -520,6 +542,13 @@ export function sceneAgendaEvidence(
         ),
       "The player did not hear the resident share this Agenda entry",
     );
+    if (
+      offered.trespass &&
+      block.trespass &&
+      block.startMinute === time.startMinute &&
+      block.endMinute === time.endMinute
+    )
+      evidence.trespass = true;
   } else {
     // Older saved Scene replies can still contain sightings.
     const minute = at.getHours() * 60 + at.getMinutes();

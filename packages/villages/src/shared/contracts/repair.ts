@@ -10,7 +10,6 @@ export type RepairAgendaDay = Omit<AgendaWeek["days"][number], "blocks"> & {
     repairIndex?: number;
     repairRecordId?: string;
     note?: string;
-    trespass?: true;
   })[];
 };
 export type RepairTopic = "memories" | "people" | "places" | "world" | "progress" | "restore";

@@ -133,9 +133,13 @@ function fixture({ oldCompactCapture = false } = {}) {
         readset: {
           ...readset,
           ...(oldCompactCapture ? { compactSceneDecisions: true as const } : {}),
-          agendaOptions: sceneAgendaContext(world, [{ characterId: "mara", doing: "Talking" }], when, venue.id, [
-            { id: venue.id, zones: [{ id: "exterior" }] },
-          ]).agendaOptions,
+          agendaOptions: sceneAgendaContext(
+            world,
+            [{ characterId: "mara", doing: "Talking" }],
+            new Date(instant),
+            venue.id,
+            [{ id: venue.id, zones: [{ id: "exterior" }] }],
+          ).agendaOptions,
           agendaVenues: [{ id: venue.id, zones: ["exterior"] }],
         },
       },
@@ -756,6 +760,41 @@ await runCase("weekly-agenda/visibility", () => {
     agendaWeek(reloaded, "mara", new Date(seenAt), false).days[0].blocks,
     agendaWeek(state, "mara", new Date(seenAt), false).days[0].blocks,
   );
+  const knownBlock = {
+    venueId: "mill",
+    zoneId: "exterior",
+    startMinute: 540,
+    endMinute: 660,
+    activity: "Sort maps",
+    trespass: true as const,
+  };
+  const privateBlock = { ...knownBlock, startMinute: 720, endMinute: 780, activity: "Look for a keepsake" };
+  const dayBlocks = [
+    { startMinute: 0, endMinute: 360, venueId: "", activity: "Sleep", essential: true },
+    knownBlock,
+    privateBlock,
+  ];
+  world.villagers[0]!.agenda = agendaFixture({ day: dayBlocks, plannedDays: { "2026-11-10": dayBlocks } });
+  const trespassItems = (inspect = false) =>
+    view(inspect)
+      .days[0].blocks.filter(({ trespass }) => trespass)
+      .map(({ activity }) => activity);
+  assert.deepEqual(trespassItems(), [], "A later private change cannot recolor a previously disclosed lawful plan");
+  assert.deepEqual(trespassItems(true), ["Sort maps", "Look for a keepsake"]);
+  const trespassDisclosure = structuredClone(said);
+  trespassDisclosure.segments[0]!.text = "I slipped in to sort maps here, and I'll be here until eleven this morning.";
+  const deliberateDisclosure = publish(
+    trespassDisclosure,
+    "tell-trespass",
+    "Why are you here?",
+    world,
+    undefined,
+    seenAt,
+  );
+  assert.equal(deliberateDisclosure.held, false, JSON.stringify(deliberateDisclosure.rejected));
+  assert.deepEqual(trespassItems(), ["Sort maps"]);
+  assert.equal(view().days[0].blocks.filter(({ activity }) => activity === "Sort maps").length, 1);
+  assert.deepEqual(agendaWeek(coerceVillageState(world), "mara", when, false).days[0].blocks, view().days[0].blocks);
   const actor = continuityActor(world, "mara")!;
   const player = continuityActor(world, "player")!;
   world.continuity = {
@@ -774,7 +813,10 @@ await runCase("weekly-agenda/visibility", () => {
     ],
   };
   assert.equal(view().visibility, "shared");
+  assert.deepEqual(trespassItems(), ["Sort maps"], "A shared Agenda still keeps undisclosed trespass private");
   assert.ok(view().days[0].blocks.some((block) => block.activity === "Sleep"));
+  world.villagers[0]!.agenda.plannedDays!["2026-11-10"] = [dayBlocks[0]!, privateBlock];
+  assert.deepEqual(trespassItems(), [], "A shared Agenda shows the current schedule");
   world.continuity.versions.at(-1)!.relationshipScore = 59;
   assert.equal(view().visibility, "known");
   assert.ok(

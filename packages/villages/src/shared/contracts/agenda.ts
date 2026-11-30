@@ -31,6 +31,7 @@ export type AgendaWeek = {
       activity: string;
       label?: string;
       resting?: true;
+      trespass?: true;
       place?: string;
       source?: "told" | "agreed";
     }[];

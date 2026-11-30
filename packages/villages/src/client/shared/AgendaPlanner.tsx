@@ -6,7 +6,7 @@ const dayLabel = (date: string) =>
   new Intl.DateTimeFormat(undefined, { timeZone: "UTC", month: "short", day: "numeric" }).format(
     new Date(date + "T12:00:00Z"),
   );
-type Block = AgendaWeek["days"][number]["blocks"][number] & { note?: string; trespass?: true };
+type Block = AgendaWeek["days"][number]["blocks"][number] & { note?: string };
 const periods = ["AM", "PM"] as const;
 const periodOf = (minute: number) => (minute % 1440 < 720 ? "AM" : "PM");
 const clockLabel = (minute: number) => `${Math.floor(minute / 60) % 12 || 12}:${String(minute % 60).padStart(2, "0")}`;
