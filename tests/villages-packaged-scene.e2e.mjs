@@ -182,18 +182,37 @@ await withBrowser({ close: server.stop }, async () => {
       assert(asideBox && mainBox && asideBox.y + asideBox.height <= mainBox.y);
     }
     await expect(composer).toBeVisible();
+    const sayMode = page.getByRole("button", { name: "Say", exact: true });
+    const doMode = page.getByRole("button", { name: "Do", exact: true });
+    const modeLabels = composer.locator("[data-scene-mode]");
+    for (const toggle of [doMode, sayMode, doMode]) {
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      await expect(composer).toBeFocused();
+      await expect(modeLabels).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+    }
+    await page.keyboard.insertText("I put my bag down.");
+    await expect(modeLabels).toHaveCount(1);
+    await expect(modeLabels).toHaveAttribute("data-scene-mode", "do");
+    await composer.press("ControlOrMeta+A");
+    await composer.press("Backspace");
+    await sayMode.click();
+    await expect(modeLabels).toHaveCount(0);
+    await expect(composer).toBeFocused();
+    assert.equal(turns.length, 0);
     const say = '"Hello from browser!" I hope she did not see the key.';
     const attempt = 'I look at the "side door".';
     const question = '"How are you doing?"';
     const last = "I flop onto the couch.";
     await composer.fill(say);
     await expect(page.getByText("Spoken “Hello from browser!”", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Do", exact: true }).click();
+    await doMode.click();
     await expect(composer).toBeFocused();
     await page.keyboard.insertText(attempt);
-    await page.getByRole("button", { name: "Say", exact: true }).click();
+    await sayMode.click();
     await page.keyboard.insertText(question);
-    await page.getByRole("button", { name: "Do", exact: true }).click();
+    await doMode.click();
     await page.keyboard.insertText(last);
     await expect(page.getByText("Spoken “Hello from browser!” “How are you doing?”", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Send", exact: true }).click();

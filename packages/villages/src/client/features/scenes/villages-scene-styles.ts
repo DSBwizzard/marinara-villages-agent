@@ -52,6 +52,7 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
 .${tag}-scene-editor:focus { outline: none; }
 .${tag}-scene-editor:not([data-has-draft]):not(:focus)::before { content: attr(data-placeholder); color: var(--muted-foreground); pointer-events: none; }
 .${tag}-scene-editor:not([data-has-draft]):not(:focus) [data-scene-mode] { display: none; }
+.${tag}-scene-editor:not([data-has-draft]) [data-scene-mode]::before { display: none; }
 .${tag}-scene-editor [data-scene-mode]::before { display: inline-block; margin: 0 .35em 0 .4em; padding: 0 .35em; border-radius: .35rem; font: 600 .75em/1.5 system-ui, sans-serif; background: var(--secondary); color: var(--foreground); vertical-align: .05em; user-select: none; }
 .${tag}-scene-editor [data-scene-mode]:first-child::before { margin-inline-start: 0; }
 .${tag}-scene-editor [data-scene-mode="say"]::before { content: "Say"; }

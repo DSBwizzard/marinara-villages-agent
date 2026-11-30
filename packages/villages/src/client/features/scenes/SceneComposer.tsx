@@ -133,7 +133,7 @@ export const SceneComposer = forwardRef<
   function reportDraft() {
     const root = editor.current;
     if (!root) return;
-    if (!root.querySelector("[data-scene-mode]")) {
+    if (!root.querySelector("[data-scene-mode]") && root.innerText.trim()) {
       const span = run(mode, root.innerText);
       root.dataset.initialMode = mode;
       root.replaceChildren(span);
@@ -158,7 +158,7 @@ export const SceneComposer = forwardRef<
     const prior = lastEdit.current;
     if (!root || (prior?.message === value && sameSceneComposition(prior.composition, composition))) return;
     const parts = sceneDraftParts(value, composition);
-    root.replaceChildren(...(parts.length ? parts.map(({ kind, text }) => run(kind, text)) : [run("say")]));
+    root.replaceChildren(...parts.map(({ kind, text }) => run(kind, text)));
     root.dataset.initialMode = parts[0]?.kind ?? "say";
     root.toggleAttribute("data-has-draft", !!value);
     const nextMode = parts.at(-1)?.kind ?? "say";
@@ -181,6 +181,15 @@ export const SceneComposer = forwardRef<
     switchTo(kind) {
       const root = editor.current;
       if (!root || !enabled) return;
+      const filledParts = readRuns(root, mode).filter((part) => part.text.trim()).length;
+      if (!filledParts) {
+        root.replaceChildren();
+        root.dataset.initialMode = kind;
+        focusRun(root);
+        setMode(kind);
+        onMode(kind);
+        return;
+      }
       const selection = getSelection();
       const span =
         activeRun(selection) ?? (root.children.length === 1 ? (root.firstElementChild as HTMLElement) : undefined);
@@ -189,7 +198,7 @@ export const SceneComposer = forwardRef<
         root.focus();
         return;
       }
-      if (readRuns(root, mode).filter((part) => part.text.trim()).length >= MAX_SCENE_PARTS) return;
+      if (filledParts >= MAX_SCENE_PARTS) return;
       if (span?.hasAttribute("data-empty") && span.textContent === empty) {
         span.dataset.sceneMode = kind;
         focusRun(span);
@@ -232,11 +241,6 @@ export const SceneComposer = forwardRef<
       data-placeholder="Use quotes for spoken words"
       className={`${ELEMENT_TAG}-scene-editor`}
       onClick={followCaret}
-      onFocus={() => {
-        const root = editor.current;
-        if (root && !root.hasAttribute("data-has-draft") && root.firstElementChild instanceof HTMLElement)
-          focusRun(root.firstElementChild);
-      }}
       onKeyUp={followCaret}
       onInput={reportDraft}
       onPaste={(event) => {
