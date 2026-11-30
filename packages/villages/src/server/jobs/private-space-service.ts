@@ -36,7 +36,7 @@ import { randomUUID } from "node:crypto";
 export function privatePreparationRooms(village: Pick<VillageState, "venues">) {
   return village.venues.flatMap((venue) =>
     venueZones(venue)
-      .filter((zone) => !!zone.preparation && isPrivateInterior(zone) && venue.constructionStatus !== "worksite")
+      .filter((zone) => !!zone.preparation && isPrivateInterior(zone))
       .map((zone) => ({ venue, zone })),
   );
 }

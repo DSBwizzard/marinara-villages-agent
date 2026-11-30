@@ -68,7 +68,7 @@ export function weeklyAgendaVenues(state: VillageState, residentId: string, star
   return routineVenues(state.venues).filter((place) =>
     venueZones(place).some(
       (zone) =>
-        !zoneClosed(state, place, zone) &&
+        !zoneClosed(zone) &&
         [480, 780, 1140].some((minute) =>
           canOccupyZone(place, zone, residentId, { at: calendarAt(start, key, minute), environment: state.narrative }),
         ),

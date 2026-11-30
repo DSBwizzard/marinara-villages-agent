@@ -313,7 +313,7 @@ export function VillagerDossier({
           </button>
         ))
       ) : (
-        <p>No related Projects or Venue Requests.</p>
+        <p>No housing requests.</p>
       )}
     </div>
   );
@@ -569,7 +569,7 @@ export function VillagerDossier({
                           <Sheet title="Relevant Venues" icon="venues">
                             {venueCards()}
                           </Sheet>
-                          {!visitor ? <Sheet title="Projects and Venue Requests">{related}</Sheet> : null}
+                          {!visitor ? <Sheet title="Housing Requests">{related}</Sheet> : null}
                         </>
                       </RetainedView>
                     ) : null}

@@ -94,7 +94,7 @@ export function decodeTaggedSceneReply(
   if (content.length > MODEL_JSON_MAX_CHARACTERS) return { value: null, issue: "reply_limits" };
   const scene = readset.source.scene;
   const authoritative = readset.authoritativeSceneBeats === true;
-  const authoredDecisions = sceneInputComposition(readset.source) !== undefined;
+  const authoredDecisions = readset.decisionBeats || sceneInputComposition(readset.source) !== undefined;
   const followSpeech = (agrees: boolean, to: unknown, trespass: boolean) => {
     const room = scene.sceneAttendance?.layout?.find(({ id }) => id === to)?.name;
     if (!agrees) return to ? "I won't cross with you." : "I'll stop following here.";
@@ -190,6 +190,7 @@ export function decodeTaggedSceneReply(
       if (candidate) knownNames.set(candidate.id, name);
     }
   };
+  const requiredDecisionBeats: string[] = [];
   for (const value of content.split(/\r?\n/u)) {
     const line = value.trim();
     if (!line) continue;
@@ -205,6 +206,14 @@ export function decodeTaggedSceneReply(
     if (!header) {
       if (pendingCrossing) break;
       const malformed = line.startsWith("[") && reservedControl(line.slice(1));
+      if (
+        authoredDecisions &&
+        (malformed === "action" ||
+          malformed === "visit" ||
+          malformed === "command" ||
+          /^\[[^\]]+\]\s*\[(?:agenda|appointment|work)\]/u.test(line))
+      )
+        return { value: null, issue: "invalid_action_option" };
       if (malformed && malformed !== "action") {
         issue = "invalid_private_record";
         break;
@@ -227,8 +236,19 @@ export function decodeTaggedSceneReply(
     const text = nestedIntroduction ? body.slice(introductionTag.length).trimStart() : (misplacedScope?.[2] ?? body);
     const control = speaker?.trim().toLowerCase();
     const reserved = reservedControl(speaker ?? "");
+    const declaresDecision =
+      authoredDecisions &&
+      (reserved === "action" || meta.some((tag) => ["agenda", "appointment", "work"].includes(tag)));
+    if (
+      authoredDecisions &&
+      (reserved === "visit" || (reserved === "command" && (control !== reserved || meta.length)))
+    )
+      return { value: null, issue: "invalid_action_option" };
     if (reserved && reserved !== "action") {
-      if (pendingCrossing && reserved !== "command") break;
+      if (pendingCrossing && reserved !== "command") {
+        if (authoredDecisions) return { value: null, issue: "invalid_action_option" };
+        break;
+      }
       if (control !== reserved || meta.length) {
         issue = "invalid_private_record";
         break;
@@ -293,6 +313,7 @@ export function decodeTaggedSceneReply(
           ? list.length >= 32
           : !anchor || anchor === actionAnchor || list.length + Number(!!visit) >= 16
       ) {
+        if (authoredDecisions && control === "command") return { value: null, issue: "invalid_action_option" };
         if (!proposal) break;
         continue;
       }
@@ -320,25 +341,45 @@ export function decodeTaggedSceneReply(
         (proposal?.independent !== undefined && proposal.independent !== true);
       const effect: Record<string, unknown> = proposal && !invalid ? { ...proposal, id } : { id };
       const crossing = control === "command" && (effect.type === "move" || effect.type === "depart");
-      if (pendingCrossing && !crossing) break;
-      if (anchor && nativeAnchors.has(anchor) && !crossing && !(control === "command" && effect.type === "npc.admit"))
+      if (pendingCrossing && !crossing) {
+        if (authoredDecisions) return { value: null, issue: "invalid_action_option" };
+        break;
+      }
+      if (anchor && nativeAnchors.has(anchor) && !crossing && !(control === "command" && effect.type === "npc.admit")) {
+        if (authoredDecisions && control === "command") return { value: null, issue: "invalid_action_option" };
         continue;
-      if (authoritative && anchor?.text === "" && !crossing) continue;
+      }
+      if (authoritative && anchor?.text === "" && !crossing) {
+        if (authoredDecisions && control === "command") return { value: null, issue: "invalid_action_option" };
+        continue;
+      }
       const hasCommand = anchor && commands.some(({ at }) => at === anchor?.id);
-      if (authoritative && control === "command" && anchor && hasCommand && crossing !== (anchor === crossingAnchor))
+      if (authoritative && control === "command" && anchor && hasCommand && crossing !== (anchor === crossingAnchor)) {
+        if (authoredDecisions) return { value: null, issue: "invalid_action_option" };
         continue;
+      }
       const decision = asRecord(effect.decision);
       const playerDecision =
         authoritative &&
         control === "command" &&
         anchor?.kind === "dialogue" &&
         (effect.type === "move.decide" || (effect.type === "access.decide" && isPlayerVisitInvitation(decision)));
-      if (authoredDecisions && playerDecision) {
-        issue = "invalid_action_option";
+      if (
+        authoredDecisions &&
+        control === "command" &&
+        ((playerDecision &&
+          !(effect.type === "move.decide" && effect.trespass === true && effect.to === undefined && marked)) ||
+          effect.type === "permission.grant" ||
+          (["access.decide", "permission.revoke", "residence.request", "residence.decide"].includes(
+            String(effect.type),
+          ) &&
+            !marked))
+      )
+        return { value: null, issue: "invalid_action_option" };
+      if (playerDecision && anchor && ((anchor.targetId !== undefined && anchor.targetId !== "player") || hasCommand)) {
+        if (authoredDecisions) return { value: null, issue: "invalid_action_option" };
         continue;
       }
-      if (playerDecision && anchor && ((anchor.targetId !== undefined && anchor.targetId !== "player") || hasCommand))
-        continue;
       const slot = asRecord(effect.agenda);
       if (
         anchor?.offerAppointment &&
@@ -347,7 +388,7 @@ export function decodeTaggedSceneReply(
         continue;
       if (anchor && anchor !== actionAnchor && (control === "command" || marked)) bind(anchor, id);
       if (authoritative && crossing && anchor?.kind === "narration") {
-        if (!readset.groundedEntrance) {
+        if (!readset.groundedEntrance && !authoredDecisions) {
           const name = scene.participants.find(({ characterId }) => characterId === effect.who)?.name ?? "Someone";
           const outcome =
             effect.type === "depart"
@@ -435,22 +476,28 @@ export function decodeTaggedSceneReply(
       continue;
     }
     anchor = undefined;
-    if (positions.length >= MAX_NARRATION_SEGMENTS) continue;
+    if (positions.length >= MAX_NARRATION_SEGMENTS) {
+      if (declaresDecision) return { value: null, issue: "invalid_action_option" };
+      continue;
+    }
     const id = "beat-" + (positions.length + 1);
     positions.push(id);
+    if (declaresDecision) requiredDecisionBeats.push(id);
     const introduction = !!readset.explicitNpcIntroduction && meta.includes("introduce");
     const appointment = !!readset.explicitSceneEvidence && meta.includes("appointment");
     const work = !!readset.explicitSceneEvidence && meta.includes("work");
+    const agenda = authoredDecisions && meta.includes("agenda");
+    const decisionTag = appointment || work || agenda;
     const returnId = readset.explicitNpcIntroduction && speaker?.startsWith("return ") && speaker.slice(7);
     const gameSpeech = authoritative && (introduction || (reserved === "action" && !authoredDecisions));
     const emptyAnchor = authoritative && narration === "!" && !text;
     if (
-      (!text && !introduction && !appointment && !work && !returnId && !gameSpeech && !emptyAnchor) ||
-      (!gameSpeech && (text.length > NARRATION_SEGMENT_CHARACTERS || (!(appointment || work) && /^[{`]/u.test(text))))
+      (!text && !introduction && !decisionTag && !returnId && !gameSpeech && !emptyAnchor) ||
+      (!gameSpeech && (text.length > NARRATION_SEGMENT_CHARACTERS || (!decisionTag && /^[{`]/u.test(text))))
     )
       continue;
     const markedSpeaker = !!speaker?.startsWith("!");
-    marked = narration === "!" || markedSpeaker || appointment || work;
+    marked = narration === "!" || markedSpeaker || decisionTag;
     const requirements = marked ? ["missing-" + id] : [];
     if (returnId) {
       const candidate = readset.npcCandidates.find((entry) => entry.npc.id === returnId && entry.met);
@@ -458,11 +505,12 @@ export function decodeTaggedSceneReply(
       if (
         !candidate ||
         meta.length ||
-        (readset.groundedEntrance && (!text || text.match(privateNpcHandle))) ||
+        ((readset.groundedEntrance || authoredDecisions) && (!text || text.match(privateNpcHandle))) ||
         newcomers.has(returnId) ||
         ids.has(effectId) ||
         commands.length + Number(!!visit) >= 16
       ) {
+        if (authoredDecisions) return { value: null, issue: "invalid_action_option" };
         issue = "unknown_speaker";
         continue;
       }
@@ -480,7 +528,7 @@ export function decodeTaggedSceneReply(
       anchor = {
         id,
         kind: "narration",
-        text: readset.groundedEntrance ? text : `${candidate.npc.label} comes into view.`,
+        text: readset.groundedEntrance || authoredDecisions ? text : `${candidate.npc.label} comes into view.`,
         requires: [effectId],
       };
       actionAnchor = anchor;
@@ -488,7 +536,7 @@ export function decodeTaggedSceneReply(
       continue;
     }
     if (narration !== undefined) {
-      if (introduction || appointment || work) continue;
+      if (introduction || decisionTag) continue;
       if (readset.explicitNpcIntroduction && /^\[[^\]\r\n]+\]\s*:/u.test(text)) {
         issue = "invalid_dialogue_tag";
         continue;
@@ -561,12 +609,8 @@ export function decodeTaggedSceneReply(
         : "";
       if (
         (introduction &&
-          (!introducedName ||
-            introductionSpeech.length > NARRATION_SEGMENT_CHARACTERS ||
-            choice ||
-            appointment ||
-            work)) ||
-        ((appointment || work) && (choice || admission || (appointment && work)))
+          (!introducedName || introductionSpeech.length > NARRATION_SEGMENT_CHARACTERS || choice || decisionTag)) ||
+        (decisionTag && (choice || admission || Number(appointment) + Number(work) + Number(agenda) !== 1))
       ) {
         issue = "invalid_dialogue_tag";
         continue;
@@ -583,7 +627,7 @@ export function decodeTaggedSceneReply(
               ? "Work proposed."
               : text,
         requires: requirements,
-        ...(choice || work ? { targetId: "player" } : {}),
+        ...(choice || work || agenda ? { targetId: "player" } : {}),
       };
       let valid = true;
       for (const tag of meta) {
@@ -595,6 +639,7 @@ export function decodeTaggedSceneReply(
         else if (tag === "introduce" && introduction && !beat.introduceName) beat.introduceName = true;
         else if (tag === "appointment" && appointment && !beat.offerAppointment) beat.offerAppointment = true;
         else if (tag === "work" && work && !beat.offerWork) beat.offerWork = true;
+        else if (tag === "agenda" && agenda && !beat.shareAgenda) beat.shareAgenda = true;
         else if (kind === "name" && !readset.explicitNpcIntroduction && index >= 0 && target && !beat.speakerLabel)
           beat.speakerLabel = target;
         else if (
@@ -615,13 +660,13 @@ export function decodeTaggedSceneReply(
       if (
         !valid ||
         (choice?.kind === "visit" && beat.presentation === "aside") ||
-        ((appointment || work) && (beat.presentation === "aside" || (beat.targetId && beat.targetId !== "player")))
+        (decisionTag && (beat.presentation === "aside" || (beat.targetId && beat.targetId !== "player")))
       ) {
         issue = "invalid_dialogue_tag";
         continue;
       }
       if (!readset.explicitNpcIntroduction && alias?.name && !beat.speakerLabel) beat.speakerLabel = alias.name;
-      if ((appointment && (text || readset.compactSceneDecisions)) || work) {
+      if ((appointment && (text || readset.compactSceneDecisions)) || work || agenda) {
         if (appointment) beat.compactAppointment = true;
         // These beats own their effect and exact spoken evidence.
         const record = text ? parsePrivateRecord(text) : null;
@@ -637,10 +682,33 @@ export function decodeTaggedSceneReply(
           record &&
           (!authoredDecisions || line) &&
           !ids.has(effectId) &&
-          (appointment ? keep.length < 32 : commands.length + Number(!!visit) < 16)
+          (appointment || agenda ? keep.length < 32 : commands.length + Number(!!visit) < 16)
         ) {
           const source = [{ segment: id, act: "offer" }];
-          if (appointment && readset.agendaVenues?.length) {
+          if (agenda) {
+            const { slot, protection } = termsRecord;
+            const offered =
+              typeof slot === "number" && Number.isSafeInteger(slot) && slot > 0
+                ? readset.agendaOptions?.[slot - 1]
+                : undefined;
+            if (
+              offered?.actorId === speakerId &&
+              Object.keys(termsRecord).every((key) => key === "slot" || key === "protection")
+            ) {
+              keep.push({
+                id: effectId,
+                for: ["player"],
+                about: [speakerId],
+                class: "information",
+                agenda: { actorId: speakerId, kind: "told", time: offered.time },
+                source: [{ segment: id }],
+                ...(protection === undefined ? {} : { protection }),
+              });
+              beat.text = line;
+              ids.add(effectId);
+              bind(beat, effectId);
+            }
+          } else if (appointment && readset.agendaVenues?.length) {
             const { protection, ...fields } = termsRecord;
             const { destination, ...timeFields } = asRecord(fields.time);
             const location =
@@ -704,10 +772,7 @@ export function decodeTaggedSceneReply(
             }
           }
         }
-        if (authoredDecisions && !ids.has(effectId)) {
-          issue = "invalid_dialogue_tag";
-          continue;
-        }
+        if (authoredDecisions && !ids.has(effectId)) return { value: null, issue: "invalid_action_option" };
         actionAnchor = beat;
       }
       if (choice) {
@@ -744,6 +809,8 @@ export function decodeTaggedSceneReply(
     if (anchor) segments.push(anchor);
   }
   const playable = authoritative ? segments.filter(({ text }) => text.length > 0) : segments;
+  if (requiredDecisionBeats.some((id) => !playable.some((beat) => beat.id === id)))
+    return { value: null, issue: "invalid_action_option" };
   if (!playable.length) {
     if (readset.groundedEntrance) return { value: null, issue: issue ?? "no_playable_lines" };
     const plain = plainNarration(

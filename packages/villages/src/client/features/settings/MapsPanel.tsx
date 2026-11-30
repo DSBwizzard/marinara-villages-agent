@@ -120,18 +120,6 @@ function MapEditor({
       ...snapshot.settings.venues
         .filter((venue) => venue.presentation.mapId === map?.id)
         .map((venue) => [venue.id, { x: venue.presentation.x, y: venue.presentation.y }]),
-      ...snapshot.projects
-        .filter(
-          (project) =>
-            project.kind === "new-venue" &&
-            !["complete", "cancelled"].includes(project.status) &&
-            !project.venueId &&
-            project.venueDraft?.position.mapId === map?.id,
-        )
-        .map((project) => [
-          "project:" + project.id,
-          { x: project.venueDraft!.position.x, y: project.venueDraft!.position.y },
-        ]),
     ]),
   });
   const { visible } = useVillageActivity();
@@ -140,10 +128,7 @@ function MapEditor({
   const [ready, setReady] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const label = (id: string) =>
-    id.startsWith("project:")
-      ? (snapshot.projects.find((project) => project.id === id.slice(8))?.title ?? "")
-      : (snapshot.settings.venues.find((venue) => venue.id === id)?.name ?? "");
+  const label = (id: string) => snapshot.settings.venues.find((venue) => venue.id === id)?.name ?? "";
   const [placing, setPlacing] = useState("");
   useLayoutEffect(() => {
     reportLocalDraftStatus("map", {

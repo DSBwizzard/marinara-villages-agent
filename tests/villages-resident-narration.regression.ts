@@ -35,7 +35,7 @@ import {
   decodeContinuityPagesSync,
 } from "../packages/villages/src/server/adapters/storage/continuity-pages.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
-import { venue as homeFixture } from "./fixtures/villages-projects.fixture.js";
+import { venue as homeFixture } from "./fixtures/villages-resident-world.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 import { socialPlanCandidates, acceptSocialPlan } from "../packages/villages/src/server/domain/rules/social-rules.js";

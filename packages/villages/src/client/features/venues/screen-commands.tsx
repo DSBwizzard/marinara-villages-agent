@@ -3,13 +3,8 @@ import type { VillageSnapshot, VillageVenue } from "../../../shared/contracts/vi
 import type { AccessCommand } from "../../../shared/helpers/venue-access.js";
 import { messageFrom, request } from "../../shared/api.js";
 import { useVillageMutationLifetime } from "../../shared/mutation-lifetime.js";
-import { createVillagesClientId } from "../../shared/request-id.js";
 import { useVenueLayoutDraft } from "./layout-draft.js";
 import type { VenuesState } from "./useVenuesState.js";
-
-function proposalDraftKey(draft: NonNullable<VenuesState["venueProposalDraft"]>) {
-  return JSON.stringify([draft.title, draft.description]);
-}
 
 /** Always mounted by the shell; the Venue screen supplies explicit current inputs. */
 export function useVenueScreenCommands(ports: {
@@ -25,7 +20,6 @@ export function useVenueScreenCommands(ports: {
   setVenueEditError: VenuesState["setVenueEditError"];
   setVenueEditNotice: VenuesState["setVenueEditNotice"];
   setVenueEditDraft: VenuesState["setVenueEditDraft"];
-  setVenueProposalDraft: VenuesState["setVenueProposalDraft"];
   setPlaceProblem: VenuesState["setPlaceProblem"];
 }) {
   const {
@@ -36,7 +30,6 @@ export function useVenueScreenCommands(ports: {
     setVenueEditError,
     setVenueEditNotice,
     setVenueEditDraft,
-    setVenueProposalDraft,
     setPlaceProblem,
   } = ports;
   const unfounded = ports.snapshot?.isFounded === false;
@@ -250,36 +243,6 @@ export function useVenueScreenCommands(ports: {
       if (editor.finish(claim)) setVenueEditBusy(false);
     }
   };
-  const submitVenueProposal = async (
-    place: VillageVenue,
-    venueProposalDraft: NonNullable<VenuesState["venueProposalDraft"]>,
-  ) => {
-    if (!isCurrentVenue(place.id)) return;
-    const claim = editor.begin();
-    if (!claim) return;
-    claim.onRetire = () => setVenueEditBusy(false);
-    const submitted = proposalDraftKey(venueProposalDraft);
-    setVenueEditBusy(true);
-    setVenueEditError("");
-    try {
-      const next = await request<VillageSnapshot>(`/locations/venue/${encodeURIComponent(place.id)}/proposals`, {
-        method: "POST",
-        body: JSON.stringify({
-          requestId: createVillagesClientId(),
-          title: venueProposalDraft.title || `Change ${place.name}`,
-          detail: venueProposalDraft.description || `Renovate ${place.name}.`,
-        }),
-      });
-      if (!editor.owns(claim)) return;
-      setSnapshot(next);
-      setVenueProposalDraft((current) => (current && proposalDraftKey(current) === submitted ? null : current));
-      setVenueEditNotice("Proposal submitted.");
-    } catch (cause) {
-      if (editor.owns(claim)) setVenueEditError(messageFrom(cause, "The proposal could not be saved."));
-    } finally {
-      if (editor.finish(claim)) setVenueEditBusy(false);
-    }
-  };
   return {
     ...layoutDraft,
     saveVenueName,
@@ -291,6 +254,5 @@ export function useVenueScreenCommands(ports: {
     retryPrivateSpacePreparation,
     saveVenueZone,
     proposeResidenceMove,
-    submitVenueProposal,
   };
 }

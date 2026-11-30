@@ -135,7 +135,7 @@ function lodgingRoom(state: VillageState, actor: string, choice: NonNullable<Vis
     !venue ||
     !zone ||
     zone.kind === "exterior" ||
-    zoneClosed(state, venue, zone) ||
+    zoneClosed(zone) ||
     Object.values(venue.destinations ?? {}).some((row) => row.sleep === zone.id) ||
     !accessibleVenueRoute(state, venue, actor, zone.id, at)
   )
@@ -301,7 +301,7 @@ export function visitorPosition(
         continue;
       if (
         !hasRoom(venue.id, zone.id) ||
-        zoneClosed(state, venue, zone) ||
+        zoneClosed(zone) ||
         (!alreadyHere && !accessibleVenueRoute(state, venue, person.characterId, zone.id, at))
       )
         continue;

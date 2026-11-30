@@ -24,12 +24,14 @@ for (const path of [
   "/locations/venue/:venueId",
   "/locations/venue/image",
   "/locations/venue/:venueId/dependencies",
-  "/locations/venue/:venueId/proposals",
   "/locations/venue/:venueId/player-move",
 ])
   assert.ok(routes.includes(`"${path}"`), `${path} is exposed`);
 
 for (const retired of [
+  "/projects",
+  "/locations/venue/:venueId/proposals",
+  "/venue-requests/:requestId/approve",
   "/locations/venue",
   "/villagers/:characterId/conversation",
   "/villagers/:characterId/greet",
@@ -66,7 +68,6 @@ assert.doesNotMatch(
 assert.match(ui, /aria-label="Venue actions"/u, "native Scene actions have a visible menu");
 assert.doesNotMatch(ui, /room-mode-menu/u);
 assert.match(ui, /View Mailbox/u, "the player can open Mailbox while visiting home");
-assert.match(ui, /Plan a renovation/u, "Venue structural changes use renovation Projects");
 assert.doesNotMatch(ui, /Search Venues/u, "Settings does not duplicate the Places directory");
 assert.match(ui, /Retry opening/u);
 assert.match(ui, /Continue without opening/u);

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { build } from "../scripts/esbuild.mjs";
 import { runCase } from "../scripts/test-cases.mjs";
 import { chromium, expect, fulfill, mockEngineLookups, withBrowser } from "./fixtures/browser-diagnostics.mjs";
-import { projectSnapshot } from "./fixtures/villages-project-browser.fixture.mjs";
+import { venueBrowserSnapshot } from "./fixtures/villages-venue-browser.fixture.mjs";
 import { placeDirectoryPage } from "./fixtures/villages-places.fixture.mjs";
 import { mkdir } from "node:fs/promises";
 const P = "marinara-capability-villages";
@@ -44,7 +44,7 @@ await withBrowser(browser, async () => {
     await runCase("location-directory/" + name, async () => {
       const page = await browser.newPage({ viewport: { width, height: 844 } });
       await mockEngineLookups(page);
-      const snapshot = projectSnapshot();
+      const snapshot = venueBrowserSnapshot();
       snapshot.worldScope = "directory:test";
       snapshot.settings.maps = ["shore", "ice"].map((id) => ({
         id,

@@ -16,7 +16,7 @@ export function homeRepairRecords(state: VillageState, at = state.simulatedThrou
     { id: "player", name: "Your Persona" },
     ...state.villagers.map((p) => ({ id: p.characterId, name: p.cardSnapshot.name })),
   ];
-  const venues = state.venues.filter((v) => v.constructionStatus !== "worksite");
+  const venues = state.venues;
   const fields = (actor: string, homeId: string, sleep: string, homeZone: string): RepairField[] => [
     {
       key: "homeId",
@@ -41,7 +41,7 @@ export function homeRepairRecords(state: VillageState, at = state.simulatedThrou
             .filter(
               (z) =>
                 z.kind !== "exterior" &&
-                !zoneClosed(state, v, z) &&
+                !zoneClosed(z) &&
                 (key !== "homeZoneId" || !z.ownerId || z.ownerId === actor) &&
                 (key !== "sleepZoneId" ||
                   accessibleSleepingRoute(state, v, actor, z.id, new ZonedDate(at, state.timeZone || "UTC"))),
@@ -126,16 +126,12 @@ export function applyHomeRepair(
       }
       const homeId = String(values.homeId),
         destination = state.venues.find((v) => v.id === homeId);
-      if (homeId && (!destination || destination.constructionStatus === "worksite"))
-        throw conflict("Choose a completed Venue.");
+      if (homeId && !destination) throw conflict("Choose a completed Venue.");
       for (const key of ["homeZoneId", "sleepZoneId"]) {
         const id = String(values[key] ?? "");
         if (
           id &&
-          (!destination ||
-            !venueZones(destination).some(
-              (z) => z.id === id && z.kind !== "exterior" && !zoneClosed(state, destination, z),
-            ))
+          (!destination || !venueZones(destination).some((z) => z.id === id && z.kind !== "exterior" && !zoneClosed(z)))
         )
           throw badRequest("Choose an available Zone in this home.");
       }

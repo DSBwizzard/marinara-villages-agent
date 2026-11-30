@@ -20,9 +20,8 @@ import {
   zonePositionFits,
 } from "../packages/villages/src/shared/helpers/zone-layout.js";
 import { contactNeighborIds } from "../packages/villages/src/shared/helpers/zone-contact.js";
-import { fixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture } from "./fixtures/villages-resident-world.fixture.js";
 import type { VenueScene } from "../packages/villages/src/server/domain/models/scene-model.js";
-import type { VillageProject } from "../packages/villages/src/server/domain/models/world.js";
 import { immutableMemoryValue } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { zoneConnectionPath } from "../packages/villages/src/client/shared/zone-connection-path.js";
 
@@ -171,14 +170,6 @@ zone.access = {
   visitorHours: "always",
   accompanied: false,
 };
-state.projects.push({ venueId: venue.id, lifecycle: { phase: "planning" } } as VillageProject);
-assert.throws(() => applyVenueZoneLayout(state, venue, unauthorized), /current Venue project/);
-state.projects[0].lifecycle!.phase = "cancelled";
-assert.doesNotThrow(
-  () => applyVenueZoneLayout(state, venue, unauthorized),
-  "A cancelled Project no longer owns the layout",
-);
-state.projects = [];
 const cosmetic = command();
 cosmetic.positions.exterior = { x: 2, y: 2 };
 venue.access!.managerIds = ["other"];

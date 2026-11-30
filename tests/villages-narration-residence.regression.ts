@@ -1,7 +1,7 @@
-// Test cases: narration-residence/request, narration-residence/decisions, narration-residence/authority, narration-residence/stale, narration-residence/venue-request, narration-residence/replay, narration-residence/same-response, narration-residence/private-room, narration-residence/player-review
+// Test cases: narration-residence/request, narration-residence/decisions, narration-residence/authority, narration-residence/stale, narration-residence/replay, narration-residence/same-response, narration-residence/private-room, narration-residence/player-review
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
-import { fixture as projectFixture, venue as homeFixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture as residentWorldFixture, venue as homeFixture } from "./fixtures/villages-resident-world.fixture.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
@@ -13,11 +13,10 @@ import { narrationResidencePrompt } from "../packages/villages/src/server/domain
 import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { requestResidenceMove } from "../packages/villages/src/server/domain/rules/residence-move.js";
-import { createVillageSnapshot } from "../packages/villages/src/server/features/world/snapshot-service.js";
 import { createResidences } from "../packages/villages/src/server/features/venues/residence-service.js";
 const at = "2026-11-09T18:00:00.000Z";
 function fixture() {
-  const state = projectFixture().state(),
+  const state = residentWorldFixture().state(),
     venue = state.venues[0],
     home = homeFixture("home", "residence");
   for (const actor of state.villagers)
@@ -163,55 +162,6 @@ await runCase("narration-residence/stale", () => {
 
   f.home.residentIds!.push("new-housemate");
   assert.equal(turn.accept().held, true, "A captured arrangement cannot survive a household change");
-});
-await runCase("narration-residence/venue-request", async () => {
-  const f = fixture(),
-    turn = f.prepare({ type: "venue.request", by: "b", name: "Tea workshop" });
-  assert.equal(turn.accept().held, false);
-  assert.equal(f.state.pendingDecisions.length, 1);
-  assert.equal(f.state.pendingDecisions[0].requesterCharacterId, "b");
-  assert(
-    !f.state.venues.some((venue) => venue.name === "Tea workshop"),
-    "a request does not establish a Venue or service",
-  );
-  const duplicate = f.prepare({ type: "venue.request", by: "b", name: "Tea workshop" }, "b", "duplicate");
-  duplicate.raw.commands[0].independent = true;
-  delete duplicate.raw.segments[0].requires;
-  const result = duplicate.accept();
-  assert.equal(result.held, false);
-  assert.equal(result.episode!.commandReceipts.length, 0);
-  assert.equal(f.state.pendingDecisions.length, 1);
-  for (const removedClasses of [["invented-service"], ["workplace", "workplace"]]) {
-    const g = fixture();
-    assert.equal(
-      g.prepare({ type: "venue.request", by: "b", name: "Tea workshop", classes: removedClasses }).accept().held,
-      true,
-    );
-    assert.equal(g.state.pendingDecisions.length, 0);
-  }
-  const g = fixture(),
-    privateTurn = g.prepare({ type: "venue.request", by: "b", name: "Secret teahouse" });
-  privateTurn.raw.segments[0].text = "PRIVATE ONLY: I ask for the secret teahouse.";
-  privateTurn.raw.segments[0].delivery = "whisper";
-  privateTurn.raw.segments[0].targetId = "a";
-  assert.equal(privateTurn.accept().held, true);
-  assert.equal(g.state.pendingDecisions.length, 0);
-  privateTurn.raw.commands[0].independent = true;
-  delete privateTurn.raw.segments[0].requires;
-  assert.equal(privateTurn.accept().held, false);
-  const snapshot = await createVillageSnapshot({
-    readVillageState: async () => g.state,
-    listVillagerCards: async () => g.state.villagers.map((row) => row.cardSnapshot),
-    rollActiveAgendas: async () => false,
-    sceneQueries: () => ({ activeVenueSession: async () => null }),
-    backgroundWorkSummaries: async () => [],
-    privatePreparationRooms: () => [],
-  } as any).buildVillageSnapshot(new Date(at));
-  assert.deepEqual(snapshot.venueRequests, []);
-  assert(
-    !JSON.stringify(snapshot).includes("PRIVATE ONLY"),
-    "an unheard whisper never reaches ordinary Venue Requests",
-  );
 });
 await runCase("narration-residence/replay", () => {
   const f = fixture();

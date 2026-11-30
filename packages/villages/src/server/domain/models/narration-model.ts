@@ -23,6 +23,7 @@ export type NarrationReadset = {
   sceneRevision: number;
   continuityRevision: number;
   retryEpisodeRevision?: number;
+  decisionBeats?: true;
   presentation: import("../rules/sprite-expressions.js").SpriteSelectionContext;
   source: Omit<NarrationSourceContext, "lines" | "labels" | "native" | "moves"> & { operationId: string };
   admission: Omit<ContinuityAdmission, "sources" | "blockedSources">;
@@ -66,7 +67,6 @@ export type NarrationReadset = {
   npcCandidates: { npc: import("./places.js").NpcIdentity; incarnation: string; offered: string[]; met?: boolean }[];
   circumstance: import("./narrative-model.js").NarrativeAdmission | null;
   repairs: { id: string; revision: number; entries: string[] }[];
-  projects: import("../rules/project-interpretation.js").ProjectSpeechContext[];
   visibleAccessZones?: string[];
   access: import("../rules/narration-access.js").NarrationAccessScope[];
   residence: ReturnType<typeof import("../rules/narration-residence.js").narrationResidenceContext>;

@@ -17,7 +17,6 @@ import { defaultVillageState } from "../packages/villages/src/server/domain/deco
 import type { VillageSnapshot, VillageState } from "../packages/villages/src/server/domain/models/world.js";
 import { unwrittenVillageAgenda } from "../packages/villages/src/server/domain/rules/agenda-plan.js";
 import { agendaDateKey } from "../packages/villages/src/server/domain/rules/agenda-week.js";
-import { reconcileProjectLifecycles } from "../packages/villages/src/server/domain/rules/project-lifecycle-rules.js";
 import { completeResidenceMove } from "../packages/villages/src/server/domain/rules/residence-move.js";
 import {
   captureSceneContinuity,
@@ -30,7 +29,6 @@ import { createWorldCoordination } from "../packages/villages/src/server/feature
 import { createVillageStateService } from "../packages/villages/src/server/features/world/village-state-service.js";
 import { ZonedDate } from "../packages/villages/src/shared/helpers/zoned-date.js";
 import { socialWorldFixture } from "./fixtures/social-world.fixture.js";
-import { fixture as projectFixture } from "./fixtures/villages-projects.fixture.js";
 
 const day = 86_400_000;
 const start = Date.parse("2026-10-24T12:00:00Z");
@@ -39,11 +37,6 @@ async function fixture() {
   const state = socialWorldFixture();
   state.simulatedThrough = new Date(start).toISOString();
   state.backgroundPace = "off";
-  const projects = projectFixture();
-  const id = await projects.newProject();
-  await projects.service.startProjectConstruction(id, projects.body(id), new Date(start));
-  state.projects = structuredClone(projects.state().projects);
-  state.venues.push(...structuredClone(projects.state().venues));
   for (const resident of state.villagers) {
     resident.agenda = unwrittenVillageAgenda(new Date(start));
     resident.agenda.personalizationPending = false;
@@ -145,7 +138,6 @@ async function fixture() {
       completeResidenceMove(state, characterId, false, now);
       return {} as VillageSnapshot;
     },
-    reconcileProjectLifecycles,
     rollActiveAgendas: agendas.rollActiveAgendas,
     respondDueVenueMail: async () => {},
     outsideVenueOperation: (work: () => void) => work(),
@@ -215,7 +207,6 @@ for (const duration of [90 * 60_000, day, 7 * day, 30 * day]) {
         move: state.residences[0],
         wishes: continuityWishes(state, "a", true, state.simulatedThrough),
         memories: memories.entries,
-        project: state.projects.map((p) => [p.status, p.lifecycle?.phase, p.lifecycle?.completedAt]),
         continuity: state.continuity.records.flatMap((record) =>
           Object.values(record.heads).map((head) => ({
             holder: head.holder,

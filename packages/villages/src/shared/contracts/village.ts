@@ -206,8 +206,6 @@ export type VillageSnapshot = {
     dayIndex: number;
     nextTransitionAt: string;
   };
-  venueRequests: VenueRequest[];
-  projects: BuildProject[];
   residences: {
     agreement?: ResidenceAgreement;
     holdReason?: string;
@@ -253,84 +251,8 @@ export type VillageSnapshot = {
   settings: VillageSettings;
 };
 
-export type VenueRequest = {
-  id: string;
-  requesterCharacterId?: string;
-  requesterName?: string;
-  requestQuote?: string;
-  source?: "chat" | "background";
-  proposedAt: string;
-  venueDraft?: { name: string; description: string };
-};
-
-export type ProjectRoomEdit = { zoneId: string; entryId?: string; text: string | null };
-export type ProjectRoomEntry = { id: string; version: string; text: string };
-
-export type BuildProject = {
-  actorNames?: Record<string, string>;
-  id: string;
-  kind: "new-venue" | "renovation";
-  place?: VillageVenue;
-  title: string;
-  venueId: string;
-  updatedAt: string;
-  requesterCharacterId?: string;
-  participantIds?: string[];
-  status: "planning" | "working" | "paused" | "complete" | "cancelled";
-  progress: number;
-  venueDraft?: {
-    name: string;
-    description: string;
-    position?: { mapId?: string; x: number | null; y: number | null };
-  };
-  plan?: {
-    form: string;
-    venueType: string;
-    exteriorDescription: string;
-    imageContext?: { useAssignedVillagerContext: boolean; useVisualLore: boolean };
-    layoutVersion: 1;
-    layout: "exterior" | "common" | "private" | "both";
-    spaces: NonNullable<VillageVenue["zones"]>;
-    privateSpaces: NonNullable<VillageVenue["zones"]>;
-    exteriorImage: VillageVenueImage | null;
-  };
-  opening?: { established: boolean; provenance: string; work: string; firstUse: string };
-  lifecycle?: {
-    phase: BuildProject["status"];
-    revision: number;
-    targetVenueId: string;
-    change: {
-      form?: string;
-      roomEdits?: ProjectRoomEdit[];
-
-      zones?: VillageZoneDraft[];
-      detail: string;
-    } | null;
-    affectedIds: string[];
-    approvals: { residentId: string; source: "conversation" }[];
-    candidates: { residentId: string }[];
-    builderId: string;
-    workOrder: {
-      startsAt: string;
-      completesAt: string;
-      pausedAt: string;
-      remainingMs: number;
-      focus?: { minutes: number; nextPeriod: { startsAt: string; endsAt: string } | null };
-    } | null;
-    blockedReason: string;
-    completedAt: string;
-  };
-};
-
 export type ProgressDebugView = {
   backlog: Array<{ sessionId: string; submissionId: string; at: string; error: string }>;
-  speechProofs?: Array<{
-    projectId: string;
-    lineId: string;
-    quote: string;
-    grade?: string;
-    citations?: { lineId: string; quote: string }[];
-  }>;
 };
 
 /** What a home can be, and the class it belongs to, as the village's own catalogue states it. */
@@ -394,8 +316,6 @@ export type VillageVenue = {
   layout?: "exterior" | "common" | "private" | "both";
   imageContext?: { useAssignedVillagerContext: boolean; useVisualLore: boolean };
   id: string;
-  constructionStatus?: "worksite" | "complete";
-  buildProjectId?: string;
   name: string;
   form?: string;
   zones?: Array<

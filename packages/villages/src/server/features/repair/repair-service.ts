@@ -129,10 +129,6 @@ function advanceRestoredRevisions(prior: VillageState, current: VillageState) {
   prior.zonePictureEpoch = Math.max(prior.zonePictureEpoch ?? 0, current.zonePictureEpoch ?? 0) + 1;
   for (const map of prior.maps)
     map.revision = Math.max(map.revision, current.maps.find((m) => m.id === map.id)?.revision ?? 0) + 1;
-  for (const project of prior.projects)
-    project.lifecycle.revision =
-      Math.max(project.lifecycle.revision, current.projects.find((p) => p.id === project.id)?.lifecycle.revision ?? 0) +
-      1;
   for (const person of cardCharacters(prior)) {
     const live = findCardCharacter(current, person.characterId);
     person.cardSnapshot.revision = Math.max(person.cardSnapshot.revision, live?.cardSnapshot.revision ?? 0) + 1;
@@ -833,7 +829,6 @@ export function createRepairService(ports: RepairPorts) {
             "appointment",
             "routine",
             "work",
-            "project",
             "visitor",
             "work-proposal",
             "social-plan",
@@ -897,7 +892,6 @@ export function createRepairService(ports: RepairPorts) {
           "access",
           "permission",
           "home",
-          "project",
           "venue",
           "management",
           "zone-details",
@@ -1659,7 +1653,6 @@ export function createRepairService(ports: RepairPorts) {
       { label: "Residents", value: world.villagers.map((p) => p.cardSnapshot.name).join(", ") },
       { label: "Memories", value: String(world.continuity.records.length) },
       { label: "Locations", value: world.venues.map((v) => v.name).join(", ") },
-      { label: "Projects", value: world.projects.map((p) => `${p.title}, ${p.status}`).join("\n") },
     ];
     const before = summarize(simulation.value.before),
       after = summarize(simulation.value.after);
@@ -1675,7 +1668,6 @@ export function createRepairService(ports: RepairPorts) {
       affected: [
         "Memories, people, places, relationships, progress and saved Scenes return to this checkpoint.",
         "Current time, spending records and purchased responses are retained.",
-        "Elapsed Projects can finish when play resumes.",
         "A new checkpoint preserves the current Village.",
       ],
       related: [],

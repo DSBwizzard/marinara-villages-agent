@@ -140,7 +140,3 @@ export function sceneDraftSpeech(message: string, composition?: SceneComposition
       : [],
   );
 }
-
-export function sceneIsOnlySpeech(say: string) {
-  return /^[ \t]*(?:"[^"\r\n]+"|“[^”\r\n]+”)[ \t]*$/u.test(say) && sceneSpokenSpans(say).length === 1;
-}

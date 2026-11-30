@@ -227,7 +227,6 @@ export function createSceneCommands({
   ) {
     const prior = scene.submissions.find((turn) => turn.id === input.submissionId);
     const fresh = scene.operation?.freshReply === true;
-    let transient: Awaited<ReturnType<typeof generate>> | undefined;
     if (prior) {
       if (prior.acceptance.status === "abandoned")
         throw conflict("That saved request was abandoned. Send a new message.");
@@ -245,7 +244,6 @@ export function createSceneCommands({
         input.rememberFor,
         input.composition ?? input.sayLength,
       );
-      if (fresh) transient = generated;
       assertVenueOwnership();
       signal?.throwIfAborted();
       await changeSession(scene.id, (saved) => {
@@ -270,27 +268,17 @@ export function createSceneCommands({
           requestFingerprint: requestFingerprint(input),
           at: generated.readset.capturedAt,
           acceptance: { status: "pending", rejected: [] },
-          ...(fresh
-            ? {
-                replyCommit: {
-                  episodeId: generated.readset.source.episodeId,
-                  digest: memoryHash([generated.responseDigest, generated.raw, generated.readset]),
-                  setupAt: generated.readset.setupAt,
-                },
-              }
-            : {
-                narration: { raw: generated.raw, readset: generated.readset, responseDigest: generated.responseDigest },
-              }),
+          narration: { raw: generated.raw, readset: generated.readset, responseDigest: generated.responseDigest },
           lore: generated.lore,
           responseDiagnostics: generated.responseDiagnostics,
-          requestMetrics: fresh ? (generated.requestMetrics ?? null) : venueRequestMetrics(),
+          requestMetrics: venueRequestMetrics(),
           timing: saved.operation?.timing,
           zoneIdAtTurn: generated.readset.source.scene.zoneId,
           activeIdsAtTurn: [...generated.readset.source.scene.activeIds],
         });
       });
     }
-    await processSavedExchange(scene.id, input.submissionId, false, transient);
+    await processSavedExchange(scene.id, input.submissionId, false);
     const published = await readSession(scene.id),
       turn = published.submissions.find((turn) => turn.id === input.submissionId)!;
     if (turn.acceptance.status !== "applied") {
@@ -427,7 +415,7 @@ export function createSceneCommands({
           ...(follow ? { follow: true as const } : {}),
         });
       });
-    if (zoneClosed(village, venue, zone)) throw conflict("This zone is closed for Renovation.");
+    if (zoneClosed(zone)) throw conflict("This Zone is unavailable.");
     const escort = trespass ? session.accompanying : sceneMoveAccompanying(session, venue, zone, village);
     const plan = (state: VillageState, current: NonNullable<typeof venue>) =>
       follow
@@ -484,7 +472,7 @@ export function createSceneCommands({
     const decision = evaluateZoneAccess(venue, zone, "player", {
       ...sceneAccessContext({ ...session, accompanying }, accessAt),
       accepting: true,
-      unavailable: zoneClosed(village, venue, zone),
+      unavailable: zoneClosed(zone),
       environment: village.narrative,
     });
     if (!trespass && !decision.allowed) throw conflict(decision.explanation);
@@ -662,11 +650,11 @@ export function createSceneCommands({
       if (
         !venue ||
         !zone ||
-        zoneClosed(state, venue, zone) ||
+        zoneClosed(zone) ||
         (venue.access &&
           !evaluateZoneAccess(venue, zone, "player", {
             ...sceneAccessContext(session, undefined, state.timeZone),
-            unavailable: zoneClosed(state, venue, zone),
+            unavailable: zoneClosed(zone),
             environment: state.narrative,
           }).allowed)
       )
@@ -808,21 +796,7 @@ export function createSceneCommands({
     const requested = requestedZoneId ?? gatheringZones?.[0] ?? defaultVenueZoneId(place, "public");
     let zone = resolveVenueZone(place, requested);
     if (!zone) throw notFound("That zone is not in this Venue.");
-    if (zoneClosed(village, place, zone)) {
-      if (
-        !existing &&
-        !travel &&
-        (place.constructionStatus === "worksite" ||
-          village.projects.some(
-            (project) =>
-              project.kind === "renovation" &&
-              project.venueId === place.id &&
-              ["construction", "finishing"].includes(project.lifecycle?.phase ?? ""),
-          ))
-      )
-        zone = resolveVenueZone(place, "exterior")!;
-      else throw conflict("This Venue zone is closed for Renovation. Other zones remain open.");
-    }
+    if (zoneClosed(zone)) throw conflict("This Zone is unavailable.");
     if (existing) {
       if (existing.placeId !== placeId) throw conflict(`Finish the Scene in ${existing.placeName} first.`);
       if (existing.zoneId === zone.id) return existing;
@@ -1023,7 +997,7 @@ export function createSceneCommands({
           throw conflict("That route or invitation is no longer available.");
         const checked = evaluateZoneAccess(current, target, "player", {
           ...entryAccessContext,
-          unavailable: zoneClosed(state, current, target),
+          unavailable: zoneClosed(target),
           environment: state.narrative,
         });
         if (!checked.allowed) throw conflict(checked.explanation);

@@ -275,7 +275,7 @@ export function villageSettings(
             ? followingMovementParty(liveSceneWorld, liveVenue, scene, originalZone.id, escort)
             : undefined;
         const accompanying = party?.accompanying ?? escort;
-        const closed = zoneClosed(village, venue, originalZone);
+        const closed = zoneClosed(originalZone);
         const access = {
           ...context,
           ...(scene

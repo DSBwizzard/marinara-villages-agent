@@ -1,5 +1,6 @@
 import type { VillageState } from "../models/world.js";
 import type { NarrationReadset } from "../models/narration-model.js";
+import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { npcNameKey } from "./npc-index.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
@@ -17,7 +18,6 @@ import {
   acceptNarrationContinuity,
   type NarrationPublication,
 } from "./narration-acceptance.js";
-import { applyNarrationProject, applyNarrationProjectStart } from "./narration-project.js";
 import { applyNarrationScene } from "./narration-scene.js";
 import { narrationAppointment } from "./narration-appointment.js";
 import { applyNarrationResidence } from "./narration-residence.js";
@@ -42,7 +42,6 @@ import { captureSceneLayout } from "./scene-layout.js";
 import { findLocation, findNpc } from "./places.js";
 import { applyNarrationCircumstance, applyNarrationRepair } from "./narration-circumstance.js";
 import { nativeCommand, readNarrationNativeCommand } from "./narration-command-contract.js";
-import { projectSpeechContext } from "./project-interpretation.js";
 import { applyNarrationAccess, assertNarrationDecision, narrationAccessScopes } from "./narration-access.js";
 import { asRecord } from "./coerce.js";
 import { pruneTaggedSceneReply } from "./tagged-scene-reply.js";
@@ -185,7 +184,6 @@ export function prepareNarrationNative(
     readset,
     state.continuity,
   );
-  const projectBefore = new Map<string, ReturnType<typeof projectSpeechContext>>();
   const accessBefore = new Map(
     narrationAccessScopes(
       state,
@@ -301,6 +299,8 @@ export function prepareNarrationNative(
   }
   function apply(candidate: VillageState, row: (typeof commands)[number]) {
     const { command, effect } = row;
+    if (readset.decisionBeats || sceneInputComposition(readset.source) !== undefined)
+      memoryRequire(command.type !== "permission.grant", "Use the current access decision");
     const sources = command.source.map((ref) => bindNarrationSource(ref, context));
     const beat = reply.segments[row.segment];
     if (readset.taggedSceneReply && beat.kind === "dialogue" && beat.offerWork)
@@ -333,7 +333,6 @@ export function prepareNarrationNative(
           source.moment && source.episodeId === readset.source.episodeId && source.moment.index <= row.segment,
       ) &&
         (command.type === "scene.end" ||
-          command.type === "project.start" ||
           command.type === "move.request" ||
           (command.type === "move" && command.who === "player") ||
           (command.type === "contact.end" && command.who === "player") ||
@@ -341,13 +340,7 @@ export function prepareNarrationNative(
       "native decision must match its actual current utterance",
     );
     assertNarrationSourceOrder(sources);
-    if (
-      command.type === "residence.request" ||
-      command.type === "residence.decide" ||
-      command.type === "venue.request" ||
-      command.type === "appointment" ||
-      command.type === "project.decide"
-    )
+    if (command.type === "residence.request" || command.type === "residence.decide" || command.type === "appointment")
       memoryRequire(!readset.visitorIds?.includes(command.by), "the deciding character was a Visitor in this exchange");
     const receiptId = "native-" + memoryHash([readset.source.episodeId, effect.id]).slice(0, 40);
     if (command.type === "circumstance") {
@@ -481,28 +474,9 @@ export function prepareNarrationNative(
       );
       return { receipt: applyNarrationPlace(candidate, command, readset, context, sources, receiptId, at), sources };
     }
-    if (command.type === "project.start") {
-      const project = state.projects.find((project) => project.id === command.project);
-      memoryRequire(project?.lifecycle, "the Project is unavailable");
-      const captured = readset.projects.find((row) => row.projectId === project.id);
-      memoryRequire(captured, "the Project was not supplied");
-      return {
-        receipt: applyNarrationProjectStart(
-          candidate,
-          command.project,
-          readset,
-          context,
-          sources,
-          projectSpeechContext(state, project, Object.keys(captured.agreements)),
-          receiptId,
-          at,
-        ),
-        sources,
-      };
-    }
     if (!(command.type === "access.decide" && command.decision.outcome === "host-visitor"))
       assertNarrationDecision(candidate, command.by, narrationCommunication(context), sources);
-    if (command.type === "residence.request" || command.type === "residence.decide" || command.type === "venue.request")
+    if (command.type === "residence.request" || command.type === "residence.decide")
       return {
         receipt: applyNarrationResidence(
           candidate,
@@ -523,48 +497,22 @@ export function prepareNarrationNative(
         sources,
       };
     }
-    let receipt;
-    if (command.type === "project.decide") {
-      let before = projectBefore.get(command.project);
-      if (!before) {
-        const project = state.projects.find((project) => project.id === command.project);
-        memoryRequire(
-          project?.lifecycle && readset.projects.some((row) => row.projectId === project.id),
-          "native Project was not supplied",
-        );
-        before = projectSpeechContext(
-          state,
-          project,
-          readset.source.actors.map((actor) => actor.id),
-        );
-        projectBefore.set(project.id, before);
-      }
-      receipt = applyNarrationProject(
-        candidate,
-        { projectId: command.project, decision: command.decision, receiptId, submissionId, at },
-        readset,
-        context,
-        sources,
-        before,
-      );
-    } else {
-      const before = accessBefore.get(command.venue);
-      memoryRequire(before, "native access scope is missing");
-      const decision =
-        command.type === "access.decide"
-          ? { type: command.type, by: command.by, venue: command.venue, zone: command.zone, ...command.decision }
-          : command;
-      receipt = applyNarrationAccess(
-        candidate,
-        decision,
-        readset,
-        narrationCommunication(context),
-        sources,
-        before,
-        receiptId,
-        at,
-      );
-    }
+    const before = accessBefore.get(command.venue);
+    memoryRequire(before, "native access scope is missing");
+    const decision =
+      command.type === "access.decide"
+        ? { type: command.type, by: command.by, venue: command.venue, zone: command.zone, ...command.decision }
+        : command;
+    const receipt = applyNarrationAccess(
+      candidate,
+      decision,
+      readset,
+      narrationCommunication(context),
+      sources,
+      before,
+      receiptId,
+      at,
+    );
     return { receipt, sources };
   }
   let candidate = structuredClone(state);
@@ -691,16 +639,18 @@ export function acceptNarration(
       };
     });
   let selected: ReturnType<typeof selectCandidate>;
+  const composed = publication.readset.decisionBeats || sceneInputComposition(publication.readset.source) !== undefined;
   for (;;) {
     let rejected: { id: string; reason: string }[];
     let admissionFailure: TaggedNpcAdmissionFailure | undefined;
     try {
       selected = selectCandidate();
-      if (!selected.result.held || !publication.readset.taggedSceneReply) break;
+      if (!selected.result.held || !publication.readset.taggedSceneReply || composed) break;
       rejected = selected.result.rejected;
       if (rejected.some(({ id }) => id === "requested-memory" || id === "remember-fact")) return selected.result;
     } catch (error) {
       if (!(error instanceof TaggedNpcAdmissionFailure)) throw error;
+      if (composed) throw error.cause;
       admissionFailure = error;
       rejected = [{ id: error.effectId, reason: error.message }];
     }

@@ -190,6 +190,10 @@ await withBrowser({ close: server.stop }, async () => {
       await expect(toggle).toHaveAttribute("aria-pressed", "true");
       await expect(composer).toBeFocused();
       await expect(modeLabels).toHaveCount(0);
+      assert.equal(
+        await composer.evaluate((el) => getComputedStyle(el, "::before").content),
+        `"${await toggle.textContent()}"`,
+      );
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
     }
     await page.keyboard.insertText("I put my bag down.");
@@ -417,23 +421,15 @@ await withBrowser({ close: server.stop }, async () => {
     await expect(page.getByText("Couldn’t show the expression.", { exact: true })).toBeInViewport();
     assert.equal(turns.length, beforeReload, "Reload never purchases an optional effect again");
     await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
+    await expect(page.getByLabel("Whisper a reminder", { exact: true })).toHaveCount(0);
     await composer.fill('"The bay opens at sunrise."');
     rejectFirstReply = "json";
-    await page.getByLabel("Whisper a reminder", { exact: true }).click();
-    await page.getByRole("button", { name: "Remind Mara", exact: true }).click();
-    await expect.poll(() => turns.at(-1).input.rememberFor).toBe("mara");
+    await send.click();
     await expect(composer).toHaveText('"The bay opens at sunrise."');
     await composer.fill("Good morning again.");
     await send.click();
     await expect.poll(() => turns.at(-1).input.message).toBe("Good morning again.");
-    assert.equal(turns.at(-1).input.rememberFor, undefined, "An edited draft can be sent as ordinary dialogue");
     await expect(composer).toHaveText("");
-    await composer.fill('"Winter tea is at noon."');
-    await page.getByLabel("Whisper a reminder", { exact: true }).click();
-    await page.getByRole("button", { name: "Remind Mara", exact: true }).click();
-    await expect.poll(() => server.scene().submissions.at(-1)?.rememberFor).toBe("mara");
-    await expect.poll(() => server.scene().submissions.at(-1)?.acceptance.status).toBe("applied");
-    assert.equal(server.scene().lines.at(-1)?.kind, "whisper");
     await composer.fill("A private fixture line.");
     const beforeWarning = completionRequests;
     rejectFirstReply = "optional-continuity";

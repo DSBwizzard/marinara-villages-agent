@@ -1,11 +1,5 @@
 import { hasPublishedRoomSubmission } from "./villages-room-reading";
-import {
-  sceneDraftParts,
-  sceneDraftSpeech,
-  sceneIsOnlySpeech,
-  type SceneComposition,
-  type SceneMode,
-} from "../../../shared/helpers/scene-composer.js";
+import { sceneDraftSpeech, type SceneComposition, type SceneMode } from "../../../shared/helpers/scene-composer.js";
 import { SceneComposer, type SceneComposerHandle } from "./SceneComposer.js";
 import {
   useCallback,
@@ -69,7 +63,6 @@ function roomNoticeLabel(kind: RoomRecordEvent["kind"]): string {
     wish: "Wish update",
     venue: "Venue change",
     request: "request",
-    project: "Project update",
     "relationship-up": "relationship change",
     "relationship-down": "relationship change",
   }[kind];
@@ -206,7 +199,6 @@ export function RoomPanel({
   sprites,
   onDraft,
   onSend,
-  onRemember,
   onRetryReply,
   retryPending,
   sendOnEnter,
@@ -222,7 +214,6 @@ export function RoomPanel({
   unresolvedChanges,
   onUseMailbox,
   onMap,
-  onProjects,
   onProposals,
   onSettings,
   movementZones,
@@ -260,7 +251,6 @@ export function RoomPanel({
   sprites: Record<string, ResidentSprite | null>;
   onDraft: (value: string, composition: SceneComposition) => void;
   onSend: () => void;
-  onRemember?: (recipientId: string) => void;
   onRetryReply?: () => void;
   retryPending?: boolean;
   sendOnEnter: boolean;
@@ -276,7 +266,6 @@ export function RoomPanel({
   unresolvedChanges?: SceneChangeIssue[];
   onUseMailbox?: () => void;
   onMap?: () => void;
-  onProjects?: () => void;
   onProposals?: () => void;
   onSettings: () => void;
   movementZones: SceneMoveZone[];
@@ -639,15 +628,8 @@ export function RoomPanel({
   const agendaWaiting = useAgendaWaiting();
   const canRetryReply = canCompose && !canReadNext && !historyOpen && !busy && !!room.retryReply && !!onRetryReply;
   const canSend = canCompose && !historyOpen && !busy && !contactRecovery && !agendaWaiting;
-  const draftParts = sceneDraftParts(draft, draftComposition);
   const spoken = sceneDraftSpeech(draft, draftComposition);
-  const canRemind =
-    canSend && draftParts.length === 1 && draftParts[0].kind === "say" && sceneIsOnlySpeech(draftParts[0].text);
-  const retryingReminder =
-    room.operation?.input?.rememberFor &&
-    room.operation.input.message === draft &&
-    (room.operation.status !== "complete" || room.operation.error);
-  const sendLabel = busy ? "Sending" : retryingReminder ? "Send reminder" : "Send";
+  const sendLabel = busy ? "Sending" : "Send";
   const travel = room.travel;
   const submitComposer = () => {
     if (!canSend || !draft.trim()) return;
@@ -963,21 +945,8 @@ export function RoomPanel({
               <button
                 type="button"
                 role="menuitem"
-                aria-label="Projects"
-                title="Projects"
-                disabled={!onProjects}
-                onClick={() => {
-                  setActionsView(null);
-                  onProjects?.();
-                }}
-              >
-                <SceneActionIcon name="projects" />
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                aria-label="Proposals"
-                title="Proposals"
+                aria-label="Housing Requests"
+                title="Housing Requests"
                 disabled={!onProposals}
                 onClick={() => {
                   setActionsView(null);
@@ -1424,35 +1393,6 @@ export function RoomPanel({
                   >
                     <SceneControlIcon name={busy ? "sending" : "send"} />
                   </button>
-                  {onRemember && activeParticipants.length ? (
-                    <details className={`${ELEMENT_TAG}-scene-reminder`}>
-                      <summary
-                        aria-label="Whisper a reminder"
-                        aria-disabled={!canRemind}
-                        onClick={(event) => {
-                          if (!canRemind) event.preventDefault();
-                        }}
-                      >
-                        Remind
-                      </summary>
-                      {canRemind ? (
-                        <div className={`${ELEMENT_TAG}-room-actions-menu ${ELEMENT_TAG}-scene-reminder-targets`}>
-                          {activeParticipants.map(({ characterId, name }) => (
-                            <button
-                              key={characterId}
-                              type="button"
-                              onClick={(event) => {
-                                event.currentTarget.closest("details")?.removeAttribute("open");
-                                onRemember(characterId);
-                              }}
-                            >
-                              Remind {name}
-                            </button>
-                          ))}
-                        </div>
-                      ) : null}
-                    </details>
-                  ) : null}
                 </div>
               </div>
               <button

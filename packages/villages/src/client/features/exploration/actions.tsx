@@ -41,28 +41,14 @@ export function useOpenPlace(ports: {
   setVenueEditDraft: React.Dispatch<SetStateAction<VillageVenue>>;
   setVenueId: React.Dispatch<SetStateAction<string>>;
   setVenuePage: React.Dispatch<SetStateAction<"view" | "edit" | "proposal">>;
-  setVenueProposalDraft: React.Dispatch<
-    SetStateAction<{
-      title: string;
-      description: string;
-    }>
-  >;
   setVenueZoneKey: React.Dispatch<SetStateAction<string>>;
 }) {
   const { screen, setVenueReturnTo, setVenueSection, setVenueEditError, setVenueEditNotice } = ports;
   const { venueId, worldScope } = ports;
   const lastScope = useRef(worldScope);
 
-  const {
-    setExploreSheet,
-    setOpenPlaceId,
-    setScreen,
-    setVenueEditDraft,
-    setVenueId,
-    setVenuePage,
-    setVenueProposalDraft,
-    setVenueZoneKey,
-  } = ports;
+  const { setExploreSheet, setOpenPlaceId, setScreen, setVenueEditDraft, setVenueId, setVenuePage, setVenueZoneKey } =
+    ports;
   return useCallback(
     (place: VillageVenue) => {
       if (screen === "menu" || screen === "room" || screen === "person" || screen === "home")
@@ -79,7 +65,6 @@ export function useOpenPlace(ports: {
       setVenueEditDraft((current) => (current?.id === place.id ? current : null));
       setVenueEditError?.("");
       setVenueEditNotice?.("");
-      setVenueProposalDraft(null);
       setScreen("venue");
     },
     [
@@ -94,7 +79,6 @@ export function useOpenPlace(ports: {
       setVenueEditNotice,
       setVenueId,
       setVenuePage,
-      setVenueProposalDraft,
       setVenueReturnTo,
       setVenueSection,
       setVenueZoneKey,

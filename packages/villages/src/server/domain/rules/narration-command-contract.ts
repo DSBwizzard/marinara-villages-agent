@@ -3,7 +3,6 @@ import { narrationSourceSchema } from "./narration-contract.js";
 import { placeDraftSchema } from "./place-discovery.js";
 import { npcAdmissionFields } from "./npc-participation.js";
 import { CONSEQUENCES } from "./narrative-development.js";
-import { MAX_VENUE_NAME_LENGTH } from "./prompt-preset.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
 
 const id = z.string().min(1).max(160),
@@ -80,7 +79,6 @@ export const nativeCommand = z.discriminatedUnion("type", [
         .refine((ids) => new Set(ids).size === ids.length),
     })
     .strict(),
-  z.object({ ...base, type: z.literal("project.start"), project: id }).strict(),
   z
     .object({
       ...base,
@@ -96,14 +94,6 @@ export const nativeCommand = z.discriminatedUnion("type", [
   z
     .object({
       ...base,
-      type: z.literal("venue.request"),
-      by: id,
-      name: z.string().min(1).max(MAX_VENUE_NAME_LENGTH),
-    })
-    .strict(),
-  z
-    .object({
-      ...base,
       type: z.literal("appointment"),
       by: id,
       when: z.union([
@@ -112,15 +102,6 @@ export const nativeCommand = z.discriminatedUnion("type", [
         z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict(),
       ]),
       minute: z.number().int().min(0).max(1439).optional(),
-    })
-    .strict(),
-  z
-    .object({
-      ...base,
-      type: z.literal("project.decide"),
-      by: id,
-      project: id,
-      decision: z.enum(["approval", "builder", "refuse", "withdrawal", "conditional", "uncertain"]),
     })
     .strict(),
   z.object({ ...base, type: z.literal("permission.grant"), by: id, visitor: id, venue: id, zone: id }).strict(),
@@ -139,6 +120,7 @@ export const nativeCommand = z.discriminatedUnion("type", [
               "invite-now",
               "invite-later",
               "invite-outside-hours",
+              "standing",
               "host-visitor",
               "refuse",
               "dismiss",
@@ -179,15 +161,12 @@ export const NARRATION_NATIVE =
   'move {who,to,trespass?:true} records one resident crossing at its narration ID. Cite the crossing segment with perceive:{kind:"seen",by:["player"]}. The crossing applies before that segment. move.request {to,actors} records an explicit request to the entire named local group. It gives no consent or movement. Give each crossing its own move. trespass:true is explicit unauthorized entry for a supplied eligible actor across one usable adjacent connection; it never grants permission or bypasses bans, refusals, closures or capacity. move.request may use trespass:true for an actual Player request to enter without permission. move.decide {who,agrees,to?,trespass?:true} records ordinary following: own heard agreement or actual player-seen following narration. Omit to for ongoing following during this same uninterrupted Scene outing; supplying to limits the decision to ONE adjacent crossing. agrees:false stops or withdraws. Ongoing trespass:true needs that actor’s own complete heard commitment to sneaking together for the outing, never merely observed following or one unauthorized crossing. No request, proximity, friendship or invitation establishes following. It moves nobody; use ordinary Move to travel together. depart {who} records an observed resident exit. contact.end {who} ends an admitted cross-Zone contact.\n' +
   narrationNpcCommands() +
   "\n" +
-  'place.discover {existingId} or {place:{name,description,form?,report?,controllers?,zones?,people?:[{ref,existingId,role}]}} discovers existing infrastructure using established people only. venue.request {by,name} records a villager request. appointment {by,when:{dayOffset}|{weekday,afterToday?}|{date:"YYYY-MM-DD"},minute?} uses current spoken agreement and the supplied calendar.';
+  'place.discover {existingId} or {place:{name,description,form?,report?,controllers?,zones?,people?:[{ref,existingId,role}]}} discovers existing infrastructure using established people only. appointment {by,when:{dayOffset}|{weekday,afterToday?}|{date:"YYYY-MM-DD"},minute?} uses current spoken agreement and the supplied calendar.';
 
 export const NARRATION_ACCESS_COMMANDS =
-  'Access commands use supplied venue and zone IDs: permission.grant or permission.revoke {by,visitor,venue,zone}; access.decide {by,venue,zone,decision:{outcome:"invite-now|invite-later|invite-outside-hours|refuse|dismiss|ban-zone|ban-venue",visitor,accompanies?} or {outcome:"access-management",management:exact native action fields without operationId, expectedRevision, zoneId or sceneId}}. Cite deciding words. Only accompaniment is an allowed access condition.';
+  'Access commands use supplied venue and zone IDs. Use access.decide {by,venue,zone,decision:{outcome:"standing|invite-now|invite-later|invite-outside-hours|refuse|dismiss|ban-zone|ban-venue",visitor,accompanies?} or {outcome:"access-management",management:exact native action fields without operationId, expectedRevision, zoneId or sceneId}}. Use permission.revoke {by,visitor,venue,zone} to withdraw standing permission. Cite deciding words. Only accompaniment is an allowed access condition.';
 export const NARRATION_HOUSING_COMMANDS =
-  "Housing commands: residence.request {by,venue}; residence.decide {by,person,venue,approved}. Cite the request or current resident decision about its exact terms. The player decides through Venue Requests.";
-
-export const NARRATION_PROJECT_COMMANDS =
-  'Project commands: project.start {project} needs explicit current Player Start or Resume. project.decide {by,project,decision:"approval|builder|refuse|withdrawal|conditional|uncertain"} uses deciding words.';
+  "Housing commands: residence.request {by,venue}; residence.decide {by,person,venue,approved}. Cite the request or current resident decision about its exact terms. The player decides through Housing Requests.";
 
 export const NARRATION_CIRCUMSTANCE_COMMANDS =
   'circumstance with a supplied grant: {severity?:"gentle|moderate|dramatic",occurrence?,situation:{id?,title,summary,status?:"active|resolved"},conditions?:[{id?,observation?,restriction?:"none|ordinary-use",remedy?,durationMinutes?,clear?}]}. Cite Player-seen narration of the occurrence. A completed repair can use conditions:[{id,clear:true}] without a grant. It requires same-reply Room keeps for every linked entry citing the same completed repair.';

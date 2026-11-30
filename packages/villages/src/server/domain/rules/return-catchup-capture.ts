@@ -68,7 +68,6 @@ export function captureReturnContext(state: VillageState, at: Date): ReturnCatch
       villagers: state.villagers,
       venues: state.venues,
       residences: state.residences,
-      projects: state.projects,
       residentPlans: state.residentPlans,
       worldPlaces: state.worldPlaces,
       opening: state.opening,

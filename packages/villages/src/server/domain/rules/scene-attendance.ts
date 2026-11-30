@@ -231,7 +231,7 @@ export function accessExits(session: VenueScene, village: VillageState, venue: V
         evaluateZoneAccess(venue, zone, actor, {
           ...context,
           positions,
-          unavailable: zone.closed || zoneClosed(village, venue, zone),
+          unavailable: zone.closed || zoneClosed(zone),
         });
       const trespass =
         actor === "player" ? session.trespass : session.actorTrespasses?.find((row) => row.actorId === actor);
@@ -259,7 +259,7 @@ export function accessExits(session: VenueScene, village: VillageState, venue: V
             evaluateZoneAccess(venue, target, actor, {
               ...context,
               positions,
-              unavailable: zoneClosed(village, venue, target),
+              unavailable: zoneClosed(target),
               environment: village.narrative,
             }).allowed &&
             // Forced access removal keeps physical egress; voluntary Move still checks every entered Zone.

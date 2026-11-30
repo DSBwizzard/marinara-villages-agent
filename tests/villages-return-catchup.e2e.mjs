@@ -247,7 +247,7 @@ await withBrowser(browser, async () => {
     await returnButton.click({ trial: true });
     await page.screenshot({ path: resolve(`.build-tmp/agenda-chip-menu-${width}.png`) });
     const menuNavigation = page.getByRole("navigation", { name: "Village navigation", exact: true });
-    await menuNavigation.getByRole("button", { name: "Projects", exact: true }).click({ trial: true });
+    await menuNavigation.getByRole("button", { name: "People", exact: true }).click({ trial: true });
     await page.keyboard.press("Escape");
     await expect(chip).toHaveAttribute("aria-expanded", "false");
     await expect(chip).toBeFocused();
@@ -264,7 +264,7 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "Agenda preparation needs attention" }).click({ timeout: 8000 });
     await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await returnButton.click({ trial: true });
-    await menuNavigation.getByRole("button", { name: "Projects", exact: true }).click({ trial: true });
+    await menuNavigation.getByRole("button", { name: "People", exact: true }).click({ trial: true });
     await menuNavigation.getByRole("button", { name: "Settings", exact: true }).click();
     delete agenda.failure;
     const sections = page.getByRole("combobox", { name: "Section", exact: true });

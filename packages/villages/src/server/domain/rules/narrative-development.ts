@@ -26,17 +26,12 @@ import {
 import { memoryHash } from "./memory-integrity.js";
 import { retainNativeFact } from "./native-continuity.js";
 import { nativeEpisodeId } from "./episode-sources.js";
-import { venueDesignHash } from "./project-structure.js";
+import { venueDesignHash } from "./venue-structure.js";
 
 export const CONSEQUENCES = ["gentle", "moderate", "dramatic"] as const;
 const WORLD_ROOM_BYTES = 32000;
 function narrativeStructure(venue: VillageState["venues"][number], zone: ReturnType<typeof venueZones>[number]) {
-  return memoryHash([
-    venueDesignHash(venue, [zone.id]),
-    venue.form,
-    venue.constructionStatus,
-    zone.preparation?.status,
-  ]);
+  return memoryHash([venueDesignHash(venue, [zone.id]), venue.form, zone.preparation?.status]);
 }
 function narrativeRoom(state: VillageState, venueId: string, zoneId: string, at: string) {
   const holder = { kind: "room" as const, placeId: venueId, zoneId };
@@ -160,8 +155,7 @@ export function admitNarrative(
       venueZones(venue)
         .filter(
           (zone) =>
-            !zoneClosed(state, venue, zone) &&
-            venue.constructionStatus !== "worksite" &&
+            !zoneClosed(zone) &&
             (!zone.preparation || zone.preparation.status === "ready") &&
             !narrative.claims?.some((claim) => claim.venueId === venue.id && claim.zoneId === zone.id) &&
             (!local || (venue.id === local.venueId && zone.id === local.zoneId)),
@@ -251,8 +245,7 @@ export function assertNarrativeAdmission(state: VillageState, grant: NarrativeAd
     if (
       !venue ||
       !zone ||
-      zoneClosed(state, venue, zone) ||
-      venue.constructionStatus === "worksite" ||
+      zoneClosed(zone) ||
       (zone.preparation && zone.preparation.status !== "ready") ||
       narrativeStructure(venue, zone) !== target.structure ||
       room.roomBasis !== target.roomBasis ||

@@ -10,7 +10,7 @@ import { assertWorkSchedules, refreshWorkReservations } from "./venue-work.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { repairSceneAppointment } from "./agenda-overview.js";
 import { validateVenueWork } from "./venue-work.js";
-import { projectAgendaReservations } from "./project-focus.js";
+import { refreshAgendaReservations } from "./agenda-reservations.js";
 import { socialPlanValid } from "./social-rules.js";
 import { routineRevision } from "./wish-policy.js";
 
@@ -28,7 +28,7 @@ export function arrangementRepairRecords(state: VillageState): RepairRecord[] {
     ...Object.values(state.worldPlaces.places)
       .filter((place) => !place.disabled)
       .map((place) => place.location),
-  ].filter((venue) => venue.constructionStatus !== "worksite");
+  ];
   const destinations = (venueId: string, zoneId: string, choices = locations): RepairField[] => [
     {
       key: "venueId",
@@ -88,11 +88,7 @@ export function arrangementRepairRecords(state: VillageState): RepairRecord[] {
           current ? current.venue.name + ", Work" : "Work",
           "Work arrangement",
           [
-            ...destinations(
-              current?.venue.id ?? "",
-              work?.zoneId ?? "",
-              state.venues.filter((venue) => venue.constructionStatus !== "worksite"),
-            ),
+            ...destinations(current?.venue.id ?? "", work?.zoneId ?? "", state.venues),
             text("activity", "Work", work?.activity ?? ""),
             { key: "inviteGuests", label: "May invite guests", type: "boolean", value: work?.inviteGuests ?? false },
             {
@@ -237,7 +233,7 @@ export function applyArrangementRepair(state: VillageState, record: RepairRecord
       if (!socialPlanValid(state, plan, new Date(at), false))
         throw conflict("Choose an available time and Zone for everyone in this Agenda item.");
     }
-    projectAgendaReservations(state);
+    refreshAgendaReservations(state);
     return;
   }
   const value = (key: string) =>
@@ -280,8 +276,7 @@ export function applyArrangementRepair(state: VillageState, record: RepairRecord
   }
   if (request.action !== "cancel") {
     const venue = state.venues.find((entry) => entry.id === value("venueId"));
-    if (!venue || venue.constructionStatus === "worksite")
-      throw badRequest("Choose a completed Venue as the workplace.");
+    if (!venue) throw badRequest("Choose a completed Venue as the workplace.");
     const zones = venueZones(venue),
       routes = new Map<string, string[]>([["exterior", []]]),
       queue = ["exterior"];

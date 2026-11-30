@@ -280,8 +280,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
             if (contactRecovery?.sceneId === room.id) void retrySavedScene(contactRecovery);
           }}
           onReplaceContact={() => {
-            if (contactRecovery?.sceneId === room.id)
-              void sendRoom(contactRecovery, undefined, currentDraftComposition());
+            if (contactRecovery?.sceneId === room.id) void sendRoom(contactRecovery, currentDraftComposition());
           }}
           onReviewContact={() => {
             if (contactReviewPending.current || roomBusy || !contactRecovery) return;
@@ -426,8 +425,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
             setRoomDraft(value);
           }}
           sendOnEnter={snapshot?.settings.sendOnEnter === true}
-          onSend={() => void sendRoom(undefined, undefined, currentDraftComposition())}
-          onRemember={(recipient) => void sendRoom(undefined, recipient)}
+          onSend={() => void sendRoom(undefined, currentDraftComposition())}
           onRetryReply={() => void changeReply()}
           retryPending={retryPending}
           onViewVenue={() => {
@@ -480,8 +478,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           onConnections={() => openMenu("general")}
           onUseMailbox={() => setMailboxOpen(true)}
           onMap={goHome}
-          onProjects={() => openMenu("projects")}
-          onProposals={() => openMenu("venueRequests")}
+          onProposals={() => openMenu("housingRequests")}
           onSettings={() => openMenu("general")}
           spriteCardFlipEnabled={snapshot?.settings.spriteCardFlipEnabled !== false}
         />

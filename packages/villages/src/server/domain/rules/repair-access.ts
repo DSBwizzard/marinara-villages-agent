@@ -93,7 +93,7 @@ export function accessRepairRecords(state: VillageState, at: string): Located[] 
             value: evaluateZoneAccess(venue, zone, p.id, {
               at: new ZonedDate(at, state.timeZone || "UTC"),
               environment: state.narrative,
-              unavailable: zoneClosed(state, venue, zone),
+              unavailable: zoneClosed(zone),
             }).explanation,
             group: "Current access",
           })),
@@ -102,7 +102,7 @@ export function accessRepairRecords(state: VillageState, at: string): Located[] 
         undefined,
         people.map(
           (p) =>
-            `${p.name}: ${evaluateZoneAccess(venue, zone, p.id, { at: new ZonedDate(at, state.timeZone || "UTC"), environment: state.narrative, unavailable: zoneClosed(state, venue, zone) }).explanation}`,
+            `${p.name}: ${evaluateZoneAccess(venue, zone, p.id, { at: new ZonedDate(at, state.timeZone || "UTC"), environment: state.narrative, unavailable: zoneClosed(zone) }).explanation}`,
         ),
       );
       add(

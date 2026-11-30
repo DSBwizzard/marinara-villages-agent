@@ -188,7 +188,7 @@ export function applyNarrationMove(
   const decision = evaluateZoneAccess(venue, zone, actor.id, {
     ...sceneAccessContext(scene, accessAt),
     accepting: true,
-    unavailable: zoneClosed(state, venue, zone),
+    unavailable: zoneClosed(zone),
     environment: state.narrative,
   });
   memoryRequire(decision.allowed || trespass, "the native destination does not admit this actor");

@@ -17,7 +17,7 @@ import { evaluateZoneAccess } from "./venue-access.js";
 import { ordinaryUseRestricted } from "./narrative-environment.js";
 import { resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import { zoneActivityFits } from "./venue-presence.js";
-import { projectAgendaReservations } from "./project-focus.js";
+import { refreshAgendaReservations } from "./agenda-reservations.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
 import { WARMTH_THRESHOLDS } from "../../../shared/contracts/relationships.js";
 import { villageWorldScope } from "./village-identity.js";
@@ -336,7 +336,7 @@ export function agendaWeek(world: VillageState, actorId: string, now: Date, insp
 function visitFits(world: VillageState, actor: string, time: AgendaTime, at: Date) {
   const venue = findLocation(world, time.venueId);
   const zone = venue && resolveVenueZone(venue, time.zoneId ?? "exterior");
-  if (!venue || !zone || zoneClosed(world, venue, zone)) return false;
+  if (!venue || !zone || zoneClosed(zone)) return false;
   return Array.from({ length: time.endMinute - time.startMinute }, (_, offset) => {
     const when = calendarAt(at, time.date, time.startMinute + offset);
     return (
@@ -359,7 +359,7 @@ export function repairSceneAppointment(
   memoryRequire(row && !row.cancelled, "This agreed plan changed. Reopen the Agenda.");
   (world.residentPlans.appointmentRepairs ??= {})[id] = { operationId, at: instant };
   world.residentPlans.appointments = rows.filter((entry) => entry.id !== id);
-  projectAgendaReservations(world);
+  refreshAgendaReservations(world);
   if (!next) return;
   const now = dateAt(world, new Date(instant)),
     { time, activity } = next;
@@ -410,7 +410,7 @@ export function repairSceneAppointment(
   }
   memoryRequire(covered >= time.endMinute, "That person already has a commitment during this time.");
   world.residentPlans.appointments.push({ ...row, time, activity });
-  projectAgendaReservations(world);
+  refreshAgendaReservations(world);
 }
 
 export function sceneAgendaEvidence(
@@ -573,9 +573,13 @@ export function applySceneAppointment(
   const now = dateAt(world, new Date(instant));
   const rows = currentAppointments(world, now);
   if (!rows.some((row) => row.id === root && !row.cancelled)) return false;
-  world.residentPlans.appointments = rows.filter((row) => row.id !== root);
-  projectAgendaReservations(world);
+  saveAppointmentCancellation(world, rows, root);
   return true;
+}
+
+function saveAppointmentCancellation(world: VillageState, rows: ReturnType<typeof currentAppointments>, id: string) {
+  world.residentPlans.appointments = rows.map((row) => (row.id === id ? { ...row, cancelled: true } : row));
+  refreshAgendaReservations(world);
 }
 
 function currentAppointments(world: VillageState, now: ZonedDate) {
@@ -658,8 +662,7 @@ export function cancelAgendaAppointment(world: VillageState, actorId: string, to
       appointmentCancellationToken(world, row) === token,
   );
   if (!selected) throw conflict("That appointment changed. Refresh the Agenda.", "APPOINTMENT_CHANGED");
-  world.residentPlans.appointments = rows.map((row) => (row.id === selected.id ? { ...row, cancelled: true } : row));
-  projectAgendaReservations(world);
+  saveAppointmentCancellation(world, rows, selected.id);
 }
 
 export function confirmAgendaAppointment(world: VillageState, actorId: string, token: string, instant: Date) {
@@ -688,6 +691,6 @@ export function confirmAgendaAppointment(world: VillageState, actorId: string, t
       activity,
     },
   ];
-  projectAgendaReservations(world);
+  refreshAgendaReservations(world);
   return true;
 }

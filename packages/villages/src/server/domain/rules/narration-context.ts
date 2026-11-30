@@ -30,7 +30,6 @@ import { appendHistoryWithin, selectEpisodeHistory } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { estimatedTextTokens, recallOverlap, recallTerms } from "./text-recall.js";
 import { hasWritingEvidence, type VenueWritingBlock } from "./venue-writing.js";
-import { projectSpeechContexts, projectSpeechPrompt } from "./project-interpretation.js";
 import { sceneContinuityView } from "./scene-continuity.js";
 import { narrationAccessScopes } from "./narration-access.js";
 import { capturedSceneCalendar } from "./scene-calendar.js";
@@ -710,25 +709,6 @@ export function narrationContinuityContext(
       }),
     },
   });
-  const projectWorld = sceneContinuityView(state, scene);
-  const projectDiscussion = history.episodes
-    .slice(-2)
-    .flatMap((episode) => [
-      ...episode.groundedInput.flatMap((row) => (row.channel === "words" ? [row.text] : [])),
-      ...episode.segments.flatMap((line) => ("text" in line && line.perceivedBy.player === "words" ? [line.text] : [])),
-    ])
-    .join("\n");
-  const projects = projectSpeechContexts(projectWorld, writerIds, projectDiscussion, input, scene.placeId);
-  for (const project of projects) {
-    parts.push({
-      ...emptyPart(),
-      block: {
-        text: projectSpeechPrompt(projectWorld, [project]),
-        evidenceId: "project-context:" + project.projectId,
-        optional: "memory" as const,
-      },
-    });
-  }
   const retained = new Set([...parts.filter((part) => !part.block.optional), ...transcript]);
   let recallTokens = 0;
   const takeRecall = (part: Part) => {
@@ -822,7 +802,6 @@ export function narrationContinuityContext(
       .flatMap((part) => (part.sharedLoreWords ?? []).map((text) => ({ text, evidenceId: part.block.evidenceId! })))
       .filter(({ text }) => text.length <= 4000)
       .slice(-6),
-    projects: projects.filter((project) => evidenceIds.has("project-context:" + project.projectId)),
     access: narrationAccessScopes(captured, ["player", ...writerIds]),
     residence: narrationResidenceContext(captured, ["player", ...writerIds]),
     places: narrationPlaceContext(captured, ["player", ...writerIds]),
@@ -956,7 +935,6 @@ export function fittedNarrationReadset(
       offered: offered.get(continuityHolderKey(holder))?.ids ?? [],
       ...(met !== undefined ? { met } : {}),
     })),
-    projects: context.projects.filter((project) => evidenceIds.includes("project-context:" + project.projectId)),
     access: context.access,
     residence: context.residence,
     places: context.places,

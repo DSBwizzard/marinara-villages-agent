@@ -42,7 +42,7 @@ import {
   retainNativeFact,
 } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { venueDraftFixture } from "./helpers/venues.fixture.js";
-import { fixture as projectFixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture as residentWorldFixture } from "./fixtures/villages-resident-world.fixture.js";
 import {
   continuityCircumstances,
   continuityPreparationContext,
@@ -746,7 +746,7 @@ function nextLocal(f: ReturnType<typeof fixture>, operation: string) {
 await runCase("narration-circumstance/inherited-knowers", () => {
   for (const replacement of [false, true]) {
     const f = fixture(),
-      resident = structuredClone(projectFixture().state().villagers[0]);
+      resident = structuredClone(residentWorldFixture().state().villagers[0]);
     resident.incarnation = "old-resident";
     f.state.villagers = [resident];
     const person = { characterId: resident.characterId, name: "Mara", doing: "Watching" };

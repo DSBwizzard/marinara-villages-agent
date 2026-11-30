@@ -38,7 +38,6 @@ export type ResidentsScreenController = {
   readonly rewriteAgenda: ReturnType<typeof useRewriteAgenda>;
   readonly screen: "room" | "venue" | "home" | "menu" | "setup" | "preparing" | "person";
   readonly setExploreSheet: React.Dispatch<React.SetStateAction<ExplorationSheet | null>>;
-  readonly setFocusedProjectId: (id: string) => void;
   readonly setFocusedRequestId: React.Dispatch<React.SetStateAction<string>>;
   readonly setHousingVenueId: React.Dispatch<React.SetStateAction<string>>;
   readonly setMemoryLibrary: ResidentsState["setMemoryLibrary"];
@@ -48,7 +47,6 @@ export type ResidentsScreenController = {
   readonly setScreen: React.Dispatch<
     React.SetStateAction<"room" | "venue" | "home" | "menu" | "setup" | "preparing" | "person">
   >;
-  readonly setSiteProjectId: React.Dispatch<React.SetStateAction<string>>;
   readonly setSnapshot: React.Dispatch<
     React.SetStateAction<import("../../../shared/contracts/village").VillageSnapshot>
   >;

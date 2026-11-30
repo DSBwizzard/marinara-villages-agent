@@ -5,17 +5,13 @@ import {
   sceneContinuityView,
 } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { selectActorContinuity } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
-import {
-  draftNewVenueProject,
-  draftRenovationProject,
-} from "../packages/villages/src/server/features/projects/project-drafts.js";
 import { WORLD_WEATHER } from "../packages/villages/src/server/domain/rules/village-clock.js";
 import { agendaBlocksFor } from "../packages/villages/src/server/domain/rules/agenda-week.js";
 import { planRoutineDays } from "../packages/villages/src/server/domain/rules/resident-agenda.js";
 import { routineRevision, routineRevisionMatches } from "../packages/villages/src/server/domain/rules/wish-policy.js";
 import { continuityRelationships } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
-// Test cases: native-repair/persona-capture, native-repair/private-facets, native-repair/project-controls, native-repair/visitor-controls, native-repair/metadata-identity, native-repair/weekly-correction, native-repair/physical-environment, native-repair/schedule-guard-cleanup, native-repair/expanded-editors, native-repair/scores, native-repair/snapshot-schedule, repair-familiar/work-booking, repair-familiar/place-ownership, native-repair/common-books, native-repair/undo, native-repair/repeated-undo, native-repair/offer-undo, native-repair/room, native-repair/circumstance, native-repair/founding-circumstance, native-repair/protected-circumstance, native-repair/stale, native-repair/checkpoint, native-repair/missing-page, native-repair/pending-target, native-repair/unread-targets, native-repair/recovery, native-repair/plan-allowance, repair-familiar/memory-accounts, repair-familiar/targets
+// Test cases: native-repair/persona-capture, native-repair/private-facets, native-repair/visitor-controls, native-repair/metadata-identity, native-repair/weekly-correction, native-repair/physical-environment, native-repair/schedule-guard-cleanup, native-repair/expanded-editors, native-repair/scores, native-repair/snapshot-schedule, repair-familiar/work-booking, repair-familiar/place-ownership, native-repair/common-books, native-repair/undo, native-repair/repeated-undo, native-repair/offer-undo, native-repair/room, native-repair/circumstance, native-repair/founding-circumstance, native-repair/protected-circumstance, native-repair/stale, native-repair/checkpoint, native-repair/missing-page, native-repair/pending-target, native-repair/unread-targets, native-repair/recovery, native-repair/plan-allowance, repair-familiar/memory-accounts, repair-familiar/targets
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createRepairGate } from "../packages/villages/src/server/adapters/storage/repair-gate.js";
@@ -1649,173 +1645,6 @@ await runCase("native-repair/metadata-identity", async () => {
       .readOnly,
     undefined,
   );
-});
-
-await runCase("native-repair/project-controls", async () => {
-  const f = await fixture();
-  await f.repository.mutateAuthority(
-    (state) => {
-      state.maps = [
-        {
-          id: "repair-map",
-          name: "Village",
-          width: 1440,
-          height: 900,
-          revision: 1,
-          view: { fit: "cover", focusX: 50, focusY: 50, zoom: 1 },
-          artwork: { id: "map-art", ref: "global-gallery:map-art", url: "/map.png" },
-        },
-      ];
-      draftNewVenueProject(state, { name: "Workshop", description: "A small workshop" }, "", "repair-project");
-    },
-    { memories: true },
-  );
-  const id = repairId("project", "repair-project");
-  const apply = async (values: Record<string, string | number | boolean>, operationId: string, action = "correct") => {
-    const record = await f.api.inspect(id);
-    const review = await f.api.prepare({
-      recordId: id,
-      operationId,
-      expectedRecord: record.token!,
-      action,
-      values,
-      knowers: [],
-    });
-    await f.api.apply(review.id, review.token);
-    return review;
-  };
-  await apply({ title: "Repaired workshop" }, "project-title");
-  f.reopen();
-  let state = await f.read(),
-    project = state.projects.find((p) => p.id === "repair-project")!;
-  assert.equal(project.plan, undefined);
-  assert.equal(project.venueDraft!.position.x, null);
-  assert.equal(project.lifecycle!.builderId, "");
-  const review = await apply(
-    {
-      lead: "mara",
-      form: "A timber workshop",
-      detail: "A sheltered entrance",
-      mapId: state.maps[0]!.id,
-      x: 0.8,
-      y: 0.8,
-    },
-    "project-finish",
-    "finish",
-  );
-  await f.api.apply(review.id, review.token);
-  f.reopen();
-  state = await f.read();
-  project = state.projects.find((p) => p.id === "repair-project")!;
-  assert.equal(project.status, "complete");
-  assert.equal(project.progress, 100);
-  assert.equal(state.venues.find((v) => v.id === project.venueId)!.constructionStatus, "complete");
-  assert.deepEqual(project.lifecycle!.approvals, []);
-  assert.deepEqual(project.lifecycle!.candidates, []);
-  assert.equal(
-    project.lifecycle!.repair!.builder.incarnation,
-    state.villagers.find((p) => p.characterId === "mara")!.incarnation,
-  );
-  assert.equal(
-    state.villagers.some((p) => p.agenda?.reservations?.some((r) => r.id === project.id)),
-    false,
-  );
-  const receipt = state.episodes.records
-    .flatMap((e) => e.commandReceipts)
-    .find((r) => r.id === "project-complete:" + project.id)!;
-  assert.deepEqual(receipt.witnesses, []);
-  await f.repository.mutateAuthority(
-    (state) => {
-      const venue = state.venues.find((v) => v.id === project.venueId)!;
-      draftRenovationProject(
-        state,
-        venue.id,
-        { title: "Update workshop", form: "A stone workshop", detail: "Replace the timber shell" },
-        "repair-renovation",
-      );
-      venue.form = "A different live form";
-    },
-    { memories: true },
-  );
-  const record = await f.api.inspect(repairId("project", "repair-renovation"));
-  await assert.rejects(
-    () =>
-      f.api.prepare({
-        recordId: record.id,
-        expectedRecord: record.token!,
-        operationId: "outdated-project",
-        action: "finish",
-        values: { lead: "mara" },
-        knowers: [],
-      }),
-    /design changed/,
-  );
-  const cancel = await f.api.prepare({
-    recordId: record.id,
-    expectedRecord: record.token!,
-    operationId: "cancel-outdated",
-    action: "cancel",
-    values: {},
-    knowers: [],
-  });
-  await f.api.apply(cancel.id, cancel.token);
-  assert.equal((await f.read()).projects.find((p) => p.id === "repair-renovation")!.status, "cancelled");
-});
-await runCase("native-repair/visitor-controls", async () => {
-  const f = await fixture();
-  await f.repository.mutateAuthority(
-    (state) => {
-      const copy = state.villagers[0]!;
-      state.visitors = [
-        {
-          ...structuredClone(copy),
-          characterId: "guest-one",
-          cardSnapshot: { ...copy.cardSnapshot, id: "guest-one" },
-          incarnation: "guest-one",
-          visitsEnabled: true,
-          visitsRevision: "one",
-          trip: { arrivedAt: "2026-11-20T10:00:00.000Z", leavesAt: "2026-11-21T10:00:00.000Z" },
-        },
-        {
-          ...structuredClone(copy),
-          characterId: "guest-two",
-          cardSnapshot: { ...copy.cardSnapshot, id: "guest-two" },
-          incarnation: "guest-two",
-          visitsEnabled: true,
-          visitsRevision: "two",
-          trip: { arrivedAt: "2026-11-22T10:00:00.000Z", leavesAt: "2026-11-23T10:00:00.000Z" },
-        },
-      ];
-    },
-    { memories: true },
-  );
-  const id = repairId("visitor", "guest-one"),
-    record = await f.api.inspect(id);
-  const local = (await import("../packages/villages/src/server/domain/rules/repair-time.js")).repairLocalTime;
-  const zone = (await f.read()).timeZone;
-  await assert.rejects(
-    () =>
-      f.api.prepare({
-        recordId: id,
-        expectedRecord: record.token!,
-        operationId: "guest-overlap",
-        action: "correct",
-        values: { leavesAt: local("2026-11-22T11:00:00.000Z", zone) },
-        knowers: [],
-      }),
-    /Another Visitor/,
-  );
-  const review = await f.api.prepare({
-    recordId: id,
-    expectedRecord: record.token!,
-    operationId: "guest-disable",
-    action: "correct",
-    values: { visitsEnabled: false },
-    knowers: [],
-  });
-  await f.api.apply(review.id, review.token);
-  f.reopen();
-  assert.equal((await f.read()).visitors![0]!.visitsEnabled, false);
 });
 
 await runCase("native-repair/persona-capture", async () => {

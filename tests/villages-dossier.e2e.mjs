@@ -1061,8 +1061,8 @@ await withBrowser(browser, async () => {
     await expect(profile.getByRole("heading", { name: "The Harbour", exact: true })).toBeVisible();
     await expect(profile.getByText("Mara's workshop", { exact: true })).toHaveCount(0);
     await expect(profile.getByText("Unseen private place", { exact: true })).toHaveCount(0);
-    await expect(profile.getByRole("button", { name: /Projects Open Projects/ })).toBeVisible();
-    await expect(profile.getByRole("button", { name: /Venue Requests Open Venue Requests/ })).toBeVisible();
+    await expect(profile.getByRole("button", { name: /Projects Open Projects/ })).toHaveCount(0);
+    await expect(profile.getByRole("button", { name: /Housing Requests Open Housing Requests/ })).toBeVisible();
     await clickCharacterTool(page, "Inspect");
     await expect(profile.getByText("Mara's workshop", { exact: true })).toBeVisible();
     await expect(profile.getByRole("heading", { name: "Unseen private place", exact: true })).toBeVisible();

@@ -11,17 +11,7 @@ import {
 import { VenuePeoplePanel } from "./VenuePeoplePanel.js";
 import { useVillageLighting } from "../../shared/useVillageLighting.js";
 import { useAgendaWaiting } from "../../shared/agenda-access.js";
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type Ref,
-} from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import type { PlaceDetail } from "../../../shared/contracts/places.js";
 import { messageFrom, request } from "../../shared/api.js";
 import { useVillageActivity } from "../../shared/activity.js";
@@ -31,7 +21,6 @@ import { connectionProblem } from "../../../shared/helpers/zone-contact.js";
 import type { VillageVenue } from "../../../shared/contracts/village.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { ZoneImageControls } from "../../shared/ZoneImageControls.js";
-import { ZoneAbout } from "./ZoneAbout.js";
 import { useVillageMutationLifetime } from "../../shared/mutation-lifetime.js";
 import { WorkspaceShell } from "../../shared/WorkspaceShell.js";
 import { useLetterFont } from "../../shared/letter-font-css.js";
@@ -253,10 +242,6 @@ export function VenueScreen({
   const [zoneDetails, setZoneDetails] = useState<"open" | "closed" | null>(null);
   const zoneDetailsOpen = zoneDetails === "open";
   const [zoneNameDirty, setZoneNameDirty] = useState(false);
-  const zoneAboutDirty = useRef(false);
-  const setZoneAboutDirty = useCallback((dirty: boolean) => {
-    zoneAboutDirty.current = dirty;
-  }, []);
   const zoneNameEditor = useRef<{ save(): Promise<boolean> }>(null);
   const profile = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -279,7 +264,6 @@ export function VenueScreen({
     roomBusy,
     openRoom,
     setScreen,
-    planVenueRenovation,
     loadSnapshot,
   } = controller;
   const lighting = useVillageLighting(snapshot?.village);
@@ -333,7 +317,7 @@ export function VenueScreen({
     const draft = controller.venueEditDraft;
     const venueNameDirty = !!draft && draft.id === place?.id && draft.name !== place.name;
     const layout = !keepLayout && place ? controller.venueLayouts[place.id] : undefined;
-    if (!venueNameDirty && !zoneNameDirty && !zoneAboutDirty.current && !layout) return true;
+    if (!venueNameDirty && !zoneNameDirty && !layout) return true;
     const claim = navigation.begin();
     if (!claim) return false;
     if (zoneNameDirty && !(await zoneNameEditor.current?.save())) {
@@ -341,8 +325,7 @@ export function VenueScreen({
       return false;
     }
     if (!navigation.owns(claim)) return false;
-    const accepted =
-      (!venueNameDirty && !zoneAboutDirty.current) || (await confirmVillages("Discard unsaved changes?"));
+    const accepted = !venueNameDirty || (await confirmVillages("Discard unsaved changes?"));
     if (!navigation.owns(claim)) return false;
     if (!accepted) {
       navigation.finish(claim);
@@ -390,9 +373,6 @@ export function VenueScreen({
   const selected =
     zones.find((zone) => zone.id === venueZoneKey) ?? zones.find((zone) => zone.kind === "exterior") ?? zones[0];
   const exterior = zones.find((zone) => zone.kind === "exterior");
-  const activeProject = snapshot.projects.find(
-    (project) => project.venueId === place.id && project.lifecycle?.phase !== "complete",
-  );
   const activeScene = !!room && room.status !== "closed";
   const entrance = place.zones?.find((zone) => zone.kind === "exterior");
   const entranceArt =
@@ -586,50 +566,25 @@ export function VenueScreen({
                   {editingAbout ? (
                     <div className="villages-manage-form">
                       <VenueName place={place} controller={controller} />
-                      <button
-                        type="button"
-                        className={ELEMENT_TAG + "-button"}
-                        disabled={navigationBusy}
-                        onClick={async () => {
-                          if (await canLeave()) planVenueRenovation(place);
-                        }}
-                      >
-                        Plan a renovation <span aria-hidden="true">›</span>
-                      </button>
                     </div>
                   ) : null}
                 </section>
               ) : null}
-              {(place.constructionStatus === "worksite" || activeProject?.kind === "new-venue") && activeProject ? (
-                <button
-                  type="button"
-                  className={`${ELEMENT_TAG}-venue-primary`}
-                  onClick={() => controller.openVenueProject(activeProject.id)}
-                >
-                  View Project
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className={`${ELEMENT_TAG}-venue-primary`}
-                  aria-label={
-                    !roomBusy && (!activeScene || room.placeId !== place.id)
-                      ? venue
-                        ? "Visit venue"
-                        : "Visit location"
-                      : undefined
-                  }
-                  disabled={
-                    roomBusy ||
-                    (agendaWaiting && !activeScene) ||
-                    (!!activeScene && room.placeId !== place.id) ||
-                    place.constructionStatus === "worksite"
-                  }
-                  onClick={visit}
-                >
-                  {roomBusy ? "Opening Scene…" : activeScene && room.placeId === place.id ? "Return to Scene" : "Visit"}
-                </button>
-              )}
+              <button
+                type="button"
+                className={`${ELEMENT_TAG}-venue-primary`}
+                aria-label={
+                  !roomBusy && (!activeScene || room.placeId !== place.id)
+                    ? venue
+                      ? "Visit venue"
+                      : "Visit location"
+                    : undefined
+                }
+                disabled={roomBusy || (agendaWaiting && !activeScene) || (!!activeScene && room.placeId !== place.id)}
+                onClick={visit}
+              >
+                {roomBusy ? "Opening Scene…" : activeScene && room.placeId === place.id ? "Return to Scene" : "Visit"}
+              </button>
               {!venue && detail?.visited && detail.prepared ? (
                 <button
                   type="button"
@@ -686,17 +641,7 @@ export function VenueScreen({
               {zoneDetails && selected ? (
                 <section className={`${ELEMENT_TAG}-venue-zone-details`} aria-label={selected.name}>
                   <>
-                    {venue ? (
-                      <ZoneAbout
-                        key={place.id + selected.id}
-                        place={place}
-                        zone={selected}
-                        controller={controller}
-                        onDirtyChange={setZoneAboutDirty}
-                      />
-                    ) : selected.seen && selected.description ? (
-                      <p>{selected.description}</p>
-                    ) : null}
+                    {selected.seen && selected.description ? <p>{selected.description}</p> : null}
                     {venue && (
                       <VenueAccessPanel
                         place={place}

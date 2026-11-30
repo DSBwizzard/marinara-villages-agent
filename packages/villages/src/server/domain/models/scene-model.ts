@@ -123,7 +123,6 @@ export type VenueScene = {
   accessPreviousZones?: Record<string, string>;
   pendingAccessClaim?: string;
   pendingRoomQuestions?: string[];
-  pendingProjectQuestions?: string[];
   accompanying?: { characterId: string; zoneId: string }[];
   doorwayContacts?: DoorwayContact[];
   /** Ephemeral prompt context; never stored or disclosed. */

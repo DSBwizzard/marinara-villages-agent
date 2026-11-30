@@ -38,7 +38,7 @@ async function bundle() {
     ["Mailbox.tsx", `export function Mailbox(){return null}`],
     [
       "MenuScreen.tsx",
-      `export function MenuScreen(){return <><button hidden>Hidden draft</button><button>Project control</button></>}`,
+      `export function MenuScreen(){return <><button hidden>Hidden draft</button><button>Settings control</button></>}`,
     ],
     ...["FoundingScreen", "PreparationScreen", "ResidentsScreen", "SceneScreen", "VenueScreen"].map((name) => [
       name + ".tsx",
@@ -169,10 +169,10 @@ async function run() {
     await normal.getByRole("button", { name: "Resident", exact: true }).focus();
     await normal.keyboard.press("Tab");
     assert.equal(await normal.evaluate(() => document.activeElement.textContent.trim()), "People");
-    await normal.getByRole("button", { name: "Projects", exact: true }).click();
-    await normal.waitForFunction(() => document.querySelector("[data-desk]").dataset.desk === "projects");
+    await normal.getByRole("button", { name: "Settings", exact: true }).click();
+    await normal.waitForFunction(() => document.querySelector("[data-desk]").dataset.desk === "settings");
     await settle(normal);
-    await normal.waitForFunction(() => document.activeElement?.textContent === "Project control");
+    await normal.waitForFunction(() => document.activeElement?.textContent === "Settings control");
     assert.deepEqual(await normal.evaluate(() => window.events), [
       "route:villagers",
       "animate:enter",
@@ -226,8 +226,8 @@ async function run() {
     const cdp = await slow.context().newCDPSession(slow);
     await cdp.send("Network.clearBrowserCache");
     await cdp.send("Memory.simulatePressureNotification", { level: "critical" });
-    await slow.getByRole("button", { name: "Projects", exact: true }).click();
-    await slow.waitForFunction(() => document.querySelector("[data-desk]").dataset.desk === "projects");
+    await slow.getByRole("button", { name: "Settings", exact: true }).click();
+    await slow.waitForFunction(() => document.querySelector("[data-desk]").dataset.desk === "settings");
     await settle(slow);
     assert.equal(await art(), desktopArt, "Inactive artwork survives HTTP cache eviction and memory pressure");
     assert.equal(await matte(), desktopMatte, "The foreground stays ready between menus");
@@ -294,7 +294,7 @@ async function run() {
 
     const scope = await makePage();
     await people(scope);
-    await scope.getByRole("button", { name: "Projects", exact: true }).click();
+    await scope.getByRole("button", { name: "Settings", exact: true }).click();
     await scope.waitForFunction(() => document.querySelector("[data-desk]").dataset.phase === "closing");
     await scope.evaluate(() => window.scopeChange());
     await settle(scope);
@@ -315,8 +315,8 @@ async function run() {
 
     const reduced = await makePage(true);
     await people(reduced);
-    await reduced.getByRole("button", { name: "Projects", exact: true }).click();
-    await reduced.waitForFunction(() => document.querySelector("[data-desk]").dataset.desk === "projects");
+    await reduced.getByRole("button", { name: "Settings", exact: true }).click();
+    await reduced.waitForFunction(() => document.querySelector("[data-desk]").dataset.desk === "settings");
     await settle(reduced);
     assert.deepEqual(await reduced.evaluate(() => window.events), [
       "route:villagers",

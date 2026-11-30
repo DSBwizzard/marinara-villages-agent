@@ -545,7 +545,7 @@ export function continuityRelationships(state: VillageState, at: string): Relati
               active: evaluateZoneAccess(venue, zone, "player", {
                 at: new ZonedDate(at, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
                 environment: state.narrative,
-                unavailable: zoneClosed(state, venue, zone),
+                unavailable: zoneClosed(zone),
               }).allowed,
             },
           ];

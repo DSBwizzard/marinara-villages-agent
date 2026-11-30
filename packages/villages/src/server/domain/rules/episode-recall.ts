@@ -169,13 +169,7 @@ export function projectEpisodeRecall(
 
 /** Shorten the on-wire projection while leaving immutable line IDs in the readset. */
 export function compactSceneExchange(
-  {
-    gmPrivateInput,
-    formerActors,
-    groundedInput,
-    letters,
-    segments,
-  }: ReturnType<typeof projectEpisodeRecall>["interaction"],
+  { formerActors, groundedInput, letters, segments }: ReturnType<typeof projectEpisodeRecall>["interaction"],
   sources: Record<string, ContinuityEvidence>,
   exchangeNumber: number,
   transcript: boolean,
@@ -220,7 +214,7 @@ export function compactSceneExchange(
       : undefined;
   const exchange = {
     pastExchange: "e" + exchangeNumber,
-    ...(transcript && "text" in gmPrivateInput ? { gmPrivateInput: gmPrivateInput.text } : { inputWithheld: true }),
+    inputWithheld: true,
     ...(formerActors?.length ? { formerActors } : {}),
     ...(groundedInput.length
       ? {

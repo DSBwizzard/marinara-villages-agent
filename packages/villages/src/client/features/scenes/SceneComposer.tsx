@@ -238,6 +238,7 @@ export const SceneComposer = forwardRef<
       aria-multiline="true"
       contentEditable={enabled}
       data-villages-scene-composer
+      data-typing-mode={mode === "say" ? "Say" : "Do"}
       data-placeholder="Use quotes for spoken words"
       className={`${ELEMENT_TAG}-scene-editor`}
       onClick={followCaret}

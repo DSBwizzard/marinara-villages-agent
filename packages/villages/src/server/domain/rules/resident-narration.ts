@@ -39,7 +39,7 @@ import {
 import { prepareContinuityKeep } from "./narration-keep.js";
 import { bindNarrationSegment, bindNarrationReceipt, type NarrationCommunication } from "./narration-sources.js";
 import { findLocation } from "./places.js";
-import { structuralShape } from "./project-structure.js";
+import { structuralShape } from "./venue-structure.js";
 import { selectSceneEffects, resolveNarrationEffects, type SceneEffectResult } from "./scene-acceptance.js";
 import { villagePresence } from "./village-projections.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
@@ -129,7 +129,6 @@ function nativeFingerprint(
       form: venue.form,
       zones: venue.zones?.map(structuralShape),
       access: venue.access,
-      construction: venue.constructionStatus,
     },
     plans: state.residentPlans.plans.filter((plan) =>
       plan.actors.some((actor) => opportunity.actorIds.includes(actor.id)),
@@ -631,6 +630,7 @@ function prepareResidentNarration(
         operationId: episodeId,
         actors,
         subjects: admission.subjects,
+        exactObservedMemory: true,
         bindSource(raw, owner) {
           const ref = narrationSourceSchema.parse(raw);
           if (typeof ref === "string" && ref.startsWith("native:")) {

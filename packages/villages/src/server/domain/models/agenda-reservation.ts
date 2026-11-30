@@ -1,7 +1,7 @@
 /** Feature records own agreements; these are their derived claims on an Agenda. */
 export type AgendaReservation = {
   id: string;
-  source: "project" | "social" | "appointment" | "work";
+  source: "social" | "appointment" | "work";
   dateKey: string;
   startMinute: number;
   endMinute: number;
@@ -12,7 +12,3 @@ export type AgendaReservation = {
 };
 
 /** Absolute instants preserve work across midnight, clock changes and lead changes. */
-export type ProjectFocus = {
-  remainingMs: number;
-  periods: { residentId: string; startsAt: string; endsAt: string }[];
-};

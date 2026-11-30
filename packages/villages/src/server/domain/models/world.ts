@@ -1,5 +1,5 @@
 import type { SpriteManagerState } from "../../../shared/contracts/sprites.js";
-import type { ProjectRoomEdit, ResidentSprite, VillageSettings } from "../../../shared/contracts/village.js";
+import type { ResidentSprite, VillageSettings } from "../../../shared/contracts/village.js";
 import type { VillageNarrationStyle } from "../rules/narration-style.js";
 import type { HomeBuildingKind } from "../rules/prompt-preset.js";
 
@@ -313,9 +313,6 @@ export type VillageVenue = {
   imageContext?: { useAssignedVillagerContext: boolean; useVisualLore: boolean };
   /** Stable within one village; every literal location reference uses this id. */
   id: string;
-  /** Only a completed project may expose this venue's interior and capabilities. */
-  buildProjectId?: string;
-  constructionStatus?: "worksite" | "complete";
   name: string;
   /** The literal form of this unique place, such as sleeping pod or converted diner. */
   form?: string;
@@ -411,117 +408,8 @@ export type ResidentPlanningOpportunity = {
   facts: string[];
 };
 
-export type VillageProjectPhase = "planning" | "working" | "paused" | "complete" | "cancelled";
-export type VillageProjectChange = {
-  form?: string;
-  roomEdits?: ProjectRoomEdit[];
-
-  zones?: VillageZoneDraft[];
-  detail: string;
-};
-export type VillageProjectLifecycle = {
-  repair?: { operationId: string; at: string; scope: string; builder: { id: string; incarnation: string } };
-  phase: VillageProjectPhase;
-  revision: number;
-  targetVenueId: string;
-  change: VillageProjectChange | null;
-  affectedIds: string[];
-  approvals: {
-    residentId: string;
-    incarnation: string;
-    source: "conversation";
-    evidenceId: string;
-    scope: string;
-    at: string;
-  }[];
-  candidates: { residentId: string; incarnation: string; evidenceId: string; scope: string; at: string }[];
-  builderId: string;
-  spokenProofs: {
-    lineId: string;
-    sessionId: string;
-    submissionId: string;
-    speakerId: string;
-    venueId: string;
-    zoneId?: string;
-    quote: string;
-    at: string;
-    grade?: "cited-interpretation";
-    interpretationVersion?: number;
-    citations?: { lineId: string; quote: string }[];
-  }[];
-  evidenceIds: string[];
-  commandReceipts: Record<string, string>;
-  baseDesignHash: string;
-  roomBasis?: string[];
-  changedZoneIds: string[];
-  workOrder: {
-    startsAt: string;
-    completesAt: string;
-    pausedAt: string;
-    remainingMs: number;
-    focus?: import("./agenda-reservation.js").ProjectFocus;
-  } | null;
-  blockedReason: string;
-  completedAt: string;
-};
-
-export type VillageProject = {
-  place?: VillageVenue;
-  plan?: {
-    form: string;
-    venueType: string;
-    exteriorDescription: string;
-    imageContext?: { useAssignedVillagerContext: boolean; useVisualLore: boolean };
-    layoutVersion: 1;
-    layout: "exterior" | "common" | "private" | "both";
-    spaces: VillageVenueZone[];
-    privateSpaces: VillageVenueZone[];
-    exteriorImage: VillageVenueImage | null;
-  };
-
-  opening?: {
-    established: boolean;
-    provenance: string;
-    work: string;
-    firstUse: string;
-  };
-  id: string;
-  title: string;
-  venueId: string;
-  participantIds: string[];
-  progress: number;
-  status: VillageProjectPhase;
-  updatedAt: string;
-  kind: "new-venue" | "renovation";
-  venueDraft?: {
-    name: string;
-    description: string;
-    position: { mapId?: string; x: number | null; y: number | null };
-  };
-  requesterCharacterId?: string;
-  lifecycle?: VillageProjectLifecycle;
-  requesterIncarnation?: string;
-};
-
-export type VillagePendingDecision = {
-  id: string;
-  kind: "residence" | "project" | "venue" | "departure" | "other";
-  title: string;
-  detail: string;
-  proposedAt: string;
-  sourceOpportunityId: string;
-  status?: "pending" | "approved" | "denied" | "countered";
-  venueDraft?: VillageVenueDraft;
-  venueId?: string;
-  requesterCharacterId?: string;
-  requesterName?: string;
-  requesterIncarnation?: string;
-  requestQuote?: string;
-  source?: "chat" | "background";
-  sourceKey?: string;
-};
-
 export const RETURN_CATCHUP_HISTORY_LIMIT = 20;
+
 export type ReturnCatchupBatch = {
   id: string;
   status: "queued" | "running" | "failed" | "completed" | "cancelled";
@@ -572,7 +460,6 @@ export type ReturnCatchupCapture = {
     | "villagers"
     | "venues"
     | "residences"
-    | "projects"
     | "residentPlans"
     | "worldPlaces"
     | "opening"
@@ -701,10 +588,8 @@ export type VillageState = {
   lastPlanningDate: string;
   planningUsage: { dateKey: string; count: number };
   processedActionIds: string[];
-  projects: VillageProject[];
   /** Versioned evidence-backed task records; empty for villages that have not adopted the Progress Engine. */
   wishFollowing?: Record<string, boolean>;
-  pendingDecisions: VillagePendingDecision[];
   villagers: VillageVillager[];
   /** Writing styles retained when residents leave, keyed by character ID. */
   formerLetterFonts?: Record<string, string>;
@@ -1001,8 +886,6 @@ export type VillageSnapshot = ClientVisibleSnapshot<{
   foundingPreparation:
     (NonNullable<VillageState["foundingPreparation"]> & { canPlay: boolean; startingHistoryReady: boolean }) | null;
   village: VillageMomentView;
-  venueRequests: VillagePendingDecision[];
-  projects: import("../../../shared/contracts/village.js").BuildProject[];
   residences: VillageResidence[];
   /** Newest first, so the window on the map opens on what just happened. */
   villagers: VillageVillagerView[];

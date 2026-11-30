@@ -47,7 +47,6 @@ import { findLocation, findNpc, npcProfile } from "../../domain/rules/places.js"
 import { worldCharacterReferences } from "../../domain/rules/npc-cast.js";
 import { findCardCharacter, introductoryVisitorStay, visitorLodging } from "../../domain/rules/visitors.js";
 import { renderPlayerBackgroundContext } from "../../domain/rules/player-background.js";
-import { PROJECT_SPEECH_DIRECTION } from "../../domain/rules/project-interpretation.js";
 import { narrationAccessPrompt } from "../../domain/rules/narration-access.js";
 import { narrationResidencePrompt } from "../../domain/rules/narration-residence.js";
 import { narrationPlacePrompt } from "../../domain/rules/narration-place.js";
@@ -57,7 +56,6 @@ import {
   NARRATION_HOUSING_COMMANDS,
   NARRATION_NATIVE,
   narrationNpcCommands,
-  NARRATION_PROJECT_COMMANDS,
 } from "../../domain/rules/narration-command-contract.js";
 import { villageCurrentSetting } from "../../domain/rules/prompt-preset.js";
 import {
@@ -169,7 +167,7 @@ export function createSceneWriting({
     signal?.throwIfAborted();
     const started = performance.now();
     const key = requestKey(original, input, mode, rememberFor, inputComposition),
-      saved = freshReply ? undefined : venueSavedCheckpoint?.<Request>("writing-request:" + key);
+      saved = venueSavedCheckpoint?.<Request>("writing-request:" + key);
     if (saved) {
       assertRequestIdentity(saved, original, input);
       const model = await capturedModel(saved);
@@ -218,11 +216,11 @@ export function createSceneWriting({
         return (
           venueCardProfile(card, player.name, false, false) +
           (scene.visitorIntroduction
-            ? "\nVillage role: Professor Mari is making the Village's first Visitor introduction. She will stay for 24 hours after this introduction finishes, exploring public Venues and staying off-map nearby overnight. She has no local job, Agenda, Wish or Project role."
+            ? "\nVillage role: Professor Mari is making the Village's first Visitor introduction. She will stay for 24 hours after this introduction finishes, exploring public Venues and staying off-map nearby overnight. She has no local job, Agenda or Wish."
             : visitor
               ? "\nVillage role: On a temporary visit" +
                 (visitor.trip ? ", departing at " + visitor.trip.leavesAt : "") +
-                ". They can speak, react, and form relationships. Their attendance is supplied by the Village. They have no local job, Agenda, Wish or Project role. " +
+                ". They can speak, react, and form relationships. Their attendance is supplied by the Village. They have no local job, Agenda or Wish. " +
                 (introductoryVisitorStay(village, visitor) ? "They are staying off-map nearby overnight." : stay)
               : "")
         );
@@ -241,6 +239,7 @@ export function createSceneWriting({
       (!scene.contactGeneration?.instruction || !!scene.contactGeneration.contactKind) &&
       (mode === "greet" || (freshReply && mode === "chat"));
     const taggedReply = tagged || scene.visitorIntroduction;
+    const decisionBeats = tagged;
     const leadSpeakerId = rememberFor ?? scene.contactGeneration?.leadSpeakerId;
     const groundedEntrance =
       tagged &&
@@ -493,7 +492,7 @@ export function createSceneWriting({
                     ? "Let a plausible local development give the player something to notice or react to. The place can initiate this even when nobody is present."
                     : "Let a present resident initiate from their own activity, desire or commitment, or let an observable local development draw the player's attention."
                 } Show one brief beat. Respect current attendance and hearing. The player chooses whether to engage. Keep any lasting result subject to ordinary evidence and native authority.`
-              : "Open the Scene from established presence and give the player a natural opening. The player supplies any voluntary action or speech. Agenda entries and existing offers are context. Do not echo them as keeps. An invitation can stay in dialogue until someone responds."
+              : "Open the Scene from established presence and give the player a natural opening. The player supplies any voluntary action or speech. Agenda entries and existing offers are context. Do not echo them as keeps. Keep tentative invitations in dialogue. Link a definite decision to its eligible action."
           : mode === "leave"
             ? "Respond to the submitted departure from the current Zone and close when it is complete. End before the player arrives anywhere else. Any goodbye from the player comes from their submission."
             : "",
@@ -504,6 +503,9 @@ export function createSceneWriting({
           : "",
         taggedReply ? "" : nativeCommands ? NARRATION_RESPONSE : ordinarySceneCitationIds(positions),
         !scene.visitorIntroduction && (!nativeCommands || tagged) ? ordinarySceneKeepSources(tagged || positions) : "",
+        decisionBeats
+          ? "New factual Memories file the exact source witnessed by their holders. Cite the actual speech, writing, or witnessed event. An existing private Memory becomes known to another person only through fresh evidence available to them. Use a marked beat and a native action for settled changes. If terms remain undecided, keep the exchange tentative."
+          : "",
         scene.visitorIntroduction
           ? ""
           : "Use owner IDs for durable desires and commitments. Mark actual offer, acceptance, or rejection with act on the exact current source.",
@@ -524,7 +526,7 @@ export function createSceneWriting({
           ? 'Entry needs a spoken invitation and "visit":{"option":1,"segment":2,"escort":false}. Use the speaker’s option and dialogue position. A group invite counts if it includes the player. Omit tentative or unmet terms. afterHours means admission despite the schedule. Escort only if offered. Leave movement to the player.'
           : "",
         sceneSpeechActions.length
-          ? (composition
+          ? (decisionBeats
               ? "For each settled invitation or following decision, choose its listed number first, then write [action N]: followed by the deciding person's natural spoken words. Make the words match the exact decision. Use one line per decision. Keep refusals or tentative offers in ordinary dialogue when no listed decision applies. Leave movement to the player."
               : "For each settled invitation or following decision, copy its listed number and write [action N]: with nothing after the colon. One decision per line. The game supplies the speaker and their words. Keep tentative offers in ordinary dialogue. Leave movement to the player.") +
             (canInviteForVisit
@@ -533,19 +535,19 @@ export function createSceneWriting({
           : "",
         residentMovesInReply && (!tagged || !context.codeRequestedMemory)
           ? tagged
-            ? 'An observed resident crossing uses Narration!: followed by [command]: {"type":"move","who":"resident-id","to":"zone-id"}. Leave the narration empty by default. Follow the turn’s narration format when it asks for your own crossing prose. Use supplied routes; trespass:true needs an eligible unauthorized route. For leaving, use type:"depart" and who. Put the crossing before any dialogue at the new position. Stay with the player.'
+            ? 'An observed resident crossing uses Narration!: followed by [command]: {"type":"move","who":"resident-id","to":"zone-id"}. Write your own prose on the narration line when this turn uses authored decisions. Otherwise follow the narration format supplied below. Use supplied routes; trespass:true needs an eligible unauthorized route. For leaving, use type:"depart" and who. Put the crossing before any dialogue at the new position. Stay with the player.'
             : 'Visible move: {"kind":"crossing","who":"resident-id","to":"zone-id","text":"They enter."}; trespass:true needs a supplied unauthorized adjacent route. Exit: {"kind":"departure","who":"resident-id","text":"They leave."}. Use supplied routes; movement precedes dialogue. Stay with the player.'
           : "",
         !npcIntroduction
           ? ""
           : tagged
-            ? 'Follow the player’s intent. A candidate is absent until admitted. For a familiar encounter use [return supplied-id]: and copy an npcReturnCandidate ID. Leave it empty unless the turn’s narration format asks for arrival prose. Follow it with [supplied-id]: their words. Never write IDs or speaker labels inside the prose. If the player seeks someone unfamiliar, use Narration!: arrival prose followed by [command]: {"type":"npc.admit","existingId":"supplied-id"} for an npcArrivalCandidate or [command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","label":"Baker","characterization":"A baker."} for a fresh NPC, then use the same ID or localKey for their dialogue.'
+            ? 'Follow the player’s intent. A candidate is absent until admitted. For a familiar encounter use [return supplied-id]: and copy an npcReturnCandidate ID. Write natural visible arrival prose after the header. Follow it with [supplied-id]: their words. Never write IDs or speaker labels inside the prose. If the player seeks someone unfamiliar, use Narration!: arrival prose followed by [command]: {"type":"npc.admit","existingId":"supplied-id"} for an npcArrivalCandidate or [command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","label":"Baker","characterization":"A baker."} for a fresh NPC, then use the same ID or localKey for their dialogue.'
             : nativeCommands
               ? NARRATION_NATIVE
               : narrationNpcCommands(positions),
         !nativeCommands && !scene.visitorIntroduction && (!tagged || offerSpeechActions)
           ? tagged
-            ? 'The game moves followers after a recorded decision. For explicit outing-wide sneaking consent, use the resident’s heard words followed by [command]: {"type":"move.decide","who":"resident-id","agrees":true,"trespass":true}.'
+            ? 'The game moves followers after a recorded decision. For explicit outing-wide sneaking consent, use [!resident-id]: followed by their natural deciding words and then [command]: {"type":"move.decide","who":"resident-id","agrees":true,"trespass":true}.'
             : "Agreement to accompany: dialogue follow:{agrees:true}, also on spoken asides. Memory alone does not enable following. trespass:true needs explicit outing-wide sneaking consent. Omit to for ongoing following; to limits one adjacent crossing. agrees:false stops. Questions/conditions grant no consent. Use one form per decision. Observed following uses native move.decide with player-seen evidence."
           : "",
         mode === "leave" && input.trim()
@@ -605,8 +607,6 @@ export function createSceneWriting({
       ],
       circumstances: [
         ...blocksFor([
-          (nativeCommands || tagged) && !requestedMemory && context.projects.length ? PROJECT_SPEECH_DIRECTION : "",
-          (nativeCommands || tagged) && !requestedMemory && context.projects.length ? NARRATION_PROJECT_COMMANDS : "",
           (nativeCommands || (tagged && !context.codeRequestedMemory)) && showAccess ? NARRATION_ACCESS_COMMANDS : "",
           !tagged && canInviteForVisit
             ? "Visit invitations available in this Scene: " + JSON.stringify(visitOptions)
@@ -614,7 +614,7 @@ export function createSceneWriting({
           (nativeCommands || tagged) && !requestedMemory && housing ? NARRATION_HOUSING_COMMANDS : "",
           tagged && showAccess && !requestedMemory
             ? 'To propose a Work shift for a current Villager, choose the terms first. Use one line: [resident-id] [work]: {"characterId":"worker-villager-id","activity":"Serve customers","zoneId":"supplied-zone","accessZoneIds":["supplied-zone"],"days":["Friday"],"startMinute":420,"endMinute":600' +
-              (composition ? ',"line":"<the resident’s natural words consistent with those terms>"' : "") +
+              (decisionBeats ? ',"line":"<the resident’s natural words consistent with those terms>"' : "") +
               "}. Include the work Zone and every Zone on the route from Entrance. The game supplies the Work control. Work cannot hire or pay the player. A resident can discuss helping or offer a one-time joint appointment in the Agenda."
             : "",
           context.codeRequestedMemory
@@ -713,14 +713,16 @@ export function createSceneWriting({
                     : []),
                   ...(agendaOptions.length
                     ? [
-                        'Agenda discovery: information keep for:["player"],about:[actorId],agenda:{actorId,kind:"told",time:{date,startMinute,endMinute,venueId,zoneId?}}. Copy the supplied slot and cite the villager’s words sharing it with the player. Omit text and any separate recap of the slot.',
+                        decisionBeats
+                          ? 'When a resident shares an Agenda entry, choose the entry first and write [resident-id] [agenda]: {"slot":1,"line":"<the resident’s own words sharing that entry>"}. Use the supplied number belonging to that speaker and include protection when required. The game records the disclosure from this line.'
+                          : 'Agenda discovery: information keep for:["player"],about:[actorId],agenda:{actorId,kind:"told",time:{date,startMinute,endMinute,venueId,zoneId?}}. Copy the supplied slot and cite the villager’s words sharing it with the player. Omit text and any separate recap of the slot.',
                       ]
                     : []),
                   ...(agendaVenues.length
                     ? [
                         tagged
                           ? 'For a resident’s definite appointment offer, choose the terms first. Use one line: [resident-id] [appointment]: {"activity":"Walk together","time":{"date":"YYYY-MM-DD","startMinute":960,"endMinute":990,"destination":1}' +
-                            (composition
+                            (decisionBeats
                               ? ',"line":"<the resident’s natural words consistent with those terms>"'
                               : "") +
                             "}. Copy a future date from available and a number from agendaDestinations. Each destination is [number, Venue, Zone]. If the desired place is absent, discuss an available alternative or leave the plan tentative. Include protection if required. The game supplies the Agenda confirmation. Express interest or refusal in ordinary dialogue. Keep specific promises to book on the appointment line."
@@ -728,7 +730,9 @@ export function createSceneWriting({
                       ]
                     : []),
                   JSON.stringify({
-                    agendaOptions,
+                    agendaOptions: decisionBeats
+                      ? agendaOptions.map((slot, index) => ({ number: index + 1, ...slot }))
+                      : agendaOptions,
                     ...agendaFacts,
                     ...(agendaVenues.length
                       ? tagged
@@ -744,7 +748,7 @@ export function createSceneWriting({
                   }),
                 ].join("\n"),
                 evidenceId: agendaContext,
-                optional: "history" as const,
+                ...(decisionBeats ? {} : { optional: "history" as const }),
                 pruningPriority: -100,
               },
             ]
@@ -799,7 +803,7 @@ export function createSceneWriting({
                 : "") +
               (sceneSpeechActions.length
                 ? "\nChoose a following number only for travelling together after the player uses Move. When a resident goes on their own while the player stays, attach their movement command to the crossing beat. " +
-                  (composition
+                  (decisionBeats
                     ? "Choose the eligible action first and write its deciding line after [action N]:. Leave tentative plans as dialogue."
                     : "For a definite invitation or following decision, write [action N]: with the matching number and no other text. If none fits, leave the plan open.") +
                   " Use the dedicated command for outing-wide sneaking consent."
@@ -851,12 +855,13 @@ export function createSceneWriting({
         ...(!scene.visitorIntroduction && scene.trespassReaction?.id === venueOperationId()
           ? { automaticTrespass: true as const }
           : {}),
-        ...(!nativeCommands && !freshReply ? { retryEpisodeRevision: authority.episodes.revision } : {}),
+        ...(!nativeCommands ? { retryEpisodeRevision: authority.episodes.revision } : {}),
         ...(freshReply || taggedReply ? { strictSceneReply: true as const } : {}),
         ...(taggedReply
           ? {
               taggedSceneReply: true as const,
               authoritativeSceneBeats: true as const,
+              ...(decisionBeats ? { decisionBeats: true as const } : {}),
               explicitNpcIntroduction: true as const,
             }
           : {}),
@@ -918,7 +923,7 @@ export function createSceneWriting({
       },
       model: { model: model.model, connectionId: model.connectionId },
     };
-    const retained = freshReply ? request : await venueCheckpoint("writing-request:" + key, async () => request);
+    const retained = await venueCheckpoint("writing-request:" + key, async () => request);
     assertRequestIdentity(retained, original, input);
     trace?.("preparation and context fit", performance.now() - started);
     return { ...retained, resolvedModel: await capturedModel(retained, model) };
@@ -945,10 +950,8 @@ export function createSceneWriting({
           sceneInputComposition(retry?.request.readset.source) ?? inputComposition,
         ),
         completionStage = "writing-completion:" + key;
-      const savedRequest = freshReply ? undefined : venueSavedCheckpoint?.<Request>("writing-request:" + key);
-      const savedCompletion = freshReply
-        ? undefined
-        : venueSavedCheckpoint?.<Awaited<ReturnType<typeof completeWithRoom>>>(completionStage);
+      const savedRequest = venueSavedCheckpoint?.<Request>("writing-request:" + key);
+      const savedCompletion = venueSavedCheckpoint?.<Awaited<ReturnType<typeof completeWithRoom>>>(completionStage);
       let request: Request, completion: Awaited<ReturnType<typeof completeWithRoom>>;
       if (savedRequest && savedCompletion) {
         assertRequestIdentity(savedRequest, scene, input);
@@ -973,15 +976,9 @@ export function createSceneWriting({
         trace?.("model request", 0, `${prepared.resolvedModel.model} (${prepared.resolvedModel.connectionId})`);
         const complete = async () => {
           if (retry) await retry.beforeDispatch();
-          return requestCompletion(
-            prepared.resolvedModel,
-            request,
-            signal,
-            mode === "greet" && !!scene.visitEvent,
-            freshReply,
-          );
+          return requestCompletion(prepared.resolvedModel, request, signal, mode === "greet" && !!scene.visitEvent);
         };
-        completion = freshReply ? await complete() : await venueCheckpoint(completionStage, complete);
+        completion = await venueCheckpoint(completionStage, complete);
       }
       const tagged = request.readset.taggedSceneReply === true;
       const taggedReply =
@@ -1029,11 +1026,7 @@ export function createSceneWriting({
               ? "unexpected_envelope"
               : "unsupported_finish");
         if (failure.cause === "invalid_reply" && taggedReply?.issue) diagnostics.replyIssue = taggedReply.issue;
-        if (!freshReply)
-          await rejectVenueCompletion(
-            { ...request.model, reason: "invalid-gm-response" },
-            { stages: [completionStage] },
-          );
+        await rejectVenueCompletion({ ...request.model, reason: "invalid-gm-response" }, { stages: [completionStage] });
         if (retry)
           throw new VillagesRequestError(
             409,
@@ -1123,13 +1116,11 @@ export function createSceneWriting({
     request: Request,
     signal?: AbortSignal,
     visitEvent = false,
-    freshReply = false,
   ) {
     return completeWithRoom(model, request.fitted.messages, request.fitted.maxTokens ?? VENUE_REPLY_MAX_TOKENS, {
       ...(request.plainJson || request.readset.taggedSceneReply ? {} : { responseFormat: { type: "json_object" } }),
       temperature: 0.85,
       usagePurpose: "conversation",
-      ...(freshReply ? { freshSceneReply: true as const } : {}),
       reasoningEffort: null,
       verbosity: null,
       debugMode: false,

@@ -101,7 +101,7 @@ export function createLiveScenes({
       (scene.continuity && scene.continuity.setupAt !== state.setupAt) ||
       narrationBlocker(scene) ||
       (scene.operation && (scene.operation.status !== "complete" || scene.operation.error)) ||
-      zoneClosed(state, venue, zone) ||
+      zoneClosed(zone) ||
       zone.observed?.context !== zonePictureContext(state, venue, zone, at)
     )
       return false;
@@ -111,7 +111,7 @@ export function createLiveScenes({
     if (
       !evaluateZoneAccess(venue, zone, "player", {
         ...sceneAccessContext(scene, undefined, state.timeZone),
-        unavailable: zoneClosed(state, venue, zone),
+        unavailable: zoneClosed(zone),
         environment: state.narrative,
       }).allowed
     )
@@ -156,7 +156,8 @@ export function createLiveScenes({
       return null;
     }
     if (hasVenueOperation(session.id) && !session.pendingAccessClaim) return session;
-    return refreshZoneParticipants(session);
+    const refreshed = await refreshZoneParticipants(session);
+    return refreshed.status === "closed" ? null : refreshed;
   }
 
   async function recordClosure(session: VenueScene) {
@@ -180,7 +181,9 @@ export function createLiveScenes({
     if (session.status === "closed") throw conflict("That Scene has already ended.");
     if ((await readActive()).sessionId !== id) throw conflict("That Scene is not active.");
     if (session.arrival && !session.arrival.settled) throw conflict("Travel is settling. Refresh the Scene.");
-    return refreshZoneParticipants(session);
+    const refreshed = await refreshZoneParticipants(session);
+    if (refreshed.status === "closed") throw conflict("That Scene has already ended.");
+    return refreshed;
   }
 
   /** Only a deliberate client action updates this server-owned clock. */
@@ -215,6 +218,20 @@ export function createLiveScenes({
         await mutateVillageState((current) => completeVisitorIntroduction(current, session));
       return session;
     }
+    if (!findLocation(await readVillageState(), session.placeId)) {
+      if (hasVenueOperation(session.id)) return session;
+      let ended = session;
+      await withIdleSceneWork(session.id, async () => {
+        ended = await changeSession(session.id, (saved) => {
+          if (saved.placeId !== session.placeId || saved.status === "closed") return;
+          saved.status = "closed";
+          saved.endedAt = villageNow().toISOString();
+          saved.endReason = "inactivity";
+        });
+        if (ended.status === "closed") await clearActivePointer(ended.id, true);
+      });
+      return ended;
+    }
     if (session.pendingAccessClaim) {
       const settled = await withSceneWork(session.id, () => settleEntryInvitation(session));
       return refreshZoneParticipants(settled, completing, true);
@@ -233,8 +250,8 @@ export function createLiveScenes({
     }
     const village = sceneContinuityView(await readVillageState(), session),
       venue = findLocation(village, session.placeId);
-    if (!venue || session.status === "closed") return session;
-    if (!venue.access) throw conflict("That Place has no native access record.");
+    if (session.status === "closed") return session;
+    if (!venue?.access) throw conflict("That Place has no native access record.");
     if (session.sceneAttendance && !session.sceneAttendance.layout) {
       const captured = await changeSession(session.id, (state) => {
         if (state.sceneAttendance && !state.sceneAttendance.layout)
@@ -248,7 +265,7 @@ export function createLiveScenes({
       trespassZone &&
       evaluateZoneAccess(venue, trespassZone, "player", {
         ...sceneAccessContext(session, undefined, village.timeZone),
-        unavailable: zoneClosed(village, venue, trespassZone),
+        unavailable: zoneClosed(trespassZone),
         environment: village.narrative,
       }).allowed
     ) {
@@ -407,7 +424,7 @@ export function createLiveScenes({
         ...sceneAccessContext(scene, undefined, state.timeZone),
         accepting: true,
         permissionId,
-        unavailable: zoneClosed(state, venue, target),
+        unavailable: zoneClosed(target),
         environment: state.narrative,
       });
       const stillReachable =
@@ -476,7 +493,7 @@ export function createLiveScenes({
     const access = (state: typeof village, location: NonNullable<typeof venue>, area: NonNullable<typeof zone>) =>
       evaluateZoneAccess(location, area, "player", {
         ...sceneAccessContext(latest, new ZonedDate(at, state.timeZone || "UTC")),
-        unavailable: zoneClosed(state, location, area),
+        unavailable: zoneClosed(area),
         environment: state.narrative,
       }).allowed;
     if (

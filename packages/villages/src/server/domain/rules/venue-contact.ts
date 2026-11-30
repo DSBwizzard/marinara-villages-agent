@@ -69,7 +69,7 @@ export function sceneMoveAccompanying(
       ...context,
       positions: { ...context.positions, [escort]: zone.id },
       accepting: true,
-      unavailable: zoneClosed(state, venue, zone),
+      unavailable: zoneClosed(zone),
       environment: state.narrative,
     });
     if (decision.allowed && decision.permissionId === grant.id && decision.accompaniedBy === escort)
@@ -122,16 +122,14 @@ export function contactCanEnter(
     evaluateZoneAccess(venue, zone, characterId, {
       ...(scene ? sceneAccessContext(scene, at, state.timeZone) : { at }),
       accepting,
-      unavailable: zoneClosed(state, venue, zone),
+      unavailable: zoneClosed(zone),
       environment: state.narrative,
     }).allowed
   );
 }
 export function physicallyUsableZone(state: VillageState, venue: VillageVenue, zone: VillageVenueZone, at: Date) {
   return (
-    !zone.closed &&
-    !zoneClosed(state, venue, zone) &&
-    !ordinaryUseRestricted(state.narrative, at.toISOString(), venue.id, zone.id)
+    !zone.closed && !zoneClosed(zone) && !ordinaryUseRestricted(state.narrative, at.toISOString(), venue.id, zone.id)
   );
 }
 
@@ -254,7 +252,7 @@ export function liveSceneMovePermission(
   const decision = evaluateZoneAccess(venue, target, "player", {
     ...sceneAccessContext({ ...scene, accompanying }, at),
     accepting: true,
-    unavailable: zoneClosed(state, venue, target),
+    unavailable: zoneClosed(target),
     environment: state.narrative,
   });
   if (!decision.allowed) throw conflict(decision.explanation);

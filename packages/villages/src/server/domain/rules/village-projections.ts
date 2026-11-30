@@ -98,7 +98,7 @@ export function villagePresence(
         // Other households' interiors are never a generic overflow destination.
         if (venue !== origin && venue !== home && zone.kind !== "exterior") continue;
         if (
-          zoneClosed(village, venue, zone) ||
+          zoneClosed(zone) ||
           !(venue.access
             ? evaluateZoneAccess(venue, zone, resident.characterId, {
                 at,

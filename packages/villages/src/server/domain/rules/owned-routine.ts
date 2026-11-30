@@ -401,10 +401,9 @@ export function validateRoutineDay(
     if (
       !venue ||
       !zone ||
-      venue.constructionStatus === "worksite" ||
       !canOccupyZone(venue, zone, resident.characterId, { ...accessContext, environment: state.narrative }) ||
       !accessibleVenueRoute(state, venue, resident.characterId, zone.id, accessContext.at) ||
-      zoneClosed(state, venue, zone)
+      zoneClosed(zone)
     )
       return {
         ...block,

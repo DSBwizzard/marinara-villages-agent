@@ -34,10 +34,9 @@ export function visitorIntroductionVenue(
   if (
     !entrance ||
     !venue.access ||
-    venue.constructionStatus === "worksite" ||
     state.opening?.stage === "gathering" ||
     hasAssociatedNpc(state, venue.id) ||
-    zoneClosed(state, venue, entrance)
+    zoneClosed(entrance)
   )
     return false;
   const heardZones = new Set([entrance.id, ...contactNeighbors(venue, entrance.id)]);

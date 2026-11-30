@@ -223,7 +223,7 @@ export const DESK_STYLES = `
  .${P}-desk-return-desktop{display:none}.${P}-desk-return-mobile{display:inline}
  .${P}-desk-header .${P}-desk-scene{grid-column:1;grid-row:3;font-size:17px;justify-self:start;min-height:36px}
  .${P}-desk-workspace:not([data-desk="none"])>.${P}-desk-stage{margin-bottom:60px;padding:16px 12px 0;overflow-x:clip;overflow-y:auto;overscroll-behavior:contain}
- .${P}-desk-workspace:is([data-desk="people"],[data-desk="mailbox"],[data-desk="projects"])>.${P}-desk-stage{overflow:hidden}
+ .${P}-desk-workspace:is([data-desk="people"],[data-desk="mailbox"])>.${P}-desk-stage{overflow:hidden}
  .${P}-desk-workspace[data-desk="settings"] .${P}-desk-document{height:auto;min-height:100%}
  .${P}-desk-workspace[data-desk="places"]:not([data-venue])>.${P}-desk-stage{overflow:hidden;margin-bottom:calc(60px + var(--villages-exploration-inset,0px))}
  .${P}-workspace-body{display:flex;flex-direction:column;height:auto;gap:20px}

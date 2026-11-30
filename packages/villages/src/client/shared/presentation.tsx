@@ -214,7 +214,7 @@ function drawVillagesStyled(node: VillagesStyledNode, at: string) {
 
 /** And the other half of the same list: everywhere a villager can be sent. */
 export function destinationPlaces(places: readonly VillageVenue[]): VillageVenue[] {
-  return places.filter((place) => place.constructionStatus !== "worksite");
+  return [...places];
 }
 
 /** Four decimal places is finer than a pixel on any map and keeps stored numbers readable. */

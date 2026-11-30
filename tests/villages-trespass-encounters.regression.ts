@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { fixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture } from "./fixtures/villages-resident-world.fixture.js";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";

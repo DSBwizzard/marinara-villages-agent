@@ -1,7 +1,7 @@
 // Test cases: native-scene-open/prepared, native-scene-open/unprepared, native-scene-open/returning-npc, native-scene-open/place-event, native-scene-open/local-event, native-scene-open/quiet-roll
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
-import { fixture as projectFixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture as residentWorldFixture } from "./fixtures/villages-resident-world.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { sceneHistoryFixture } from "./helpers/scene-history-store.fixture.js";
 import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
@@ -11,7 +11,7 @@ import { publicSceneAuthority } from "../packages/villages/src/server/domain/rul
 const at = "2026-11-10T12:00:00.000Z";
 for (const scenario of ["prepared", "unprepared", "returning-npc", "place-event", "local-event", "quiet-roll"] as const)
   await runCase("native-scene-open/" + scenario, async () => {
-    const state = projectFixture().state(),
+    const state = residentWorldFixture().state(),
       storage = sceneHistoryFixture();
     const releaseClock = configureVillageClock({ now: () => new Date(at), observe: async () => null });
     try {

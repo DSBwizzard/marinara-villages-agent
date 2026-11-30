@@ -51,7 +51,7 @@ import { sceneHistoryFixture } from "./helpers/scene-history-store.fixture.js";
 import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 import { collectRetainedStorage } from "../packages/villages/src/server/features/repair/retained-storage-cleanup.js";
 import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
-import { venue as homeFixture } from "./fixtures/villages-projects.fixture.js";
+import { venue as homeFixture } from "./fixtures/villages-resident-world.fixture.js";
 import { narrationAccessPrompt } from "../packages/villages/src/server/domain/rules/narration-access.js";
 import { narrationResidencePrompt } from "../packages/villages/src/server/domain/rules/narration-residence.js";
 import { requestResidenceMove } from "../packages/villages/src/server/domain/rules/residence-move.js";

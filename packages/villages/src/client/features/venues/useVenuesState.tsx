@@ -23,11 +23,6 @@ export function useVenuesState() {
 
   const [venueEditDraft, setVenueEditDraft] = useState<VillageVenue | null>(null);
 
-  const [venueProposalDraft, setVenueProposalDraft] = useState<{
-    title: string;
-    description: string;
-  } | null>(null);
-
   const [venueEditBusy, setVenueEditBusy] = useState(false);
 
   const [venueEditError, setVenueEditError] = useState("");
@@ -79,8 +74,6 @@ export function useVenuesState() {
     setVenueZoneKey,
     venueEditDraft,
     setVenueEditDraft,
-    venueProposalDraft,
-    setVenueProposalDraft,
     venueEditBusy,
     setVenueEditBusy,
     venueEditError,

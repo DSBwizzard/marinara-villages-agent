@@ -108,7 +108,7 @@ export function createVenueCommands({
     if (!zone) throw notFound("That Zone no longer exists.");
     if (fromObservation) {
       if (!zone.observed) throw conflict("Reload this Zone before generating its artwork.");
-    } else if (zoneClosed(village, venue, zone)) throw conflict("This Zone is not physically available yet.");
+    } else if (zoneClosed(zone)) throw conflict("This Zone is not physically available yet.");
   }
 
   async function setVillageHomeBuildingNames(value: unknown): Promise<VillageSnapshot> {
@@ -182,22 +182,12 @@ export function createVenueCommands({
       const disallowed = Object.keys(posted).filter(
         (key) => !["id", "name", "venueType", "imageContext"].includes(key),
       );
-      if (disallowed.length) throw badRequest("Physical changes need a Project, natural gameplay, or REPAIR.");
+      if (disallowed.length) throw badRequest("Physical changes use gameplay or REPAIR.");
       const current = state.venues[index]!;
-      if (current.constructionStatus === "worksite") throw conflict("The worksite is governed by its build project.");
       const name = boundText(posted.name ?? current.name, MAX_VENUE_NAME_LENGTH);
       if (!name) throw badRequest("A venue needs a name.");
       if (state.venues.some((venue) => venue.id !== venueId && venue.name.toLowerCase() === name.toLowerCase()))
         throw conflict("A venue with that name already exists.");
-      if (
-        state.projects.some(
-          (project) =>
-            project.kind === "new-venue" &&
-            project.status !== "complete" &&
-            project.venueDraft?.name.toLowerCase() === name.toLowerCase(),
-        )
-      )
-        throw conflict("That name is reserved by a build project.");
       current.name = name;
       current.venueType = boundText(posted.venueType ?? current.venueType, 100);
       if (posted.imageContext !== undefined) current.imageContext = readVenueImageContext(posted.imageContext);
@@ -242,11 +232,9 @@ export function createVenueCommands({
       throw conflict("Move every resident, including yourself, before deleting this Residence.");
     if (dependencies.roomPresent) throw conflict("End the active Scene before deleting this venue.");
     await mutateVillageState((state) => {
-      if (isVillageFounded(state)) throw conflict("Removing a founded Venue requires a Project.");
+      if (isVillageFounded(state)) throw conflict("Use REPAIR to correct a founded Venue.");
       const current = state.venues.find((venue) => venue.id === venueId);
       if (!current) throw notFound("That Venue no longer exists.");
-      if (current.buildProjectId)
-        throw conflict("A project-built venue requires an explicit future demolition project.");
       if (venueAssignedCount(current) > 0) throw conflict("Move every resident before deleting this Residence.");
       state.venues = state.venues.filter((venue) => venue.id !== venueId);
       keepAgendaPlaces(state);

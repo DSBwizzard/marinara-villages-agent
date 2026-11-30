@@ -288,25 +288,13 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
     fingerprint: string,
     work: (signal?: AbortSignal) => Promise<T>,
     beforeDispatch?: () => Promise<void>,
-    freshReply?: true,
   ): Promise<T> {
     const current = context.getStore();
     if (!current) {
-      if (freshReply) throw venueRefusal("OPERATION_INTERRUPTED", "The Scene reply has no admitted request.");
       await beforeDispatch?.();
       return work();
     }
     assertVenueOwnership();
-    if (freshReply) {
-      if (!current.operation.freshReply || !current.allowPaid || current.counts.has("fresh reply"))
-        throw venueRefusal("OPERATION_INTERRUPTED", "Choose Retry to request another reply.");
-      current.counts.set("fresh reply", 1);
-      await beforeDispatch?.();
-      assertVenueOwnership();
-      const result = await work(current.controller.signal);
-      assertVenueOwnership();
-      return result;
-    }
     const index = current.counts.get(current.scope) ?? 0;
     current.counts.set(current.scope, index + 1);
     const key = `${current.scope}:${index}:${fingerprint}`;
@@ -731,7 +719,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
               stage: "admission",
               startedAt: new Date().toISOString(),
               sceneRevision: sceneRevision(data),
-              snapshot: options.freshReply ? null : snapshot,
+              snapshot,
               ...(options.freshReply ? { freshReply: true as const } : {}),
               checkpoints: reuseAttention
                 ? Object.fromEntries(Object.entries(prior.checkpoints).filter(([stage]) => stage === "scene-layout"))
@@ -864,19 +852,9 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
                         )
                       ? "interrupted"
                       : "complete";
-                  if (
-                    operation.freshReply &&
-                    !submissions.some(
-                      (entry) =>
-                        entry.id === id &&
-                        (entry.acceptance.status === "pending" || entry.acceptance.status === "applied"),
-                    )
-                  )
-                    operation.status = "complete";
                   operation.error = retryRefused ? "" : safeFailureMessage(error);
-                  if (retryRefused || operation.freshReply) {
-                    if (operation.freshReply) operation.stage = "reply";
-                    else operation.stage = "complete";
+                  if (retryRefused) {
+                    operation.stage = "complete";
                     operation.snapshot = null;
                     operation.checkpoints = {};
                     operation.attempts = {};
@@ -1162,7 +1140,6 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
           op.status = "interrupted";
           op.error = "The generation was interrupted. Its outcome may be unknown. No automatic retry was made.";
         });
-        if (current.freshReply) return;
         await recover(sceneId, current).catch((error) =>
           villagesLogger().warn("[villages] operation recovery deferred %s: %s", current.id, String(error)),
         );

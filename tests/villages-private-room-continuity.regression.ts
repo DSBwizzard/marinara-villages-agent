@@ -13,7 +13,7 @@ import { villageSettings } from "../packages/villages/src/server/domain/rules/wo
 import type { VillageState, VillageVenueZone } from "../packages/villages/src/server/domain/models/world.js";
 import { createModelCompletions } from "../packages/villages/src/server/features/generation/completion-service.js";
 import { createPrivateSpacePreparation } from "../packages/villages/src/server/jobs/private-space-service.js";
-import { fixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture } from "./fixtures/villages-resident-world.fixture.js";
 import { sceneHistoryFixture } from "./helpers/scene-history-store.fixture.js";
 
 const zoneId = "staff:work";

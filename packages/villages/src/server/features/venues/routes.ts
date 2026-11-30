@@ -1,7 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { fail, readPlaceId, readVenueId } from "../../adapters/http/route-support.js";
 import { retryPrivateSpaces } from "../../jobs/private-space-preparation.js";
-import { createRenovationProject } from "../projects/project-lifecycle.js";
 import {
   approveVillageResidence,
   completeVillageResidence,
@@ -18,7 +17,6 @@ import {
   renameVillageZone,
   updateVenueZoneLayout,
 } from "./services.js";
-import { decideVillageVenueRequest } from "./venue-requests.js";
 
 export function registerVenueAccessRoutes(engine: FastifyInstance) {
   const app = engine;
@@ -61,23 +59,7 @@ export function registerVenueAccessRoutes(engine: FastifyInstance) {
 }
 export function registerVenueManagementRoutes(engine: FastifyInstance) {
   const app = engine;
-  app.post<{ Params: { requestId: string }; Body: unknown }>(
-    "/venue-requests/:requestId/approve",
-    async (request, reply) => {
-      try {
-        return await decideVillageVenueRequest(readVenueId(request.params.requestId), true, request.body);
-      } catch (error) {
-        return fail(reply, error, "approving a venue request");
-      }
-    },
-  );
-  app.post<{ Params: { requestId: string } }>("/venue-requests/:requestId/deny", async (request, reply) => {
-    try {
-      return await decideVillageVenueRequest(readVenueId(request.params.requestId), false, null);
-    } catch (error) {
-      return fail(reply, error, "denying a venue request");
-    }
-  });
+
   app.put<{ Params: { venueId: string }; Body: unknown }>("/locations/venue/:venueId", async (request, reply) => {
     try {
       return await updateVillageVenue(readVenueId(request.params.venueId), request.body);
@@ -115,17 +97,6 @@ export function registerVenueManagementRoutes(engine: FastifyInstance) {
         );
       } catch (error) {
         return fail(reply, error, "proposing a residence");
-      }
-    },
-  );
-  app.post<{ Params: { venueId: string }; Body: unknown }>(
-    "/locations/venue/:venueId/proposals",
-    async (request, reply) => {
-      try {
-        await createRenovationProject(readVenueId(request.params.venueId), request.body);
-        return await buildVillageSnapshot();
-      } catch (error) {
-        return fail(reply, error, "proposing a Venue change");
       }
     },
   );

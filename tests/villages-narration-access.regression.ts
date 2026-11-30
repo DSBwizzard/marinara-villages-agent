@@ -1,4 +1,4 @@
-// Test cases: narration-access/doorway-after-hours, narration-access/work-consent, narration-access/away-home, narration-access/stale-authority, narration-access/communication, narration-access/standing-withdrawal, narration-access/native-management, narration-access/empty-withdrawal, narration-access/current-outside-hours, narration-native/atomic, narration-native/held-rollback, narration-native/independent-subset, narration-native/replay, narration-native/disjoint-scopes, narration-native/decision-order, narration-native/closed-project, narration-native/provisional-authority, narration-access/book-without-keep, narration-access/overnight-agreement
+// Test cases: narration-access/doorway-after-hours, narration-access/work-consent, narration-access/away-home, narration-access/stale-authority, narration-access/communication, narration-access/standing-withdrawal, narration-access/native-management, narration-access/empty-withdrawal, narration-access/current-outside-hours, narration-native/atomic, narration-native/held-rollback, narration-native/independent-subset, narration-native/replay, narration-native/disjoint-scopes, narration-native/decision-order, narration-native/provisional-authority, narration-access/book-without-keep, narration-access/overnight-agreement
 import assert from "node:assert/strict";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { socialWorldFixture } from "./fixtures/social-world.fixture.js";
@@ -35,7 +35,6 @@ import {
   encodeContinuityPages,
   decodeContinuityPagesSync,
 } from "../packages/villages/src/server/adapters/storage/continuity-pages.js";
-import { draftRenovationProject } from "../packages/villages/src/server/features/projects/project-drafts.js";
 import {
   applyNarrationAccess,
   narrationAccessScopes,
@@ -553,18 +552,6 @@ await runCase("narration-native/decision-order", () => {
         "actual speech order governs effects even when the model reverses the command array",
       );
   }
-});
-
-await runCase("narration-native/closed-project", () => {
-  const f = fixture();
-  f.state.venues.push(f.home.location);
-  const project = draftRenovationProject(f.state, f.home.id, { detail: "A reading room" }, "club");
-  project.status = project.lifecycle!.phase = "complete";
-  f.home.location.zones = f.home.location.zones!.filter((zone) => zone.id !== "library");
-  const publication = f.publication([]);
-  publication.raw.segments[0].text = "Good morning.";
-  const result = acceptNarration(f.state, publication, "submission", at);
-  assert.equal(result.held, false, "a closed historical Project cannot block an unrelated ordinary exchange");
 });
 
 await runCase("narration-native/provisional-authority", () => {

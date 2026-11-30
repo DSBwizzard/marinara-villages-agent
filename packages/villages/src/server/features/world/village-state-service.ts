@@ -1,11 +1,10 @@
-import { refreshProjectAgreements } from "../../domain/rules/project-lifecycle-rules.js";
 import { observeVillageClock, villageNow } from "../../adapters/time/clock-gate.js";
 import { defaultVillageState } from "../../domain/decoding/village-codec.js";
 import type { VillageState } from "../../domain/models/world.js";
 import type { VillageRepository, VillageMemoryRead, VillageMemoryWrite } from "../../domain/models/world-repository.js";
 import { normalizeVillageMutation } from "../../domain/rules/world-mutation.js";
 
-/** Clock and native Project views share the Village's one authority publication. */
+/** Clock and native views share the Village's one authority publication. */
 export function createVillageStateService(repository: VillageRepository) {
   const peekVillageAuthority = () => repository.readAuthority();
   const readVillageAuthority = async (options?: VillageMemoryRead) => {
@@ -16,7 +15,6 @@ export function createVillageStateService(repository: VillageRepository) {
   /** Read-only ledger snapshot for feeds and diagnostics; never applies an outbox. */
   async function readVillageSnapshot(options?: VillageMemoryRead): Promise<VillageState> {
     const state = await readVillageAuthority(options);
-    refreshProjectAgreements(state);
     return state;
   }
 

@@ -138,7 +138,6 @@ const saved = z
             (row.retryEpisodeRevision === undefined ||
               (Number.isSafeInteger(row.retryEpisodeRevision) && row.retryEpisodeRevision >= 0)) &&
             presentation.safeParse(row.presentation).success &&
-            Array.isArray(row.projects) &&
             Array.isArray(row.access) &&
             Array.isArray(row.places) &&
             Array.isArray(row.residence?.homes) &&

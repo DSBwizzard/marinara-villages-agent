@@ -36,23 +36,18 @@ export function VenueLayoutEditor({
   const selected = rows.find((zone) => zone.id === selectedId);
   if (!selected) return null;
   const neighbors = contactNeighborIds(rows, selectedId);
-  const projectActive = controller.snapshot.projects.some(
-    (project) =>
-      project.venueId === place.id && project.lifecycle && !["complete", "cancelled"].includes(project.lifecycle.phase),
-  );
+
   const busy = controller.venueEditBusy || !!pending?.saving;
-  const canArrange = !busy && !sceneActive && place.constructionStatus !== "worksite";
+  const canArrange = !busy && !sceneActive;
   const canManage = (id: string) =>
     id === "exterior"
       ? !!place.accessView?.canManage
       : !!rows.find((zone) => zone.id === id)?.accessView?.decision.canManage;
-  const canEdit =
-    !!place.accessView?.canManage && canManage(selectedId) && !sceneActive && !projectActive && canArrange;
+  const canEdit = !!place.accessView?.canManage && canManage(selectedId) && !sceneActive && canArrange;
   const changedIds = draft ? changedConnectionIds(zones, draft.connections) : [];
   const canSave =
     canArrange &&
-    (!changedIds.length ||
-      (!!place.accessView?.canManage && !sceneActive && !projectActive && changedIds.every(canManage)));
+    (!changedIds.length || (!!place.accessView?.canManage && !sceneActive && changedIds.every(canManage)));
   const problem = draft ? connectionProblem(draft.connections) : "";
   const positions =
     draft?.positions ??
@@ -111,7 +106,6 @@ export function VenueLayoutEditor({
                 </label>
               ))}
           </fieldset>
-          {projectActive ? <p role="status">Finish the Venue project to edit connections.</p> : null}
         </>
       ) : null}
       {sceneActive ? <p role="status">End the Scene to edit the layout.</p> : null}

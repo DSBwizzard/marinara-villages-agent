@@ -1,10 +1,10 @@
 export const APPEARANCE_STYLES = String.raw`
 .villages-appearance {
   --appearance-ink: var(--foreground,#f0dfbc);
-  --appearance-panel: var(--menu-project-panel,#393047);
+  --appearance-panel: var(--menu-panel-panel,#393047);
   --appearance-line: var(--border,#a39b8460);
   --appearance-pick: var(--menu-tab-line,#d29399);
-  --appearance-action: var(--menu-project-primary,#a7b097);
+  --appearance-action: var(--menu-panel-primary,#a7b097);
   --appearance-action-ink: var(--primary-foreground,#292938);
   color: var(--appearance-ink);
   font: 1rem/1.35 var(--menu-font,"village-letter-lora",Georgia,serif);

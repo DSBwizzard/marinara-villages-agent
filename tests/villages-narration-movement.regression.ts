@@ -2,7 +2,7 @@ import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 // Test cases: narration-movement/player, narration-movement/resident, narration-movement/authority, narration-movement/capacity, narration-movement/independent, narration-movement/recovery, narration-movement/private-destination, narration-movement/two-turns, narration-movement/group-request, narration-movement/departure, narration-movement/calendar-allow, narration-movement/calendar-deny, narration-movement/calendar-group, narration-movement/calendar-replay, narration-movement/calendar-context, narration-movement/calendar-operations
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
-import { fixture as projectFixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture as residentWorldFixture } from "./fixtures/villages-resident-world.fixture.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import { readAcceptedEpisode } from "../packages/villages/src/server/domain/decoding/episode-codec.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
@@ -36,7 +36,7 @@ import { accessExits } from "../packages/villages/src/server/domain/rules/scene-
 const at = "2026-11-09T21:00:00.000Z",
   input = "I walk to the garden.";
 function fixture(full = false, message = input, configure?: (state: VillageState) => string | void) {
-  const state = projectFixture().state(),
+  const state = residentWorldFixture().state(),
     venue = state.venues[0];
   if (full)
     for (const id of ["d", "e", "f"])

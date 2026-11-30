@@ -30,9 +30,8 @@ export async function coordinatedCompletion<T>(
   fingerprint: string,
   work: (signal?: AbortSignal) => Promise<T>,
   beforeDispatch?: () => Promise<void>,
-  freshReply?: true,
 ): Promise<T> {
-  return coordinatorBinding.get().coordinatedCompletion<T>(fingerprint, work, beforeDispatch, freshReply);
+  return coordinatorBinding.get().coordinatedCompletion<T>(fingerprint, work, beforeDispatch);
 }
 export async function rejectVenueCompletion(
   ...args: Parameters<VenueCoordinatorService["rejectVenueCompletion"]>

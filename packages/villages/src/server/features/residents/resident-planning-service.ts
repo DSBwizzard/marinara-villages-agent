@@ -135,7 +135,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
               destinations: state.venues
                 .filter(
                   (venue) =>
-                    venue.constructionStatus !== "worksite" &&
                     !venue.occupancy.playerHome &&
                     !venueResidentIds(venue).length &&
                     venueZones(venue).some((zone) => zone.kind !== "exterior") &&
@@ -728,7 +727,6 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const venue = next.venues.find((row) => row.id === request.venueId);
         memoryRequire(
           venue &&
-            venue.constructionStatus !== "worksite" &&
             !venue.occupancy.playerHome &&
             !venueResidentIds(venue).length &&
             venueZones(venue).some((zone) => zone.kind !== "exterior") &&

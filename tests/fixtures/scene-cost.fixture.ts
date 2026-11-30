@@ -6,7 +6,6 @@ import { resolve } from "node:path";
 import { verifyPackage } from "../../scripts/verify-package.mjs";
 import { packagedSceneServer } from "./packaged-scene-server.fixture.js";
 import { fixtureVillageState } from "../helpers/village-storage.fixture.js";
-import { draftRenovationProject } from "../../packages/villages/src/server/features/projects/project-drafts.js";
 import { initializeVenueAccess } from "../../packages/villages/src/server/domain/rules/venue-access.js";
 import { defaultVenueSpace } from "../../packages/villages/src/server/domain/rules/venue-model.js";
 import { continuityActor } from "../../packages/villages/src/server/domain/rules/continuity-actors.js";
@@ -38,8 +37,6 @@ export const sceneCostCases = [
   "relationship",
   "wish-progress",
   "wish-fulfilled",
-  "project-discussion",
-  "project-commitment",
   "invitation",
   "refusal",
   "physical",
@@ -111,17 +108,6 @@ export function configureSceneCostWorld(world: VillageState, now: string, id: Sc
     }
   };
   if (id.startsWith("wish-")) retain("recipe", "I want to share my complete leek-soup recipe in conversation.", true);
-  if (id.startsWith("project-"))
-    draftRenovationProject(
-      world,
-      "mill",
-      {
-        title: "Larger Common room",
-        detail: "Enlarge the shared room.",
-        form: "A larger building with a shared room.",
-      },
-      "project:common",
-    );
   if (["invitation", "refusal", "movement-privacy"].includes(id)) {
     venue.zones!.find((zone) => zone.id === "common")!.connectedTo!.push("workshop");
     venue.zones!.push({
@@ -312,7 +298,6 @@ function response(id: SceneCostCase, messages: any[]) {
         ],
       };
     }
-    case "project-discussion":
     case "project-commitment":
       return {
         segments: [
@@ -424,11 +409,9 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
                     ? "Which tea did you prefer?"
                     : id === "rich-resident"
                       ? "How is the greenhouse repair going?"
-                      : id.startsWith("project-")
-                        ? "What do you think of the Larger Common room design?"
-                        : id.startsWith("wish-")
-                          ? "Would you share your recipe?"
-                          : "How are you today?";
+                      : id.startsWith("wish-")
+                        ? "Would you share your recipe?"
+                        : "How are you today?";
       const calls: {
         inputCharacters: number;
         inputBytes: number;
@@ -555,13 +538,6 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           assert.equal(desire.current, id !== "wish-fulfilled");
           if (id === "wish-fulfilled")
             assert.equal(desire.version.text, "I want to share my complete leek-soup recipe in conversation.");
-        }
-        if (id.startsWith("project-")) {
-          const flow = world.projects[0].lifecycle!;
-          assert.equal(world.projects[0].status, "planning");
-          assert.equal(flow.approvals.length, id === "project-commitment" ? 1 : 0);
-          assert.equal(flow.candidates.length, id === "project-commitment" ? 1 : 0);
-          assert.equal(flow.workOrder, null);
         }
         if (id === "physical" || id === "combined")
           assert(

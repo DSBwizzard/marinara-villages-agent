@@ -4,7 +4,7 @@ import { type CSSProperties, type DOMAttributes, type ReactNode, useLayoutEffect
 
 const P = "marinara-capability-villages";
 
-export type ExplorationTab = "map" | "places" | "people" | "projects" | "more";
+export type ExplorationTab = "map" | "places" | "people" | "more";
 
 export type ExplorationSheet = { tab: "places" | "people" };
 
@@ -56,7 +56,7 @@ export function useExplorationViewport(host: HTMLElement, active: boolean): void
 }
 
 export function MapIcon({ name }: { name: ExplorationTab | "close" | "visit" }) {
-  if (name === "people" || name === "projects" || name === "places") return <VillageIcon name={name} />;
+  if (name === "people" || name === "places") return <VillageIcon name={name} />;
   const paths: Record<typeof name, ReactNode> = {
     map: (
       <>
@@ -95,7 +95,7 @@ export function MapIcon({ name }: { name: ExplorationTab | "close" | "visit" }) 
   );
 }
 
-export const EXPLORATION_DESTINATIONS = ["map", "places", "people", "projects", "more"] as const;
+export const EXPLORATION_DESTINATIONS = ["map", "places", "people", "more"] as const;
 
 export function ExplorationNavigation({
   active,

@@ -13,6 +13,6 @@ export const STORYBOOK_DAY = `
  --menu-warning-surface:#f4dddd;--menu-warning-ink:#7e2934;--menu-warning-line:#a4636a;
  --menu-dossier-ink:var(--foreground);--menu-dossier-muted:var(--muted-foreground);--menu-dossier-line:var(--border);
  --menu-field-day:var(--menu-field);--menu-dossier-tabs:#bdd8e5f5;
- --menu-project-primary:var(--primary);--menu-project-panel:#e1ecdeca;--menu-project-control:var(--secondary);
+ --menu-panel-primary:var(--primary);--menu-panel-panel:#e1ecdeca;--menu-panel-control:var(--secondary);
  --menu-map-surface:#d8e8dd;--menu-map-line:#638476;color-scheme:light;
 `;

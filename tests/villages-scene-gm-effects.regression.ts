@@ -1,10 +1,8 @@
-// Test cases: gm-effects/npc, gm-effects/project-chat, gm-effects/project-leave, gm-effects/project-greet, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish
+// Test cases: gm-effects/npc, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
-import { draftRenovationProject } from "../packages/villages/src/server/features/projects/project-drafts.js";
-import { initializeVenueAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { continuityViews, continuityGuidesHolder } from "../packages/villages/src/server/domain/rules/continuity.js";
 import { continuityWishes } from "../packages/villages/src/server/domain/rules/continuity-library.js";
@@ -22,9 +20,6 @@ import { createVenueCommands } from "../packages/villages/src/server/features/ve
 
 const scenarios = [
   "npc",
-  "project-chat",
-  "project-leave",
-  "project-greet",
   "wish",
   "wish-new",
   "relationship",
@@ -292,8 +287,7 @@ await runCase("gm-effects/relationship-answer", async () => {
 
 for (const scenario of scenarios)
   await runCase("gm-effects/" + scenario, async () => {
-    const project = scenario.startsWith("project-"),
-      leave = scenario.endsWith("-leave"),
+    const leave = scenario === "empty-leave",
       held = scenario === "past-appointment";
     const host = await packagedSceneServer({
       configure(world, now) {
@@ -318,20 +312,6 @@ for (const scenario of scenarios)
             incarnation: characterId + ":packaged",
             cardSnapshot: { ...world.villagers[0].cardSnapshot, id: characterId, name: characterId },
           }));
-        if (project) {
-          initializeVenueAccess(world.venues[0]);
-          world.venues[0].access!.managerIds = ["mara"];
-          draftRenovationProject(
-            world,
-            "mill",
-            {
-              title: "Larger Common room",
-              detail: "Enlarge the shared room.",
-              form: "A larger building with a shared room.",
-            },
-            "project:common",
-          );
-        }
         const retain = (id: string, text: string, kind: "desire" | "perspective") =>
           retainNativeFact(
             world,
@@ -359,7 +339,6 @@ for (const scenario of scenarios)
         }
       },
       configureScene(scene, world) {
-        if (scenario === "project-greet") scene.status = "opening";
         if (scenario === "circumstance") {
           scene.zoneId = admitNarrative(world, world.foundedAt, "fixture-selection")!.targets[0]!.zoneId;
           scene.accompanying![0].zoneId = scene.zoneId;
@@ -426,19 +405,6 @@ for (const scenario of scenarios)
               source: ["leaves"],
             },
           ],
-        };
-      else if (project)
-        raw = {
-          segments: [said("I approve the exact Larger Common room design, and I want to lead its construction.")],
-          commands: ["approval", "builder"].map((decision) => ({
-            id: decision,
-            type: "project.decide",
-            by: "mara",
-            project: "project:common",
-            decision,
-            at: "said",
-            source: ["said"],
-          })),
         };
       else if (scenario === "wish" || scenario === "wish-new") {
         const desire = scenario === "wish" ? supplied(messages).find((row) => row.class === "desire") : undefined;
@@ -544,9 +510,8 @@ for (const scenario of scenarios)
       const payload = {
         sessionId: "browser",
         submissionId: "b1111111-1111-4111-8111-111111111111",
-        message: project
-          ? "Would you approve the Larger Common room design?"
-          : scenario === "wish"
+        message:
+          scenario === "wish"
             ? "Would you share your leek-soup recipe?"
             : scenario === "relationship"
               ? "How do you feel around Player?"
@@ -561,14 +526,8 @@ for (const scenario of scenarios)
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
       };
-      const url =
-        scenario === "project-greet"
-          ? "/api/villages/rooms/greet"
-          : leave
-            ? "/api/villages/rooms/leave"
-            : "/api/villages/rooms/turn";
-      const requestPayload = scenario === "project-greet" ? { sessionId: "browser" } : payload;
-      const response = await host.app.inject({ method: "POST", url, payload: requestPayload });
+      const url = leave ? "/api/villages/rooms/leave" : "/api/villages/rooms/turn";
+      const response = await host.app.inject({ method: "POST", url, payload });
       if (held) assert(response.statusCode >= 400, response.body);
       else assert.equal(response.statusCode, 200, scenario + ": " + response.body);
       assert.equal(calls, 1, "one GM purchase for the whole exchange");
@@ -590,7 +549,6 @@ for (const scenario of scenarios)
         assert.equal(turn.acceptance.status, "applied");
         const episode = world.episodes.records.find((row) => row.id === turn.episodeId)!;
         assert(episode, "the public reply has its canonical accepted Episode");
-        if (scenario !== "project-greet") assert.equal(episode.privateInput, payload.message);
         if (scenario === "capacity") {
           assert.deepEqual(
             episode.segments.map(({ content }) => content),
@@ -630,16 +588,6 @@ for (const scenario of scenarios)
             !JSON.stringify(world.continuity).includes("new:nell"),
             "provisional references never enter canonical knowledge",
           );
-        }
-        if (project) {
-          const saved = world.projects.find((row) => row.id === "project:common")!;
-          assert.equal(saved.status, "planning", "speech does not start construction");
-          assert(saved.lifecycle!.approvals.some((row) => row.residentId === "mara"));
-          assert(saved.lifecycle!.candidates.some((row) => row.residentId === "mara"));
-          assert.equal(episode.commandReceipts.filter((row) => row.kind === "project").length, 2);
-          const proofs = episode.grounding.filter((source) => source.kind === "speech");
-          assert(proofs.length > 0, "Project decisions retain actual spoken proof");
-          assert(proofs.every((source) => episode.segments.some((line) => line.id === source.unitId)));
         }
         if (scenario === "wish" || scenario === "wish-new") {
           const wishes = continuityWishes(world, "mara", true, world.foundedAt);

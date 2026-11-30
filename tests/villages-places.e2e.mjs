@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { build } from "../scripts/esbuild.mjs";
 import { runCase } from "../scripts/test-cases.mjs";
 import { chromium, expect, fulfill, mockEngineLookups, withBrowser } from "./fixtures/browser-diagnostics.mjs";
-import { projectSnapshot } from "./fixtures/villages-project-browser.fixture.mjs";
+import { venueBrowserSnapshot } from "./fixtures/villages-venue-browser.fixture.mjs";
 import { placeDirectoryPage } from "./fixtures/villages-places.fixture.mjs";
 import { mkdir } from "node:fs/promises";
 const bundle = await build({
@@ -60,7 +60,7 @@ await withBrowser(browser, async () => {
     await runCase("places/" + name, async () => {
       const page = await browser.newPage({ viewport: { width, height: 800 } });
       await mockEngineLookups(page);
-      const snapshot = projectSnapshot();
+      const snapshot = venueBrowserSnapshot();
       snapshot.worldScope = "world:test";
       const place = {
         id: "place:lantern",

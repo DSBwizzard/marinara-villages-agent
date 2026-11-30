@@ -31,7 +31,6 @@ import { sceneResend } from "./villages-venue-send";
 import {
   sameSceneComposition,
   sceneCompositionFields,
-  sceneDraftParts,
   sceneInputComposition,
   type SceneComposition,
 } from "../../../shared/helpers/scene-composer.js";
@@ -503,33 +502,15 @@ export function useSendRoom(ports: {
     refreshSnapshot: () => void loadSnapshot({ quiet: true }),
   });
   const { pending: recoveryPending, attempt: uncertain, check, begin: beginRecovery, finish, track } = recovery;
-  const reminderAttempt = useRef<{ roomId: string; recipient: string; text: string; editVersion: number } | null>(null);
   const sendRoom = useCallback(
-    async (replacement?: ContactRecovery, rememberFor?: string, composition?: SceneComposition) => {
+    async (replacement?: ContactRecovery, composition?: SceneComposition) => {
       if (contactRecovery?.sceneId === room?.id && !replacement) return;
       const editVersion = composerEditVersionRef?.current ?? 0;
       const text = roomDraft;
-      const hasAction = sceneDraftParts(text, composition).some(({ kind }) => kind === "do");
       if (room === null || !room.id || roomEnded || roomBusy || roomSendInFlightRef.current || text.trim().length === 0)
         return;
       const claim = lifetime.begin(room.id);
       if (!claim) return;
-      const lastReminder = reminderAttempt.current;
-      if (
-        !hasAction &&
-        lastReminder?.roomId === room.id &&
-        lastReminder.text === text &&
-        lastReminder.editVersion === editVersion
-      )
-        rememberFor ??= lastReminder.recipient;
-      if (
-        !hasAction &&
-        uncertain?.sceneId === room.id &&
-        uncertain.text === text &&
-        uncertain.editVersion === editVersion
-      )
-        rememberFor ??= uncertain.rememberFor;
-      if (rememberFor) reminderAttempt.current = { roomId: room.id, recipient: rememberFor, text, editVersion };
       const owns = () => lifetime.owns(claim);
       setRoomBusy(true);
       claim.busy = true;
@@ -545,15 +526,6 @@ export function useSendRoom(ports: {
           { signal: AbortSignal.timeout(5_000) },
         );
         if (!owns()) return;
-        if (
-          !hasAction &&
-          operation?.input?.rememberFor &&
-          operation.input.message === text &&
-          editVersion === 0 &&
-          (operation.status !== "complete" || operation.error)
-        )
-          rememberFor ??= operation.input.rememberFor;
-        if (rememberFor) reminderAttempt.current = { roomId: room.id, recipient: rememberFor, text, editVersion };
         if (operation?.status === "running")
           setRoom((current) =>
             current?.id === room.id &&
@@ -577,8 +549,6 @@ export function useSendRoom(ports: {
                 ).operation;
           if (!owns()) return;
           if (previous && (previous.committed || previous.terminal || previous.status === "running")) {
-            if ((previous.committed || previous.terminal) && reminderAttempt.current?.roomId === room.id)
-              reminderAttempt.current = null;
             await check(previous);
             if (lifetime.finish(claim)) setRoomBusy(false);
             return;
@@ -589,8 +559,8 @@ export function useSendRoom(ports: {
             sharedIdentity =
               !!uncertain.changed ||
               text !== uncertain.text ||
-              rememberFor !== uncertain.rememberFor ||
-              !sameSceneComposition(rememberFor ? undefined : composition, uncertain.composition);
+              uncertain.rememberFor !== undefined ||
+              !sameSceneComposition(composition, uncertain.composition);
             keptUnconfirmedId = true;
           } else if (previous.id !== operation?.id) submissionId = createVillagesClientId();
         }
@@ -608,8 +578,7 @@ export function useSendRoom(ports: {
             message: text,
             mode: "chat",
             targetId: "",
-            ...(rememberFor ? { rememberFor } : {}),
-            ...sceneCompositionFields(rememberFor ? undefined : composition),
+            ...sceneCompositionFields(composition),
           },
           submissionId,
         );
@@ -622,8 +591,7 @@ export function useSendRoom(ports: {
           editVersion,
           started: Date.now(),
           changed: sharedIdentity,
-          rememberFor,
-          composition: rememberFor ? undefined : composition,
+          composition: composition,
         });
         roomSubmissionIdRef.current = submissionId;
         claim.submission = submissionId;
@@ -669,8 +637,7 @@ export function useSendRoom(ports: {
             message: text,
             mode: "chat",
             targetId: "",
-            ...(rememberFor ? { rememberFor } : {}),
-            ...sceneCompositionFields(rememberFor ? undefined : composition),
+            ...sceneCompositionFields(composition),
             ...resend,
             expectedSceneRevision: room.sceneRevision ?? 0,
           }),
@@ -679,7 +646,6 @@ export function useSendRoom(ports: {
         if (!owns()) return;
         finish();
         recordTurnTiming(room.id, submissionId, "responseReceived");
-        if (reminderAttempt.current?.roomId === room.id) reminderAttempt.current = null;
         setRoom(currentRoom(answer.session));
         setRoomEnded(answer.session.status === "closed");
         if (answer.session.status !== "closed") {
@@ -718,8 +684,8 @@ export function useSendRoom(ports: {
             failure.message,
             sharedIdentity,
             failure.trace,
-            rememberFor,
-            rememberFor ? undefined : composition,
+            undefined,
+            composition,
           );
           return;
         }
@@ -747,8 +713,8 @@ export function useSendRoom(ports: {
               failure.message,
               sharedIdentity,
               failure.trace,
-              rememberFor,
-              rememberFor ? undefined : composition,
+              undefined,
+              composition,
             );
             return;
           }
@@ -760,11 +726,8 @@ export function useSendRoom(ports: {
             sharedIdentity &&
             (rejectedInput ||
               acceptedText !== text ||
-              sceneSubmissionReminder(operation, submissionId) !== rememberFor ||
-              !sameSceneComposition(
-                sceneSubmissionComposition(operation, submissionId),
-                rememberFor ? undefined : composition,
-              ))
+              sceneSubmissionReminder(operation, submissionId) !== undefined ||
+              !sameSceneComposition(sceneSubmissionComposition(operation, submissionId), composition))
           ) {
             if (!composerEditVersionRef || composerEditVersionRef.current === editVersion)
               setRoomDraft((current) => current || text);
@@ -772,7 +735,6 @@ export function useSendRoom(ports: {
           } else setRoomError("");
           roomSubmissionIdRef.current = null;
           claim.submission = null;
-          if (reminderAttempt.current?.roomId === room.id) reminderAttempt.current = null;
           setRoomGreetingNotice("");
           void loadSnapshot();
           return;
@@ -820,8 +782,8 @@ export function useSendRoom(ports: {
             failure.message,
             sharedIdentity,
             failure.trace,
-            rememberFor,
-            rememberFor ? undefined : composition,
+            undefined,
+            composition,
           );
           setRoomError("");
         } else {

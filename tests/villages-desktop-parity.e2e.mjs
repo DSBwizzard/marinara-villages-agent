@@ -381,7 +381,7 @@ await withBrowser(browser, async () => {
     await doors.locator(".marinara-capability-villages-venue-navigation button").first().click();
     await sections.getByRole("button", { name: "About", exact: true }).click();
     await doors.getByRole("button", { name: "Edit", exact: true }).click();
-    await expect(doors.getByRole("button", { name: "Plan a renovation" })).toBeVisible();
+    await expect(doors.getByRole("button", { name: "Plan a renovation" })).toHaveCount(0);
     await sections.getByRole("button", { name: "About", exact: true }).click();
     if (process.env.VILLAGES_VISUAL_OUTPUT)
       await page.screenshot({
@@ -451,8 +451,8 @@ await withBrowser(browser, async () => {
       await page.getByRole("button", { name: "Next paragraph" }).click();
     await expect(composer).toBeVisible();
     await page.getByRole("button", { name: "Venue actions" }).click();
-    await page.getByRole("menuitem", { name: "Projects", exact: true }).click();
-    await expect(page.getByRole("main", { name: "Projects" })).toBeVisible();
+    await page.getByRole("menuitem", { name: "Housing Requests", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Housing Requests" })).toBeVisible();
     await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
     while (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
       await page.getByRole("button", { name: "Next paragraph" }).click();
@@ -579,7 +579,7 @@ await withBrowser(browser, async () => {
         .getByRole("button", { name: "About", exact: true })
         .click();
       await page.getByRole("button", { name: "Edit", exact: true }).click();
-      await expect(page.getByRole("button", { name: "Plan a renovation" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Plan a renovation" })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Move here" })).toHaveCount(0);
       await expect(page.getByText("About this area", { exact: true })).toHaveCount(0);
     }

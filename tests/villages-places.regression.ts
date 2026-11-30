@@ -121,7 +121,7 @@ assert.equal(state.venues[0].zones![1], sameZone);
 assert.equal(state.worldPlaces.npcs[sameNpc.id], sameNpc);
 assert.equal(state.worldPlaces.places[place.id], undefined);
 assert.equal(villageVenueUsage(state).total, 1);
-assert.equal(state.projects.length, 0, "Admission creates no Project or work reservation");
+assert.equal("projects" in state, false, "Admission creates no Project or work reservation");
 assert.equal(state.venues[0].access?.managerIds.includes("player"), false, "Admission preserves controllers");
 assert.equal(
   state.venues[0].zones!.find((zone) => zone.id === "kitchen")!.seen,

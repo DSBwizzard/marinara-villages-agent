@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-export const VILLAGE_DESTINATIONS = ["people", "projects", "places", "mailbox", "settings"] as const;
+export const VILLAGE_DESTINATIONS = ["people", "places", "mailbox", "settings"] as const;
 export type VillageDestination = (typeof VILLAGE_DESTINATIONS)[number];
 export type VillageIconName =
   | VillageDestination
@@ -28,12 +28,6 @@ const glyphs: Record<VillageIconName, ReactNode> = {
       <rect x="4" y="4" width="24" height="24" rx="3" />
       <circle cx="11" cy="11" r="2" />
       <path d="m5 25 8-8 5 5 4-6 5 8" />
-    </g>
-  ),
-  projects: (
-    <g transform="rotate(42 16 16)">
-      <path d="M13 11h5v18.5c0 .8-.5 1.5-1.3 1.5h-2.4c-.8 0-1.3-.7-1.3-1.5Z" />
-      <path d="M3 8C7 2 14 2 19 5l3 2h6v8h-6v-4h-8c-4 0-7 1.5-10 4L2 13c2-3 4-5 7-6-2-.3-4 0-6 1Z" />
     </g>
   ),
   places: <path d="M1.5 15 15 3c.6-.5 1.4-.5 2 0l13.5 12-2.5 2.5-3-2.6V29h-7v-9h-4v9H7V14.9l-3 2.6Z" />,

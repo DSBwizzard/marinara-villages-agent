@@ -6,10 +6,16 @@ import type {
   ContinuityWrite,
 } from "../models/continuity-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
-import { continuityHolderKey, ownedContinuityClass } from "./continuity.js";
+import {
+  actorContinuityEvidence,
+  CONTINUITY_TEXT_BYTES,
+  continuityHolderKey,
+  ownedContinuityClass,
+} from "./continuity.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
 import { readContinuityProposal, readNarrationEffectHeader } from "./narration-contract.js";
+import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import {
   assertNarrationSourceOrder,
   bindNarrationSource,
@@ -62,6 +68,7 @@ export function prepareContinuityKeep(
     ordinaryDialogue?: true;
     ordinaryReplyRecovery?: true;
     explicitSceneEvidence?: true;
+    exactObservedMemory?: boolean;
   },
 ) {
   const proposal = readContinuityProposal(raw, sourceContext.ordinaryReplyRecovery || sourceContext.ordinaryDialogue),
@@ -196,6 +203,30 @@ export function prepareContinuityKeep(
   };
   const sources = citedSources(proposal.source.map((ref) => sourceContext.bindSource(ref, sourceOwner)));
   assertNarrationSourceOrder(sources);
+  const exactObservedMemory =
+    sourceContext.exactObservedMemory &&
+    proposal.for !== "room" &&
+    !proposal.agenda &&
+    (learning || (["information", "experience"].includes(sourceOwner.class) && typeof proposal.text === "string"));
+  const exactText = exactObservedMemory
+    ? [
+        ...new Set(
+          sources.flatMap((source) => {
+            if (!["speech", "written", "observation", "native"].includes(source.kind)) return [];
+            const views = holders.map((holder) =>
+              holder.kind === "actor" ? actorContinuityEvidence(source, holder.id).excerpt : "",
+            );
+            const shared = views[0];
+            return shared?.trim() && views.every((entry) => entry === shared) ? [shared] : [];
+          }),
+        ),
+      ].join("\n")
+    : undefined;
+  if (exactObservedMemory) memoryRequire(exactText, "a Memory needs exact observed evidence");
+  const bytes = exactText ? Buffer.from(exactText) : undefined;
+  let end = bytes ? Math.min(bytes.length, CONTINUITY_TEXT_BYTES) : 0;
+  while (bytes && end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
+  const observedText = bytes?.subarray(0, end).toString("utf8").trimEnd();
   const speaker = holders[0];
   const dialogueOwner =
     sourceContext.ordinaryDialogue &&
@@ -265,7 +296,13 @@ export function prepareContinuityKeep(
     sourceIds: sources.map((source) => source.id),
     ...(relationship ? { relationship } : {}),
     ...(target ? { target } : {}),
-    ...(typeof proposal.text === "string" ? { text: proposal.text } : learning ? { text } : {}),
+    ...(observedText !== undefined
+      ? { text: observedText }
+      : typeof proposal.text === "string"
+        ? { text: proposal.text }
+        : learning
+          ? { text }
+          : {}),
     ...(proposal.class ? { class: proposal.class } : learning ? { class: description!.class } : {}),
     ...(proposal.current !== undefined
       ? { current: proposal.current }
@@ -327,6 +364,7 @@ export function prepareNarrationKeep(
   ordinaryReplyRecovery?: true,
   recognizeDirectOfferSpeech?: NarrationReadset["recognizeDirectOfferSpeech"],
   explicitSceneEvidence?: true,
+  decisionBeats?: true,
 ) {
   if (ordinaryReplyRecovery) {
     const row = asRecord(raw);
@@ -407,6 +445,7 @@ export function prepareNarrationKeep(
     ordinaryDialogue,
     ordinaryReplyRecovery,
     explicitSceneEvidence,
+    exactObservedMemory: decisionBeats || sceneInputComposition(sourceContext) !== undefined,
     bindSource: (ref, owner) => bindNarrationSource(ref, sourceContext, owner),
     resolveTarget: (id) => {
       if (!id.startsWith("h:")) return id;

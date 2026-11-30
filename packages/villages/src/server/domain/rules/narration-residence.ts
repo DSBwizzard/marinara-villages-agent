@@ -9,20 +9,14 @@ import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { venueZones, zoneClosed } from "./venue-zones.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { requestResidenceMove, decideResidenceMove } from "./residence-move.js";
-import { queueVillageVenueRequest } from "./venue-request-state.js";
-import { readVenueRequestCore } from "./venue-requests.js";
 import { householdIds } from "./residence-agreement.js";
 
 /** Native requests and availability only; remote room contents never enter the prompt. */
 export function narrationResidenceContext(state: VillageState, actors: string[]) {
   return {
     homes: state.venues
-      .filter(
-        (venue) =>
-          venue.constructionStatus !== "worksite" &&
-          venueZones(venue).some(
-            (zone) => zone.kind !== "exterior" && zone.kind !== "personal" && !zoneClosed(state, venue, zone),
-          ),
+      .filter((venue) =>
+        venueZones(venue).some((zone) => zone.kind !== "exterior" && zone.kind !== "personal" && !zoneClosed(zone)),
       )
       .map((venue) => ({
         id: venue.id,
@@ -30,7 +24,7 @@ export function narrationResidenceContext(state: VillageState, actors: string[])
         householdIds: householdIds(venue),
         managerIds: [...venueManagers(venue)],
         sleepZones: venueZones(venue)
-          .filter((zone) => zone.kind !== "exterior" && zone.kind !== "personal" && !zoneClosed(state, venue, zone))
+          .filter((zone) => zone.kind !== "exterior" && zone.kind !== "personal" && !zoneClosed(zone))
           .map((zone) => ({ id: zone.id, name: zone.name, kind: zone.kind, managerIds: zone.access?.managerIds })),
         fingerprint: memoryHash([venue, state.residences.filter((move) => move.proposedVenueId === venue.id)]),
       })),
@@ -132,8 +126,7 @@ export function narrationResidencePrompt(context: ReturnType<typeof narrationRes
 }
 type Request =
   | { type: "residence.request"; by: string; venue: string }
-  | { type: "residence.decide"; by: string; person: string; venue: string; approved: boolean }
-  | { type: "venue.request"; by: string; name: string };
+  | { type: "residence.decide"; by: string; person: string; venue: string; approved: boolean };
 export function applyNarrationResidence(
   state: VillageState,
   before: VillageState,
@@ -152,40 +145,10 @@ export function applyNarrationResidence(
   );
   memoryRequire(
     !readset.explicitSceneEvidence || command.type !== "residence.decide" || command.by !== "player",
-    "confirm the player's residence decision in Venue Requests",
+    "confirm the player's residence decision in Housing Requests",
   );
   const now = new ZonedDate(at, readset.calendar.timeZone),
     witnesses = narrationWitnesses(sources);
-  if (command.type === "venue.request") {
-    memoryRequire(
-      sources.every((source) => source.perceptions.some((row) => row.actorId === "player" && row.channel === "words")),
-      "a public Venue request needs the Player to hear its complete communication",
-    );
-    memoryRequire(
-      state.villagers.some((actor) => actor.characterId === command.by),
-      "only a Villager can submit a native Venue request",
-    );
-    const core = readVenueRequestCore(command);
-    memoryRequire(core, "the Venue request is invalid");
-    const decision = queueVillageVenueRequest(
-      state,
-      core,
-      command.by,
-      "chat",
-      receiptId,
-      at,
-      sources.map((source) => source.excerpt).join("\n"),
-    );
-    memoryRequire(decision, "the Venue request cannot be retained or duplicates another native proposal");
-    return {
-      id: receiptId,
-      kind: "venue-request",
-      targetId: decision.id,
-      revision: 0,
-      text: command.by + " requested " + core.name + ". This is not an established Venue or service.",
-      witnesses,
-    };
-  }
   const snapshot = readset.residence,
     current = narrationResidenceContext(
       before,

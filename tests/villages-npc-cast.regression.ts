@@ -1,7 +1,7 @@
 // Test cases: npc-cast/privacy, npc-cast/identity, npc-cast/player-identity, npc-cast/name-prefixes, npc-cast/map-scope, npc-cast/bounded-retrieval, npc-cast/linked-references, npc-cast/index-edits, npc-cast/legacy-receipts
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
-import { fixture as projectFixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture as residentWorldFixture } from "./fixtures/villages-resident-world.fixture.js";
 import {
   assertDistinctNpcName,
   worldCharacterReferences,
@@ -19,7 +19,7 @@ import { npcEncounterIndex } from "../packages/villages/src/server/domain/rules/
 const at = "2026-11-21T12:00:00.000Z";
 const names = ["Rasha Dunmore", "Bex Alder", "Corin Vale", "Dima Reed", "Elio Moss", "Zora Finch"];
 function fixture() {
-  const state = projectFixture().state();
+  const state = residentWorldFixture().state();
   return { state, mapId: state.maps[0].id };
 }
 function populateFixture(f: ReturnType<typeof fixture>) {

@@ -45,30 +45,15 @@ export function canInviteToZone(venue: VillageVenue, zone: VillageVenueZone, act
 export function canRevokeZonePermission(venue: VillageVenue, zone: VillageVenueZone, actorId: string): boolean {
   return !!venue.access && mayInvite(venue, zone, actorId);
 }
-export function zoneClosed(
-  state: Pick<VillageState, "projects">,
-  venue: VillageVenue,
-  zone: VillageVenueZone,
-): boolean {
-  if (zone.kind === "exterior") return false;
-  if (zone.preparation && zone.preparation.status !== "ready") return true;
-  if (venue.constructionStatus === "worksite") return true;
-  return (state.projects ?? []).some((project) => {
-    if (
-      project.kind !== "renovation" ||
-      project.venueId !== venue.id ||
-      !["working", "paused"].includes(project.lifecycle?.phase ?? "")
-    )
-      return false;
-    return project.lifecycle?.changedZoneIds.includes(zone.id) ?? false;
-  });
+export function zoneClosed(zone: VillageVenueZone): boolean {
+  return zone.kind !== "exterior" && !!zone.preparation && zone.preparation.status !== "ready";
 }
 export function chooseAgendaZone(
   venue: VillageVenue,
   actorId: string,
   block: Pick<VillageAgendaBlock, "purpose" | "activity"> | null = null,
   requestedId = "",
-  state?: Pick<VillageState, "projects" | "narrative">,
+  state?: Pick<VillageState, "narrative">,
   accessContext?: import("./venue-access.js").AccessContext,
 ): VillageVenueZone {
   const eligible = venueZones(venue).filter(
@@ -78,9 +63,8 @@ export function chooseAgendaZone(
       evaluateZoneAccess(venue, zone, actorId, {
         ...accessContext,
         environment: accessContext?.environment ?? state?.narrative,
-        unavailable: !!state && zoneClosed(state, venue, zone),
-      }).allowed &&
-      (!state || !zoneClosed(state, venue, zone)),
+        unavailable: !!state && zoneClosed(zone),
+      }).allowed,
   );
   const requested = eligible.find((zone) => zone.id === requestedId);
   if (requested) return requested;

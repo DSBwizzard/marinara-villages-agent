@@ -84,7 +84,6 @@ import { createVillageRepository } from "../adapters/storage/village-repository.
 import { configureVillageClock, villageNow } from "../adapters/time/clock-gate.js";
 import { createVillageClock } from "../adapters/time/clock-service.js";
 import { parseCompactFoundingCompletion } from "../domain/rules/compact-founding-rules.js";
-import { reconcileProjectLifecycles } from "../domain/rules/project-lifecycle-rules.js";
 
 import { createReturnCatchup, existingReturnActivities } from "../features/background/return-catchup-service.js";
 import { advanceReturnCatchup, configureReturnCatchup } from "../features/background/return-catchup.js";
@@ -130,12 +129,7 @@ import { configureTownMapImage, generateVillageTownMap } from "../features/media
 import { createTownMapReview } from "../features/media/town-map-review-service.js";
 import { configureTownMapReview, prepareVillageMap } from "../features/media/town-map-review.js";
 import { createNarrative } from "../features/narrative/narrative-service.js";
-import { createProjectLifecycle } from "../features/projects/project-lifecycle-service.js";
-import {
-  configureProjectLifecycle,
-  draftNewVenueProject,
-  draftRenovationProject,
-} from "../features/projects/project-lifecycle.js";
+
 import { createRepairService } from "../features/repair/repair-service.js";
 import { configureRepairs } from "../features/repair/repair.js";
 import {
@@ -216,8 +210,6 @@ import { createVillageWriting } from "../features/settings/writing-settings-serv
 import { createResidences } from "../features/venues/residence-service.js";
 import { completeVillageResidence, configureResidences } from "../features/venues/residences.js";
 import { assertVenueImageAccess, configureVenueCommands, setVillageVenueImage } from "../features/venues/services.js";
-import { createVenueRequests } from "../features/venues/venue-request-service.js";
-import { configureVenueRequests } from "../features/venues/venue-requests.js";
 import { createVenueCommands } from "../features/venues/venue-service.js";
 import { createVillageSnapshot } from "../features/world/snapshot-service.js";
 import { buildVillageSnapshot, configureVillageSnapshot } from "../features/world/snapshot.js";
@@ -495,16 +487,6 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     completeWithRoom,
   });
   const releaseWishes = configureWishes(wishService);
-  const releaseProjectLifecycle = configureProjectLifecycle(
-    createProjectLifecycle({
-      mutateVillageState: mutateVillageMemoryState,
-      villagesDebugAgentsEnabled,
-      outsideVenueOperation: operations.outsideVenueOperation,
-      preparePrivateSpaces,
-      draftNewVenueProject,
-      draftRenovationProject,
-    }),
-  );
   const releaseLiveScenes = configureLiveScenes(
     createLiveScenes({
       activityChanged: requestVillageRefresh,
@@ -711,13 +693,6 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
       queueVillagerAgenda,
       queueStartingTies: startingTies.queue,
       retireBackgroundResident,
-    }),
-  );
-  const releaseVenueRequests = configureVenueRequests(
-    createVenueRequests({
-      mutateVillageState: mutateVillageMemoryState,
-      buildVillageSnapshot,
-      draftNewVenueProject,
     }),
   );
   const releaseTownMapReview = configureTownMapReview(
@@ -949,7 +924,6 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     completeVillageResidence,
     queuePendingAgendas,
     preparePrivateSpaces,
-    reconcileProjectLifecycles,
     rollActiveAgendas,
   });
   const releaseWorldCoordination = configureWorldCoordination(worldCoordination);
@@ -1083,13 +1057,11 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     releaseSprites();
     releaseSpriteSetup();
     releaseTownMapReview();
-    releaseVenueRequests();
     releaseResidentRoster();
     releaseResidentCards();
     releasePersonaCache();
     releaseResidences();
     releaseSceneCommands();
-    releaseProjectLifecycle();
     releasePrivateSpaces();
     releaseSceneWriting();
     releaseSceneChanges();

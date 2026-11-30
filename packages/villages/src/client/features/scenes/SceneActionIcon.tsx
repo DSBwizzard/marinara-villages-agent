@@ -6,7 +6,6 @@ export type SceneAction =
   | "venue"
   | "mailbox"
   | "map"
-  | "projects"
   | "proposals"
   | "settings"
   | "conclude"
@@ -17,7 +16,7 @@ export type SceneAction =
   | "move";
 
 export function SceneActionIcon({ name }: { name: SceneAction }) {
-  if (name === "venue" || name === "mailbox" || name === "projects" || name === "settings")
+  if (name === "venue" || name === "mailbox" || name === "settings")
     return <VillageIcon name={name === "venue" ? "places" : name} />;
   return (
     <svg

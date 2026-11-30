@@ -82,9 +82,7 @@ export function createZonePictures(
           !venue ||
           !zone ||
           (automatic &&
-            (zoneClosed(village, venue, zone) ||
-              zone.preparation?.status === "pending" ||
-              zone.preparation?.status === "failed"))
+            (zoneClosed(zone) || zone.preparation?.status === "pending" || zone.preparation?.status === "failed"))
         )
           return;
         const eligible = (state: VillageState, current: VillageVenueZone) =>

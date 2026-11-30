@@ -264,6 +264,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
           operationId: receipt.id,
           actors,
           subjects: admission.subjects,
+          exactObservedMemory: true,
           bindSource(ref, owner) {
             if (ref === "letter") return mailEvidence(receipt.id, state.seed, receipt, act);
             if (ref === "self") {

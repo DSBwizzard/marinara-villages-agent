@@ -11,7 +11,7 @@ import {
 } from "../../adapters/http/route-support.js";
 import { operationSummary } from "../../adapters/operations/operation-context.js";
 
-import { badRequest } from "../../domain/rules/errors.js";
+import { badRequest, notFound } from "../../domain/rules/errors.js";
 import { readMovementCompanions } from "../../domain/rules/scene-trespass.js";
 import { publicSceneChanges } from "../../domain/rules/scene-public.js";
 import { readVenueOperation } from "../../jobs/venue-coordinator.js";
@@ -50,6 +50,14 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
       return await sceneQueries().readHistoryPage(readChatId(request.params.id), request.query);
     } catch (error) {
       return fail(reply, error, "reading Scene history");
+    }
+  });
+  app.get("/progress/debug", async (_request, reply) => {
+    try {
+      if (!villagesDebugAgentsEnabled()) throw notFound("Progress debugging is unavailable.");
+      return { backlog: await sceneQueries().progressBacklog() };
+    } catch (error) {
+      return fail(reply, error, "reading progress diagnostics");
     }
   });
   app.get("/rooms/active", async (_request, reply) => {

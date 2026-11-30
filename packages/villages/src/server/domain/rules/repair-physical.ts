@@ -152,8 +152,7 @@ export function applyPhysicalRepair(
   if (!["location-artwork", "new-zone", "zone-connections", "zone-artwork", "archive-zone"].includes(kind!))
     return false;
   const venue = findLocation(state, id);
-  if (!venue || venue.constructionStatus === "worksite")
-    throw conflict("Finish the worksite Project before changing its layout.");
+  if (!venue) throw conflict("That Location is unavailable.");
   const values = Object.fromEntries(
     record.fields.map((field) => [field.key, request.values[field.key] ?? field.value]),
   );
@@ -175,8 +174,6 @@ export function applyPhysicalRepair(
           zone!.pictureRevision = (zone!.pictureRevision ?? 0) + 1;
         }
       } else {
-        if (state.projects.some((p) => p.venueId === id && !["complete", "cancelled"].includes(p.status)))
-          throw conflict("Finish or cancel the Location's current Project before changing its Zones.");
         if (kind === "new-zone") {
           if (zones.length >= 7) throw badRequest("A Location can have six Zones plus Entrance.");
           const name = String(values.name).trim(),

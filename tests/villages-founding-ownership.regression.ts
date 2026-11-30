@@ -363,7 +363,7 @@ async function interactiveOpeningNeedsNoIdeas() {
   await createFoundingPreparation(f.ports).prepareFoundedVillage();
   assert.equal(calls, 0);
   assert.equal(f.state().foundingPreparation!.status, "ready");
-  assert.equal(f.state().projects.length, 0);
+  assert.equal("projects" in f.state(), false);
 }
 async function foundingDoesNotPopulateNpcs() {
   const f = fixture("no-npc-population");

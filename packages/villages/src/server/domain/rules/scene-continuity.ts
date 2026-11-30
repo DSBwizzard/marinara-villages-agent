@@ -23,7 +23,6 @@ export function sceneLocationContext(
   };
   return {
     venue: scene.placeName,
-    ...(current.constructionStatus === "worksite" ? { construction: "worksite" } : {}),
     player: { zone: knownZone(origin) ?? { id: origin } },
     residents: [...new Set(actorIds)]
       .filter((id) => !scene.departedIds?.includes(id))
@@ -68,7 +67,6 @@ export const sceneContinuityFields = [
   "visitors",
   "venues",
   "residences",
-  "projects",
   "residentPlans",
   "opening",
 ] as const satisfies readonly (keyof VillageState)[];

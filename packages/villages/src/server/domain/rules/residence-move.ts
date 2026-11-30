@@ -182,7 +182,6 @@ export function requestResidenceMove(
   }
   const destination = state.venues.find((venue) => venue.id === proposedVenueId);
   if (!destination) throw notFound("That place is no longer in the village.");
-  if (destination.constructionStatus === "worksite") throw conflict("This Residence is still under construction.");
   const current = state.residences.find((residence) => residence.characterId === characterId);
   if (current && current.status !== "current" && !current.holdReason) {
     let stale = false;

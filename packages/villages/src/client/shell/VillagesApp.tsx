@@ -55,7 +55,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
   const destination = (screen: Controller["screen"], page = controller.menuPage): DeskDestination | null => {
     if (screen === "person" || (screen === "menu" && page === "villagers")) return "people";
     if (screen === "menu" && page === "repair") return null;
-    if (screen === "menu") return page === "projects" ? "projects" : "settings";
+    if (screen === "menu") return "settings";
     if (screen === "venue") return arriving ? null : "places";
     if (screen === "home" && controller.exploreSheet?.tab === "places") return "places";
     return null;
@@ -232,14 +232,8 @@ function VillagesContent({ element }: { element: HTMLElement }) {
         controller.openVenue(place);
       });
     },
-    openVenueRequests: (id) => {
-      void move("settings", () => controller.openVenueRequests(id));
-    },
-    openVenueProject: (id) => {
-      void move("projects", () => controller.openVenueProject(id));
-    },
-    planVenueRenovation: (place, draft) => {
-      void move("projects", () => controller.planVenueRenovation(place, draft));
+    openHousingRequests: (id) => {
+      void move("settings", () => controller.openHousingRequests(id));
     },
     returnToScene: () => {
       void move(null, controller.returnToScene);
@@ -289,7 +283,6 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     }
     if (!(await canLeave())) return;
     if (target === "people") navigation.openMenu("villagers");
-    else if (target === "projects") navigation.openMenu("projects");
     else if (target === "settings") navigation.openMenu("index");
     else if (target === "mailbox") {
       setMailRecipient("");

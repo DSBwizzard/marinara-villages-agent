@@ -24,22 +24,6 @@ export function renderProgressDebugPage(ports: ProgressDebugPagePorts) {
       ) : error ? null : (
         <p>Loading diagnostics…</p>
       )}
-      {progressDebug?.speechProofs?.length ? (
-        <section>
-          <h3>Captured Project speech</h3>
-          {progressDebug.speechProofs.map((proof) => (
-            <p key={`${proof.projectId}:${proof.lineId}`}>
-              {proof.projectId} · {proof.grade ?? "typed"} · {proof.lineId}: “{proof.quote}”
-              {proof.citations?.map((citation, index) => (
-                <span key={`${citation.lineId}:${index}`}>
-                  {" "}
-                  · {citation.lineId}: “{citation.quote}”
-                </span>
-              ))}
-            </p>
-          ))}
-        </section>
-      ) : null}
       {error ? <ErrorNotice action="work" message={error} className={`${ELEMENT_TAG}-error`} /> : null}
     </div>
   );

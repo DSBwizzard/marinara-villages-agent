@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { fixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture } from "./fixtures/villages-resident-world.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import { projectLiveAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
@@ -19,7 +19,7 @@ for (const count of [1, 2, 3]) {
   assert.equal(openingView(f.state())!.version, 3);
   assert.equal(openingView(f.state())!.stage, "gathering");
   assert.deepEqual(openingView(f.state())!.residentIds, ids);
-  assert.equal(f.state().projects.length, 0, "ordinary gathering creates no Project");
+  assert.equal("projects" in f.state(), false, "ordinary gathering creates no Project");
   assert.match(openingSceneDirection(f.state(), { id: "scene", status: "opening" } as any), /small everyday task/);
   assert.equal(openingSceneDirection(f.state(), { id: "scene", status: "active" } as any), "");
   assert.equal(openingSceneDirection(f.state(), { id: "unrelated", status: "opening" } as any), "");

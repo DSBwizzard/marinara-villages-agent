@@ -1,24 +1,13 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
-import type { VenueRequestsPagePorts } from "./page-contracts.js";
+import type { HousingRequestsPagePorts } from "./page-contracts.js";
 
-export function renderVenueRequestsPage(ports: VenueRequestsPagePorts) {
-  const {
-    busy,
-    generateRequestDescription,
-    completeResidenceMove,
-    decideResidenceMove,
-    decideVenueRequest,
-    nameOfCharacter,
-    requestEdits,
-    setRequestEdits,
-    settingsError,
-  } = ports;
+export function renderHousingRequestsPage(ports: HousingRequestsPagePorts) {
+  const { busy, completeResidenceMove, decideResidenceMove, nameOfCharacter, settingsError } = ports;
   const venueId = ports.housingVenueId;
   const snapshot = venueId
     ? {
         ...ports.snapshot,
-        venueRequests: [],
         residences: ports.snapshot.residences.filter(
           (entry) => entry.proposedVenueId === venueId || entry.venueId === venueId,
         ),
@@ -27,90 +16,15 @@ export function renderVenueRequestsPage(ports: VenueRequestsPagePorts) {
   return (
     <div className={`${ELEMENT_TAG}-overlay`}>
       <div className={`${ELEMENT_TAG}-overlay-head`}>
-        <h2 className={`${ELEMENT_TAG}-panel-title`}>Venue Requests</h2>
+        <h2 className={`${ELEMENT_TAG}-panel-title`}>Housing Requests</h2>
       </div>
       {venueId ? (
         <div className={`${ELEMENT_TAG}-row`}>
-          <strong>
-            Housing requests ·{" "}
-            {snapshot.settings.venues.find((venue) => venue.id === venueId)?.name ?? "Venue unavailable"}
-          </strong>
+          <strong>{snapshot.settings.venues.find((venue) => venue.id === venueId)?.name ?? "Venue unavailable"}</strong>
           <button type="button" className={`${ELEMENT_TAG}-button`} onClick={() => ports.setHousingVenueId?.("")}>
             Show all requests
           </button>
         </div>
-      ) : null}
-      {!venueId ? (
-        <>
-          <p className={`${ELEMENT_TAG}-macro-help`}>
-            Villagers can ask for places in conversation. Accepting a request starts a New Venue Project; place its
-            blueprint on the map, find a willing Builder, and work through the Project phases.
-          </p>
-          {snapshot.venueRequests.length === 0 ? (
-            <p className={`${ELEMENT_TAG}-empty`}>Nobody has requested a new place.</p>
-          ) : (
-            <ul className={`${ELEMENT_TAG}-notices`}>
-              {snapshot.venueRequests.map((entry) => {
-                const draft = requestEdits[entry.id] ?? entry.venueDraft;
-                const edit = (patch: Partial<typeof draft>) =>
-                  setRequestEdits((current) => ({ ...current, [entry.id]: { ...draft, ...patch } }));
-                return (
-                  <li
-                    key={entry.id}
-                    className={`${ELEMENT_TAG}-notice-row`}
-                    data-villager-request={"request:" + entry.id}
-                    tabIndex={-1}
-                  >
-                    <div className={`${ELEMENT_TAG}-field`}>
-                      <strong>{entry.requesterName || "A villager"}</strong>
-                      {entry.requestQuote ? <p>“{entry.requestQuote}”</p> : null}
-                      <span className={`${ELEMENT_TAG}-hint`}>
-                        {` · ${entry.source === "chat" ? "Conversation" : "Village life"}`}
-                      </span>
-                      <p>
-                        <strong>{entry.venueDraft.name}</strong>
-                      </p>
-                      <textarea
-                        autoComplete="off"
-                        className={`${ELEMENT_TAG}-textarea`}
-                        value={draft.description ?? ""}
-                        maxLength={1000}
-                        aria-label={`Requested place description from ${entry.requesterName || "villager"}`}
-                        onChange={(event) => edit({ description: event.target.value })}
-                      />
-                      <button
-                        type="button"
-                        className={`${ELEMENT_TAG}-button`}
-                        disabled={busy || !draft.name.trim()}
-                        onClick={() => void generateRequestDescription(entry, draft)}
-                      >
-                        Generate description draft
-                      </button>
-                      <div className={`${ELEMENT_TAG}-row`}>
-                        <button
-                          type="button"
-                          className={`${ELEMENT_TAG}-button`}
-                          disabled={busy || !draft.name.trim() || !draft.description?.trim()}
-                          onClick={() => void decideVenueRequest(entry, true)}
-                        >
-                          Start planning project
-                        </button>
-                        <button
-                          type="button"
-                          className={`${ELEMENT_TAG}-button`}
-                          disabled={busy}
-                          onClick={() => void decideVenueRequest(entry, false)}
-                        >
-                          Deny
-                        </button>
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </>
       ) : null}
       <h3 className={`${ELEMENT_TAG}-panel-title`}>Resident move requests</h3>
       {snapshot.residences.filter((entry) => entry.status !== "current").length === 0 ? (

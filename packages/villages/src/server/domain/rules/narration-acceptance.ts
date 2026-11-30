@@ -34,7 +34,7 @@ import { narrationLines } from "./narration-lines.js";
 import { SCENE_EXPRESSION_REJECTION } from "./sprite-expressions.js";
 import { admitNpcParticipants, bindNpcReferences, type NpcAdmission } from "./npc-participation.js";
 import { findLocation, findNpc } from "./places.js";
-import { venueDesignHash } from "./project-structure.js";
+import { venueDesignHash } from "./venue-structure.js";
 import { resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import type { ContactMove } from "./venue-contact.js";
 import { contactPosition } from "./venue-contact.js";
@@ -589,6 +589,7 @@ export function acceptNarrationContinuity(
         readset.ordinaryReplyRecovery,
         readset.recognizeDirectOfferSpeech,
         readset.explicitSceneEvidence,
+        readset.decisionBeats,
       );
       const write = keep.write;
       if (
@@ -613,22 +614,13 @@ export function acceptNarrationContinuity(
       for (const holder of keep.write.holders.filter((holder) => holder.kind === "room")) {
         const scope = (venue: typeof source.venue) => {
           const zone = venue.zones?.find((row) => row.id === holder.zoneId);
-          return (
-            zone &&
-            memoryHash([
-              venueDesignHash(venue, [holder.zoneId]),
-              venue.form ?? "",
-              venue.buildProjectId ?? "",
-              venue.constructionStatus ?? "",
-              zone.description,
-            ])
-          );
+          return zone && memoryHash([venueDesignHash(venue, [holder.zoneId]), venue.form ?? "", zone.description]);
         };
         const current = findLocation(state, holder.placeId);
         const zone = current && resolveVenueZone(current, holder.zoneId);
         memoryRequire(
-          current && zone && !zoneClosed(state, current, zone) && scope(current) === scope(source.venue),
-          "the Room's native structure or construction site changed",
+          current && zone && !zoneClosed(zone) && scope(current) === scope(source.venue),
+          "the Room's native structure changed",
         );
         const target = keep.write.target;
         if (target && (keep.write.retire || keep.write.room?.visibility === "concealed"))
@@ -808,12 +800,40 @@ export function acceptNarrationContinuity(
       try {
         if (keep) {
           let write = keep.write;
+          if (
+            (readset.decisionBeats || sceneInputComposition(source) !== undefined) &&
+            write.closeOffer &&
+            scheduledWorld.residentPlans.appointments?.some(
+              (entry) => entry.id === write.target?.id && !entry.cancelled,
+            )
+          )
+            memoryRequire(
+              reply.segments.some(
+                (beat, index) =>
+                  beat.kind === "dialogue" &&
+                  beat.speakerId === write.closeOffer?.by &&
+                  beat.requires?.includes(id) &&
+                  keep.sources.some((proof) => proof.unitId === source.lines[index]?.id),
+              ),
+              "an appointment cancellation needs the resident's explicit deciding line",
+            );
           if (keep.agenda) {
             const evidence: NonNullable<ContinuityWrite["agenda"]> = {
               ...keep.agenda,
               activity: keep.agenda.activity ?? "",
             };
             write = { ...write, agenda: evidence };
+            if (evidence.kind === "told" && (readset.decisionBeats || sceneInputComposition(source) !== undefined))
+              memoryRequire(
+                reply.segments.some(
+                  (beat, index) =>
+                    beat.kind === "dialogue" &&
+                    beat.shareAgenda === true &&
+                    id === "decision-" + beat.id &&
+                    keep.sources.some((proof) => proof.unitId === source.lines[index]?.id),
+                ),
+                "choose the disclosed Agenda entry on its spoken line",
+              );
             const residentAssent = keep.sources.filter(
               (proof) =>
                 proof.actorId === evidence.actorId &&

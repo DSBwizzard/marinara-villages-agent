@@ -3,14 +3,13 @@ import { useConfirmation } from "../shared/confirmation.js";
 import { useCallback, useState } from "react";
 import { renderProgressDebugPage } from "../features/background/ProgressDebugPage.js";
 import { ReturnCatchupDebug } from "../features/background/ReturnCatchupDebug.js";
-import { renderProjectsPage } from "../features/projects/ProjectsPage.js";
 import { RepairPage } from "../features/repair/RepairPage.js";
 import { renderGeneralSettingsPage } from "../features/settings/GeneralSettingsPage.js";
 import type { LocalDraftStatus, ReportLocalDraftStatus } from "../features/settings/local-draft-status.js";
 import { VillagesRuntimeDebug } from "../features/settings/RuntimeDebug.js";
 import { VillageTimeControl } from "../features/settings/TimeControl.js";
 import { renderVillageSettingsPage } from "../features/settings/VillageSettingsPage.js";
-import { renderVenueRequestsPage } from "../features/venues/VenueRequestsPage.js";
+import { renderHousingRequestsPage } from "../features/venues/HousingRequestsPage.js";
 import { ELEMENT_TAG } from "../shared/constants.js";
 import type { MenuPage } from "../shared/types.js";
 import { WorkspaceShell } from "../shared/WorkspaceShell.js";
@@ -24,12 +23,9 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
     connections,
     busy,
     debugDiscardEnabled,
-    decideVenueRequest,
-    generateRequestDescription,
     completeResidenceMove,
     decideResidenceMove,
     error,
-    projectsController,
     goHome: rawGoHome,
     loreTokenBudgetDraft,
     lorebookDraft,
@@ -45,7 +41,6 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
     setHousingVenueId,
     preparationProblem,
     progressDebug,
-    requestEdits,
     resetArmed,
     retryPreparation,
     room,
@@ -58,19 +53,15 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
     sceneryStyle,
     sceneryStyleProfileId,
     screen,
-    setFocusedProjectId,
     setLoreTokenBudgetDraft,
     setLorebookDraft,
-    setPlacingProjectId,
     loadProgressDebug,
-    setRequestEdits,
     setResetArmed,
     setSceneryStyle,
     setSceneryStyleProfileId,
     setScreen,
     setSnapshot,
     settingsError,
-    siteProjectId,
     snapshot,
     startOver,
   } = controller;
@@ -90,36 +81,9 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
   const canLeave = async () =>
     !navigationBusy &&
     (!pendingDrafts.some((entry) => entry.dirty) || (await confirmVillages("Leave with unsaved changes?")));
-  const goHome: typeof rawGoHome = async () => {
-    if (await canLeave()) rawGoHome();
-  };
-  const openMenu: typeof rawOpenMenu = async (page) => {
-    if (await canLeave()) rawOpenMenu(page);
-  };
   const openPlace: typeof rawOpenPlace = async (place) => {
     if (await canLeave()) rawOpenPlace(place);
   };
-
-  if (screen === "menu" && menuPage === "projects" && snapshot) {
-    return (
-      <div className={ELEMENT_TAG + "-root " + ELEMENT_TAG + "-project-root"} data-page="projects" data-mobile={mobile}>
-        {renderProjectsPage({
-          debugDiscardEnabled,
-          projectsController,
-          openMenu,
-          openVenue: openPlace,
-          goHome,
-          mobile,
-          room,
-          setFocusedProjectId,
-          setPlacingProjectId,
-          setScreen,
-          siteProjectId,
-          snapshot,
-        })}
-      </div>
-    );
-  }
 
   if (screen === "menu" && menuPage === "repair") {
     return (
@@ -154,7 +118,7 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
       { page: "village", label: "World Configuration" },
       { page: "visual", label: "Visual Settings" },
       { page: "advanced", label: "Advanced" },
-      { page: "venueRequests", label: "Venue Requests" },
+      { page: "housingRequests", label: "Housing Requests" },
       { page: "repair", label: "REPAIR" },
       { page: "progress", label: "Debug" },
     ];
@@ -281,19 +245,15 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
               {menuSection === "debug" ? <VillagesRuntimeDebug /> : null}
               {menuSection === "debug" ? <VillageTimeControl snapshot={snapshot} onAdvanced={setSnapshot} /> : null}
               {menuSection === "debug" ? <ReturnCatchupDebug snapshot={snapshot} /> : null}
-              {menuPage === "venueRequests" && snapshot
-                ? renderVenueRequestsPage({
+              {menuPage === "housingRequests" && snapshot
+                ? renderHousingRequestsPage({
                     housingVenueId,
                     setHousingVenueId,
                     openPlace,
                     busy: busy,
-                    decideVenueRequest,
-                    generateRequestDescription,
                     completeResidenceMove,
                     decideResidenceMove,
                     nameOfCharacter,
-                    requestEdits,
-                    setRequestEdits,
                     settingsError,
                     snapshot,
                   })

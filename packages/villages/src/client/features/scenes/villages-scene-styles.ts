@@ -50,10 +50,13 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
 .${tag}-room-screen .${tag}-scene-composer-box { display: grid; gap: 0; }
 .${tag}-scene-editor { min-width: 0; min-height: 2.8em; max-height: 2.8em; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.4; padding: .15rem 0; }
 .${tag}-scene-editor:focus { outline: none; }
-.${tag}-scene-editor:not([data-has-draft]):not(:focus)::before { content: attr(data-placeholder); color: var(--muted-foreground); pointer-events: none; }
+.${tag}-scene-editor:not([data-has-draft]):not(:focus)::after { content: attr(data-placeholder); color: var(--muted-foreground); pointer-events: none; }
 .${tag}-scene-editor:not([data-has-draft]):not(:focus) [data-scene-mode] { display: none; }
 .${tag}-scene-editor:not([data-has-draft]) [data-scene-mode]::before { display: none; }
+.${tag}-scene-editor:not([data-has-draft])::before,
 .${tag}-scene-editor [data-scene-mode]::before { display: inline-block; margin: 0 .35em 0 .4em; padding: 0 .35em; border-radius: .35rem; font: 600 .75em/1.5 system-ui, sans-serif; background: var(--secondary); color: var(--foreground); vertical-align: .05em; user-select: none; }
+.${tag}-scene-editor:not([data-has-draft])::before { content: attr(data-typing-mode); margin-inline-start: 0; pointer-events: none; }
+.${tag}-scene-editor[data-typing-mode="Do"]:not([data-has-draft])::before { background: light-dark(#eee3ca, #54462f); }
 .${tag}-scene-editor [data-scene-mode]:first-child::before { margin-inline-start: 0; }
 .${tag}-scene-editor [data-scene-mode="say"]::before { content: "Say"; }
 .${tag}-scene-editor [data-scene-mode="do"]::before { content: "Do"; background: light-dark(#eee3ca, #54462f); }
