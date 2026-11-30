@@ -321,10 +321,10 @@ await runCase("weekly-agenda/captured-trespass-slots", () => {
       },
     ],
   });
-  const restore = (captured: boolean, rows: unknown[]) =>
+  const restore = (captured: boolean, rows: unknown[], key = "weekly-agenda-v9") =>
     planner.recoverSavedResult(input(captured), [
       {
-        key: "weekly-agenda-v8",
+        key,
         status: "completed",
         response: { content: JSON.stringify({ plans: { "1-1": rows } }), finishReason: "stop" },
       } as never,
@@ -338,7 +338,7 @@ await runCase("weekly-agenda/captured-trespass-slots", () => {
     "Removing an invalid earlier row cannot move a trespass into an offered slot.",
   );
   assert.equal(
-    restore(false, [null, trespass, ...ordinary])?.[0]?.trespass,
+    restore(false, [null, trespass, ...ordinary], "weekly-agenda-v8")?.[0]?.trespass,
     true,
     "A saved response with the old capture format remains replayable.",
   );
@@ -583,10 +583,12 @@ await runCase("weekly-agenda/return-refresh", async () => {
         assert.equal(resident.agenda?.weeklyThrough, "2026-11-16");
       }
       const mara = state.villagers.find(({ characterId }) => characterId === "mara")!;
-      const scheduled = Object.entries(mara.agenda?.plannedDays ?? {})
+      const scheduledVisits = Object.entries(mara.agenda?.plannedDays ?? {})
         .flatMap(([date, blocks]) => blocks.map((block) => ({ date, block })))
-        .find(({ block }) => block.trespass);
-      assert.equal(scheduled?.block.zoneId, "store", "An admitted native reply saves the scheduled trespass.");
+        .filter(({ block }) => block.trespass);
+      assert(scheduledVisits.length > 1, "An admitted weekly reply can save multiple eligible trespass visits.");
+      const scheduled = scheduledVisits[0]!;
+      assert.equal(scheduled.block.zoneId, "store");
       const fenn = state.villagers.find(({ characterId }) => characterId === "fenn")!;
       assert(
         !Object.values(fenn.agenda?.plannedDays ?? {})
