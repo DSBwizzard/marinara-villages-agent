@@ -3,6 +3,12 @@ import { repairClockMinutes } from "../../../shared/helpers/repair-clock.js";
 import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { AgendaPurpose, VillageAgendaBlock, VillageState, VillageVillager } from "../models/world.js";
 import { composeAgenda } from "./agenda-composition.js";
+import {
+  defaultRestFlexibility,
+  readRestFlexibility,
+  restFlexibilityLimits,
+  REST_TIMING_STEP,
+} from "./agenda-rest-profile.js";
 import { readAgendaPurpose } from "./agenda-flexibility.js";
 import { restingAgendaBlock, scheduledAgendaActivity } from "./agenda-plan.js";
 import {
@@ -24,6 +30,46 @@ import { venueResidentIds } from "./venue-model.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
 import { refreshWorkReservations } from "./venue-work.js";
 import { planRoutineDays } from "./resident-agenda.js";
+
+const restSettingLabels = {
+  timingMinutes: "Start and end can shift (minutes)",
+  shorterMinutes: "Rest can be shorter by (minutes)",
+  longerMinutes: "Rest can be longer by (minutes)",
+} as const;
+
+export function restSettingsRepairRecord(resident: VillageVillager): RepairRecord | undefined {
+  if (!resident.agenda) return;
+  const settings = resident.agenda.restFlexibility ?? defaultRestFlexibility;
+  return {
+    id: JSON.stringify(["rest-settings", resident.characterId]),
+    topic: "people",
+    title: "Rest settings",
+    summary: "Applies when the Agenda next plans future dates. Use 15-minute increments.",
+    fields: (Object.keys(restSettingLabels) as (keyof typeof restSettingLabels)[]).map((key) => ({
+      key,
+      label: restSettingLabels[key],
+      type: "number",
+      value: settings[key],
+      min: 0,
+      max: restFlexibilityLimits[key],
+      step: REST_TIMING_STEP,
+    })),
+    related: [],
+    source: [],
+    actions: [{ id: "correct", label: "Modify" }],
+  };
+}
+
+export function applyRestSettingsRepair(state: VillageState, residentId: string, values: Record<string, RepairValue>) {
+  const agenda = state.villagers.find((resident) => resident.characterId === residentId)?.agenda;
+  if (!agenda) throw conflict("This person's Agenda changed.");
+  const settings = readRestFlexibility(values);
+  if (!settings) {
+    const field = Object.keys(restSettingLabels).find((key) => Number(values[key]) % REST_TIMING_STEP !== 0);
+    throw repairFieldError(field ?? "timingMinutes", "Use 15-minute increments within the allowed range.");
+  }
+  agenda.restFlexibility = settings;
+}
 
 export function routineRepairRecord(resident: VillageVillager): RepairRecord | undefined {
   const agenda = resident.agenda;

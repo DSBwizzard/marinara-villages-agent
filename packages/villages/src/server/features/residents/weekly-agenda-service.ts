@@ -18,6 +18,11 @@ import {
   sleepingAgendaLabel,
 } from "../../domain/rules/agenda-flexibility.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
+import {
+  defaultRestFlexibility,
+  readRestFlexibility,
+  type RestFlexibility,
+} from "../../domain/rules/agenda-rest-profile.js";
 import { asRecord } from "../../domain/rules/coerce.js";
 import { continuityPreparationContext } from "../../domain/rules/continuity-library.js";
 import {
@@ -69,7 +74,9 @@ const SLEEP_STEP = "weekly-agenda-v7";
 const LEGACY_CARD_STEP = "weekly-agenda-v8";
 const CARD_STEP = "weekly-agenda-v9";
 const DAY_PLAN_STEP = "weekly-agenda-v10";
-const usesCharacterCard = (step: string) => step === LEGACY_CARD_STEP || step === CARD_STEP || step === DAY_PLAN_STEP;
+const REST_PROFILE_STEP = "weekly-agenda-v11";
+const usesCharacterCard = (step: string) =>
+  step === LEGACY_CARD_STEP || step === CARD_STEP || step === DAY_PLAN_STEP || step === REST_PROFILE_STEP;
 const inclusiveRest = (step: string) =>
   step === REST_STEP || step === BATCH_STEP || step === SLEEP_STEP || usesCharacterCard(step);
 const keyedWeek = (step: string) => step === KEYED_STEP || inclusiveRest(step);
@@ -89,6 +96,7 @@ type Input = {
     incarnation: string;
     generation?: string;
     generatedAt: string;
+    restFlexibility?: RestFlexibility;
     name: string;
     brief?: string;
     characterText?: string;
@@ -197,6 +205,7 @@ function captureWeek(
           incarnation: resident.incarnation,
           generation: resident.agendaGeneration,
           generatedAt: agenda.generatedAt,
+          ...(varyRest && agenda.restFlexibility ? { restFlexibility: { ...agenda.restFlexibility } } : {}),
           name: resident.cardSnapshot.name,
           brief: characterBrief(resident.cardSnapshot),
           characterText: snapshotContent(resident.cardSnapshot),
@@ -482,7 +491,7 @@ function readWeek(
     const setup = input.bootstrap ?? resident.setup;
     if (!setup) return undefined;
     const details = asRecord(input.bootstrap ? reply?.setup : asRecord(reply?.setup)[String(index + 1)]);
-    return prepareStarter(input.start, resident, details, setup.describe);
+    return prepareStarter(input.start, resident, details, setup.describe, step);
   });
   const choices = parseWeek(
     reply?.plans,
@@ -499,6 +508,7 @@ function prepareStarter(
   resident: Input["residents"][number],
   setup: Record<string, unknown>,
   describe: boolean,
+  step: string,
 ) {
   let base: ReturnType<typeof starterAgendaBase>;
   try {
@@ -511,6 +521,10 @@ function prepareStarter(
     throw error;
   }
   const { agenda, first } = base;
+  if (step === REST_PROFILE_STEP) {
+    const restFlexibility = readRestFlexibility(setup.restFlexibility);
+    if (restFlexibility) agenda.restFlexibility = restFlexibility;
+  }
   const requested = new Set(resident.slots.map(({ date }) => date));
   const days = Array.from({ length: AGENDA_WEEK_DAYS }, (_, offset) => shiftAgendaDate(first, offset));
   const slots = days.flatMap((date) =>
@@ -801,12 +815,15 @@ export function createWeeklyAgenda(ports: {
             key === KEYED_STEP ||
             inclusiveRest(key ?? "")),
       );
+      const settingUpRoutine = !!input.bootstrap || input.residents.some((resident) => resident.setup);
       const step =
         legacy?.key ??
         (input.rebuildDays
           ? DAY_PLAN_STEP
           : input.residents.every((resident) => resident.characterText !== undefined)
-            ? CARD_STEP
+            ? settingUpRoutine
+              ? REST_PROFILE_STEP
+              : CARD_STEP
             : SLEEP_STEP);
       const model = await ports.models().resolveForRequest({ connectionId: await ports.connection("system") });
       const count = input.residents.reduce((sum, resident) => sum + resident.slots.length, 0);
@@ -833,7 +850,7 @@ export function createWeeklyAgenda(ports: {
               : []),
             ...(input.residents.some(({ places }) => places.some(({ restrictedZones }) => restrictedZones?.length))
               ? [
-                  step === CARD_STEP || step === DAY_PLAN_STEP
+                  step === CARD_STEP || step === DAY_PLAN_STEP || step === REST_PROFILE_STEP
                     ? "A place may list numbered restricted Zones. Use [observable activity label, place number, restricted Zone number] for intentional trespass with a concrete purpose. Judge their willingness from the behavior and goals described in the resident's card. If unauthorized entry is an established habit or pursuit, several visits in a week can fit, each with its own purpose or a different step toward the same goal. For a resident who usually respects these boundaries, favor lawful activities. Plan an exception only when a compelling situation already present gives them a reason to cross. This schedules only their presence and activity. Leave access, detection and outcomes to the game."
                     : "A place may list numbered restricted Zones. Use [observable activity label, place number, restricted Zone number] only for an intentional trespass that makes sense for this resident and their circumstances. Use sparingly. This schedules only their presence and activity, without establishing access, detection or outcomes.",
                 ]
@@ -849,6 +866,11 @@ export function createWeeklyAgenda(ports: {
             ...(step === SLEEP_STEP || usesCharacterCard(step)
               ? [
                   "When setup is supplied for a resident who normally sleeps, record their regular sleep window as kind 'sleep'. Use kind 'other' for fixed non-sleep rest only. Keep naps and ordinary breaks in dated plans.",
+                ]
+              : []),
+            ...(step === REST_PROFILE_STEP
+              ? [
+                  "In each setup with fixed rest, optionally add restFlexibility {timingMinutes, shorterMinutes, longerMinutes}. Use multiples of 15. These are deviations from each usual rest window: each endpoint can move by up to timingMinutes (0–180), and the whole rest can be shorter by up to shorterMinutes or longer by up to longerMinutes (0–240 each). Default to 30, 60 and 60 when the card gives no reason to differ. Tighter limits suit a regular sleeper or timed recharge. Give explicitly erratic sleepers more room and allow asymmetric durations where appropriate. Use the character's own habits and physiology.",
                 ]
               : []),
             (step === REST_STEP || ((step === SLEEP_STEP || usesCharacterCard(step)) && input.bootstrap)
@@ -1035,6 +1057,8 @@ export function createWeeklyAgenda(ports: {
             : sameResident(row, plan),
         );
         if (resident?.agenda) {
+          // Use the limits captured with the offered slots, even if Repair changed them since then.
+          const restFlexibility = readRestFlexibility(plan.restFlexibility) ?? defaultRestFlexibility;
           if (input.coverage || (input.weekActionId === undefined && resident.agenda.calendarVersion === 1)) {
             const today = agendaDateKey(now);
             const todayAfter = now.getHours() * 60 + now.getMinutes();
@@ -1046,6 +1070,7 @@ export function createWeeklyAgenda(ports: {
               preserveDate,
               rebuild: input.rebuildDays,
               varyRest: input.varyRest,
+              restFlexibility,
               todayAfter,
               onSettledDate: (date) => placed.add(date),
             });
@@ -1075,6 +1100,7 @@ export function createWeeklyAgenda(ports: {
               preserveThrough: preparedAgendaThrough(resident.agenda),
               rebuild: input.rebuildDays,
               varyRest: input.varyRest,
+              restFlexibility,
             });
           } else {
             const probe = { ...resident, agenda: structuredClone(resident.agenda) };
@@ -1082,6 +1108,7 @@ export function createWeeklyAgenda(ports: {
             applyWeeklyAgenda(state, probe, now, plan.slots, result[index]!, {
               rebuild: input.rebuildDays,
               varyRest: input.varyRest,
+              restFlexibility,
               onSettledDate: (date) => placed.add(date),
             });
             if (

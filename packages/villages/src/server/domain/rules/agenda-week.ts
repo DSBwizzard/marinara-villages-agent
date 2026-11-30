@@ -102,6 +102,12 @@ export function completeAgendaWeek(
               ...(row.restKind === "sleep" || row.restKind === "other" || row.restKind === "nap"
                 ? { restKind: row.restKind }
                 : {}),
+              ...(typeof row.restOriginMinute === "number" &&
+              Number.isInteger(row.restOriginMinute) &&
+              row.restOriginMinute >= 0 &&
+              row.restOriginMinute < 1440
+                ? { restOriginMinute: row.restOriginMinute }
+                : {}),
               zoneId: typeof row.zoneId === "string" ? row.zoneId : undefined,
               ...(row.exactZone === true && venueId && typeof row.zoneId === "string" && row.zoneId
                 ? { exactZone: true as const }

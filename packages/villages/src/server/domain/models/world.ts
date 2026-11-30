@@ -10,6 +10,7 @@ export type VillageAgenda = {
   recentChanges?: import("../decoding/agenda-codec.js").AgendaChange[];
   plannedDays?: Record<string, VillageAgendaBlock[]>;
   datedRestDays?: string[];
+  restFlexibility?: import("../rules/agenda-rest-profile.js").RestFlexibility;
   manualWeek?: { actionId: string; through: string; from?: string };
   weeklyFrom?: string;
   starterWeekFrom?: string;
@@ -44,6 +45,8 @@ export type AgendaPurpose = "ordinary" | "rest" | "work" | "repair" | "unplanned
 
 export type VillageAgendaBlock = {
   restKind?: "sleep" | "other" | "nap";
+  /** Usual start minute of this dated rest fragment, even when it shifts clear of the usual window. */
+  restOriginMinute?: number;
   purpose?: AgendaPurpose;
   essential?: boolean;
   commitmentId?: string;

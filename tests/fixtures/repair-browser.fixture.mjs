@@ -463,7 +463,7 @@ export async function repairBrowserFixture(browser, width = 1440, height = 900, 
           : topic === "all"
             ? [world, ...localMemories]
             : section === "agenda"
-              ? agenda
+              ? [...agenda, ...(options.records ?? []).filter((record) => record.id.startsWith('["rest-settings",'))]
               : section === "relationships"
                 ? person === "player"
                   ? [

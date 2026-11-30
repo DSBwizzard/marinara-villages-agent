@@ -2,13 +2,21 @@ import type { VillageAgenda, VillageAgendaBlock } from "../models/world.js";
 import { calendarAt, calendarDate } from "../../../shared/helpers/zoned-date.js";
 import { agendaDateKey, ordinaryAgendaBlocksFor } from "./agenda-week.js";
 import { fixedRestAgendaBlock } from "./agenda-flexibility.js";
+import { defaultRestFlexibility, REST_TIMING_STEP, type RestFlexibility } from "./agenda-rest-profile.js";
 import { hashString, VILLAGE_WEEKDAYS } from "./village-clock.js";
 
 const dayLength = 1440;
-const offsets = [0, -15, 15, -30, 30];
 type Interval = Pick<VillageAgendaBlock, "startMinute" | "endMinute">;
-type RestDay = { date: Date; key: string; fixed: Interval[]; rest: VillageAgendaBlock[] };
+type RestDay = {
+  date: Date;
+  key: string;
+  fixed: Interval[];
+  rest: VillageAgendaBlock[];
+  priorByStart: Map<number, VillageAgendaBlock>;
+};
 type CanUseRest = (date: Date, rest: readonly VillageAgendaBlock[]) => boolean;
+type RestPart = { day: RestDay; template: VillageAgendaBlock };
+type RestMove = { parts: RestPart[]; first: VillageAgendaBlock; ordinaryEnd: number };
 
 function overlaps(a: Interval, b: Interval) {
   return a.startMinute < b.endMinute && b.startMinute < a.endMinute;
@@ -40,25 +48,118 @@ function restKind(block: VillageAgendaBlock) {
     : "sleep";
 }
 
+function priorRests(rest: readonly VillageAgendaBlock[], templates: readonly VillageAgendaBlock[]) {
+  const matched = new Map<number, VillageAgendaBlock>();
+  for (const template of templates) {
+    const block = rest.find(
+      (part) => part.restOriginMinute === template.startMinute && restKind(part) === restKind(template),
+    );
+    if (block) matched.set(template.startMinute, block);
+  }
+  // Pair older windows one-to-one. Adjacent short rests could move clear of their usual hours.
+  const legacy = rest.filter((block) => block.restOriginMinute === undefined);
+  const usual = templates.filter((template) => !matched.has(template.startMinute));
+  const distance = (block: VillageAgendaBlock, template: VillageAgendaBlock) => {
+    const start = Math.abs(block.startMinute - template.startMinute);
+    const end = Math.abs(block.endMinute - template.endMinute);
+    return overlaps(block, template) || Math.max(start, end) <= defaultRestFlexibility.timingMinutes
+      ? start + end
+      : Infinity;
+  };
+  for (const kind of new Set(usual.map(restKind))) {
+    const blocks = legacy.filter((block) => restKind(block) === kind);
+    const periods = usual.filter((block) => restKind(block) === kind);
+    if (
+      blocks.length === periods.length &&
+      periods.every((period, index) => distance(blocks[index]!, period) < Infinity)
+    ) {
+      for (const [index, period] of periods.entries()) matched.set(period.startMinute, blocks[index]!);
+      continue;
+    }
+    const pairs = periods.flatMap((period) =>
+      blocks.map((block) => ({ period, block, distance: distance(block, period) })),
+    );
+    const used = new Set<VillageAgendaBlock>();
+    for (const { period, block, distance } of pairs.sort((a, b) => a.distance - b.distance)) {
+      if (Number.isFinite(distance) && !matched.has(period.startMinute) && !used.has(block)) {
+        matched.set(period.startMinute, block);
+        used.add(block);
+      }
+    }
+  }
+  return matched;
+}
+
+function fitsDuration(duration: number, usual: number, flexibility: RestFlexibility) {
+  return (
+    duration >= Math.max(Math.min(usual, 60), usual - flexibility.shorterMinutes) &&
+    duration <= usual + flexibility.longerMinutes
+  );
+}
+
+function outsideFlexibility({ parts, first, ordinaryEnd }: RestMove, flexibility: RestFlexibility) {
+  const start = parts[0]!.day.priorByStart.get(first.startMinute)?.startMinute;
+  const last = parts.at(-1)!;
+  const end = last.day.priorByStart.get(last.template.startMinute)?.endMinute;
+  if (start === undefined || end === undefined) return false;
+  const actualEnd = end + (parts.length === 2 ? dayLength : 0);
+  return (
+    Math.abs(start - first.startMinute) > flexibility.timingMinutes ||
+    Math.abs(actualEnd - ordinaryEnd) > flexibility.timingMinutes ||
+    !fitsDuration(actualEnd - start, ordinaryEnd - first.startMinute, flexibility)
+  );
+}
+
+// Reset movable windows together when tighter limits make their old positions unsuitable.
+function rebaseRest(moves: RestMove[], canUseRest: CanUseRest) {
+  const candidates = new Set(moves);
+  const days = new Set(moves.flatMap(({ parts }) => parts.map(({ day }) => day)));
+  while (candidates.size) {
+    const rebased = new Map<RestDay, { retained: VillageAgendaBlock[]; templates: VillageAgendaBlock[] }>();
+    const rejected = new Set<RestMove>();
+    for (const day of days) {
+      const edits = [...candidates].flatMap((move) =>
+        move.parts.filter((part) => part.day === day).map(({ template }) => ({ move, template })),
+      );
+      if (!edits.length) continue;
+      const replaced = new Set(edits.map(({ template }) => day.priorByStart.get(template.startMinute)));
+      const retained = day.rest.filter((block) => !replaced.has(block));
+      const obstacles = [...day.fixed, ...retained];
+      const blocked = edits.filter(({ template }) => obstacles.some((block) => overlaps(block, template)));
+      if (blocked.length) {
+        for (const { move } of blocked) rejected.add(move);
+        continue;
+      }
+      const templates = edits.map(({ template }) => ({ ...template, restOriginMinute: template.startMinute }));
+      if (!canUseRest(day.date, [...retained, ...templates])) {
+        for (const { move } of edits) rejected.add(move);
+        continue;
+      }
+      rebased.set(day, { retained, templates });
+    }
+    if (rejected.size) {
+      for (const move of rejected) candidates.delete(move);
+      continue;
+    }
+    for (const [day, { retained, templates }] of rebased) {
+      day.rest = [...retained, ...templates].sort((a, b) => a.startMinute - b.startMinute);
+      for (const template of templates) day.priorByStart.set(template.startMinute, template);
+    }
+    return;
+  }
+}
+
 function setRestTimes(
-  days: RestDay[],
-  index: number,
-  first: VillageAgendaBlock,
-  next: VillageAgendaBlock | undefined,
+  { parts, first, ordinaryEnd }: RestMove,
   seed: string,
   canUseRest: CanUseRest,
+  flexibility: RestFlexibility,
+  offsets: number[],
 ) {
-  const day = days[index];
-  const following = days[index + 1];
-  if (!day || (next && !following)) return;
-  const parts = [{ day, template: first }, ...(next && following ? [{ day: following, template: next }] : [])];
-  const ordinaryEnd = next ? next.endMinute + dayLength : first.endMinute;
   const duration = ordinaryEnd - first.startMinute;
   // Compare the whole interval before updating either side of midnight.
-  const baselineParts = parts.map(({ day: date, template }) =>
-    date.rest.find((block) => restKind(block) === restKind(template) && overlaps(block, template)),
-  );
-  const origin = hashString(seed + ":" + day.key + ":" + first.startMinute);
+  const baselineParts = parts.map(({ day: date, template }) => date.priorByStart.get(template.startMinute));
+  const origin = hashString(seed + ":" + parts[0]!.day.key + ":" + first.startMinute);
   for (let attempt = 0; attempt < offsets.length ** 2; attempt++) {
     const variant = (origin + attempt) % offsets.length ** 2;
     const start = first.startMinute + offsets[variant % offsets.length]!;
@@ -66,12 +167,13 @@ function setRestTimes(
     if (
       start < 0 ||
       start >= dayLength ||
-      end - start < Math.min(duration, 60) ||
-      (next ? end <= dayLength || end > 2 * dayLength : end > dayLength)
+      !fitsDuration(end - start, duration, flexibility) ||
+      (parts.length === 2 ? end <= dayLength || end > 2 * dayLength : end > dayLength)
     )
       continue;
     const windows = parts.map(({ template }, slice) => ({
       ...template,
+      restOriginMinute: template.startMinute,
       startMinute: slice ? 0 : start,
       endMinute: slice ? end - dayLength : Math.min(end, dayLength),
     }));
@@ -96,8 +198,17 @@ function setRestTimes(
 }
 
 /** Apply date-seeded variation to the resident's established rest before filling activity slots. */
-export function planDatedRest(agenda: VillageAgenda, days: readonly Date[], seed: string, canUseRest: CanUseRest) {
+export function planDatedRest(
+  agenda: VillageAgenda,
+  days: readonly Date[],
+  seed: string,
+  canUseRest: CanUseRest,
+  flexibility: RestFlexibility,
+) {
   if (!days.length) return new Map<string, VillageAgendaBlock[]>();
+  const offsets = [0];
+  for (let shift = REST_TIMING_STEP; shift <= flexibility.timingMinutes; shift += REST_TIMING_STEP)
+    offsets.push(-shift, shift);
   const dayKey = agendaDateKey;
   const editable = new Set(
     days
@@ -136,8 +247,10 @@ export function planDatedRest(agenda: VillageAgenda, days: readonly Date[], seed
           rest.push(template);
       }
     }
-    return { date, key, fixed, rest: rest.sort((a, b) => a.startMinute - b.startMinute) };
+    rest.sort((a, b) => a.startMinute - b.startMinute);
+    return { date, key, fixed, rest, priorByStart: priorRests(rest, templates[index]!) };
   });
+  const moves: RestMove[] = [];
   for (const [index, blocks] of templates.entries()) {
     if (!editable.has(plans[index]!.key)) continue;
     for (const block of blocks) {
@@ -152,9 +265,15 @@ export function planDatedRest(agenda: VillageAgenda, days: readonly Date[], seed
             )
           : undefined;
       if (next && !editable.has(plans[index + 1]!.key)) continue;
-      setRestTimes(plans, index, block, next, seed, canUseRest);
+      moves.push({
+        first: block,
+        ordinaryEnd: next ? next.endMinute + dayLength : block.endMinute,
+        parts: [{ day: plans[index]!, template: block }, ...(next ? [{ day: plans[index + 1]!, template: next }] : [])],
+      });
     }
   }
+  if (moves.some((move) => outsideFlexibility(move, flexibility))) rebaseRest(moves, canUseRest);
+  for (const move of moves) setRestTimes(move, seed, canUseRest, flexibility, offsets);
   return new Map(
     plans.flatMap(({ key, rest }, index) =>
       editable.has(key) && JSON.stringify(rest) !== before[index] ? [[key, rest] as const] : [],

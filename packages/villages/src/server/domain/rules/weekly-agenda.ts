@@ -24,6 +24,7 @@ import { canOccupyZone, resolveVenueZone, venueZones, zoneClosed } from "./venue
 import { hashString, VILLAGE_WEEKDAYS } from "./village-clock.js";
 import { conflict } from "./errors.js";
 import { fixedDayCommitment, planDatedRest, scheduledRest } from "./agenda-rest.js";
+import { defaultRestFlexibility, type RestFlexibility } from "./agenda-rest-profile.js";
 
 export { AGENDA_WEEK_DAYS, agendaReadyOn };
 const dayParts = [360, 720, 1020, 1440];
@@ -220,12 +221,18 @@ export function weeklyAgendaSlots(
 
 export type WeeklyAgendaSlot = ReturnType<typeof weeklyAgendaSlots>[number];
 
-export function weeklyRestPlans(agenda: VillageAgenda, days: readonly Date[], residentId: string) {
+export function weeklyRestPlans(
+  agenda: VillageAgenda,
+  days: readonly Date[],
+  residentId: string,
+  restFlexibility = agenda.restFlexibility ?? defaultRestFlexibility,
+) {
   return planDatedRest(
     agenda,
     days,
     residentId,
     (date, rest) => weeklyAgendaSlots(agenda, date, residentId, true, 0, rest).length > 0,
+    restFlexibility,
   );
 }
 
@@ -367,6 +374,7 @@ export function applyWeeklyAgenda(
     preserveDate,
     rebuild = false,
     varyRest = false,
+    restFlexibility,
   }: {
     preserveThrough?: string;
     todayAfter?: number;
@@ -374,6 +382,7 @@ export function applyWeeklyAgenda(
     preserveDate?: (date: string) => boolean;
     rebuild?: boolean;
     varyRest?: boolean;
+    restFlexibility?: RestFlexibility;
   } = {},
 ): number {
   const agenda = resident.agenda;
@@ -388,6 +397,7 @@ export function applyWeeklyAgenda(
           .map((key) => calendarAt(now, key, 720))
           .filter((date) => weeklyAgendaSlots(agenda, date, resident.characterId, rebuild).length > 0),
         resident.characterId,
+        restFlexibility,
       )
     : undefined;
   let placed = 0;

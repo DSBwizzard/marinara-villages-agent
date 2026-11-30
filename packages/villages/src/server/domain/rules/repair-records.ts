@@ -21,7 +21,14 @@ import { memoryHash, memoryRequire, memoryString, memoryTimestamp } from "./memo
 import { continuityRepairEntries, changeContinuityMemory } from "./continuity-library.js";
 import { continuityActor } from "./continuity-actors.js";
 import { continuityHolderKey, continuityVersionId, protectContinuity } from "./continuity.js";
-import { agendaRepairRecords, applyAgendaRepair, routineRepairRecord, applyRoutineRepair } from "./repair-agenda.js";
+import {
+  agendaRepairRecords,
+  applyAgendaRepair,
+  applyRestSettingsRepair,
+  applyRoutineRepair,
+  restSettingsRepairRecord,
+  routineRepairRecord,
+} from "./repair-agenda.js";
 import { homeRepairRecords, applyHomeRepair } from "./repair-homes.js";
 import { venueResidentIds, venueSleepers } from "./venue-model.js";
 import { changeRoomOwner } from "./residence-move.js";
@@ -537,6 +544,8 @@ export function worldRepairRecords(
     );
     if ("agenda" in person && (!personId || personId === id)) {
       records.push(...agendaRepairRecords(state, person, at));
+      const rest = restSettingsRepairRecord(person);
+      if (rest) records.push(rest);
       const routine = routineRepairRecord(person);
       if (routine) records.push(routine);
     }
@@ -929,6 +938,10 @@ export function applyWorldRepair(state: VillageState, record: RepairRecord, requ
   const values = inputValues(record, request),
     [kind, id, sub, actor] = repairParts(record.id);
   const str = (key: string) => String(values[key] ?? "");
+  if (kind === "rest-settings") {
+    applyRestSettingsRepair(state, id, values);
+    return;
+  }
   if (kind === "routine") {
     normalizeVillageMutation(state, () => applyRoutineRepair(state, record, values, request.action, at), {
       now: () => new Date(at),

@@ -168,6 +168,21 @@ await runCase("repair/agenda", async () => {
   assert.ok((await f.api.list("people", "", 0, person.id, "details")).records.every((row) => !row.agendaDay));
   assert.ok((await f.api.list("all", "Aqua Agenda")).records.some((row) => row.id === dates[1]!.id));
   const [record, neighbor] = dates.slice(1, 3);
+  const restSettings = agendaRecords.find(({ id }) => id === repairId("rest-settings", person.id))!;
+  assert.deepEqual(
+    restSettings.fields.map(({ value }) => value),
+    [30, 60, 60],
+  );
+  const restUpdate = edit(restSettings.id, { timingMinutes: 180, shorterMinutes: 0, longerMinutes: 90 }, "rest-update");
+  await assert.rejects(() => f.prepare({ ...restUpdate, values: { ...restUpdate.values, timingMinutes: 179 } }), {
+    code: "repair-field:timingMinutes",
+  });
+  const restReview = await f.prepare(restUpdate);
+  assert.equal(restReview.changes.length, 3);
+  await f.api.apply(restReview.id, restReview.token);
+  f.reopen();
+  assert.deepEqual((await f.read()).villagers[0]!.agenda!.restFlexibility, restUpdate.values);
+  assert.deepEqual((await f.api.inspect(neighbor!.id, person.id)).source, neighbor!.source);
   const start = (await f.read()).villagers[0]!.agenda!;
   const plan = await f.prepare({
     ...edit(record!.id, { "activity:0": "Arranging tools" }, "edit-day"),

@@ -569,6 +569,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     const booked = previous ? bookedAgendaDays(previous, now) : {};
     villager.agenda = {
       ...agenda,
+      ...(previous?.restFlexibility ? { restFlexibility: previous.restFlexibility } : {}),
       calendarVersion: 1,
       recentChanges: previous?.recentChanges,
       plannedDays: rebuildActionId

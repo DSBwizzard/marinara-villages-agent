@@ -1820,6 +1820,15 @@ export function RepairPage({
                   }}
                   renderDayAction={(day) => (
                     <>
+                      {c.records.some((r) => r.id === JSON.stringify(["rest-settings", c.person?.id])) ? (
+                        <button
+                          type="button"
+                          disabled={c.busy}
+                          onClick={() => void c.open(JSON.stringify(["rest-settings", c.person?.id]))}
+                        >
+                          Rest settings
+                        </button>
+                      ) : null}
                       {c.records.some((r) => r.id === JSON.stringify(["routine", c.person?.id])) ? (
                         <button
                           type="button"

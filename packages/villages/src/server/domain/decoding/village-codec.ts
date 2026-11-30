@@ -1,5 +1,6 @@
 import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
 import { readAgendaPurpose } from "../rules/agenda-flexibility.js";
+import { readRestFlexibility } from "../rules/agenda-rest-profile.js";
 import { VillagesRequestError } from "../rules/errors.js";
 import { readResidenceAgreement } from "../rules/residence-agreement.js";
 import { readLoreUse } from "../../../shared/helpers/lore.js";
@@ -415,6 +416,8 @@ function coerceAgenda(value: unknown, preserveCapturedAgenda: boolean): VillageA
     generatedAt: asIsoString(raw.generatedAt) ?? "",
   };
   const fallback = workingAgendaWeek();
+  const restFlexibility = readRestFlexibility(raw.restFlexibility);
+  if (restFlexibility) agenda.restFlexibility = restFlexibility;
   if (raw.calendarVersion === 1) agenda.calendarVersion = 1;
   agenda.week = completeAgendaWeek(raw.week, fallback);
   if (raw.repairedWeek)

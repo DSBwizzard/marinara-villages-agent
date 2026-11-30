@@ -537,6 +537,95 @@ await runCase("weekly-agenda/dated-rest", () => {
   const robot = profile([{ kind: "other", label: "Recharging", startMinute: 720, endMinute: 780 }]);
   const charge = [...weeklyRestPlans(robot, days, "robot").values()].flat();
   assert(charge.length && charge.every((b) => b.restKind === "other" && b.activity === "Recharging"));
+  const admittedFlexibility = { timingMinutes: 180, shorterMinutes: 0, longerMinutes: 0 };
+  robot.restFlexibility = admittedFlexibility;
+  const wide = weeklyRestPlans(robot, days, seed);
+  const recharging = [...wide.values()].flat();
+  assert(recharging.every((b) => b.endMinute - b.startMinute === 60));
+  assert(recharging.some((b) => b.endMinute <= 720 || b.startMinute >= 780));
+  resident.agenda = robot;
+  const robotSlots = days.flatMap((day) => weeklyAgendaSlots(robot, day, seed, true, 0, wide.get(agendaDateKey(day))));
+  robot.restFlexibility = { timingMinutes: 0, shorterMinutes: 0, longerMinutes: 0 };
+  applyWeeklyAgenda(
+    world,
+    resident,
+    new ZonedDate(when, "UTC"),
+    robotSlots,
+    robotSlots.map(() => ({ activity: "Inspect components", venueId: "" })),
+    { rebuild: true, varyRest: true, restFlexibility: admittedFlexibility },
+  );
+  const repairedRobot = coerceVillageState(JSON.parse(JSON.stringify(world))).villagers[0]!.agenda!;
+  assert.deepEqual(repairedRobot.restFlexibility, robot.restFlexibility);
+  assert(
+    Object.values(repairedRobot.plannedDays!).some((blocks) =>
+      blocks.some((b) => b.restOriginMinute === 720 && (b.endMinute <= 720 || b.startMinute >= 780)),
+    ),
+  );
+  const fixedCharge = weeklyRestPlans(repairedRobot, days, seed);
+  assert(fixedCharge.size > 0);
+  for (const day of days) {
+    const key = agendaDateKey(day);
+    const blocks = fixedCharge.get(key) ?? agendaBlocksFor(repairedRobot, day).filter((b) => b.restKind === "other");
+    assert.deepEqual(
+      blocks.map(({ startMinute, endMinute }) => [startMinute, endMinute]),
+      [[720, 780]],
+      key,
+    );
+  }
+  const variableBat = profile([{ kind: "sleep", startMinute: 360, endMinute: 840 }]);
+  variableBat.restFlexibility = { timingMinutes: 180, shorterMinutes: 120, longerMinutes: 30 };
+  const sleep = ["bat", "second-bat", "third-bat"].flatMap((id) =>
+    [...weeklyRestPlans(variableBat, days, id).values()].flat(),
+  );
+  assert(sleep.some((b) => Math.abs(b.startMinute - 360) > 30 || Math.abs(b.endMinute - 840) > 30));
+  const lengths = sleep.map((b) => b.endMinute - b.startMinute);
+  assert(lengths.every((length) => length >= 360 && length <= 510));
+  assert(lengths.some((length) => length < 480));
+  assert(lengths.some((length) => length > 480));
+  const adjacent = profile([
+    { kind: "sleep", startMinute: 60, endMinute: 75 },
+    { kind: "sleep", startMinute: 75, endMinute: 90 },
+  ]);
+  const usual = adjacent.week!["Wednesday"]!.filter((block) => block.restKind);
+  adjacent.datedRestDays = [tomorrow];
+  adjacent.plannedDays = {
+    [tomorrow]: [
+      { ...usual[0]!, startMinute: 30, endMinute: 45 },
+      { ...usual[1]!, startMinute: 60, endMinute: 75 },
+    ],
+  };
+  adjacent.restFlexibility = { timingMinutes: 0, shorterMinutes: 0, longerMinutes: 0 };
+  assert.deepEqual(
+    weeklyRestPlans(adjacent, days, "legacy6")
+      .get(tomorrow)
+      ?.map(({ startMinute, endMinute }) => [startMinute, endMinute]),
+    [
+      [60, 75],
+      [75, 90],
+    ],
+  );
+  const crossed = profile([
+    { kind: "sleep", startMinute: 60, endMinute: 120 },
+    { kind: "sleep", startMinute: 150, endMinute: 210 },
+  ]);
+  const crossedUsual = crossed.week!["Wednesday"]!.filter((block) => block.restKind);
+  crossed.datedRestDays = [tomorrow];
+  crossed.plannedDays = {
+    [tomorrow]: [
+      { ...crossedUsual[1]!, startMinute: 30, endMinute: 90, restOriginMinute: 150 },
+      { ...crossedUsual[0]!, startMinute: 150, endMinute: 210, restOriginMinute: 60 },
+    ],
+  };
+  crossed.restFlexibility = adjacent.restFlexibility;
+  assert.deepEqual(
+    weeklyRestPlans(crossed, days, "wide1")
+      .get(tomorrow)
+      ?.map(({ startMinute, endMinute }) => [startMinute, endMinute]),
+    [
+      [60, 120],
+      [150, 210],
+    ],
+  );
   assert.equal(weeklyRestPlans(profile([]), days, "no-rest").size, 0);
   const split = profile([
     { kind: "sleep", startMinute: 60, endMinute: 240 },

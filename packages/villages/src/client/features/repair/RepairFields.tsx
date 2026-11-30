@@ -351,7 +351,7 @@ export function RepairFieldControl({
             type="number"
             min={field.min}
             max={field.max}
-            step={isScore ? 1 : "any"}
+            step={field.step ?? (isScore ? 1 : "any")}
             value={String(value)}
             disabled={disabled}
             aria-invalid={!!error}
