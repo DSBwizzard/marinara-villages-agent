@@ -189,6 +189,7 @@ await withBrowser(browser, async () => {
               message: input.message,
               mode: input.mode,
               targetId: input.targetId,
+              ...(input.sayLength === undefined ? {} : { sayLength: input.sayLength }),
               ...(input.contact ? { contact: input.contact } : {}),
             },
           };

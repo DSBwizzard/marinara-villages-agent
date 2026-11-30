@@ -300,6 +300,7 @@ export function RoomPanel({
   const memoryCloseRef = useRef<HTMLButtonElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const actionRef = useRef<HTMLTextAreaElement | null>(null);
+  const [actionOpen, setActionOpen] = useState(false);
   const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const historyRef = useRef<HTMLDivElement | null>(null);
   const transcriptTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -639,6 +640,7 @@ export function RoomPanel({
   const canRetryReply = canCompose && !canReadNext && !historyOpen && !busy && !!room.retryReply && !!onRetryReply;
   const canSend = canCompose && !historyOpen && !busy && !contactRecovery && !agendaWaiting;
   const { say, action } = sceneComposerParts(draft, draftSayLength);
+  const showAction = canCompose && (actionOpen || !!action);
   const spoken = sceneSpokenSpans(say);
   const editComposer = (say: string, action: string) => {
     const { message, sayLength } = sceneComposerMessage(say, action);
@@ -667,7 +669,7 @@ export function RoomPanel({
 
   useLayoutEffect(() => {
     resizeComposer();
-  }, [canCompose, draft, resizeComposer]);
+  }, [canCompose, draft, resizeComposer, showAction]);
 
   useEffect(() => {
     const frame = composerRef.current?.parentElement;
@@ -685,6 +687,7 @@ export function RoomPanel({
   const submitComposer = () => {
     if (!canSend || !draft.trim()) return;
     setActionsView(null);
+    setActionOpen(false);
     onSend();
   };
 
@@ -1413,7 +1416,7 @@ export function RoomPanel({
                 </button>
               </div>
             ) : null}
-            {spoken.length ? (
+            {canCompose && spoken.length ? (
               <p className={`${ELEMENT_TAG}-scene-spoken-preview`}>
                 Spoken {spoken.map(({ text }) => `“${text}”`).join(" ")}
               </p>
@@ -1440,6 +1443,19 @@ export function RoomPanel({
                   placeholder="Start a line with quotes to speak"
                   aria-label={`Message at ${room.placeName}`}
                 />
+                <button
+                  type="button"
+                  className={`${ELEMENT_TAG}-scene-do-toggle`}
+                  aria-expanded={showAction}
+                  aria-controls={`${room.id}-do`}
+                  disabled={!canCompose}
+                  onClick={() => {
+                    if (action) actionRef.current?.focus();
+                    else setActionOpen(!showAction);
+                  }}
+                >
+                  Do
+                </button>
                 <button
                   type="button"
                   className={`${ELEMENT_TAG}-chat-send`}
@@ -1491,26 +1507,28 @@ export function RoomPanel({
                 Done
               </button>
             </div>
-            <div className={`${ELEMENT_TAG}-chat-input ${ELEMENT_TAG}-scene-action-input`}>
-              <label htmlFor={`${room.id}-do`}>Do</label>
-              <textarea
-                autoComplete="off"
-                ref={actionRef}
-                id={`${room.id}-do`}
-                className={`${ELEMENT_TAG}-textarea`}
-                rows={1}
-                value={action}
-                disabled={!canCompose}
-                onChange={(event) => editComposer(say, event.target.value)}
-                onKeyDown={(event) => {
-                  if (shouldSubmitVenueKey(event.key, event.shiftKey, event.nativeEvent.isComposing, sendOnEnter)) {
-                    event.preventDefault();
-                    submitComposer();
-                  }
-                }}
-                placeholder="Describe what you try"
-              />
-            </div>
+            {showAction ? (
+              <div className={`${ELEMENT_TAG}-chat-input ${ELEMENT_TAG}-scene-action-input`}>
+                <textarea
+                  autoComplete="off"
+                  ref={actionRef}
+                  id={`${room.id}-do`}
+                  className={`${ELEMENT_TAG}-textarea`}
+                  rows={1}
+                  value={action}
+                  disabled={!canCompose}
+                  onChange={(event) => editComposer(say, event.target.value)}
+                  onKeyDown={(event) => {
+                    if (shouldSubmitVenueKey(event.key, event.shiftKey, event.nativeEvent.isComposing, sendOnEnter)) {
+                      event.preventDefault();
+                      submitComposer();
+                    }
+                  }}
+                  aria-label="Do"
+                  placeholder="Describe what you try"
+                />
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>

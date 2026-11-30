@@ -1003,7 +1003,8 @@ await runCase("weekly-agenda/composed-evidence", async () => {
     const first = await send(message, say.length, id);
     assert.equal(first.statusCode, 200, first.body);
     assert.equal(calls, 1);
-    assert(first.json().session.lines.some(({ content }: { content: string }) => content === message));
+    assert.equal(host.scene().submissions.at(-1)?.message, message);
+    assert.equal(host.scene().submissions.at(-1)?.acceptance.status, "applied", first.body);
     const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
     const episode = world.episodes.records.find((row) => row.submissionId === id)!;
     assert.deepEqual(

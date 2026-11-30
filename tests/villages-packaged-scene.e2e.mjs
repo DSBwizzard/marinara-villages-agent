@@ -182,9 +182,15 @@ await withBrowser({ close: server.stop }, async () => {
       assert(asideBox && mainBox && asideBox.y + asideBox.height <= mainBox.y);
     }
     await expect(composer).toBeVisible();
-    await composer.fill("Hello from browser");
+    const say = '"Hello from browser!" I hope she did not see the key.';
+    await composer.fill(say);
+    await expect(page.getByText("Spoken “Hello from browser!”", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Do", exact: true }).click();
+    await page.getByRole("textbox", { name: "Do", exact: true }).fill("I look at the door.");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => turns.length).toBe(1);
+    assert.equal(turns[0].input.sayLength, say.length);
+    assert.equal(turns[0].input.message, say + "\n\nI look at the door.");
     assert.equal(server.calls(), 1, "one combined GM response");
     const main = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === mainText);
     const aside = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === asideText);

@@ -47,7 +47,9 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
 .${tag}-scene-opening-actions button { min-height: 44px; }
 .${tag}-room-screen .${tag}-chat-input { padding: .375rem .5rem; gap: .25rem; }
 .${tag}-room-screen .${tag}-chat-input > label { min-width: 2rem; font-size: .8rem; font-weight: 600; }
-.${tag}-scene-action-input { margin-top: .25rem; }
+.${tag}-scene-do-toggle { min-width: 2rem; min-height: 2rem; flex-shrink: 0; color: inherit; background: transparent; border: 0; border-radius: .5rem; font: inherit; font-size: .8rem; cursor: pointer; }
+.${tag}-scene-do-toggle[aria-expanded="true"] { background: var(--secondary); }
+.${tag}-room-screen[data-mobile="true"] .${tag}-scene-do-toggle { min-width: 44px; min-height: 44px; }
 .${tag}-scene-spoken-preview { margin: 0 0 .25rem; font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .${tag}-room-screen .${tag}-chat-input > .${tag}-textarea {
   height: auto; min-height: 0; max-height: 12.5rem; padding: 0; font-size: .875rem; line-height: 1.5;
