@@ -89,7 +89,8 @@ export async function readActiveSceneOwner(documents: Pick<CapabilityDocumentSto
 function storedContinuity(raw: unknown, scene: Record<string, any>) {
   if (raw === undefined) return undefined;
   memoryObject(raw, ["version", "seed", "setupAt", "capturedAt", "facts"]);
-  memoryObject(raw.facts, [...sceneContinuityFields, "worldPlaces"]);
+  // Older frozen Scenes can include the retired field. The Scene decoder only loads current authority.
+  memoryObject(raw.facts, [...sceneContinuityFields, "worldPlaces", "projects"]);
   memoryRequire(
     raw.version === 4 &&
       typeof raw.seed === "string" &&

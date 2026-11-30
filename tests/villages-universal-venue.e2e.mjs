@@ -32,7 +32,6 @@ await withBrowser(browser, async () => {
       localTime: night ? "20:00" : "12:00",
     });
     snapshot.isFounded = true;
-    snapshot.projects = [];
     const place = snapshot.settings.venues[0];
     let session = null;
     let holdZoneSave = false,
@@ -221,15 +220,8 @@ await withBrowser(browser, async () => {
       "Map",
       "Locations",
       "People",
-      "Projects",
       "More",
     ]);
-    await page
-      .getByRole("navigation", { name: "Village exploration" })
-      .getByRole("button", { name: "Projects", exact: true })
-      .click();
-    await expect(page.getByRole("main", { name: "Projects" })).toBeVisible();
-    await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
     const placesButton = page
       .getByRole("navigation", { name: "Village exploration" })
       .getByRole("button", { name: "Locations", exact: true });
@@ -365,7 +357,7 @@ await withBrowser(browser, async () => {
     await expect(profile.getByRole("heading", { name: "Workshop", exact: true })).toBeVisible();
     await expect(roomName).toHaveValue("Workshop");
     await chooseRoom("Entrance");
-    await expect(editor.getByRole("textbox", { name: "Description", exact: true })).toHaveValue(place.description);
+    await expect(editor.getByText(place.description, { exact: true })).toBeVisible();
     await expect(profile.getByText("Exterior", { exact: true })).toHaveCount(0);
     await expect(roomName).toBeVisible();
     await expect(profile.getByText("Access options", { exact: true })).toHaveCount(0);
@@ -470,7 +462,7 @@ await withBrowser(browser, async () => {
       await actions.screenshot({
         path: join(process.env.VILLAGES_FEEDBACK_SCREENSHOTS, `zone-artwork-actions-${width}.png`),
       });
-    await expect(detail.getByRole("textbox", { name: "Description", exact: true })).toHaveValue("An open living area.");
+    await expect(detail.getByText("An open living area.", { exact: true })).toBeVisible();
     await viewFullImage.click();
     const viewer = page.getByRole("dialog", { name: "Main Bay", exact: true });
     const fullArtwork = viewer.getByRole("img", { name: "Main Bay", exact: true });
@@ -541,7 +533,6 @@ await withBrowser(browser, async () => {
     await expect(nameField).toHaveAccessibleDescription("A venue with that name already exists.");
     await expect(nameField).toHaveValue("Taken name");
     await expect(saveName).toBeEnabled();
-    const beforeName = writes.length;
     await profile.getByLabel("Venue name", { exact: true }).fill("Renamed warehouse");
     await profile.getByRole("button", { name: "← Locations", exact: true }).click();
     await page
@@ -550,12 +541,6 @@ await withBrowser(browser, async () => {
       .click();
     await expect(profile.getByLabel("Venue name", { exact: true })).toHaveValue("Renamed warehouse");
     await expect(profile.getByRole("heading", { name: "Warehouse home", exact: true })).toBeVisible();
-    await profile.getByRole("button", { name: "Plan a renovation", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Confirm", exact: true })
-      .getByRole("button", { name: "Cancel", exact: true })
-      .click();
-    await expect(profile.getByLabel("Venue name", { exact: true })).toHaveValue("Renamed warehouse");
     await tabs.getByRole("button", { name: "Zones", exact: true }).click();
     await page
       .getByRole("dialog", { name: "Confirm", exact: true })
@@ -566,7 +551,6 @@ await withBrowser(browser, async () => {
     await profile.getByRole("button", { name: "Save name", exact: true }).click();
     await expect.poll(() => !!heldVenueSave).toBe(true);
     await expect(page.getByRole("button", { name: /Return to village|← Village/, exact: true })).toBeDisabled();
-    await expect(profile.getByRole("button", { name: "Plan a renovation", exact: true })).toBeDisabled();
     await fulfill(heldVenueSave, { json: snapshot });
     holdVenueSave = false;
     await expect(profile.getByRole("heading", { name: "Renamed warehouse", exact: true })).toBeVisible();
@@ -577,26 +561,6 @@ await withBrowser(browser, async () => {
       path: `/api/villages/locations/venue/${place.id}`,
       body: { name: "Renamed warehouse" },
     });
-    if (width === 1366) {
-      await tabs.getByRole("button", { name: "Zones", exact: true }).click();
-      await chooseRoom("Harbour Lounge");
-      const description = profile.getByRole("textbox", { name: "Description", exact: true });
-      await expect(description).toBeEditable();
-      await description.fill("A restored living area with a new counter.");
-      await profile.getByRole("textbox", { name: "Used for", exact: true }).fill("Serving coffee");
-      await zoneBack.click();
-      await page
-        .getByRole("dialog", { name: "Confirm", exact: true })
-        .getByRole("button", { name: "Cancel", exact: true })
-        .click();
-      await expect(description).toHaveValue("A restored living area with a new counter.");
-    }
-    await profile.getByRole("button", { name: "Plan a renovation", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Renovation", exact: true })).toBeVisible();
-    await expect(page.getByRole("combobox", { name: "Venue", exact: true })).toHaveValue(place.id);
-    if (width === 1366)
-      await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Renovate Harbour Lounge");
-    assert.equal(writes.length, beforeName + 1, "planning does not submit a Project");
     await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
     await page
       .getByRole("navigation", { name: "Village exploration" })
@@ -611,12 +575,7 @@ await withBrowser(browser, async () => {
       await page.getByRole("button", { name: "Open Mara profile", exact: true }).click();
       const person = page.getByRole("region", { name: "Mara profile", exact: true });
       await clickCharacterTool(page, "Venue connections");
-      await person.getByRole("button", { name: /Projects Open Projects/ }).click();
-      await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
-      await page.getByRole("button", { name: "People", exact: true }).click();
-      await page.getByRole("button", { name: "Open Mara profile", exact: true }).click();
-      await clickCharacterTool(page, "Venue connections");
-      await person.getByRole("button", { name: /Venue Requests Open Venue Requests/ }).click();
+      await person.getByRole("button", { name: /Housing Requests Open Housing Requests/ }).click();
       await expect(page.getByRole("button", { name: "Show all requests", exact: true })).toHaveCount(0);
       await expect(page.getByRole("main").locator('[data-villager-request="residence:eli"]')).toBeVisible();
       await page
@@ -690,9 +649,9 @@ await withBrowser(browser, async () => {
     }
     await page
       .getByRole("navigation", { name: "Village navigation" })
-      .getByRole("button", { name: "Projects", exact: true })
+      .getByRole("button", { name: "Settings", exact: true })
       .click();
-    await expect(page.getByRole("main", { name: "Projects" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
     await expect(composer).toHaveText("An unsent Scene draft.");
     assert.deepEqual(
@@ -703,7 +662,7 @@ await withBrowser(browser, async () => {
     assert.deepEqual(errors, []);
     await page.close();
     console.log(
-      `PASS ${width}px shared Venue, public graph/private details, access labels, name-only save, Projects and housing links`,
+      `PASS ${width}px shared Venue, public graph/private details, access labels, name-only save, housing links`,
     );
   }
 });

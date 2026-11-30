@@ -91,7 +91,6 @@ const snapshot = {
     nextTransitionAt: "",
   },
   venueRequests: [],
-  projects: [],
   residences: [],
   villagers: residents,
   settings: {
@@ -194,15 +193,6 @@ await withBrowser(browser, async () => {
       { ...place("left-edge", 0.01, 0.5), name: "Left Edge Venue" },
       { ...place("right-edge", 0.99, 0.5), name: "Right Edge Venue" },
       { ...place("bottom-edge", 0.5, 0.99), name: "Bottom Edge Venue" },
-    ];
-    fixture.projects = [
-      {
-        id: "project-1",
-        venueId: "worksite",
-        kind: "new-venue",
-        title: "New Mill",
-        lifecycle: { phase: "construction" },
-      },
     ];
     fixture.villagers = residents.map((resident, index) => ({
       ...resident,
@@ -545,8 +535,8 @@ await withBrowser(browser, async () => {
     await navigator.getByRole("searchbox").fill("New Mill");
     await navigator.getByRole("button", { name: "New Mill, Venue", exact: true }).click();
     const worksite = page.getByRole("region", { name: "Venue", exact: true });
-    await expect(worksite.getByRole("button", { name: "View Project", exact: true })).toBeVisible();
-    await expect(worksite.getByRole("button", { name: "Visit venue", exact: true })).toHaveCount(0);
+    await expect(worksite.getByRole("button", { name: "View Project", exact: true })).toHaveCount(0);
+    await expect(worksite.getByRole("button", { name: "Visit venue", exact: true })).toBeVisible();
     await worksite.getByRole("button", { name: "← Locations", exact: true }).click();
     await navigator.getByRole("searchbox").fill("");
     await closePlaces();

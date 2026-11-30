@@ -120,6 +120,8 @@ await withBrowser({ close: server.stop }, async () => {
       })
       .toContain("Hello there.");
     assert.equal(server.calls(), 1, "reload restores saved output without dispatch");
+    await page.getByRole("button", { name: "Venue actions" }).click();
+    await expect(desktopRetry).toBeEnabled();
 
     let attempts = 0;
     server.model.chatComplete = async () => {
@@ -151,11 +153,12 @@ await withBrowser({ close: server.stop }, async () => {
     const failed = turns.at(-1).input;
     assert(!server.scene().lines.some((line) => line.inputOf === failed.submissionId));
     const failedScene = server.records.get(saved.id).data;
-    assert.deepEqual(failedScene.operation.checkpoints, {});
-    assert.deepEqual(failedScene.operation.attempts, {});
-    assert.equal(failedScene.operation.snapshot, null);
-    const receipts = () => [...server.records.keys()].filter((key) => key.startsWith("villages-generation-response-"));
-    assert.deepEqual(receipts(), []);
+    const stages = Object.keys(failedScene.operation.checkpoints);
+    assert(
+      stages.some((stage) => stage.startsWith("writing-request:")),
+      "Repair retains the fitted request",
+    );
+    assert(!stages.some((stage) => stage.startsWith("writing-completion:")), "a provider exception has no completion");
     await phone.reload();
     await phone.addScriptTag({ path: resolve("packages/villages/client.js") });
     await sceneError.click();
@@ -175,9 +178,8 @@ await withBrowser({ close: server.stop }, async () => {
     assert.equal(retried.replaceOfOperationId, failed.submissionId);
     assert.equal(retried.message, failed.message);
     assert.equal(server.scene().lines.filter((line) => line.content === failed.message).length, 1);
-    assert.deepEqual(receipts(), []);
     const active = await server.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
-    assert.equal(active.json().session.retryReply, undefined);
+    assert.ok(active.json().session.retryReply?.token, "an ordinary published reply can be retried");
   });
 });
 console.log("Packaged browser send, duplicate acknowledgment, reload and failed-reply Retry passed.");

@@ -177,7 +177,7 @@ async function run() {
       "route:villagers",
       "animate:enter",
       "animate:exit",
-      "route:projects",
+      "route:index",
       "animate:enter",
     ]);
     const departed = await normal.evaluate(() => window.departedPaperOffsets);
@@ -300,7 +300,7 @@ async function run() {
     await settle(scope);
     assert.equal(await scope.locator("[data-desk]").getAttribute("data-desk"), "people");
     assert.equal(await scope.locator("[inert]").count(), 0);
-    assert.equal(await scope.evaluate(() => window.events.includes("route:projects")), false);
+    assert.equal(await scope.evaluate(() => window.events.includes("route:index")), false);
     await scope.getByRole("button", { name: "Resident", exact: true }).click();
     await scope.close();
 
@@ -321,7 +321,7 @@ async function run() {
     assert.deepEqual(await reduced.evaluate(() => window.events), [
       "route:villagers",
       "animate:0",
-      "route:projects",
+      "route:index",
       "animate:0",
     ]);
     await reduced.evaluate(() => {

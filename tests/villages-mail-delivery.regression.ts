@@ -43,7 +43,7 @@ const at = "2026-11-09T12:00:00.000Z",
   later = "2026-11-09T13:00:00.000Z",
   terms =
     "Visit the fair together on Saturday, only if Delia comes and the north path is open. Nobody must cancel work. 🌿";
-function fixture() {
+function fixture(incomingText?: string) {
   const state = { ...defaultVillageState(), seed: "world", setupAt: at };
   state.villagers = [
     { characterId: "mara", incarnation: "one", cardSnapshot: { name: "Mara" } },
@@ -55,7 +55,9 @@ function fixture() {
     at,
     from: { id: player.id, incarnation: player.incarnation },
     to: { id: mara.id, incarnation: mara.incarnation },
-    text: "Would you visit the fair with me on Saturday, only if Delia comes and the north path is open? Neither of us should cancel work.",
+    text:
+      incomingText ??
+      "Would you visit the fair with me on Saturday, only if Delia comes and the north path is open? Neither of us should cancel work.",
     requestId: "request",
   };
   state.mailbox = queueMailboxLetter(state.mailbox, state.seed, incoming, incoming.requestId, incoming.text);
@@ -534,7 +536,7 @@ await runCase("mail-delivery/group-context-fences", () => {
 
 await runCase("mail-delivery/unfitted-head", () => {
   for (const viaReply of [false, true]) {
-    const f = fixture();
+    const f = fixture("The blue kettle belongs on the shelf.");
     acceptMailExchange(
       f.state,
       {

@@ -1039,6 +1039,8 @@ await runCase("weekly-agenda/composed-evidence", async () => {
 
 await runCase("weekly-agenda/held-decision", async () => {
   const host = await packagedSceneServer();
+  const persisted = host.records.get("villages-venue-visit-browser").data;
+  persisted.continuity.facts.projects = [];
   let calls = 0;
   host.model.chatComplete = async () => {
     calls++;

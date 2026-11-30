@@ -153,7 +153,7 @@ await withBrowser({ close: server.stop }, async () => {
         if (dropFailedResponse) {
           dropFailedResponse = false;
           assert.equal(response.statusCode, 502, response.body);
-          assert.equal(server.scene().submissions.at(-1)?.acceptance.status, "abandoned");
+          assert.equal(server.scene().submissions.at(-1)?.acceptance.status, "held");
           return abort(route);
         }
       }
@@ -282,7 +282,13 @@ await withBrowser({ close: server.stop }, async () => {
       const failedTurn = () => server.scene().submissions.find((row) => row.id === failed);
       assert.equal(turns.at(-1).response.statusCode, 502);
       assert.notEqual(failedTurn()?.acceptance.status, "applied");
-      assert.equal(failedTurn()?.narration, undefined);
+      if (failedTurn()) {
+        assert.equal(failedTurn().acceptance.status, "held");
+        assert.ok(
+          failedTurn().narration?.responseDigest,
+          "a held reply retains the exact response in private recovery",
+        );
+      }
       await expect(composer).toHaveText(original);
       const chip = page.getByRole("button", { name: /^\d+ Scene errors?$/ });
       await expect(chip).toHaveCount(1);
@@ -296,10 +302,10 @@ await withBrowser({ close: server.stop }, async () => {
         const report = await page.evaluate(() => window.sceneReport);
         assert.match(report, /Server build: [a-f0-9]{16}/);
         assert.match(report, /Result: HTTP 502/);
-        assert.match(report, /Cause: invalid_reply\nPhase: reply validation/);
+        assert.match(report, /Phase: reply validation/);
         assert.match(report, /Validator: invalid_type at source \(expected array\)/);
         assert.match(report, /parse complete.*finish stop.*token output limit/);
-        assert.doesNotMatch(report, /reply held|writing-completion/);
+        assert.match(report, /Saved request: reply held, last checkpoint writing-completion/);
         assert(!report.includes(failed));
         assert.doesNotMatch(
           report,
@@ -366,7 +372,7 @@ await withBrowser({ close: server.stop }, async () => {
     const droppedReport = await page.evaluate(() => window.sceneReport);
     assert.match(droppedReport, /Result: No HTTP response, NETWORK_ERROR/);
     assert.match(droppedReport, /Validator: room_target_in_actor_memory at for/);
-    assert.doesNotMatch(droppedReport, /reply held|writing-completion/);
+    assert.match(droppedReport, /Saved request: reply held/);
     assert(!droppedReport.includes(turns.at(-1).input.submissionId));
     assert.doesNotMatch(droppedReport, /Private |private-attitude-id|knock the cup|Mara|The Mill/i);
     await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
@@ -380,7 +386,7 @@ await withBrowser({ close: server.stop }, async () => {
     assert.equal(malformed.response.statusCode, 502);
     assert.equal(malformed.response.json().sceneFailure.failureCause, "invalid_reply");
     assert.equal(server.scene().operation.failure.responseDiagnostics.parseStatus, "invalid");
-    assert.doesNotMatch(JSON.stringify(server.scene().operation), /Private parser text|Private replacement/);
+    assert.doesNotMatch(malformed.response.body, /Private parser text|Private replacement/);
     await expect(composer).toHaveText(draft);
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
