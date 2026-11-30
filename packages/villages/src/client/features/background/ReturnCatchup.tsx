@@ -290,24 +290,24 @@ export function ReturnCatchup({
       <div ref={host}>
         <style>{`
         dialog.villages-catchup-card[data-headerless="true"] {
-          width:min(48rem,calc(100% - 2rem)); max-height:calc(100dvh - 1.5rem);
-          padding:clamp(1rem,2.45vw,2.25rem); gap:clamp(.75rem,1.75vw,1.6rem);
-          border-color:#b6818d; border-radius:clamp(.85rem,1.85vw,1.75rem);
+          width:min(23rem,calc(100% - 1.25rem)); max-height:calc(100dvh - 1.5rem);
+          padding:.875rem; gap:.75rem;
+          border-color:#b6818d; border-radius:.85rem;
           color:#f7e2b9; background:linear-gradient(145deg,#322635,#2d2130);
           box-shadow:0 1rem 4rem #170d1a80; font-family:Georgia,'Times New Roman',serif;
-          font-size:clamp(1rem,1.92vw,1.75rem); line-height:1.25; overflow-wrap:anywhere;
+          font-size:1rem; line-height:1.25; overflow-wrap:anywhere;
         }
         .villages-catchup-card h2 {
-          margin:0; text-align:center; font:700 clamp(1.8rem,4vw,3.6rem)/1.05 Georgia,'Times New Roman',serif;
+          margin:0; text-align:center; font-size:1.375rem; line-height:1.15;
         }
         .villages-catchup-tasks {
-          display:grid; gap:clamp(.55rem,1.4vw,1.25rem); padding:clamp(.75rem,1.65vw,1.6rem) 0;
+          display:grid; gap:.45rem; padding:.55rem 0;
           border-block:1px solid #a5ab79; margin:0; list-style:none;
         }
         .villages-catchup-task {
-          display:grid; grid-template-columns:clamp(1.15rem,3.2vw,2.5rem) minmax(0,1fr);
-          gap:clamp(.55rem,1.65vw,1.5rem); align-items:start; padding:clamp(.65rem,1.3vw,1rem) clamp(.6rem,1.9vw,1.55rem);
-          border:1px solid transparent; border-radius:clamp(.55rem,.95vw,.95rem); background:#402f41;
+          display:grid; grid-template-columns:1.2rem minmax(0,1fr);
+          gap:.55rem; align-items:start; padding:.5rem .6rem;
+          border:1px solid transparent; border-radius:.55rem; background:#402f41;
         }
         .villages-catchup-task:is([data-state="running"],[data-state="paused"]) {
           background:linear-gradient(145deg,#593e50,#58404d); border-color:#9d7381;
@@ -315,7 +315,7 @@ export function ReturnCatchup({
         .villages-catchup-task[data-state="waiting"] { background:#3b2d3e; }
         .villages-catchup-task > svg { width:100%; height:auto; margin-top:.08em; }
         .villages-catchup-task-body { display:grid; min-width:0; gap:.38em; }
-        .villages-catchup-task-heading { display:flex; align-items:baseline; justify-content:space-between; gap:.3em .65em; flex-wrap:wrap; }
+        .villages-catchup-task-heading { display:flex; align-items:baseline; justify-content:space-between; gap:.15em .5em; flex-wrap:wrap; }
         .villages-catchup-task[data-state="complete"] strong { font-weight:400; }
         .villages-catchup-task-heading small { font-size:.78em; white-space:nowrap; }
         .villages-catchup-task p, .villages-catchup-card > p { margin:0; }
@@ -326,28 +326,24 @@ export function ReturnCatchup({
           border:1px solid #a87886; border-radius:.6rem; background:#453141; color:inherit; font:inherit;
         }
         .villages-catchup-card progress {
-          appearance:none; border:0; border-radius:1rem; width:100%; height:clamp(.46rem,1.28vw,1.12rem);
+          appearance:none; border:0; border-radius:1rem; width:100%; height:.5rem;
           background:#8a6676; overflow:hidden;
         }
         .villages-catchup-card progress::-webkit-progress-bar { background:#8a6676; border-radius:1rem; }
         .villages-catchup-card progress::-webkit-progress-value { background:#a5b584; border-radius:1rem; }
         .villages-catchup-card progress::-moz-progress-bar { background:#a5b584; border-radius:1rem; }
-        .villages-catchup-card .villages-catchup-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:clamp(.55rem,1.6vw,1.5rem); }
+        .villages-catchup-card .villages-catchup-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:.55rem; }
         .villages-catchup-card .villages-catchup-button {
-          min-height:44px; padding:.42em .8em; border:1px solid #c88e9a; border-radius:clamp(.6rem,1.1vw,1rem);
+          min-height:44px; padding:.42em .8em; border:1px solid #c88e9a; border-radius:.6rem;
           background:#453141; color:inherit; font:inherit; cursor:pointer;
         }
-        .villages-catchup-actions .villages-catchup-button { flex:1 1 7rem; max-width:14rem; }
+        .villages-catchup-actions .villages-catchup-button { flex:1 1 7rem; }
         .villages-catchup-card .villages-catchup-button[data-repair] { background:#747b5f; border-color:#a9b18b; font-weight:700; color:#fff7e3; }
         .villages-catchup-card .villages-catchup-button:hover:not(:disabled) { filter:brightness(1.15); }
         .villages-catchup-card .villages-catchup-button:focus-visible { outline:2px solid #f7e2b9; outline-offset:2px; }
         .villages-catchup-card .villages-catchup-button:disabled { opacity:.65; cursor:default; }
         .villages-catchup-task .villages-catchup-button { justify-self:start; margin-top:.2em; font-size:.86em; }
         .villages-catchup-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-        @media (max-width:480px) {
-          dialog.villages-catchup-card[data-headerless="true"] { width:calc(100% - 1.25rem); }
-          .villages-catchup-task-heading { gap:.15em .5em; }
-        }
         .villages-agenda-activity { position:absolute; z-index:25; top:7.25rem; left:.875rem; color:#f0dfbc; font:14px/1.4 system-ui,sans-serif; }
         .villages-agenda-activity:is([data-menu],[data-venue]) { top:.875rem; }
         .villages-frame:has(.villages-agenda-activity[data-menu]) .${ELEMENT_TAG}-desk-workspace[data-desk]:not([data-desk="none"]) {

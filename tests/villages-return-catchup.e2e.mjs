@@ -39,7 +39,7 @@ await withBrowser(browser, async () => {
       fulfill(route, {
         status: 200,
         contentType: "text/html",
-        body: "<style>html,body{margin:0;font-family:Arial}marinara-capability-villages{display:block;height:100vh}</style><marinara-capability-villages></marinara-capability-villages>",
+        body: "<style>html,body{margin:0;font-family:Arial}html{font-size:17px}marinara-capability-villages{display:block;height:100vh}</style><marinara-capability-villages></marinara-capability-villages>",
       }),
     );
     await page.route("**/api/villages**", async (route) => {
@@ -107,7 +107,7 @@ await withBrowser(browser, async () => {
     await expect(dialog).toContainText("Couldn’t finish an activity request.");
     await expect(dialog).toContainText("additional model request");
     await expect(dialog.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
-    assert.ok((await dialog.boundingBox()).width <= Math.min(768, width - 16));
+    assert.ok((await dialog.boundingBox()).width <= Math.min(400, width - 16), "The catch-up dialog stays compact.");
     await expect(dialog.getByRole("heading", { name: "Catching up...", exact: true }).locator("*")).toHaveCount(0);
     if (width === 390) {
       const returnRow = dialog.getByRole("listitem").filter({ hasText: "The Village return could not be checked." });
