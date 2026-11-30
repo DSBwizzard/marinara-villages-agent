@@ -834,7 +834,7 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     calls++;
     assert.equal((options as { responseFormat?: unknown }).responseFormat, undefined);
     const prompt = messages.map(({ content }) => content).join("\n");
-    assert.match(prompt, /\[mara\] \[to player\]: text/);
+    assert.match(prompt, /\[mara\] \[to player\]: "text"/);
     assert.match(prompt, /Describe what the player can observe from their side using the turn’s narration format/);
     const choices = JSON.parse(prompt.match(/Visit invitations available in this Scene: ([^\n]+)/)![1]);
     const choice = choices.find(
