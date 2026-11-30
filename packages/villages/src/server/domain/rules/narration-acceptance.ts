@@ -21,6 +21,7 @@ import { narrationProtectionFingerprint } from "./narration-context.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
 import { prepareNarrationKeep } from "./narration-keep.js";
 import {
+  admittedSceneSpeech,
   assertNarrationSourceOrder,
   bindNarrationReceipt,
   bindNarrationSource,
@@ -1025,6 +1026,7 @@ export function acceptNarrationContinuity(
     "invalid saved read-only knowledge proofs",
   );
   const currentSources = [
+    ...admittedSceneSpeech(source),
     ...Object.values(source.historical).filter((row) => row.kind === "knowledge"),
     ...readOnlyKnowledge,
     ...acceptedKeeps.flatMap((keep) => keep.sources),
@@ -1086,6 +1088,7 @@ export function acceptNarrationContinuity(
     responseDigest: digest,
     admittedContinuityRevision: readset.continuityRevision,
     privateInput: source.input,
+    ...(source.sayLength === undefined ? {} : { inputForReplyOnly: true as const }),
     actors: source.actors.map((actor) => ({
       id: actor.id,
       incarnation: actor.incarnation,

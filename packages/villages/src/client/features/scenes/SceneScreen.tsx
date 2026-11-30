@@ -72,6 +72,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
     room,
     roomBusy,
     roomDraft,
+    roomDraftParts,
     roomEnded,
     roomError,
     roomErrorTrace,
@@ -92,6 +93,11 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
     openVenue,
     snapshot,
   } = controller;
+  const currentDraftParts = roomDraftParts.current;
+  const sayLength =
+    currentDraftParts?.sceneId === sceneId && currentDraftParts?.text === roomDraft
+      ? currentDraftParts.sayLength
+      : roomDraft.length;
   const sameFailedTurn =
     room?.operation?.kind === "turn" &&
     roomErrorTrace?.submissionId === room.operation.id &&
@@ -256,6 +262,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           }
           picture={venuePictureOf(room.status === "closed" ? sceneVenues : (snapshot?.settings.venues ?? []), room)}
           draft={roomDraft}
+          draftSayLength={sayLength}
           contactRecovery={contactRecovery?.sceneId === room.id ? contactRecovery : null}
           recoveryDestination={(() => {
             const input = contactRecovery?.sceneId === room.id ? contactRecovery.operation.input : undefined;
@@ -272,7 +279,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
             if (contactRecovery?.sceneId === room.id) void retrySavedScene(contactRecovery);
           }}
           onReplaceContact={() => {
-            if (contactRecovery?.sceneId === room.id) void sendRoom(contactRecovery);
+            if (contactRecovery?.sceneId === room.id) void sendRoom(contactRecovery, undefined, sayLength);
           }}
           onReviewContact={() => {
             if (contactReviewPending.current || roomBusy || !contactRecovery) return;
@@ -410,13 +417,14 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           playerPortrait={personaPortrait ?? undefined}
           portraits={portraits}
           sprites={Object.fromEntries(cardCharacters.map((villager) => [villager.characterId, villager.sprite]))}
-          onDraft={(value) => {
+          onDraft={(value, length) => {
             composerEditVersionRef.current++;
             roomSubmissionIdRef.current = null;
+            roomDraftParts.current = { sceneId: room.id, text: value, sayLength: length };
             setRoomDraft(value);
           }}
           sendOnEnter={snapshot?.settings.sendOnEnter === true}
-          onSend={() => void sendRoom()}
+          onSend={() => void sendRoom(undefined, undefined, sayLength)}
           onRemember={(recipient) => void sendRoom(undefined, recipient)}
           onRetryReply={() => void changeReply()}
           retryPending={retryPending}

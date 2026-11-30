@@ -1,4 +1,4 @@
-// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh
+// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
@@ -785,6 +785,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
             "[mara] [appointment]: " +
             JSON.stringify({
               activity: "Look through maps",
+              ...(valid ? { line: offer } : {}),
               time: valid
                 ? { ...compact, destination }
                 : calls === 3
@@ -838,7 +839,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
     };
     try {
       assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
-      for (const message of ["How are you today? I am reading a book.", offer]) {
+      for (const message of ["How are you today? I am reading a book.", '"Can you fit me in tomorrow?"']) {
         const result = await host.app.inject({
           method: "POST",
           url: "/api/villages/rooms/turn",
@@ -846,12 +847,15 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
             sessionId: "browser",
             submissionId: randomUUID(),
             message,
+            ...(calls > 0 ? { sayLength: message.length } : {}),
             mode: "chat",
             targetId: "",
             expectedSceneRevision: host.scene().sceneRevision,
           },
         });
         assert.equal(result.statusCode, 200, result.body);
+        if (calls === 2)
+          assert(result.json().session.lines.some(({ content }: { content: string }) => content === offer));
         const { acceptance } = host.scene().submissions.at(-1)!;
         assert.equal(acceptance.status, "applied");
         assert.deepEqual(
@@ -934,6 +938,93 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
     mock.timers.reset();
     if (previousTimeZone === undefined) delete process.env.TZ;
     else process.env.TZ = previousTimeZone;
+  }
+});
+
+await runCase("weekly-agenda/composed-evidence", async () => {
+  const host = await packagedSceneServer();
+  const quote = "Hello Mara!";
+  const secret = "I stole the lilac key.";
+  const attempt = "I pocket the brass key.";
+  const say = `"${quote}" ${secret}`;
+  const message = `${say}\n\n${attempt}`;
+  let calls = 0;
+  host.model.chatComplete = async (messages: { content: string }[]) => {
+    const prompt = messages.map(({ content }) => content).join("\n");
+    calls++;
+    if (calls === 1) {
+      assert(prompt.includes(secret), "the current GM can use the author's thought");
+      return {
+        content: JSON.stringify({
+          segments: [{ kind: "dialogue", speakerId: "mara", text: "Hello. Please leave that key on the hook." }],
+          keep: [
+            {
+              id: "false-speech",
+              independent: true,
+              for: ["mara"],
+              class: "information",
+              text: secret,
+              source: [{ input: secret, ground: { kind: "spoken", to: ["mara"] } }],
+            },
+            {
+              id: "false-action",
+              independent: true,
+              for: ["mara"],
+              class: "information",
+              text: attempt,
+              source: [{ input: attempt, ground: { kind: "visible-action", to: ["mara"] } }],
+            },
+          ],
+        }),
+        finishReason: "stop",
+      };
+    }
+    assert(!prompt.includes(secret), "a later GM request does not receive the previous private thought");
+    assert(prompt.includes(quote), "the later GM request receives the witnessed greeting");
+    return { content: "[mara]: I can show you the way.", finishReason: "stop" };
+  };
+  try {
+    assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
+    const send = (message: string, sayLength: number, submissionId = randomUUID()) =>
+      host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId,
+          message,
+          sayLength,
+          mode: "chat",
+          targetId: "",
+          expectedSceneRevision: host.scene().sceneRevision,
+        },
+      });
+    const id = randomUUID();
+    const first = await send(message, say.length, id);
+    assert.equal(first.statusCode, 200, first.body);
+    assert.equal(calls, 1);
+    assert(first.json().session.lines.some(({ content }: { content: string }) => content === message));
+    const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
+    const episode = world.episodes.records.find((row) => row.submissionId === id)!;
+    assert.deepEqual(
+      episode.grounding.filter(({ unitId }) => unitId === "input").map(({ excerpt }) => excerpt),
+      [quote],
+    );
+    assert.deepEqual(
+      host
+        .scene()
+        .submissions.at(-1)
+        ?.acceptance.rejected.map(({ id }) => id)
+        .sort(),
+      ["false-action", "false-speech"],
+    );
+    assert.equal((await send(message, message.length, id)).statusCode, 409);
+    assert.equal(calls, 1);
+    const next = await send('"Let us go."', 12);
+    assert.equal(next.statusCode, 200, next.body);
+    assert.equal(calls, 2);
+  } finally {
+    await host.app.close();
   }
 });
 

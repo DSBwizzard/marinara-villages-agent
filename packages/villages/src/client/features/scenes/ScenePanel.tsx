@@ -1,5 +1,11 @@
 import { hasPublishedRoomSubmission } from "./villages-room-reading";
 import {
+  sceneComposerMessage,
+  sceneComposerParts,
+  sceneIsOnlySpeech,
+  sceneSpokenSpans,
+} from "../../../shared/helpers/scene-composer.js";
+import {
   useCallback,
   useEffect,
   useId,
@@ -180,6 +186,7 @@ export function RoomPanel({
   speechColors,
   picture,
   draft,
+  draftSayLength,
   recoveryDestination,
   contactRecovery,
   onRetryContact,
@@ -233,6 +240,7 @@ export function RoomPanel({
   /** The picture of the place, or `""` for one that has never been drawn. */
   picture: string;
   draft: string;
+  draftSayLength: number;
   recoveryDestination: string;
   contactRecovery: import("./useScenesState.js").ContactRecovery | null;
   onRetryContact: () => void;
@@ -249,7 +257,7 @@ export function RoomPanel({
   playerPortrait: Portrait | undefined;
   portraits: PortraitMap;
   sprites: Record<string, ResidentSprite | null>;
-  onDraft: (value: string) => void;
+  onDraft: (value: string, sayLength: number) => void;
   onSend: () => void;
   onRemember?: (recipientId: string) => void;
   onRetryReply?: () => void;
@@ -291,6 +299,7 @@ export function RoomPanel({
   const memoryTriggerRef = useRef<HTMLButtonElement | null>(null);
   const memoryCloseRef = useRef<HTMLButtonElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const actionRef = useRef<HTMLTextAreaElement | null>(null);
   const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const historyRef = useRef<HTMLDivElement | null>(null);
   const transcriptTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -629,7 +638,13 @@ export function RoomPanel({
   const agendaWaiting = useAgendaWaiting();
   const canRetryReply = canCompose && !canReadNext && !historyOpen && !busy && !!room.retryReply && !!onRetryReply;
   const canSend = canCompose && !historyOpen && !busy && !contactRecovery && !agendaWaiting;
-  const canRemind = canSend && !!draft.trim();
+  const { say, action } = sceneComposerParts(draft, draftSayLength);
+  const spoken = sceneSpokenSpans(say);
+  const editComposer = (say: string, action: string) => {
+    const { message, sayLength } = sceneComposerMessage(say, action);
+    onDraft(message, sayLength);
+  };
+  const canRemind = canSend && !action && sceneIsOnlySpeech(say);
   const retryingReminder =
     room.operation?.input?.rememberFor &&
     room.operation.input.message === draft &&
@@ -637,16 +652,17 @@ export function RoomPanel({
   const sendLabel = busy ? "Sending" : retryingReminder ? "Send reminder" : "Send";
   const travel = room.travel;
   const resizeComposer = useCallback(() => {
-    const field = composerRef.current;
-    if (!field) return;
-    const style = window.getComputedStyle(field);
-    const lineHeight = Number.parseFloat(style.lineHeight);
-    const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
-    const oneLine = Math.ceil(lineHeight + padding);
-    const twoLines = Math.ceil(lineHeight * 2 + padding);
-    field.style.height = "auto";
-    field.style.height = `${Math.min(Math.max(field.scrollHeight, oneLine), twoLines)}px`;
-    field.style.overflowY = field.scrollHeight > twoLines + 1 ? "auto" : "hidden";
+    for (const field of [composerRef.current, actionRef.current]) {
+      if (!field) continue;
+      const style = window.getComputedStyle(field);
+      const lineHeight = Number.parseFloat(style.lineHeight);
+      const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
+      const oneLine = Math.ceil(lineHeight + padding);
+      const twoLines = Math.ceil(lineHeight * 2 + padding);
+      field.style.height = "auto";
+      field.style.height = `${Math.min(Math.max(field.scrollHeight, oneLine), twoLines)}px`;
+      field.style.overflowY = field.scrollHeight > twoLines + 1 ? "auto" : "hidden";
+    }
   }, []);
 
   useLayoutEffect(() => {
@@ -1397,24 +1413,31 @@ export function RoomPanel({
                 </button>
               </div>
             ) : null}
+            {spoken.length ? (
+              <p className={`${ELEMENT_TAG}-scene-spoken-preview`}>
+                Spoken {spoken.map(({ text }) => `“${text}”`).join(" ")}
+              </p>
+            ) : null}
             <div className={`${ELEMENT_TAG}-composer-row`}>
               <span className={`${ELEMENT_TAG}-chat-input`}>
+                <label htmlFor={`${room.id}-say`}>Say</label>
                 <textarea
                   autoComplete="off"
                   ref={composerRef}
+                  id={`${room.id}-say`}
                   data-villages-scene-composer
                   className={`${ELEMENT_TAG}-textarea`}
                   rows={1}
-                  value={draft}
+                  value={say}
                   disabled={!canCompose}
-                  onChange={(event) => onDraft(event.target.value)}
+                  onChange={(event) => editComposer(event.target.value, action)}
                   onKeyDown={(event) => {
                     if (shouldSubmitVenueKey(event.key, event.shiftKey, event.nativeEvent.isComposing, sendOnEnter)) {
                       event.preventDefault();
                       submitComposer();
                     }
                   }}
-                  placeholder="Message…"
+                  placeholder="Start a line with quotes to speak"
                   aria-label={`Message at ${room.placeName}`}
                 />
                 <button
@@ -1460,10 +1483,33 @@ export function RoomPanel({
               <button
                 type="button"
                 className={`${ELEMENT_TAG}-chat-keyboard-done`}
-                onClick={() => composerRef.current?.blur()}
+                onClick={() => {
+                  composerRef.current?.blur();
+                  actionRef.current?.blur();
+                }}
               >
                 Done
               </button>
+            </div>
+            <div className={`${ELEMENT_TAG}-chat-input ${ELEMENT_TAG}-scene-action-input`}>
+              <label htmlFor={`${room.id}-do`}>Do</label>
+              <textarea
+                autoComplete="off"
+                ref={actionRef}
+                id={`${room.id}-do`}
+                className={`${ELEMENT_TAG}-textarea`}
+                rows={1}
+                value={action}
+                disabled={!canCompose}
+                onChange={(event) => editComposer(say, event.target.value)}
+                onKeyDown={(event) => {
+                  if (shouldSubmitVenueKey(event.key, event.shiftKey, event.nativeEvent.isComposing, sendOnEnter)) {
+                    event.preventDefault();
+                    submitComposer();
+                  }
+                }}
+                placeholder="Describe what you try"
+              />
             </div>
           </div>
         ) : null}

@@ -13,6 +13,7 @@ type SceneSendInput = {
   mode?: string;
   targetId?: string;
   rememberFor?: string;
+  sayLength?: number;
   contact?: { kind?: string; boundaryZoneId?: string };
 };
 type SavedSceneRequest = {
@@ -49,6 +50,7 @@ export function sceneResend(
     prior.mode === input.mode &&
     (prior.targetId || "") === (input.targetId || "") &&
     prior.rememberFor === input.rememberFor &&
+    prior.sayLength === input.sayLength &&
     prior.contact?.kind === input.contact?.kind &&
     prior.contact?.boundaryZoneId === input.contact?.boundaryZoneId;
   if (same && !saved.freshReply && saved.acceptance !== "held" && saved.acceptance !== "abandoned")

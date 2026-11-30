@@ -93,6 +93,7 @@ export function decodeTaggedSceneReply(
   if (content.length > MODEL_JSON_MAX_CHARACTERS) return { value: null, issue: "reply_limits" };
   const scene = readset.source.scene;
   const authoritative = readset.authoritativeSceneBeats === true;
+  const authoredDecisions = readset.source.sayLength !== undefined;
   const followSpeech = (agrees: boolean, to: unknown, trespass: boolean) => {
     const room = scene.sceneAttendance?.layout?.find(({ id }) => id === to)?.name;
     if (!agrees) return to ? "I won't cross with you." : "I'll stop following here.";
@@ -331,6 +332,10 @@ export function decodeTaggedSceneReply(
         control === "command" &&
         anchor?.kind === "dialogue" &&
         (effect.type === "move.decide" || (effect.type === "access.decide" && isPlayerVisitInvitation(decision)));
+      if (authoredDecisions && playerDecision) {
+        issue = "invalid_action_option";
+        continue;
+      }
       if (playerDecision && anchor && ((anchor.targetId !== undefined && anchor.targetId !== "player") || hasCommand))
         continue;
       const slot = asRecord(effect.agenda);
@@ -436,7 +441,7 @@ export function decodeTaggedSceneReply(
     const appointment = !!readset.explicitSceneEvidence && meta.includes("appointment");
     const work = !!readset.explicitSceneEvidence && meta.includes("work");
     const returnId = readset.explicitNpcIntroduction && speaker?.startsWith("return ") && speaker.slice(7);
-    const gameSpeech = authoritative && (introduction || reserved === "action");
+    const gameSpeech = authoritative && (introduction || (reserved === "action" && !authoredDecisions));
     const emptyAnchor = authoritative && narration === "!" && !text;
     if (
       (!text && !introduction && !appointment && !work && !returnId && !gameSpeech && !emptyAnchor) ||
@@ -619,11 +624,23 @@ export function decodeTaggedSceneReply(
         if (appointment) beat.compactAppointment = true;
         // These beats own their effect and exact spoken evidence.
         const record = text ? parsePrivateRecord(text) : null;
+        const { line: authoredLine, ...termsRecord } = record ?? {};
+        const line =
+          typeof authoredLine === "string" &&
+          authoredLine.trim().length > 0 &&
+          authoredLine.length <= NARRATION_SEGMENT_CHARACTERS
+            ? authoredLine.trim()
+            : "";
         const effectId = "decision-" + beat.id;
-        if (record && !ids.has(effectId) && (appointment ? keep.length < 32 : commands.length + Number(!!visit) < 16)) {
+        if (
+          record &&
+          (!authoredDecisions || line) &&
+          !ids.has(effectId) &&
+          (appointment ? keep.length < 32 : commands.length + Number(!!visit) < 16)
+        ) {
           const source = [{ segment: id, act: "offer" }];
           if (appointment && readset.agendaVenues?.length) {
-            const { protection, ...fields } = record;
+            const { protection, ...fields } = termsRecord;
             const { destination, ...timeFields } = asRecord(fields.time);
             const location =
               readset.indexedAppointmentDestinations &&
@@ -654,16 +671,20 @@ export function decodeTaggedSceneReply(
                 source,
                 ...(protection === undefined ? {} : { protection }),
               });
-              beat.text = `I can meet on ${when}. Confirm the appointment in my Agenda if it works for you.`;
+              beat.text = authoredDecisions
+                ? line
+                : `I can meet on ${when}. Confirm the appointment in my Agenda if it works for you.`;
               beat.targetId = "player";
               ids.add(effectId);
               bind(beat, effectId);
             }
           } else if (work && readset.access.some((row) => row.venueId === scene.placeId)) {
-            const terms = venueWorkSchema.safeParse(record);
+            const terms = venueWorkSchema.safeParse(termsRecord);
             if (terms.success && terms.data.characterId !== "player") {
               const { activity, days, startMinute, endMinute } = terms.data;
-              beat.text = `The proposed shift is ${activity}, ${days.join(", ")}, ${workTime(startMinute)} to ${workTime(endMinute)}.`;
+              beat.text = authoredDecisions
+                ? line
+                : `The proposed shift is ${activity}, ${days.join(", ")}, ${workTime(startMinute)} to ${workTime(endMinute)}.`;
               commands.push({
                 id: effectId,
                 type: "access.decide",
@@ -682,13 +703,17 @@ export function decodeTaggedSceneReply(
             }
           }
         }
+        if (authoredDecisions && !ids.has(effectId)) {
+          issue = "invalid_dialogue_tag";
+          continue;
+        }
         actionAnchor = beat;
       }
       if (choice) {
         if (choice.kind === "visit") {
           visit = { segment: id, option: choice.option, escort };
           bind(beat, "scene-visit");
-          if (authoritative) {
+          if (authoritative && !authoredDecisions) {
             const option = readset.sceneVisitOptions![choice.option - 1];
             beat.text = invitationSpeech(choice.actorId, option.venueId, option.zoneId, !!option.afterHours, escort);
           }
@@ -707,7 +732,8 @@ export function decodeTaggedSceneReply(
             source: [{ segment: id }],
           });
           bind(beat, effectId);
-          if (authoritative) beat.text = followSpeech(choice.agrees, choice.to, !!choice.trespass);
+          if (authoritative && !authoredDecisions)
+            beat.text = followSpeech(choice.agrees, choice.to, !!choice.trespass);
         }
         actionAnchor = beat;
       }

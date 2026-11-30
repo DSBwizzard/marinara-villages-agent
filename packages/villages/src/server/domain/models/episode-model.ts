@@ -18,6 +18,8 @@ export type AcceptedEpisode = {
   admittedContinuityRevision: number;
   /** Exact original submission; never a resident-readable transcript. */
   privateInput: string;
+  /** Private prose scoped to the reply the player submitted it for. */
+  inputForReplyOnly?: true;
   actors: { id: string; incarnation: string; zoneId: string }[];
   segments: VenueLine[];
   grounding: ContinuityEvidence[];

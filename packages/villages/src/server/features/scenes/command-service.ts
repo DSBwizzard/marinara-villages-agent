@@ -203,7 +203,10 @@ export function createSceneCommands({
     return state.seed === scene.villageSeed ? visibleSceneNotices(state, events) : [];
   }
   const requestFingerprint = (
-    input: Pick<VenueTurnInput, "mode" | "targetId" | "message" | "contact" | "trespassReaction" | "rememberFor">,
+    input: Pick<
+      VenueTurnInput,
+      "mode" | "targetId" | "message" | "contact" | "trespassReaction" | "rememberFor" | "sayLength"
+    >,
   ) =>
     memoryHash([
       input.mode,
@@ -212,6 +215,7 @@ export function createSceneCommands({
       input.message,
       ...(input.trespassReaction ? [input.trespassReaction] : []),
       ...(input.rememberFor ? [{ rememberFor: input.rememberFor }] : []),
+      ...(input.sayLength === undefined ? [] : [{ sayLength: input.sayLength }]),
     ]);
   async function publishNarration(
     scene: VenueScene,
@@ -229,7 +233,17 @@ export function createSceneCommands({
       if (prior.requestFingerprint !== requestFingerprint(input))
         throw conflict("This submission ID belongs to different input.");
     } else {
-      const generated = await generate(scene, input.message, mode, signal, trace, undefined, fresh, input.rememberFor);
+      const generated = await generate(
+        scene,
+        input.message,
+        mode,
+        signal,
+        trace,
+        undefined,
+        fresh,
+        input.rememberFor,
+        input.sayLength,
+      );
       if (fresh) transient = generated;
       assertVenueOwnership();
       signal?.throwIfAborted();
@@ -250,6 +264,7 @@ export function createSceneCommands({
           mode: input.mode,
           targetId: input.targetId,
           ...(input.rememberFor ? { rememberFor: input.rememberFor } : {}),
+          ...(input.sayLength === undefined ? {} : { sayLength: input.sayLength }),
           requestFingerprint: requestFingerprint(input),
           at: generated.readset.capturedAt,
           acceptance: { status: "pending", rejected: [] },
@@ -1292,6 +1307,7 @@ export function createSceneCommands({
     mode: "chat" | "leave" | "contact";
     contact?: ContactIntent;
     rememberFor?: string;
+    sayLength?: number;
     targetId: string;
     submissionId: string;
     expectedSceneRevision?: number;
@@ -1310,6 +1326,7 @@ export function createSceneCommands({
       targetId: input.targetId,
       ...(input.contact ? { contact: input.contact } : {}),
       ...(input.rememberFor ? { rememberFor: input.rememberFor } : {}),
+      ...(input.sayLength === undefined ? {} : { sayLength: input.sayLength }),
     };
   }
   async function abandonFailedRequest(

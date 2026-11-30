@@ -48,6 +48,7 @@ const episode = z
     responseDigest: z.string().regex(/^[a-f0-9]{64}$/),
     admittedContinuityRevision: z.number().int().nonnegative().safe(),
     privateInput: z.string().max(4000),
+    inputForReplyOnly: z.literal(true).optional(),
     actors: z.array(z.object({ id, incarnation: id, zoneId: id }).strict()).max(32),
     segments: z.array(z.unknown()).max(24),
     grounding: z.array(continuityEvidenceSchema).max(1024),

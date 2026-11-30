@@ -39,7 +39,10 @@ export interface SceneProgressPorts {
 function matchesSceneRequest(scene: VenueScene, turn: VenueSubmission) {
   const source = turn.narration?.readset.source;
   return (
-    source?.scene.id === scene.id && source.scene.villageSeed === scene.villageSeed && source.input === turn.message
+    source?.scene.id === scene.id &&
+    source.scene.villageSeed === scene.villageSeed &&
+    source.input === turn.message &&
+    source.sayLength === turn.sayLength
   );
 }
 
@@ -90,6 +93,7 @@ export function createSceneProgress({
             episode.operationId === marker.episodeId &&
             episode.submissionId === turn.id &&
             episode.privateInput === turn.message &&
+            !!episode.inputForReplyOnly === (turn.sayLength !== undefined) &&
             episode.responseDigest === marker.digest,
           "committed Scene reply changed",
         );

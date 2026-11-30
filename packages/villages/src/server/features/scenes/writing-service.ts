@@ -4,6 +4,7 @@ import type { LoreInspection } from "../../../shared/contracts/lore.js";
 import { admissionLoreContext } from "../../../shared/helpers/resident-admission.js";
 import { recordLoreUse } from "../../adapters/observability/runtime-debug.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
+import { sceneComposerParts, sceneSpokenSpans } from "../../../shared/helpers/scene-composer.js";
 import { sceneAgendaContext } from "../../domain/rules/agenda-overview.js";
 import type { NarrationReadset, SceneSpeechAction } from "../../domain/models/narration-model.js";
 import type { GreetingTrace, VenueScene } from "../../domain/models/scene-model.js";
@@ -133,8 +134,15 @@ export function createSceneWriting({
       );
     }
   }
-  const requestKey = (scene: VenueScene, input: string, mode: string, rememberFor?: string) =>
-    memoryHash([scene.id, venueOperationId(), mode, input, ...(rememberFor ? [rememberFor] : [])]);
+  const requestKey = (scene: VenueScene, input: string, mode: string, rememberFor?: string, sayLength?: number) =>
+    memoryHash([
+      scene.id,
+      venueOperationId(),
+      mode,
+      input,
+      ...(rememberFor ? [rememberFor] : []),
+      ...(sayLength === undefined ? [] : [{ sayLength }]),
+    ]);
   async function prepareVenueTurnMessages(
     original: VenueScene,
     input: string,
@@ -143,11 +151,12 @@ export function createSceneWriting({
     trace?: GreetingTrace,
     freshReply = false,
     rememberFor?: string,
+    sayLength?: number,
   ) {
     assertCurrentSceneGeneration(original);
     signal?.throwIfAborted();
     const started = performance.now();
-    const key = requestKey(original, input, mode, rememberFor),
+    const key = requestKey(original, input, mode, rememberFor, sayLength),
       saved = freshReply ? undefined : venueSavedCheckpoint?.<Request>("writing-request:" + key);
     if (saved) {
       assertRequestIdentity(saved, original, input);
@@ -309,6 +318,7 @@ export function createSceneWriting({
         ? sceneVisitOptions(access, scene.placeId, selectedIds, localVisitZones, calendar, venue)
         : [];
     const canInviteForVisit = visitOptions.length > 0;
+    const composition = sayLength === undefined ? undefined : sceneComposerParts(input, sayLength);
     const movementOptions = residentMovementOptions(
       village,
       venue,
@@ -492,7 +502,9 @@ export function createSceneWriting({
           ? 'Entry needs a spoken invitation and "visit":{"option":1,"segment":2,"escort":false}. Use the speaker’s option and dialogue position. A group invite counts if it includes the player. Omit tentative or unmet terms. afterHours means admission despite the schedule. Escort only if offered. Leave movement to the player.'
           : "",
         sceneSpeechActions.length
-          ? "For each settled invitation or following decision, copy its listed number and write [action N]: with nothing after the colon. One decision per line. The game supplies the speaker and their words. Keep tentative offers in ordinary dialogue. Leave movement to the player." +
+          ? (composition
+              ? "For each settled invitation or following decision, choose its listed number first, then write [action N]: followed by the deciding person's natural spoken words. Make the words match the exact decision. Use one line per decision. Keep refusals or tentative offers in ordinary dialogue when no listed decision applies. Leave movement to the player."
+              : "For each settled invitation or following decision, copy its listed number and write [action N]: with nothing after the colon. One decision per line. The game supplies the speaker and their words. Keep tentative offers in ordinary dialogue. Leave movement to the player.") +
             (canInviteForVisit
               ? " Use [action N escort]: only when the speaker offers to accompany the player. A group invitation must include the player."
               : "")
@@ -579,7 +591,9 @@ export function createSceneWriting({
             : "",
           (nativeCommands || tagged) && !requestedMemory && housing ? NARRATION_HOUSING_COMMANDS : "",
           tagged && showAccess && !requestedMemory
-            ? 'To propose a Work shift for a current Villager, use one line: [resident-id] [work]: {"characterId":"worker-villager-id","activity":"Serve customers","zoneId":"supplied-zone","accessZoneIds":["supplied-zone"],"days":["Friday"],"startMinute":420,"endMinute":600}. Include the work Zone and every Zone on the route from Entrance. The game supplies the spoken proposal and Work control. Keep exact terms on this line. Work cannot hire or pay the player. A resident can discuss helping or offer a one-time joint appointment in the Agenda.'
+            ? 'To propose a Work shift for a current Villager, choose the terms first. Use one line: [resident-id] [work]: {"characterId":"worker-villager-id","activity":"Serve customers","zoneId":"supplied-zone","accessZoneIds":["supplied-zone"],"days":["Friday"],"startMinute":420,"endMinute":600' +
+              (composition ? ',"line":"<the resident’s natural words consistent with those terms>"' : "") +
+              "}. Include the work Zone and every Zone on the route from Entrance. The game supplies the Work control. Work cannot hire or pay the player. A resident can discuss helping or offer a one-time joint appointment in the Agenda."
             : "",
           context.codeRequestedMemory
             ? tagged
@@ -683,7 +697,11 @@ export function createSceneWriting({
                   ...(agendaVenues.length
                     ? [
                         tagged
-                          ? 'For a resident’s definite appointment offer, use one line: [resident-id] [appointment]: {"activity":"Walk together","time":{"date":"YYYY-MM-DD","startMinute":960,"endMinute":990,"destination":1}}. Copy a future date from available and a number from agendaDestinations. Each destination is [number, Venue, Zone]. If the desired place is absent, discuss an available alternative or leave the plan tentative. Include protection if required by the supplied constraints. The game supplies the offer and the Agenda confirmation. Express interest or refusal in ordinary dialogue. Keep all specific promises to book on the appointment line.'
+                          ? 'For a resident’s definite appointment offer, choose the terms first. Use one line: [resident-id] [appointment]: {"activity":"Walk together","time":{"date":"YYYY-MM-DD","startMinute":960,"endMinute":990,"destination":1}' +
+                            (composition
+                              ? ',"line":"<the resident’s natural words consistent with those terms>"'
+                              : "") +
+                            "}. Copy a future date from available and a number from agendaDestinations. Each destination is [number, Venue, Zone]. If the desired place is absent, discuss an available alternative or leave the plan tentative. Include protection if required. The game supplies the Agenda confirmation. Express interest or refusal in ordinary dialogue. Keep specific promises to book on the appointment line."
                           : 'For a joint plan use a commitment offer for both parties, about:[actorId], agenda:{actorId,kind:"offer",activity,time:{date,startMinute,endMinute,venueId,zoneId?}}. Use a supplied Venue/Zone. Cite each actual decision with act.',
                       ]
                     : []),
@@ -721,6 +739,13 @@ export function createSceneWriting({
       Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
       "Narration",
       "## Scene reply reminder\n" +
+        (composition
+          ? "The player explicitly spoke " +
+            JSON.stringify(sceneSpokenSpans(composition.say).map(({ text }) => text)) +
+            " and attempted " +
+            JSON.stringify(composition.action) +
+            ". Other Say text is GM context only. Do not repeat or attribute it to residents. Cite only the declared spoken passages as player speech and only the Do section as player action.\n"
+          : "") +
         (!tagged && canInviteForVisit
           ? 'Start with "visit" when the reply grants entry to any listed Zone, followed by "segments". Otherwise start with "segments".\n'
           : "") +
@@ -753,7 +778,11 @@ export function createSceneWriting({
                   JSON.stringify(followingMenu)
                 : "") +
               (sceneSpeechActions.length
-                ? "\nRead the player’s latest action before choosing. Choose a following number only for travelling together after the player uses Move. When a resident goes on their own while the player stays, attach their movement command to the crossing beat. Keep movement out of spoken text. For a definite invitation or following decision, write [action N]: with the matching number and no other text. If none fits, leave the plan open. Use the dedicated command for outing-wide sneaking consent."
+                ? "\nChoose a following number only for travelling together after the player uses Move. When a resident goes on their own while the player stays, attach their movement command to the crossing beat. " +
+                  (composition
+                    ? "Choose the eligible action first and write its deciding line after [action N]:. Leave tentative plans as dialogue."
+                    : "For a definite invitation or following decision, write [action N]: with the matching number and no other text. If none fits, leave the plan open.") +
+                  " Use the dedicated command for outing-wide sneaking consent."
                 : "")
             : 'Return "segments" and any "keep" or "commands" in one JSON object.'),
     );
@@ -793,6 +822,7 @@ export function createSceneWriting({
       fitted,
       readset: {
         ...readset,
+        ...(sayLength === undefined ? {} : { source: { ...readset.source, sayLength } }),
         ...(scene.visitorIntroduction
           ? { visitorIntroductionFarewell: true as const }
           : { sceneFollowing: 2 as const }),
@@ -881,10 +911,11 @@ export function createSceneWriting({
     retry?: { request: Request; beforeDispatch: () => Promise<void> },
     freshReply = false,
     rememberFor?: string,
+    sayLength?: number,
   ) {
     assertCurrentSceneGeneration(scene);
     return measurePipeline("Scene narration", { sceneId: scene.id, mode }, async () => {
-      const key = requestKey(scene, input, mode, rememberFor),
+      const key = requestKey(scene, input, mode, rememberFor, retry?.request.readset.source.sayLength ?? sayLength),
         completionStage = "writing-completion:" + key;
       const savedRequest = freshReply ? undefined : venueSavedCheckpoint?.<Request>("writing-request:" + key);
       const savedCompletion = freshReply
@@ -898,7 +929,7 @@ export function createSceneWriting({
       } else {
         const prepared = retry
           ? await prepareRetryRequest(retry.request, scene, input, key)
-          : await prepareVenueTurnMessages(scene, input, mode, signal, trace, freshReply, rememberFor);
+          : await prepareVenueTurnMessages(scene, input, mode, signal, trace, freshReply, rememberFor, sayLength);
         request = prepared;
         signal?.throwIfAborted();
         await recordLoreUse(request.fitted.lore, `Scene · ${scene.placeName || "Exchange"}`);

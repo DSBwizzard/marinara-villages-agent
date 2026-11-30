@@ -46,6 +46,9 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
 .${tag}-scene-opening-actions { display: flex; flex-wrap: wrap; gap: .375rem; padding: .375rem .75rem; }
 .${tag}-scene-opening-actions button { min-height: 44px; }
 .${tag}-room-screen .${tag}-chat-input { padding: .375rem .5rem; gap: .25rem; }
+.${tag}-room-screen .${tag}-chat-input > label { min-width: 2rem; font-size: .8rem; font-weight: 600; }
+.${tag}-scene-action-input { margin-top: .25rem; }
+.${tag}-scene-spoken-preview { margin: 0 0 .25rem; font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .${tag}-room-screen .${tag}-chat-input > .${tag}-textarea {
   height: auto; min-height: 0; max-height: 12.5rem; padding: 0; font-size: .875rem; line-height: 1.5;
 }

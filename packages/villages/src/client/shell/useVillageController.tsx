@@ -1416,6 +1416,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     roomBusy: scenes.roomBusy,
     roomContactBoundary: scenes.roomContactBoundary,
     roomDraft: scenes.roomDraft,
+    roomDraftParts: scenes.roomDraftParts,
     roomEnded: scenes.roomEnded,
     roomError: scenes.roomError,
     roomErrorTrace: scenes.roomErrorTrace,

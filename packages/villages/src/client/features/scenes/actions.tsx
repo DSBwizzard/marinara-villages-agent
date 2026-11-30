@@ -19,7 +19,12 @@ import {
   refreshSceneAfterFailure,
   staleVenueReason,
 } from "./ScenePanel.js";
-import { sceneSubmissionReminder, sceneSubmissionText, useTurnRecovery } from "./turn-recovery.js";
+import {
+  sceneSubmissionReminder,
+  sceneSubmissionSayLength,
+  sceneSubmissionText,
+  useTurnRecovery,
+} from "./turn-recovery.js";
 import { sceneFailure, type SceneFailure, type SceneGreetingFailure } from "./scene-error-report.js";
 import type { ContactRecovery } from "./useScenesState.js";
 import { sceneResend } from "./villages-venue-send";
@@ -421,6 +426,7 @@ export function useSendRoom(ports: {
   roomBusy: boolean;
   roomCompletionRef: React.RefObject<{ roomId: string; submissionId: string }>;
   roomDraft: string;
+  roomDraftParts: import("./useScenesState.js").ScenesState["roomDraftParts"];
   roomEnded: boolean;
   roomSendInFlightRef: React.RefObject<boolean>;
   roomSubmissionIdRef: React.RefObject<string>;
@@ -477,6 +483,7 @@ export function useSendRoom(ports: {
     visible: ports.visible,
     worldScope: snapshot?.worldScope,
     draft: roomDraft,
+    draftParts: ports.roomDraftParts,
     room,
     setRoom,
     setRoomEnded,
@@ -491,18 +498,29 @@ export function useSendRoom(ports: {
   const { pending: recoveryPending, attempt: uncertain, check, begin: beginRecovery, finish, track } = recovery;
   const reminderAttempt = useRef<{ roomId: string; recipient: string; text: string; editVersion: number } | null>(null);
   const sendRoom = useCallback(
-    async (replacement?: ContactRecovery, rememberFor?: string) => {
+    async (replacement?: ContactRecovery, rememberFor?: string, sayLength?: number) => {
       if (contactRecovery?.sceneId === room?.id && !replacement) return;
       const editVersion = composerEditVersionRef?.current ?? 0;
       const text = roomDraft;
+      const hasAction = sayLength !== undefined && sayLength < text.length;
       if (room === null || !room.id || roomEnded || roomBusy || roomSendInFlightRef.current || text.trim().length === 0)
         return;
       const claim = lifetime.begin(room.id);
       if (!claim) return;
       const lastReminder = reminderAttempt.current;
-      if (lastReminder?.roomId === room.id && lastReminder.text === text && lastReminder.editVersion === editVersion)
+      if (
+        !hasAction &&
+        lastReminder?.roomId === room.id &&
+        lastReminder.text === text &&
+        lastReminder.editVersion === editVersion
+      )
         rememberFor ??= lastReminder.recipient;
-      if (uncertain?.sceneId === room.id && uncertain.text === text && uncertain.editVersion === editVersion)
+      if (
+        !hasAction &&
+        uncertain?.sceneId === room.id &&
+        uncertain.text === text &&
+        uncertain.editVersion === editVersion
+      )
         rememberFor ??= uncertain.rememberFor;
       if (rememberFor) reminderAttempt.current = { roomId: room.id, recipient: rememberFor, text, editVersion };
       const owns = () => lifetime.owns(claim);
@@ -521,6 +539,7 @@ export function useSendRoom(ports: {
         );
         if (!owns()) return;
         if (
+          !hasAction &&
           operation?.input?.rememberFor &&
           operation.input.message === text &&
           editVersion === 0 &&
@@ -560,7 +579,11 @@ export function useSendRoom(ports: {
           if (!previous) {
             // One submission ID lets the server admit either input while a late original is still possible.
             submissionId = uncertain.submissionId;
-            sharedIdentity = !!uncertain.changed || text !== uncertain.text || rememberFor !== uncertain.rememberFor;
+            sharedIdentity =
+              !!uncertain.changed ||
+              text !== uncertain.text ||
+              rememberFor !== uncertain.rememberFor ||
+              (rememberFor ? undefined : sayLength) !== uncertain.sayLength;
             keptUnconfirmedId = true;
           } else if (previous.id !== operation?.id) submissionId = createVillagesClientId();
         }
@@ -579,6 +602,7 @@ export function useSendRoom(ports: {
             mode: "chat",
             targetId: "",
             ...(rememberFor ? { rememberFor } : {}),
+            ...(!rememberFor && sayLength !== undefined ? { sayLength } : {}),
           },
           submissionId,
         );
@@ -592,6 +616,7 @@ export function useSendRoom(ports: {
           started: Date.now(),
           changed: sharedIdentity,
           rememberFor,
+          sayLength: rememberFor ? undefined : sayLength,
         });
         roomSubmissionIdRef.current = submissionId;
         claim.submission = submissionId;
@@ -638,6 +663,7 @@ export function useSendRoom(ports: {
             mode: "chat",
             targetId: "",
             ...(rememberFor ? { rememberFor } : {}),
+            ...(!rememberFor && sayLength !== undefined ? { sayLength } : {}),
             ...resend,
             expectedSceneRevision: room.sceneRevision ?? 0,
           }),
@@ -678,7 +704,16 @@ export function useSendRoom(ports: {
               : current,
           );
           const failure = sceneFailure(cause, "Couldn’t confirm your reply.", "send", submissionId);
-          beginRecovery(submissionId, text, editVersion, failure.message, sharedIdentity, failure.trace, rememberFor);
+          beginRecovery(
+            submissionId,
+            text,
+            editVersion,
+            failure.message,
+            sharedIdentity,
+            failure.trace,
+            rememberFor,
+            rememberFor ? undefined : sayLength,
+          );
           return;
         }
         const { operation } = await request<{ operation: RoomOperation | null }>(
@@ -698,7 +733,16 @@ export function useSendRoom(ports: {
           if (sharedIdentity && !rejectedInput && acceptedText === undefined) {
             const failure = sceneFailure(cause, "The reply connection was interrupted.", "send", submissionId);
             setRoom(currentRoom(recovered));
-            beginRecovery(submissionId, text, editVersion, failure.message, sharedIdentity, failure.trace, rememberFor);
+            beginRecovery(
+              submissionId,
+              text,
+              editVersion,
+              failure.message,
+              sharedIdentity,
+              failure.trace,
+              rememberFor,
+              rememberFor ? undefined : sayLength,
+            );
             return;
           }
           finish();
@@ -707,7 +751,10 @@ export function useSendRoom(ports: {
           setRoomEnded(recovered.status === "closed");
           if (
             sharedIdentity &&
-            (rejectedInput || acceptedText !== text || sceneSubmissionReminder(operation, submissionId) !== rememberFor)
+            (rejectedInput ||
+              acceptedText !== text ||
+              sceneSubmissionReminder(operation, submissionId) !== rememberFor ||
+              sceneSubmissionSayLength(operation, submissionId) !== (rememberFor ? undefined : sayLength))
           ) {
             if (!composerEditVersionRef || composerEditVersionRef.current === editVersion)
               setRoomDraft((current) => current || text);
@@ -756,7 +803,16 @@ export function useSendRoom(ports: {
         const stillUncertain = uncertainResponse && !confirmedFailure;
         if (stillUncertain) {
           const failure = sceneFailure(cause, "The reply connection was interrupted.", "send", submissionId);
-          beginRecovery(submissionId, text, editVersion, failure.message, sharedIdentity, failure.trace, rememberFor);
+          beginRecovery(
+            submissionId,
+            text,
+            editVersion,
+            failure.message,
+            sharedIdentity,
+            failure.trace,
+            rememberFor,
+            rememberFor ? undefined : sayLength,
+          );
           setRoomError("");
         } else {
           finish();
@@ -982,6 +1038,7 @@ export function useRetrySavedScene(ports: {
   roomBusy: boolean;
   roomCompletionRef: React.RefObject<{ roomId: string; submissionId: string }>;
   roomDraft: string;
+  roomDraftParts: import("./useScenesState.js").ScenesState["roomDraftParts"];
   roomEnded: boolean;
   roomMoveOperationIdRef: React.RefObject<string>;
   roomSendInFlightRef: React.RefObject<boolean>;
@@ -1006,6 +1063,7 @@ export function useRetrySavedScene(ports: {
     roomBusy,
     roomCompletionRef,
     roomDraft,
+    roomDraftParts,
     roomEnded,
     roomMoveOperationIdRef,
     roomSendInFlightRef,
@@ -1109,9 +1167,12 @@ export function useRetrySavedScene(ports: {
         setRoomEnded(answer.session.status === "closed");
         receiveRoomRecordEvents(answer.recordEvents ?? []);
         if (expected) setContactRecovery(null);
+        const parts = roomDraftParts.current;
+        const sayLength = parts?.sceneId === room.id && parts.text === roomDraft ? parts.sayLength : undefined;
         if (
           (!composerEditVersionRef || composerEditVersionRef.current === editVersion) &&
-          roomDraft === operation.input?.message
+          roomDraft === operation.input?.message &&
+          sayLength === operation.input?.sayLength
         )
           setRoomDraft("");
         roomSubmissionIdRef.current = null;
@@ -1142,6 +1203,7 @@ export function useRetrySavedScene(ports: {
       room,
       roomBusy,
       roomDraft,
+      roomDraftParts,
       setContactRecovery,
       receiveRoomRecordEvents,
       loadSnapshot,

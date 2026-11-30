@@ -43,6 +43,7 @@ export type VenueSubmission = {
   mode: "chat" | "contact" | "leave";
   targetId: string;
   rememberFor?: string;
+  sayLength?: number;
   at: string;
   requestFingerprint: string;
   /** The existing Scene outbox owns the purchased fit until its episode is published. */

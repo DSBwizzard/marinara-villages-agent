@@ -296,7 +296,7 @@ function projectGmEpisode(
     id: episode.id,
     sceneId: episode.sceneId,
     at: episode.capturedAt,
-    gmPrivateInput: inputProtected ? { withheld: true } : { text: episode.privateInput },
+    gmPrivateInput: inputProtected || episode.inputForReplyOnly ? { withheld: true } : { text: episode.privateInput },
     groundedInput: views.flatMap(({ holder, view }) => view.input.map((row) => ({ ...row, for: holder.id }))),
     ...(letters.length ? { letters } : {}),
     segments: episode.segments.flatMap((line) => {

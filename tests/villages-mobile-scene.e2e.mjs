@@ -190,7 +190,7 @@ await withBrowser(browser, async () => {
     const host = page.locator(tag);
     const people = page.locator(`.${tag}-chat-cast-person`);
     const person = (id) => page.locator(`.${tag}-chat-cast-person[data-character-id="${id}"]`);
-    const input = page.locator(`.${tag}-chat-input`);
+    const input = page.locator(`.${tag}-composer`);
     const composer = page.getByRole("textbox", { name: "Message at The Mill" });
     const reading = page.getByRole("region", { name: "Current paragraph" });
     const next = page.getByRole("button", { name: "Next paragraph" });
@@ -290,6 +290,9 @@ await withBrowser(browser, async () => {
       assert.ok(await composer.evaluate((el) => el.scrollHeight > el.clientHeight));
       if (mobile && count === 1 && mode === "sprites") {
         const reminder = page.getByLabel("Whisper a reminder", { exact: true });
+        await composer.fill('"Hello!" I hope nobody saw the key.');
+        await expect(reminder).toHaveAttribute("aria-disabled", "true");
+        await composer.fill('"Hello!"');
         await reminder.click();
         await expect(page.getByRole("button", { name: "Remind " + residents[0].name, exact: true })).toBeVisible();
         assert.deepEqual(await boxes(), baseline, "opening the reminder chooser does not move the cast");

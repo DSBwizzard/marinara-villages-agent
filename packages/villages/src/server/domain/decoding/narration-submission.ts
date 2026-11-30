@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { validSceneSayLength } from "../../../shared/helpers/scene-composer.js";
 import { agendaOptions, agendaVenues } from "./agenda-codec.js";
 import type { VenueSubmission } from "../models/scene-model.js";
 import { memoryRequire } from "../rules/memory-integrity.js";
@@ -94,6 +95,7 @@ const saved = z
     mode: z.enum(["chat", "contact", "leave"]),
     targetId: z.string().max(200),
     rememberFor: id.optional(),
+    sayLength: z.number().int().nonnegative().optional(),
     requestFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
     at,
     acceptance: z
@@ -204,7 +206,11 @@ export function readNarrationSubmission(value: unknown): VenueSubmission {
   );
   memoryRequire(!row.replyCommit || !row.narration, "Scene reply commit cannot retain a narration purchase");
   memoryRequire(
-    !row.narration || row.narration.readset.source.input === row.message,
+    (row.sayLength === undefined ||
+      (row.mode === "chat" && !row.rememberFor && validSceneSayLength(row.message, row.sayLength))) &&
+      (!row.narration ||
+        (row.narration.readset.source.input === row.message &&
+          row.narration.readset.source.sayLength === row.sayLength)),
     "saved private submission changed",
   );
   return structuredClone(row) as VenueSubmission;

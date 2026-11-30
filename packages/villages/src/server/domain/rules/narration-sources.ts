@@ -1,3 +1,4 @@
+import { sceneSpokenSpans } from "../../../shared/helpers/scene-composer.js";
 import type {
   ContinuityClass,
   ContinuityCollection,
@@ -45,6 +46,7 @@ export type NarrationSourceContext = {
   seed: string;
   episodeId: string;
   input: string;
+  sayLength?: number;
   rememberFor?: string;
   actors: Actor[];
   subjects?: { id: string; incarnation: string }[];
@@ -657,6 +659,40 @@ export function narrationPositions(
   return Object.fromEntries(context.actors.map((actor) => [actor.id, position(context, actor.id, moment)]));
 }
 
+export function admittedSceneSpeech(context: NarrationSourceContext): ContinuityEvidence[] {
+  if (context.sayLength === undefined) return [];
+  const moment = { index: 0, side: "before" as const };
+  const origin = position(context, "player", moment);
+  const neighbors = contactNeighbors(context.venue, origin, context.scene);
+  const listeners = context.actors.flatMap(({ id }) => {
+    const zone = position(context, id, moment);
+    return zone &&
+      (zone === origin ||
+        context.scene.doorwayContacts?.some(
+          (contact) =>
+            contact.characterId === id &&
+            contact.playerZoneId === origin &&
+            contact.characterZoneId === zone &&
+            neighbors.includes(zone),
+        ))
+      ? [id]
+      : [];
+  });
+  return sceneSpokenSpans(context.input.slice(0, context.sayLength)).map(({ text, start }) => {
+    let occurrence = 1;
+    for (
+      let index = context.input.indexOf(text);
+      index !== -1 && index < start;
+      index = context.input.indexOf(text, index + 1)
+    )
+      occurrence++;
+    return bindNarrationSource(
+      { input: text, occurrence, ground: { kind: "spoken", to: listeners, at: "start" } },
+      context,
+    );
+  });
+}
+
 /** Only fitted aliases, code-routed segments and exact consequential excerpts can become evidence. */
 export function bindNarrationSource(
   raw: unknown,
@@ -705,7 +741,11 @@ export function bindNarrationSource(
   if ("input" in ref) {
     const span = exactInputSpan({ text: ref.input, occurrence: ref.occurrence }, context.input),
       moment = inputMoment(
-        context.rememberFor ? { ...ref, ground: { kind: "spoken", to: [context.rememberFor], at: "start" } } : ref,
+        context.rememberFor
+          ? { ...ref, ground: { kind: "spoken", to: [context.rememberFor], at: "start" } }
+          : context.sayLength !== undefined && ref.ground?.kind === "spoken"
+            ? { ...ref, ground: { ...ref.ground, at: "start" } }
+            : ref,
         context,
       );
     source.unitId = "input";
@@ -719,6 +759,17 @@ export function bindNarrationSource(
         ? { ...ref.ground, to: [context.rememberFor], delivery: "whisper" as const, targetId: context.rememberFor }
         : ref.ground;
     if (context.rememberFor) memoryRequire(ground?.kind === "spoken", "the reminder was submitted as spoken words");
+    if (context.sayLength !== undefined && ground?.kind === "spoken")
+      memoryRequire(
+        (ground.delivery === undefined || ground.delivery === "ordinary") &&
+          ground.targetId === undefined &&
+          sceneSpokenSpans(context.input.slice(0, context.sayLength)).some(
+            (spoken) => span.start >= spoken.start && span.end <= spoken.end,
+          ),
+        "the player did not declare that excerpt as spoken words",
+      );
+    if (context.sayLength !== undefined && ground?.kind === "visible-action")
+      memoryRequire(false, "an attempted action needs an observable result to support a Memory");
     if (ground?.kind === "spoken" || ground?.kind === "visible-action") {
       memoryRequire(moment, "perception needs its captured moment");
       const origin = position(context, "player", moment);

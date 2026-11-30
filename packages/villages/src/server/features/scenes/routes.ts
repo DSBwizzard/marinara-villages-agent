@@ -1,3 +1,4 @@
+import { validSceneSayLength } from "../../../shared/helpers/scene-composer.js";
 import { villagesDebugAgentsEnabled } from "../../adapters/engine/runtime-host.js";
 import {
   fail,
@@ -293,12 +294,17 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
         (mode !== "chat" || typeof rememberFor !== "string" || !rememberFor || rememberFor.length > 200)
       )
         throw badRequest("Choose a recipient for the reminder.");
+      const message = readMessage(request.body?.message);
+      const sayLength = request.body?.sayLength;
+      if (sayLength !== undefined && (mode !== "chat" || rememberFor || !validSceneSayLength(message, sayLength)))
+        throw badRequest("The Scene draft has an invalid Say or Do section.");
       return await sendVenueTurn({
         sessionId: readChatId(request.body?.sessionId),
-        message: readMessage(request.body?.message),
+        message,
         mode,
         targetId: typeof request.body?.targetId === "string" ? request.body.targetId : "",
         ...(typeof rememberFor === "string" ? { rememberFor } : {}),
+        ...(typeof sayLength === "number" ? { sayLength } : {}),
         ...(mode === "contact"
           ? {
               contact: {

@@ -13,8 +13,8 @@ import {createRoot} from 'react-dom/client';
 import {useTurnRecovery} from './packages/villages/src/client/features/scenes/turn-recovery.js';
 function Harness(){
  const [room,setRoom]=useState(window.initial),[draft,setDraft]=useState(''),[error,setError]=useState(''),[ended,setEnded]=useState(false),[notices,setNotices]=useState([]),[refreshes,setRefreshes]=useState(0);
- const submission=useRef('submission'),editVersion=useRef(0),[visible,setVisible]=useState(true);
- const recovery=useTurnRecovery({visible,room,setRoom,setRoomEnded:setEnded,setRoomError:setError,setRoomDraft:setDraft,submission,editVersion,receiveRoomRecordEvents:setNotices,refreshSnapshot:()=>setRefreshes(n=>n+1)});
+ const submission=useRef('submission'),editVersion=useRef(0),draftParts=useRef(null),[visible,setVisible]=useState(true);
+ const recovery=useTurnRecovery({visible,room,setRoom,setRoomEnded:setEnded,setRoomError:setError,setRoomDraft:setDraft,submission,editVersion,draftParts,receiveRoomRecordEvents:setNotices,refreshSnapshot:()=>setRefreshes(n=>n+1)});
  window.h={begin:(changed)=>recovery.begin('submission','sent',0,undefined,changed),check:recovery.check,select:()=>setRoom({...room,id:'B'}),
  visible:setVisible,edit:(value)=>{editVersion.current++;setDraft(value)}};
  return <pre id='state'>{JSON.stringify({room,draft,error,ended,notices,refreshes,status:recovery.status,pending:recovery.pending,submission:submission.current})}</pre>;

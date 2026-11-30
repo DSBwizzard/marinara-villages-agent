@@ -213,7 +213,8 @@ export function createSceneRetry(ports: RetryPorts) {
         memoryRequire(
           original.readset.source.operationId === admitted.retry.originalOperationId &&
             original.readset.source.scene.id === live.id &&
-            original.readset.source.input === admitted.turn.message,
+            original.readset.source.input === admitted.turn.message &&
+            original.readset.source.sayLength === admitted.turn.sayLength,
           "Scene Retry request ownership changed",
         );
         const starting = admitted.retry.before

@@ -15,6 +15,7 @@ export function useScenesState(isFounded?: boolean) {
 
   /** What has been typed into the room's box and not yet said. */
   const [roomDraft, setRoomDraft] = useState("");
+  const roomDraftParts = useRef<{ sceneId: string; text: string; sayLength: number } | null>(null);
 
   const [contactRecovery, setContactRecovery] = useState<ContactRecovery | null>(null);
 
@@ -84,6 +85,7 @@ export function useScenesState(isFounded?: boolean) {
     roomOpen,
     setRoomOpen,
     roomDraft,
+    roomDraftParts,
     setRoomDraft,
     contactRecovery,
     setContactRecovery,
