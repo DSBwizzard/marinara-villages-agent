@@ -48,8 +48,8 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
               id: "note",
               for: ["mara", "player"],
               class: "information",
-              text: "Mara prefers ginger tea.",
-              source: ["said"],
+              text: "Player said they like ginger tea.",
+              source: [{ input: "I like ginger tea.", ground: { kind: "spoken", to: ["mara"], at: "start" } }],
             },
           ],
         }),
@@ -82,7 +82,7 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
       const payload = {
         sessionId: "browser",
         submissionId: "a1111111-1111-4111-8111-111111111111",
-        message: "“May I visit, and what tea do you prefer?”",
+        message: "“May I visit?” “I like ginger tea.”",
         mode: "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
@@ -95,7 +95,7 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
       const noteCount = pendingWorld.continuity.records.filter((record) =>
         Object.values(record.heads).some((head) =>
           pendingWorld.continuity.versions.some(
-            (version) => version.id === head.versionId && version.text === "Mara prefers ginger tea.",
+            (version) => version.id === head.versionId && version.text === "Player said they like ginger tea.",
           ),
         ),
       ).length;
@@ -152,7 +152,7 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
       for (const id of ["mara", "player"])
         assert.equal(
           continuityViews(world.continuity, continuityActor(world, id)!, scene.startedAt, new Set()).filter(
-            (view) => view.version.text === "Mara prefers ginger tea.",
+            (view) => view.version.text === "Player said they like ginger tea.",
           ).length,
           Number(id === "mara"),
         );

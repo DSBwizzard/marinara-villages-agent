@@ -392,7 +392,8 @@ try {
   assert.deepEqual(records, baseline);
   assert.equal(completions, 0);
 
-  const spoken = "We can discuss the harbour tomorrow.";
+  const spoken = "The harbour opens tomorrow.";
+  const memory = "Player said the harbour opens tomorrow.";
   const original = "  I privately think of the hidden brass key.\nI say, “" + spoken + "”  🪑";
   const ordinary = await turn(
     "mixed",
@@ -403,7 +404,7 @@ try {
           id: "remember",
           for: ["aqua", "player"],
           class: "information",
-          text: spoken,
+          text: memory,
           source: [{ input: spoken, ground: { kind: "spoken", to: ["aqua"] } }],
         },
       ],
@@ -419,7 +420,7 @@ try {
   const logicalWorld = storedVillage(records);
   assert(
     continuityViews(logicalWorld.continuity, continuityActor(logicalWorld, "aqua")!, at, new Set()).some(
-      (view) => view.version.text === spoken,
+      (view) => view.version.text === memory,
     ),
   );
   const scope = ordinary.session.playback.scope;
@@ -817,21 +818,22 @@ try {
   assert(followUp.segments.every(({ heardBy }) => heardBy.includes("player") && heardBy.includes(shopkeeper)));
 
   await restart(baseline);
+  const news = "The harbour workshop is open.";
   const validKeep = {
     id: "news",
     for: ["aqua"],
     class: "information",
-    text: "The harbour workshop is open.",
-    source: [{ segment: "news" }],
+    text: "Player said the harbour workshop is open.",
+    source: [{ input: news, ground: { kind: "spoken", to: ["aqua"], at: "start" } }],
   };
   const rejectedKeep = { ...validKeep, id: "discard", class: "unknown-class", independent: true };
   await turn(
     "optional-effect",
     {
-      segments: [{ id: "news", kind: "dialogue", speakerId: "aqua", text: validKeep.text }],
+      segments: [{ id: "news", kind: "dialogue", speakerId: "aqua", text: "Thanks for telling me." }],
       keep: [validKeep, rejectedKeep],
     },
-    "“Is the harbour workshop open?”",
+    `“${news}”`,
   );
   const optionalEpisode = episodeOf("optional-effect")!;
   assert.equal(optionalEpisode.continuityVersionIds.length, 1);
