@@ -89,7 +89,10 @@ await withBrowser({ close: server.stop }, async () => {
         return {
           finishReason: "stop",
           content: JSON.stringify({
-            segments: [{ kind: "dialogue", speakerId: "mara", text: "The bell is ringing." }],
+            segments: [
+              { kind: "narration", actors: ["mara"], text: "Mara puts down her cup and listens." },
+              { kind: "dialogue", speakerId: "mara", text: "The bell is ringing." },
+            ],
             keep: [{ independent: true, id: "private-optional-effect", text: "Private continuity fixture." }],
           }),
         };
@@ -396,7 +399,12 @@ await withBrowser({ close: server.stop }, async () => {
     const beforeWarning = completionRequests;
     rejectFirstReply = "optional-continuity";
     await send.click();
-    await expect(page.getByText("The bell is ringing.", { exact: true })).toBeVisible();
+    const paragraph = page.getByRole("region", { name: "Current paragraph" });
+    await expect(paragraph.getByText("Mara puts down her cup and listens.", { exact: true })).toBeVisible();
+    const dialogue = paragraph.locator("p.marinara-capability-villages-chat-vn-text");
+    await expect(dialogue).toHaveCount(0);
+    await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
+    await expect(dialogue).toHaveText("The bell is ringing.");
     assert.equal(server.scene().submissions.at(-1)?.acceptance.status, "applied");
     assert.equal(server.scene().submissions.at(-1)?.acceptance.rejected.length, 1);
     await page.reload();
