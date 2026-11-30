@@ -221,7 +221,10 @@ await runCase("native-repair/common-books", async () => {
     remembered(state, "mara").text,
     "Wish book and Memory Inspect share one corrected meaning",
   );
-  assert.equal(remembered(state, "player").text, "Visit the fair, only if Delia comes.");
+  assert.equal(
+    remembered(state, "player").text,
+    "I want to visit the fair, only if Delia comes. I trust you to keep that condition.",
+  );
   assert.deepEqual(state.episodes, originalEpisodes, "administrative correction never rewrites actual written words");
   const forget = await f.prepare(record.id, "forget-player", undefined, ["player"], "forget");
   await f.api.apply(forget.id, forget.token);

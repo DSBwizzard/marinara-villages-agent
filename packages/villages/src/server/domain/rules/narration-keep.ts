@@ -207,6 +207,9 @@ export function prepareContinuityKeep(
     sourceContext.exactObservedMemory &&
     proposal.for !== "room" &&
     !proposal.agenda &&
+    !proposal.offer &&
+    !proposal.accept &&
+    !proposal.closeOffer &&
     (learning || (["information", "experience"].includes(sourceOwner.class) && typeof proposal.text === "string"));
   const exactText = exactObservedMemory
     ? [

@@ -786,7 +786,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
             "[mara] [appointment]: " +
             JSON.stringify({
               activity: "Look through maps",
-              ...(valid ? { line: offer } : {}),
+              line: offer,
               time: valid
                 ? { ...compact, destination }
                 : calls === 3
@@ -819,24 +819,15 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         };
       }
       calls++;
-      const reply = {
-        segments: [{ kind: "dialogue", speakerId: "mara", text: "I sort maps here from nine until eleven." }],
-        keep: [
-          {
-            for: ["player"],
-            about: ["mara"],
-            class: "information",
-            source: [{ segment: 1 }],
-            agenda: {
-              actorId: "mara",
-              kind: "told",
-              time: { ...schedule, date: "2026-11-10", startMinute: 540, endMinute: 660 },
-            },
-          },
-        ],
+      const slot = packet.agendaOptions.find(
+        (entry: { number: number; activity: string; time: { date: string } }) =>
+          entry.activity === "Sort maps" && entry.time.date === "2026-11-10",
+      )?.number;
+      assert(Number.isSafeInteger(slot));
+      return {
+        content: "[mara] [agenda]: " + JSON.stringify({ slot, line: "I sort maps here from nine until eleven." }),
+        finishReason: "stop",
       };
-      assert(packet.agendaOptions.some((slot: { activity: string }) => slot.activity === "Sort maps"));
-      return { content: JSON.stringify(reply), finishReason: "stop" };
     };
     try {
       assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
@@ -904,31 +895,31 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         });
         assert.equal(stale.statusCode, 409, stale.body);
       }
+      let replaceOfOperationId: string | undefined;
       for (const message of [
         "Could we move tomorrow's meeting elsewhere?",
         "Could we meet here tomorrow from ten until ten thirty?",
       ]) {
+        const submissionId = randomUUID();
         const unavailable = await host.app.inject({
           method: "POST",
           url: "/api/villages/rooms/turn",
           payload: {
             sessionId: "browser",
-            submissionId: randomUUID(),
+            submissionId,
             message,
             mode: "chat",
             targetId: "",
             expectedSceneRevision: host.scene().sceneRevision,
+            ...(replaceOfOperationId
+              ? { replaceOfOperationId, retryOfAttemptId: host.scene().operation!.attemptId }
+              : {}),
           },
         });
-        assert.equal(unavailable.statusCode, 200, unavailable.body);
-        assert(
-          unavailable
-            .json()
-            .session.lines.some(
-              ({ content }: { content: string }) => content === "The appointment is still unsettled.",
-            ),
-        );
+        assert.equal(unavailable.statusCode, 502, unavailable.body);
+        replaceOfOperationId = submissionId;
         const current = fixtureVillageState(host.records.get("villages-village").data, host.records);
+        assert(!current.episodes.records.some((row) => row.submissionId === submissionId));
         assert.equal(agendaWeek(current, "mara", new Date(), false).pending, undefined);
       }
       assert.equal(calls, 4);

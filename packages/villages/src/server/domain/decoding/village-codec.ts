@@ -523,7 +523,6 @@ function coerceAgenda(value: unknown, preserveCapturedAgenda: boolean): VillageA
 }
 function coerceVenue(value: unknown): VillageVenue | null {
   const original = asRecord(value);
-  if (original.constructionStatus === "worksite") return null;
   if (Array.isArray(original.zones) && original.zones.filter((value) => asRecord(value).id !== "exterior").length > 6)
     throw new Error("A Venue may have at most six Zones besides Entrance.");
   const raw = original;
@@ -840,6 +839,7 @@ function coerceVenues(value: unknown): VillageVenue[] {
   const seenOccupants = new Set<string>();
   let sawPlayerHome = false;
   for (const entry of value) {
+    if (asRecord(entry).constructionStatus === "worksite") continue;
     const venue = coerceVenue(entry);
     if (!venue || seenIds.has(venue.id) || venues.length >= MAX_PLACES)
       throw new Error("Saved Venues must have distinct valid identities within the Village limit.");

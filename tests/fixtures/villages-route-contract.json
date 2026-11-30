@@ -205,6 +205,10 @@
     },
     {
       "method": "get",
+      "path": "/progress/debug"
+    },
+    {
+      "method": "get",
       "path": "/rooms/active"
     },
     {
@@ -432,10 +436,6 @@
     {
       "method": "delete",
       "path": "/locations/venue/image"
-    },
-    {
-      "method": "get",
-      "path": "/progress/debug"
     },
     {
       "method": "post",
