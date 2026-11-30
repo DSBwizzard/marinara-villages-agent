@@ -224,13 +224,15 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
         );
         assert.equal(host.scene().zoneId, "workshop");
         assert.equal(calls, 1);
+        const refreshed = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+        assert.equal(refreshed.statusCode, 200, refreshed.body);
         const returned = await host.app.inject({
           method: "POST",
           url: "/api/villages/rooms/zone",
           payload: {
             ...movePayload,
             zoneId: "common",
-            expectedSceneRevision: host.scene().sceneRevision,
+            expectedSceneRevision: refreshed.json().session.sceneRevision,
             operationId: "e2222222-2222-4222-8222-222222222222",
           },
         });

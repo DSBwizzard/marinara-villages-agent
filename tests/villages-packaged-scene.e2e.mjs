@@ -93,6 +93,11 @@ await withBrowser({ close: server.stop }, async () => {
             keep: [{ independent: true, id: "private-optional-effect", text: "Private continuity fixture." }],
           }),
         };
+      if (rejected === "movement-agreement")
+        return {
+          finishReason: "stop",
+          content: "[mara]: The hallway is quiet.\n[mara] [follow unavailable]: I'll come with you.",
+        };
       if (rejected === "continuity")
         return {
           finishReason: "stop",
@@ -411,6 +416,22 @@ await withBrowser({ close: server.stop }, async () => {
     assert.match(optionalReport, /required_field_missing at source/);
     assert.doesNotMatch(optionalReport, /private|The bell is ringing|revision|Draft:|View:/iu);
     assert.equal(completionRequests, beforeWarning + 1, "copy and reload never request another completion");
+    await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
+    await composer.fill("Will you come with me?");
+    rejectFirstReply = "movement-agreement";
+    await send.click();
+    await expect.poll(() => turns.at(-1).input.message).toBe("Will you come with me?");
+    await expect(page.getByText("The hallway is quiet.", { exact: true })).toBeVisible();
+    await chip.click();
+    await expect(
+      page.getByText("The game couldn’t confirm the route or permission for a movement agreement."),
+    ).toBeVisible();
+    await expect(page.getByText("I'll come with you.", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Copy error report", exact: true }).click();
+    await expect(page.getByText("Error report copied.")).toBeVisible();
+    const movementReport = await page.evaluate(() => window.sceneReport);
+    assert.match(movementReport, /Validator: movement_agreement_route at to/);
+    assert.doesNotMatch(movementReport, /mara|unavailable|I'll come with you/iu);
   });
 });
 console.log("Packaged browser send, native persistence, replay and reload passed.");

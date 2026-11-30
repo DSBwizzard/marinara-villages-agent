@@ -215,6 +215,8 @@ export function applyNarrationMove(
   return { receipt, sources, move: { characterId: actor.id, zoneId: zone.id, segment, path, quote: line.content } };
 }
 
+export const MOVEMENT_AGREEMENT_FAILURE = "Movement agreement: ";
+
 export function applyNarrationMovementDecision(
   state: VillageState,
   command: { who: string; to?: string; agrees: boolean; trespass?: true },
@@ -260,6 +262,12 @@ export function applyNarrationMovementDecision(
         source.perceptions.some((row) => row.actorId === "player" && row.channel === "sight"),
     );
   if (!enacted) {
+    memoryRequire(
+      line &&
+        (line.targetId === undefined || line.targetId === "player") &&
+        sources.every((source) => source.unitId === line.id),
+      "a movement agreement needs the deciding resident's own words to the Player on this beat",
+    );
     assertNarrationDecision(
       state,
       command.who,

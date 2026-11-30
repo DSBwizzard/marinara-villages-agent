@@ -971,17 +971,22 @@ await runCase("scene-travel/named-companions", async () => {
   const john = "Aye, I'll come. I left my hat upstairs.";
   const mark = "Right behind you.";
   const iris = "Is it warmer up there?";
+  const gesture = "Mark puts his cup down.";
   let calls = 0;
-  host.model.chatComplete = async () => {
+  host.model.chatComplete = async (messages) => {
     calls++;
+    assert(messages.some(({ content }) => content.includes("[resident-id] [follow zone-id]")));
     return {
-      content: [
-        `[john]: ${john}`,
-        '[command]: {"type":"move.decide","who":"john","agrees":true,"to":"foyer"}',
-        `[mark]: ${mark}`,
-        '[command]: {"type":"move.decide","who":"mark","agrees":true,"to":"foyer"}',
-        `[iris]: ${iris}`,
-      ].join("\n"),
+      content: (calls === 1
+        ? ["[john]: Where to?", "[mark]: Is it far?"]
+        : [
+            `[john] [follow foyer]: ${john}`,
+            `Narration: ${gesture}`,
+            `[mark] [follow foyer]: ${mark}`,
+            "[mara] [to john] [follow foyer]: I'll join you upstairs.",
+            `[iris]: ${iris}`,
+          ]
+      ).join("\n"),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -992,11 +997,22 @@ await runCase("scene-travel/named-companions", async () => {
       host.app.inject({ method: "POST", url: "/api/villages" + path, payload });
     const before = (await get("/rooms/active")).json().session;
     assert.deepEqual(before.activeIds.toSorted(), ["iris", "john", "mara", "mark"]);
+    const ask = await post("/rooms/turn", {
+      sessionId: before.id,
+      submissionId: "ask-for-two",
+      expectedSceneRevision: before.sceneRevision,
+      message: '"Can two of you come with me?"',
+      mode: "chat",
+    });
+    assert.equal(ask.statusCode, 200, ask.body);
+    const first = ask.json().session;
+    const priorFoyer = (await get("/")).json().sceneVenue.venue.zones.find(({ id }: { id: string }) => id === "foyer");
+    assert(!priorFoyer.accessView.companions?.length);
     const reply = await post("/rooms/turn", {
       sessionId: before.id,
-      submissionId: "ask-john-and-mark",
-      expectedSceneRevision: before.sceneRevision,
-      message: '"John, Mark, come with me to the foyer."',
+      submissionId: "give-the-destination",
+      expectedSceneRevision: first.sceneRevision,
+      message: "Just to the foyer.",
       mode: "chat",
     });
     assert.equal(reply.statusCode, 200, reply.body);
@@ -1004,8 +1020,10 @@ await runCase("scene-travel/named-companions", async () => {
     assert.equal(session.zoneId, "common");
     assert.deepEqual(
       session.lines.map(({ content }: { content: string }) => content),
-      [john, mark, iris],
+      [john, gesture, mark, iris],
     );
+    assert.equal(session.replyWarning, "detail");
+    assert.deepEqual(session.replyWarningDiagnostic.checks, [{ code: "movement_agreement_speech", path: ["source"] }]);
     const world = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
     const episode = world.episodes.records.at(-1)!;
     assert.deepEqual(
@@ -1043,7 +1061,7 @@ await runCase("scene-travel/named-companions", async () => {
     assert.equal(after.id, before.id);
     assert.equal(after.zoneId, "foyer");
     assert.deepEqual(after.activeIds.toSorted(), ["john", "mark"]);
-    assert.equal(calls, 1);
+    assert.equal(calls, 2);
   } finally {
     await host.stop();
   }
@@ -1094,8 +1112,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
                 "Narration!:",
                 `[command]: {"type":"move","who":"mara","to":"${movesAway ? "exterior" : "unavailable"}"}`,
               ]),
-          "[mara]: Lead the way. I could use a stretch.",
-          '[command]: {"type":"move.decide","who":"mara","agrees":true}',
+          "[mara] [follow]: Lead the way. I could use a stretch.",
         ].join("\n"),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
@@ -1122,7 +1139,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
           "The tools rattle softly.",
           "You can visit Workshop.",
           ...(movesAway
-            ? [`${maraName} steps away.`, "No agreement was recorded."]
+            ? [`${maraName} steps away.`, "A movement agreement wasn’t recorded."]
             : rejectedCrossing
               ? ["The crossing didn't go through."]
               : ["Lead the way. I could use a stretch."]),

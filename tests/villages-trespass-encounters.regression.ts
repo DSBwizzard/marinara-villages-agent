@@ -813,31 +813,9 @@ for (const scenario of [
   let calls = 0;
   host.model.chatComplete = async (messages) => {
     calls++;
-    assert.match(JSON.stringify(messages), /move\.decide/);
+    assert.match(JSON.stringify(messages), /\[follow zone-id\]/);
     return {
-      content: JSON.stringify({
-        segments: [
-          {
-            id: "answer",
-            kind: "dialogue",
-            speakerId: "mara",
-            text: "I'll cross into the Common without permission with you.",
-            requires: ["agreement"],
-          },
-        ],
-        commands: [
-          {
-            id: "agreement",
-            type: "move.decide",
-            who: "mara",
-            to: "common",
-            agrees: true,
-            trespass: true,
-            at: "answer",
-            source: [{ segment: "answer" }],
-          },
-        ],
-      }),
+      content: "[mara] [follow common] [trespass]: I'll cross into the Common without permission with you.",
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };

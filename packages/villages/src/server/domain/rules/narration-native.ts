@@ -27,6 +27,7 @@ import {
   applyNarrationMoveRequest,
   applyNarrationDeparture,
   applyNarrationMovementDecision,
+  MOVEMENT_AGREEMENT_FAILURE,
 } from "./narration-movement.js";
 import { assertSceneMovementCapacity } from "./resident-movement.js";
 import { selectSceneEffects, resolveNarrationEffects } from "./scene-acceptance.js";
@@ -242,7 +243,10 @@ export function prepareNarrationNative(
         }
         return { command, effect, segment, index };
       } catch (error) {
-        effect.failure = String(error).slice(0, 2000);
+        effect.failure = ((proposed.type === "move.decide" ? MOVEMENT_AGREEMENT_FAILURE : "") + String(error)).slice(
+          0,
+          2000,
+        );
         return undefined;
       }
     })
@@ -593,7 +597,9 @@ export function prepareNarrationNative(
         native.sceneEffects!.push({ effectId: row.effect.id, contactEndedIds: [] });
       }
     } catch (error) {
-      row.effect.failure = String(error).slice(0, 2000);
+      row.effect.failure = (
+        (row.command.type === "move.decide" ? MOVEMENT_AGREEMENT_FAILURE : "") + String(error)
+      ).slice(0, 2000);
     }
   }
   try {

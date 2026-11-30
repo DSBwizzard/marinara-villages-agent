@@ -12,6 +12,7 @@ import { ACTOR_MEMORY_TARGETS_ROOM, SCENE_REPLY_NOT_PERCEIVED } from "../../doma
 import { MISSING_CONTINUITY_TEXT } from "../../domain/rules/narration-contract.js";
 import { badGateway } from "../../domain/rules/errors.js";
 import { sceneFailureMetadata, type WorkFailure } from "../../domain/rules/work-failure.js";
+import { MOVEMENT_AGREEMENT_FAILURE } from "../../domain/rules/narration-movement.js";
 
 const ruleChecks = new Map([
   [UNWITNESSED_CONTINUITY_SUPPORT, { code: "continuity_evidence_not_witnessed", path: ["source"] }],
@@ -63,6 +64,24 @@ function schemaChecks(value: unknown, depth = 0, parent: unknown[] = []): unknow
 
 function rejectionChecks(reason: string): unknown[] {
   if (typeof reason !== "string" || reason.length > 2000) return [];
+  if (reason.startsWith(MOVEMENT_AGREEMENT_FAILURE)) {
+    const detail = reason.slice(MOVEMENT_AGREEMENT_FAILURE.length).replace(/^Error: Memory:\s*/u, "");
+    switch (detail) {
+      case "a movement agreement needs the deciding resident's own words to the Player on this beat":
+      case "native decision needs this actor's complete current communication":
+      case "the Player must hear that actor's decision":
+        return [{ code: "movement_agreement_speech", path: ["source"] }];
+      case "following needs a non-player actor":
+      case "following needs this current local actor":
+        return [{ code: "movement_agreement_actor", path: ["who"] }];
+      case "agreement covers one adjacent crossing":
+      case "movement decision needs a supplied Zone":
+      case "movement agreement needs a current usable destination and explicit consent to unauthorized entry":
+        return [{ code: "movement_agreement_route", path: ["to"] }];
+      default:
+        return [{ code: "movement_agreement_rejected", path: ["commands"] }];
+    }
+  }
   const ruleCheck = ruleChecks.get(reason.replace(/^(?:(?:VillagesRequestError|Error):\s*)?(?:Memory:\s*)?/u, ""));
   if (ruleCheck) return [ruleCheck];
   if (reason.startsWith("Tentative movement routing failed:")) return [{ code: "invalid_movement_route", path: [] }];

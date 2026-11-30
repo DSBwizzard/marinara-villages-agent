@@ -64,6 +64,9 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
           (line.presentation === "aside" ? " [aside]" : "") +
           (line.offerAppointment ? " [appointment]" : "") +
           (line.speakerLabel ? ` [name ${line.speakerLabel}]` : "") +
+          (line.follow
+            ? ` [${line.follow.agrees ? "follow" : "stay"}${line.follow.to ? " " + line.follow.to : ""}]${line.follow.trespass ? " [trespass]" : ""}`
+            : "") +
           (required.includes("remember-fact") ? " [remember]" : "")
         : "Narration" +
           (nativeNarration ? "!" : bang) +
@@ -74,7 +77,6 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
               : entrance
                 ? " [scene]"
                 : "");
-    if (line.follow) commands.push({ type: "move.decide", who: line.speakerId, ...line.follow });
     const cue = Object.fromEntries(
       ["sound", "staging", "expression", "look"].flatMap((key) => (line[key] === undefined ? [] : [[key, line[key]]])),
     );

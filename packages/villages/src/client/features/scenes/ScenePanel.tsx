@@ -31,7 +31,7 @@ import { AvatarFace } from "../residents/ResidentPanels.js";
 import { NpcSprite, SceneFace } from "./SceneFace.js";
 import type { SceneReadingSession } from "./reading-session.js";
 import { SceneErrorChip, type SceneErrorItem } from "./scene-errors.js";
-import { isSceneConnectionError } from "./scene-error-message.js";
+import { isSceneConnectionError, movementAgreementErrorMessage } from "./scene-error-message.js";
 import { sceneFailureDiagnostic } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { sceneFailure, type SceneFailure } from "./scene-error-report.js";
 import { CardFlipSprite } from "../../shared/CardFlipSprite.js";
@@ -494,11 +494,12 @@ export function RoomPanel({
       message:
         room.replyWarning === "expression"
           ? "Couldn’t show the expression."
-          : sceneFailureDiagnostic(room.replyWarningDiagnostic)?.checks.some(
-                ({ code, path }) => code === "required_field_missing" && path[0] === "for",
-              )
-            ? "Skipped a continuity update because it lacked required fields."
-            : "Skipped an update that didn’t pass Scene checks.",
+          : (movementAgreementErrorMessage(room.replyWarningDiagnostic) ??
+            (sceneFailureDiagnostic(room.replyWarningDiagnostic)?.checks.some(
+              ({ code, path }) => code === "required_field_missing" && path[0] === "for",
+            )
+              ? "Skipped a continuity update because it lacked required fields."
+              : "Skipped an update that didn’t pass Scene checks.")),
       publishedWarning: room.replyWarning,
       diagnostic: room.replyWarningDiagnostic,
     });
