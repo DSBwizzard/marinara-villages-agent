@@ -660,7 +660,7 @@ export function narrationPositions(
 }
 
 /** Game Mode marks spoken words with double quotes outside action and thought markup. */
-function ordinarySpeechSpans(input: string) {
+export function ordinarySpeechSpans(input: string) {
   const speech = /"[^"\r\n]*(?:"|$)|“[^”\r\n]*(?:”|$)/gu;
   const privateOrAction = /(?:\*\*[^*\r\n]*\*\*|\*[^*\r\n]*\*|_[^_\r\n]*_|\([^()\r\n]*\))/gu;
   const spans: { text: string; start: number; end: number; occurrence: number }[] = [];

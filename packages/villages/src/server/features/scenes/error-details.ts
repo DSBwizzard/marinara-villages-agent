@@ -20,6 +20,10 @@ const ruleChecks = new Map([
   [MISSING_CONTINUITY_TEXT, { code: "missing_continuity_text", path: ["text"] }],
   ["Memory evidence is no longer eligible", { code: "memory_source_ineligible", path: ["source"] }],
   [
+    "Memory note needs a short statement supported by its source",
+    { code: "memory_source_ineligible", path: ["source"] },
+  ],
+  [
     "player speech needs an exact marked quotation in this Scene",
     { code: "continuity_evidence_not_witnessed", path: ["source"] },
   ],

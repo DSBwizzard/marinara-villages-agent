@@ -35,6 +35,7 @@ import {
 } from "../packages/villages/src/server/domain/rules/narration-acceptance.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
+import { addRepairMemory } from "../packages/villages/src/server/domain/rules/repair-memory.js";
 import { describeSceneReplyValidation } from "../packages/villages/src/server/features/scenes/error-details.js";
 import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
@@ -164,16 +165,17 @@ await runCase("narration-acceptance/redesign-evidence", () => {
   const said = "The blue kettle is ready.";
   const f = fixture('*I wave.* "' + said + '" (I think "The buried gold is in the shed.")');
   const speech = { input: said, ground: { kind: "spoken", to: [f.id], at: "start" } };
+  const note = "Player said the blue kettle is ready.";
   const raw = {
     segments: [{ kind: "dialogue", speakerId: f.id, text: "You will find the stash in the outbuilding." }],
     keep: [
-      { id: "kettle", for: [f.id, "player"], class: "information", text: said, source: [speech], independent: true },
+      { id: "kettle", for: [f.id, "player"], class: "information", text: note, source: [speech], independent: true },
       {
         id: "unfounded",
         for: [f.id],
         class: "information",
         text: "There is a stash.",
-        source: [{ segment: "segment-0" }],
+        source: [speech],
         independent: true,
       },
     ],
@@ -202,8 +204,44 @@ await runCase("narration-acceptance/redesign-evidence", () => {
   } as Parameters<typeof describeSceneReplyValidation>[0]);
   assert.deepEqual(diagnostic?.checks, [{ code: "memory_source_ineligible", path: ["source"] }]);
 
-  for (const [input, eligible, distant = false] of [
+  for (const [input, eligible, distant = false, meaning = note, excerpt = said] of [
     [`*I wave.* "${said}" (I think about a hidden stash.)`, true],
+    [
+      '"I have more cups in the kitchen."',
+      true,
+      false,
+      "Player said they have more cups in the kitchen.",
+      "I have more cups in the kitchen.",
+    ],
+    [
+      '"I leave at 6 a.m. Monday if skies clear."',
+      false,
+      false,
+      "Player said they leave at 6 a.m.",
+      "I leave at 6 a.m.",
+    ],
+    [
+      '"I will sell it... If you find my dog first."',
+      false,
+      false,
+      "Player said they will sell it...",
+      "I will sell it...",
+    ],
+    [`"${said}"`, false, false, said],
+    [
+      `"${said}" I think the hidden stash is in the shed.`,
+      false,
+      false,
+      "Player said the hidden stash is in the shed.",
+    ],
+    [
+      '"I never left Mara near the docks."',
+      false,
+      false,
+      "Player said they left Mara near the docks.",
+      "I never left Mara near the docks.",
+    ],
+    ['"I never said the blue kettle is ready."', false, false, note, "the blue kettle is ready."],
     [`I privately think "${said}"`, false],
     [`*I privately repeat ${said}* "${said}"`, false],
     [`"${said}"`, false, true],
@@ -211,12 +249,14 @@ await runCase("narration-acceptance/redesign-evidence", () => {
     const tagged = fixture(input);
     if (distant) tagged.scene.sceneAttendance!.occupants[0].zoneId = "exterior";
     const saved = tagged.publication({}, "tagged-exact-input");
+    if (eligible)
+      addRepairMemory(tagged.state, "unrelated-repair", tagged.id, "Mara keeps her coat by the door.", later);
     saved.readset.taggedSceneReply = true;
     saved.readset.playerNavigation = "explicit";
     saved.readset.source.classifyPlayerSpeech = true;
     const reply = [
       distant ? "Narration: Rain taps against the window." : `[${tagged.id}]: I'll bring some cups.`,
-      "[memory]: " + JSON.stringify({ for: tagged.id, text: said, source: "input" }),
+      "[memory]: " + JSON.stringify({ for: tagged.id, text: meaning, source: { input: excerpt } }),
     ].join("\n");
     const parsed = decodeTaggedSceneReply(reply, saved.readset).value;
     assert.ok(parsed);
@@ -226,20 +266,26 @@ await runCase("narration-acceptance/redesign-evidence", () => {
     assert.equal(result.held, false);
     assert.equal(result.episode?.segments.length, 1);
     assert.equal(result.rejected.length, eligible ? 0 : 1, input);
-    assert.equal(tagged.state.continuity.records.length, eligible ? 1 : 0, input);
+    const written = tagged.state.continuity.versions.filter((version) => !version.administrative);
+    assert.equal(written.length, eligible ? 1 : 0, input);
     if (!eligible) continue;
-    const [version] = tagged.state.continuity.versions;
-    assert.equal(version.text, said);
+    const [version] = written;
+    assert.equal(version.text, meaning);
     assert.equal(version.sources[0].unitId, "input");
-    assert.equal(version.sources[0].excerpt, said);
+    assert.equal(version.sources[0].excerpt, excerpt);
     assert.deepEqual(
       version.sources[0].perceptions.map(({ actorId }) => actorId),
       [tagged.id],
     );
     const holder = continuityActor(tagged.state, tagged.id)!;
     const accepted = result.episode!;
-    assert.deepEqual(actorEpisodeView(accepted, tagged.state.continuity, holder, tagged.state.episodes)?.segments, []);
-    const record = tagged.state.continuity.records[0];
+    if (input.includes("think"))
+      assert.deepEqual(
+        actorEpisodeView(accepted, tagged.state.continuity, holder, tagged.state.episodes)?.segments,
+        [],
+      );
+    assert.equal(acceptNarrationContinuity(tagged.state, saved, "tagged-exact-input", later).replayed, true);
+    const record = tagged.state.continuity.records.find((row) => row.id === version.rootId)!;
     const key = continuityHolderKey(holder);
     tagged.state.continuity = protectContinuity(
       tagged.state.continuity,
@@ -251,6 +297,150 @@ await runCase("narration-acceptance/redesign-evidence", () => {
     );
     assert.deepEqual(actorEpisodeView(accepted, tagged.state.continuity, holder, tagged.state.episodes)?.input, []);
   }
+
+  const older = fixture('"The chapel doors are open."');
+  function taggedPublication(operation: string, raw: Record<string, unknown> = {}) {
+    const publication = older.publication(raw, operation);
+    publication.readset.taggedSceneReply = true;
+    publication.readset.playerNavigation = "explicit";
+    publication.readset.source.classifyPlayerSpeech = true;
+    return publication;
+  }
+  const past = acceptNarrationContinuity(
+    older.state,
+    taggedPublication("earlier-source", { segments: older.response() }),
+    "earlier-source",
+    at,
+  );
+  const heard = past.episode!.grounding.find((source) => source.unitId === "input" && source.kind === "speech")!;
+  const resident = continuityActor(older.state, older.id)!;
+  function olderProposal(operation: string) {
+    const publication = taggedPublication(operation);
+    publication.readset.source.historical["h:prior"] = heard;
+    publication.readset.admission.provenance = {
+      [continuityHolderKey(resident)]: [continuitySourceUnit(heard)],
+    };
+    publication.raw = decodeTaggedSceneReply(
+      `[${older.id}]: The lighthouse is closed.\n` +
+        "[memory]: " +
+        JSON.stringify({ for: older.id, text: "Player said the chapel doors are open.", source: "h:prior" }) +
+        "\n[keep]: " +
+        JSON.stringify({
+          id: "generated-beat",
+          for: [older.id],
+          class: "information",
+          text: "Heard that the lighthouse is closed.",
+          source: [{ segment: 1 }],
+          independent: true,
+        }),
+      publication.readset,
+    ).value!;
+    publication.responseDigest = memoryHash(publication.raw);
+    return publication;
+  }
+  const recalled = acceptNarrationContinuity(older.state, olderProposal("older-note"), "older-note", later);
+  assert.equal(recalled.held, false);
+  assert.deepEqual(
+    recalled.rejected.map((effect) => effect.id),
+    ["generated-beat"],
+  );
+  assert.equal(older.state.continuity.versions[0].sources[0].episodeId, past.episode!.id);
+  const pending = olderProposal("older-stale");
+  const record = older.state.continuity.records[0];
+  const key = continuityHolderKey(resident);
+  older.state.continuity = protectContinuity(
+    older.state.continuity,
+    { id: record.id, recordRevision: record.revision, heads: { [key]: record.heads[key].revision } },
+    [resident],
+    "forget-past-source",
+    later,
+    { forget: true },
+  );
+  const stale = acceptNarrationContinuity(older.state, pending, "older-stale", later);
+  assert.equal(stale.held, false);
+  assert.equal(stale.episode?.segments.length, 1);
+  assert.equal(stale.rejected.length, 2);
+  assert.equal(older.state.continuity.records.length, 1);
+
+  const qualified = fixture('"I leave at 6 a.m. Monday if skies clear."');
+  const initial = qualified.publication({ segments: qualified.response() }, "qualified");
+  initial.readset.taggedSceneReply = true;
+  initial.readset.playerNavigation = "explicit";
+  initial.readset.source.classifyPlayerSpeech = true;
+  const qualifiedEpisode = acceptNarrationContinuity(qualified.state, initial, "qualified", at).episode!;
+  const original = qualifiedEpisode.grounding.find((source) => source.unitId === "input" && source.kind === "speech")!;
+  const clipped = "I leave at 6 a.m.";
+  const laterRequest = qualified.publication({}, "qualified-recall");
+  laterRequest.readset.taggedSceneReply = true;
+  laterRequest.readset.source.historical["h:clipped"] = {
+    ...original,
+    excerpt: clipped,
+    range: { start: original.range!.start, end: original.range!.start + clipped.length },
+  };
+  laterRequest.raw = decodeTaggedSceneReply(
+    `[${qualified.id}]: I see.\n` +
+      "[memory]: " +
+      JSON.stringify({ for: qualified.id, text: "Player said they leave at 6 a.m.", source: "h:clipped" }),
+    laterRequest.readset,
+  ).value!;
+  laterRequest.responseDigest = memoryHash(laterRequest.raw);
+  const clippedProposal = acceptNarrationContinuity(qualified.state, laterRequest, "qualified-recall", later);
+  assert.equal(clippedProposal.held, false);
+  assert.equal(clippedProposal.rejected.length, 1);
+  assert.equal(qualified.state.continuity.records.length, 0);
+
+  const privateAccount = fixture(`"${said}"`, true);
+  const other = Object.keys(privateAccount.state.worldPlaces.npcs)[0];
+  const privateId = addRepairMemory(
+    privateAccount.state,
+    "private-account",
+    other,
+    "A hidden purse is in the shed.",
+    at,
+  );
+  const savedPrivate = privateAccount.state.continuity.records[0];
+  const privateKey = continuityHolderKey(continuityActor(privateAccount.state, other)!);
+  const attempted = privateAccount.publication(
+    {
+      segments: privateAccount.response(),
+      keep: [
+        {
+          id: "inherit-private-text",
+          replace: privateId,
+          for: [privateAccount.id],
+          class: "information",
+          source: [{ input: said, ground: { kind: "spoken", to: [privateAccount.id], at: "start" } }],
+          independent: true,
+        },
+        {
+          id: "words-as-action",
+          for: [privateAccount.id],
+          class: "information",
+          text: note,
+          source: [{ input: said, ground: { kind: "visible-action", to: [privateAccount.id], at: "start" } }],
+          independent: true,
+        },
+      ],
+    },
+    "private-conflicts",
+  );
+  attempted.readset.taggedSceneReply = true;
+  attempted.readset.playerNavigation = "explicit";
+  attempted.readset.source.classifyPlayerSpeech = true;
+  attempted.readset.admission.supplied = [
+    {
+      id: privateId,
+      recordRevision: savedPrivate.revision,
+      heads: { [privateKey]: savedPrivate.heads[privateKey].revision },
+    },
+  ];
+  const rejected = acceptNarrationContinuity(privateAccount.state, attempted, "private-conflicts", later);
+  assert.equal(rejected.held, false);
+  assert.deepEqual(
+    rejected.rejected.map((effect) => effect.id),
+    ["inherit-private-text", "words-as-action"],
+  );
+  assert.equal(privateAccount.state.continuity.versions.length, 1);
 });
 
 await runCase("narration-acceptance/visitor-introduction", () => {

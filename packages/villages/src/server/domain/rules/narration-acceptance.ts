@@ -19,11 +19,13 @@ import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
 import { prepareNarrationKeep } from "./narration-keep.js";
+import { matchesSceneMemoryNote } from "./scene-memory-note.js";
 import {
   assertNarrationSourceOrder,
   bindNarrationReceipt,
   bindNarrationSource,
   captureSceneEvidence,
+  ordinarySpeechSpans,
   readSceneNarrationReply,
   type NarrationSourceContext,
 } from "./narration-sources.js";
@@ -665,6 +667,35 @@ export function acceptNarrationContinuity(
         readset.ordinaryReplyRecovery,
         readset.recognizeDirectOfferSpeech,
         readset.explicitSceneEvidence,
+        readset.taggedSceneReply && !(readset.codeRequestedMemory && header.id === "remember-fact")
+          ? (text, sources) => {
+              const proof = sources[0];
+              memoryRequire(sources.length === 1 && proof, "a Scene Memory needs one exact source");
+              memoryRequire(
+                proof.actorId === "player" &&
+                  ((proof.kind === "speech" && proof.unitId === "input") || proof.kind === "written"),
+                "Memory evidence is no longer eligible",
+              );
+              if (proof.kind === "speech") {
+                const input =
+                  proof.episodeId === source.episodeId
+                    ? source.input
+                    : state.episodes.records.find((episode) => episode.id === proof.episodeId)?.privateInput;
+                memoryRequire(
+                  input !== undefined &&
+                    ordinarySpeechSpans(input).some(
+                      ({ start, end, text }) =>
+                        start === proof.range?.start && end === proof.range?.end && text === proof.excerpt,
+                    ),
+                  "Memory note needs a short statement supported by its source",
+                );
+              }
+              memoryRequire(
+                matchesSceneMemoryNote(text, proof),
+                "Memory note needs a short statement supported by its source",
+              );
+            }
+          : undefined,
       );
       const write = keep.write;
       if (

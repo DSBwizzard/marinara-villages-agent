@@ -10,7 +10,7 @@ An Episode records an accepted interaction, its sources and what each participan
 
 Native authority comes from the matching mechanical validator and receipt. A retained statement can record a promise, preference or refusal. It cannot grant access, complete a Project or change a schedule. Publication checks the selected sources, audiences and revisions before atomically saving the accepted changes.
 
-Ordinary Scene replies contain narration and tagged dialogue. The same request can propose a lasting change on a separate line. Villages saves the accepted exchange and effects together. An invalid optional note does not interrupt the conversation. If an asserted effect fails, its dependent lines are omitted. The game keeps the draft if it cannot publish a reply and makes no automatic replacement request.
+Ordinary Scene replies contain narration and tagged dialogue. The same request can propose a lasting change on a separate line. An optional Scene Memory can report one meaningful, complete statement the resident heard from the Player or read in a letter from the Player. The note and its cited excerpt have separate roles. Villages verifies the note against the intact statement and checks who perceived it. Villages saves the accepted exchange and effects together. An invalid optional note does not interrupt the conversation. If an asserted effect fails, its dependent lines are omitted. The game keeps the draft if it cannot publish a reply and makes no automatic replacement request.
 
 ## Forget and correction
 

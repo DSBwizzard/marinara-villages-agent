@@ -85,6 +85,25 @@ await withBrowser({ close: server.stop }, async () => {
           finishReason: "stop",
           content: '[mara]: I see.\n[cue]: {"expression":"unavailable-fixture-expression"}',
         };
+      if (rejected === "grounded-memory")
+        return {
+          finishReason: "stop",
+          content: [
+            "[mara]: Your secret is safe with me.",
+            "[memory]: " +
+              JSON.stringify({
+                for: "mara",
+                text: "Player said they keep a spare key under the blue planter.",
+                source: { input: "I keep a spare key under the blue planter." },
+              }),
+            "[memory]: " +
+              JSON.stringify({
+                for: "mara",
+                text: "Player said the hidden purse is in the shed.",
+                source: { input: "I keep a spare key under the blue planter." },
+              }),
+          ].join("\n"),
+        };
       if (rejected === "optional-continuity")
         return {
           finishReason: "stop",
@@ -413,6 +432,23 @@ await withBrowser({ close: server.stop }, async () => {
     assert.match(optionalReport, /required_field_missing at source/);
     assert.doesNotMatch(optionalReport, /private|The bell is ringing|revision|Draft:|View:/iu);
     assert.equal(completionRequests, beforeWarning + 1, "copy and reload never request another completion");
+
+    await page.getByRole("button", { name: "Close Scene notices", exact: true }).click();
+    const beforeMemory = completionRequests;
+    await composer.fill('"I keep a spare key under the blue planter." (I think about the hidden purse in the shed.)');
+    rejectFirstReply = "grounded-memory";
+    await send.click();
+    await expect(page.getByText("Your secret is safe with me.", { exact: true })).toBeVisible();
+    assert.equal(completionRequests, beforeMemory + 1, "witnessed speech and its Memory share one GM reply");
+    assert.equal(server.scene().submissions.at(-1)?.acceptance.rejected.length, 1);
+    const repairs = await server.app.inject("/api/villages/repair/records?topic=people&personId=mara&section=memories");
+    assert.equal(repairs.statusCode, 200);
+    const records = repairs.json().records;
+    assert.deepEqual(
+      records.find((row) => row.title === "Player said they keep a spare key under the blue planter.")?.source,
+      ["I keep a spare key under the blue planter."],
+    );
+    assert.doesNotMatch(JSON.stringify(records), /hidden purse/);
   });
 });
 console.log("Packaged browser send, native persistence, replay and reload passed.");

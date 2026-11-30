@@ -72,6 +72,7 @@ export function prepareContinuityKeep(
     ordinaryDialogue?: true;
     ordinaryReplyRecovery?: true;
     explicitSceneEvidence?: true;
+    validateMemory?(text: string, sources: ContinuityEvidence[]): void;
   },
 ) {
   const proposal = readContinuityProposal(raw, sourceContext.ordinaryReplyRecovery || sourceContext.ordinaryDialogue),
@@ -227,7 +228,9 @@ export function prepareContinuityKeep(
   const sources = citedSources(proposal.source.map((ref) => sourceContext.bindSource(ref, sourceOwner)));
   assertNarrationSourceOrder(sources);
   const provenance = citedContinuityProvenance(admission.provenance, sources);
-  if (
+  if (sourceContext.validateMemory && personal && (typeof proposal.text === "string" || learning)) {
+    sourceContext.validateMemory(text, sources);
+  } else if (
     personal &&
     !target &&
     holders.some((holder) => collection.records.some((record) => record.protection[continuityHolderKey(holder)]))
@@ -377,6 +380,7 @@ export function prepareNarrationKeep(
   ordinaryReplyRecovery?: true,
   recognizeDirectOfferSpeech?: NarrationReadset["recognizeDirectOfferSpeech"],
   explicitSceneEvidence?: true,
+  validateMemory?: (text: string, sources: ContinuityEvidence[]) => void,
 ) {
   if (ordinaryReplyRecovery) {
     const row = asRecord(raw);
@@ -457,6 +461,7 @@ export function prepareNarrationKeep(
     ordinaryDialogue,
     ordinaryReplyRecovery,
     explicitSceneEvidence,
+    validateMemory,
     bindSource: (ref, owner) => bindNarrationSource(ref, sourceContext, owner),
     resolveTarget: (id) => {
       if (!id.startsWith("h:")) return id;

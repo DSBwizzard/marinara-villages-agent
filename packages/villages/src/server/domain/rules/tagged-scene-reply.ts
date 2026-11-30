@@ -15,7 +15,7 @@ export const TAGGED_SCENE_FORMAT = [
   "Use the turn's narration format when supplied. Otherwise, for a narration-only reply write plain prose, and when mixing narration, dialogue or effects use Narration: text or [speaker-id]: spoken text. Use one Scene beat per line. A unique displayed speaker name also works in brackets. Omit code fences.",
   "Put each character's actual words on their own speaker line, even for a brief greeting amid an action. Describe the action in its own beat, then write [speaker-id]: Come in.",
   "[speaker-id] [whisper recipient-id]: text and [speaker-id] [shout]: text are optional. Put an aside on its own speaker line immediately after its main line. Use this two-line form.\n[speaker-id]: I'll be there.\n[speaker-id] [aside]: If I can find my boots.",
-  'For exact words the Player just spoke, use [memory]: {"for":"resident-id","text":"The exact spoken words, without quotation marks.","source":"input"}. The resident must have heard those words. For an earlier known detail, use [memory] with a fitted "h:" source. Omit source only for an independently witnessed preceding beat. Generated reactions that could draw on private information are ineligible. Leave out the Memory when the source is uncertain.',
+  'Save a Memory only for a meaningful detail worth recalling. Example after the Player says "I keep a spare key under the blue planter.": [memory]: {"for":"resident-id","text":"Player said they keep a spare key under the blue planter.","source":{"input":"I keep a spare key under the blue planter."}}. Use one complete statement the resident heard from the Player. If it starts with I, report it with they and only change the verb if needed. If it starts with The, A, An or There, use the unchanged statement with a lowercase opening. Preserve qualifiers and negation. A fitted "h:" reference can cite the Player’s earlier exact speech or a letter the resident read from the Player. For a letter, start the note with Read that. Leave out the note when the source or wording cannot fit this form.',
   "Put each lasting proposal on its own [keep]: {…} or [command]: {…} line. These lines are private. Write any prose that asserts a lasting change as [!speaker-id]: text or Narration!: text immediately before its proposal.",
   "The game binds a proposal to the preceding beat. Commands get their anchor and default evidence from that beat. A keep may supply explicit evidence for other events.",
   "When a speaker recalls supplied earlier evidence, cite its exact ref in a private [recall h:ref] tag after the speaker ID. Use only refs the speaker knows.",
@@ -198,6 +198,7 @@ export function decodeTaggedSceneReply(
     if (memory) {
       const record = parsePrivateRecord(memory[1]);
       if (!record) continue;
+      const input = asRecord(record.source);
       if (
         keep.length < 8 &&
         Object.keys(record).every((key) => key === "for" || key === "text" || key === "source") &&
@@ -206,10 +207,9 @@ export function decodeTaggedSceneReply(
         speakers.has(record.for) &&
         typeof record.text === "string" &&
         record.text.trim() &&
-        record.text.length <= 600 &&
-        (record.source === undefined
-          ? Boolean(anchor?.text)
-          : record.source === "input" || (typeof record.source === "string" && record.source.startsWith("h:")))
+        record.text.length <= 320 &&
+        ((Object.keys(input).length === 1 && typeof input.input === "string" && !!input.input.trim()) ||
+          (typeof record.source === "string" && record.source.startsWith("h:")))
       ) {
         let id: string;
         do id = "memory-" + ++effectIndex;
@@ -222,12 +222,9 @@ export function decodeTaggedSceneReply(
           text: record.text,
           independent: true,
           source: [
-            record.source === "input"
-              ? { input: record.text, ground: { kind: "spoken", to: [record.for], at: "start" } }
-              : (record.source ?? {
-                  segment: anchor!.id,
-                  ...(anchor!.kind === "narration" ? { perceive: { kind: "seen", by: [record.for] } } : {}),
-                }),
+            typeof input.input === "string"
+              ? { input: input.input, ground: { kind: "spoken", to: [record.for], at: "start" } }
+              : record.source,
           ],
         });
       }
@@ -347,7 +344,7 @@ export function decodeTaggedSceneReply(
         mayUseId &&
         isEffectLabel(suppliedId) &&
         !ids.has(suppliedId) &&
-        !/^(missing|bad-visit|decision|arrival)-/u.test(suppliedId)
+        !/^(missing|bad-visit|decision|arrival|memory)-/u.test(suppliedId)
       )
         id = suppliedId;
       ids.add(id);
