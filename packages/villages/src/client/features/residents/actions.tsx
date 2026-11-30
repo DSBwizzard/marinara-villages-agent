@@ -174,47 +174,37 @@ export function useRewriteAgenda(ports: {
   retryWork: (job: BackgroundWork) => Promise<void>;
   loadSnapshot: () => Promise<unknown>;
   setAgendas: React.Dispatch<SetStateAction<VillagerAgendaView[]>>;
-  setBusy: React.Dispatch<SetStateAction<boolean>>;
-  setError: React.Dispatch<SetStateAction<string>>;
 }) {
-  const { currentSnapshotRef, retryWork, loadSnapshot, setAgendas, setBusy, setError } = ports;
+  const { currentSnapshotRef, retryWork, loadSnapshot, setAgendas } = ports;
   const agendaActions = useRef(new Map<string, string>());
   return useCallback(
     async (characterId: string) => {
       const worldScope = currentSnapshotRef.current?.worldScope;
       const access = villageAccessRevision();
       const current = () => currentSnapshotRef.current?.worldScope === worldScope && villageAccessRevision() === access;
-      setBusy(true);
-      try {
-        const job = currentSnapshotRef.current?.backgroundWork?.find(
-          (entry) =>
-            entry.kind === "agenda" &&
-            entry.subjectId === characterId &&
-            ["failed", "interrupted", "paused"].includes(entry.status),
-        );
-        if (job) {
-          await retryWork(job);
-          return;
-        }
-        const key = JSON.stringify([worldScope, characterId]);
-        const actionId = agendaActions.current.get(key) ?? createVillagesClientId();
-        agendaActions.current.set(key, actionId);
-        const response = await request<AgendaListResponse>(`/agendas/${encodeURIComponent(characterId)}/regenerate`, {
-          method: "POST",
-          body: JSON.stringify({ actionId }),
-        });
-        agendaActions.current.delete(key);
-        if (!current()) return;
-        setAgendas(response.villagers);
-        setError("");
-        await loadSnapshot();
-      } catch (cause) {
-        if (current()) setError(messageFrom(cause, "That villager could not be asked again."));
-      } finally {
-        if (current()) setBusy(false);
+      const job = currentSnapshotRef.current?.backgroundWork?.find(
+        (entry) =>
+          entry.kind === "agenda" &&
+          entry.subjectId === characterId &&
+          ["failed", "interrupted", "paused"].includes(entry.status),
+      );
+      if (job) {
+        await retryWork(job);
+        return;
       }
+      const key = JSON.stringify([worldScope, characterId]);
+      const actionId = agendaActions.current.get(key) ?? createVillagesClientId();
+      agendaActions.current.set(key, actionId);
+      const response = await request<AgendaListResponse>(`/agendas/${encodeURIComponent(characterId)}/regenerate`, {
+        method: "POST",
+        body: JSON.stringify({ actionId }),
+      });
+      agendaActions.current.delete(key);
+      if (!current()) return;
+      setAgendas(response.villagers);
+      await loadSnapshot();
     },
-    [currentSnapshotRef, retryWork, loadSnapshot, setAgendas, setBusy, setError],
+    [currentSnapshotRef, retryWork, loadSnapshot, setAgendas],
   );
 }
 

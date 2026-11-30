@@ -10,7 +10,7 @@ import type {
 import { VillageIcon, type VillageIconName } from "../../shared/VillageIcon.js";
 import { ELEMENT_TAG as P } from "../../shared/constants.js";
 import { StorybookSearchIcon } from "../../shared/StorybookHeading.js";
-import { AgendaPlanner } from "../../shared/AgendaPlanner.js";
+import { AgendaPlanner, agendaDayLabel } from "../../shared/AgendaPlanner.js";
 import { LocationDirectoryRow } from "../../shared/LocationDirectoryRow.js";
 import { VenueZoneRow } from "../../shared/VenueNavigation.js";
 import { AvatarFace, readPortraits } from "../residents/ResidentPanels.js";
@@ -248,6 +248,7 @@ export function RepairPage({
   onRetryPreparation,
   jobs = [],
   onRetryWork,
+  onRegenerateAgenda,
   artwork,
   onCharacterTools,
 }: {
@@ -259,6 +260,7 @@ export function RepairPage({
   onRetryPreparation?(): Promise<void>;
   jobs?: BackgroundWork[];
   onRetryWork?(job: BackgroundWork): Promise<void>;
+  onRegenerateAgenda?(personId: string): Promise<void>;
   artwork?: import("../../shared/ZoneImageControls.js").ZoneArtworkCommands;
   onCharacterTools?(personId: string): void;
 }) {
@@ -859,6 +861,34 @@ export function RepairPage({
   const historySize = Math.max(1, Math.floor((space.height / space.scale - (small ? 56 : 80)) / (small ? 96 : 66)));
   const historyRow = history.find((entry) => entry.id === historyDetail);
   const days = c.records.flatMap((record) => (record.agenda ? [{ record, ...record.agenda }] : []));
+  const personAgendaJob = c.person && jobs.find((job) => job.kind === "agenda" && job.subjectId === c.person?.id);
+  const agendaPaused = personAgendaJob?.status === "paused";
+  const agendaInProgress =
+    personAgendaJob &&
+    (["queued", "running"].includes(personAgendaJob.status) || (agendaPaused && !personAgendaJob.connectionPaused));
+  const agendaNeedsRetry =
+    personAgendaJob &&
+    (["failed", "interrupted"].includes(personAgendaJob.status) || (agendaPaused && personAgendaJob.connectionPaused));
+  const agendaCompletion =
+    personAgendaJob?.status === "completed"
+      ? JSON.stringify([personAgendaJob.id, personAgendaJob.instanceId, personAgendaJob.attempt])
+      : undefined;
+  const refreshedAgenda = useRef("");
+  const canRefreshAgenda =
+    c.topic === "people" && c.section === "agenda" && c.view === "list" && !c.selected && !c.busy;
+  const { agendaUpdate, refreshAgenda } = c;
+  useEffect(() => {
+    if (!agendaCompletion || !canRefreshAgenda || refreshedAgenda.current === agendaCompletion) return;
+    refreshedAgenda.current = agendaCompletion;
+    void refreshAgenda();
+  }, [agendaCompletion, canRefreshAgenda, refreshAgenda]);
+  const submittingAgenda = !!retrying && (retrying === c.person?.id || retrying === personAgendaJob?.id);
+  const agendaUpdateNotice =
+    agendaUpdate && !agendaInProgress && !submittingAgenda ? (
+      <p role="status">
+        Agenda updated {agendaDayLabel(agendaUpdate.from)} to {agendaDayLabel(agendaUpdate.through)}.
+      </p>
+    ) : null;
   const visibleJobs = jobs.filter(
     (job) =>
       job.kind !== "personal-mail" &&
@@ -879,6 +909,35 @@ export function RepairPage({
       setRetrying("");
     }
   };
+
+  const regenerateAgenda = async (personId: string) => {
+    setRetrying(personId);
+    setProblem("");
+    try {
+      await onRegenerateAgenda?.(personId);
+    } catch (cause) {
+      setProblem(messageFrom(cause, "Could not regenerate this Agenda."));
+    } finally {
+      setRetrying("");
+    }
+  };
+  const agendaAction =
+    c.person && onRegenerateAgenda ? (
+      <button
+        type="button"
+        disabled={c.busy || !!agendaInProgress || !!retrying}
+        onClick={() => {
+          if (agendaNeedsRetry && onRetryWork) void retry(personAgendaJob);
+          else if (c.person) void regenerateAgenda(c.person.id);
+        }}
+      >
+        {agendaInProgress || submittingAgenda
+          ? "Preparing Agenda…"
+          : agendaNeedsRetry
+            ? "Retry Agenda"
+            : "Regenerate Agenda"}
+      </button>
+    ) : null;
 
   const searchForm = (className?: string) => (
     <form
@@ -1804,7 +1863,9 @@ export function RepairPage({
                 <Pages page={listPage} size={rowSize} total={placeItems.length} onPage={setListPage} />
               </section>
             ) : c.topic === "people" && c.section === "agenda" ? (
-              <section className="repair-directory">
+              <section className="repair-directory repair-agenda-directory">
+                {agendaUpdateNotice}
+                {!days.length ? agendaAction : null}
                 <AgendaPlanner
                   days={days}
                   date={agendaDate}
@@ -1820,6 +1881,7 @@ export function RepairPage({
                   }}
                   renderDayAction={(day) => (
                     <>
+                      {agendaAction}
                       {c.records.some((r) => r.id === JSON.stringify(["routine", c.person?.id])) ? (
                         <button
                           type="button"

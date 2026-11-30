@@ -649,7 +649,12 @@ export function createRepairService(ports: RepairPorts) {
     );
     if (topic === "people" && section === "home")
       selected.sort((a, b) => Number(repairParts(a.id)[0] !== "home") - Number(repairParts(b.id)[0] !== "home"));
+    const updatedWeek =
+      topic === "people" && section === "agenda"
+        ? state.villagers.find((resident) => resident.characterId === personId)?.agenda?.manualWeek
+        : undefined;
     return {
+      ...(updatedWeek?.from ? { agendaUpdate: { from: updatedWeek.from, through: updatedWeek.through } } : {}),
       records: selected.slice(offset, offset + 50).map((r) =>
         personName && memoryList && section !== "relationships"
           ? {

@@ -602,14 +602,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
 
   const retryWork = useResidentsRetryWork({ loadAgendas, setSnapshot });
 
-  const rewriteAgenda = useRewriteAgenda({
-    currentSnapshotRef,
-    retryWork,
-    loadSnapshot,
-    setAgendas,
-    setBusy,
-    setError,
-  });
+  const rewriteAgenda = useRewriteAgenda({ currentSnapshotRef, retryWork, loadSnapshot, setAgendas });
 
   useInitialVillageLoad({ visible: visible && !snapshot?.isFounded, loadSnapshot });
 

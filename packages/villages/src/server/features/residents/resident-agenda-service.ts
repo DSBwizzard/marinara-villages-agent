@@ -9,7 +9,8 @@ import type { LoreInspection } from "../../../shared/contracts/lore.js";
 import { inspectedLoreUse } from "../../domain/rules/lore-context.js";
 import { observeVillageClock, villageNow } from "../../adapters/time/clock-gate.js";
 import { readSavedBackgroundCheckpoint } from "../../adapters/operations/background-context.js";
-import type { Handler } from "../../domain/models/background-model.js";
+import { asRecord } from "../../domain/rules/coerce.js";
+import type { Handler, Job } from "../../domain/models/background-model.js";
 import type { VillageAgenda, VillageAgendaView, VillageState } from "../../domain/models/world.js";
 import { scheduledAgendaActivity, unwrittenVillageAgenda } from "../../domain/rules/agenda-plan.js";
 import { agendaRevision } from "../../domain/rules/agenda-revision.js";
@@ -55,6 +56,7 @@ import {
 } from "../../domain/rules/weekly-agenda.js";
 import { refreshWorkReservations } from "../../domain/rules/venue-work.js";
 import type { WorkFailure } from "../../domain/rules/work-failure.js";
+import { backgroundRecoveryState, rejectedBackgroundStep } from "../../domain/rules/work-recovery.js";
 export interface ResidentAgendaPorts {
   readVillageState: typeof readVillageState;
   mutateVillageState: typeof mutateVillageState;
@@ -64,6 +66,7 @@ export interface ResidentAgendaPorts {
   queueBackgroundJob: typeof queueBackgroundJob;
   backgroundJobSnapshot: typeof backgroundJobSnapshot;
   backgroundWorkSummaries: typeof backgroundWorkSummaries;
+  withCurrentJobWrite<T>(work: () => Promise<T>): Promise<T>;
   parseCompactFoundingCompletion: typeof parseCompactFoundingCompletion;
   proposeCompactFounding: typeof proposeCompactFounding;
   weeklyAgenda: Pick<
@@ -82,6 +85,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     queueBackgroundJob,
     backgroundJobSnapshot,
     backgroundWorkSummaries,
+    withCurrentJobWrite,
     parseCompactFoundingCompletion,
     proposeCompactFounding,
     weeklyAgenda,
@@ -257,14 +261,77 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
         context: {
           ...context,
           activityLabelFormat: 2,
+          routineZoneFormat: 1,
         },
       },
     });
   }
 
+  async function holdSettledAgendaFailure(failed: Job | null): Promise<boolean> {
+    if (!failed || failed.kind !== "agenda") return false;
+    const input = asRecord(failed.input);
+    if (
+      input.characterId !== failed.subjectId ||
+      input.foundingContract === 1 ||
+      typeof input.weekActionId === "string"
+    )
+      return false;
+    const rejected = rejectedBackgroundStep(failed);
+    const step = rejected !== null ? failed.steps[rejected] : undefined;
+    if (
+      failed.status !== "failed" ||
+      failed.partialResult ||
+      failed.hasResult ||
+      failed.replacement ||
+      failed.connectionPaused ||
+      (!failed.automaticRetryUsed && !failed.retrying && failed.failure?.cause !== "output_limit") ||
+      !["empty_output", "invalid_json", "missing_result", "duplicate_result", "output_limit"].includes(
+        failed.failure?.cause ?? "",
+      ) ||
+      backgroundRecoveryState(failed) !== "recoverable" ||
+      step?.status !== "completed" ||
+      step.timing?.outcome !== "complete" ||
+      !(step.responseRef || step.response)
+    )
+      return false;
+    return withCurrentJobWrite(async () => {
+      const job = await backgroundJobSnapshot("agenda", failed.subjectId);
+      if (
+        job?.status !== "failed" ||
+        job.id !== failed.id ||
+        job.instanceId !== failed.instanceId ||
+        job.attempt !== failed.attempt ||
+        job.replacement ||
+        job.seed !== failed.seed ||
+        job.revision !== failed.revision
+      )
+        return false;
+      let held = false;
+      await mutateVillageState((state) => {
+        held = false;
+        if (state.seed !== failed.seed || agendaRevision(state, failed.subjectId) !== failed.revision) return;
+        const agenda = state.villagers.find((entry) => entry.characterId === failed.subjectId)?.agenda;
+        if (!agenda) return;
+        if (!agenda.personalizationPending) {
+          held = !!agenda.personalizationFailure;
+          return;
+        }
+        agenda.personalizationPending = false;
+        agenda.personalizationFailure = "Couldn’t personalize the Agenda.";
+        held = true;
+      });
+      return held;
+    });
+  }
+
   const agendaBackgroundHandler: Handler = {
+    async afterFailure(_input, failed) {
+      await holdSettledAgendaFailure(failed);
+    },
     async refreshRetryInput(input, readState) {
       if (typeof input.weekActionId === "string") return weeklyAgenda.handler.refreshRetryInput!(input, readState);
+      if (!input.weekPlan && !input.context.routineZoneFormat)
+        return { ...input, context: { ...input.context, routineZoneFormat: 1 } };
     },
     recoverSavedResult: (input, steps) => {
       if (typeof input.weekActionId === "string") return weeklyAgenda.handler.recoverSavedResult!(input, steps);
@@ -653,7 +720,11 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
   /** Discover missing agendas. The coordinator retains failures across dates and throttles provider requests. */
   async function queuePendingAgendas(village: VillageState, _now: Date): Promise<VillageState> {
     const pending = village.villagers.filter((resident) => resident.agenda?.personalizationPending === true);
-    for (const resident of pending) await queueVillagerAgenda(resident.characterId, Boolean(resident.agendaGeneration));
+    for (const resident of pending) {
+      const job = await backgroundJobSnapshot("agenda", resident.characterId);
+      if (!(await holdSettledAgendaFailure(job)))
+        await queueVillagerAgenda(resident.characterId, Boolean(resident.agendaGeneration));
+    }
     return readVillageState();
   }
 

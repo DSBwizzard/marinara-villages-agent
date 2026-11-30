@@ -130,6 +130,7 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
         onRetryPreparation={retryPreparation}
         jobs={snapshot?.backgroundWork}
         onRetryWork={controller.retryWork}
+        onRegenerateAgenda={controller.rewriteAgenda}
         artwork={{
           drawPlaceImage: controller.drawPlaceImage,
           keepPlaceImage: controller.keepPlaceImage,

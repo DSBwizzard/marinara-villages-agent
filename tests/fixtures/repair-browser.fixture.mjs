@@ -6,7 +6,7 @@ const code = await build({
   stdin: {
     loader: "tsx",
     resolveDir: process.cwd(),
-    contents: `import {syncVillagesStyles} from './packages/villages/src/client/entry/styles.js';syncVillagesStyles();import {createRoot} from 'react-dom/client';import {useRepairController} from './packages/villages/src/client/features/repair/useRepairController.js';import {RepairPage} from './packages/villages/src/client/features/repair/RepairPage.js';function App(){const c=useRepairController(true,async(kind)=>{window.appliedKind=kind;return window.repairRefresh ? await window.repairRefresh : null;});window.c=c;return <RepairPage controller={c} jobs={window.fixtureJobs||[]} onRetryWork={async job=>{window.retryJobs.push(job.id)}} onCharacterTools={id=>{window.characterTools=id}} artwork={{placeBusyId:"",drawPlaceImage:async()=>{},keepPlaceImage:async()=>{},dropPlaceImage:async()=>{}}} onBack={()=>{window.leftRepair=true}}/>}createRoot(document.getElementById('root')).render(<App/>);`,
+    contents: `import {syncVillagesStyles} from './packages/villages/src/client/entry/styles.js';syncVillagesStyles();import {useState} from 'react';import {createRoot} from 'react-dom/client';import {useRepairController} from './packages/villages/src/client/features/repair/useRepairController.js';import {RepairPage} from './packages/villages/src/client/features/repair/RepairPage.js';function App(){const [jobs,setJobs]=useState(window.fixtureJobs||[]);window.setFixtureJobs=setJobs;const c=useRepairController(true,async(kind)=>{window.appliedKind=kind;return window.repairRefresh ? await window.repairRefresh : null;});window.c=c;return <RepairPage controller={c} jobs={jobs} onRetryWork={async job=>{window.retryJobs.push(job.id)}} onRegenerateAgenda={async id=>{window.regeneratedAgendas.push(id);if (window.agendaProblem) throw new Error(window.agendaProblem)}} onCharacterTools={id=>{window.characterTools=id}} artwork={{placeBusyId:"",drawPlaceImage:async()=>{},keepPlaceImage:async()=>{},dropPlaceImage:async()=>{}}} onBack={()=>{window.leftRepair=true}}/>}createRoot(document.getElementById('root')).render(<App/>);`,
   },
   bundle: true,
   write: false,
@@ -599,10 +599,15 @@ export async function repairBrowserFixture(browser, width = 1440, height = 900, 
     });
   });
   await page.goto("http://repair.test/");
-  await page.evaluate((jobs) => {
-    window.fixtureJobs = jobs;
-    window.retryJobs = [];
-  }, options.jobs ?? []);
+  await page.evaluate(
+    ({ jobs, agendaProblem }) => {
+      window.fixtureJobs = jobs;
+      window.agendaProblem = agendaProblem;
+      window.retryJobs = [];
+      window.regeneratedAgendas = [];
+    },
+    { jobs: options.jobs ?? [], agendaProblem: options.agendaProblem },
+  );
   await page.addScriptTag({ content: code.outputFiles[0].text });
   await expect(page.getByRole("button", { name: "Repair Nora", exact: true })).toBeVisible();
   return {

@@ -287,7 +287,7 @@ export function registerResidentRoutes(engine: FastifyInstance) {
 export function registerAgendaRoutes(engine: FastifyInstance) {
   const app = engine;
 
-  app.get<{ Querystring: { characterId?: string; inspect?: string } }>("/agendas", async (request, reply) => {
+  app.get<{ Querystring: { characterId?: string } }>("/agendas", async (request, reply) => {
     try {
       if (request.query.characterId !== undefined) {
         reply.header("Cache-Control", "no-store");
@@ -295,7 +295,7 @@ export function registerAgendaRoutes(engine: FastifyInstance) {
           await readVillageState({ memories: true }),
           readCharacterId(request.query.characterId),
           villageNow(),
-          request.query.inspect === "true",
+          false,
         );
       }
       return { villagers: await buildVillageAgendas() };

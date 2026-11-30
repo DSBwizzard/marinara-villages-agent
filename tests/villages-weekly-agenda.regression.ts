@@ -337,6 +337,11 @@ await runCase("weekly-agenda/return-refresh", async () => {
         assert.equal(resident.agenda?.weeklyFrom, "2026-11-10");
         assert.equal(resident.agenda?.weeklyThrough, "2026-11-16");
       }
+      const playerAgenda = await host.app.inject("/api/villages/agendas?characterId=mara");
+      const requestedInspection = await host.app.inject("/api/villages/agendas?characterId=mara&inspect=true");
+      assert.equal(playerAgenda.statusCode, 200, playerAgenda.body);
+      assert.equal(requestedInspection.statusCode, 200, requestedInspection.body);
+      assert.deepEqual(requestedInspection.json(), playerAgenda.json(), "The player route has no inspection mode.");
     } finally {
       await host.stop();
     }

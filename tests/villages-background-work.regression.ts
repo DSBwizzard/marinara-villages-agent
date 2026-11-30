@@ -474,7 +474,8 @@ async function main() {
     const catchupApp = Fastify();
     registerBackgroundRoutes(catchupApp);
     try {
-      await queueBackgroundJob(work("a", ["automatic-pause"], false));
+      const job = work("a", ["automatic-pause"], false);
+      await queueBackgroundJob({ ...job, input: { ...(job.input as object), characterId: "a" } });
       await until(() => !!releaseAutomaticDecision);
       const failedJob = await backgroundJobSnapshot("agenda", "a");
       assert(
@@ -486,6 +487,7 @@ async function main() {
       const showingRetry = await catchupApp.inject("/background/catchup");
       assert.equal(showingRetry.statusCode, 200, showingRetry.body);
       assert.equal(showingRetry.json().agenda.automaticRetryReason, "The planner returned an empty reply.");
+      assert.equal(showingRetry.json().agenda.expired, false, "Initial personalization leaves play available.");
       failStep = "configuration-stop";
       failure = "401 Invalid API key";
       await queueBackgroundJob(work("b", [failStep]));
@@ -510,8 +512,11 @@ async function main() {
     try {
       const held = (await catchupApp.inject("/background/catchup")).json().agenda;
       assert.equal(held.automaticRetryReason, undefined, "A paused connection ends the active retry display.");
-      assert.equal(held.failure.expectedAttempt, pausedAutomatic.data.attempt);
-      assert.equal(held.failure.expectedInstanceId, pausedAutomatic.data.instanceId);
+      assert.equal(held.personalizationHeld, true, "A connection hold directs recovery through Repair.");
+      assert.equal(held.failure, undefined, "Ordinary play has no manual retry for this job.");
+      const repairJob = await summary("a");
+      assert.equal(repairJob.attempt, pausedAutomatic.data.attempt);
+      assert.equal(repairJob.instanceId, pausedAutomatic.data.instanceId);
     } finally {
       await catchupApp.close();
     }

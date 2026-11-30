@@ -130,7 +130,9 @@ export type RepairIndex = {
   sceneOpen: boolean;
   people: RepairPerson[];
 };
+export type RepairAgendaUpdate = { from: string; through: string };
 export type RepairRecordPage = {
+  agendaUpdate?: RepairAgendaUpdate;
   records: RepairRecord[];
   total: number;
   next: number | null;

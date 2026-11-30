@@ -60,7 +60,11 @@ export function agendaTracksDatedPlans(agenda: VillageAgenda | null): boolean {
 }
 
 export function agendaPersonalPlansPending(agenda: VillageAgenda, date: string): boolean {
-  return agendaTracksDatedPlans(agenda) && !agendaReadyOn(agenda, date);
+  return (
+    !(agenda.personalizationFailure && !agenda.personalizationPending) &&
+    agendaTracksDatedPlans(agenda) &&
+    !agendaReadyOn(agenda, date)
+  );
 }
 
 /** Preserve valid proposed intervals and fill every gap with the working week. */

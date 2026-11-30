@@ -259,7 +259,20 @@ export function ReturnCatchup({
             : batch?.issue === "generation"
               ? (batch.failureMessage ?? supportReason(batch.diagnostic) ?? "Couldn’t finish an activity request.")
               : undefined;
-  const plans = agenda ? (
+  const plans = agenda?.personalizationHeld ? (
+    <>
+      <strong>Couldn’t personalize an Agenda</strong>
+      <small>The current schedule is still active.</small>
+      <button type="button" onClick={openRepair}>
+        Open Repair
+      </button>
+    </>
+  ) : agenda?.personalizing ? (
+    <>
+      <strong>{agenda.automaticRetryReason ? "Retrying Agenda personalization" : "Personalizing Agendas"}</strong>
+      {agenda.automaticRetryReason ? <small>{agenda.automaticRetryReason}</small> : null}
+    </>
+  ) : agenda ? (
     <>
       <strong>
         {agenda.failure
@@ -389,7 +402,7 @@ export function ReturnCatchup({
             className="villages-agenda-activity"
             data-menu={menu || undefined}
             data-venue={venue || undefined}
-            data-failed={!!agenda.failure || undefined}
+            data-failed={!!(agenda.failure || agenda.personalizationHeld) || undefined}
             ref={activity}
           >
             <button
@@ -398,8 +411,16 @@ export function ReturnCatchup({
               ref={trigger}
               aria-expanded={expanded}
               aria-controls={expanded ? detailsId : undefined}
-              aria-label={agenda.failure ? "Agenda preparation needs attention" : "Preparing Agendas"}
-              title={agenda.failure ? "Agenda preparation needs attention" : "Preparing Agendas"}
+              aria-label={
+                agenda.failure || agenda.personalizationHeld
+                  ? "Agenda preparation needs attention"
+                  : "Preparing Agendas"
+              }
+              title={
+                agenda.failure || agenda.personalizationHeld
+                  ? "Agenda preparation needs attention"
+                  : "Preparing Agendas"
+              }
               onClick={() => setExpanded((value) => !value)}
             >
               <span className="villages-agenda-glyph" aria-hidden="true">
@@ -414,7 +435,7 @@ export function ReturnCatchup({
                   <rect x="2" y="5" width="20" height="17" rx="3" />
                   <path d="M2 10h20M7 2v5m10-5v5" />
                 </svg>
-                {agenda.failure ? null : <span className="villages-agenda-spinner" />}
+                {agenda.failure || agenda.personalizationHeld ? null : <span className="villages-agenda-spinner" />}
               </span>
             </button>
             {expanded ? (

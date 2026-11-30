@@ -57,6 +57,7 @@ export type CompactFoundingContext = {
   wishes: readonly string[];
   characterId?: string;
   activityLabelFormat?: 1 | 2;
+  routineZoneFormat?: 1;
   starterWeekStart?: string;
   starterRestFormat?: 1;
 };
@@ -70,6 +71,10 @@ export type CompactFoundingResult = {
     through: string;
   };
 };
+
+export function routineDestinationZone(zone: NonNullable<VillageVenue["zones"]>[number]): boolean {
+  return zone.kind === "exterior" || zone.kind === "public";
+}
 
 const validIndex = (value: unknown, length: number): value is number =>
   Number.isInteger(value) && (value as number) >= 0 && (value as number) < length;
@@ -173,7 +178,7 @@ export function parseCompactFounding(
         row.zoneId !== undefined &&
         (typeof row.zoneId !== "string" ||
           !(context.venues[Number(row.venue) - 1]?.zones ?? []).some(
-            (zone) => zone.id === row.zoneId && ["exterior", "public"].includes(zone.kind),
+            (zone) => zone.id === row.zoneId && routineDestinationZone(zone),
           ))
       )
         throw new RoutineResponseError("Agenda activity has an unavailable Zone identifier.");

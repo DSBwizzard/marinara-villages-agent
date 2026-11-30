@@ -261,6 +261,8 @@ export const REPAIR_STYLES = `
 .villages-repair .repair-recovery-row>.repair-recovery-problem{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .villages-repair .repair-recovery-row>button,.villages-repair .repair-recovery-row>p,.villages-repair .repair-recovery-row>.repair-recovery-problem{grid-column:1/-1}
 .villages-repair .${P}-day-planner[data-repair=true]{margin-block:0}
+.villages-repair .repair-agenda-directory .${P}-planner-actions{flex-wrap:wrap;gap:4px}
+.villages-repair .repair-agenda-directory .${P}-planner-actions button{font-size:13px;padding-inline:8px}
 .villages-repair .${P}-day-planner[data-repair=true] .${P}-planner-block>:not(.${P}-planner-time){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .villages-repair .${P}-day-planner[data-repair=true] .${P}-planner-pages{gap:6px}
 .villages-repair .repair-editor{display:flex;flex-direction:column;gap:12px;padding:0}

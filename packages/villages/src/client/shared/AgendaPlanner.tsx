@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { AgendaWeek } from "../../shared/contracts/agenda.js";
 import { ELEMENT_TAG as P } from "./constants.js";
 
-const dayLabel = (date: string) =>
+export const agendaDayLabel = (date: string) =>
   new Intl.DateTimeFormat(undefined, { timeZone: "UTC", month: "short", day: "numeric" }).format(
     new Date(date + "T12:00:00Z"),
   );
@@ -58,7 +58,7 @@ export function AgendaPlanner<T extends Block>({
             key={entry.date}
             type="button"
             disabled={disabled}
-            aria-label={entry.weekday + ", " + dayLabel(entry.date)}
+            aria-label={entry.weekday + ", " + agendaDayLabel(entry.date)}
             aria-pressed={entry.date === day.date}
             onClick={() => {
               onDate(entry.date);

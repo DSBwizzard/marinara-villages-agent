@@ -425,17 +425,6 @@ export function VillagerDossier({
                             </button>
                           </div>
                         ) : null}
-                        {!visitor ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              positions.current.overview = 0;
-                              choose("overview", true);
-                            }}
-                          >
-                            Inspect Agenda
-                          </button>
-                        ) : null}
                         {canReadProfile ? (
                           <button type="button" onClick={() => choose("venues")}>
                             Venue connections
@@ -468,11 +457,8 @@ export function VillagerDossier({
                             </p>
                           ) : villager && !visitor ? (
                             <div className={`${P}-dossier-sheet`}>
-                              {inspectedSection("overview") && viewing !== false ? inspectors.overview : null}
                               <WeeklyAgenda
-                                key={inspect && viewing !== false ? "inspect" : "player"}
                                 actorId={navigation.actorId}
-                                inspect={inspect && viewing !== false}
                                 refresh={`${villageDate}:${backgroundRevision}:${focusRevision}:${revision}`}
                                 request={request}
                                 date={agendaDate}

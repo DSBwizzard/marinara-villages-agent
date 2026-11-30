@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type {
+  RepairAgendaUpdate,
   RepairBrowseItem,
   RepairField,
   RepairIndex,
@@ -63,6 +64,7 @@ export function useRepairController(
     [view, setView] = useState<View>("list");
   const [person, setPerson] = useState<RepairPerson | null>(null),
     [section, setSection] = useState<Section>("memories");
+  const [agendaUpdate, setAgendaUpdate] = useState<RepairAgendaUpdate>();
   const [agendaPick, setAgendaPick] = useState<AgendaPick>();
   const [records, setRecords] = useState<RepairRecord[]>([]),
     [creation, setCreation] = useState<RepairRecord | null>(null),
@@ -122,6 +124,7 @@ export function useRepairController(
     epoch.current++;
     setSelected(null);
     setRecords([]);
+    setAgendaUpdate(undefined);
     setCreation(null);
     setOffset(0);
     setTotal(0);
@@ -174,6 +177,7 @@ export function useRepairController(
           setReview(null);
           setPerson(null);
           setRecords([]);
+          setAgendaUpdate(undefined);
           setPlaceDirectory([]);
           setPlacePath([]);
           setCreation(null);
@@ -233,6 +237,7 @@ export function useRepairController(
     if (!current(ticket)) return;
     if (nextTopic === "places") setPlaceDirectory(result.directory ?? []);
     setRecords(result.records.filter((row) => !row.creating));
+    setAgendaUpdate(result.agendaUpdate);
     setCreation(result.creation ?? result.records.find((row) => row.creating) ?? null);
     setOffset(start);
     setTotal(result.total);
@@ -313,6 +318,10 @@ export function useRepairController(
       await showRecords("people", 0, "", who, part, ticket, openId);
     });
   };
+  const refreshAgenda = () =>
+    act(async (ticket) => {
+      await fetchRecords("people", 0, "", person, "agenda", ticket);
+    });
   const chooseSection = (part: Section) => {
     invalidate();
     setSection(part);
@@ -706,6 +715,8 @@ export function useRepairController(
     chooseTopic,
     choosePerson,
     chooseSection,
+    agendaUpdate,
+    refreshAgenda,
     showHub,
     showHistory,
     open,

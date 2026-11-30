@@ -165,7 +165,6 @@ await withBrowser(browser, async () => {
     ];
     const person = (id) => ({ id, name: id === "mara" ? "Mara" : "Eli" });
     let failMemories = false;
-    let heldAgenda = null;
     let denyRelationshipRead = false;
     const corrections = [];
     let staleCorrection = false;
@@ -477,11 +476,10 @@ await withBrowser(browser, async () => {
                         place: "The Mill",
                         source: "agreed",
                       },
+                      { startMinute: 0, endMinute: 360, activity: "Sleeping", resting: true },
+                      { startMinute: 480, endMinute: 600, activity: "Checking the orchard" },
                       ...(requestUrl.searchParams.get("inspect") === "true"
-                        ? [
-                            { startMinute: 0, endMinute: 360, activity: "Sleeping", resting: true },
-                            { startMinute: 480, endMinute: 600, activity: "PRIVATE scheduled task" },
-                          ]
+                        ? [{ startMinute: 600, endMinute: 690, activity: "PRIVATE scheduled task" }]
                         : []),
                     ]
                   : index === 1
@@ -607,13 +605,6 @@ await withBrowser(browser, async () => {
         profile.knownWishes.find((wish) => path.includes("/" + wish.wishId + "/")).followed =
           request.postDataJSON().followed;
         value = { wishes: profile.knownWishes };
-      } else if (path.endsWith("/agendas/mara/regenerate")) {
-        if (heldAgenda) {
-          const pending = heldAgenda;
-          pending.started++;
-          await pending.gate;
-        }
-        value = agendas;
       } else if (path.endsWith("/agendas")) value = agendas;
       else if (path.endsWith("/usage/preview")) value = { requests: { min: 1, max: 1 }, warnings: [] };
       else if (path.endsWith("/villagers/mara/refresh"))
@@ -903,8 +894,7 @@ await withBrowser(browser, async () => {
     await expect(profile.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
     const tabs = page.getByRole("navigation", { name: "Villager profile sections" });
     const chooseSection = async (label) => {
-      if (["Agenda", "Venues"].includes(label))
-        return clickCharacterTool(page, label === "Agenda" ? "Inspect Agenda" : "Venue connections");
+      if (label === "Venues") return clickCharacterTool(page, "Venue connections");
       return width <= 700
         ? page.getByRole("combobox", { name: "Section" }).selectOption({ label })
         : tabs.getByRole("button", { name: label, exact: true }).click();
@@ -995,7 +985,7 @@ await withBrowser(browser, async () => {
       await clickCharacterTool(page, "Inspect");
       await expect(tuesday).toHaveAttribute("aria-pressed", "true");
       await monday.click();
-      await expect(overview.getByRole("button", { name: /PRIVATE scheduled task/ })).toBeVisible();
+      await expect(overview.getByRole("button", { name: /PRIVATE scheduled task/ })).toHaveCount(0);
       const am = planner.getByRole("group", { name: "AM", exact: true });
       const pm = planner.getByRole("group", { name: "PM", exact: true });
       await expect(am.getByRole("button", { name: /Sleeping/ })).toBeVisible();
@@ -1005,7 +995,7 @@ await withBrowser(browser, async () => {
           const style = getComputedStyle(button);
           return { fill: style.backgroundColor, marker: parseFloat(style.borderInlineStartWidth) };
         });
-      const ordinary = await rowStyle(am.getByRole("button", { name: /PRIVATE scheduled task/ }));
+      const ordinary = await rowStyle(am.getByRole("button", { name: /Checking the orchard/ }));
       const agreed = await rowStyle(maps);
       assert.equal(ordinary.fill, "rgba(0, 0, 0, 0)");
       assert.notEqual(agreed.fill, ordinary.fill, "An unselected agreed plan is highlighted across the row");
@@ -1013,7 +1003,7 @@ await withBrowser(browser, async () => {
       const [left, right] = await Promise.all([am.boundingBox(), pm.boundingBox()]);
       assert.ok(Math.abs(left.y - right.y) < 1 && left.x + left.width <= right.x, "AM and PM sit side by side");
       const tints = await Promise.all(
-        [/Sleeping/, /PRIVATE scheduled task/, /Review maps/].map((name) =>
+        [/Sleeping/, /Checking the orchard/, /Review maps/].map((name) =>
           planner.getByRole("button", { name }).evaluate((button) => getComputedStyle(button).borderInlineStartColor),
         ),
       );
@@ -1247,23 +1237,8 @@ await withBrowser(browser, async () => {
     await clickCharacterTool(page, "Inspect");
     await expect(profile.getByText("PRIVATE MARA WISH", { exact: true })).toBeVisible();
     await expect(profile.getByText("PRIVATE ELI WISH", { exact: true })).toHaveCount(0);
-    await chooseSection("Agenda");
-    await expect(profile.getByRole("checkbox", { name: "Schedule influence" })).toHaveCount(0);
-    await profile.getByRole("button", { name: "Regenerate Agenda", exact: true }).click();
-    try {
-      await expect.poll(() => writes.at(-1).path.endsWith("/agendas/mara/regenerate")).toBe(true);
-    } catch (cause) {
-      await page.screenshot({ path: resolve(output, `agenda-failure-${width}.png`) });
-      console.error(
-        JSON.stringify({
-          width,
-          writes: writes.slice(-6),
-          errors,
-          alerts: await profile.getByRole("alert").allTextContents(),
-        }),
-      );
-      throw cause;
-    }
+    await chooseSection("Overview");
+    await expect(profile.getByRole("button", { name: "Regenerate Agenda", exact: true })).toHaveCount(0);
     await chooseSection("Venues");
     await expect(profile.getByText(/Agenda destination/)).toHaveCount(0);
     await chooseSection("Relationships");
@@ -1344,34 +1319,6 @@ await withBrowser(browser, async () => {
     await expect(profile.locator("blockquote")).toContainText("I enjoyed talking.");
     await expect(profile.getByRole("spinbutton")).toHaveCount(0);
     await page.screenshot({ path: resolve(output, `relationships-${width}-${height}.png`) });
-    if (exerciseActions) {
-      await chooseSection("Agenda");
-      const pendingAgenda = hold(() => true);
-      heldAgenda = pendingAgenda;
-      await profile.getByRole("button", { name: "Regenerate Agenda", exact: true }).click();
-      await expect.poll(() => pendingAgenda.started).toBe(1);
-      await chooseSection("Overview");
-      await openCharacterTools(page);
-      const compare = profile.getByRole("button", { name: "Compare card", exact: true });
-      await expect(compare).toBeDisabled();
-      denyRelationshipRead = true;
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(
-        page
-          .getByRole("group", { name: "Profile actions", exact: true, includeHidden: true })
-          .getByRole("button", { name: "Inspect", exact: true, includeHidden: true }),
-      ).toBeVisible();
-      await expect(compare).toBeEnabled();
-      const finishedAgenda = page.waitForResponse((response) => response.url().endsWith("/agendas/mara/regenerate"));
-      pendingAgenda.release();
-      heldAgenda = null;
-      await (await finishedAgenda).finished();
-      await expect(compare).toBeEnabled();
-      await chooseSection("Overview");
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(profile.getByRole("alert")).toHaveCount(0);
-      await clickCharacterTool(page, "Inspect");
-    }
     await chooseSection("Overview");
     await page.evaluate((tag) => {
       const game = document.querySelector(tag);
@@ -2000,7 +1947,7 @@ await withBrowser(browser, async () => {
       await expect(description).toHaveValue("A reserved explorer with an interest in old machinery.");
     }
 
-    await chooseSection("Agenda");
+    await chooseSection("Overview");
     await openCharacterTools(page);
     await expect(description).toHaveValue("A reserved explorer with an interest in old machinery.");
     await chooseSection("Overview");
