@@ -13,7 +13,7 @@ import {
 import { readSceneSubmissionHead, sceneSubmissionStore } from "../adapters/storage/scene-submission-pages.js";
 import { coerceSession } from "../domain/decoding/scene-codec.js";
 import { sameSceneHistoryTurnPolicy, sceneTurnPublished } from "../domain/rules/scene-public.js";
-import { mutableSceneSubmission, narrationBlocker } from "../domain/rules/scene-submissions.js";
+import { isRejectedSceneDraft, mutableSceneSubmission, narrationBlocker } from "../domain/rules/scene-submissions.js";
 import { memoryRequire } from "../domain/rules/memory-integrity.js";
 import { immutableMemoryValue } from "../domain/rules/memory-integrity.js";
 import {
@@ -1153,6 +1153,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
       const { submissions } = await readSceneWorkIndex(documents, data);
       // Expired, uncommitted generation is archived evidence, not work to resume at startup.
       if (
+        isRejectedSceneDraft(operation, submissions) ||
         submissions.some(
           (turn) =>
             (turn.acceptance.status === "held" || turn.acceptance.status === "abandoned") &&
@@ -1176,6 +1177,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
         if (!current || current.status === "complete" || current.token !== operation.token) return;
         const currentScene = await readSceneWorkIndex(documents, latest!.data);
         if (
+          isRejectedSceneDraft(current, currentScene.submissions) ||
           currentScene.submissions.some(
             (turn) =>
               (turn.acceptance.status === "held" || turn.acceptance.status === "abandoned") &&
