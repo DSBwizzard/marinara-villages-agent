@@ -122,6 +122,10 @@ const privateScene = {
   ...base,
   sceneAttendance: { ...base.sceneAttendance!, layout: captureSceneLayout(privateRoom) },
 };
+const privateCast = zoneEventScene(privateScene, privateRoom);
+assert(!privateCast.contactGeneration!.actorIds!.includes("near"));
+const fromNextDoor = routed([{ kind: "dialogue", speakerId: "local", text: "Is the kettle on?" }], privateCast);
+assert(fromNextDoor.lines[0].heardBy.includes("near"), "a private-room listener can hear without joining the cast");
 assert.deepEqual(
   zoneEventScene(privateScene, privateRoom, { targetId: "near", contactKind: "call" }).contactGeneration!
     .doorwayVoiceIds,

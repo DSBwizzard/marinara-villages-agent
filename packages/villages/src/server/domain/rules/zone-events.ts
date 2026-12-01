@@ -104,7 +104,12 @@ export function zoneEventScene(
   );
   const selectedRemote = eligible.filter((person) => person.characterId === intent.targetId);
   const doorwayVoice = [...new Set([...established, ...opening].map(({ characterId }) => characterId))];
-  const candidates = [...selectedRemote, ...opening, ...established, ...eligible, ...near];
+  const publicNeighbors = near.filter((person) =>
+    layout.some(
+      (zone) => zone.id === contactPosition(scene, person.characterId) && zone.kind === "public" && !zone.closed,
+    ),
+  );
+  const candidates = [...selectedRemote, ...opening, ...established, ...eligible, ...publicNeighbors];
   const offered = [...new Map(candidates.map((person) => [person.characterId, person])).values()].slice(0, 4);
   const priority = [
     ...[...(intent.priorityIds ?? []), ...(intent.targetId ? [intent.targetId] : [])].filter(

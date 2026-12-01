@@ -336,7 +336,7 @@ function response(id: SceneCostCase, messages: any[]) {
     case "movement-privacy":
       return {
         segments: [
-          dialogue("bryn", "PRIVATE WORDS BEFORE CROSSING", "before"),
+          dialogue("bryn", "I can hear you from here.", "before"),
           { ...narration("Bryn crosses from the Workshop into the Common room.", "cross"), requires: ["move"] },
           dialogue("bryn", "Now we can talk here.", "after"),
         ],
@@ -551,9 +551,9 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           else assert(!world.venues[0].access!.permissions.some((row) => row.visitorId === "player"));
         }
         if (id === "movement-privacy") {
-          const privateLine = scene.lines.find((line) => line.content.includes("PRIVATE WORDS"))!;
-          assert(!privateLine.heardBy.includes("player"));
-          assert(!accepted.body.includes("PRIVATE WORDS"));
+          const across = scene.lines.find((line) => line.content === "I can hear you from here.")!;
+          assert(across.heardBy.includes("player") && across.viaDoorway);
+          assert(accepted.body.includes(across.content));
           assert.equal(scene.accompanying!.find((row) => row.characterId === "bryn")!.zoneId, "common");
           assert(scene.lines.find((line) => line.content === "Now we can talk here.")!.heardBy.includes("player"));
         }
