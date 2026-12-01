@@ -24,6 +24,26 @@ export function isAttributedSceneDialogue(line?: Pick<RoomLine, "role" | "kind" 
   );
 }
 
+function narrationEmphasis(nodes: VillagesMarkdownNode[]): VillagesMarkdownNode[] {
+  const visible = nodes.filter((node) => node.kind !== "text" || node.text.trim());
+  const outer = visible[0];
+  if (visible.length !== 1 || outer.kind !== "styled" || (outer.style !== "italic" && outer.style !== "bold-italic"))
+    return nodes;
+  const body = outer.style === "italic" ? outer.children : [{ ...outer, style: "bold" as const }];
+  return nodes.flatMap((node) => (node === outer ? body : [node]));
+}
+
+export function sceneNarrationNodes(text: string) {
+  return text.split(/(\r?\n[ \t]*\r?\n)/u).flatMap((part) => narrationEmphasis(parseVillagesInlineMarkdown(part)));
+}
+
+export function sceneLineParser(line?: Pick<RoomLine, "role" | "kind" | "speakerId">) {
+  if (isAttributedSceneDialogue(line)) return sceneDialogueNodes;
+  if (line?.role === "assistant" && (line.kind === "narration" || line.speakerId === "__venue_scene__"))
+    return sceneNarrationNodes;
+  return parseVillagesInlineMarkdown;
+}
+
 type ReadingStep = RoomLine & {
   text: string;
   key: string;
@@ -62,7 +82,7 @@ export function sceneReadingSteps(lines: RoomLine[], replyKey: string): ReadingS
       const nodes: VillagesMarkdownNode[] = [
         ...spoken,
         { kind: "text", text: " " },
-        { kind: "styled", style: "scene-direction", children: parseVillagesInlineMarkdown(line.content) },
+        { kind: "styled", style: "scene-direction", children: sceneNarrationNodes(line.content) },
       ];
       previous.text = readingText(nodes);
       previous.parse = () => nodes;
@@ -167,7 +187,7 @@ function dialogueParagraphNodes(source: string): VillagesMarkdownNode[] {
     styled.push(...sliceReadingNodes(nodes, offset, start), {
       kind: "styled",
       style: "scene-direction",
-      children: sliceReadingNodes(nodes, start, end),
+      children: narrationEmphasis(sliceReadingNodes(nodes, start, end)),
     });
     offset = end;
   }

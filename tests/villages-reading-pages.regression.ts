@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import {
   isAttributedSceneDialogue,
   sceneDialogueNodes,
+  sceneLineParser,
+  sceneNarrationNodes,
   sceneReadingSteps,
 } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 import { parseVillagesInlineMarkdown } from "../packages/villages/src/client/shared/villages-inline-markdown.js";
@@ -48,6 +50,18 @@ for (const source of [
   assert.deepEqual(sceneDialogueNodes(source), parseVillagesInlineMarkdown(source));
 const paragraphs = "“Wait.” She puts down the note. “Now.”\n\nThe ink is dry.";
 const formatted = sceneDialogueNodes(paragraphs);
+const markedAction = "*She waits.*\n\nShe lifts the *heavy* lid.";
+assert.deepEqual(
+  sceneNarrationNodes(markedAction).filter((node) => node.kind === "styled"),
+  [{ kind: "styled", style: "italic", children: [{ kind: "text", text: "heavy" }] }],
+);
+assert.deepEqual(sceneNarrationNodes("***Silence.***"), [
+  { kind: "styled", style: "bold", children: [{ kind: "text", text: "Silence." }] },
+]);
+assert.deepEqual(
+  sceneLineParser({ role: "user", kind: "input", speakerId: "player" })("*My turn.*"),
+  parseVillagesInlineMarkdown("*My turn.*"),
+);
 const steps = sceneReadingSteps(
   [
     {

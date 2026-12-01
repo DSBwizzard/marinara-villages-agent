@@ -27,7 +27,7 @@ import {
 import { messageFrom, request } from "../../shared/api.js";
 import { ArtworkImage } from "../../shared/ArtworkImage.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
-import { drawVillagesNodes, renderVillagesMarkdown, villagesSpeechPaintStyle } from "../../shared/presentation.js";
+import { drawVillagesNodes, villagesSpeechPaintStyle } from "../../shared/presentation.js";
 import type { Portrait, PortraitMap } from "../../shared/types.js";
 import { AvatarFace } from "../residents/ResidentPanels.js";
 import { NpcSprite, SceneFace } from "./SceneFace.js";
@@ -44,7 +44,7 @@ import { SceneOffers } from "./SceneOffers.js";
 import { classifyVillagesParagraph } from "../../../shared/helpers/scene-paragraphs.js";
 import { speechDelivery } from "../../../shared/helpers/scene-speech.js";
 import { SceneAsides } from "./villages-scene-asides.js";
-import { isAttributedSceneDialogue, sceneDialogueNodes, sceneReadingSteps } from "./scene-dialogue.js";
+import { sceneLineParser, sceneReadingSteps } from "./scene-dialogue.js";
 import { selectSpriteImage } from "./villages-sprite-stage";
 import { SceneActionIcon } from "./SceneActionIcon.js";
 import { LoreActivitySlot } from "../../shared/LoreActivity.js";
@@ -539,7 +539,7 @@ export function RoomPanel({
   const reveal = at === 0 && ownsBookmark(checkpoint.current.bookmark) && !!checkpoint.current.bookmark?.reveal;
   const readingPages = useReadingPages(step?.text ?? "", step?.key ?? replyKey, readingRef, sceneReading, {
     reveal,
-    parse: step?.parse ?? (isAttributedSceneDialogue(step) ? sceneDialogueNodes : undefined),
+    parse: step?.parse ?? sceneLineParser(step),
   });
   const canReadNext = readingPages.revealing || at < steps.length - 1 || readingPages.index < readingPages.count - 1;
   const introductionActive = !!room.visitorIntroduction && !ended && room.status === "active" && steps.length > 0;
@@ -1065,9 +1065,7 @@ export function RoomPanel({
                   ) : null}
                 </p>
                 <p className={`${ELEMENT_TAG}-chat-vn-aside-text`} style={speechStyle(aside.speakerId)}>
-                  {isAttributedSceneDialogue(aside)
-                    ? drawVillagesNodes(sceneDialogueNodes(aside.content), `aside-${index}-`)
-                    : renderVillagesMarkdown(aside.content, `aside-${index}-`)}
+                  {drawVillagesNodes(sceneLineParser(aside)(aside.content), `aside-${index}-`)}
                 </p>
                 {aside.correction && (
                   <p>

@@ -297,7 +297,7 @@ await withBrowser(browser, async () => {
 
     main.content = '"The kettle is ready." Mara lifts the *heavy* lid. "Have some."';
     asides[0].content = "That kettle sounds furious.";
-    asides[1].content = '"Save me the good chair." Eli leans in. "Please."';
+    asides[1].content = '"Save me the good chair." *Eli leans in.* "Please."';
     await load();
     const direction = reading.locator("[data-scene-direction]");
     await expect(direction).toHaveText("Mara lifts the heavy lid.");
@@ -314,6 +314,7 @@ await withBrowser(browser, async () => {
     assert.notEqual(paint.color, "rgba(0, 0, 0, 0)", "The stage direction keeps a readable foreground");
     await expect(band.locator('[data-register="whisper"] [data-scene-direction]')).toHaveText("Eli leans in.");
     await expect(band.locator('[data-register="whisper"] [data-scene-direction]')).toHaveCSS("font-style", "normal");
+    await expect(band.locator('[data-register="whisper"] [data-scene-direction] em')).toHaveCount(0);
     await expect(band.locator('[data-register="whisper"] .' + tag + "-chat-vn-aside-text")).toHaveCSS(
       "font-style",
       "normal",
@@ -337,23 +338,25 @@ await withBrowser(browser, async () => {
       kind: "narration",
       name: "Narration",
       speakerId: "__venue_scene__",
-      content: "She walks to the counter.",
+      content: "*She walks to the counter.*",
       continuesSpeechId: "greeting",
     };
     session.lines = [
       greeting,
       action,
-      { ...action, id: "tea", continuesSpeechId: undefined, content: "She sips her tea and looks up." },
+      { ...action, id: "tea", continuesSpeechId: undefined, content: "_She sips her tea and looks up._" },
       { ...main, id: "answer", content: "I hate this tea." },
     ];
     await page.goto("http://asides.test/");
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     const nextStep = page.getByRole("button", { name: "Next paragraph", exact: true });
     await expect(reading).toContainText("“Hey, how are you doing?” She walks to the counter.");
+    await expect(reading.locator("em")).toHaveCount(0);
     await expect(reading).not.toContainText("sips her tea");
     await page.screenshot({ path: resolve(output, `three-step-${width}x${height}.png`) });
     await nextStep.click();
     await expect(reading).toHaveText("She sips her tea and looks up.");
+    await expect(reading.locator("em")).toHaveCount(0);
     await nextStep.click();
     await expect(reading).toHaveText("I hate this tea.");
     await expect(nextStep).toBeDisabled();

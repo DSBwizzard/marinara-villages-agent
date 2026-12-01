@@ -4,14 +4,14 @@ import type { RoomLine } from "../../../shared/contracts/village.js";
 import { isSceneAside, speechDelivery } from "../../../shared/helpers/scene-speech.js";
 import { request } from "../../shared/api.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
-import { drawVillagesNodes, renderVillagesMarkdown } from "../../shared/presentation.js";
+import { drawVillagesNodes } from "../../shared/presentation.js";
 import { SceneErrorChip } from "./scene-errors.js";
 import { sceneFailure, type SceneFailure } from "./scene-error-report.js";
 import { SceneActionIcon } from "./SceneActionIcon.js";
 import { SceneFace } from "./SceneFace.js";
 import { ReaderBook } from "../../shared/DialogueReader.js";
 import type { Portrait, PortraitMap } from "../../shared/types.js";
-import { isAttributedSceneDialogue, sceneDialogueNodes } from "./scene-dialogue.js";
+import { sceneLineParser, sceneNarrationNodes } from "./scene-dialogue.js";
 
 type MessageStyle = {
   playerName: string;
@@ -76,9 +76,7 @@ export function SceneMessage({
           className={`${ELEMENT_TAG}-chat-vn-text`}
           style={narration || line.role === "user" ? undefined : speechStyle(line.speakerId)}
         >
-          {isAttributedSceneDialogue(line)
-            ? drawVillagesNodes(sceneDialogueNodes(line.content), key)
-            : renderVillagesMarkdown(line.content, key)}
+          {drawVillagesNodes(sceneLineParser(line)(line.content), key)}
           {line.correction && (
             <p>
               <strong>Correction</strong> {line.correction}
@@ -257,7 +255,7 @@ export function SceneHistory({
               return line ? (
                 line.presenceChange || line.id?.startsWith("arrival-") ? (
                   <p key={id} className={`${ELEMENT_TAG}-scene-history-event`}>
-                    {renderVillagesMarkdown(line.content, `event-${id}-`)}
+                    {drawVillagesNodes(sceneNarrationNodes(line.content), `event-${id}-`)}
                   </p>
                 ) : (
                   <SceneMessage
