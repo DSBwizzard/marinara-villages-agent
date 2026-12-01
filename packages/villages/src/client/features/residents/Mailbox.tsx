@@ -203,6 +203,7 @@ export function Mailbox({
   const [recoveryCursors, setRecoveryCursors] = useState<string[]>([]);
   const [composing, setComposing] = useState(false);
   const [recipient, setRecipient] = useState("");
+  const [visitRequests, setVisitRequests] = useState<Record<string, "invite" | "space" | "">>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | SupportNotice>("");
@@ -473,6 +474,10 @@ export function Mailbox({
   const people = correspondents.map((person) => ({ id: person.characterId, name: person.name }));
   const shown = letters;
   const draftKey = scope + ":" + recipient;
+  const visitor = snapshot.visitors?.find(
+    (person) => person.characterId === recipient && person.met && person.visitsEnabled,
+  );
+  const visitRequest = visitor ? visitRequests[draftKey] : undefined;
   const draft = drafts[draftKey] ?? "";
   const write = (id = "") => {
     setJournal(false);
@@ -483,10 +488,16 @@ export function Mailbox({
   const send = async () => {
     const epoch = uiEpoch.current,
       navigation = navigationEpoch.current;
-    const key = JSON.stringify([scope, recipient, draft]);
+    const key = JSON.stringify([scope, recipient, draft, visitRequest || null]);
     const requestId = sendIdentities.current.get(key) ?? createVillagesClientId();
     sendIdentities.current.set(key, requestId);
-    const identity = { scope, residentId: recipient, text: draft, requestId },
+    const identity = {
+        scope,
+        residentId: recipient,
+        text: draft,
+        requestId,
+        ...(visitRequest ? { visitRequest } : {}),
+      },
       savedDraftKey = draftKey;
     setBusy(true);
     setError("");
@@ -499,6 +510,9 @@ export function Mailbox({
       if (epoch !== uiEpoch.current || next.scope !== scope) return;
       stored = true;
       if (sendIdentities.current.get(key) === requestId) sendIdentities.current.delete(key);
+      setVisitRequests((current) =>
+        current[savedDraftKey] === visitRequest ? { ...current, [savedDraftKey]: "" } : current,
+      );
       setDrafts((current) =>
         current[savedDraftKey] === identity.text ? { ...current, [savedDraftKey]: "" } : current,
       );
@@ -821,6 +835,26 @@ export function Mailbox({
                       ))}
                     </select>
                   </label>
+                  {visitor && (
+                    <label>
+                      Visit preference
+                      <select
+                        value={visitRequest || ""}
+                        disabled={busy}
+                        onChange={(event) => {
+                          const choice = event.currentTarget.value;
+                          setVisitRequests((current) => ({
+                            ...current,
+                            [draftKey]: choice === "invite" || choice === "space" ? choice : "",
+                          }));
+                        }}
+                      >
+                        <option value="">Letter only</option>
+                        <option value="invite">Invite</option>
+                        <option value="space">Ask for space</option>
+                      </select>
+                    </label>
+                  )}
                   <label>
                     Message
                     <textarea
@@ -882,6 +916,9 @@ export function Mailbox({
                     }
                     portraitName={selected.message.fromId !== "player" ? selected.thread.residentName : undefined}
                   />
+                )}
+                {selected.message.visitRequest && (
+                  <p>{selected.message.visitRequest === "invite" ? "Invited to visit" : "Asked for space"}</p>
                 )}
                 {selected.keepsake ? (
                   <KeepsakeCard key={scope + selected.keepsake.id} gift={selected.keepsake} scope={scope} />

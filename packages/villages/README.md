@@ -114,6 +114,8 @@ Scenes use one GM response for dialogue and gameplay updates. This build require
 
 A Scene is an ongoing interaction within one Venue. It can continue as you move between that Venue's Zones.
 
+When everyone involved is present, a personal offer appears in the Scene with its exact terms. Choose **Accept** or **Decline** for someone else’s offer. For a proposal you made, choose **Confirm terms** or **Withdraw**. Each choice saves immediately. Appointments use their Agenda confirmation, and a resident’s shared schedule appears alongside their dialogue.
+
 Ordinary visits can open quietly so you can look around or move without a narration request. Turn on **Spontaneous events** in Settings to allow a fresh visit to roll for a brief surprise opening. A development can start at the entrance, or a resident can take the initiative when you reach their Zone. An ordinary visit can spend one automatic GM call, and a short Village-time cooldown applies at each Venue.
 
 With **Spontaneous events** on, a new encounter with a co-located Villager or established NPC while someone is trespassing can start one ordinary GM response. Unauthorized presence does not establish detection: cover, distractions, witnesses’ knowledge and their motives shape the response. Refreshing or someone leaving does not buy another response for the same encounter. Failed responses use the normal explicit **Retry** flow. Movement is committed separately; a failed response does not undo the crossing.
@@ -198,7 +200,7 @@ The Visitors tab uses the same portrait cards as Villagers. After meeting a Visi
 
 A Visitor can arrive during the Village day and stays for two local nights, leaving at 5 p.m. on the third day. **Find visitor** opens their public daytime location. They turn in at 10 p.m. and return to town from 7 a.m. New stays use the nearby off-map overnight fallback. Room names do not assign lodging or grant access; inn and host arrangements remain deferred to the sleeping-arrangement design. Already saved lodging retains its existing native permissions and expiry.
 
-After you hear a Visitor speak in a Scene, you can write to them in **Mailbox**, including while they’re away. Scenes and letters can develop the same relationship scores as with a Villager. A Visitor who agrees to return in a letter has a better chance of visiting in the next few Village days. They may also agree to give you space. **Turn visits off** stops appearances and keeps the correspondence available.
+After you hear a Visitor speak in a Scene, you can write to them in **Mailbox**, including while they’re away. Scenes and letters can develop the same relationship scores as with a Villager. When writing to a Visitor, choose **Invite** to increase their chance of visiting over the next three days or **Ask for space** to pause arrivals for seven days. **Letter only** leaves their visit preference alone. The Visitor can reply in their own words. **Turn visits off** stops appearances and keeps the correspondence available.
 
 After meeting someone, **Character Tools → Move in** adds them to the Villagers with their existing relationship, Memories, letters and artwork. Visitors gain Villager Agendas and Wishes after they move in.
 

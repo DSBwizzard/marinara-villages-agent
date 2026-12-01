@@ -5,6 +5,7 @@ import type { DoorwayContact } from "../rules/venue-contact.js";
 import type { VenueOperation, VenueRequestMetrics } from "./operation-model.js";
 
 export type VenueLine = {
+  agendaDetail?: string;
   id: string;
   inputOf?: string;
   speakerId: string;

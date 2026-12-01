@@ -50,8 +50,10 @@ export const narrationSourceSchema = z.union([
     .object({
       segment: label,
       perceive: z
-        .object({ kind: z.enum(["seen", "heard", "words", "sound-only", "private"]), by: ids.min(1) })
-        .strict()
+        .discriminatedUnion("kind", [
+          z.object({ kind: z.literal("seen"), by: ids.min(1).optional() }).strict(),
+          z.object({ kind: z.enum(["heard", "words", "sound-only", "private"]), by: ids.min(1) }).strict(),
+        ])
         .optional(),
       act: act.optional(),
     })
@@ -299,10 +301,14 @@ export function readContinuityProposal(raw: unknown, ordinaryScene = false, exac
     value.class === "information" && (value.agenda?.kind === "told" || value.agenda?.kind === "seen");
   const observedMemory =
     exactObservedMemory &&
-    value.for !== "room" &&
-    (value.class === "experience" || value.class === "information") &&
     !value.agenda &&
-    !value.offer;
+    (value.for === "room" ||
+      value.for.length > 1 ||
+      value.offer ||
+      value.class === "open-matter" ||
+      value.class === "experience" ||
+      value.class === "information" ||
+      (value.class === "perspective" && value.owner && value.about?.some((id) => id !== value.owner)));
   memoryRequire(
     value.replace || typeof text === "string" || agendaDiscovery || observedMemory,
     MISSING_CONTINUITY_TEXT,
@@ -370,7 +376,7 @@ export const ordinarySceneDirection = (tagged = false) =>
 export const RELATIONSHIP_DIRECTION =
   "Relationship scores are directional and private to each Villager. Zero gives no preference. Warmth (score, -100 to +100): small scores color the response. At +/-25, prefer or pass on easy social opportunities. At +/-60, make new optional plans with or around the person. At +/-85, consider giving up a preferred option or moving the owner's flexible plans to show up or keep distance. Romance (romanticInterest, -20 to +20): small scores color reactions. At +4, initiate flirtation or personal contact; at +10, consider a date offer or expressing feelings; at +16, when interest is reciprocated, consider follow-through or asking to become partners. At -4, respond plainly to advances; at -10, proactively ask for romantic distance; at -16, consider lasting steps to maintain it. Express these choices through the owner's card, known history, and motives. Honor past answers and boundaries at any score. Agreement, access, and commitments follow actual choices. Let the player express their own feelings. Never speak the numbers or give other characters knowledge they have not learned.";
 const ROMANCE_CHANGE_DIRECTION =
-  'For a resident’s own new private feeling or backstory alone, use "self" and omit the entire relationship field. An offered private answer may use "self" for its answer alone. For a relationship change cite the event that prompted it. ' +
+  'For a resident’s own new private feeling or backstory alone, use "self" and omit the entire relationship field. An offered private answer may use "self" for its answer alone. For Warmth, Romance, or a private impression about someone, cite that person’s actual words heard or action seen by the owner. ' +
   'Use romance only for a witnessed shift. "grows" adds attraction from zero or above; "fades" and "drops" cool attraction toward zero. Use "unwelcome" or "strong-aversion" for a new adverse reaction to the prospect itself and "eases" when existing aversion softens toward zero. A polite decline can leave Romance unchanged. In an owner-only current perspective about the player, set relationship.perception:true for a newly expressed romantic answer or boundary, start or end of a romance, or new lasting impression. Cite the actual new event and record what changed as the perspective text. Omit repeated answers and unchanged impressions.';
 export const RELATIONSHIP_KEEP =
   "For each exchange, compare each involved Villager’s attitude before and after the event. Record an actual shift as one private current perspective per direction. Cite the newly witnessed words or action. Small Warmth changes reflect a change in attention or willingness. Meaningful changes reflect a concrete gain or loss of trust. A positive turning point needs evidence from a distinct earlier Village day; a negative turning point needs a serious breach. Code sets points and daily limits. Repeated gifts, compliments and flirtation alone earn no score. " +
@@ -379,7 +385,7 @@ export const SCENE_RELATIONSHIP_KEEP =
   'Private relationship shift: keep {class:"perspective",current:true,owner,for:[owner],about:[subject],relationship:{impact?,romance?}}. Cite the specific words this owner heard or the action they saw. Describe their reaction using only details they could perceive. For a change in attraction from a witnessed action, identify the acting subject on its own Narration [actors subject-id] beat. Impact: (small|meaningful|turning)-(positive|negative). Turning-positive needs distinct prior-day evidence; turning-negative a severe breach. ' +
   ROMANCE_CHANGE_DIRECTION;
 export const OBSERVED_MEMORY_DIRECTION =
-  'For a new factual Memory (class:"experience" or "information"), give for and source and omit text. The game saves the exact evidence available to all those holders. Cite what they heard, read or witnessed. Someone’s claim is evidence of what they said, and an attempt needs a resolved, witnessed result. Do not repeat the event as a separate account. Use text for perspectives, wishes, commitments, offer terms and Room entries.';
+  "For facts, shared statements, offers and Room outcomes, give for and source and omit text. The game saves what they heard, read or saw. Speech records a claim. An attempt needs a witnessed result. Use self and text for the owner’s private feelings or backstory. About another person, cite their witnessed contribution.";
 export const RELATIONSHIP_ANSWER_STYLE = `Each line answers “What do you think of me?” directly in that Villager’s voice. Give each line one thought about the player in one sentence. Aim for 6–12 words, with a hard maximum of ${RELATIONSHIP_ANSWER_WORD_LIMIT}. Check each line on its own. This is for the Relationships view. Leave out unrelated private facts.`;
 export const RELATIONSHIP_ANSWER = `For each Villager listed in relationshipAnswersDue whom you portray, put three alternative lines in relationship.answer as an array of strings. The game will show one. ${RELATIONSHIP_ANSWER_STYLE} Use class:"perspective", current:true, owner, for:[owner], about:["player"], source:["self"], independent:true. For an answer alone, the game uses the chosen line as text. If the same exchange changes the owner’s attitude, combine answer and impact in that keep, provide text describing the change, and cite the current witnessed source. Keep the answer outside dialogue. Omit relationship.answer for unlisted Villagers.`;
 export const RESIDENT_KEEP =
@@ -387,4 +393,4 @@ export const RESIDENT_KEEP =
 export const SCENE_KEEP_SOURCES =
   'Cite current lines with one-based positions, e.g. "source":[{"segment":2}]. A witnessed action uses the line showing its result with perceive:{kind:"seen",by:[witnesses]}; a native result can use "native:effect-id". For player speech copy the supplied {spoken:N} source. Only for a submission without a composition packet, cite {input:exact spoken excerpt,ground:{kind:"spoken",to:[hearers],at:"start"}}. Both select the whole utterance. Add occurrence for repeated excerpts. Player attempts and private input cannot serve as witnessed evidence. Other sources are a supplied h: alias or "self" for the portrayed resident’s own private state. Separate offers use full terms, offer:{proposer,participants} and act:"offer" on the deciding segment.';
 export const SCENE_OFFER_DECISION =
-  'Record an explicit decision on an open offer once. If the player explicitly accepts a fitted offer, include its acceptance in keep even when a resident already acknowledges it in dialogue. Several privateContinuity rows can show the same offer to its different knowers. Choose one fitted entry ID for replace. Keep the terms by omitting text. Example for a player accepting aloud: {"replace":"h:1","for":["player","resident-id"],"accept":"player","source":[{"input":"Yes, I accept.","ground":{"kind":"spoken","to":["player","resident-id"]},"act":"accept"}]}. When the deciding player speech has a numbered source, use {spoken:N,act:"accept"} for it. For a resident deciding, cite their dialogue with act. Refusal or withdrawal uses closeOffer:{by,reason:"refused"|"withdrawn"} with the matching act. Qualified consent is a new offer. Silence leaves it open.';
+  'Only the player can confirm or decline on their own behalf using the offer in the Scene. Leave their decision open. For a resident decision choose one fitted offer ID for replace, omit text, and cite that resident’s deciding words with act. Use accept:resident-id or closeOffer:{by:resident-id,reason:"refused"|"withdrawn"}. New terms require a new proposal.';

@@ -78,6 +78,7 @@ await withBrowser(browser, async () => {
         },
       ];
       let turns = 0;
+      let offerPending = count === 1;
       await page.route("**/api/villages**", async (route) => {
         const path = new URL(route.request().url()).pathname;
         let value = fixture;
@@ -92,7 +93,17 @@ await withBrowser(browser, async () => {
             recovery: [],
             recoveryTotal: 0,
           };
-        else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
+        else if (path.endsWith("/rooms/" + session.id + "/offers")) {
+          if (route.request().method() === "POST") {
+            assert.deepEqual(route.request().postDataJSON(), { token: "offer-token", act: "accept" });
+            offerPending = false;
+          }
+          value = {
+            offers: offerPending
+              ? [{ token: "offer-token", terms: "Borrow the brass key until morning.", canWithdraw: false }]
+              : [],
+          };
+        } else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
         else if (path.endsWith("/rooms/" + session.id + "/history")) {
           assert.equal(new URL(route.request().url()).searchParams.get("scope"), fixture.worldScope);
           value = {
@@ -160,6 +171,13 @@ await withBrowser(browser, async () => {
       while (await page.getByRole("button", { name: "Next paragraph", exact: true }).isEnabled())
         await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
       await expect(composer).toBeVisible();
+      if (count === 1) {
+        const offer = page.getByRole("region", { name: "Offer", exact: true });
+        await expect(offer).toContainText("Borrow the brass key until morning.");
+        await offer.getByRole("button", { name: "Accept", exact: true }).click();
+        await expect(offer).toHaveCount(0);
+        assert.equal(turns, 0);
+      }
       await expect(page.locator(".mari-home-browser-chrome")).toBeHidden();
       await expect(page.locator(`.${tag}-chat-vn-portrait`)).toBeVisible();
       await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height);

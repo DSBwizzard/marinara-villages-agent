@@ -40,6 +40,7 @@ import { CardFlipSprite } from "../../shared/CardFlipSprite.js";
 import { useReadingPages } from "../../shared/useReadingPages.js";
 import { DialogueReader } from "../../shared/DialogueReader.js";
 import { SceneHistory } from "./SceneHistory.js";
+import { SceneOffers } from "./SceneOffers.js";
 import { splitVillagesParagraphs, classifyVillagesParagraph } from "../../../shared/helpers/scene-paragraphs.js";
 import { groupSceneMoments, speechDelivery } from "../../../shared/helpers/scene-speech.js";
 import { SceneAsides } from "./villages-scene-asides.js";
@@ -1259,6 +1260,12 @@ export function RoomPanel({
               ) : (
                 <p className={`${ELEMENT_TAG}-chat-vn-text`} style={speechStyle(step.speakerId)}>
                   {drawVillagesNodes(readingPages.nodes, "vn-")}
+                  {step.agendaDetail && (
+                    <small>
+                      <br />
+                      Agenda — {step.agendaDetail}
+                    </small>
+                  )}
                 </p>
               )
             ) : (
@@ -1282,6 +1289,9 @@ export function RoomPanel({
             {!ended && busy && !retrying ? waiting : null}
           </div>
         </DialogueReader>
+        {!ended && !room.visitorIntroduction && room.status === "active" && (
+          <SceneOffers key={JSON.stringify([replyKey, room.sceneRevision])} sceneId={room.id} disabled={!canSend} />
+        )}
         <div className={`${ELEMENT_TAG}-scene-dock-tools`}>
           <button
             ref={transcriptTriggerRef}

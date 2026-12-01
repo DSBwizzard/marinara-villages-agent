@@ -227,7 +227,7 @@ await runCase("gm-effects/relationship-answer", async () => {
               class: "perspective",
               current: true,
               text: ending ? answer : "I feel a little more at ease with the player.",
-              source: ending ? ["self"] : ["said", "self"],
+              source: ending ? ["self"] : [{ spoken: 1 }],
               relationship: ending ? { answer } : { impact: "small-positive", answer },
               independent: true,
             },
@@ -247,7 +247,7 @@ await runCase("gm-effects/relationship-answer", async () => {
           submissionId: ending ? "finish-meeting" : "first-meeting",
           ...(conclude
             ? { message: ending ? (native ? departure : "") : "I'd like to hear about your work." }
-            : sceneChatDraft(ending ? (native ? departure : "") : "I'd like to hear about your work.")),
+            : sceneChatDraft(ending ? (native ? departure : "") : '"I\'d like to hear about your work."')),
           mode: conclude ? "leave" : "chat",
           targetId: "",
           expectedSceneRevision: host.scene().sceneRevision,
@@ -611,9 +611,7 @@ for (const scenario of scenarios)
         }
         if (scenario === "relationship") {
           assert(
-            views(world, "mara").some(
-              (row) => row.version.text === "I feel more at ease with Player after being heard.",
-            ),
+            views(world, "mara").some((row) => row.version.text === "Thank you for hearing me. I feel more at ease."),
           );
           for (const text of ["I count Player as a friend.", "I remain concerned about our earlier disagreement."]) {
             assert.equal(
@@ -667,10 +665,13 @@ await runCase("gm-effects/room-appearance", async () => {
     const temporary = "An independent bright patch from a lantern falls on the floor.";
     const secret = "A violet envelope is hidden beneath the bench.";
     let reply: unknown = {
-      segments: [{ id: "change", kind: "narration", text: visible + " " + temporary }],
+      segments: [
+        { id: "change", kind: "narration", text: visible },
+        { id: "lighting", kind: "narration", text: temporary },
+      ],
       keep: [
         { for: "room", replace: prior.id, text: visible, source: [seen("change")] },
-        { for: "room", text: temporary, source: [seen("change")], expiresInMinutes: 60 },
+        { for: "room", text: temporary, source: [seen("lighting")], expiresInMinutes: 60 },
       ],
     };
     host.model.chatComplete = async () => ({
@@ -717,7 +718,7 @@ await runCase("gm-effects/room-appearance", async () => {
     };
     const observed = await inspect();
     reply = {
-      segments: [{ id: "change", kind: "narration", text: "Something slides quietly beneath the bench." }],
+      segments: [{ id: "change", kind: "narration", text: secret }],
       keep: [{ for: "room", text: secret, visibility: "concealed", source: [seen("change")] }],
     };
     await send("a2222222-2222-4222-8222-222222222222", "I hide the envelope under the bench.");

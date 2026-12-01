@@ -224,6 +224,10 @@ export function readSceneNarrationReply(
   readset: NarrationReadset,
   continuity: ContinuityCollection,
 ) {
+  if (readset.taggedSceneReply && raw.cueRejected === true) {
+    const { cueRejected: _cueRejected, ...proposal } = raw;
+    raw = proposal;
+  }
   const visit = raw.visit;
   if (readset.source.scene.visitorIntroduction && Array.isArray(raw.segments)) {
     raw = {
@@ -960,7 +964,9 @@ export function bindNarrationSegment(
     if (perceive.kind === "private") source.actorId = perceive.by[0];
     if (perceive.kind === "seen" && line.performedBy && full.includes(line.performedBy))
       source.actorId = line.performedBy;
-    for (const actorId of perceive.by) {
+    const positions = context.positions(source.moment);
+    const visible = full.filter((actorId) => positions[actorId] && positions[actorId] === line.zoneId);
+    for (const actorId of perceive.by ?? visible) {
       memoryRequire(
         context.actors.some((actor) => actor.id === actorId) &&
           context.positions({ index, side: "after" })[actorId] &&
@@ -969,7 +975,11 @@ export function bindNarrationSegment(
       );
       const acoustic = perceive.kind === "heard" || perceive.kind === "sound-only";
       memoryRequire(
-        acoustic ? line.soundOnly && (full.includes(actorId) || sound.includes(actorId)) : full.includes(actorId),
+        acoustic
+          ? line.soundOnly && (full.includes(actorId) || sound.includes(actorId))
+          : perceive.kind === "seen"
+            ? visible.includes(actorId)
+            : full.includes(actorId),
         "narration cannot grant an unseen or unheard observation",
       );
       source.perceptions.push({

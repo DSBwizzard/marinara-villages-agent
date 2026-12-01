@@ -318,6 +318,12 @@ await runCase("resident-narration/native-independent", () => {
     const result = acceptResidentNarration(f.state, f.admitted, f.reply, memoryHash(f.reply), later);
     assert(!result.held && result.episode, "discarded policy authority must be rebuilt before the essential grant");
     assert.deepEqual(result.acceptedIds, ["permission"]);
+    const replay = acceptResidentNarration(f.state, f.admitted, f.reply, memoryHash(f.reply), later);
+    assert.deepEqual(replay.rejected, result.rejected);
+    assert.deepEqual(
+      replay.rejected.map((row) => row.id),
+      ["missing", "optional"],
+    );
     assert.equal(f.state.venues[0].access!.revision, 1);
     assert(!f.state.venues[0].access!.changes.some((change) => change.action === "zone-policy"));
     assert.equal(f.state.venues[0].access!.permissions.length, 1);
@@ -1099,28 +1105,26 @@ await runCase("resident-narration/room-history-hop", () => {
     },
   );
   const sameRoom = f.state.episodes.records.at(-1)!;
-  const rejected = acceptMailExchange(
-    f.state,
-    {
-      capture: next,
-      incoming: {
-        id: "independent-incoming",
-        at,
-        from: player,
-        to: mara,
-        text: "Hello.",
-        requestId: "independent-incoming",
-      },
-      incomingMeaning: {
-        keep: [{ id: "bad", for: ["player", "mara"], text: "", source: ["letter"], independent: true }],
-        requires: [],
-      },
-      replyText: "Hello back.",
-      replyMeaning: { keep: [], requires: [] },
-      responseDigest: memoryHash("existing personal mail"),
+  const exchange = {
+    capture: next,
+    incoming: {
+      id: "independent-incoming",
+      at,
+      from: player,
+      to: mara,
+      text: "Hello.",
+      requestId: "independent-incoming",
     },
-    later,
-  );
+    incomingMeaning: {
+      keep: [{ id: "bad", for: ["player", "mara"], text: "", source: ["letter"], independent: true }],
+      requires: [],
+    },
+    replyText: "Hello back.",
+    replyMeaning: { keep: [], requires: [] },
+    responseDigest: memoryHash("existing personal mail"),
+  };
+  const rejected = acceptMailExchange(f.state, exchange, later);
+  assert.deepEqual(acceptMailExchange(f.state, exchange, later), rejected);
   assert(rejected.some((row) => row.id === "bad"));
   assert.equal(f.state.mailbox.messages["independent-incoming"].text, "Hello.");
   assert.equal(f.state.mailbox.messages["independent-incoming:reply"].text, "Hello back.");

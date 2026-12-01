@@ -1441,6 +1441,14 @@ await withBrowser(browser, async () => {
     await expect(page.locator("#engine-control")).toHaveAttribute("data-clicked", "true");
     await mail.getByRole("button", { name: "Write a letter", exact: true }).click();
     await mail.getByLabel("Recipient").selectOption("mara");
+    if (exerciseActions) {
+      await mail.getByLabel("Recipient").selectOption("river-visitor");
+      const preference = mail.getByLabel("Visit preference");
+      await expect(preference).toHaveValue("");
+      await preference.selectOption("space");
+      await mail.getByLabel("Recipient").selectOption("mara");
+      await expect(preference).toHaveCount(0);
+    }
     const draft = mail.getByRole("textbox", { name: "Personal message" });
     const exactMessage = "Let's talk later.\n  Exact text";
     await draft.fill(exactMessage);

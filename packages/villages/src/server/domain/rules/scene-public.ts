@@ -12,7 +12,6 @@ import {
 } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { findLocation } from "./places.js";
 import { SCENE_EXPRESSION_REJECTION } from "./sprite-expressions.js";
-import { SCENE_ATTEMPT_NOT_OBSERVED, SCENE_PRIVATE_INPUT_NOT_EVIDENCE } from "./narration-sources.js";
 /** The ordinary change feed carries visible notices and recovery controls, never owner diagnostics. */
 export function publicSceneChanges(value: unknown) {
   const row = asRecord(value);
@@ -133,6 +132,7 @@ function publicLine(value: unknown, visible?: Set<string>) {
     "targetId",
     "asideFor",
     "viaDoorway",
+    "agendaDetail",
     "presenceChange",
   ];
   return {
@@ -200,10 +200,7 @@ function authority(scene: VenueScene, describeReply?: (turn: VenueSubmission) =>
   );
   const presentationAt =
     replyTurn && replyTurn.at > (scene.continuity?.capturedAt ?? "") ? replyTurn.at : scene.continuity?.capturedAt;
-  const rejected = (replyTurn?.acceptance.rejected ?? []).filter(
-    ({ reason }) =>
-      reason !== "Memory: " + SCENE_ATTEMPT_NOT_OBSERVED && reason !== "Memory: " + SCENE_PRIVATE_INPUT_NOT_EVIDENCE,
-  );
+  const rejected = replyTurn?.acceptance.rejected ?? [];
   return {
     ...(rejected.length
       ? {

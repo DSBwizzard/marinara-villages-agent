@@ -1,0 +1,131 @@
+import type { VenueScene } from "../models/scene-model.js";
+import type { VillageState } from "../models/world.js";
+import { episodeSourceGraph } from "../decoding/episode-codec.js";
+import { continuityActor } from "./continuity-actors.js";
+import { continuityHolderKey, continuityProtectionUnits, continuityViews } from "./continuity.js";
+import { conflict } from "./errors.js";
+import { memoryHash } from "./memory-integrity.js";
+import { retainNativeFact } from "./native-continuity.js";
+import { contactPosition } from "./venue-contact.js";
+import { villageWorldScope } from "./village-identity.js";
+
+function availableOffers(world: VillageState, scene: VenueScene, at: string) {
+  if (
+    scene.status !== "active" ||
+    (scene.operation && scene.operation.status !== "complete") ||
+    (scene.villageSeed && scene.villageSeed !== world.seed) ||
+    !world.continuity.records.some((row) => row.offer)
+  )
+    return [];
+  const player = continuityActor(world, "player")!;
+  const views = (holder: typeof player) =>
+    continuityViews(
+      world.continuity,
+      holder,
+      at,
+      continuityProtectionUnits(world.continuity, holder, episodeSourceGraph(world.episodes.records, holder)),
+    );
+  return views(player).flatMap((view) => {
+    if (
+      view.offer?.state !== "offered" ||
+      view.repaired ||
+      view.version.closed ||
+      !view.offer.participants.some((party) => party.id === "player")
+    )
+      return [];
+    const record = world.continuity.records.find((row) => row.id === view.id)!;
+    const terms = world.continuity.versions.find((version) => version.id === record.offer!.termsVersionId);
+    if (
+      !terms ||
+      terms.agenda ||
+      terms.text !== view.version.text ||
+      record.offer!.events.some((event) => event.act !== "offer" && (event.by === "player" || event.act !== "accept"))
+    )
+      return [];
+    const parties = view.offer.participants;
+    if (
+      !parties.every((party) => {
+        const holder = continuityActor(world, party.id);
+        if (!holder || holder.incarnation !== party.incarnation) return false;
+        if (party.id === "player") return true;
+        return (
+          scene.activeIds.includes(party.id) &&
+          scene.zoneId === contactPosition(scene, party.id) &&
+          views(holder).some(
+            (row) =>
+              row.id === view.id &&
+              !row.repaired &&
+              !row.version.closed &&
+              row.offer?.state === "offered" &&
+              row.version.text === terms.text,
+          )
+        );
+      })
+    )
+      return [];
+    const target = {
+      id: view.id,
+      recordRevision: record.revision,
+      heads: Object.fromEntries(
+        parties.map((party) => {
+          const key = continuityHolderKey({ kind: "actor", ...party });
+          return [key, record.heads[key].revision];
+        }),
+      ),
+    };
+    const token = memoryHash([
+      villageWorldScope(world),
+      scene.id,
+      scene.sceneRevision,
+      scene.zoneId,
+      target,
+      terms.id,
+      parties,
+    ]);
+    return [
+      {
+        target,
+        witnesses: parties.map((party) => party.id),
+        choice: { token, terms: terms.text, canWithdraw: view.offer.proposer.id === "player" },
+      },
+    ];
+  });
+}
+
+export function sceneOfferChoices(world: VillageState, scene: VenueScene, at: string) {
+  return availableOffers(world, scene, at).map((offer) => offer.choice);
+}
+
+export function decideSceneOffer(
+  world: VillageState,
+  scene: VenueScene,
+  token: string,
+  act: "accept" | "refuse" | "withdraw",
+  at: string,
+) {
+  const id = "player-offer-" + act + "-" + token;
+  if (
+    world.episodes.records.some(
+      (episode) =>
+        episode.submissionId === id &&
+        episode.commandReceipts.some((receipt) => receipt.kind === "offer-decision" && receipt.id === id),
+    )
+  )
+    return;
+  const selected = availableOffers(world, scene, at).find((offer) => offer.choice.token === token);
+  if (!selected || (act !== "accept" && selected.choice.canWithdraw !== (act === "withdraw")))
+    throw conflict("That offer changed. Refresh the Scene.", "OFFER_CHANGED");
+  retainNativeFact(
+    world,
+    {
+      id,
+      kind: "offer-decision",
+      targetId: selected.target.id,
+      revision: selected.target.recordRevision,
+      text: selected.choice.terms,
+      witnesses: selected.witnesses,
+    },
+    at,
+    { offerDecision: { target: selected.target, act } },
+  );
+}

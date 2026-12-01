@@ -179,6 +179,7 @@ function actorEntry(
     for: view.holder.kind === "actor" ? view.holder.id : "",
     text: version.text,
     class: version.class,
+    ...(version.agenda ? { agenda: version.agenda } : {}),
     ...(!view.repaired &&
     view.holder.kind === "actor" &&
     completeObservedMeaning(version.class, version.text, version.sources)

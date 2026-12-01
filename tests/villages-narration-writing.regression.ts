@@ -882,10 +882,9 @@ await runCase("narration-writing/open-offer-guidance", async () => {
   f.nextOperation("accept-operation");
   const next = await f.writing.prepareVenueTurnMessages(f.scene, "Yes, I'll help paint the sign.", "chat");
   const prompt = next.fitted.messages.map((row) => row.content).join("\n");
-  assert.match(prompt, /Record an explicit decision on an open offer once/u);
+  assert.match(prompt, /Only the player can confirm/u);
   assert.match(prompt, /"offer":\{/u);
   assert.match(prompt, /"contributions":\[\{"by":"[^"]+","act":"offer"\}\]/u);
-  assert.match(prompt, /"accept":"player","source":\[\{"input":"Yes, I accept\."/u);
   const aliases = Object.entries(next.readset.source.historical)
     .filter(([, source]) => source.kind === "knowledge" && source.excerpt === text)
     .map(([alias]) => alias);
@@ -921,10 +920,10 @@ await runCase("narration-writing/open-offer-guidance", async () => {
     "accept-turn",
     next.readset.capturedAt,
   );
-  assert.equal(accepted.held, false, JSON.stringify(accepted.rejected));
+  assert.ok(accepted.rejected.some((entry) => entry.reason.includes("requires player confirmation")));
   assert.equal(
     f.state.continuity.records.find((row) => row.offer)?.offer?.events.filter((event) => event.act === "accept").length,
-    1,
+    0,
   );
   assert.equal(rawDecision.keep.length, 2);
 });

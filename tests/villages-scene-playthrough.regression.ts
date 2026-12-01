@@ -179,9 +179,12 @@ for (const rating of ["sfw", "nsfw"] as const)
       const first = payload("score", action);
       nextReply = () => ({
         segments: [
-          narration(
-            rating === "sfw" ? "The cup hits the floor beside Mara." : "The tool slips from Mara's hand into yours.",
-          ),
+          {
+            ...narration(
+              rating === "sfw" ? "The cup hits the floor beside Mara." : "The tool slips from Mara's hand into yours.",
+            ),
+            actors: ["player"],
+          },
           dialogue("Put that down. I'm going to want some space."),
         ],
         keep: [
@@ -332,7 +335,7 @@ for (const rating of ["sfw", "nsfw"] as const)
       await ok(api("POST", "/rooms/turn", { ...retry, ...sceneResend(cached, retry, retry.submissionId) }));
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom + 1);
       await send("damage-recall", "I ask Mara where the water ended up.", (messages) => {
-        assert(messages.some((row) => row.content.includes(unprovenRoom.text)));
+        assert(messages.some((row) => row.content.includes(result.text)));
         return reply("By the door. Mind your footing.");
       });
 

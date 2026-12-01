@@ -345,7 +345,7 @@ export function applyVisitPreference(
   acceptedAt: string,
 ) {
   const prior = visitor.visitPreference;
-  if (prior && (prior.sentAt > source.at || (prior.sentAt === source.at && prior.latestSourceId >= source.id))) return;
+  if (prior && (prior.sentAt > source.at || (prior.sentAt === source.at && prior.latestSourceId === source.id))) return;
   // A second letter of the same kind during the window cannot extend or reroll it.
   if (prior?.kind === kind && prior.until > acceptedAt) {
     visitor.visitPreference = { ...prior, sentAt: source.at, latestSourceId: source.id };

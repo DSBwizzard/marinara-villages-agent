@@ -13,7 +13,6 @@ import { readNarrationEffectHeader } from "./narration-contract.js";
 import { mailEvidence, mailReceipt, mailSourceHash, type MailIdentity } from "./mail-evidence.js";
 import { asRecord } from "./coerce.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
-import { applyVisitPreference } from "./visitors.js";
 import { recordLetterPerception } from "./continuity-library.js";
 
 export type MailMeaning = { keep: unknown[]; requires: string[] };
@@ -185,7 +184,7 @@ function deliverLetter(
       "prepared mail changed its accepted writer meanings",
     );
   }
-  return { roots, rejected: [...written.rejected, ...read.rejected], reading };
+  return { roots, rejected: readNow ? [...written.rejected, ...read.rejected] : written.rejected, reading };
 }
 
 export type MailExchange = {
@@ -195,9 +194,6 @@ export type MailExchange = {
   replyText: string;
   replyMeaning: MailMeaning;
   responseDigest: string;
-  visitPreference?: NonNullable<import("../models/social-mail.js").PersonalMailResult["visitPreference"]> & {
-    visitsRevision: string;
-  };
 };
 /** Incoming writing/reading and the reply's writing share one Village CAS; Player reading stays separate. */
 export function acceptMailExchange(state: VillageState, exchange: MailExchange, at: string) {
@@ -224,7 +220,10 @@ export function acceptMailExchange(state: VillageState, exchange: MailExchange, 
         (!exchange.replyText || state.mailbox.messages[incoming.id + ":reply"]?.text === exchange.replyText),
       "accepted mail exchange identity reused or incomplete",
     );
-    return [];
+    const reply = state.mailbox.messages[incoming.id + ":reply"];
+    const stageIds = [prior.id, mailReceipt(state.seed, incoming, incoming.text, "read").id];
+    if (reply) stageIds.push(mailReceipt(state.seed, reply, reply.text, "written").id);
+    return stageIds.flatMap((id) => state.episodes.records.find((row) => row.id === id)?.rejectedEffects ?? []);
   }
   const delivered = deliverLetter(
     candidate,
@@ -255,7 +254,7 @@ export function acceptMailExchange(state: VillageState, exchange: MailExchange, 
       ...replyCapture.provenance,
       [writerKey]: [...new Set([...(replyCapture.provenance[writerKey] ?? []), ancestry])],
     };
-    deliverLetter(
+    const replyDelivery = deliverLetter(
       candidate,
       replyCapture,
       reply,
@@ -266,6 +265,7 @@ export function acceptMailExchange(state: VillageState, exchange: MailExchange, 
       at,
       { readNow: false, replyTo: incoming.id, baseline: before },
     );
+    delivered.rejected = [...delivered.rejected, ...replyDelivery.rejected];
   } else
     memoryRequire(
       !exchange.replyMeaning.keep.length && !exchange.replyMeaning.requires.length,
@@ -277,19 +277,6 @@ export function acceptMailExchange(state: VillageState, exchange: MailExchange, 
   state.residentPlans = candidate.residentPlans;
   state.villagers = candidate.villagers;
   recordLetterPerception(state, incoming.to.id, incoming.id, at, !!exchange.replyText, before.continuity.revision);
-  const preference = exchange.visitPreference;
-  const visitor = state.visitors?.find(
-    (person) => person.characterId === incoming.to.id && person.incarnation === incoming.to.incarnation,
-  );
-  if (
-    preference &&
-    visitor?.firstMetAt &&
-    visitor.visitsEnabled &&
-    visitor.visitsRevision === preference.visitsRevision &&
-    incoming.text.includes(preference.requestQuote) &&
-    exchange.replyText.includes(preference.replyQuote)
-  )
-    applyVisitPreference(visitor, preference.kind, incoming, at);
   return delivered.rejected;
 }
 
@@ -383,7 +370,7 @@ export function acceptResidentLetter(
       reading && prior.responseDigest === memoryHash({ ...writing, reading }),
       "accepted autonomous letter identity reused",
     );
-    return [];
+    return prior.rejectedEffects ?? [];
   }
   memoryRequire(
     capture.actors.every((actor) => continuityActor(state, actor.id)?.incarnation === actor.incarnation),

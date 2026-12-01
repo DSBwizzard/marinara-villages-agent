@@ -47,6 +47,7 @@ export type AcceptedEpisode = {
       | "contact"
       | "scene"
       | "appointment"
+      | "offer-decision"
       | "meeting"
       | "mail";
     targetId: string;

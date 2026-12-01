@@ -60,7 +60,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
       held: false as const,
       episode: prior,
       acceptedIds: [] as string[],
-      rejected: [] as { id: string; reason: string }[],
+      rejected: prior.rejectedEffects ?? [],
       replayed: true,
     };
   }
@@ -364,6 +364,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
   for (const [key, units] of Object.entries(holderDependencies))
     if (!Object.keys(units).length) delete holderDependencies[key];
   const episode: AcceptedEpisode = {
+    ...(selection.rejected.length ? { rejectedEffects: selection.rejected } : {}),
     format: 1,
     id: receipt.id,
     seed: state.seed,
@@ -395,6 +396,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
             phase === "written"
               ? {
                   ...mail,
+                  ...(original?.visitRequest ? { visitRequest: original.visitRequest } : {}),
                   requestId: publication.requestId,
                   text,
                   status: "delivered",

@@ -924,10 +924,11 @@ await runCase("narration-acceptance/ordinary-dialogue", () => {
           "later-decision",
         );
         const saved = acceptNarrationContinuity(f.state, accepted, "accept-offer", later);
-        assert.equal(saved.held, false, JSON.stringify(saved.rejected));
+        assert.equal(saved.held, true);
+        assert.ok(saved.rejected.some((row) => row.reason.includes("requires player confirmation")));
         assert.deepEqual(
           f.state.continuity.records[0].offer?.events.map(({ act }) => act),
-          ["offer", "accept"],
+          ["offer"],
         );
       }
     }

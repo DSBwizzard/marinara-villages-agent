@@ -67,7 +67,11 @@ export const savedAgendaEvidence = agendaEvidence
   .refine(({ kind, time, available }) => (time.venueId ? !available : kind === "told" && !time.zoneId));
 
 export const agendaOptions = z.array(agendaEvidence.omit({ kind: true })).max(23);
-export const agendaVenues = z.array(z.object({ id, zones: z.array(id).max(8) }).strict()).max(10);
+export const agendaVenues = z
+  .array(
+    z.object({ id, zones: z.array(id).max(8), name: id.optional(), zoneNames: z.array(id).max(8).optional() }).strict(),
+  )
+  .max(10);
 
 export const playerAppointment = z
   .object({

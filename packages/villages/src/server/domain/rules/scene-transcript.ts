@@ -84,6 +84,9 @@ export function readSceneLines(value: unknown, participantIds: ReadonlySet<strin
             content: asString(row.content),
             at: asString(row.at),
             zoneId: asTrimmedString(row.zoneId) || undefined,
+            ...(typeof row.agendaDetail === "string" && row.agendaDetail.length <= 700
+              ? { agendaDetail: row.agendaDetail }
+              : {}),
             ...(row.viaDoorway === true ? { viaDoorway: true } : {}),
             ...(Array.isArray(row.physicalIdsAfter)
               ? {

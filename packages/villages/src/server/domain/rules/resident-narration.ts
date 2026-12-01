@@ -304,7 +304,7 @@ export function acceptResidentNarration(
       held: false as const,
       episode: prior,
       acceptedIds: [] as string[],
-      rejected: [] as { id: string; reason: string }[],
+      rejected: prior.rejectedEffects ?? [],
       replayed: true,
     };
   }
@@ -802,6 +802,7 @@ function prepareResidentNarration(
     }
   }
   const episode: AcceptedEpisode = {
+    ...(selection.rejected.length ? { rejectedEffects: selection.rejected } : {}),
     format: 1,
     id: episodeId,
     seed: state.seed,

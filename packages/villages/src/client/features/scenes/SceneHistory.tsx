@@ -84,6 +84,11 @@ export function SceneMessage({
               <strong>Correction</strong> {line.correction}
             </p>
           )}
+          {line.agendaDetail && (
+            <p>
+              <strong>Agenda</strong> {line.agendaDetail}
+            </p>
+          )}
         </div>
       </div>
     </article>

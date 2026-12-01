@@ -1,4 +1,4 @@
-// Test cases: scene-travel/prepared-place, scene-travel/unprepared-place, scene-travel/invitation, scene-travel/revoked, scene-travel/restore, scene-travel/prose-only, scene-travel/group-visit, scene-travel/overheard, scene-travel/boundary, scene-travel/open-park-boundary, scene-travel/trespass, scene-travel/crossing-rejected, scene-travel/departure-rejected, scene-travel/resident-crossing, scene-travel/resident-departure, scene-travel/follow-after-move, scene-travel/local-permission, scene-travel/doorway-after-hours, scene-travel/mixed-speech-actions
+// Test cases: scene-travel/prepared-place, scene-travel/unprepared-place, scene-travel/invitation, scene-travel/revoked, scene-travel/restore, scene-travel/prose-only, scene-travel/group-visit, scene-travel/overheard, scene-travel/boundary, scene-travel/open-park-boundary, scene-travel/trespass, scene-travel/crossing-rejected, scene-travel/departure-rejected, scene-travel/resident-crossing, scene-travel/resident-departure, scene-travel/follow-after-move, scene-travel/local-permission, scene-travel/doorway-after-hours, scene-travel/mixed-speech-actions, scene-travel/permission-across-doorway
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -1058,5 +1058,105 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
     } finally {
       await host.stop();
     }
+  }
+});
+
+await runCase("scene-travel/permission-across-doorway", async () => {
+  const host = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world) {
+      const venue = world.venues[0];
+      venue.access!.managerIds = ["mara"];
+      venue.zones!.find((zone) => zone.id === "common")!.connectedTo!.push("back-room");
+      venue.zones!.push({
+        ...defaultVenueSpace("other"),
+        id: "back-room",
+        name: "Back Room",
+        description: "A chair sits beside the window.",
+        kind: "restricted",
+        seen: true,
+        connectedTo: ["common"],
+      });
+      initializeVenueAccess(venue);
+      venue.zones!.find((zone) => zone.id === "back-room")!.access!.mode = "permission-required";
+    },
+  });
+  let calls = 0;
+  host.model.chatComplete = async (messages) => {
+    calls++;
+    if (calls === 1) return { content: "[mara]: I can hear you.", finishReason: "stop" };
+    const reminder = messages.at(-1)!.content;
+    assert.match(reminder, /eligible actors are \["player"\]/);
+    assert(reminder.includes("[mara] [to player]"));
+    const choices = JSON.parse(reminder.match(/Visit invitations available in this Scene: ([^\n]+)/)![1]);
+    const grant = choices.find((row: { zoneId: string }) => row.zoneId === "back-room");
+    assert(grant);
+    return {
+      content: [
+        ...(calls === 2 ? ["Narration [actors mara]: She rests her shoulder against the frame."] : []),
+        "[mara] [to player]: The chair in there belonged to my aunt.",
+        "[grant-entry " + grant.option + "]: You can use the back room today.",
+      ].join("\n"),
+      finishReason: "stop",
+    };
+  };
+  try {
+    const active = () => host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    const send = (id: string, text: string, old?: any) => {
+      const input = {
+        mode: "chat",
+        sessionId: "browser",
+        expectedSceneRevision: host.scene().sceneRevision,
+        ...sceneChatDraft(text),
+      };
+      return host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: { ...input, ...sceneResend(old ?? null, input, id) },
+      });
+    };
+    await active();
+    const greet = await send("speak-in-common", '"Hello, Mara."');
+    assert.equal(greet.statusCode, 200, greet.body);
+    const move = await host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/zone",
+      payload: {
+        sessionId: "browser",
+        zoneId: "back-room",
+        operationId: "cross-alone",
+        expectedSceneRevision: host.scene().sceneRevision,
+        trespass: true,
+      },
+    });
+    assert.equal(move.statusCode, 200, move.body);
+    assert.equal(move.json().session.trespassing, true);
+    assert.equal(host.scene().trespass?.zoneId, "back-room");
+    assert(!move.json().session.activeIds.includes("mara"));
+    const words = '"Can I stay here?"';
+    const unseen = await send("impossible-gesture", words);
+    assert.equal(unseen.statusCode, 502, unseen.body);
+    assert(!unseen.body.includes("rests her shoulder"));
+    const world = () => createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+    assert(!(await world()).venues[0].access!.permissions.some((p) => p.zoneId === "back-room"));
+    const op = (
+      await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/operations/impossible-gesture" })
+    ).json().operation;
+    const heard = await send("heard-through-door", words, op);
+    assert.equal(heard.statusCode, 200, heard.body);
+    assert(
+      (await world()).venues[0].access!.permissions.some((p) => p.zoneId === "back-room" && p.visitorId === "player"),
+    );
+    const now = (await active()).json().session;
+    assert(!now.trespassing);
+    assert.equal(host.scene().trespass, undefined);
+    assert(!now.activeIds.includes("mara"));
+    const ep = (await world()).episodes.records.at(-1)!;
+    const answer = ep.segments.find((line) => line.content.includes("my aunt"));
+    assert(answer?.heardBy.includes("player"));
+    assert(!ep.segments.some((line) => line.content.includes("shoulder")));
+    assert.equal(calls, 3);
+  } finally {
+    await host.stop();
   }
 });

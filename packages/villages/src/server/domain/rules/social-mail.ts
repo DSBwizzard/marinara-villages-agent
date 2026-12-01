@@ -10,6 +10,7 @@ export function queueMailboxLetter(
   mail: MailIdentity,
   requestId: string,
   text: string,
+  visitRequest?: MailboxMessage["visitRequest"],
 ): MailboxState {
   if (!/^[a-zA-Z0-9_-]{1,200}$/.test(requestId)) throw badRequest("Invalid mail request identity.");
   const receipt = mailReceipt(seed, mail, text, "written");
@@ -21,6 +22,7 @@ export function queueMailboxLetter(
     if (
       prior.id !== mail.id ||
       prior.text !== text ||
+      prior.visitRequest !== visitRequest ||
       memoryHash([prior.from, prior.to]) !== memoryHash([receipt.mail!.from, receipt.mail!.to])
     )
       throw conflict("This request ID already belongs to a different letter or correspondent.");
@@ -42,6 +44,7 @@ export function queueMailboxLetter(
     to: receipt.mail!.to,
     text,
     status: "pending",
+    ...(visitRequest ? { visitRequest } : {}),
   };
   return { format: 1, revision: state.revision + 1, messages: { ...state.messages, [message.id]: message } };
 }

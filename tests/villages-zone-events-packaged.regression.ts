@@ -884,7 +884,7 @@ try {
   );
   assert(!composedEpisode.grounding.some(({ excerpt }) => excerpt === thought || excerpt === attempt));
   await restart();
-  assert.equal((await request("/rooms/active")).session.replyWarning, undefined);
+  assert.equal((await request("/rooms/active")).session.replyWarning, "detail");
   await request("/rooms/turn", composed);
   assert.equal(completions, beforeComposed + 1);
   await turn("composed-next", { segments: [{ kind: "dialogue", speakerId: "aqua", text: "The table is dry." }] });

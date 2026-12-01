@@ -33,7 +33,7 @@ import {
   RELATIONSHIP_KEEP,
 } from "../../domain/rules/narration-contract.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
-import { findCardCharacter, knownCardCharacters } from "../../domain/rules/visitors.js";
+import { applyVisitPreference, findCardCharacter, knownCardCharacters } from "../../domain/rules/visitors.js";
 
 export interface SocialMailPorts {
   rankRecall?: ReturnType<typeof import("../../adapters/models/local-recall.js").createLocalRecall>;
@@ -55,17 +55,11 @@ const scopeId = z.string().regex(/^[a-f0-9]{64}$/),
       requires: z.array(z.string().min(1).max(48)).max(48).optional(),
     })
     .strict(),
-  visitPreference = z
-    .object({
-      kind: z.enum(["invite", "space"]),
-      requestQuote: z.string().trim().min(3).max(400),
-      replyQuote: z.string().trim().min(3).max(400),
-    })
-    .strict(),
   replySchema = z
     .object({
       incoming: meaning.optional(),
       reply: meaning.extend({ text: z.string().max(2000), visitPreference: z.unknown().optional() }).strict(),
+      replyVisitPreference: z.unknown().optional(),
     })
     .strict(),
   resultSchema = z
@@ -74,7 +68,7 @@ const scopeId = z.string().regex(/^[a-f0-9]{64}$/),
       incomingMeaning: meaning.required(),
       replyMeaning: meaning.required(),
       responseDigest: scopeId,
-      visitPreference: visitPreference.optional(),
+      visitPreference: z.unknown().optional(), // A saved GM response cannot set the player preference.
     })
     .strict();
 const MAIL_DIRECTION =
@@ -85,36 +79,19 @@ const MAIL_DIRECTION =
   " " +
   RELATIONSHIP_KEEP +
   " For a letter’s scored change, for must contain only its Villager owner. Put a change in attraction from the player’s letter in incoming.keep with the letter and self as sources. " +
-  ' Meaningful lasting developments use the common keep schema: {id?,for:[actor IDs],text?,source:["letter"|"self"|supplied h:N],replace?,class?:"experience|information|perspective|desire|motivation|commitment|open-matter",owner?,about?:[actor IDs],parent?,facet?:"reason|attention|approach|connection|stance|expectation|concern|boundary",current?,retire?:"fulfilled|withdrawn|ended"|null,offer?:{proposer,participants:[actor IDs]},accept?:actor ID,closeOffer?:{by,reason:"refused|withdrawn"},protection?:{roots:[supplied IDs],disposition:"clear|conflict|uncertain"},requires?:[effect IDs],independent?:true}. Labels are unique ASCII identifiers up to48 characters. When needed, text holds complete meaning and terms, max2400 UTF-8 bytes. Desires, motives, perspectives and unilateral commitments belong to owner, initially among for. for lists actual knowers; learning another person\'s wish never makes it yours. Meaningful shared writing uses one keep for writer and reader. Reader learning happens only at reading. letter means the current corresponding incoming/reply text. self can establish only that portrayed non-player writer/reader\'s own private state, never Player decisions or another person\'s knowledge. Actual written offers/acceptance/refusal/withdrawal require the deciding author among for; silence/politeness is not consent. An unchanged valid offer can be accepted later; qualifications require a new offer. Reply replace:"incoming:<keep label>" refers only to an accepted meaning from this same incoming letter. Otherwise replace only a supplied entry. Keep complete terms once; omit keep text when inheriting unchanged terms. Screen all consequential keeps against supplied protections; only clear may proceed. Never restore forgotten meaning or bypass corrections through paraphrase, self or an old letter. List every keep required by asserted successful fiction in the corresponding requires; only genuinely independent optional effects may use independent:true. Never promise lasting retention without its keep. Ordinary correspondence needs no keep. ' +
+  ' Meaningful lasting developments use the common keep schema: {id?,for:[actor IDs],text?,source:["letter"|"self"|supplied h:N],replace?,class?:"experience|information|perspective|desire|motivation|commitment|open-matter",owner?,about?:[actor IDs],parent?,facet?:"reason|attention|approach|connection|stance|expectation|concern|boundary",current?,retire?:"fulfilled|withdrawn|ended"|null,offer?:{proposer,participants:[actor IDs]},accept?:actor ID,closeOffer?:{by,reason:"refused|withdrawn"},protection?:{roots:[supplied IDs],disposition:"clear|conflict|uncertain"},requires?:[effect IDs],independent?:true}. Labels are unique ASCII identifiers up to48 characters. When needed, text holds complete meaning and terms, max2400 UTF-8 bytes. Desires, motives, perspectives and unilateral commitments belong to owner, initially among for. for lists actual knowers; learning another person\'s wish never makes it yours. Meaningful shared writing uses one keep for writer and reader. Reader learning happens only at reading. letter means the current corresponding incoming/reply text. self can establish only that portrayed non-player writer/reader\'s own private state, never Player decisions or another person\'s knowledge. Residents may offer, accept, refuse or withdraw through their actual written words. The player confirms their own binding decision in the Scene. Include the deciding resident among for; silence/politeness is not consent. An unchanged valid offer can be accepted later; qualifications require a new offer. Reply replace:"incoming:<keep label>" refers only to an accepted meaning from this same incoming letter. Otherwise replace only a supplied entry. Keep complete terms once; omit keep text when inheriting unchanged terms. Screen all consequential keeps against supplied protections; only clear may proceed. Never restore forgotten meaning or bypass corrections through paraphrase, self or an old letter. List every keep required by asserted successful fiction in the corresponding requires; only genuinely independent optional effects may use independent:true. Never promise lasting retention without its keep. Ordinary correspondence needs no keep. ' +
   OBSERVED_MEMORY_DIRECTION;
 
-function parseReply(
-  input: PersonalMailInput,
-  answer: Parameters<typeof extractModelJsonObject>[0],
-): PersonalMailResult {
+function parseReply(answer: Parameters<typeof extractModelJsonObject>[0]): PersonalMailResult {
   if (answer.finishReason === "length")
     throw new Error("Personal reply reached its output limit. The saved response is retained.");
   const decoded = extractModelJsonObject(answer);
-  const { replyVisitPreference, ...envelope } = decoded ?? {};
-  const raw = replySchema.parse(envelope);
-  // Accept the observed misplaced field only as the same typed decision with the same exact evidence.
-  const misplaced = raw.reply.visitPreference === undefined;
-  const proposed = visitPreference.safeParse(misplaced ? replyVisitPreference : raw.reply.visitPreference);
-  const preference =
-    input.visitor &&
-    proposed.success &&
-    input.incoming.text.includes(proposed.data.requestQuote) &&
-    raw.reply.text.includes(proposed.data.replyQuote)
-      ? proposed.data
-      : undefined;
+  const raw = replySchema.parse(decoded);
   return {
     replyText: raw.reply.text,
     incomingMeaning: { keep: raw.incoming?.keep ?? [], requires: raw.incoming?.requires ?? [] },
     replyMeaning: { keep: raw.reply.keep ?? [], requires: raw.reply.requires ?? [] },
-    responseDigest: memoryHash(
-      misplaced && preference ? { ...raw, reply: { ...raw.reply, visitPreference: preference } } : raw,
-    ),
-    ...(preference ? { visitPreference: preference } : {}),
+    responseDigest: memoryHash(raw),
   };
 }
 
@@ -182,6 +159,7 @@ export function createSocialMail(ports: SocialMailPorts) {
         to: message.to,
         text: message.text,
         requestId: message.requestId,
+        ...(message.visitRequest ? { visitRequest: message.visitRequest } : {}),
       },
       capture,
       identity:
@@ -229,6 +207,7 @@ export function createSocialMail(ports: SocialMailPorts) {
         residentId: z.string().min(1).max(160),
         requestId: z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/),
         text: z.string().min(1).max(4000),
+        visitRequest: z.enum(["invite", "space"]).optional(),
       })
       .strict()
       .parse(value);
@@ -244,7 +223,8 @@ export function createSocialMail(ports: SocialMailPorts) {
             prior.from.id !== "player" ||
             prior.to.id !== input.residentId ||
             prior.requestId !== input.requestId ||
-            prior.text !== input.text
+            prior.text !== input.text ||
+            prior.visitRequest !== input.visitRequest
           )
             throw conflict("This request ID already belongs to a different letter.");
           return;
@@ -256,13 +236,21 @@ export function createSocialMail(ports: SocialMailPorts) {
           throw badRequest("Choose someone you've met.");
         if (threadId && threadId !== mailboxThreadId(to.id))
           throw badRequest("The recipient does not match this thread.");
+        const visitor = state.visitors?.find(
+          (person) => person.characterId === to.id && person.incarnation === to.incarnation,
+        );
+        if (input.visitRequest && !(visitor?.firstMetAt && visitor.visitsEnabled))
+          throw conflict("Visit preferences are unavailable for this correspondent.");
+        const at = now(state);
         state.mailbox = queueMailboxLetter(
           state.mailbox,
           state.seed,
-          { id: mailboxThreadId(to.id) + ":" + input.requestId, at: now(state), from, to },
+          { id: messageId, at, from, to },
           input.requestId,
           input.text,
+          input.visitRequest,
         );
+        if (input.visitRequest && visitor) applyVisitPreference(visitor, input.visitRequest, { id: messageId, at }, at);
       },
       { memories: true },
     );
@@ -323,8 +311,8 @@ export function createSocialMail(ports: SocialMailPorts) {
               MAIL_DIRECTION +
               "\n\n" +
               input.identity +
-              (input.visitor
-                ? '\nThe addressee visits town occasionally. Decide freely about an explicit invitation or request for distance. For an agreement, put visitPreference inside reply next to text, as in {"reply":{"text":"...","visitPreference":{"kind":"invite","requestQuote":"exact incoming words","replyQuote":"exact agreeing words from reply.text"}}}. Use kind "space" for accepted distance. This field saves the visit decision. Keep it out of keep and requires. An invitation improves the chance of a visit during the next three days. Accepted distance keeps them away for seven days. Give no fixed arrival. Omit visitPreference for a refusal, ambiguity or casual mention.'
+              (input.incoming.visitRequest
+                ? "\nThe player selected a visit preference when sending this letter. Respond in the visitor’s own voice to their message and selection. An invitation increases the chance of a visit within three days. A request for space pauses arrivals for seven days. No fixed arrival is promised."
                 : ""),
           },
           {
@@ -362,7 +350,7 @@ export function createSocialMail(ports: SocialMailPorts) {
         temperature: 0.7,
         usagePurpose: "background",
       });
-      return parseReply(input, answer);
+      return parseReply(answer);
     },
     valid: (state, raw) => {
       const input = readPersonalMailInput(raw);
@@ -371,6 +359,7 @@ export function createSocialMail(ports: SocialMailPorts) {
       memoryRequire(
         source &&
           source.text === input.incoming.text &&
+          source.visitRequest === input.incoming.visitRequest &&
           memoryHash([source.id, source.at, source.from, source.to, source.requestId]) ===
             memoryHash([
               input.incoming.id,
@@ -408,9 +397,6 @@ export function createSocialMail(ports: SocialMailPorts) {
           replyMeaning: result.replyMeaning,
           replyText: result.replyText,
           responseDigest: result.responseDigest,
-          ...(result.visitPreference && input.visitor
-            ? { visitPreference: { ...result.visitPreference, visitsRevision: input.visitor } }
-            : {}),
         },
         now(state),
       );
@@ -419,7 +405,7 @@ export function createSocialMail(ports: SocialMailPorts) {
       const input = readPersonalMailInput(raw),
         key = "personal-mail:gm:" + mailSourceHash(input.seed, input.incoming, input.incoming.text),
         step = steps.find((step) => step.key === key && step.status === "completed" && step.response);
-      return step?.response ? parseReply(input, step.response) : undefined;
+      return step?.response ? parseReply(step.response) : undefined;
     },
   };
   const owned =

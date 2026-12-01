@@ -1,5 +1,5 @@
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
-// Test cases: social-mail/one-request, social-mail/romantic-interest, social-mail/saved-recovery, social-mail/authority, social-mail/admission, social-mail/fail-before-spend, social-mail/background-recovery, social-mail/visitor
+// Test cases: social-mail/one-request, social-mail/romantic-interest, social-mail/saved-recovery, social-mail/authority, social-mail/admission, social-mail/fail-before-spend, social-mail/background-recovery, social-mail/visitor, social-mail/neutral-visitor
 import assert from "node:assert/strict";
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -159,8 +159,11 @@ async function fixture() {
     },
   } as any);
   const scope = villageWorldScope(await read());
-  const send = (requestId = "original", text = "  I appreciated your café garden. 🌼\n  ") =>
-    service.send({ scope, residentId: "ada", requestId, text });
+  const send = (
+    requestId = "original",
+    text = "  I appreciated your café garden. 🌼\n  ",
+    visitRequest?: "invite" | "space",
+  ) => service.send({ scope, residentId: "ada", requestId, text, visitRequest });
   const apply = (input: unknown, result: unknown) =>
     mutate((state: any) => {
       assert(service.handler.valid(state, input));
@@ -243,6 +246,24 @@ await runCase("social-mail/romantic-interest", async () => {
   assert.equal(f.requests, 1);
 });
 
+await runCase("social-mail/neutral-visitor", async () => {
+  const f = await fixture();
+  await f.mutate((state: Awaited<ReturnType<typeof f.read>>) => {
+    state.visitors = [{ ...state.villagers[0], firstMetAt: at, visitsEnabled: true, visitsRevision: "initial-visits" }];
+    state.villagers = [];
+  });
+  const text = "Please stay away.";
+  await f.send("letter-only", text);
+  const invented = { kind: "invite", requestQuote: text, replyQuote: "I understand." };
+  f.answer({content: JSON.stringify({reply: {text: invented.replyQuote, visitPreference: invented}}), finishReason: "stop"});
+  const input = f.input();
+  const answer = await f.service.handler.generate(input) as PersonalMailResult;
+  const saved = await f.apply(input, {...answer, visitPreference: invented});
+  assert.equal(saved.visitors?.[0].visitPreference, undefined);
+  assert.equal(saved.mailbox.messages[input.incoming.id + ":reply"].text, invented.replyQuote);
+  assert.equal(f.captured.length, 1);
+});
+
 await runCase("social-mail/visitor", async () => {
   const f = await fixture();
   await f.mutate((state: Awaited<ReturnType<typeof f.read>>) => {
@@ -256,7 +277,9 @@ await runCase("social-mail/visitor", async () => {
   });
   const requestQuote = "Would you come visit?";
   const replyQuote = "I'd love to come by if I can.";
-  await f.send("visit", requestQuote);
+  await f.send("visit", requestQuote, "invite");
+  assert.equal((await f.read()).visitors?.[0].visitPreference?.kind, "invite");
+  await assert.rejects(f.send("visit", requestQuote, "space"), /request ID/);
   f.answer({
     content: JSON.stringify({
       incoming: {
@@ -277,7 +300,7 @@ await runCase("social-mail/visitor", async () => {
       },
       reply: {
         text: replyQuote,
-        visitPreference: { kind: "invite", requestQuote, replyQuote },
+        visitPreference: { kind: "space", requestQuote, replyQuote },
         requires: ["shared-invitation"],
         keep: [
           {
@@ -306,7 +329,11 @@ await runCase("social-mail/visitor", async () => {
   assert.equal(continuityRelationships(saved, at)[0].scores[0].romanticInterest, 1);
   assert.deepEqual(await f.apply(input, result), saved, "recovery cannot extend the invitation");
   const writerVersion = saved.continuity.versions.find((entry) => entry.text === replyQuote)!;
-  assert(writerVersion.sources.some((proof) => proof.kind === "self" && proof.actorId === "ada"));
+  assert(
+    writerVersion.sources.some(
+      (proof) => proof.kind === "written" && proof.actorId === "ada" && proof.excerpt === replyQuote,
+    ),
+  );
   const heads = (state: typeof saved) =>
     Object.values(state.continuity.records.find(({ id }) => id === writerVersion.rootId)!.heads);
   assert(!heads(saved).some(({ holder }) => holder.kind === "actor" && holder.id === "player"));
@@ -325,17 +352,17 @@ await runCase("social-mail/visitor", async () => {
   f.answer({
     content: JSON.stringify({
       reply: { text: distanceReply },
-      replyVisitPreference: { kind: "space", requestQuote: "I invented this request.", replyQuote: distanceReply },
+      replyVisitPreference: { kind: "invite", requestQuote: distanceRequest, replyQuote: distanceReply },
     }),
     finishReason: "stop",
   });
   const next = f.input(1);
   const recoveredLetter = (await f.service.handler.generate(next)) as PersonalMailResult;
   assert.equal(recoveredLetter.replyText, distanceReply);
-  assert.equal(recoveredLetter.visitPreference, undefined);
+  assert.equal(next.incoming.visitRequest, undefined);
   const invalid = await f.apply(next, recoveredLetter);
   assert.deepEqual(invalid.visitors?.[0].visitPreference, saved.visitors?.[0].visitPreference);
-  await f.send("verified-misplaced-preference", distanceRequest);
+  await f.send("a-newer-choice", distanceRequest, "space");
   f.answer({
     content: JSON.stringify({
       reply: { text: distanceReply },
@@ -345,7 +372,8 @@ await runCase("social-mail/visitor", async () => {
   });
   const verifiedInput = f.input(2);
   const verifiedReply = (await f.service.handler.generate(verifiedInput)) as PersonalMailResult;
-  assert.equal(verifiedReply.visitPreference?.kind, "space");
+  assert.equal(verifiedInput.incoming.visitRequest, "space");
+  assert.equal(f.captured.length, 3);
   const latest = await f.apply(verifiedInput, verifiedReply);
   assert.equal(latest.visitors?.[0].visitPreference?.kind, "space");
   const roster = createResidentRoster({

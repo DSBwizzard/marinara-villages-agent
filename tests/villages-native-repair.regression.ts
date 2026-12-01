@@ -390,7 +390,11 @@ await runCase("native-repair/offer-undo", async () => {
       later,
       continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
     ).find((row) => row.id === record.target!.id)!;
-    assert.equal(restored.offer?.state, accepted ? "accepted" : "offered");
+    assert.equal(
+      restored.offer?.state,
+      "offered",
+      "the resident's answer survives Repair and the player still confirms the terms",
+    );
     assert.equal(restored.offer?.contributions.length, accepted ? 2 : 1);
     assert.deepEqual(restored.version.about, [{ id: "mara", incarnation: "one" }]);
     if (!accepted) {
@@ -435,7 +439,7 @@ await runCase("native-repair/offer-undo", async () => {
           later,
           continuityProtectionUnits(current.continuity, actor, episodeSourceGraph(current.episodes.records, actor)),
         ).find((row) => row.id === record.target!.id)!.offer?.state,
-        "accepted",
+        "offered",
       );
     }
     const originalEvidence = structuredClone((await f.read()).episodes);

@@ -31,13 +31,51 @@ import {
   travelVenue,
 } from "./venue-session.js";
 import { dismissSceneNotice, readSceneChanges, readSceneErrorDetails, replaySceneChanges } from "./changes.js";
-import { activeVenueSession, touchVenueSession } from "./live-session.js";
+import { activeVenueSession, requireLiveVenueSession, touchVenueSession } from "./live-session.js";
+import { readVillageState, mutateVillageState } from "../world/village-store.js";
+import { villageNow } from "../../adapters/time/clock-gate.js";
+import { decideSceneOffer, sceneOfferChoices } from "../../domain/rules/scene-offers.js";
 import { readVenueVisit } from "./archive.js";
 import { sceneQueries } from "./services.js";
 import type { FastifyInstance } from "fastify";
 
 export function registerSceneEntryRoutes(engine: FastifyInstance) {
   const app = engine;
+  app.get<{ Params: { id: string } }>("/rooms/:id/offers", async (request, reply) => {
+    try {
+      const scene = await requireLiveVenueSession(readChatId(request.params.id));
+      const world = await readVillageState({ memories: true });
+      return { offers: sceneOfferChoices(world, scene, villageNow(world.clock?.advanceMs ?? 0).toISOString()) };
+    } catch (error) {
+      return fail(reply, error, "reading Scene offers");
+    }
+  });
+  app.post<{ Params: { id: string }; Body: { token?: unknown; act?: unknown } }>(
+    "/rooms/:id/offers",
+    async (request, reply) => {
+      try {
+        const { token, act } = request.body ?? {};
+        if (
+          typeof token !== "string" ||
+          !/^[a-f0-9]{64}$/u.test(token) ||
+          (act !== "accept" && act !== "refuse" && act !== "withdraw")
+        )
+          throw badRequest("Choose a current offer.");
+        const sceneId = readChatId(request.params.id);
+        return await sceneQueries().withSceneDecision(sceneId, async (scene) => {
+          const world = await mutateVillageState(
+            (world) => {
+              decideSceneOffer(world, scene, token, act, villageNow(world.clock?.advanceMs ?? 0).toISOString());
+            },
+            { memories: true },
+          );
+          return { offers: sceneOfferChoices(world, scene, villageNow(world.clock?.advanceMs ?? 0).toISOString()) };
+        });
+      } catch (error) {
+        return fail(reply, error, "recording the player’s offer decision");
+      }
+    },
+  );
   app.get<{ Params: { id: string }; Querystring: unknown }>("/rooms/:id/playback", async (request, reply) => {
     try {
       return await sceneQueries().readPlaybackPage(readChatId(request.params.id), request.query);

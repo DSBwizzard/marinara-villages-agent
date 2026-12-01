@@ -612,6 +612,7 @@ type VillagePlaceView = {
  * villager is gone from the village.
  */
 export type RoomLine = {
+  agendaDetail?: string;
   correction?: string;
   inputOf?: string;
   /** A character id, or `""` for the player's own line — the same rule `asTranscriptMessage` writes by. */

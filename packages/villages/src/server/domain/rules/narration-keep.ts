@@ -11,6 +11,8 @@ import {
   observedMemorySources,
   continuityHolderKey,
   ownedContinuityClass,
+  witnessedSubject,
+  MISSING_RELATIONSHIP_EVENT,
 } from "./continuity.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
@@ -205,17 +207,59 @@ export function prepareContinuityKeep(
     text,
     class: proposal.class ?? prior?.class ?? (learning ? description?.class : undefined) ?? ("experience" as const),
   };
-  const sources = citedSources(proposal.source.map((ref) => sourceContext.bindSource(ref, sourceOwner)));
+  let sources = citedSources(proposal.source.map((ref) => sourceContext.bindSource(ref, sourceOwner)));
   assertNarrationSourceOrder(sources);
+  const otherSubject = (about ?? prior?.about ?? []).some((subject) => subject.id !== owner?.id);
+  const shared =
+    holders.length > 1 || (owner && !holders.every((holder) => holder.kind === "actor" && holder.id === owner.id));
+  const observed = observedMemorySources(sources);
+  const roomOutcome = proposal.for === "room" ? observed[0] : undefined;
+  memoryRequire(
+    proposal.accept !== "player" &&
+      proposal.closeOffer?.by !== "player" &&
+      !sources.some((source) => source.actorId === "player" && source.act && source.act !== "offer"),
+    "a player offer decision requires player confirmation",
+  );
+  if (sourceContext.exactObservedMemory) {
+    const answerOnly =
+      proposal.relationship?.answer &&
+      !proposal.relationship.impact &&
+      !proposal.relationship.romance &&
+      !proposal.relationship.perception;
+    if (proposal.relationship && !answerOnly) memoryRequire(observed.length, MISSING_RELATIONSHIP_EVENT);
+    if (
+      otherSubject &&
+      owner &&
+      !answerOnly &&
+      sourceOwner.class === "perspective" &&
+      (!proposal.replace || proposal.text || proposal.relationship)
+    )
+      memoryRequire(
+        (about ?? prior?.about ?? []).some((subject) =>
+          witnessedSubject(observed, owner.id, subject.id, sourceContext.episodeId),
+        ) ||
+          (!proposal.relationship &&
+            observed.some(
+              (source) => source.actorId === owner.id && (source.kind === "speech" || source.kind === "written"),
+            )),
+        "a perspective about another person needs their witnessed contribution",
+      );
+  }
   const exactObservedMemory =
     sourceContext.exactObservedMemory &&
-    proposal.for !== "room" &&
     !proposal.agenda &&
     !record?.offer &&
-    !proposal.offer &&
     !proposal.accept &&
     !proposal.closeOffer &&
     (learning ||
+      (proposal.for === "room" &&
+        proposal.text === undefined &&
+        proposal.retire === undefined &&
+        !proposal.visibility &&
+        !proposal.knownBy &&
+        proposal.expiresInMinutes === undefined) ||
+      ((!owner || shared || (otherSubject && observed.length > 0)) &&
+        (typeof proposal.text === "string" || !proposal.replace)) ||
       (["information", "experience"].includes(sourceOwner.class) &&
         (!proposal.replace ||
           typeof proposal.text === "string" ||
@@ -226,10 +270,11 @@ export function prepareContinuityKeep(
     sources.sort((a, b) => position(a) - position(b) || (a.range?.start ?? 0) - (b.range?.start ?? 0));
   }
   const observedText = exactObservedMemory
-    ? observedMemorySources(sources)
+    ? (roomOutcome ? [roomOutcome] : observedMemorySources(sources))
         .map((source) => {
+          if (proposal.offer && (source.act !== "offer" || source.actorId !== proposal.offer.proposer)) return "";
           const views = holders.map((holder) =>
-            holder.kind === "actor" ? actorContinuityEvidence(source, holder.id).excerpt : "",
+            holder.kind === "actor" ? actorContinuityEvidence(source, holder.id).excerpt : source.excerpt,
           );
           memoryRequire(
             views[0]?.trim() && views.every((entry) => entry === views[0]),
@@ -237,9 +282,13 @@ export function prepareContinuityKeep(
           );
           return views[0];
         })
+        .filter(Boolean)
         .join("\n")
     : undefined;
   if (exactObservedMemory) memoryRequire(observedText, "a Memory needs exact observed evidence");
+  if (exactObservedMemory && sources.some((source) => source.kind === "self")) {
+    sources = sources.filter((source) => source.kind !== "self");
+  }
   const speaker = holders[0];
   const dialogueOwner =
     sourceContext.ordinaryDialogue &&
@@ -363,6 +412,7 @@ export function prepareContinuityKeep(
       supplied: target ? admission.supplied.map((row) => (row.id === target.id ? target : row)) : admission.supplied,
     },
     sources,
+    roomOutcome,
     agenda: proposal.agenda,
   };
 }

@@ -79,7 +79,12 @@ export const continuityEvidenceSchema = z
           value.perceptions.every((row) => Buffer.byteLength(row.text) <= ROOM_CONTINUITY_TEXT_BYTES))) &&
       (!["native", "written"].includes(value.kind) || Boolean(value.committedReceiptId)) &&
       (value.kind !== "context" || !value.perceptions.length) &&
-      (!value.act || value.kind === "speech" || value.kind === "written"),
+      (!value.act ||
+        value.kind === "speech" ||
+        value.kind === "written" ||
+        (value.kind === "native" &&
+          value.actorId === "player" &&
+          value.committedReceiptId?.startsWith("player-offer-" + value.act + "-"))),
   );
 const closed = z.object({ reason: z.enum(["fulfilled", "withdrawn", "ended"]) }).strict();
 const completeNativeMeaning = (value: Pick<ContinuityVersion, "text" | "sources">) =>
@@ -526,7 +531,9 @@ export function readContinuity(raw: unknown, seed?: string): ContinuityCollectio
           offer.participants.some((party) => party.id === event.by) &&
             event.sources.every(
               (source) =>
-                (source.kind === "speech" || source.kind === "written") &&
+                (source.kind === "speech" ||
+                  source.kind === "written" ||
+                  (source.kind === "native" && source.actorId === "player")) &&
                 source.actorId === event.by &&
                 source.act === event.act &&
                 (!seed || source.seed === seed),

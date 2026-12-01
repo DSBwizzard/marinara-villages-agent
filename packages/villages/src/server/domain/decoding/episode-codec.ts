@@ -84,6 +84,7 @@ const episode = z
               "contact",
               "scene",
               "appointment",
+              "offer-decision",
               "meeting",
               "mail",
             ]),
@@ -204,7 +205,13 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
   if (raw && typeof raw === "object" && validated.has(raw) && validated.get(raw) === seed)
     return raw as AcceptedEpisode;
   const value = episode.parse(raw) as AcceptedEpisode;
-  memoryRequire(!value.rejectedEffects || value.sceneId, "only a Scene episode records rejected effects");
+  memoryRequire(
+    !value.rejectedEffects ||
+      value.sceneId ||
+      value.opportunity ||
+      value.commandReceipts.some((receipt) => receipt.kind === "mail"),
+    "rejected updates need their originating exchange",
+  );
   memoryRequire(value.seed === seed && value.acceptedAt >= value.capturedAt, "invalid accepted episode world or time");
   const cast = new Map(value.actors.map((actor) => [actor.id, actor]));
   if (value.opportunity) {
@@ -607,6 +614,16 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       memoryRequire(
         !source.actorId || receipt.witnesses.includes(source.actorId),
         "native source has a non-witness author",
+      );
+      memoryRequire(
+        !source.act ||
+          (receipt.kind === "offer-decision" &&
+            !value.sceneId &&
+            !value.opportunity &&
+            source.actorId === "player" &&
+            receipt.id.startsWith("player-offer-" + source.act + "-") &&
+            source.act !== "offer"),
+        "invalid native offer decision",
       );
       continue;
     }

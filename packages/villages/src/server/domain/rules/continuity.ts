@@ -239,14 +239,32 @@ export const UNWITNESSED_CONTINUITY_SUPPORT = "unwitnessed continuity support";
 export const ROOM_OUTCOME_UNVERIFIED = "room condition needs an actual outcome";
 export const MISSING_PRIVATE_STATE_EVIDENCE = "private state needs its owner's evidence";
 export const MISSING_RELATIONSHIP_EVENT = "relationship change needs a current experienced event";
+export function witnessedSubject(sources: ContinuityEvidence[], owner: string, subject: string, episodeId: string) {
+  return sources.some(
+    (source) =>
+      source.episodeId === episodeId &&
+      source.actorId === subject &&
+      isRelationshipEvent(source) &&
+      source.perceptions.some((row) => row.actorId === owner && (row.channel === "words" || row.channel === "sight")),
+  );
+}
 export const UNWITNESSED_ROMANTIC_INTERACTION = "romantic interest needs the owner to witness this interaction";
 export function isRelationshipEvent(source: ContinuityEvidence) {
   return ["speech", "written", "observation", "native"].includes(source.kind);
 }
 function heardWords(source: ContinuityEvidence, actorId: string) {
   return (
-    (source.kind === "speech" || source.kind === "written") &&
+    (source.kind === "speech" || source.kind === "written" || playerOfferDecision(source)) &&
     (source.actorId === actorId || source.perceptions.some((row) => row.actorId === actorId && row.channel === "words"))
+  );
+}
+function playerOfferDecision(source: ContinuityEvidence) {
+  return (
+    source.kind === "native" &&
+    source.actorId === "player" &&
+    source.act &&
+    source.act !== "offer" &&
+    source.committedReceiptId?.startsWith("player-offer-" + source.act + "-")
   );
 }
 /** A later reader may learn the same signed letter, never a previously unheard spoken contribution. */
@@ -267,6 +285,12 @@ export function continuityOfferSource(
     )
     .flatMap((row) => row.sources);
   if (heardWords(source, holder.id) && known.some((row) => memoryHash(row) === memoryHash(source))) return source;
+  if (
+    playerOfferDecision(source) &&
+    heardWords(source, holder.id) &&
+    known.some((row) => row.id === source.id && row.fingerprint === source.fingerprint && heardWords(row, holder.id))
+  )
+    return source;
   const read =
     source.kind === "written" &&
     known.find(
@@ -281,7 +305,7 @@ export function continuityOfferSource(
   return read || undefined;
 }
 export function actorContinuityEvidence(source: ContinuityEvidence, actorId: string): ContinuityEvidence {
-  memoryRequire(perceivedContinuitySource(source, actorId), "unwitnessed saved continuity source");
+  memoryRequire(perceivedContinuitySource(source, actorId), UNWITNESSED_CONTINUITY_SUPPORT);
   const perception = source.perceptions.find((row) => row.actorId === actorId),
     acoustic = perception?.channel === "sound-only" && source.actorId !== actorId;
   const excerpt = perception?.text ?? source.excerpt;
@@ -411,6 +435,7 @@ function contribution(
   const result = sources.filter(
     (source) =>
       (source.kind === "speech" ||
+        playerOfferDecision(source) ||
         (source.kind === "written" && source.committedReceiptId?.startsWith("mail-written-"))) &&
       source.actorId === actorId &&
       source.act === act &&
@@ -876,6 +901,10 @@ export function applyContinuityWrite(
     memoryRequire(
       sources.some((source) => source.actorId === owner.id || source.kind === "native") ||
         (write.holders.length === 1 &&
+          write.class === "perspective" &&
+          write.about?.length === 1 &&
+          witnessedSubject(sources, owner.id, write.about[0].id, context.episodeId)) ||
+        (write.holders.length === 1 &&
           (relationshipScore !== undefined || romanticInterest !== undefined || perceptionChanged)),
       MISSING_PRIVATE_STATE_EVIDENCE,
     );
@@ -1187,7 +1216,11 @@ export function continuityViews(
             ? ("refused" as const)
             : ("withdrawn" as const)
           : record.offer.participants.every((party) =>
-                events.some((event) => event.by === party.id && (event.act === "offer" || event.act === "accept")),
+                events.some(
+                  (event) =>
+                    event.by === party.id &&
+                    ((event.act === "offer" && party.id !== "player") || event.act === "accept"),
+                ),
               )
             ? ("accepted" as const)
             : ("offered" as const),

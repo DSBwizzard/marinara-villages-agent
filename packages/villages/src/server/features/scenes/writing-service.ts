@@ -430,6 +430,15 @@ export function createSceneWriting({
     }).filter((person) => !selectedIds.includes(person.id));
     const playerZone = location.player.zone;
     const speakers = selectedIds.filter((id) => id !== "player");
+    const visibleSpeakers = speakers.filter((id) => contactPosition(scene, id) === scene.zoneId);
+    const doorwaySpeakers = scene.contactGeneration?.doorwayVoiceIds ?? [];
+    const doorwayArrivals = residentMovesInReply
+      ? movementOptions.destinations
+          .filter(
+            (row) => doorwaySpeakers.includes(row.characterId) && row.zoneIds.includes(scene.zoneId ?? "exterior"),
+          )
+          .map((row) => ({ type: "move", who: row.characterId, to: scene.zoneId ?? "exterior" }))
+      : [];
     const attendanceDirection =
       "Use dialogueSpeakers or a newcomer admitted before speaking. History proves no presence. " +
       (!nativeCommands && !speakers.length
@@ -638,7 +647,7 @@ export function createSceneWriting({
             ? 'Check every proposed keep against the supplied protected meanings. Give protection.roots as the supplied root IDs and protection.disposition as "clear", "conflict", or "uncertain". Only clear may publish. Never restore a protected meaning through paraphrase, player input, or self attribution.'
             : "",
           tagged && !requestedMemory && context.repairs.length
-            ? 'End the reply with any completed repair. For a supplied repair the player witnesses, use one Narration!: line showing only the work, with the narration tag required for this turn. Leave access warnings and reopening to the game. Follow the work with one [keep]: {"id":"repair-1","for":"room","replace":"supplied-room-entry-id","text":"The corrected Room detail."} per linked entry, with distinct keep IDs. Use text:null only when the affected detail is gone. Finish with [command]: {"type":"circumstance","conditions":[{"id":"supplied-condition-id","clear":true}],"requires":["repair-1"]} with every keep ID in requires. All lines cite the same work beat by default. Incomplete work leaves the restriction in effect.'
+            ? 'End the reply with any completed repair. For a supplied repair the player witnesses, use one Narration!: line showing only the work, with the narration tag required for this turn. Leave access warnings and reopening to the game. For distinct surviving Room details, precede the final work beat with a separate observed result for each. Cite that result and the final work beat in its keep. Follow the work with one [keep]: {"id":"repair-1","for":"room","replace":"supplied-room-entry-id","text":"The corrected Room detail."} per linked entry, with distinct keep IDs. Use text:null only when the affected detail is gone. Finish with [command]: {"type":"circumstance","conditions":[{"id":"supplied-condition-id","clear":true}],"requires":["repair-1"]} with every keep ID in requires. Retired details can all cite the final work beat. For one surviving detail the final work beat alone suffices. Incomplete work leaves the restriction in effect.'
             : !nativeCommands && !tagged && context.repairs.length
               ? "For a lasting Room fact changed by repair, cite the actual observed work and use the affected supplied Room entry ID in replace."
               : "",
@@ -649,7 +658,9 @@ export function createSceneWriting({
             ? ""
             : scene.visitorIntroduction
               ? 'Optional presentation: after a Mari line, use [cue]: {"expression":"supplied-expression","look":{"target":"player"}}. Use supplied sprite choices.'
-              : 'Optional staging inside each segment: "staging":[{"characterId":"speaker-id","expression":"supplied-expression","look":{"target":"player"}}]. Use supplied sprite choices and visible actors; look may also target "villager" with characterId or "direction" with direction "left"|"right". Code owns placement.',
+              : tagged
+                ? 'Immediately after the relevant beat, use [cue]: {"staging":[{"characterId":"visible-id","expression":"supplied-expression","look":{"target":"player"}}]}. For the speaker alone, [cue]: {"expression":"supplied-expression"} also works. Choose from that actor’s supplied sprite expressions.'
+                : 'Optional staging inside each segment: "staging":[{"characterId":"speaker-id","expression":"supplied-expression","look":{"target":"player"}}]. Use supplied sprite choices and visible actors; look may also target "villager" with characterId or "direction" with direction "left"|"right". Code owns placement.',
           JSON.stringify({
             calendar,
             ...(scene.visitorIntroduction
@@ -786,9 +797,19 @@ export function createSceneWriting({
             ? (groundedEntrance
                 ? "Use a header for every beat, even for narration alone. Write natural prose after the header. Narration [scene]: text is for observable surroundings only, with no people acting or speaking. Narration [actors id]: text is for visible actions by the listed IDs. Keep those tags on marked beats such as Narration! [scene]: text for a lasting Room change. For a crossing or newcomer admission, write Narration!: your prose and put the matching command on the next line. For a returning NPC, write [return supplied-id]: followed by your arrival prose. Admit anyone new before they act or speak, including a passerby. Put all character speech on [speaker-id]: lines. "
                 : "Plain prose is enough for narration alone. Use Narration: text or [speaker-id]: text when mixing beats and effects. ") +
-              "Put only spoken words after a speaker header. Separate the action and speech like this:\n" +
-              "Narration [actors resident-id]: She folds her hands and lowers her voice.\n" +
-              "[resident-id]: I hoped you would stop by.\n" +
+              "Put only spoken words after a speaker header. For a visible action before any crossing, eligible actors are " +
+              JSON.stringify(["player", ...visibleSpeakers]) +
+              ". " +
+              (doorwaySpeakers.length
+                ? "These speakers are audible across a doorway: " +
+                  doorwaySpeakers.map((id) => "[" + id + "] [to player]").join(", ") +
+                  ". For their answer use that header, or the single listed decision header when granting permission. Omit their gestures, face and other unseen actions. Local surroundings can use Narration [scene]. "
+                : "") +
+              (doorwayArrivals.length
+                ? "If someone actually comes into the player's Zone, write Narration!: with the arrival and attach one of these [command] values on the next line: " +
+                  JSON.stringify(doorwayArrivals) +
+                  ". Then their visible actions can follow. "
+                : "") +
               "Put each lasting change on its own tag line." +
               (decisionBeats && agenda.available
                 ? ' When a resident tells the player a free time, put their answer on [resident-id] [agenda]: {"available":{"date":"YYYY-MM-DD","startMinute":720,"endMinute":780},"line":"<their spoken answer>"}. Choose the actual date and minutes first.'
@@ -899,7 +920,12 @@ export function createSceneWriting({
           : {}),
         ...(fitted.evidenceIds.includes(agendaContext) && agendaVenues.length
           ? {
-              agendaVenues: agendaVenues.map(({ id, zones }) => ({ id, zones: zones.map((zone) => zone.id) })),
+              agendaVenues: agendaVenues.map(({ id, name, zones }) => ({
+                id,
+                name,
+                zones: zones.map((zone) => zone.id),
+                zoneNames: zones.map((zone) => zone.name),
+              })),
               ...(tagged ? { indexedAppointmentDestinations: true as const } : {}),
             }
           : {}),

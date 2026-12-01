@@ -9,6 +9,7 @@ import {
   continuityOfferSource,
   assertContinuitySoundIdentity,
   isRelationshipEvent,
+  witnessedSubject,
   perceivedContinuitySource,
 } from "./continuity.js";
 import {
@@ -474,6 +475,10 @@ export function assertContinuityRetention(continuity: ContinuityCollection, epis
               episode.actors.some((actor) => actor.id === owner.id && actor.incarnation === owner.incarnation) &&
               (version.sources.some((source) => source.actorId === owner.id || source.kind === "native") ||
                 (first.length === 1 &&
+                  version.class === "perspective" &&
+                  version.about.length === 1 &&
+                  witnessedSubject(version.sources, owner.id, version.about[0].id, episode.id)) ||
+                (first.length === 1 &&
                   (version.relationshipScore !== undefined ||
                     version.romanticInterest !== undefined ||
                     version.perceptionChanged) &&
@@ -491,6 +496,23 @@ export function assertContinuityRetention(continuity: ContinuityCollection, epis
         const original = assertSource(source);
         const party = record.offer!.participants.find((party) => party.id === event.by),
           episode = byEpisode.get(source.episodeId);
+        if (source.kind === "native") {
+          memoryRequire(
+            episode?.commandReceipts.some(
+              (receipt) =>
+                receipt.id === source.committedReceiptId &&
+                receipt.kind === "offer-decision" &&
+                receipt.targetId === record.id,
+            ),
+            "player confirmation belongs to another offer",
+          );
+          const prior = record.offer!.events.slice(0, record.offer!.events.indexOf(event));
+          const ancestry = [...new Set(prior.flatMap((row) => row.sources.map(continuitySourceUnit)))];
+          memoryRequire(
+            memoryHash(ancestry) === memoryHash(episode?.dependencies[source.unitId]),
+            "player confirmation lost the original offer evidence",
+          );
+        }
         memoryRequire(
           original.act === event.act &&
             source.act === event.act &&

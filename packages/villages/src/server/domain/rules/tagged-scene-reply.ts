@@ -176,6 +176,7 @@ export function decodeTaggedSceneReply(
   let marked = false;
   let effectIndex = 0;
   let issue: SceneReplyIssue | undefined;
+  let cueRejected = false;
   const parsePrivateRecord = (text: string) => {
     const record = modelJsonWithinBounds(text) ? parseSceneObject(text) : null;
     if (!record) issue = "invalid_private_record";
@@ -233,6 +234,10 @@ export function decodeTaggedSceneReply(
     const header =
       taggedHeader ?? (namedAlias && namedSpeaker ? [line, undefined, namedAlias.id, "", namedSpeaker[2]] : null);
     if (!header) {
+      if (authoredDecisions && /^\s*\{?\s*"(?:staging|expression|look)"\s*:/u.test(line)) {
+        cueRejected = true;
+        continue;
+      }
       if (
         readset.namedSpeechActions &&
         /^(?:grant-entry|follow|action)[ \t]+[+-]?\d+(?:[ \t]+(?:escort|gesture))?\s*:/iu.test(line)
@@ -248,6 +253,7 @@ export function decodeTaggedSceneReply(
       )
         return { value: null, issue: "invalid_action_option" };
       if (malformed && malformed !== "action") {
+        if (authoredDecisions) return { value: null, issue: "invalid_private_record" };
         issue = "invalid_private_record";
         break;
       }
@@ -287,11 +293,20 @@ export function decodeTaggedSceneReply(
         break;
       }
       if (control !== reserved || meta.length) {
+        if (authoredDecisions && reserved === "cue") {
+          cueRejected = true;
+          continue;
+        }
+        if (authoredDecisions) return { value: null, issue: "invalid_private_record" };
         issue = "invalid_private_record";
         break;
       }
       if (control === "cue") {
         const cue = parsePrivateRecord(text);
+        if (!cue && authoredDecisions) {
+          cueRejected = true;
+          continue;
+        }
         if (!cue) break;
         if (
           anchor &&
@@ -304,9 +319,9 @@ export function decodeTaggedSceneReply(
             readNarrationReply({ segments: [{ ...anchor, ...cue }] }, [...speakers, ...newcomers.keys()]);
             Object.assign(anchor, cue);
           } catch {
-            // Presentation cues are optional.
+            cueRejected = true;
           }
-        }
+        } else if (authoredDecisions) cueRejected = true;
         continue;
       }
       if (control === "visit") {
@@ -351,6 +366,7 @@ export function decodeTaggedSceneReply(
           : !anchor || anchor === actionAnchor || list.length + Number(!!visit) >= 16
       ) {
         if (authoredDecisions && control === "command") return { value: null, issue: "invalid_action_option" };
+        if (authoredDecisions) return { value: null, issue: "invalid_private_record" };
         if (!proposal) break;
         continue;
       }
@@ -384,11 +400,17 @@ export function decodeTaggedSceneReply(
         if (authoredDecisions) return { value: null, issue: "invalid_action_option" };
         break;
       }
-      if (anchor && nativeAnchors.has(anchor) && !crossing && !(control === "command" && effect.type === "npc.admit")) {
+      if (
+        anchor &&
+        nativeAnchors.has(anchor) &&
+        !crossing &&
+        !(authoredDecisions && control === "keep") &&
+        !(control === "command" && effect.type === "npc.admit")
+      ) {
         if (authoredDecisions && control === "command") return { value: null, issue: "invalid_action_option" };
         continue;
       }
-      if (authoritative && anchor?.text === "" && !crossing) {
+      if (authoritative && anchor?.text === "" && !crossing && !(authoredDecisions && control === "keep")) {
         if (authoredDecisions && control === "command") return { value: null, issue: "invalid_action_option" };
         continue;
       }
@@ -427,11 +449,18 @@ export function decodeTaggedSceneReply(
       }
       const slot = asRecord(effect.agenda);
       if (
+        !authoredDecisions &&
         anchor?.offerAppointment &&
         (control !== "keep" || slot.kind !== "offer" || slot.actorId !== anchor.speakerId)
       )
         continue;
-      if (anchor && anchor !== actionAnchor && (control === "command" || marked)) bind(anchor, id);
+      if (
+        anchor &&
+        anchor !== actionAnchor &&
+        (control === "command" ||
+          (marked && !(authoredDecisions && anchor.requires.some((key) => key.startsWith("decision-")))))
+      )
+        bind(anchor, id);
       if (authoritative && crossing && anchor?.kind === "narration") {
         if (!readset.groundedEntrance && !authoredDecisions) {
           const name = scene.participants.find(({ characterId }) => characterId === effect.who)?.name ?? "Someone";
@@ -477,13 +506,16 @@ export function decodeTaggedSceneReply(
         effect.source ??= [
           {
             segment: anchor.id,
-            ...(anchor.kind === "narration" ? { perceive: { kind: "seen", by: ["player"] } } : {}),
+            ...(anchor.kind === "narration"
+              ? { perceive: authoredDecisions ? { kind: "seen" } : { kind: "seen", by: ["player"] } }
+              : {}),
           },
         ];
       }
       if (control === "command" && effect.type === "npc.admit")
         registerArrival(effect, id, "new:returning-" + effectIndex);
       list.push(effect);
+      if (authoredDecisions && control === "keep" && !proposal) continue;
       if (
         readset.terminalSceneRepair &&
         control === "command" &&
@@ -495,7 +527,11 @@ export function decodeTaggedSceneReply(
       ) {
         const condition = asRecord(effect.conditions[0]);
         // The typed repair closes the reply. Access status comes from the committed room.
-        if (condition.clear === true && readset.repairs.some(({ id }) => id === condition.id)) break;
+        if (condition.clear === true && readset.repairs.some(({ id }) => id === condition.id)) {
+          if (authoredDecisions && lines.slice(index + 1).some((rest) => /^(?:\[|Narration!)/u.test(rest)))
+            return { value: null, issue: "invalid_action_option" };
+          break;
+        }
       }
       // A malformed control may spill private text onto later lines.
       if (!proposal) break;
@@ -905,6 +941,7 @@ export function decodeTaggedSceneReply(
   const raw = bindSceneSourcePositions(
     {
       segments: all,
+      ...(cueRejected ? { cueRejected: true } : {}),
       keep,
       commands,
       ...(visit ? { visit } : {}),

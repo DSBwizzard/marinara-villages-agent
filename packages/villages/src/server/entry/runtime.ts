@@ -625,6 +625,14 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     }),
   );
   const releaseQueries = configureSceneQueries({
+    withSceneDecision: (id, operation) =>
+      sceneWork().serializeNavigation(async () => {
+        // Refresh can settle an arrival under the Scene fence. Finish it before taking the decision lock.
+        await requireLiveVenueSession(id);
+        return backendWork.sceneFence.run(id, () =>
+          withFreshSceneAdmission(async () => operation(await readSession(id))),
+        );
+      }),
     withSceneNavigation: (operation) => sceneWork().serializeNavigation(operation),
     ...createSceneQueryService({
       retryTarget: sceneRetry.target,

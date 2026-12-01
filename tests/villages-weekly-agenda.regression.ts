@@ -1131,7 +1131,9 @@ await runCase("weekly-agenda/composed-evidence", async () => {
         .sort(),
       ["false-action", "false-do-speech", "false-speech", "unavailable-line", "unsupported-score"],
     );
-    const witnessed = world.continuity.versions.find(({ text }) => text === "She appreciates the second greeting.")!;
+    const witnessed = world.continuity.versions.find(
+      ({ text, romanticInterest }) => text === question && romanticInterest === 1,
+    )!;
     const finalUtterance = episode.grounding.filter(({ unitId }) => unitId === "input").at(-1)!;
     assert.equal(witnessed.sources[0].id, finalUtterance.id);
     assert.equal(witnessed.sources[0].range?.start, message.lastIndexOf(question));

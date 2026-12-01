@@ -222,7 +222,7 @@ export function acceptNarrationContinuity(
     movementDependencies.every((id) => native.effects.some((effect) => effect.id === id)),
     "movement has no owning native effect",
   );
-  let expressionRejected = false;
+  let expressionRejected = Boolean(readset.taggedSceneReply && raw.cueRejected === true);
   const { nameReveals, ...routed } = narrationLines(
     reply,
     scene,
@@ -693,6 +693,21 @@ export function acceptNarrationContinuity(
     effects.push(effect);
   }
   const damageRoots = new Map<string, string>();
+  // Entries with independent lifetimes need independently witnessed outcomes.
+  const roomOutcomes = new Map<string, string>();
+  for (const effect of effects) {
+    const keep = prepared.get(effect.id);
+    if (!keep?.write.text || keep.write.retire || !keep.write.holders.some((holder) => holder.kind === "room"))
+      continue;
+    if (!keep.roomOutcome) continue;
+    const key = continuitySourceUnit(keep.roomOutcome);
+    const previous = roomOutcomes.get(key);
+    if (previous) {
+      const reason = "separate Room entries need distinct witnessed outcomes";
+      effects.find((entry) => entry.id === previous)!.failure = reason;
+      effect.failure = reason;
+    } else roomOutcomes.set(key, effect.id);
+  }
   for (const effect of effects) {
     const damage = native.damage?.[effect.id];
     if (damage) {
@@ -875,7 +890,7 @@ export function acceptNarrationContinuity(
               );
             sceneAgendaEvidence(scheduledWorld, write, readset, keep.sources, acceptedAt);
             memoryRequire(evidence.activity.trim(), "An Agenda item needs its actual activity");
-            if (evidence.kind !== "offer") write.text ??= evidence.activity;
+            if (evidence.kind !== "offer") write.text = evidence.activity;
           }
           const owner = write.owner;
           const { answer, ...changes } = write.relationship ?? {};

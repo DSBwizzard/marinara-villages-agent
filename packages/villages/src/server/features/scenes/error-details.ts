@@ -18,9 +18,29 @@ import {
   UNKNOWN_SPOKEN_LINE,
 } from "../../domain/rules/narration-sources.js";
 import { badGateway } from "../../domain/rules/errors.js";
+import { SCENE_EXPRESSION_REJECTION } from "../../domain/rules/sprite-expressions.js";
 import { sceneFailureMetadata, type WorkFailure } from "../../domain/rules/work-failure.js";
 
 const ruleChecks = new Map([
+  ["separate Room entries need distinct witnessed outcomes", { code: "room_outcome_unverified", path: ["source"] }],
+  [SCENE_EXPRESSION_REJECTION, { code: "invalid_sprite_cue", path: [] }],
+  [
+    "a player offer decision requires player confirmation",
+    { code: "player_confirmation_required", path: ["decision"] },
+  ],
+  [
+    "a perspective about another person needs their witnessed contribution",
+    { code: "unwitnessed_relationship_interaction", path: ["source"] },
+  ],
+  ["a Memory needs exact observed evidence", { code: "continuity_evidence_not_witnessed", path: ["source"] }],
+  [
+    "a private perspective cannot establish shared knowledge",
+    { code: "continuity_evidence_not_witnessed", path: ["source"] },
+  ],
+  [
+    "self belongs only to an admitted non-player's private perspective",
+    { code: "missing_private_state_evidence", path: ["source"] },
+  ],
   [UNWITNESSED_CONTINUITY_SUPPORT, { code: "continuity_evidence_not_witnessed", path: ["source"] }],
   ["continuity actor was not admitted", { code: "continuity_actor_not_admitted", path: ["for"] }],
   [ACTOR_MEMORY_TARGETS_ROOM, { code: "room_target_in_actor_memory", path: ["for"] }],
@@ -38,6 +58,10 @@ const ruleChecks = new Map([
     { code: "invalid_scene_speaker", path: ["segments", "speakerId"] },
   ],
   ["The invitation needs a listed option and its spoken line.", { code: "invalid_scene_invitation", path: ["visit"] }],
+  [
+    "The Scene describes an action outside the player's view. Your draft is preserved.",
+    { code: "scene_action_out_of_view", path: ["segments"] },
+  ],
   ["The reply would overcrowd a Zone. Your draft is preserved.", { code: "scene_capacity", path: [] }],
   ["an appointment cannot be in the past of its admitted Scene", { code: "past_scene_appointment", path: ["when"] }],
 ]);

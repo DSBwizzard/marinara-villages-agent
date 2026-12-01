@@ -16,7 +16,7 @@ export type NarrationReadset = {
     activity: string;
     time: import("../../../shared/contracts/agenda.js").AgendaTime;
   }[];
-  agendaVenues?: { id: string; zones: string[] }[];
+  agendaVenues?: { id: string; zones: string[]; name?: string; zoneNames?: string[] }[];
   format: 1;
   setupAt: string;
   capturedAt: string;
