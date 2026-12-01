@@ -1087,6 +1087,29 @@ export function acceptNarrationContinuity(
       .filter((id) => native.receipts[id])
       .map((id) => bindNarrationSource("native:" + id, source)),
   ].filter((row) => row.episodeId === source.episodeId);
+  const actionWitnesses = new Map<string, Set<string>>();
+  if (readset.retainVisibleActions) {
+    for (const [index, line] of source.lines.entries()) {
+      if (line.kind !== "narration" || !line.performedBy || line.contactHidden) continue;
+      const segment = reply.segments[index].id;
+      const seen = bindNarrationSource({ segment, perceive: { kind: "seen" } }, source);
+      actionWitnesses.set(line.id, new Set(seen.perceptions.map((p) => p.actorId)));
+      const alreadySeen = new Set(
+        currentSources
+          .filter((row) => row.unitId === line.id)
+          .flatMap((row) =>
+            row.perceptions.filter((p) => p.channel === "sight" && p.text === line.content).map((p) => p.actorId),
+          ),
+      );
+      const by = seen.perceptions.map((p) => p.actorId).filter((id) => !alreadySeen.has(id));
+      if (by.length)
+        currentSources.push(
+          by.length === seen.perceptions.length
+            ? seen
+            : bindNarrationSource({ segment, perceive: { kind: "seen", by } }, source),
+        );
+    }
+  }
   const grounding = new Map<string, ContinuityEvidence>();
   for (const row of currentSources) {
     const prior = grounding.get(row.id);
@@ -1111,16 +1134,16 @@ export function acceptNarrationContinuity(
       ];
     if (!units.length && !source.actors.some((actor) => continuityHolderKey(actor) === key) && holder.kind !== "room")
       continue;
-    const heard: string[] = [];
+    const witnessed: string[] = [];
     holderDependencies[key] = Object.fromEntries(
       source.lines.map((line) => {
-        const antecedents = [...units, ...heard];
+        const antecedents = [...units, ...witnessed];
         if (
           holder.kind === "actor" &&
-          line.kind !== "narration" &&
-          (line.speakerId === holder.id || line.heardBy?.includes(holder.id))
+          ((line.kind !== "narration" && (line.speakerId === holder.id || line.heardBy?.includes(holder.id))) ||
+            actionWitnesses.get(line.id)?.has(holder.id))
         )
-          heard.push(JSON.stringify([source.episodeId, line.id, memoryHash(line)]));
+          witnessed.push(JSON.stringify([source.episodeId, line.id, memoryHash(line)]));
         return [line.id, antecedents];
       }),
     );

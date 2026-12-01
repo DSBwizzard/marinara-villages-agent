@@ -612,6 +612,8 @@ type VillagePlaceView = {
  * villager is gone from the village.
  */
 export type RoomLine = {
+  /** Live reading hint for a visible action immediately following the performer's speech. */
+  continuesSpeechId?: string;
   agendaDetail?: string;
   correction?: string;
   inputOf?: string;

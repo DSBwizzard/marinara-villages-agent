@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   isAttributedSceneDialogue,
   sceneDialogueNodes,
+  sceneReadingSteps,
 } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 import { parseVillagesInlineMarkdown } from "../packages/villages/src/client/shared/villages-inline-markdown.js";
 import {
@@ -47,6 +48,28 @@ for (const source of [
   assert.deepEqual(sceneDialogueNodes(source), parseVillagesInlineMarkdown(source));
 const paragraphs = "“Wait.” She puts down the note. “Now.”\n\nThe ink is dry.";
 const formatted = sceneDialogueNodes(paragraphs);
+const steps = sceneReadingSteps(
+  [
+    {
+      id: "mixed",
+      content: paragraphs,
+      role: "assistant",
+      kind: "dialogue",
+      speakerId: "resident",
+      name: "Mara",
+      at: "",
+    },
+  ],
+  "reply",
+);
+assert.deepEqual(
+  steps.map(({ text, paragraph, run }) => [text.trim(), paragraph, run]),
+  [
+    ["“Wait.” She puts down the note.", 0, 0],
+    ["“Now.”", 0, 1],
+    ["The ink is dry.", 1, 0],
+  ],
+);
 assert.equal(readingText(formatted), paragraphs);
 assert.equal(formatted.filter((node) => node.kind === "styled" && node.style === "scene-direction").length, 1);
 assert(isAttributedSceneDialogue({ role: "assistant", kind: "whisper", speakerId: "resident" }));

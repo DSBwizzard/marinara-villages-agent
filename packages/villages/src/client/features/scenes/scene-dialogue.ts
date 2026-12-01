@@ -1,6 +1,11 @@
 import type { RoomLine } from "../../../shared/contracts/village.js";
 import { splitVillagesParagraphs } from "../../../shared/helpers/scene-paragraphs.js";
-import { parseVillagesSceneSpeech, type VillagesMarkdownNode } from "../../shared/villages-inline-markdown.js";
+import { groupSceneMoments } from "../../../shared/helpers/scene-speech.js";
+import {
+  parseVillagesInlineMarkdown,
+  parseVillagesSceneSpeech,
+  type VillagesMarkdownNode,
+} from "../../shared/villages-inline-markdown.js";
 import { readingText, sliceReadingNodes } from "../../shared/villages-reading-pages.js";
 
 const quotePairs = new Map([
@@ -17,6 +22,82 @@ export function isAttributedSceneDialogue(line?: Pick<RoomLine, "role" | "kind" 
     line.speakerId !== "__venue_scene__" &&
     (line.kind === "dialogue" || line.kind === "side" || line.kind === "whisper")
   );
+}
+
+type ReadingStep = RoomLine & {
+  text: string;
+  key: string;
+  paragraph: number;
+  run: number;
+  asides: RoomLine[];
+  actionId?: string;
+  parse?: () => VillagesMarkdownNode[];
+};
+
+/** Assemble player-visible reading steps after routing. Each source line keeps its own Episode and witnesses. */
+export function sceneReadingSteps(lines: RoomLine[], replyKey: string): ReadingStep[] {
+  const steps: ReadingStep[] = [];
+  for (const { line, asides } of groupSceneMoments(lines)) {
+    const paragraphs = splitVillagesParagraphs(line.content);
+    const previous = steps.at(-1);
+    if (
+      line.continuesSpeechId &&
+      previous?.id === line.continuesSpeechId &&
+      !previous.asides.length &&
+      !asides.length &&
+      !previous.correction &&
+      !line.correction &&
+      !previous.actionId &&
+      previous.kind === "dialogue" &&
+      paragraphs.length === 1 &&
+      previous.paragraph === 0 &&
+      !previous.parse
+    ) {
+      const spoken = sceneDialogueNodes(previous.text);
+      const words = readingText(spoken).trim();
+      if (quotePairs.get(words[0]) !== words.at(-1)) {
+        spoken.unshift({ kind: "text", text: "“" });
+        spoken.push({ kind: "text", text: "”" });
+      }
+      const nodes: VillagesMarkdownNode[] = [
+        ...spoken,
+        { kind: "text", text: " " },
+        { kind: "styled", style: "scene-direction", children: parseVillagesInlineMarkdown(line.content) },
+      ];
+      previous.text = readingText(nodes);
+      previous.parse = () => nodes;
+      previous.actionId = line.id;
+      previous.key = JSON.stringify([replyKey, previous.id, line.id, 0]);
+      continue;
+    }
+    for (const [paragraph, text] of paragraphs.entries()) {
+      const nodes =
+        isAttributedSceneDialogue(line) && !asides.length && !line.correction ? sceneDialogueNodes(text) : [];
+      const runs: VillagesMarkdownNode[][] = [];
+      let start = 0;
+      for (const [index, node] of nodes.entries()) {
+        if (node.kind === "styled" && node.style === "scene-direction" && index < nodes.length - 1) {
+          runs.push(nodes.slice(start, index + 1));
+          start = index + 1;
+        }
+      }
+      // An already-authored mixed line can have multiple reading steps. Its saved attribution stays intact.
+      if (runs.length) runs.push(nodes.slice(start));
+      for (const [runIndex, run] of (runs.length ? runs : [undefined]).entries()) {
+        steps.push({
+          ...line,
+          text: run ? readingText(run) : text,
+          key: JSON.stringify(runIndex ? [replyKey, line.id, paragraph, runIndex] : [replyKey, line.id, paragraph]),
+          paragraph,
+          run: runIndex,
+          asides: [],
+          ...(run ? { parse: () => run } : {}),
+        });
+      }
+    }
+    if (paragraphs.length) steps[steps.length - 1].asides = asides;
+  }
+  return steps;
 }
 
 /** Style directions inside the already-visible line without creating another Scene line or audience. */

@@ -41,10 +41,10 @@ import { useReadingPages } from "../../shared/useReadingPages.js";
 import { DialogueReader } from "../../shared/DialogueReader.js";
 import { SceneHistory } from "./SceneHistory.js";
 import { SceneOffers } from "./SceneOffers.js";
-import { splitVillagesParagraphs, classifyVillagesParagraph } from "../../../shared/helpers/scene-paragraphs.js";
-import { groupSceneMoments, speechDelivery } from "../../../shared/helpers/scene-speech.js";
+import { classifyVillagesParagraph } from "../../../shared/helpers/scene-paragraphs.js";
+import { speechDelivery } from "../../../shared/helpers/scene-speech.js";
 import { SceneAsides } from "./villages-scene-asides.js";
-import { isAttributedSceneDialogue, sceneDialogueNodes } from "./scene-dialogue.js";
+import { isAttributedSceneDialogue, sceneDialogueNodes, sceneReadingSteps } from "./scene-dialogue.js";
 import { selectSpriteImage } from "./villages-sprite-stage";
 import { SceneActionIcon } from "./SceneActionIcon.js";
 import { LoreActivitySlot } from "../../shared/LoreActivity.js";
@@ -503,20 +503,7 @@ export function RoomPanel({
       diagnostic: room.replyWarningDiagnostic,
     });
   const replyKey = JSON.stringify([worldScope, room.id, room.zoneArrivalId, replyId]);
-  const steps = useMemo(
-    () =>
-      groupSceneMoments(replyLines).flatMap(({ line, asides }) => {
-        const paragraphs = splitVillagesParagraphs(line.content);
-        return paragraphs.map((text, paragraph) => ({
-          ...line,
-          text,
-          paragraph,
-          key: JSON.stringify([replyKey, line.id, paragraph]),
-          asides: paragraph === paragraphs.length - 1 ? asides : [],
-        }));
-      }),
-    [replyLines, replyKey],
-  );
+  const steps = useMemo(() => sceneReadingSteps(replyLines, replyKey), [replyLines, replyKey]);
   const { checkpoint } = sceneReading;
   const ownsBookmark = useCallback(
     (bookmark: typeof checkpoint.current.bookmark) =>
@@ -533,8 +520,10 @@ export function RoomPanel({
           0,
           steps.findIndex(
             (step) =>
-              step.id === checkpoint.current.bookmark?.lineId &&
-              step.paragraph === checkpoint.current.bookmark?.paragraph,
+              (step.id === checkpoint.current.bookmark?.lineId ||
+                step.actionId === checkpoint.current.bookmark?.lineId) &&
+              step.paragraph === checkpoint.current.bookmark?.paragraph &&
+              step.run === (checkpoint.current.bookmark?.run ?? 0),
           ),
         )
       : 0,
@@ -550,7 +539,7 @@ export function RoomPanel({
   const reveal = at === 0 && ownsBookmark(checkpoint.current.bookmark) && !!checkpoint.current.bookmark?.reveal;
   const readingPages = useReadingPages(step?.text ?? "", step?.key ?? replyKey, readingRef, sceneReading, {
     reveal,
-    parse: isAttributedSceneDialogue(step) ? sceneDialogueNodes : undefined,
+    parse: step?.parse ?? (isAttributedSceneDialogue(step) ? sceneDialogueNodes : undefined),
   });
   const canReadNext = readingPages.revealing || at < steps.length - 1 || readingPages.index < readingPages.count - 1;
   const introductionActive = !!room.visitorIntroduction && !ended && room.status === "active" && steps.length > 0;
@@ -563,6 +552,7 @@ export function RoomPanel({
       replyId: replyId,
       lineId: step.id ?? "",
       paragraph: step.paragraph,
+      run: step.run,
       momentIndex: at,
       atEnd: !canReadNext,
       ...(reveal && readingPages.revealing ? { reveal: true } : {}),

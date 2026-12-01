@@ -26,23 +26,34 @@ function playerUtterances(episode: AcceptedEpisode) {
   });
 }
 
-function spokenLines(episode: AcceptedEpisode) {
+function witnessedLines(episode: AcceptedEpisode) {
   return [
-    ...episode.segments.flatMap(({ id, name, content }) => {
-      const source = episodeSpeechEvidence(episode, id);
-      return source?.perceptions.some((row) => row.actorId === "player" && row.channel === "words")
-        ? [{ id, name, content, source }]
-        : [];
+    ...episode.segments.flatMap((line) => {
+      const { id, name, content } = line;
+      const speech = episodeSpeechEvidence(episode, id);
+      const sources = speech
+        ? [speech]
+        : line.kind === "narration" && line.performedBy && !line.contactHidden
+          ? episode.grounding.filter(
+              (row) => row.kind === "observation" && row.unitId === id && row.fingerprint === memoryHash(line),
+            )
+          : [];
+      const witnesses = sources.flatMap((row) =>
+        row.perceptions
+          .filter((p) => p.channel === (speech ? "words" : "sight") && p.text === content)
+          .map((p) => p.actorId),
+      );
+      return witnesses.includes("player") ? [{ id, name, content, source: sources[0], witnesses }] : [];
     }),
-    ...playerUtterances(episode).map((source) => ({ id: source.id, name: "You", content: source.excerpt, source })),
+    ...playerUtterances(episode).map((source) => ({
+      id: source.id,
+      name: "You",
+      content: source.excerpt,
+      source,
+      witnesses: source.perceptions.filter((p) => p.channel === "words").map((p) => p.actorId),
+    })),
   ];
 }
-
-const repairSource = (episode: AcceptedEpisode, lineId: string) => {
-  const speech =
-    episodeSpeechEvidence(episode, lineId) ?? playerUtterances(episode).find((source) => source.id === lineId);
-  return speech?.perceptions.some((row) => row.actorId === "player" && row.channel === "words") ? speech : undefined;
-};
 
 function repairIdentity(episode: AcceptedEpisode, lineId: string, actor: { id: string; incarnation: string }) {
   return "scene-correction-" + memoryHash([episode.id, lineId, actor.id, actor.incarnation]).slice(0, 32);
@@ -59,7 +70,7 @@ export function sceneLineCorrections(state: VillageState, sceneId: string, episo
       !episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
     )
       continue;
-    for (const line of spokenLines(episode)) {
+    for (const line of witnessedLines(episode)) {
       const identity = repairIdentity(episode, line.id, player);
       const rootId = state.continuity.receipts[identity]?.roots[0];
       if (!rootId) continue;
@@ -86,7 +97,7 @@ export function repairableSceneLines(state: VillageState, sceneId: string, episo
   return episodes.flatMap((episode) =>
     episode.sceneId === sceneId &&
     episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
-      ? spokenLines(episode).map(({ id, name, content }) => ({
+      ? witnessedLines(episode).map(({ id, name, content }) => ({
           episode,
           line: { id, name, content },
           correction: corrections.get(id) ?? "",
@@ -100,24 +111,20 @@ export function repairSceneLine(state: VillageState, target: string, text: strin
   const lineId = lineParts.join(":");
   const episode = state.episodes.records.find((row) => row.id === episodeId && row.sceneId);
   const player = continuityActor(state, "player");
-  const source = episode && repairSource(episode, lineId);
+  const line = episode && witnessedLines(episode).find((row) => row.id === lineId);
   if (
     !episode ||
-    !source ||
+    !line ||
     !player ||
     !episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
   )
     throw notFound("That Scene line is unavailable.");
   if (!text.trim()) throw badRequest("Enter a short historical correction.");
   const correction = text.trim();
-  const evidence = continuitySourceUnit(source);
+  const evidence = continuitySourceUnit(line.source);
   for (const actor of episode.actors) {
     const holder = continuityActor(state, actor.id);
-    if (
-      holder?.incarnation !== actor.incarnation ||
-      !source.perceptions.some((row) => row.actorId === actor.id && row.channel === "words")
-    )
-      continue;
+    if (holder?.incarnation !== actor.incarnation || !line.witnesses.includes(actor.id)) continue;
     const identity = repairIdentity(episode, lineId, actor);
     const key = continuityHolderKey(holder);
     const rootId = state.continuity.receipts[identity]?.roots[0];

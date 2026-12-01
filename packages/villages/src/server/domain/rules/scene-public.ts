@@ -326,13 +326,35 @@ export function publicSceneLiveReply(scene: VenueScene) {
   )
     return { id: "", lines: [] };
   const ids = new Set(turn?.replyLineIds ?? [arrival >= 0 ? lines[arrival].id : tail.id]);
-  const projected = publicSceneResponse(
-    lines.filter((line, index) => index >= arrival && ids.has(line.id)),
-    new Set(scene.participants.map((person) => person.characterId)),
-  );
+  const turnLines = lines.filter((line, index) => index >= arrival && ids.has(line.id));
+  const projected = publicSceneResponse(turnLines, new Set(scene.participants.map((person) => person.characterId)));
+  const continues = new Map<string, string>();
+  for (const [index, action] of turnLines.entries()) {
+    const speech = turnLines[index - 1];
+    if (
+      speech?.kind === "dialogue" &&
+      (!speech.delivery || speech.delivery === "ordinary") &&
+      speech.presentation !== "aside" &&
+      !speech.viaDoorway &&
+      !speech.agendaDetail &&
+      action.kind === "narration" &&
+      action.performedBy === speech.speakerId &&
+      !action.presenceChange &&
+      !speech.physicalIdsAfter &&
+      !action.physicalIdsAfter &&
+      !speech.contactHidden &&
+      !action.contactHidden &&
+      speech.heardBy.includes("player") &&
+      action.heardBy.includes("player")
+    ) {
+      continues.set(action.id, speech.id);
+    }
+  }
   return {
     id: turn?.episodeId ?? projected[0]?.id ?? "",
-    lines: projected,
+    lines: projected.map((line) =>
+      continues.has(line.id) ? { ...line, continuesSpeechId: continues.get(line.id) } : line,
+    ),
   };
 }
 

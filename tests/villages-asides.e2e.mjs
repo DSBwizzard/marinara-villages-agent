@@ -328,6 +328,35 @@ await withBrowser(browser, async () => {
     await expect(pastDirection).toHaveCSS("display", "inline");
     await expect(pastDirection).toHaveCSS("font-style", "normal");
     await expect(pastDirection.locator("em")).toHaveCSS("font-style", "italic");
+    fixture.settings.characterSpeechColors = false;
+    session.id = "three-step-scene";
+    const greeting = { ...main, id: "greeting", content: "Hey, how are you doing?" };
+    const action = {
+      ...main,
+      id: "walk",
+      kind: "narration",
+      name: "Narration",
+      speakerId: "__venue_scene__",
+      content: "She walks to the counter.",
+      continuesSpeechId: "greeting",
+    };
+    session.lines = [
+      greeting,
+      action,
+      { ...action, id: "tea", continuesSpeechId: undefined, content: "She sips her tea and looks up." },
+      { ...main, id: "answer", content: "I hate this tea." },
+    ];
+    await page.goto("http://asides.test/");
+    await page.addScriptTag({ path: resolve("packages/villages/client.js") });
+    const nextStep = page.getByRole("button", { name: "Next paragraph", exact: true });
+    await expect(reading).toContainText("“Hey, how are you doing?” She walks to the counter.");
+    await expect(reading).not.toContainText("sips her tea");
+    await page.screenshot({ path: resolve(output, `three-step-${width}x${height}.png`) });
+    await nextStep.click();
+    await expect(reading).toHaveText("She sips her tea and looks up.");
+    await nextStep.click();
+    await expect(reading).toHaveText("I hate this tea.");
+    await expect(nextStep).toBeDisabled();
     assert.deepEqual(errors, []);
     await page.close();
   }

@@ -1,5 +1,10 @@
-// Test cases: scene-travel/prepared-place, scene-travel/unprepared-place, scene-travel/invitation, scene-travel/revoked, scene-travel/restore, scene-travel/prose-only, scene-travel/group-visit, scene-travel/overheard, scene-travel/boundary, scene-travel/open-park-boundary, scene-travel/trespass, scene-travel/crossing-rejected, scene-travel/departure-rejected, scene-travel/resident-crossing, scene-travel/resident-departure, scene-travel/follow-after-move, scene-travel/local-permission, scene-travel/doorway-after-hours, scene-travel/mixed-speech-actions, scene-travel/permission-across-doorway, scene-travel/adjacent-arrival
+// Test cases: scene-travel/prepared-place, scene-travel/unprepared-place, scene-travel/invitation, scene-travel/revoked, scene-travel/restore, scene-travel/prose-only, scene-travel/group-visit, scene-travel/overheard, scene-travel/boundary, scene-travel/open-park-boundary, scene-travel/trespass, scene-travel/crossing-rejected, scene-travel/departure-rejected, scene-travel/resident-crossing, scene-travel/resident-departure, scene-travel/follow-after-move, scene-travel/local-permission, scene-travel/doorway-after-hours, scene-travel/mixed-speech-actions, scene-travel/permission-across-doorway, scene-travel/adjacent-arrival, scene-travel/reading-steps
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
+import { sceneReadingSteps } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
+import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
+import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
+import { generationActorViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
@@ -1234,5 +1239,145 @@ await runCase("scene-travel/adjacent-arrival", async () => {
     } finally {
       await host.stop();
     }
+  }
+});
+
+await runCase("scene-travel/reading-steps", async () => {
+  const host = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world) {
+      const neighbor = structuredClone(world.villagers[0]);
+      Object.assign(neighbor, {
+        characterId: "bryn",
+        incarnation: "bryn:packaged",
+        cardSnapshot: { ...neighbor.cardSnapshot, id: "bryn", name: "Bryn" },
+      });
+      world.villagers.push(neighbor);
+      world.spontaneousEvents = false;
+    },
+    configureScene(scene) {
+      scene.sceneAttendance!.occupants.push({
+        characterId: "bryn",
+        name: "Bryn",
+        doing: "Listening",
+        zoneId: "exterior",
+      });
+      scene.accompanying!.push({ characterId: "bryn", zoneId: "exterior" });
+    },
+  });
+  const words = [
+    "Hey, how are you doing?",
+    "She walks to the counter.",
+    "She sips her tea and looks up.",
+    "I hate this tea.",
+  ];
+  let calls = 0;
+  host.model.chatComplete = async () => {
+    calls++;
+    return {
+      content: [
+        "[mara] " + words[0],
+        "Narration [actors mara]: " + words[1],
+        "[keep]: " +
+          JSON.stringify({
+            for: ["player"],
+            class: "information",
+            text: words[1],
+            source: [{ segment: 2, perceive: { kind: "seen", by: ["player"] } }],
+          }),
+        "Narration [actors mara]: " + words[2],
+        "[mara]: " + words[3],
+      ].join("\n"),
+      finishReason: "stop",
+    };
+  };
+  try {
+    const active = () => host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    const payload = {
+      sessionId: "browser",
+      submissionId: "typed-reading",
+      mode: "chat",
+      expectedSceneRevision: (await active()).json().session.sceneRevision,
+      ...sceneChatDraft('"Hello."'),
+    };
+    const send = () => host.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload });
+    const first = await send();
+    assert.equal(first.statusCode, 200, first.body);
+    for (const response of [first, await active(), await send()]) {
+      const lines = response.json().session.lines;
+      assert.deepEqual(
+        lines.map((line: { content: string }) => line.content),
+        words,
+      );
+      assert.equal(lines[1].continuesSpeechId, lines[0].id);
+      assert.equal(lines[2].continuesSpeechId, undefined);
+      assert.deepEqual(
+        sceneReadingSteps(lines, "reply").map((step) => step.text),
+        ["“" + words[0] + "” " + words[1], words[2], words[3]],
+      );
+      assert(!lines.some((line: object) => "performedBy" in line || "heardBy" in line));
+    }
+    const state = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+    const episode = state.episodes.records.find((row) => row.submissionId === payload.submissionId)!;
+    assert.equal(host.scene().submissions.at(-1)?.acceptance.rejected.length, 0);
+    assert.deepEqual(
+      episode.segments.map((row) => row.kind),
+      ["dialogue", "narration", "narration", "dialogue"],
+    );
+    for (const [actor, expected] of [
+      ["player", words],
+      ["mara", words],
+      ["bryn", [words[0], words[3]]],
+    ] as const) {
+      const view = actorEpisodeView(episode, state.continuity, continuityActor(state, actor)!, state.episodes)!;
+      assert.deepEqual(
+        view.segments.map((row) => row.text),
+        expected,
+      );
+    }
+    const request = async (path: string, payload?: Record<string, unknown>) => {
+      const res = await host.app.inject({
+        method: payload ? "POST" : "GET",
+        url: "/api/villages" + path,
+        ...(payload ? { payload } : {}),
+      });
+      assert.equal(res.statusCode, 200, res.body);
+      return res.json();
+    };
+    const scope = first.json().session.playback.scope;
+    await request("/rooms/end", { sessionId: "browser", expectedSceneRevision: host.scene().sceneRevision });
+    const options = await request("/repair/records?topic=world&section=scenes");
+    const action = options.records.find((row: { summary: string }) => row.summary === words[1]);
+    assert(action);
+    const correction = "She stayed beside the window.";
+    const review = await request("/repair/review", {
+      recordId: action.id,
+      action: "correct",
+      operationId: randomUUID(),
+      values: { text: correction },
+      knowers: [],
+      expectedRecord: action.token,
+    });
+    await request("/repair/apply", { id: review.id, token: review.token });
+    for (const path of ["history", "playback"]) {
+      const history = await request("/rooms/browser/" + path + "?" + new URLSearchParams({ scope }));
+      assert.equal(history.lines.find((row: { content: string }) => row.content === words[1])?.correction, correction);
+    }
+    const fixed = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+    for (const actor of ["player", "mara", "bryn"]) {
+      const holder = continuityActor(fixed, actor)!;
+      const recalled = actorEpisodeView(episode, fixed.continuity, holder, fixed.episodes)?.segments ?? [];
+      assert(!recalled.some((row) => row.text === words[1]));
+      assert(!recalled.some((row) => row.text === words[2]));
+      if (actor === "bryn") assert(recalled.some((row) => row.text === words[3]));
+      const memories = generationActorViews(fixed.continuity, fixed.episodes, [holder], fixed.foundedAt).map(
+        (row) => row.version.text,
+      );
+      assert.equal(memories.includes(correction), actor !== "bryn");
+      assert(!memories.includes(words[1]));
+    }
+    assert.equal(calls, 1);
+  } finally {
+    await host.stop();
   }
 });

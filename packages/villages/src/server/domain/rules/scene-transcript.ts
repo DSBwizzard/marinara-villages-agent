@@ -10,6 +10,8 @@ export function sceneTranscriptDependencies(value: unknown): string[] {
   const ids = (Array.isArray(line.physicalIdsAfter) ? line.physicalIdsAfter : []).filter(
     (id): id is string => typeof id === "string",
   );
+  if (line.kind === "narration" && typeof line.performedBy === "string" && line.performedBy !== "player")
+    ids.push(line.performedBy);
   for (const value of Array.isArray(line.staging) ? line.staging : []) {
     const cue = asRecord(value),
       look = asRecord(cue.look);
