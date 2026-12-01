@@ -29,6 +29,7 @@ import { createWorldCoordination } from "../packages/villages/src/server/feature
 import { createVillageStateService } from "../packages/villages/src/server/features/world/village-state-service.js";
 import { ZonedDate } from "../packages/villages/src/shared/helpers/zoned-date.js";
 import { socialWorldFixture } from "./fixtures/social-world.fixture.js";
+import { venueFixture } from "./helpers/venues.fixture.js";
 
 const day = 86_400_000;
 const start = Date.parse("2026-10-24T12:00:00Z");
@@ -234,7 +235,13 @@ for (const duration of [90 * 60_000, day, 7 * day, 30 * day]) {
     const state = f.state;
     state.timeZone = "America/Los_Angeles";
     const now = new ZonedDate("2026-11-02T18:00:00Z", state.timeZone);
-    const cafe = state.venues.find((venue) => venue.id === "cafe")!;
+    const cafe = venueFixture({
+      id: "cafe",
+      name: "Cafe",
+      category: "public",
+      spaces: [{ id: "common", description: "A public cafe.", image: null }],
+    });
+    state.venues.push(cafe);
     cafe.zones!.find((zone) => zone.id === "common")!.access!.visitorHours = [
       { days: ["Monday"], start: "09:00", end: "17:00" },
     ];

@@ -39,10 +39,7 @@ import {
   savedNpcNameReveal,
 } from "../packages/villages/src/server/domain/rules/npc-encounters.js";
 import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
-import {
-  pruneTaggedSceneReply,
-  decodeTaggedSceneReply,
-} from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
+import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
 const at = "2026-11-10T08:00:00.000Z";
 function fixture() {
   const state = { ...defaultVillageState(), seed: "npc-world", setupAt: at, foundedAt: at };
@@ -347,11 +344,6 @@ await runCase("npc-admission/tagged-turn", () => {
     ["<think>Private notes.</think>", "structured_reply"],
   ])
     assert.deepEqual(decodeTaggedSceneReply(content, readset), { value: null, issue });
-  const pruned = pruneTaggedSceneReply(raw, new Set(["bad"]))!;
-  assert.deepEqual(
-    (pruned.segments as { text: string }[]).map((line) => line.text),
-    ["Before crossing."],
-  );
   const crossing = decodeTaggedSceneReply(
     [
       "Narration!:",
@@ -367,13 +359,6 @@ await runCase("npc-admission/tagged-turn", () => {
     (crossing.segments as { text: string }[])[0].text,
     "Visible Seller steps away. Another Seller steps away.",
   );
-  const blocked = pruneTaggedSceneReply(crossing, new Set(["first"]), true)!;
-  assert.deepEqual(
-    blocked.segments.map(({ id, text }) => [id, text]),
-    [["outcome-beat-1", "The crossing didn't go through."]],
-  );
-  assert.deepEqual(blocked.commands, []);
-  assert.deepEqual(blocked.keep, []);
 });
 await runCase("npc-admission/native", () => {
   const f = fixture(),

@@ -11,6 +11,3 @@ export const recallTerms = (text: string): string[] =>
       .match(/[\p{L}\p{N}]+/gu) ?? []
   ).filter((term) => !stop.has(term));
 export const estimatedTextTokens = (text: string) => Math.ceil(Buffer.byteLength(text, "utf8") / 4);
-export function recallOverlap(terms: ReadonlySet<string>, text: string): number {
-  return [...new Set(recallTerms(text))].filter((term) => terms.has(term)).length;
-}

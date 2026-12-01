@@ -627,8 +627,13 @@ async function main() {
       "exterior",
       "unspecified routine destinations resolve to an appropriate accessible Zone",
     );
-    access.venues[0]!.constructionStatus = "worksite";
-    assert.equal(validateRoutineDay([destination], resident, access)[0]!.venueId, "");
+    const prepared = access.venues[0]!.zones!.find((zone) => zone.id === libraryActivity.zoneId)!;
+    prepared.preparation = { status: "pending" };
+    assert.notEqual(
+      validateRoutineDay([{ ...destination, zoneId: prepared.id }], resident, access)[0]!.zoneId,
+      prepared.id,
+      "an unfinished Zone cannot become a routine destination",
+    );
     const crowd = coerceVillageState({
       ...defaultVillageState(),
 

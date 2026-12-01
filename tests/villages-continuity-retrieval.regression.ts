@@ -1,5 +1,6 @@
 // Test cases: continuity-retrieval/large-room, continuity-retrieval/required-overflow, continuity-retrieval/fair-private-initiative, continuity-retrieval/minimum-initiative, continuity-retrieval/recent-offer, continuity-retrieval/new-arrival-fairness, continuity-retrieval/source-terms, continuity-retrieval/shared-budget
 import assert from "node:assert/strict";
+import { createLocalRecall } from "../packages/villages/src/server/adapters/models/local-recall.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import type {
   ContinuityAdmission,
@@ -61,7 +62,7 @@ for (let i = 0; i < 600; i++)
       text:
         i === 0
           ? "A quiet parlor with pale walls and wooden beams."
-          : i === 60
+          : i === 590
             ? "A blue table stands beneath the east window with two chairs."
             : `Decoration ${i}: an embroidered panel showing a different local flower in its own frame.`,
       sourceIds: [observed.id],
@@ -69,15 +70,27 @@ for (let i = 0; i < 600; i++)
     context("decorate-" + i),
   );
 
-await runCase("continuity-retrieval/large-room", () => {
+await runCase("continuity-retrieval/large-room", async () => {
   const before = currentRoom(decorated),
-    table = before[60];
-  const selected = selectRoomContinuity(decorated, emptyEpisodes(), room, at, {
-    query: "Paint the blue table green",
-    bytes: 1600,
-    requiredIds: [],
-    wholeRoom: false,
-  });
+    table = before[590];
+  const question = "Recolor the furniture under the sash.";
+  const known = table.version.text;
+  const rankRecall = createLocalRecall(async () => ({
+    spaceId: "local:Xenova/all-MiniLM-L6-v2:q8:mean:normalized:v1",
+    label: "Provider-free semantic recall test",
+    async embed(texts) {
+      return texts.map((text) => (text === question || text === known ? [1, 0] : [0, 1]));
+    },
+  }));
+  const selected = await rankRecall(question, (recall) =>
+    selectRoomContinuity(decorated, emptyEpisodes(), room, at, {
+      query: question,
+      bytes: 1600,
+      requiredIds: [],
+      wholeRoom: false,
+      recall,
+    }),
+  );
   assert.equal(selected.packet.partial, true);
   assert.equal(selected.packet.total, 600);
   assert.ok(selected.bytes <= 1600 && selected.packet.entries.some((row) => row.id === table.id));
@@ -187,7 +200,14 @@ await runCase("continuity-retrieval/source-terms", () => {
     { ...context("conversation"), sources: [source] },
   );
   const select = (collection: typeof state, holder: typeof mara, query = "bring star chart") =>
-    selectActorContinuity(collection, emptyEpisodes(), [holder], at, { query, bytes: 2000, requiredIds: [], identity });
+    selectActorContinuity(collection, emptyEpisodes(), [holder], at, {
+      query,
+      bytes: 2000,
+      requiredIds: [],
+      identity,
+      // Only the projected document can earn relevance, including its scoped supporting words.
+      recall: (text) => Number(Boolean(query) && text.toLowerCase().includes(query)),
+    });
   assert.deepEqual(select(state, mara, "").packet.entries, [], "ordinary old experiences are not automatic initiative");
   assert.equal(
     select(state, mara).packet.entries[0]?.id,

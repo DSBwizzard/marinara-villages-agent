@@ -1,5 +1,6 @@
 // Test cases: narration-writing/departed-speaker, narration-writing/connection-failure, narration-writing/single-request, narration-writing/open-offer-guidance, narration-writing/saved-replay, narration-writing/required-overflow, narration-writing/fitted-evidence, narration-writing/scoped-cold-provenance, narration-writing/advanced-clock-expiry, narration-writing/pending-request-model, narration-writing/arrival-routing, narration-writing/explicit-player-delivery, narration-writing/optional-facets, narration-writing/long-followup, narration-writing/history-prefix, narration-writing/required-evidence-bound, narration-writing/circumstance-provenance, narration-writing/learned-wish-initiative, narration-writing/subject-scope, narration-writing/activation-owner, narration-writing/empty-cast-npc, narration-writing/new-encounter
 import assert from "node:assert/strict";
+import { sceneFixtureText } from "./helpers/tagged-scene.fixture.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import {
   activationScope,
@@ -163,12 +164,15 @@ function fixture(beforeRead?: () => void | Promise<void>, modelId = "fixture") {
         content:
           typeof response === "string"
             ? response
-            : JSON.stringify(
-                response ?? {
-                  segments: [
-                    { kind: "dialogue", speakerId: scene.activeIds[0] ?? id, text: "Because it matters to me." },
-                  ],
-                },
+            : sceneFixtureText(
+                input,
+                JSON.stringify(
+                  response ?? {
+                    segments: [
+                      { kind: "dialogue", speakerId: scene.activeIds[0] ?? id, text: "Because it matters to me." },
+                    ],
+                  },
+                ),
               ),
         finishReason: "stop",
       };
@@ -260,6 +264,7 @@ await runCase("narration-writing/empty-cast-npc", async () => {
       "chat",
     );
     assert.equal(publication.readset.positionedSceneSources, true);
+    const decoded = structuredClone(publication.raw);
     const result = acceptNarration(f.state, publication, "first-meeting", publication.readset.capturedAt);
     assert.equal(result.held, false, JSON.stringify(result.rejected));
     const episode = result.episode!,
@@ -275,7 +280,7 @@ await runCase("narration-writing/empty-cast-npc", async () => {
     readAcceptedEpisode(episode, f.state.seed);
     applyAcceptedSceneDelta(f.scene, episode);
     assert(f.scene.activeIds.includes(npc.id));
-    assert.deepEqual(publication.raw, raw, "position binding leaves the received response unchanged");
+    assert.deepEqual(publication.raw, decoded, "position binding leaves the decoded response unchanged");
     const prompt = f
       .messages()
       .map(({ content }) => content)
@@ -328,13 +333,8 @@ await runCase("narration-writing/new-encounter", async () => {
   const repeated = await turn("not-new", request, admit({ existingId: f.id }, f.id));
   assert.equal(repeated.publication.readset.npcCandidates.find(({ npc }) => npc.id === f.id)?.met, true);
   assert.match(repeated.prompt, /"npcReturnCandidate":/u);
-  assert(!repeated.result.held);
-  assert.deepEqual(
-    repeated.result.episode?.segments.map(({ content }) => content),
-    ["The market is busy."],
-  );
-  assert(!repeated.result.episode?.commandReceipts.some(({ kind }) => kind === "npc"));
-  assert(repeated.result.rejected.some(({ reason }) => /explicit returning encounter/u.test(reason)));
+  assert(repeated.result.held);
+  assert.equal(repeated.result.episode, undefined);
 
   const newNpc = await turn(
     "new-invented",
@@ -378,7 +378,8 @@ await runCase("narration-writing/new-encounter", async () => {
   const ranked = Object.keys(capturePlaceContext(f.state, f.scene.placeId, [], request).npcs);
   assert(!ranked.slice(0, 4).includes(unseenId), "the fixture needs the stranger ranked behind four familiar NPCs");
   const falseReturn = await turn("false-return", request, admit({ existingId: unseenId, returning: true }, unseenId));
-  assert(falseReturn.result.rejected.some(({ reason }) => /has not met the Player/u.test(reason)));
+  assert(falseReturn.result.held);
+  assert.equal(falseReturn.result.episode, undefined);
   const firstMeeting = await turn("new-existing", request, admit({ existingId: unseenId }, unseenId));
   assert(!firstMeeting.result.held);
   assert.equal(firstMeeting.publication.readset.npcCandidates.length, 4);

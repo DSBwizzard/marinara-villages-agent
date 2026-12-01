@@ -6,7 +6,7 @@ import type { NarrationSourceContext } from "./narration-sources.js";
 import { narrationPositions, narrationWitnesses, narrationCommunication } from "./narration-sources.js";
 import { assertNarrationDecision } from "./narration-access.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
-import { completeOpeningGathering } from "./opening-project.js";
+import { completeOpeningGathering } from "./opening-gathering.js";
 
 export function assertNarrationPlayerIntent(context: NarrationSourceContext, sources: ContinuityEvidence[]) {
   memoryRequire(

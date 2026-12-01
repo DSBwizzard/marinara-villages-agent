@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
 import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
 import { ensureNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
-import { initialOpening } from "../packages/villages/src/server/domain/rules/opening-project.js";
+import { initialOpening } from "../packages/villages/src/server/domain/rules/opening-gathering.js";
 import { createNarrative } from "../packages/villages/src/server/features/narrative/narrative-service.js";
 import { createBackgroundWork } from "../packages/villages/src/server/jobs/background-service.js";
 import { venueDraftFixture as venueDraft } from "./helpers/venues.fixture.js";

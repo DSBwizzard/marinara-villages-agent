@@ -4,7 +4,7 @@ import { calendarReplay } from "../../domain/rules/clock-state.js";
 import type { Handler } from "../../domain/models/background-model.js";
 import type { ResidentPlanningOpportunity, ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
-import { continuityHolderKey } from "../../domain/rules/continuity.js";
+import { continuityHolderKey, continuityVersionUnit } from "../../domain/rules/continuity.js";
 import { activityMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
 import { dueRelationshipAnswers, perceptionPrompt } from "../../domain/rules/continuity-library.js";
 import { activityDate, eventAttemptAvailable } from "../../domain/rules/event-attempts.js";
@@ -109,6 +109,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       narration = captureResidentNarration(state, opportunity, catchup),
       limited = catchup || opportunity.kind === "relationship" || opportunity.kind === "activity",
       perception = opportunity.kind === "relationship" ? perceptionPrompt(state, opportunity.actorIds) : [];
+    for (const { id, incarnation, previousVersionId } of perception) {
+      if (!previousVersionId) continue;
+      const key = continuityHolderKey({ kind: "actor", id, incarnation });
+      narration.context.provenance[key] = [
+        ...new Set([...(narration.context.provenance[key] ?? []), continuityVersionUnit(previousVersionId)]),
+      ];
+    }
     return {
       format: 1,
       ...(catchup ? { catchup: true as const } : {}),

@@ -1064,11 +1064,11 @@ await withBrowser(browser, async () => {
     await expect(profile.getByRole("button", { name: /Projects Open Projects/ })).toHaveCount(0);
     await expect(profile.getByRole("button", { name: /Housing Requests Open Housing Requests/ })).toBeVisible();
     await clickCharacterTool(page, "Inspect");
-    await expect(profile.getByText("Mara's workshop", { exact: true })).toBeVisible();
+    await expect(profile.getByText("Mara's workshop", { exact: true })).toHaveCount(0);
     await expect(profile.getByRole("heading", { name: "Unseen private place", exact: true })).toBeVisible();
     await expect(profile.getByText("Other person's request", { exact: true })).toHaveCount(0);
-    await profile.getByRole("button", { name: /Mara's workshop/ }).click();
-    await expect(page.locator('[data-villager-request="request:mara-request"]')).toBeFocused();
+    await profile.getByRole("button", { name: /Housing Requests Open Housing Requests/ }).click();
+    await expect(page.getByRole("heading", { name: "Housing Requests", exact: true })).toBeVisible();
     await page.getByRole("navigation", { name: "Village navigation" }).getByRole("button", { name: "People" }).click();
     await directory.getByRole("button", { name: "Open Mara profile" }).click();
     assert.deepEqual(

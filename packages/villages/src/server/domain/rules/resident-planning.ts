@@ -497,6 +497,10 @@ const contextSchema = z
             warmth: z.number().int().min(-100).max(100),
             romance: z.number().int().min(-20).max(20),
             previous: z.string().max(320).optional(),
+            previousVersionId: z
+              .string()
+              .regex(/^continuity-version-[a-f0-9]{32}$/)
+              .optional(),
           })
           .strict(),
       )

@@ -298,26 +298,6 @@ function response(id: SceneCostCase, messages: any[]) {
         ],
       };
     }
-    case "project-commitment":
-      return {
-        segments: [
-          dialogue(
-            actor,
-            id === "project-commitment"
-              ? "I approve this exact Larger Common room design, and I want to lead its construction."
-              : "I might lead this design, but only if Bryn agrees first. I am not committing today.",
-          ),
-        ],
-        commands: (id === "project-commitment" ? ["approval", "builder"] : ["conditional"]).map((decision) => ({
-          id: decision,
-          type: "project.decide",
-          by: actor,
-          project: "project:common",
-          decision,
-          at: "said",
-          source: ["said"],
-        })),
-      };
     case "invitation":
     case "refusal":
       return {
@@ -329,22 +309,26 @@ function response(id: SceneCostCase, messages: any[]) {
               : "No, I don't want visitors in my Workshop now.",
           ),
         ],
-        commands: [
-          {
-            id: "entry",
-            type: "access.decide",
-            by: actor,
-            venue: "mill",
-            zone: "workshop",
-            decision: {
-              outcome: id === "invitation" ? "invite-now" : "refuse",
-              visitor: "player",
-              ...(id === "invitation" ? { accompanies: true } : {}),
-            },
-            at: "said",
-            source: ["said"],
-          },
-        ],
+        ...(id === "invitation"
+          ? {
+              commands: [
+                {
+                  id: "entry",
+                  type: "access.decide",
+                  by: actor,
+                  venue: "mill",
+                  zone: "workshop",
+                  decision: {
+                    outcome: id === "invitation" ? "invite-now" : "refuse",
+                    visitor: "player",
+                    ...(id === "invitation" ? { accompanies: true } : {}),
+                  },
+                  at: "said",
+                  source: ["said"],
+                },
+              ],
+            }
+          : {}),
       };
     case "physical":
       return { segments: [{ ...narration("Mara sets her cup on the wooden bench."), requires: ["cup"] }], keep: [cup] };
@@ -560,12 +544,7 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
                 (row) => row.sceneId === scene.id && row.visitorId === "player" && row.accompaniedBy === actor,
               ),
             );
-          else
-            assert(
-              world.venues[0].access!.visitDenials.some(
-                (row) => row.sceneId === scene.id && row.visitorId === "player",
-              ),
-            );
+          else assert(!world.venues[0].access!.permissions.some((row) => row.visitorId === "player"));
         }
         if (id === "movement-privacy") {
           const privateLine = scene.lines.find((line) => line.content.includes("PRIVATE WORDS"))!;

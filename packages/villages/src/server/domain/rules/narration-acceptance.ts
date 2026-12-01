@@ -11,11 +11,12 @@ import {
   assertContinuityProvenance,
   continuityHolderKey,
   continuityProtectionUnits,
+  acceptedVersionSources,
   continuitySourceUnit,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
 import { dueRelationshipAnswers } from "./continuity-library.js";
-import { appendEpisode } from "./episodes.js";
+import { appendEpisode, protectedGenerationSources } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
 import { narrationProtectionFingerprint } from "./narration-context.js";
@@ -154,10 +155,8 @@ export function acceptNarrationContinuity(
   publication: NarrationPublication,
   submissionId: string,
   acceptedAt: string,
-  raw = publication.raw,
-  discarded: { id: string; reason: string }[] = [],
 ) {
-  const { readset, native } = publication;
+  const { readset, native, raw } = publication;
   const digest = memoryHash([publication.responseDigest, publication.raw, readset]);
   // A lost acknowledgement must not rebase a committed request onto changed heads or incarnations.
   const prior = acceptedNarrationEpisode(state, publication, submissionId);
@@ -299,10 +298,14 @@ export function acceptNarrationContinuity(
     readset.admission.protectionFingerprint === narrationProtectionFingerprint(state, holders),
     "continuity protection changed while narration was being prepared",
   );
+  const inherited = protectedGenerationSources(state.continuity, state.episodes);
   const blocked = Object.fromEntries(
     holders.map((holder) => [
       continuityHolderKey(holder),
-      [...continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder))],
+      [
+        ...inherited,
+        ...continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
+      ],
     ]),
   );
   // Even no-keep prose must not publish from a fitted meaning corrected while the model was answering.
@@ -1162,14 +1165,15 @@ export function acceptNarrationContinuity(
           },
         }
       : {}),
-    dependencies: { ...dependencies, ...nameDependencies },
+    dependencies: { ...dependencies, ...nameDependencies, ...acceptedVersionSources(versions) },
     holderDependencies,
     ...(readset.admission.room ? { room: readset.admission.room } : {}),
   };
   const warnings = expressionRejected ? [{ id: "!sprite-expression", reason: SCENE_EXPRESSION_REJECTION }] : [];
-  const rejected = [
-    ...new Map([...selection.rejected, ...discarded, ...warnings].map((row) => [row.id, row])).values(),
-  ].slice(0, MAX_SCENE_REJECTIONS);
+  const rejected = [...new Map([...selection.rejected, ...warnings].map((row) => [row.id, row])).values()].slice(
+    0,
+    MAX_SCENE_REJECTIONS,
+  );
   if (rejected.length) episode.rejectedEffects = rejected;
   const episodes = appendEpisode(state.episodes, episode, state.seed);
   assertContinuityRetention(continuity, episodes);

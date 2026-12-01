@@ -11,7 +11,7 @@ import { sceneAccessState, sceneLayoutVenue } from "./scene-layout.js";
 import { MAX_ZONE_VILLAGERS } from "./venue-model.js";
 import { conflict } from "./errors.js";
 import { openingPlayspace } from "./opening-playspace.js";
-import { gatheringCast, matchesOpeningGathering } from "./opening-project.js";
+import { gatheringCast, matchesOpeningGathering } from "./opening-gathering.js";
 import { venueResidentIds } from "./venue-model.js";
 import { chooseAgendaZone, resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import { deriveVillageMoment } from "./village-clock.js";

@@ -69,10 +69,8 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       assert(prompt.includes("Access commands use supplied venue and zone IDs"));
       if (calls === 2)
         assert(
-          messages.some(
-            (row) => row.role === "user" && row.content.includes('"gmPrivateInput":' + JSON.stringify(message)),
-          ),
-          "ordinary GM history preserves the complete earlier contribution",
+          messages.every((row) => !row.content.includes(message)),
+          "a previous raw draft is not model-facing history",
         );
       return {
         finishReason: "stop",
@@ -383,9 +381,11 @@ await runCase("packaged-scene/strict-reply", async () => {
     assert.equal(calls, 1, response.body);
     assert.equal(host.scene().submissions.length, 0, "an unusable reply never adds an exchange");
     assert.equal((host.scene().operation?.input as { message?: string })?.message, "Hello.");
-    assert.equal(host.scene().operation?.status, "complete");
+    assert.equal(host.scene().operation?.status, "interrupted");
     assert(!host.scene().lines.some((line) => line.content === "Unsupported reply."));
-    assert.equal(Object.keys(host.scene().operation?.checkpoints ?? {}).length, 0);
+    assert(
+      !Object.keys(host.scene().operation?.checkpoints ?? {}).some((key) => key.startsWith("writing-completion:")),
+    );
   } finally {
     await host.stop();
   }

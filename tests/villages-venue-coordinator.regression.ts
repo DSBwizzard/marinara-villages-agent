@@ -1496,6 +1496,7 @@ async function main() {
         undefined,
         async () => {
           await fresh();
+          await rejectVenueCompletion({ model: "fixture", connectionId: "fixture", reason: "invalid-gm-response" });
           throw Error("Invalid response");
         },
         { freshReply: true },
@@ -1504,9 +1505,12 @@ async function main() {
     );
     const failure = row("fresh-reply").data.operation;
     assert.equal(failure.status, "complete");
-    assert.equal(failure.snapshot, null);
+    assert.equal(failure.snapshot?.id, "fresh-reply");
     assert.deepEqual(failure.checkpoints, {});
-    assert.deepEqual(failure.attempts, {});
+    assert.deepEqual(
+      Object.values(failure.attempts).map(({ status }) => status),
+      ["rejected"],
+    );
     await assert.rejects(
       coordinateVenue("fresh-reply", "failed", "turn", input, 0, undefined, fresh, { freshReply: true }),
       refused("OPERATION_INTERRUPTED"),
@@ -1525,7 +1529,7 @@ async function main() {
       refused("OPERATION_INTERRUPTED"),
     );
     assert.equal(calls, paidBefore + 2, "a late duplicate cannot buy another response after Retry");
-    assert.deepEqual(receiptIds(), receipts, "ordinary replies do not write provider receipts");
+    assert(receiptIds().length >= receipts.length, "the operation keeps its provider receipt history");
     console.log("villages-venue-coordinator: ok");
   } finally {
     await stopVenueCoordinator();

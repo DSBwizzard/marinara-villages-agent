@@ -499,7 +499,7 @@ for (const scenario of [
       stamp,
       known,
     );
-  if (scenario === "closed") home.constructionStatus = "worksite";
+  if (scenario === "closed") target.preparation = { status: "pending" };
   if (scenario === "hours-closed") target.access!.visitorHours = [];
   if (scenario === "escort-already-inside") {
     scene.sceneAttendance!.occupants[0].zoneId = target.id;

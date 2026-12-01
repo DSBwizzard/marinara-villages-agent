@@ -1,6 +1,11 @@
 import type { ContinuityCollection, ContinuityHolder } from "../models/continuity-model.js";
 import type { AcceptedEpisode, EpisodeCollection } from "../models/episode-model.js";
-import { episodeSourceGraph, episodeUnit, readAcceptedEpisode } from "../decoding/episode-codec.js";
+import {
+  episodeSourceGraph,
+  episodeSourceGraphs,
+  episodeUnit,
+  readAcceptedEpisode,
+} from "../decoding/episode-codec.js";
 import {
   continuityHolderKey,
   continuityProtectionUnits,
@@ -9,7 +14,7 @@ import {
 } from "./continuity.js";
 import { episodeSpeechEvidence, episodeContextActors, episodeContextRooms } from "./episode-sources.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
-import { recallOverlap, recallTerms } from "./text-recall.js";
+import type { RecallPriority } from "./recall-priority.js";
 import { assertMailHistory, episodeMailEvidence } from "./mail-evidence.js";
 
 export const emptyEpisodes = (): EpisodeCollection => ({ format: 1, revision: 0, records: [] });
@@ -32,6 +37,34 @@ function blockedUnits(continuity: ContinuityCollection, holder: ContinuityHolder
 }
 function protectedUnit(episode: AcceptedEpisode, unitId: string, blocked: Set<string>) {
   return blocked.has(episodeUnit(episode, unitId));
+}
+
+/** Only a generated output that used a holder's protected source can transfer that protection to other holders. */
+export function protectedGenerationSources(continuity: ContinuityCollection, history: EpisodeCollection) {
+  const protectedHolders = new Map<string, ContinuityHolder>();
+  for (const record of continuity.records)
+    for (const [key, protection] of Object.entries(record.protection))
+      if (protection.sourceUnits.length) protectedHolders.set(key, record.heads[key].holder);
+  const blocked = new Set<string>();
+  if (!protectedHolders.size) return blocked;
+  const graphs = episodeSourceGraphs(history.records);
+  const scoped = new Map(
+    [...protectedHolders].map(([key, holder]) => [
+      key,
+      blockedUnits(continuity, holder, graphs.get(key) ?? graphs.get("")!),
+    ]),
+  );
+  for (const episode of history.records)
+    for (const [key, dependencies] of Object.entries(episode.holderDependencies ?? {})) {
+      const own = scoped.get(key);
+      if (!own) continue;
+      for (const [output, sources] of Object.entries(dependencies))
+        if (sources.some((source) => own.has(source))) blocked.add(episodeUnit(episode, output));
+    }
+  // Once a generated output carries the protected source, later generated uses can cross further holders.
+  for (const source of blocked)
+    for (const graph of graphs.values()) for (const descendant of graph.get(source) ?? []) blocked.add(descendant);
+  return blocked;
 }
 function admitted(episode: AcceptedEpisode, holder: Extract<ContinuityHolder, { kind: "actor" }>) {
   return episode.actors.some((actor) => actor.id === holder.id && actor.incarnation === holder.incarnation);
@@ -188,6 +221,7 @@ export function gmEpisodeView(
         ...blockedUnits(continuity, room, episodeSourceGraph(history.records, room)),
       ]),
     ),
+    protectedGenerationSources(continuity, history),
   );
 }
 function gmProtections(
@@ -253,14 +287,16 @@ function projectGmEpisode(
   holders: Extract<ContinuityHolder, { kind: "actor" }>[],
   protections: Map<string, Set<string>>,
   roomProtection: Set<string>,
+  generationProtection: Set<string>,
 ) {
   const relevant = holders.filter((holder) => admitted(episode, holder));
   if (!relevant.length) return null;
   const blocked = relevant.map((holder) => protections.get(continuityHolderKey(holder))!);
-  const referenceProtection = [
+  const referenceHolders = [
     ...episode.actors.map((actor) => ({ kind: "actor" as const, ...actor })),
     ...episodeContextActors(episode),
-  ].map((holder) => protections.get(continuityHolderKey(holder))!);
+  ];
+  const referenceProtection = referenceHolders.map((holder) => protections.get(continuityHolderKey(holder))!);
   const inputProtected =
     blocked.some((units) => protectedUnit(episode, "input", units)) || protectedUnit(episode, "input", roomProtection);
   const views = relevant.map((holder, index) => ({
@@ -271,6 +307,7 @@ function projectGmEpisode(
     if (!receipt.mail) return [];
     const id = "mail:" + receipt.mail.sourceHash;
     if (
+      protectedUnit(episode, id, generationProtection) ||
       protectedUnit(episode, id, roomProtection) ||
       referenceProtection.some((units) => protectedUnit(episode, id, units))
     )
@@ -300,7 +337,8 @@ function projectGmEpisode(
     groundedInput: views.flatMap(({ holder, view }) => view.input.map((row) => ({ ...row, for: holder.id }))),
     ...(letters.length ? { letters } : {}),
     segments: episode.segments.flatMap((line) => {
-      if (protectedUnit(episode, line.id, roomProtection)) return [];
+      if (protectedUnit(episode, line.id, roomProtection) || protectedUnit(episode, line.id, generationProtection))
+        return [];
       const perceived = views.flatMap((row) =>
         row.view.segments
           .filter((segment) => segment.id === line.id)
@@ -360,9 +398,10 @@ export function selectEpisodeHistory(
   collection: EpisodeCollection,
   continuity: ContinuityCollection,
   holders: Extract<ContinuityHolder, { kind: "actor" }>[],
-  query: string,
+  _query: string,
   bytes: number,
   sceneId?: string,
+  recall?: RecallPriority,
 ) {
   memoryRequire(Number.isSafeInteger(bytes) && bytes >= 0, "invalid episode context budget");
   const holderKeys = new Set(holders.map(continuityHolderKey));
@@ -370,12 +409,6 @@ export function selectEpisodeHistory(
     episode.actors.some((actor) => holderKeys.has(continuityHolderKey({ kind: "actor", ...actor })))
       ? [{ episode, index }]
       : [],
-  );
-  const terms = new Set(
-    query
-      .normalize("NFKC")
-      .toLocaleLowerCase("en-US")
-      .match(/[\p{L}\p{N}]+/gu) ?? [],
   );
   const protections = gmProtections(
     collection,
@@ -386,6 +419,7 @@ export function selectEpisodeHistory(
       ...episodeContextActors(episode),
     ]),
   );
+  const generationProtection = protectedGenerationSources(continuity, collection);
   const roomProtections = new Map<string, Set<string>>();
   const candidates = eligible.flatMap(({ episode, index }) => {
     const view = projectGmEpisode(
@@ -403,24 +437,26 @@ export function selectEpisodeHistory(
           return [...blocked];
         }),
       ),
+      generationProtection,
     );
     if (!view) return [];
-    const text = !sceneId || episode.sceneId === sceneId ? JSON.stringify(view) : "";
-    const words = sceneId
-      ? new Set<string>()
-      : new Set(
-          text
-            .normalize("NFKC")
-            .toLocaleLowerCase("en-US")
-            .match(/[\p{L}\p{N}]+/gu) ?? [],
-        );
+    const prose = [
+      ...view.groundedInput.filter(({ channel }) => channel === "words" || channel === "sight").map(({ text }) => text),
+      ...view.segments.flatMap((segment) => [
+        "text" in segment ? segment.text : "",
+        ...segment.projections.filter(({ channel }) => channel !== "private").map(({ text }) => text),
+      ]),
+      ...(view.letters ?? []).map(({ text }) => text),
+    ]
+      .filter(Boolean)
+      .join("\n");
     return [
       {
         index,
         episode,
         view,
-        bytes: Buffer.byteLength(text),
-        score: [...terms].filter((term) => words.has(term)).length,
+        bytes: !sceneId || episode.sceneId === sceneId ? Buffer.byteLength(JSON.stringify(view)) : 0,
+        score: prose ? (recall?.(prose, episode.sceneId === sceneId ? 3 : 1) ?? 0) : 0,
       },
     ];
   });
@@ -428,28 +464,7 @@ export function selectEpisodeHistory(
     const current = candidates.filter((row) => row.episode.sceneId === sceneId);
     const sceneWindow = appendHistoryWithin(current, bytes, (row) => row.bytes);
     const sceneIds = new Set(sceneWindow.map((row) => row.view.id));
-    const queryTerms = new Set(recallTerms(query));
-    // Rank eligible evidence locally. Player wording cannot change the evidence rules or its audience.
-    const recalled = candidates
-      .map((row) => {
-        const { groundedInput, segments, letters } = row.view;
-        const prose = [
-          ...groundedInput.map((source) => source.text),
-          ...segments.flatMap((segment) => [
-            "text" in segment ? segment.text : "",
-            ...segment.projections.map((projection) => projection.text),
-          ]),
-          ...(letters ?? []).map((letter) => letter.text),
-        ].join(" ");
-        const witnessed = new Set(
-          segments.filter((line) => line.perceivedBy.player === "words").map((line) => line.id),
-        );
-        const speakers = row.episode.segments.filter((line) => witnessed.has(line.id)).map((line) => line.name);
-        return { row, matches: recallOverlap(queryTerms, [prose, ...speakers].join(" ")) };
-      })
-      .filter(({ matches }) => matches > 0)
-      .sort((a, b) => b.matches - a.matches || b.row.index - a.row.index)
-      .map(({ row }) => row);
+    const recalled = candidates.filter(({ score }) => score > 0).sort((a, b) => b.score - a.score || b.index - a.index);
     const sharedWords = ({ view }: (typeof candidates)[number]) =>
       view.segments.some(
         ({ perceivedBy }) =>
@@ -483,10 +498,7 @@ export function selectEpisodeHistory(
     .filter((row) => row !== undefined)
     .sort((a, b) => b.index - a.index);
   const recent = candidates.slice(-2),
-    rest = candidates
-      .slice(0, -2)
-      .filter((row) => row.score > 0)
-      .sort((a, b) => b.score - a.score || b.index - a.index);
+    rest = candidates.slice(0, -2).sort((a, b) => b.score - a.score || b.index - a.index);
   const selected: typeof candidates = [];
   let used = 0;
   for (const row of [...shared, ...recent.toReversed(), ...rest]) {

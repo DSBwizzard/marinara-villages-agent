@@ -18,7 +18,6 @@ export function projectEpisodeRecall(
   actors: Actor[],
   contextScopes: Map<string, string>,
   sourceAlias: () => string,
-  suppliedLines?: ReadonlySet<string>,
 ) {
   const part = {
     sources: {} as Record<string, ContinuityEvidence>,
@@ -29,13 +28,27 @@ export function projectEpisodeRecall(
   for (const holder of holders) {
     const own = actorEpisodeView(episode, state.continuity, holder, state.episodes);
     if (!own) continue;
-    const witnessedLines = suppliedLines ? own.segments.filter((line) => suppliedLines.has(line.id)) : own.segments;
+    const inputs = view.groundedInput.filter((input) => input.for === holder.id);
+    const letters = own.letters.filter((letter) =>
+      view.letters?.some((row) => row.id === letter.id && row.text === letter.text && row.knownBy.includes(holder.id)),
+    );
+    const witnessedLines = own.segments.filter((line) =>
+      view.segments.some(
+        (row) =>
+          row.id === line.id &&
+          (("text" in row && row.text === line.text && row.perceivedBy[holder.id] === line.channel) ||
+            row.projections.some(
+              (projection) =>
+                projection.for === holder.id && projection.text === line.text && projection.channel === line.channel,
+            )),
+      ),
+    );
     const eligible = episode.grounding.flatMap((source) => {
       try {
         const projected = actorContinuityEvidence(source, holder.id);
-        return own.input.some((row) => row.id === source.id) ||
+        return inputs.some((row) => row.id === source.id && row.text === projected.excerpt) ||
           (source.kind === "written" &&
-            own.letters.some((row) => row.id === source.unitId && row.text === projected.excerpt)) ||
+            letters.some((row) => row.id === source.unitId && row.text === projected.excerpt)) ||
           witnessedLines.some(
             (row) =>
               row.id === source.unitId &&
@@ -53,7 +66,7 @@ export function projectEpisodeRecall(
         const source = recallEpisodeSpeech(episode, segment.id, state.continuity, holder, state.episodes);
         if (source) eligible.push(source);
       }
-    for (const letter of own.letters)
+    for (const letter of letters)
       if (!eligible.some((source) => source.unitId === letter.id)) {
         const source = recallEpisodeMail(episode, letter.id, state.continuity, holder, state.episodes);
         if (source) eligible.push(source);

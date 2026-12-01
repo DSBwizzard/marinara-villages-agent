@@ -15,7 +15,7 @@ import {
   foundingSlot,
   foundingTaskRevision,
 } from "../packages/villages/src/server/domain/rules/founding-tasks.js";
-import { initialOpening } from "../packages/villages/src/server/domain/rules/opening-project.js";
+import { initialOpening } from "../packages/villages/src/server/domain/rules/opening-gathering.js";
 import { routineVenues } from "../packages/villages/src/server/domain/rules/prompt-preset.js";
 import {
   createFoundingPreparation,

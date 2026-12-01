@@ -180,8 +180,7 @@ await withBrowser(browser, async () => {
       await expect(page.locator(".villages-dialogue-reader")).toHaveCSS("background-color", color);
     }
     const before = await dock.boundingBox();
-    assert(before.height > shortDialogue.height, "long dialogue grows only to the reading page limit");
-    const inputBefore = await draft.boundingBox();
+    assert(before.height <= height, "the full Scene dock stays within the screen while reading");
     const location = await page.locator(`.${tag}-room-place`).boundingBox();
     const chips = await page.locator(`.${tag}-scene-notice-chips`).boundingBox();
     assert.ok(
@@ -189,6 +188,7 @@ await withBrowser(browser, async () => {
       "chips stay below the location on the left",
     );
     if ((await tray.getAttribute("aria-expanded")) === "true") await tray.click();
+    const dockAfterClose = await dock.boundingBox();
     let combined = "",
       pageCount = 0;
     do {
@@ -202,7 +202,11 @@ await withBrowser(browser, async () => {
     assert(pageCount > 1 && pageCount < 100, "long replies advance in small chunks on desktop and phones");
     assert.equal(combined, expected, "every character appears exactly once");
     await expect(draft).toBeEnabled();
-    assert.deepEqual(await draft.boundingBox(), inputBefore, "readiness and message sizing do not move the input");
+    const readyDock = await dock.boundingBox();
+    assert(
+      Math.abs(readyDock.y + readyDock.height - dockAfterClose.y - dockAfterClose.height) < 2,
+      "the Scene dock stays anchored as its reader and composer resize",
+    );
     await draft.fill("Draft retained across dossier navigation");
     const last = await text.textContent();
     await page.getByRole("button", { name: "Venue actions" }).click();

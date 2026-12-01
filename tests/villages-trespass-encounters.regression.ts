@@ -811,31 +811,19 @@ for (const select of [true, false]) {
   let calls = 0;
   host.model.chatComplete = async (messages) => {
     calls++;
-    assert.match(JSON.stringify(messages), /move\.decide/);
+    const label = "Following decisions available in this Scene, grouped by speaker as [number, decision]: ";
+    const menu = messages
+      .at(-1)!
+      .content.split("\n")
+      .find((line) => line.startsWith(label));
+    const follow =
+      menu &&
+      JSON.parse(menu.slice(label.length)).mara?.find(([, decision]: [number, string]) =>
+        decision.startsWith("agree to sneak across to Common"),
+      );
+    assert(follow, "This resident has an admitted action for that crossing");
     return {
-      content: JSON.stringify({
-        segments: [
-          {
-            id: "answer",
-            kind: "dialogue",
-            speakerId: "mara",
-            text: "I'll cross into the Common without permission with you.",
-            requires: ["agreement"],
-          },
-        ],
-        commands: [
-          {
-            id: "agreement",
-            type: "move.decide",
-            who: "mara",
-            to: "common",
-            agrees: true,
-            trespass: true,
-            at: "answer",
-            source: [{ segment: "answer" }],
-          },
-        ],
-      }),
+      content: `[action ${follow[0]}]: I'll cross into the Common without permission with you.`,
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -948,24 +936,24 @@ for (const scenario of ["ordinary", "sneaking", "staying", "escorted"]) {
     },
   });
   let calls = 0;
-  host.model.chatComplete = async () => {
+  host.model.chatComplete = async (messages) => {
     calls++;
+    const label = "Following decisions available in this Scene, grouped by speaker as [number, decision]: ";
+    const menu = messages
+      .at(-1)!
+      .content.split("\n")
+      .find((line) => line.startsWith(label));
+    const follow =
+      menu &&
+      JSON.parse(menu.slice(label.length)).mara?.find(
+        ([, decision]: [number, string]) => decision === "start following the player when they move",
+      );
+    assert(follow);
     return {
-      content: JSON.stringify({
-        segments: [
-          {
-            id: "f",
-            kind: "dialogue",
-            speakerId: "mara",
-            text:
-              scenario === "sneaking"
-                ? "I'll sneak around this place with you for this outing."
-                : "I'll come with you.",
-            presentation: "aside",
-            follow: { agrees: true, ...(scenario === "sneaking" ? { trespass: true } : {}) },
-          },
-        ],
-      }),
+      content:
+        scenario === "sneaking"
+          ? `[!mara]: I'll sneak around this place with you for this outing.\n[command]: {"type":"move.decide","who":"mara","agrees":true,"trespass":true}`
+          : `[action ${follow[0]}]: I'll come with you.`,
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };

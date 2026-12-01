@@ -251,8 +251,11 @@ for (const rating of ["sfw", "nsfw"] as const)
       assert(!host.scene().lines.some((line) => line.inputOf === attempted.submissionId));
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom);
       const diagnostics = await ok(api("GET", "/rooms/browser/changes"));
-      assert.deepEqual(diagnostics.unresolved, []);
-      assert.equal(host.scene().submissions.at(-1)!.narration, undefined);
+      assert.deepEqual(
+        diagnostics.unresolved.map(({ submissionId, status }: any) => [submissionId, status]),
+        [[attempted.submissionId, "held"]],
+      );
+      assert.equal(host.scene().submissions.at(-1)!.acceptance.status, "held");
       const retry = payload("verified-room", spill);
       const cached = await operation(attempted.submissionId);
       assert.equal(cached.input.message, spill);
@@ -353,7 +356,7 @@ for (const rating of ["sfw", "nsfw"] as const)
       const failed = await operation(resend.submissionId);
       nextReply = () => reply("Fine. We can start with the tools.");
       await ok(api("POST", "/rooms/turn", { ...resend, ...sceneResend(failed, resend, resend.submissionId) }));
-      assert.equal(completions, beforeSave + 2);
+      assert.equal(completions, beforeSave + 1, "recovery reuses the purchased reply");
       assert.equal(host.scene().lines.filter((row) => row.content === resend.message).length, 1);
 
       for (let index = 0; index < 30; index++)

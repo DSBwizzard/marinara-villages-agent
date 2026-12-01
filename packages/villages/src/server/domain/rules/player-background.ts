@@ -15,7 +15,7 @@ export function playerBackgroundForSetup(saved: string | null, submitted: unknow
   return background;
 }
 export const PLAYER_DEVELOPMENT_CONTEXT =
-  "Residents may express their own ideas and bring grounded proposals. The player takes on a Project through an explicit choice; authored roles shape social context without assigning universal development responsibility. This does not imply an official title or grant access, consent, ownership, resources, builder willingness, or Project progress. Residents can disagree or refuse. Never invent player words, decisions, feelings, commitments, or actions.";
+  "Residents may express their own ideas and bring grounded proposals. Authored roles shape social context. They grant no title, access, consent, ownership, resources or authority over another person's choices. Residents can disagree or refuse. Never invent player words, decisions, feelings, commitments, or actions.";
 export function renderPlayerBackgroundContext(village: {
   playerBackground?: string | null;
   playerPersonaName?: string;

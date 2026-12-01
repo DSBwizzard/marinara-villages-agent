@@ -491,7 +491,7 @@ export type VillageState = {
     batch?: ReturnCatchupBatch;
     history?: ReturnCatchupBatch[];
   };
-  opening?: import("../rules/opening-project.js").OpeningRecord;
+  opening?: import("../rules/opening-gathering.js").OpeningRecord;
   dismissedNoticeIds: string[];
   backgroundReceipts: Record<string, string>;
   version: 20;

@@ -42,6 +42,7 @@ import type {
 import { evaluateZoneAccess, mayInvite } from "./venue-access.js";
 import { zoneClosed } from "./venue-zones.js";
 import { capturedSceneCalendar } from "./scene-calendar.js";
+import { protectedGenerationSources } from "./episodes.js";
 
 export function continuityContextRevision(state: VillageState, actorId: string) {
   const holder = continuityActor(state, actorId),
@@ -228,10 +229,17 @@ function sourceSpeaker(state: VillageState, source: ContinuityEvidence) {
     : { id: source.actorId!, name: "Former resident" };
 }
 
-function relationshipAnswers(state: VillageState, residentIds?: readonly string[], includePending = false) {
+function relationshipAnswers(
+  state: VillageState,
+  residentIds?: readonly string[],
+  includePending = false,
+  generation?: Set<string>,
+) {
   const answers = new Map<
     string,
-    Pick<ContinuityVersion, "createdRevision" | "relationshipAnswer" | "relationshipAnswerScore" | "at">
+    Pick<ContinuityVersion, "createdRevision" | "relationshipAnswer" | "relationshipAnswerScore" | "at"> & {
+      id?: string;
+    }
   >();
   const roots = new Map(state.continuity.records.map((record) => [record.id, record]));
   const player = continuityActor(state, "player")!;
@@ -260,6 +268,7 @@ function relationshipAnswers(state: VillageState, residentIds?: readonly string[
     }
     if (
       blocked.has(continuityVersionUnit(version.id)) ||
+      generation?.has(continuityVersionUnit(version.id)) ||
       version.sources.some((source) => blocked.has(continuitySourceUnit(source)))
     )
       continue;
@@ -346,7 +355,12 @@ export function perceptionBasis(resident: VillageCardCharacter, hasAnswer: boole
 }
 
 export function perceptionPrompt(state: VillageState, residentIds: readonly string[]) {
-  const answers = relationshipAnswers(state, residentIds);
+  const answers = relationshipAnswers(
+    state,
+    residentIds,
+    false,
+    protectedGenerationSources(state.continuity, state.episodes),
+  );
   const scores = latestRelationshipScores(state.continuity);
   const romance = latestRomanticInterests(state.continuity);
   const player = continuityActor(state, "player")!;
@@ -354,8 +368,8 @@ export function perceptionPrompt(state: VillageState, residentIds: readonly stri
     if (!residentIds.includes(resident.characterId)) return [];
     const actor = { id: resident.characterId, incarnation: resident.incarnation };
     const key = relationshipKey(actor, player);
-    const answer = answers.get(key)?.relationshipAnswer;
-    const basis = perceptionBasis(resident, !!answer);
+    const answer = answers.get(key);
+    const basis = perceptionBasis(resident, !!answer?.relationshipAnswer);
     return basis
       ? [
           {
@@ -364,7 +378,9 @@ export function perceptionPrompt(state: VillageState, residentIds: readonly stri
             fingerprint: continuityContextRevision(state, actor.id),
             warmth: scores.get(key)?.relationshipScore ?? 0,
             romance: romance.get(key)?.romanticInterest ?? 0,
-            ...(answer ? { previous: answer } : {}),
+            ...(answer?.relationshipAnswer
+              ? { previous: answer.relationshipAnswer, ...(answer.id ? { previousVersionId: answer.id } : {}) }
+              : {}),
           },
         ]
       : [];

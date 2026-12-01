@@ -27,7 +27,7 @@ import {
   completeOpeningGathering,
   gatheringCast,
   matchesOpeningGathering,
-} from "../../domain/rules/opening-project.js";
+} from "../../domain/rules/opening-gathering.js";
 import { captureSceneAttendance, sameSceneRoutine, sceneZoneOccupants } from "../../domain/rules/scene-attendance.js";
 import { assertTodayAgendas } from "../../domain/rules/weekly-agenda.js";
 import { movedAttentionContacts } from "../../domain/rules/scene-attention.js";

@@ -23,11 +23,12 @@ import {
   continuityProtectionFingerprint,
   continuityProtectionUnits,
   continuitySelfSource,
+  acceptedVersionSources,
   continuitySourceUnit,
   continuityVersionUnit,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
-import { appendEpisode } from "./episodes.js";
+import { appendEpisode, protectedGenerationSources } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import {
   readContinuityProposal,
@@ -390,10 +391,14 @@ function prepareResidentNarration(
           }
         : {}),
     },
+    inherited = protectedGenerationSources(state.continuity, state.episodes),
     blocked = Object.fromEntries(
       holders.map((holder) => [
         continuityHolderKey(holder),
-        [...continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder))],
+        [
+          ...inherited,
+          ...continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
+        ],
       ]),
     );
   for (const holder of holders)
@@ -812,11 +817,14 @@ function prepareResidentNarration(
     continuityVersionIds: versions.map((version) => version.id),
     offered: relationship ? [] : capture.context.offered.filter((row) => actorIds.includes(row.holder.id)),
     commandReceipts: selection.acceptedIds.flatMap((id) => (receipts[id] ? [receipts[id]] : [])),
-    dependencies: Object.fromEntries(
-      selection.acceptedIds
-        .filter((id) => receipts[id])
-        .map((id) => ["native:" + receipts[id].id, [...new Set(proofs[id].map(continuitySourceUnit))]]),
-    ),
+    dependencies: {
+      ...acceptedVersionSources(versions),
+      ...Object.fromEntries(
+        selection.acceptedIds
+          .filter((id) => receipts[id])
+          .map((id) => ["native:" + receipts[id].id, [...new Set(proofs[id].map(continuitySourceUnit))]]),
+      ),
+    },
     holderDependencies,
     ...(capture.room ? { room: capture.room.holder } : {}),
     opportunity: {

@@ -44,7 +44,6 @@ import { applyNarrationCircumstance, applyNarrationRepair } from "./narration-ci
 import { nativeCommand, readNarrationNativeCommand } from "./narration-command-contract.js";
 import { applyNarrationAccess, assertNarrationDecision, narrationAccessScopes } from "./narration-access.js";
 import { asRecord } from "./coerce.js";
-import { pruneTaggedSceneReply } from "./tagged-scene-reply.js";
 import { isPlayerVisitInvitation } from "./scene-visit-speech.js";
 
 class TaggedNpcAdmissionFailure extends Error {
@@ -609,8 +608,7 @@ export function acceptNarration(
       );
     }
   }
-  let raw = publication.raw;
-  const discarded = new Map<string, string>();
+  const raw = publication.raw;
   const selectCandidate = () =>
     resolveNarrationEffects((excluded) => {
       const prepared = prepareNarrationNative(state, publication.readset, raw, submissionId, at, excluded);
@@ -621,14 +619,7 @@ export function acceptNarration(
             usableIds: [],
             episode: undefined,
           }
-        : acceptNarrationContinuity(
-            prepared.candidate,
-            { ...publication, native: prepared.native },
-            submissionId,
-            at,
-            raw,
-            [...discarded].map(([id, reason]) => ({ id, reason })),
-          );
+        : acceptNarrationContinuity(prepared.candidate, { ...publication, native: prepared.native }, submissionId, at);
       return {
         ...prepared,
         result,
@@ -641,40 +632,17 @@ export function acceptNarration(
       };
     });
   let selected: ReturnType<typeof selectCandidate>;
-  const composed = publication.readset.decisionBeats || sceneInputComposition(publication.readset.source) !== undefined;
-  for (;;) {
-    let rejected: { id: string; reason: string }[];
-    let admissionFailure: TaggedNpcAdmissionFailure | undefined;
-    try {
-      selected = selectCandidate();
-      if (!selected.result.held || !publication.readset.taggedSceneReply || composed) break;
-      rejected = selected.result.rejected;
-      if (rejected.some(({ id }) => id === "requested-memory" || id === "remember-fact")) return selected.result;
-    } catch (error) {
-      if (!(error instanceof TaggedNpcAdmissionFailure)) throw error;
-      if (composed)
-        return {
-          held: true as const,
-          rejected: [{ id: error.effectId, reason: "The NPC arrival did not pass Scene validation." }],
-          acceptedIds: [],
-          usableIds: [],
-          episode: undefined,
-        };
-      admissionFailure = error;
-      rejected = [{ id: error.effectId, reason: error.message }];
-    }
-    const reduced = pruneTaggedSceneReply(
-      raw,
-      new Set(rejected.map(({ id }) => id)),
-      publication.readset.authoritativeSceneBeats,
-      publication.readset.groundedEntrance,
-    );
-    if (!reduced) {
-      if (admissionFailure) throw admissionFailure.cause;
-      return selected!.result;
-    }
-    for (const { id, reason } of rejected) discarded.set(id, reason);
-    raw = reduced;
+  try {
+    selected = selectCandidate();
+  } catch (error) {
+    if (!(error instanceof TaggedNpcAdmissionFailure)) throw error;
+    return {
+      held: true as const,
+      rejected: [{ id: error.effectId, reason: "The NPC arrival did not pass Scene validation." }],
+      acceptedIds: [],
+      usableIds: [],
+      episode: undefined,
+    };
   }
   if (!selected.result.held) {
     for (const receipt of selected.result.episode?.commandReceipts ?? []) {

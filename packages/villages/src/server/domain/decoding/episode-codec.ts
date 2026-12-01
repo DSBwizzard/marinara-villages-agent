@@ -911,13 +911,18 @@ export function episodeUnit(episode: AcceptedEpisode, unitId: string) {
 const graphCache = new WeakMap<AcceptedEpisode[], Map<string, Map<string, Set<string>>>>();
 export function episodeSourceGraph(records: AcceptedEpisode[], holder?: ContinuityHolder) {
   const scope = holder ? continuityHolderKey(holder) : "";
+  const graphs = episodeSourceGraphs(records);
+  return graphs.get(scope) ?? graphs.get("")!;
+}
+
+export function episodeSourceGraphs(records: AcceptedEpisode[]) {
   let graphs = graphCache.get(records);
-  if (graphs) return graphs.get(scope) ?? graphs.get("")!;
+  if (graphs) return graphs;
   const scopes = [...new Set(["", ...records.flatMap((row) => Object.keys(row.holderDependencies ?? {}))])];
   graphs = new Map();
   for (const scoped of scopes) graphs.set(scoped, buildEpisodeGraph(records, scoped));
   if (Object.isFrozen(records) && records.every(Object.isFrozen)) graphCache.set(records, graphs);
-  return graphs.get(scope) ?? graphs.get("")!;
+  return graphs;
 }
 function buildEpisodeGraph(records: AcceptedEpisode[], scope: string) {
   const nodes = new Map<string, { index: number; dependencies: string[] }>();

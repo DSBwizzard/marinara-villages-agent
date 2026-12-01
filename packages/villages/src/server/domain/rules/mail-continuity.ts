@@ -14,11 +14,12 @@ import {
   continuityProtectionFingerprint,
   continuityProtectionUnits,
   continuitySelfSource,
+  acceptedVersionSources,
   continuitySourceUnit,
   continuityVersionId,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
-import { appendEpisode } from "./episodes.js";
+import { appendEpisode, protectedGenerationSources } from "./episodes.js";
 import { mailReceipt, mailEvidence, type MailIdentity } from "./mail-evidence.js";
 import { prepareContinuityKeep } from "./narration-keep.js";
 import { applySceneAppointment, assertFreshAppointmentDecision, cloneAppointmentState } from "./agenda-overview.js";
@@ -184,10 +185,14 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
       ]),
     ).values(),
   ];
+  const inherited = protectedGenerationSources(state.continuity, state.episodes);
   const blocked = Object.fromEntries(
     contexts.map((actor) => [
       continuityHolderKey(actor),
-      [...continuityProtectionUnits(state.continuity, actor, episodeSourceGraph(state.episodes.records, actor))],
+      [
+        ...inherited,
+        ...continuityProtectionUnits(state.continuity, actor, episodeSourceGraph(state.episodes.records, actor)),
+      ],
     ]),
   );
   for (const actor of contexts.filter(
@@ -376,7 +381,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     continuityVersionIds: versions.map((version) => version.id),
     offered: publication.offered,
     commandReceipts: [receipt],
-    dependencies: {},
+    dependencies: acceptedVersionSources(versions),
     holderDependencies,
     ...(roomContext ? { room: roomContext.holder } : {}),
   };

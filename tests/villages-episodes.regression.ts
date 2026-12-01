@@ -34,6 +34,7 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { emptyPlaceRegistry } from "../packages/villages/src/server/domain/rules/places.js";
+import { projectEpisodeRecall } from "../packages/villages/src/server/domain/rules/episode-recall.js";
 import {
   encodeContinuityPages,
   decodeContinuityPages,
@@ -212,11 +213,11 @@ await runCase("episodes/offstage-context", async () => {
       };
       reference.segments.push({
         ...reference.segments[0],
-        id: "local-words",
+        id: "derived-words",
         speakerId: "leo",
         name: "Leo",
         kind: "dialogue",
-        content: "This is ordinary local conversation.",
+        content: "I heard about a SECRET GARDEN.",
       });
       const snapshot = continuityKnowledge(known, "world", reference.id),
         origin = state.episodes.records[0].grounding[0];
@@ -230,6 +231,17 @@ await runCase("episodes/offstage-context", async () => {
       state.episodes = appendEpisode(state.episodes, reference, "world");
       assertContinuityRetention(state.continuity, state.episodes);
       const saved = state.episodes.records.at(-1)!;
+      const later = episode("retelling", "Anything new?", "Somebody here is looking for a secret garden.");
+      const independent = episode("ordinary", "Hello.", "This is ordinary local conversation.");
+      for (const next of [later, independent]) {
+        next.actors = reference.actors.filter(({ id }) => id !== "mara");
+        next.segments[0] = { ...next.segments[0], speakerId: "leo", name: "Leo", heardBy: ["player", "leo"] };
+      }
+      later.holderDependencies = {
+        [continuityHolderKey(player)]: { [later.segments[0].id]: [episodeUnit(saved, "derived-words")] },
+      };
+      state.episodes = appendEpisode(state.episodes, later, "world");
+      state.episodes = appendEpisode(state.episodes, independent, "world");
       if (!present)
         assert.equal(
           projectActorEpisode(saved, state.continuity, mara, state.episodes),
@@ -259,11 +271,33 @@ await runCase("episodes/offstage-context", async () => {
           "unused offstage context is still governed by Correct and Forget",
         );
         assert(
-          view.segments.some((line) => line.text === "This is ordinary local conversation."),
+          projectActorEpisode(saved, changed, player, state.episodes)?.segments.some(
+            (line) => line.text === "I heard about a SECRET GARDEN.",
+          ),
+          "the Player's historical witness projection retains words they actually heard",
+        );
+        assert(
+          projectGmEpisode(state.episodes.records.at(-1)!, changed, [player, leo], state.episodes)?.segments.some(
+            (line) => line.text === "This is ordinary local conversation.",
+          ),
           "unaffected residents retain what they actually heard",
         );
         const selected = selectEpisodeHistory(state.episodes, changed, [player, leo], "SECRET GARDEN", 100000);
         assert(!JSON.stringify(selected).includes("SECRET GARDEN"));
+        let alias = 0;
+        const recall = projectEpisodeRecall(
+          { ...state, continuity: changed },
+          saved,
+          view,
+          [player, leo],
+          [player, leo],
+          new Map(),
+          () => `h:${++alias}`,
+        );
+        assert(!Object.values(recall.sources).some(({ unitId }) => unitId === "derived-words"));
+        assert(!Object.values(recall.provenance).flat().includes(episodeUnit(saved, "derived-words")));
+        const recalledLater = projectGmEpisode(state.episodes.records.at(-2)!, changed, [player, leo], state.episodes);
+        assert(!recalledLater?.segments.length, "the correction follows generated retellings across holders");
         const encoded = encodeContinuityPages(
           { continuity: changed, episodes: state.episodes, worldPlaces: emptyPlaceRegistry(), mailbox: emptyMailbox() },
           memoryHash("world").slice(0, 32),
@@ -277,7 +311,7 @@ await runCase("episodes/offstage-context", async () => {
         assert(
           !JSON.stringify(
             projectGmEpisode(
-              cold.value.episodes.records.at(-1)!,
+              cold.value.episodes.records.find(({ id }) => id === saved.id)!,
               cold.value.continuity,
               [player, leo],
               cold.value.episodes,

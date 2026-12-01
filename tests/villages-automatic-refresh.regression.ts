@@ -492,7 +492,7 @@ async function main() {
     );
     await assert.rejects(
       () => updateVillageVenue("rosa-home", { presentation: { x: 0.8, y: 0.8 } }),
-      /Project, natural gameplay, or REPAIR/u,
+      /Physical changes use gameplay or REPAIR/u,
     );
     const decideAsResident = (approved: boolean) =>
       mutateVillageState((state) => {

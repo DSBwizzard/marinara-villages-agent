@@ -10,7 +10,7 @@ import { managerResidentSprite } from "../../domain/rules/sprite-manager-model.j
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { cardCharacters } from "../../domain/rules/visitors.js";
 import { conflict } from "../../domain/rules/errors.js";
-import { completeOpeningGathering } from "../../domain/rules/opening-project.js";
+import { completeOpeningGathering } from "../../domain/rules/opening-gathering.js";
 import { recordClosedRelationshipScene } from "../../domain/rules/continuity-library.js";
 import { recordSceneFollowup } from "../../domain/rules/activity-followup.js";
 import { completeVisitorIntroduction, PROFESSOR_MARI_ID } from "../../domain/rules/visitor-introduction.js";

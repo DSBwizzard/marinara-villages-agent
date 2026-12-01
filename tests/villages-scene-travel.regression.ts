@@ -180,7 +180,7 @@ for (const scenario of [
       if (calls === 1) {
         const prompt = messages.map(({ content }) => content).join("\n");
         assert.match(prompt, /Visit invitations available.*Willow Hotel/);
-        assert.match(prompt, /copy its listed number and write \[action N\]/);
+        assert.match(prompt, /write \[action N\].*natural spoken words/);
         assert.match(prompt, /A group invitation must include the player/);
       }
       if (follow) {
@@ -504,21 +504,16 @@ for (const scenario of [
           "walk-out",
           scenario === "departure-rejected" ? departure : walk,
         );
-        const crossingBlocked = scenario === "crossing-rejected";
-        assert.equal(local.statusCode, crossingBlocked ? 200 : 502, local.body);
+        assert.equal(local.statusCode, 502, scenario + ": " + local.body);
         const recovered = await getActive();
         const source = recovered.json().session;
         assert.equal(source.id, before.id);
         assert.equal(source.zoneId, before.zoneId);
         assert.equal(source.status, "active");
         assert.equal(calls, 1);
-        assert.equal(source.latestTurn.published, crossingBlocked);
-        assert.equal(host.scene().submissions[0].acceptance.status, crossingBlocked ? "applied" : "abandoned");
-        if (crossingBlocked)
-          assert.deepEqual(
-            local.json().session.lines.map(({ content }: { content: string }) => content),
-            ["The crossing didn't go through."],
-          );
+        assert.equal(source.latestTurn.published, false);
+        assert.equal(host.scene().submissions[0].acceptance.status, "held");
+        assert(!recovered.body.includes("The crossing didn't go through."));
         assert(!host.scene().navigationReceipts?.length);
         assert(!recovered.body.includes("You step out of the Mill."));
         return;

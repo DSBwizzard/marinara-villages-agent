@@ -1,5 +1,6 @@
 import type { CapabilityRuntimeHost } from "@marinara-engine/shared";
 import { randomUUID } from "node:crypto";
+import { createLocalRecall } from "../adapters/models/local-recall.js";
 import { prepareIntroductionVisitor } from "../features/world/visitor-introduction.js";
 import { activationScope, bindActivationService } from "../adapters/engine/activation-scope.js";
 import { villagesAgentConnectionId, villagesAgentImageConnectionId } from "../adapters/engine/agent-config.js";
@@ -443,7 +444,9 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     villagesConnectionIdFor,
     completeWithRoom,
   });
+  const rankRecall = createLocalRecall(async () => (next.embeddingsFor ? next.embeddingsFor(null) : next.embeddings));
   const personalMail = createSocialMail({
+    rankRecall,
     withWork: withRepairWork,
     withVillageSceneAcceptance,
     readVillageSnapshot,
@@ -507,6 +510,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
 
   const releaseSceneWriting = configureSceneWriting(
     createSceneWriting({
+      rankRecall,
       venueCheckpoint,
       venueSavedCheckpoint,
       readEffectiveVillagerCard,

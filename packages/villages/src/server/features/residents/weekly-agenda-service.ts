@@ -19,7 +19,6 @@ import {
 } from "../../domain/rules/agenda-flexibility.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
 import { asRecord } from "../../domain/rules/coerce.js";
-import { continuityPreparationContext } from "../../domain/rules/continuity-library.js";
 import {
   RoutineResponseError,
   starterAgendaBase,
@@ -153,7 +152,6 @@ function captureWeek(state: VillageState, today: Date, start: Date, characterId?
           facts: [
             admissionLoreContext(state.worldName, [resident.admission]),
             resident.admission?.startingSituation ?? "",
-            ...continuityPreparationContext(state, resident.characterId, today.toISOString()).circumstances,
           ]
             .filter(Boolean)
             .slice(0, 6)

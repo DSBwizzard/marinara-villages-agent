@@ -86,6 +86,7 @@ import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { ContinuityEvidence } from "../../domain/models/continuity-model.js";
 
 export interface SceneWritingPorts {
+  rankRecall?: ReturnType<typeof import("../../adapters/models/local-recall.js").createLocalRecall>;
   venueCheckpoint?: typeof import("../../jobs/venue-coordinator.js").venueCheckpoint;
   venueSavedCheckpoint?: typeof import("../../jobs/venue-coordinator.js").venueSavedCheckpoint;
   readEffectiveVillagerCard: typeof import("../../adapters/engine/catalog.js").readEffectiveVillagerCard;
@@ -114,6 +115,7 @@ type Request = SceneWritingRequest;
 
 /** One GM purchase. Existing operation checkpoints own the exact fit and purchased reply through recovery. */
 export function createSceneWriting({
+  rankRecall,
   venueCheckpoint = async (_stage, work) => work(),
   venueSavedCheckpoint,
   readEffectiveVillagerCard,
@@ -246,17 +248,21 @@ export function createSceneWriting({
       contactNeighbors(venue, "exterior", scene).some((id) =>
         scene.sceneAttendance?.layout?.some((zone) => zone.id === id && zone.kind === "public"),
       );
-    const context = narrationContinuityContext(
-      authority,
-      scene,
-      venue,
-      venueOperationId(),
-      input,
-      villageNow(authority.clock?.advanceMs ?? 0).toISOString(),
-      true,
-      tagged,
-      rememberFor,
-    );
+    const capturedAt = villageNow(authority.clock?.advanceMs ?? 0).toISOString();
+    const buildContext = (recall?: import("../../domain/rules/recall-priority.js").RecallPriority) =>
+      narrationContinuityContext(
+        authority,
+        scene,
+        venue,
+        venueOperationId(),
+        input,
+        capturedAt,
+        true,
+        tagged,
+        rememberFor,
+        recall,
+      );
+    const context = rankRecall ? await rankRecall(input, buildContext, signal) : buildContext();
     let loreInspection: LoreInspection | undefined;
     let loreRequirements: number[][][] = [];
     const [lore, model] = await Promise.all([
@@ -679,11 +685,10 @@ export function createSceneWriting({
               {
                 evidenceId: "native-access",
                 text: narrationAccessPrompt(access, scene.placeId, localVisitZones, !tagged && !nativeCommands),
-                ...(!canInviteForVisit ? { optional: "memory" as const } : {}),
               },
             ]
           : []),
-        ...(housing ? [{ evidenceId: "native-housing", text: housing, optional: "memory" as const }] : []),
+        ...(housing ? [{ evidenceId: "native-housing", text: housing }] : []),
         ...(places.length
           ? [{ evidenceId: "native-places", text: narrationPlacePrompt(places), optional: "memory" as const }]
           : []),
@@ -742,7 +747,7 @@ export function createSceneWriting({
               },
             ]
           : []),
-        ...(!scene.visitorIntroduction && !nativeCommands && openOffers.length
+        ...(!scene.visitorIntroduction && openOffers.length
           ? [{ text: SCENE_OFFER_DECISION, requiresEvidence: [openOffers] }]
           : []),
       ],

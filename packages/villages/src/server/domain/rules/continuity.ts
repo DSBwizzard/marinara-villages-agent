@@ -156,6 +156,14 @@ export const continuitySourceUnit = (source: ContinuityEvidence) =>
         source.fingerprint,
         ...(source.range ? [source.range.start, source.range.end] : []),
       ]);
+export function acceptedVersionSources(versions: readonly ContinuityVersion[]) {
+  return Object.fromEntries(
+    versions.map((version) => [
+      "version:" + version.id,
+      [...new Set(version.sources.filter((source) => source.kind !== "self").map(continuitySourceUnit))],
+    ]),
+  );
+}
 const unit = continuitySourceUnit;
 const same = (a: unknown, b: unknown) => memoryHash(a) === memoryHash(b);
 export const continuityRootId = (seed: string, operationId: string) =>

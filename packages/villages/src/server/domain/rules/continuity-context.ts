@@ -9,15 +9,13 @@ import {
   continuityHolderKey,
   continuityKnowledge,
   continuityProtectionFingerprint,
-  continuityProtectionUnits,
   continuitySourceUnit,
-  continuityViews,
 } from "./continuity.js";
-import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { selectEpisodeHistory } from "./episodes.js";
 import { projectEpisodeRecall } from "./episode-recall.js";
-import { relationshipAttitudes, selectActorContinuity } from "./continuity-retrieval.js";
+import { generationActorViews, relationshipAttitudes, selectActorContinuity } from "./continuity-retrieval.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
+import type { RecallPriority } from "./recall-priority.js";
 
 export const continuityContextScopeKey = (holders: (ContinuityHolder | { id: string; incarnation: string })[]) =>
   memoryHash(
@@ -47,6 +45,7 @@ export function captureContinuityContext(
   query: string,
   at: string,
   scope?: { placeId: string; zoneId: string },
+  recall?: RecallPriority,
 ): ContinuityCapture {
   memoryRequire(
     actorIds.length > 0 && actorIds.length <= 5 && new Set(actorIds).size === actorIds.length,
@@ -55,21 +54,15 @@ export function captureContinuityContext(
   const actors = actorIds.map((id) => continuityActor(state, id));
   memoryRequire(actors.every(Boolean), "continuity context actor is unavailable");
   const holders = actors.filter((actor) => actor !== undefined),
-    views = holders.flatMap((holder) =>
-      continuityViews(
-        state.continuity,
-        holder,
-        at,
-        continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
-      ),
-    ),
+    views = generationActorViews(state.continuity, state.episodes, holders, at),
     selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
       query,
       bytes: 24000,
       requiredIds: [...nativeCircumstanceRoots(state, at, views, scope)],
       identity: (id) => continuityActor(state, id),
+      recall,
     }),
-    history = selectEpisodeHistory(state.episodes, state.continuity, holders, query, 12000),
+    history = selectEpisodeHistory(state.episodes, state.continuity, holders, query, 12000, undefined, recall),
     historical: Record<string, ContinuityEvidence> = {},
     provenance: Record<string, string[]> = {},
     sourceEpisodes = new Set<string>();

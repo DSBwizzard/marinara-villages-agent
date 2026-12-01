@@ -15,9 +15,6 @@ export function renderHousingRequestsPage(ports: HousingRequestsPagePorts) {
     : ports.snapshot;
   return (
     <div className={`${ELEMENT_TAG}-overlay`}>
-      <div className={`${ELEMENT_TAG}-overlay-head`}>
-        <h2 className={`${ELEMENT_TAG}-panel-title`}>Housing Requests</h2>
-      </div>
       {venueId ? (
         <div className={`${ELEMENT_TAG}-row`}>
           <strong>{snapshot.settings.venues.find((venue) => venue.id === venueId)?.name ?? "Venue unavailable"}</strong>
@@ -26,7 +23,7 @@ export function renderHousingRequestsPage(ports: HousingRequestsPagePorts) {
           </button>
         </div>
       ) : null}
-      <h3 className={`${ELEMENT_TAG}-panel-title`}>Resident move requests</h3>
+      <h2 className={`${ELEMENT_TAG}-panel-title`}>Resident move requests</h2>
       {snapshot.residences.filter((entry) => entry.status !== "current").length === 0 ? (
         <p className={`${ELEMENT_TAG}-hint`}>No moves pending.</p>
       ) : (

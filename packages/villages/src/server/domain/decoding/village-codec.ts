@@ -44,7 +44,7 @@ import { readEpisodes } from "./episode-codec.js";
 import { emptyContinuity } from "../rules/continuity.js";
 import { emptyEpisodes } from "../rules/episodes.js";
 import { coerceVillageNarrationStyle, defaultVillageNarrationStyle } from "../rules/narration-style.js";
-import { readOpening } from "../rules/opening-project.js";
+import { readOpening } from "../rules/opening-gathering.js";
 import { coerceRoutineProfile, influenceSettings } from "../rules/owned-routine.js";
 import { coercePlayerBackground } from "../rules/player-background.js";
 import {

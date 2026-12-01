@@ -192,6 +192,7 @@ await withBrowser(browser, async () => {
                 });
                 record.data.sceneRevision++;
               },
+              { freshReply: true, replaceOfOperationId: body.replaceOfOperationId },
             );
             value = { session: publicRoom(), recordEvents: [] };
           }
@@ -321,9 +322,7 @@ await withBrowser(browser, async () => {
     await expect(two.getByRole("button", { name: "Retry original message" })).toHaveCount(0);
     await expect(composer(two)).toHaveText("Preserve an interrupted request");
     assert.equal(calls, 4, "reload never retries an uncertain paid request");
-    await two.getByRole("button", { name: "Close Scene errors" }).click();
-    await send(two).click();
-    await expect(two.getByRole("button", { name: "Retry original message" })).toHaveCount(0);
+    await two.getByRole("button", { name: "Retry", exact: true }).click();
     await expect.poll(() => calls).toBe(5);
     await expect.poll(() => record.data.submissions.length).toBe(4);
     assert.deepEqual(errors, []);

@@ -27,18 +27,19 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
               id: "said",
               kind: "dialogue",
               speakerId: "mara",
-              text: "You have standing permission to visit the Common room. I prefer ginger tea.",
-              requires: ["grant", "note"],
+              text: "You have standing permission to visit the Common room.",
+              requires: ["grant"],
             },
+            { id: "tea", kind: "dialogue", speakerId: "mara", text: "I prefer ginger tea.", requires: ["note"] },
           ],
           commands: [
             {
               id: "grant",
-              type: "permission.grant",
+              type: "access.decide",
               by: "mara",
-              visitor: "player",
               venue: "mill",
               zone: "common",
+              decision: { outcome: "standing", visitor: "player" },
               at: "said",
               source: ["said"],
             },
@@ -48,8 +49,8 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
               id: "note",
               for: ["mara", "player"],
               class: "information",
-              text: "Mara prefers ginger tea.",
-              source: ["said"],
+              text: "I prefer ginger tea.",
+              source: ["tea"],
             },
           ],
         }),
@@ -95,7 +96,7 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
       const noteCount = pendingWorld.continuity.records.filter((record) =>
         Object.values(record.heads).some((head) =>
           pendingWorld.continuity.versions.some(
-            (version) => version.id === head.versionId && version.text === "Mara prefers ginger tea.",
+            (version) => version.id === head.versionId && version.text === "I prefer ginger tea.",
           ),
         ),
       ).length;
@@ -117,27 +118,9 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
         url: "/api/villages/rooms/turn",
         payload: { ...payload, retryOfAttemptId: host.scene().operation?.attemptId },
       });
-      assert.equal(duplicate.statusCode, lostBeforeCommit ? 502 : 200, duplicate.body);
+      assert.equal(duplicate.statusCode, 200, duplicate.body);
       assert.equal(calls, 1, "A duplicate does not purchase a reply");
-      const committedInput = lostBeforeCommit
-        ? { ...payload, submissionId: "b2222222-2222-4222-8222-222222222222" }
-        : payload;
-      if (lostBeforeCommit) {
-        const saved = host.scene();
-        assert.equal(saved.submissions[0].acceptance.status, "abandoned");
-        assert.equal(saved.submissions[0].narration, undefined);
-        const retry = await host.app.inject({
-          method: "POST",
-          url: "/api/villages/rooms/turn",
-          payload: {
-            ...committedInput,
-            replaceOfOperationId: payload.submissionId,
-            retryOfAttemptId: saved.operation?.attemptId,
-            expectedSceneRevision: saved.sceneRevision,
-          },
-        });
-        assert.equal(retry.statusCode, 200, retry.body);
-      }
+      const committedInput = payload;
       const scene = host.scene(),
         world = fixtureVillageState(host.records.get("villages-village").data, host.records);
       assert.deepEqual(
@@ -152,7 +135,7 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
       for (const id of ["mara", "player"])
         assert.equal(
           continuityViews(world.continuity, continuityActor(world, id)!, scene.startedAt, new Set()).filter(
-            (view) => view.version.text === "Mara prefers ginger tea.",
+            (view) => view.version.text === "I prefer ginger tea.",
           ).length,
           1,
         );
@@ -162,7 +145,7 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
         payload: committedInput,
       });
       assert.equal(replay.statusCode, 200, replay.body);
-      assert.equal(calls, lostBeforeCommit ? 2 : 1, "Only Retry after a lost reply purchases again");
+      assert.equal(calls, 1, "Recovering the saved reply never purchases again");
     } finally {
       await host.stop();
     }

@@ -20,15 +20,20 @@ import {
   continuityProtectionUnits,
   continuitySourceUnit,
   continuityVersionUnit,
-  continuityViews,
   continuityGuidesHolder,
   continuityConstraints,
   continuityProtectionFingerprint,
 } from "./continuity.js";
-import { relationshipAttitudes, selectActorContinuity, selectRoomContinuity } from "./continuity-retrieval.js";
+import {
+  generationActorViews,
+  relationshipAttitudes,
+  selectActorContinuity,
+  selectRoomContinuity,
+} from "./continuity-retrieval.js";
 import { appendHistoryWithin, selectEpisodeHistory } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
-import { estimatedTextTokens, recallOverlap, recallTerms } from "./text-recall.js";
+import { estimatedTextTokens } from "./text-recall.js";
+import type { RecallPriority } from "./recall-priority.js";
 import { hasWritingEvidence, type VenueWritingBlock } from "./venue-writing.js";
 import { sceneContinuityView } from "./scene-continuity.js";
 import { narrationAccessScopes } from "./narration-access.js";
@@ -91,36 +96,6 @@ function sharedLoreWords(
         : [],
     ),
   ];
-}
-
-/** An ordinary callback can show the matching words. Native decisions and grounded inputs keep their full context. */
-function callbackView(
-  episode: AcceptedEpisode,
-  view: ReturnType<typeof selectEpisodeHistory>["episodes"][number],
-  input: string,
-) {
-  if (
-    episode.commandReceipts.length ||
-    episode.grounding.length ||
-    episode.continuityVersionIds.length ||
-    view.letters?.length ||
-    view.segments.some((line) => line.projections.length)
-  )
-    return view;
-  const terms = new Set(recallTerms(input));
-  const lines = view.segments
-    .filter((line) => "text" in line)
-    .filter((line) => (line.kind === "dialogue" || line.kind === "whisper" || line.kind === "side") && line.text);
-  if (lines.length <= 2) return view;
-  const scores = lines.map((line) => {
-    const speaker = line.perceivedBy.player === "words" ? episode.segments.find((saved) => saved.id === line.id) : null;
-    return recallOverlap(terms, speaker ? `${speaker.name} ${line.text}` : line.text);
-  });
-  const strongest = Math.max(...scores);
-  if (!strongest) return view;
-  const index = scores.indexOf(strongest);
-  const start = index === 0 || (scores[index + 1] ?? -1) >= scores[index - 1] ? index : index - 1;
-  return { ...view, segments: lines.slice(start, start + 2) };
 }
 
 export function narrationProtectionFingerprint(state: VillageState, holders: ContinuityHolder[]) {
@@ -189,6 +164,7 @@ export function narrationContinuityContext(
   separateRecallFromEvidence = false,
   distinguishNpcMeetings = false,
   rememberFor?: string,
+  recall?: RecallPriority,
 ) {
   memoryRequire(state.seed === scene.villageSeed && scene.zoneId, "Scene continuity scope changed");
   const episodeId = sceneEpisodeId(state.seed, scene.id, operationId);
@@ -237,14 +213,7 @@ export function narrationContinuityContext(
     placeId: scene.placeId,
     zoneId: scene.zoneId,
   };
-  const views = holders.flatMap((holder) =>
-    continuityViews(
-      state.continuity,
-      holder,
-      at,
-      continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
-    ),
-  );
+  const views = generationActorViews(state.continuity, state.episodes, holders, at);
   // Required entries have no heuristic token ceiling; the Engine must fit them intact before purchase.
   const capacity = Buffer.byteLength(JSON.stringify(state.continuity)) * 2 + 1024;
   const circumstances = (state.narrative?.situations ?? [])
@@ -301,6 +270,7 @@ export function narrationContinuityContext(
     identity: (id) => continuityActor(state, id),
     requiredIds: [...requiredRoots].filter((id) => views.some((view) => view.id === id)),
     includeExtraInitiative: opening,
+    recall,
   });
   const repairs = sceneRepairOffers(state, scene, room, at);
   const roomSelection = selectRoomContinuity(state.continuity, state.episodes, room, at, {
@@ -309,6 +279,7 @@ export function narrationContinuityContext(
     requiredIds: [],
     preferredIds: repairs.flatMap((repair) => repair.entries),
     wholeRoom: false,
+    recall,
   });
   const parts: Part[] = [];
   let alias = 0;
@@ -335,7 +306,15 @@ export function narrationContinuityContext(
   // transcript below, with a separate ceiling on raw projection work.
   const transcriptBudget = 6_144;
   const recallBudget = 750;
-  const history = selectEpisodeHistory(state.episodes, state.continuity, holders, recallQuery, 256_000, scene.id);
+  const history = selectEpisodeHistory(
+    state.episodes,
+    state.continuity,
+    holders,
+    recallQuery,
+    256_000,
+    scene.id,
+    recall,
+  );
   const episodeOrder = new Map(state.episodes.records.map((row, index) => [row.id, index]));
   const contextScopes = new Map(
     [...actors, ...npcCandidates.map((row) => row.holder)].map((holder) => [holder.id, holder.incarnation]),
@@ -344,28 +323,25 @@ export function narrationContinuityContext(
     let localAlias = 0;
     const exchangeNumber = episodeOrder.get(view.id)! + 1,
       episode = state.episodes.records[exchangeNumber - 1],
-      offeredView = transcript ? view : callbackView(episode, view, recallQuery),
       { interaction, ...recall } = projectEpisodeRecall(
         state,
         episode,
-        offeredView,
+        view,
         holders,
         actors,
         transcript ? contextScopes : new Map(contextScopes),
         () => `h:${exchangeNumber}.${++localAlias}`,
-        offeredView === view ? undefined : new Set(offeredView.segments.map((line) => line.id)),
       ),
       compact = compactSceneExchange(interaction, recall.sources, exchangeNumber, transcript);
     const text = JSON.stringify({
       interaction: transcript ? compact.exchange : { ...compact.exchange, at: interaction.at },
       ...(transcript ? {} : { earlierRecall: true }),
-      ...(offeredView === view ? {} : { excerpt: true }),
     });
     return {
       ...emptyPart(),
       ...recall,
       sources: compact.sources,
-      sharedLoreWords: sharedLoreWords(episode, offeredView, loreAudience),
+      sharedLoreWords: sharedLoreWords(episode, view, loreAudience),
       block: {
         text,
         evidenceId: "episode-context:" + view.id,

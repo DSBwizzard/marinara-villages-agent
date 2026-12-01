@@ -32,6 +32,7 @@ import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.j
 import { findCardCharacter, knownCardCharacters } from "../../domain/rules/visitors.js";
 
 export interface SocialMailPorts {
+  rankRecall?: ReturnType<typeof import("../../adapters/models/local-recall.js").createLocalRecall>;
   withWork: typeof import("../../adapters/storage/repair-gate.js").withRepairWork;
   readVillageSnapshot: typeof import("../world/village-store.js").readVillageSnapshot;
   withVillageSceneAcceptance: typeof import("../world/village-store.js").withVillageSceneAcceptance;
@@ -80,7 +81,7 @@ const MAIL_DIRECTION =
   " " +
   RELATIONSHIP_KEEP +
   " For a letter’s scored change, for must contain only its Villager owner. Put a change in attraction from the player’s letter in incoming.keep with the letter and self as sources. " +
-  ' Meaningful lasting developments use the common keep schema: {id?,for:[actor IDs],text?,source:["letter"|"self"|supplied h:N],replace?,class?:"experience|information|perspective|desire|motivation|commitment|open-matter",owner?,about?:[actor IDs],parent?,facet?:"reason|attention|approach|connection|stance|expectation|concern|boundary",current?,retire?:"fulfilled|withdrawn|ended"|null,offer?:{proposer,participants:[actor IDs]},accept?:actor ID,closeOffer?:{by,reason:"refused|withdrawn"},protection?:{roots:[supplied IDs],disposition:"clear|conflict|uncertain"},requires?:[effect IDs],independent?:true}. Labels are unique ASCII identifiers up to48 characters. One complete meaning/conditions/terms in text, max2400 UTF-8 bytes; do not repeat it in metadata. Desires, motives, perspectives and unilateral commitments belong to owner, initially among for. for lists actual knowers; learning another person\'s wish never makes it yours. Meaningful shared writing uses one keep for writer and reader. Reader learning happens only at reading. letter means the current corresponding incoming/reply text. self can establish only that portrayed non-player writer/reader\'s own private state, never Player decisions or another person\'s knowledge. Actual written offers/acceptance/refusal/withdrawal require the deciding author among for; silence/politeness is not consent. An unchanged valid offer can be accepted later; qualifications require a new offer. Native Projects remain outside this contract. Reply replace:"incoming:<keep label>" refers only to an accepted meaning from this same incoming letter. Otherwise replace only a supplied entry. Keep complete terms once; omit keep text when inheriting unchanged terms. Screen all consequential keeps against supplied protections; only clear may proceed. Never restore forgotten meaning or bypass corrections through paraphrase, self or an old letter. List every keep required by asserted successful fiction in the corresponding requires; only genuinely independent optional effects may use independent:true. Never promise lasting retention without its keep. Ordinary correspondence needs no keep.';
+  ' Meaningful lasting developments use the common keep schema: {id?,for:[actor IDs],text?,source:["letter"|"self"|supplied h:N],replace?,class?:"experience|information|perspective|desire|motivation|commitment|open-matter",owner?,about?:[actor IDs],parent?,facet?:"reason|attention|approach|connection|stance|expectation|concern|boundary",current?,retire?:"fulfilled|withdrawn|ended"|null,offer?:{proposer,participants:[actor IDs]},accept?:actor ID,closeOffer?:{by,reason:"refused|withdrawn"},protection?:{roots:[supplied IDs],disposition:"clear|conflict|uncertain"},requires?:[effect IDs],independent?:true}. Labels are unique ASCII identifiers up to48 characters. One complete meaning/conditions/terms in text, max2400 UTF-8 bytes; do not repeat it in metadata. Desires, motives, perspectives and unilateral commitments belong to owner, initially among for. for lists actual knowers; learning another person\'s wish never makes it yours. Meaningful shared writing uses one keep for writer and reader. Reader learning happens only at reading. letter means the current corresponding incoming/reply text. self can establish only that portrayed non-player writer/reader\'s own private state, never Player decisions or another person\'s knowledge. Actual written offers/acceptance/refusal/withdrawal require the deciding author among for; silence/politeness is not consent. An unchanged valid offer can be accepted later; qualifications require a new offer. Reply replace:"incoming:<keep label>" refers only to an accepted meaning from this same incoming letter. Otherwise replace only a supplied entry. Keep complete terms once; omit keep text when inheriting unchanged terms. Screen all consequential keeps against supplied protections; only clear may proceed. Never restore forgotten meaning or bypass corrections through paraphrase, self or an old letter. List every keep required by asserted successful fiction in the corresponding requires; only genuinely independent optional effects may use independent:true. Never promise lasting retention without its keep. Ordinary correspondence needs no keep.';
 
 function parseReply(
   input: PersonalMailInput,
@@ -145,10 +146,10 @@ export function createSocialMail(ports: SocialMailPorts) {
       token: mailboxLetterIdentity(state, state.mailbox, threadId, message),
     };
   }
-  function makeInput(
+  async function makeInput(
     state: Awaited<ReturnType<SocialMailPorts["readVillageSnapshot"]>>,
     messageId: string,
-  ): PersonalMailInput {
+  ): Promise<PersonalMailInput> {
     const message = state.mailbox.messages[messageId],
       resident = findCardCharacter(state, message.to.id);
     if (
@@ -158,6 +159,10 @@ export function createSocialMail(ports: SocialMailPorts) {
     )
       throw conflict("The original correspondent changed. The saved letter is retained.");
     const player = readPlayerIdentity(state);
+    const at = now(state);
+    const buildCapture = (recall?: import("../../domain/rules/recall-priority.js").RecallPriority) =>
+      captureContinuityContext(state, ["player", resident.characterId], message.text, at, undefined, recall);
+    const capture = ports.rankRecall ? await ports.rankRecall(message.text, buildCapture) : buildCapture();
     return readPersonalMailInput({
       seed: state.seed,
       setupAt: state.setupAt,
@@ -173,7 +178,7 @@ export function createSocialMail(ports: SocialMailPorts) {
         text: message.text,
         requestId: message.requestId,
       },
-      capture: captureContinuityContext(state, ["player", resident.characterId], message.text, now(state)),
+      capture,
       identity:
         venueCardProfile(readEffectiveVillagerCard(resident), player.name) +
         "\n\n" +
@@ -182,7 +187,7 @@ export function createSocialMail(ports: SocialMailPorts) {
   }
   async function admit(state: Awaited<ReturnType<SocialMailPorts["readVillageSnapshot"]>>, messageId: string) {
     try {
-      const input = makeInput(state, messageId);
+      const input = await makeInput(state, messageId);
       await ports.queueBackgroundJob({
         kind: "personal-mail",
         seed: input.seed,

@@ -257,7 +257,14 @@ await runCase("mail-delivery/private-context", () => {
     "private-note",
   );
   assert.equal(acceptMailContinuity(f.state, publication, at).held, false);
-  const next = captureContinuityContext(f.state, ["player", "mara"], "private draft", at),
+  const next = captureContinuityContext(
+      f.state,
+      ["player", "mara"],
+      "something I wrote without sending",
+      at,
+      undefined,
+      (text) => Number(text.includes("private draft")),
+    ),
     outgoing = { id: "generated", at, from: f.exchange.incoming.to, to: f.exchange.incoming.from },
     generated = mailStagePublication(
       next,
@@ -561,7 +568,7 @@ await runCase("mail-delivery/unfitted-head", () => {
         mailStagePublication(
           capture,
           privateMail,
-          "I now prefer a different place.",
+          "I privately prefer the red kettle by the door.",
           "written",
           [
             {

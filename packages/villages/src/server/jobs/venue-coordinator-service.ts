@@ -515,8 +515,12 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
     )
       return true;
     const owner = { id: sceneId, villageSeed };
-    for (const [key, attempt] of Object.entries(operation.attempts)) {
+    const attempts = Object.entries(operation.attempts);
+    for (const [key, attempt] of attempts) {
       if (!key.startsWith("turn:") || attempt.status === "rejected") continue;
+      const lane = key.slice(0, key.indexOf(":", "turn:".length) + 1);
+      if (attempts.some(([other, newer]) => other !== key && other.startsWith(lane) && newer.status === "rejected"))
+        continue;
       if (attempt.status === "complete") return true;
       const signature = JSON.stringify([sceneId, operation.id, operation.sceneRevision, operation.input, key]);
       if (await createSceneResponseReceipts(villagesDocuments()).read(owner, signature)) return true;

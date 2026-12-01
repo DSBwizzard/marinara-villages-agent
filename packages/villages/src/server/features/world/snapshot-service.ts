@@ -8,7 +8,7 @@ import { foundingCompletedIds, foundingReadyForPlay } from "../../domain/rules/f
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { startingHistoryReady } from "../../domain/rules/starting-history.js";
 import { todayAgendasPending } from "../../domain/rules/weekly-agenda.js";
-import { openingView } from "../../domain/rules/opening-project.js";
+import { openingView } from "../../domain/rules/opening-gathering.js";
 import { PROFESSOR_MARI_ID } from "../../domain/rules/visitor-introduction.js";
 import { sceneContinuityView } from "../../domain/rules/scene-continuity.js";
 import { sceneLayoutVenue } from "../../domain/rules/scene-layout.js";

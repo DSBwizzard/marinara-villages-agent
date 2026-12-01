@@ -9,7 +9,7 @@ import {
   openingView,
   openingSceneDirection,
   readOpening,
-} from "../packages/villages/src/server/domain/rules/opening-project.js";
+} from "../packages/villages/src/server/domain/rules/opening-gathering.js";
 for (const count of [1, 2, 3]) {
   const f = fixture(),
     ids = ["a", "b", "c"].slice(0, count);

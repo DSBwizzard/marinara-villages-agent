@@ -65,7 +65,9 @@ retainAuthoredNote(state, "violin", "Reserved promised to repair Alex’s violin
   current: true,
   owner: continuityActor(state, "reserved")!,
 });
-retainAuthoredNote(state, "talk", "Reserved and the player are discussing the violin.", ["reserved"], at);
+retainAuthoredNote(state, "talk", "Reserved and the player are discussing the violin.", ["reserved"], at, {
+  about: ["player", "reserved"],
+});
 retainAuthoredNote(state, "absent-secret", "ABSENT PERSON SECRET", ["absent"], at);
 const old = "Returned the borrowed camera intact.";
 const oldRoot = retainAuthoredNote(state, "camera", old, ["outgoing"], at);

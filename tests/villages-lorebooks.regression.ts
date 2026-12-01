@@ -770,9 +770,7 @@ async function main() {
           /Low: expendable background|primary history match|secondary history match/,
         );
         return {
-          content: JSON.stringify({
-            segments: [{ kind: "narration", text: "The harbor is quiet." }],
-          }),
+          content: "Narration: The harbor is quiet.",
           finishReason: "stop",
         };
       },

@@ -697,10 +697,10 @@ await test("wish-follow", async (f) => {
 await test("fitted-knowledge", async (f) => {
   await f.send(memory);
   const first = await f.send(refusal, "Mara, tell me about the ginger tea you keep in the mill.");
-  assert.match(f.prompts[1], /keeps ginger tea/);
+  assert.match(f.prompts[1], /keep(?:s)? ginger tea/);
   await f.retry(first);
   assert.equal(f.prompts[1], f.prompts[2]);
-  assert.equal(f.state().continuity.versions.filter((row) => row.text.includes("keeps ginger tea")).length, 2);
+  assert.equal(f.state().continuity.versions.filter((row) => /keep(?:s)? ginger tea/.test(row.text)).length, 2);
 });
 await test("missing-base", async (f) => {
   const first = await f.send();
@@ -765,31 +765,13 @@ await test("checkpoint", async (f) => {
 await test("appointment", async (f) => {
   const offer = "Let's look through maps here tomorrow from noon to one.";
   const date = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
-  const reply = {
-    segments: [
-      { ...alternate.segments[0], text: "Appointment offered.", offerAppointment: true, requires: ["resident-slot"] },
-    ],
-    keep: [
-      {
-        for: ["player", "mara"],
-        about: ["mara"],
-        id: "resident-slot",
-        class: "commitment",
-        text: "Look through maps at The Mill tomorrow from noon to one.",
-        offer: { proposer: "player", participants: ["player", "mara"] },
-        source: [
-          { input: offer, ground: { kind: "spoken", to: ["mara"] }, act: "offer" },
-          { segment: "said", act: "accept" },
-        ],
-        agenda: {
-          actorId: "mara",
-          kind: "offer",
-          activity: "Look through maps",
-          time: { date, startMinute: 720, endMinute: 780, venueId: "mill", zoneId: "common" },
-        },
-      },
-    ],
-  };
+  const reply = () =>
+    "[mara] [appointment]: " +
+    JSON.stringify({
+      activity: "Look through maps",
+      line: "Let's look through the maps tomorrow at noon, right here.",
+      time: { date, startMinute: 720, endMinute: 780, destination: 2 },
+    });
   const first = await f.send(refusal, offer);
   f.responses.push(reply);
   const blockedAlternate = await f.post("/retry", f.body(first));
