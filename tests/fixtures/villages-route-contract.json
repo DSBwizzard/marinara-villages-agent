@@ -197,6 +197,14 @@
     },
     {
       "method": "get",
+      "path": "/rooms/:id/offers"
+    },
+    {
+      "method": "post",
+      "path": "/rooms/:id/offers"
+    },
+    {
+      "method": "get",
       "path": "/rooms/:id/playback"
     },
     {

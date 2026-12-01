@@ -301,6 +301,12 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
       },
     ],
   };
+  raw.segments.push(
+    { id: "sign-result", kind: "narration", text: repaired },
+    { id: "rope-result", kind: "narration", text: "The floor beside the sign is clear." },
+  );
+  raw.keep[0].source = [{ ...observed, segment: "sign-result" }, observed];
+  raw.keep[1].source = [{ ...observed, segment: "rope-result" }, observed];
   for (const variant of [
     "stale",
     "no-link",
@@ -321,9 +327,11 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
     if (variant === "no-link") reply.commands[0].requires = [];
     if (variant === "missing-entry") reply.keep.pop();
     if (variant === "addition") delete reply.keep[0].replace;
-    if (variant === "same-text") reply.keep[0].text = "The sign hangs from one loose bracket.";
+    if (variant === "same-text")
+      reply.keep[0].text = reply.segments.find((s: any) => s.id === "sign-result").text =
+        "The sign hangs from one loose bracket.";
     if (variant === "concealed") reply.keep[0].visibility = "concealed";
-    if (variant === "separate-observation") reply.keep[0].source[0].segment = "glance";
+    if (variant === "separate-observation") reply.keep[0].source[1].segment = "glance";
     if (variant === "unfitted") fitted.repairs = [];
     if (variant === "optional-bad-source") {
       reply.commands[0].independent = true;
@@ -393,9 +401,20 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
   for (const scope of ["same-root", "different-root", "new-root"]) {
     const resurrected: any = structuredClone(correctedRaw);
     const text = "A snapped rope lies beside the sign.";
-    if (scope === "same-root") resurrected.keep[1].text = text;
-    if (scope === "different-root") resurrected.keep[0].text = text;
-    if (scope === "new-root") resurrected.keep.push({ id: "extra", for: "room", text, source: [observed], protection });
+    if (scope === "same-root")
+      resurrected.keep[1].text = resurrected.segments.find((s: any) => s.id === "rope-result").text = text;
+    if (scope === "different-root")
+      resurrected.keep[0].text = resurrected.segments.find((s: any) => s.id === "sign-result").text = text;
+    if (scope === "new-root") {
+      resurrected.segments.push({ id: "extra-result", kind: "narration", text });
+      resurrected.keep.push({
+        id: "extra",
+        for: "room",
+        text,
+        source: [{ ...observed, segment: "extra-result" }, observed],
+        protection,
+      });
+    }
     const refused = acceptNarration(
       corrected,
       { raw: resurrected, readset: correctedReadset, responseDigest: memoryHash(resurrected) },
@@ -502,7 +521,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
       {
         id: "hide",
         kind: "narration",
-        text: "You tuck a letter stamped Juniper beneath the rug.",
+        text: secret,
         requires: ["hidden"],
       },
     ],

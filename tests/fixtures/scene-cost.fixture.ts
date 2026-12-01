@@ -237,7 +237,7 @@ function response(id: SceneCostCase, messages: any[]) {
       about: ["player"],
       current: true,
       text: "I feel more at ease with Player after being listened to.",
-      source: ["self"],
+      source: ["said", "self"],
     },
     cup = {
       id: "cup",
@@ -513,7 +513,10 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
         if (id === "relationship" || id === "combined")
           assert(
             own.some(
-              (row) => row.current && row.version.class === "perspective" && row.version.text.includes("more at ease"),
+              (row) =>
+                row.current &&
+                row.version.class === "perspective" &&
+                episode.segments.some((line) => line.speakerId === actor && line.content === row.version.text),
             ),
           );
         if (id.startsWith("wish-")) {

@@ -148,6 +148,13 @@ function roomDamage() {
     { id: "window", for: "room", replace: window.id, text: "A cracked window.", source: f.raw.commands[0].source },
     { id: "glass", for: "room", text: "Glass shards litter the floor.", source: f.raw.commands[0].source },
   ];
+  for (const keep of f.raw.keep) {
+    f.raw.segments.unshift({ id: keep.id + "-result", kind: "narration", text: keep.text });
+    keep.source = [
+      { segment: keep.id + "-result", perceive: { kind: "seen", by: ["player"] } },
+      ...f.raw.commands[0].source,
+    ];
+  }
   return { ...f, room, window, rug };
 }
 
@@ -169,6 +176,25 @@ await runCase("narration-circumstance/room-damage", () => {
     );
   }
   const f = roomDamage();
+  {
+    const retry = roomDamage();
+    retry.raw.segments.push({ id: "shutter", kind: "narration", text: "A shutter swings loose." });
+    const note = {
+      for: "room",
+      text: "A shutter swings loose.",
+      source: [{ segment: "shutter", perceive: { kind: "seen", by: ["player"] } }],
+      independent: true,
+    };
+    retry.raw.keep.push(
+      { ...note, id: "dependent-note", requires: ["colliding-window"] },
+      { ...note, id: "surviving-note" },
+      { ...retry.raw.keep[0], id: "colliding-window", independent: true },
+    );
+    const accepted = retry.accept();
+    assert(!accepted.held);
+    assert(accepted.acceptedIds.includes("surviving-note"));
+    assert.deepEqual(accepted.rejected.map((row) => row.id).sort(), ["colliding-window", "dependent-note"]);
+  }
   const { roomDamage: recipe, ...facts } = narrationCircumstancePrompt(f.readset.circumstance)!;
   assert.match(recipe ?? "", /roomKeeps/);
   assert.deepEqual(narrationCircumstancePrompt(f.readset.circumstance, false), facts);

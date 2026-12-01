@@ -108,15 +108,16 @@ await runCase("mail-delivery/shared-offer", () => {
   acceptMailExchange(f.state, f.exchange, at);
   assert.equal(f.state.continuity.records.length, 1, "one complete meaning crosses both letters and knowledge scopes");
   assert.equal(f.rows()[0].offer?.state, "offered", "unread acceptance cannot teach the player");
-  assert.equal(f.rows(f.mara)[0].offer?.state, "accepted");
+  assert.equal(f.rows(f.mara)[0].offer?.state, "offered");
   assert.equal(f.state.episodes.records.length, 3);
   assert(f.state.episodes.records.every((episode) => !episode.sceneId && episode.segments.length === 0));
   assert.equal(f.state.mailbox.messages[f.exchange.incoming.id].text, f.exchange.incoming.text);
   f.cold();
   readDeliveredLetter(f.state, f.exchange.incoming.id + ":reply", later);
   f.cold();
-  assert.equal(f.rows()[0].offer?.state, "accepted");
-  assert.equal(f.rows()[0].version.text, terms);
+  assert.equal(f.rows()[0].offer?.state, "offered");
+  assert.equal(f.rows()[0].version.text, f.exchange.incoming.text);
+  assert(f.rows()[0].offer?.contributions.some((event) => event.act === "accept"));
   assert.equal(f.state.continuity.records[0].offer!.events.length, 2);
   const before = structuredClone(f.state);
   readDeliveredLetter(f.state, f.exchange.incoming.id + ":reply", later);
@@ -153,7 +154,7 @@ await runCase("mail-delivery/recovery-time", () => {
     "the frozen reading proof is unchanged",
   );
   recovered.cold();
-  assert.equal(recovered.rows()[0].offer?.state, "accepted");
+  assert.equal(recovered.rows()[0].offer?.state, "offered");
 });
 
 await runCase("mail-delivery/frozen-reading", () => {
@@ -192,7 +193,7 @@ await runCase("mail-delivery/frozen-reading", () => {
   readDeliveredLetter(g.state, g.exchange.incoming.id + ":reply", later);
   assert.equal(
     g.rows()[0].offer?.state,
-    "accepted",
+    "offered",
     "an old author's original writing remains readable after replacement",
   );
   assert.equal(g.rows(continuityActor(g.state, "mara")!).length, 0);
@@ -229,7 +230,7 @@ await runCase("mail-delivery/rollback", () => {
   readDeliveredLetter(f.state, f.exchange.incoming.id + ":reply", later);
   assert.equal(
     f.rows()[0].offer?.state,
-    "accepted",
+    "offered",
     "independent malformed learning does not destroy supported fiction",
   );
 });

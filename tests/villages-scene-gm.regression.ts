@@ -272,7 +272,8 @@ await runCase("packaged-scene/narration-and-speech", async () => {
   let calls = 0;
   host.model.chatComplete = async (messages: { content: string }[]) => {
     calls++;
-    assert.match(messages.at(-1)!.content, /Narration \[actors resident-id\]: .+\n\[resident-id\]: /u);
+    const visible = messages.at(-1)!.content.match(/eligible actors are (\[[^\]]*\])/u);
+    assert(visible && JSON.parse(visible[1]).includes("mara"));
     return {
       finishReason: "stop",
       content: [

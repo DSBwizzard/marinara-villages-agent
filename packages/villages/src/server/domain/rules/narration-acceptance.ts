@@ -693,21 +693,6 @@ export function acceptNarrationContinuity(
     effects.push(effect);
   }
   const damageRoots = new Map<string, string>();
-  // Entries with independent lifetimes need independently witnessed outcomes.
-  const roomOutcomes = new Map<string, string>();
-  for (const effect of effects) {
-    const keep = prepared.get(effect.id);
-    if (!keep?.write.text || keep.write.retire || !keep.write.holders.some((holder) => holder.kind === "room"))
-      continue;
-    if (!keep.roomOutcome) continue;
-    const key = continuitySourceUnit(keep.roomOutcome);
-    const previous = roomOutcomes.get(key);
-    if (previous) {
-      const reason = "separate Room entries need distinct witnessed outcomes";
-      effects.find((entry) => entry.id === previous)!.failure = reason;
-      effect.failure = reason;
-    } else roomOutcomes.set(key, effect.id);
-  }
   for (const effect of effects) {
     const damage = native.damage?.[effect.id];
     if (damage) {
@@ -809,7 +794,16 @@ export function acceptNarrationContinuity(
     ]);
     for (const id of essential)
       for (const required of effects.find((effect) => effect.id === id)?.requires ?? []) essential.add(required);
-    const ordered = selection.acceptedIds.toSorted((a, b) => Number(essential.has(b)) - Number(essential.has(a)));
+    // A tentative write may claim a Room observation only after its prerequisites succeed.
+    const ordered = new Set<string>();
+    const orderWithPrerequisites = (id: string) => {
+      if (ordered.has(id)) return;
+      for (const prerequisite of effects.find((effect) => effect.id === id)!.requires)
+        orderWithPrerequisites(prerequisite);
+      ordered.add(id);
+    };
+    for (const id of selection.acceptedIds.toSorted((a, b) => Number(essential.has(b)) - Number(essential.has(a))))
+      orderWithPrerequisites(id);
     const checked: ContinuityEvidence[] = [];
     for (const id of ordered) {
       const sources = [...(prepared.get(id)?.sources ?? []), ...(native.sources[id] ?? [])];
@@ -823,10 +817,15 @@ export function acceptNarrationContinuity(
       }
     }
     if (failed) continue;
+    const roomOutcomes = new Set<string>();
     for (const id of ordered) {
       const keep = prepared.get(id);
+      const roomOutcome =
+        keep?.write.text && !keep.write.retire && keep.roomOutcome ? continuitySourceUnit(keep.roomOutcome) : undefined;
       try {
         if (keep) {
+          if (roomOutcome)
+            memoryRequire(!roomOutcomes.has(roomOutcome), "separate Room entries need distinct witnessed outcomes");
           let write = keep.write;
           if (
             (readset.decisionBeats || sceneInputComposition(source) !== undefined) &&
@@ -955,10 +954,12 @@ export function acceptNarrationContinuity(
             { ...admission, protectedRoots: [], sources: [evidence], supplied: [] },
           );
         }
+        if (roomOutcome) roomOutcomes.add(roomOutcome);
       } catch (error) {
         effects.find((effect) => effect.id === id)!.failure =
           error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000);
         failed = true;
+        break;
       }
     }
     if (!failed) break;

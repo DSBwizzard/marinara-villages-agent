@@ -334,7 +334,8 @@ await runCase("continuity/cross-scene-offer", () => {
   const accepted = apply(offer.state, write, [yes], "later", "scene-2");
   for (const holder of [player, mara]) {
     const view = rows(accepted, holder)[0];
-    assert.equal(view.offer?.state, "accepted");
+    assert.equal(view.offer?.state, "offered");
+    assert(view.offer?.contributions.some((event) => event.act === "accept" && event.by === "mara"));
     assert.equal(view.version.text, offer.terms, "the full original terms are retained without restatement");
   }
   assert.equal(accepted.records[0].offer?.events[0].sources[0].id, offer.proposal.id);
@@ -869,7 +870,8 @@ await runCase("continuity/offer-privacy", () => {
     "private-yes",
     "scene-2",
   );
-  assert.equal(rows(accepted)[0].offer?.state, "accepted");
+  assert.equal(rows(accepted)[0].offer?.state, "offered");
+  assert(rows(accepted)[0].offer?.contributions.some((event) => event.act === "accept"));
   assert.equal(rows(accepted, player)[0].offer?.state, "offered", "an unheard decision is not disclosed");
 });
 
