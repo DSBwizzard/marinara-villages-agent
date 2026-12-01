@@ -254,16 +254,6 @@ await runCase("npc-admission/tagged-turn", () => {
   }
   const f = fixture(),
     readset = f.publication({}).readset;
-  const raw = decodeTaggedSceneReply(
-    [
-      "Narration: Before crossing.",
-      "Narration!: Someone crosses.",
-      '[command]: {"id":"crossing","type":"move","who":"one","to":"next"}',
-      '[command]: {"id":"bad","type":"appointment","by":"one"}',
-      "Narration: From the new position.",
-    ].join("\n"),
-    readset,
-  ).value!;
   const privateTail = decodeTaggedSceneReply(
     "Narration: You hear rain.\n[keep] [aside]: {\nNarration: This could be an unfinished private note.",
     readset,
