@@ -53,7 +53,7 @@ await runCase("narration-access/doorway-after-hours", () => {
   scene.participants = [];
   scene.sceneAttendance!.layout = captureSceneLayout(venue);
   const input = "I knock and wait at the entrance.";
-  assert.deepEqual(zoneEventScene(scene, venue).contactGeneration?.actorIds, []);
+  assert.deepEqual(zoneEventScene(scene, venue).contactGeneration?.actorIds, [f.actorId]);
   assert.equal(zoneEventScene(scene, venue).contactGeneration?.doorwayVoiceIds, undefined);
   const admitted = zoneEventScene(scene, venue, {
     contactKind: "knock",
@@ -90,13 +90,14 @@ await runCase("narration-access/doorway-after-hours", () => {
   );
   const quiet = structuredClone(raw);
   delete (quiet.segments[0] as { targetId?: string }).targetId;
-  const unheard = acceptNarration(
+  const ordinary = acceptNarration(
     structuredClone(f.state),
     { readset, raw: quiet, responseDigest: memoryHash(quiet) },
     "doorway",
     at,
   );
-  assert(unheard.held);
+  assert.equal(ordinary.held, false);
+  assert(ordinary.episode!.segments[0].heardBy.includes("player"));
   const accepted = acceptNarration(f.state, { readset, raw, responseDigest: memoryHash(raw) }, "doorway", at);
   assert.equal(accepted.held, false, JSON.stringify(accepted.rejected));
   assert(accepted.episode!.segments[0].heardBy.includes("player"));

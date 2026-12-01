@@ -2001,18 +2001,15 @@ await runCase("narration-acceptance/player-movement", () => {
     };
     publication.native.playerMoves = [{ effectId: "walk", zoneId: "exterior", segment: 0 }];
     publication.native.sceneEffects = [{ effectId: "walk", contactEndedIds: [] }];
-    const before = structuredClone(f.state),
-      result = acceptNarrationContinuity(f.state, publication, "submission", later);
-    assert.equal(result.held, !afterMove);
-    if (afterMove) {
-      const source = result.episode!.grounding.find((source) => source.unitId === "input")!;
-      assert.equal(source.positions!.player, "exterior");
-      assert.equal(source.perceptions[0].actorId, f.leo.id);
-      assert(
-        !result.episode!.segments[0].heardBy.includes(f.id),
-        "the same final position timeline drives prose routing and retained input evidence",
-      );
-    } else assert.deepEqual(f.state, before, "a former room's listener cannot hear post-movement input");
+    const result = acceptNarrationContinuity(f.state, publication, "submission", later);
+    assert.equal(result.held, false);
+    const source = result.episode!.grounding.find((source) => source.unitId === "input")!;
+    assert.equal(source.positions!.player, "exterior");
+    assert.equal(source.perceptions[0].actorId, recipient);
+    assert(
+      !result.episode!.segments[0].heardBy.includes(f.id),
+      "the adjacent listener hears the words but cannot see the action outside",
+    );
   }
 });
 

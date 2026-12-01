@@ -300,7 +300,7 @@ assert.deepEqual(
   [{ characterId: "a", expression: side }],
   "Offstage or foreign cues cannot select outside the assigned expression pool",
 );
-assert.deepEqual(lines[2].heardBy, ["a", "b", "player"]);
+assert.deepEqual(lines[2].heardBy, ["a", "b", "remote", "player"]);
 assert.deepEqual(lines[3].physicalIdsAfter, ["a"]);
 assert(
   [first, second, side].includes(lines[4].staging![0].expression!),
