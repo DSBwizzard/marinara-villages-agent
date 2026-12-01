@@ -6,6 +6,7 @@ import { VILLAGE_SHARED_SETTING_RULE } from "./narrative-grounding.js";
 import { RESIDENT_CONTINUITY_RULE } from "./resident-admission.js";
 import { resolveVenueZone } from "./venue-zones.js";
 import { observableRoomDescription } from "./zone-picture.js";
+import { usableRoomObservation } from "./zone-observation.js";
 
 export const DEFAULT_SCENERY_STYLE =
   "Painted storybook illustration, coherent brushwork, soft lighting, and a consistent color palette.";
@@ -90,6 +91,11 @@ export function sceneryCharacterContext(village: VillageState, venue: VillageVen
   );
 }
 
+export function knownExteriorDescription(state: VillageState, venue: VillageVenue) {
+  const exterior = resolveVenueZone(venue, "exterior");
+  return exterior && usableRoomObservation(state, venue.id, exterior) ? exterior.observed?.description : undefined;
+}
+
 export function sceneryImageKey(village: VillageState, venue: VillageVenue, at: string, zoneId = "exterior"): string {
   const zone = resolveVenueZone(venue, zoneId);
   const ownerId = zone?.kind === "personal" ? zone.ownerId : "";
@@ -128,7 +134,7 @@ export function sceneryImageKey(village: VillageState, venue: VillageVenue, at: 
     venue.residentIds,
     venue.workerIds,
     venue.imageContext,
-    zoneId !== "exterior" ? resolveVenueZone(venue, "exterior")?.observed?.description : undefined,
+    zoneId !== "exterior" ? knownExteriorDescription(village, venue) : undefined,
     zone
       ? [
           zone.name,

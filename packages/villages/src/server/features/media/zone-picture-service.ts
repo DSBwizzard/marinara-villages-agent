@@ -127,6 +127,10 @@ export function createZonePictures(
           (observed ? observed.night : zone.picture?.night)?.sourceId !== source.id &&
           !regenerate
         );
+        const corrected = (state: VillageState) =>
+          state.continuity.records.some((record) => Object.keys(record.protection).length);
+        // Earlier artwork prose is safe to reuse only while no source corrections are recorded.
+        const priorAccount = !night && !corrected(village) ? zonePictureBaseline(prior ?? "") : "";
         const freshContext = automatic
           ? !source || regenerate
             ? sceneryImageKey(village, venue, at, zone.id)
@@ -157,6 +161,7 @@ export function createZonePictures(
             current.observed?.context === zone.observed?.context &&
             current.picture?.reference?.id === zone.picture?.reference?.id &&
             current.image?.id === zone.image?.id &&
+            (!priorAccount || !corrected(state)) &&
             found.venue &&
             (automatic
               ? zonePictureContext(state, found.venue, current, instant) === target
@@ -218,10 +223,6 @@ export function createZonePictures(
         } catch {
           problem = "Choose an enabled image connection to update artwork.";
         }
-        // Earlier artwork prose is safe to reuse only while no source corrections are recorded.
-        const priorAccount = village.continuity.records.some((record) => Object.keys(record.protection).length)
-          ? ""
-          : zonePictureBaseline(prior ?? "");
         const prompt = night
           ? [
               "Relight reference 1, the current daytime image of this exact Zone, for nighttime. Keep the identical viewpoint, geometry, architecture, furniture, possessions, colors and art style. Change only illumination, the sky or visible outdoor view through existing openings, and established lamps. Do not add windows, lamps, objects, people or passing weather. Enclosed spaces may retain their established artificial lighting. Honor the complete physical account and standing world rules.",

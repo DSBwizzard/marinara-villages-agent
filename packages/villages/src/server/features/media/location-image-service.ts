@@ -33,6 +33,7 @@ import {
   LOCATION_NEGATIVE_PROMPT,
 } from "../../domain/rules/location-image-rules.js";
 import {
+  knownExteriorDescription,
   sceneryAdmissionContext,
   sceneryCharacterContext,
   sceneryImageKey,
@@ -128,7 +129,7 @@ export function createLocationImages(ports: LocationImagePorts) {
       throw conflict("Choose an image connection that supports references before generating artwork.");
     const referenceImages = reference ? [(await ports.readZonePictureReference!(reference)).dataUrl] : undefined;
     const exterior = targetZone.kind === "exterior";
-    const exteriorContext = resolveVenueZone(found.venue, "exterior")?.observed?.description;
+    const exteriorContext = knownExteriorDescription(village, found.venue);
     let inspection: LoreInspection | undefined;
     const lore = fromObservation
       ? ""
@@ -224,7 +225,7 @@ export function createLocationImages(ports: LocationImagePorts) {
         )
       : livePrompt;
     if (onlyIfEmpty) {
-      const latest = await readVillageState({ memories: fromObservation });
+      const latest = await readVillageState({ memories: true });
       const latestVenue = latest.venues.find((entry) => entry.id === venueId);
       const latestZone = latestVenue && resolveVenueZone(latestVenue, zoneId);
       if (
