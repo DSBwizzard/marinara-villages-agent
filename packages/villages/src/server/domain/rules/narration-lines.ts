@@ -14,6 +14,9 @@ import {
 } from "./npc-participation.js";
 import { settleSceneSpriteCues, type SpriteSelectionContext } from "./sprite-expressions.js";
 
+export const narrationLineId = (episodeId: string, beatId: string) =>
+  "line-" + memoryHash([episodeId, beatId]).slice(0, 32);
+
 /** Bind labels, routing and presentation once, before any source fingerprint or saved episode is authored. */
 export function narrationLines(
   reply: ReturnType<typeof readNarrationReply>,
@@ -31,7 +34,7 @@ export function narrationLines(
   onExpressionRejected?: () => void,
 ) {
   memoryRequire(scene.contactGeneration?.venue, "narration needs its captured routing scope");
-  const ids = reply.segments.map((row) => "line-" + memoryHash([episodeId, row.id]).slice(0, 32));
+  const ids = reply.segments.map((row) => narrationLineId(episodeId, row.id));
   const lines: VenueReplyLine[] = reply.segments.map((row) =>
     row.kind === "narration"
       ? { kind: "narration", speakerId: "__venue_scene__", content: row.text, heardBy: [], staging: row.staging }

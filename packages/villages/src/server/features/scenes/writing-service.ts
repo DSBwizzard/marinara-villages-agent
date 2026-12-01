@@ -419,7 +419,7 @@ export function createSceneWriting({
       ]),
       format: blocksFor([
         scene.visitorIntroduction
-          ? `Write one beat per line. Use [${PROFESSOR_MARI_ID}]: spoken text for every line Mari says to the player. Use Narration: text for an optional visible arrival beat. Put speech on its own speaker line. Use only those lines and optional presentation cues. Omit code fences.`
+          ? `Write one beat per line. Use [${PROFESSOR_MARI_ID}]: spoken text for Mari's dialogue. Mark the first line of her farewell as [${PROFESSOR_MARI_ID}] [farewell]: spoken text. Use Narration: text for an optional visible arrival beat. Omit code fences.`
           : tagged
             ? TAGGED_SCENE_FORMAT
             : nativeCommands
@@ -454,7 +454,18 @@ export function createSceneWriting({
           : "",
         mode === "greet"
           ? scene.visitorIntroduction
-            ? "Professor Mari's first visit has three parts. You write only parts 1 and 3. Part 1: her personalized opening greeting, two to four short spoken sentences about this Village or Venue, with at most one brief observable arrival beat. Greet the player, make a local observation or joke, and stop naturally. Do not introduce the Visitor topic, announce an explanation, hand over to another speaker, or ask the player a question or to explain anything. Part 2: the game inserts prepared dialogue spoken entirely by MARI TO THE PLAYER, beginning with Mari's own 'Wondering why I'm here?' and 'Me too!' This scripted part introduces and explains Visitors; the player only listens. Do not generate, repeat, paraphrase or set up this middle section. Part 3: ONE final ordinary main dialogue segment, never an aside or whisper, containing her personalized farewell, one to three sentences. Let her go look around, make a small callback to the Village or Venue, and say she will be around for another day and can be found for ordinary conversation. She is not leaving the Village yet. Neither generated part introduces or explains Visitors or asks anyone to explain them. Use her existing card's voice: playful, warmly sarcastic, with a small fourth-wall joke. Ground both generated sections in this Village's public name/setting and/or the current Venue's observable entrance. She remembers helping the player found the Village. Use the supplied founding record and current Scene calendar for the actual time since founding; her first visit may be days, months, or years later. A time reference is optional and must match that record. Elapsed time does not establish that the player was absent or what happened in the interval. Do not reveal GM-only player context, private rooms, unseen people or secrets, invent established Village history, repeat a stock joke, end the Scene, move anyone, or propose keeps, commands, offers or lasting changes. Do not supply the player's actions, thoughts or speech."
+            ? "Professor Mari's first visit has three parts. Write only the greeting and the farewell. " +
+              "Greeting: two to four short spoken sentences with a local observation or joke and at most one brief visible arrival beat. " +
+              "Leave Mari engaged with the player. Save any goodbye, plan to go elsewhere, or invitation to find her later for the farewell. " +
+              "The game inserts prepared dialogue spoken entirely by MARI TO THE PLAYER, beginning with 'Anyway, wondering why I'm here?' and 'Me too!' " +
+              "Let the script introduce Visitors and make the transition. The player listens. " +
+              "Farewell: one to three sentences of ordinary speech. Mark its first line with [farewell]. Any following dialogue belongs to the same farewell. " +
+              "Let her go look around, make a small local callback, and say she'll be around for another day and can be found for ordinary conversation. " +
+              "Use her existing card's playful, warmly sarcastic voice with a small fourth-wall joke. Ground both parts in the public Village setting or the current Venue's observable entrance. " +
+              "She remembers helping the player found the Village. Any reference to elapsed time must match the founding record and Scene calendar. " +
+              "Elapsed time does not establish that the player was absent or what happened in the interval. " +
+              "Do not explain the Visitor topic, ask the player a question, reveal GM-only context or unseen details, invent Village history, repeat a stock joke, end the Scene, move anyone, or propose lasting changes. " +
+              "Do not supply the player's actions, thoughts or speech."
             : scene.visitEvent
               ? `Begin a new moment rooted in the current time, Zone and observable circumstances. ${
                   scene.visitEvent === "place"
@@ -736,7 +747,7 @@ export function createSceneWriting({
             ". Keep their actions and speech on this side even if the player addresses a door or window. Leave unseen reactions offscreen. An adjacent resident can answer through a supplied doorway voice path while staying in their Zone.\n"
           : "") +
         (scene.visitorIntroduction
-          ? `Use [${PROFESSOR_MARI_ID}]: text for the greeting and a separate final farewell. The game inserts the tutorial. Give only Mari’s ordinary speech and optional arrival narration or cues.`
+          ? `Start the farewell with [${PROFESSOR_MARI_ID}] [farewell]: text. The game inserts the tutorial before that line. Give only Mari’s ordinary speech and optional arrival narration or cues.`
           : tagged
             ? (groundedEntrance
                 ? "Use a header for every beat, even for narration alone. Write natural prose after the header. Narration [scene]: text is for observable surroundings only, with no people acting or speaking. Narration [actors id]: text is for visible actions by the listed IDs. Keep those tags on marked beats such as Narration! [scene]: text for a lasting Room change. For a crossing or newcomer admission, write Narration!: your prose and put the matching command on the next line. For a returning NPC, write [return supplied-id]: followed by your arrival prose. Admit anyone new before they act or speak, including a passerby. Put all character speech on [speaker-id]: lines. "
@@ -793,9 +804,7 @@ export function createSceneWriting({
       fitted,
       readset: {
         ...readset,
-        ...(scene.visitorIntroduction
-          ? { visitorIntroductionFarewell: true as const }
-          : { sceneFollowing: 2 as const }),
+        ...(scene.visitorIntroduction ? { visitorIntroductionFarewell: 2 as const } : { sceneFollowing: 2 as const }),
         ...(!scene.visitorIntroduction && scene.trespassReaction?.id === venueOperationId()
           ? { automaticTrespass: true as const }
           : {}),

@@ -1,7 +1,8 @@
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { appendSceneInput } from "../../domain/rules/scene-input.js";
 import { applyAcceptedSceneDelta } from "../../domain/rules/scene-delta.js";
-import { appendVisitorIntroductionTutorial } from "../../domain/rules/visitor-introduction.js";
+import { appendVisitorIntroductionTutorial, MARI_FAREWELL_BEAT } from "../../domain/rules/visitor-introduction.js";
+import { narrationLineId } from "../../domain/rules/narration-lines.js";
 import {
   acceptedNarrationEpisode,
   abandonNarration,
@@ -244,10 +245,14 @@ export function createSceneProgress({
           else delete entry.recordEvents;
           entry.acceptance = { status: "applied", rejected: accepted.rejected };
           if (entry.id === "greeting") {
-            appendVisitorIntroductionTutorial(
-              saved,
-              publication?.readset.visitorIntroductionFarewell ? episode.segments.at(-1)!.id : undefined,
-            );
+            const farewellFormat = publication?.readset.visitorIntroductionFarewell;
+            const farewellId =
+              farewellFormat === 2
+                ? narrationLineId(episode.id, MARI_FAREWELL_BEAT)
+                : farewellFormat
+                  ? episode.segments.at(-1)!.id
+                  : undefined;
+            appendVisitorIntroductionTutorial(saved, farewellId);
             if (saved.status === "opening") saved.status = "active";
             delete saved.visitEvent;
           }

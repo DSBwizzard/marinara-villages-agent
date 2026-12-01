@@ -70,18 +70,15 @@ try {
     const prompt = JSON.stringify(messages);
     assert.match(prompt, /Juniper Crossing/);
     assert(prompt.includes(publicVenue.name));
-    assert.match(prompt, /personalized opening greeting/);
     assert.match(prompt, /warmly sarcastic/);
     assert.match(prompt, /GM-only/);
     assert.match(prompt, /prepared dialogue spoken entirely by MARI TO THE PLAYER/);
-    assert.match(prompt, /Do not introduce the Visitor topic/);
-    assert.match(prompt, /Do not generate, repeat, paraphrase or set up this middle section/);
     assert(
       !prompt.includes("player's fixed Visitor explanation") &&
         !prompt.includes("Do not explain the Visitor mechanics yourself"),
     );
-    assert.match(prompt, /ONE final(?: ordinary main)? dialogue segment/);
     assert.match(prompt, /\[__professor_mari__\]: spoken text/);
+    assert.match(prompt, /\[__professor_mari__\] \[farewell\]: spoken text/);
     assert.match(prompt, /Narration: text/);
     assert.doesNotMatch(prompt, /Return one JSON object|Put each lasting proposal/);
     assert.match(prompt, /24 hours after this introduction finishes/);
@@ -96,7 +93,8 @@ try {
       content: [
         "[__professor_mari__]: Juniper Crossing! A village with an entrance this inviting? The interface almost undersold you.",
         '[cue]: {"expression":"playful","look":{"target":"player"}}',
-        "[__professor_mari__]: I'll be exploring Juniper Crossing until tomorrow. Do try the unsupervised dialogue options.",
+        "[__professor_mari__] [farewell]: I'm going to see what the bakers are doing to your economy.",
+        "[__professor_mari__]: I'll be around until tomorrow. Do try the unsupervised dialogue options.",
       ].join("\n"),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
@@ -112,12 +110,16 @@ try {
     ),
   );
   assert.equal(scene.lines[1].id, `${scene.id}-visitors-0`);
-  assert(scene.lines.at(-2).content.includes("unsupervised dialogue options"));
-  assert(scene.lines.at(-1).content.includes("look around the village"));
-  const playbackOrder = scene.lines.map((line: any) => line.id);
-  assert(
-    playbackOrder.indexOf(scene.lines.at(-2).id) > playbackOrder.indexOf(`${scene.id}-visitors-6`),
-    "The live reply places the farewell after the complete fixed explanation",
+  assert.equal(scene.lines[1].content, "Anyway, wondering why I'm here?");
+  assert.equal(scene.lines.at(-4).id, `${scene.id}-visitors-6`);
+  assert.deepEqual(
+    scene.lines.slice(-3).map((line: any) => line.content),
+    [
+      "I'm going to see what the bakers are doing to your economy.",
+      "I'll be around until tomorrow. Do try the unsupervised dialogue options.",
+      "With a little wave, Mari sets off to look around the village.",
+    ],
+    "The live reply places both farewell beats together after the complete fixed explanation",
   );
   assert.equal(server.calls(), 1, "One saved generated opening precedes the fixed tutorial");
   const snapshot = await request("");
@@ -241,7 +243,7 @@ try {
       content: [
         "Narration: Mari pauses by the gate.",
         "[__professor_mari__]: A fresh hello.",
-        "[__professor_mari__]: A fresh farewell. I'll be here another day.",
+        "[__professor_mari__] [farewell]: A fresh farewell. I'll be here another day.",
       ].join("\n"),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
@@ -374,7 +376,7 @@ for (const advanceDays of [0, 60]) {
       return {
         content: [
           "[__professor_mari__]: Juniper Crossing! Good to see the garden.",
-          "[__professor_mari__]: I'll be looking around for another day.",
+          "[__professor_mari__] [farewell]: I'll be looking around for another day.",
         ].join("\n"),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
