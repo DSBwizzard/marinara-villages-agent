@@ -327,6 +327,7 @@ export function createSceneWriting({
         ? sceneVisitOptions(access, scene.placeId, selectedIds, localVisitZones, calendar, venue)
         : [];
     const canInviteForVisit = visitOptions.length > 0;
+    let spoken = 0;
     const composition =
       inputComposition === undefined
         ? undefined
@@ -335,7 +336,9 @@ export function createSceneWriting({
             text: string;
           }>(({ kind, text }) =>
             kind === "say"
-              ? sceneSayPieces(text, Array.isArray(inputComposition)).filter((piece) => piece.text.trim())
+              ? sceneSayPieces(text, Array.isArray(inputComposition))
+                  .filter((piece) => piece.text.trim())
+                  .map((piece) => (piece.kind === "spoken" ? { ...piece, source: { spoken: ++spoken } } : piece))
               : [{ kind: "attempt" as const, text }],
           );
     const movementOptions = residentMovementOptions(
@@ -758,7 +761,10 @@ export function createSceneWriting({
         (composition
           ? "Play the author's current submission in this exact order: " +
             JSON.stringify(composition) +
-            ". Spoken words use the starting positions. Any crossing or arrival you author happens after this submission. An attempt is what the player tries. Private text guides this reply only. Use it to choose observable details. Keep the thought itself, including paraphrases, out of shared narration. Single quotes inside it are private too. A resident needs their own evidence to mention, hint at, or react to the underlying secret. A Do attempt alone is not proof of a completed action.\n"
+            (spoken
+              ? '.\nFor a response to player speech, copy its source into the keep, e.g. "source":[{"spoken":1}]. The game supplies the complete words and who heard them at the start. Use the words that prompted a relationship change.'
+              : ".\nThis submission contains no player speech to cite.") +
+            " Any crossing or arrival you author happens after this submission. An attempt is what the player tries. Private text guides this reply only. Use it to choose observable details. Keep the thought itself, including paraphrases, out of shared narration. Single quotes inside it are private too. A resident needs their own evidence to mention, hint at, or react to the underlying secret. A Do attempt alone is not proof of a completed action.\n"
           : "") +
         (!tagged && canInviteForVisit
           ? 'Start with "visit" when the reply grants entry to any listed Zone, followed by "segments". Otherwise start with "segments".\n'

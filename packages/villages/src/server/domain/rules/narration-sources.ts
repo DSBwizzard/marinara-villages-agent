@@ -25,6 +25,7 @@ import { sceneVisitCommand } from "./scene-visit-speech.js";
 
 export const SCENE_ATTEMPT_NOT_OBSERVED = "an attempted action needs an observable result to support a Memory";
 export const SCENE_PRIVATE_INPUT_NOT_EVIDENCE = "unspoken player input is available only while writing the reply";
+export const UNKNOWN_SPOKEN_LINE = "the submission has no such spoken line";
 
 /** A complete native outcome is known only to holders who perceived every material proof. */
 export function narrationWitnesses(
@@ -682,23 +683,27 @@ function localSpokenListeners(context: NarrationSourceContext, moment: { index: 
   });
 }
 
+function spokenReference(
+  context: NarrationSourceContext,
+  { text, start }: { text: string; start: number },
+): Extract<NarrationSource, { input: string }> {
+  let occurrence = 1;
+  for (
+    let index = context.input.indexOf(text);
+    index !== -1 && index < start;
+    index = context.input.indexOf(text, index + 1)
+  )
+    occurrence++;
+  const listeners = localSpokenListeners(context, { index: 0, side: "before" });
+  return { input: text, occurrence, ground: { kind: "spoken", to: listeners, at: "start" } };
+}
+
 export function admittedSceneSpeech(context: NarrationSourceContext): ContinuityEvidence[] {
   const composition = sceneInputComposition(context);
   if (composition === undefined) return [];
-  const listeners = localSpokenListeners(context, { index: 0, side: "before" });
-  return sceneDraftSpeech(context.input, composition).map(({ text, start }) => {
-    let occurrence = 1;
-    for (
-      let index = context.input.indexOf(text);
-      index !== -1 && index < start;
-      index = context.input.indexOf(text, index + 1)
-    )
-      occurrence++;
-    return bindNarrationSource(
-      { input: text, occurrence, ground: { kind: "spoken", to: listeners, at: "start" } },
-      context,
-    );
-  });
+  return sceneDraftSpeech(context.input, composition).map((line) =>
+    bindNarrationSource(spokenReference(context, line), context),
+  );
 }
 
 /** Only fitted aliases, code-routed segments and exact consequential excerpts can become evidence. */
@@ -707,7 +712,14 @@ export function bindNarrationSource(
   context: NarrationSourceContext,
   owner?: NarrationSourceOwner,
 ): ContinuityEvidence {
-  const ref = narrationSourceSchema.parse(raw) as NarrationSource;
+  let ref = narrationSourceSchema.parse(raw) as NarrationSource;
+  if (typeof ref === "object" && "spoken" in ref) {
+    const composition = sceneInputComposition(context);
+    const line =
+      composition !== undefined && !context.rememberFor && sceneDraftSpeech(context.input, composition)[ref.spoken - 1];
+    memoryRequire(line, UNKNOWN_SPOKEN_LINE);
+    ref = { ...spokenReference(context, line), ...(ref.act ? { act: ref.act } : {}) };
+  }
   if (typeof ref === "string") {
     if (ref === "self") {
       memoryRequire(

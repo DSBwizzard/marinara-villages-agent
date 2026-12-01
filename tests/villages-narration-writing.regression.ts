@@ -1426,6 +1426,18 @@ await runCase("narration-writing/arrival-routing", () => {
     () => bindNarrationSource({ input: "Hello", ground: { kind: "spoken", to: [npc.id], at: "start" } }, sourceContext),
     /cannot perceive/,
   );
+  const numbered = bindNarrationSource(
+    { spoken: 1, act: "offer" },
+    {
+      ...sourceContext,
+      input: '"Hello"',
+      composition: [{ kind: "say", end: 7 }],
+    },
+  );
+  assert.equal(numbered.excerpt, "Hello");
+  assert.equal(numbered.act, "offer");
+  assert(!numbered.perceptions.some(({ actorId }) => actorId === npc.id), "a later arrival cannot hear the offer");
+  assert.throws(() => bindNarrationSource({ spoken: 1 }, sourceContext), /no such spoken line/);
   assert.equal(
     bindNarrationSource({ segment: "after", perceive: { kind: "heard", by: [npc.id] } }, sourceContext).perceptions[0]
       .text,

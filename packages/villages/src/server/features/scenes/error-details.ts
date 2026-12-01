@@ -5,12 +5,18 @@ import { sceneFailureDiagnostic } from "../../../shared/contracts/scene-failure-
 import { asRecord } from "../../domain/rules/coerce.js";
 import {
   MISSING_PRIVATE_STATE_EVIDENCE,
+  MISSING_RELATIONSHIP_EVENT,
+  UNWITNESSED_ROMANTIC_INTERACTION,
   ROOM_OUTCOME_UNVERIFIED,
   UNWITNESSED_CONTINUITY_SUPPORT,
 } from "../../domain/rules/continuity.js";
 import { ACTOR_MEMORY_TARGETS_ROOM, SCENE_REPLY_NOT_PERCEIVED } from "../../domain/rules/narration-acceptance.js";
 import { MISSING_CONTINUITY_TEXT } from "../../domain/rules/narration-contract.js";
-import { SCENE_ATTEMPT_NOT_OBSERVED, SCENE_PRIVATE_INPUT_NOT_EVIDENCE } from "../../domain/rules/narration-sources.js";
+import {
+  SCENE_ATTEMPT_NOT_OBSERVED,
+  SCENE_PRIVATE_INPUT_NOT_EVIDENCE,
+  UNKNOWN_SPOKEN_LINE,
+} from "../../domain/rules/narration-sources.js";
 import { badGateway } from "../../domain/rules/errors.js";
 import { sceneFailureMetadata, type WorkFailure } from "../../domain/rules/work-failure.js";
 
@@ -22,6 +28,9 @@ const ruleChecks = new Map([
   [SCENE_ATTEMPT_NOT_OBSERVED, { code: "action_outcome_not_observed", path: ["source"] }],
   [SCENE_PRIVATE_INPUT_NOT_EVIDENCE, { code: "private_input_not_evidence", path: ["source"] }],
   [MISSING_PRIVATE_STATE_EVIDENCE, { code: "missing_private_state_evidence", path: ["source"] }],
+  [MISSING_RELATIONSHIP_EVENT, { code: "missing_relationship_event", path: ["source"] }],
+  [UNWITNESSED_ROMANTIC_INTERACTION, { code: "unwitnessed_relationship_interaction", path: ["source"] }],
+  [UNKNOWN_SPOKEN_LINE, { code: "unknown_spoken_line", path: ["source"] }],
   [ROOM_OUTCOME_UNVERIFIED, { code: "room_outcome_unverified", path: ["source"] }],
   [SCENE_REPLY_NOT_PERCEIVED, { code: "no_perceived_scene_lines", path: ["segments"] }],
   [

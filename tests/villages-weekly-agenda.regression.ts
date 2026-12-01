@@ -984,12 +984,12 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
 });
 
 await runCase("weekly-agenda/composed-evidence", async () => {
-  const host = await packagedSceneServer();
+  const host = await packagedSceneServer({ rawCompletion: true });
   const quote = "Hello Mara!";
   const secret = "I imagine telling her ‘I stole the lilac key’ and keep quiet.";
   const attempt = "I pocket the brass key.";
   const inline = "Lovely morning.";
-  const question = "How are you doing?";
+  const question = quote;
   const inaccessible = "Take this";
   const { message, composition } = sceneDraftMessage([
     { kind: "say", text: `"${quote}" ${secret} "${inline}"` },
@@ -1010,6 +1010,18 @@ await runCase("weekly-agenda/composed-evidence", async () => {
         packet.map(({ kind }: { kind: string }) => kind),
         ["spoken", "private", "spoken", "attempt", "spoken", "attempt"],
       );
+      assert.deepEqual(
+        packet.map((piece: { source?: object }) => piece.source),
+        [{ spoken: 1 }, undefined, { spoken: 2 }, undefined, { spoken: 3 }, undefined],
+      );
+      const perspective = {
+        class: "perspective",
+        current: true,
+        owner: "mara",
+        for: ["mara"],
+        about: ["player"],
+        relationship: { impact: "small-positive", romance: "grows" },
+      };
       const spokenLine = "Hello. I heard the bell this morning.";
       const forgedClaims = [
         { id: "false-do-speech", text: inaccessible, ground: { kind: "spoken", to: ["mara"] } },
@@ -1020,6 +1032,22 @@ await runCase("weekly-agenda/composed-evidence", async () => {
         content: [
           "[mara]: " + spokenLine,
           "[keep]: " + JSON.stringify({ id: "source-backed", for: ["player"], class: "information", text: secret }),
+          "[keep]: " +
+            JSON.stringify({ ...perspective, id: "unsupported-score", source: ["self"], text: "She feels flattered." }),
+          "[keep]: " +
+            JSON.stringify({
+              ...perspective,
+              id: "unavailable-line",
+              source: [{ spoken: 4 }],
+              text: "She feels reassured.",
+            }),
+          "[keep]: " +
+            JSON.stringify({
+              ...perspective,
+              id: "witnessed-score",
+              source: [packet[4].source],
+              text: "She appreciates the second greeting.",
+            }),
           ...forgedClaims.map(
             ({ id, text, ground }) =>
               "[keep]: " +
@@ -1082,6 +1110,10 @@ await runCase("weekly-agenda/composed-evidence", async () => {
     assert(!host.scene().submissions.some((row) => row.id === id));
     const first = await send(message, composition, id);
     assert.equal(first.statusCode, 200, first.body);
+    const warning = first.json().session.replyWarningDiagnostic;
+    assert(warning.checks.some(({ code }: { code: string }) => code === "missing_relationship_event"));
+    assert(warning.checks.some(({ code }: { code: string }) => code === "unknown_spoken_line"));
+    assert(!JSON.stringify(warning).includes(secret));
     assert.equal(calls, 1);
     assert.equal(host.scene().submissions.at(-1)?.message, message);
     assert.equal(host.scene().submissions.at(-1)?.acceptance.status, "applied", first.body);
@@ -1097,7 +1129,16 @@ await runCase("weekly-agenda/composed-evidence", async () => {
         .submissions.at(-1)
         ?.acceptance.rejected.map(({ id }) => id)
         .sort(),
-      ["false-action", "false-do-speech", "false-speech"],
+      ["false-action", "false-do-speech", "false-speech", "unavailable-line", "unsupported-score"],
+    );
+    const witnessed = world.continuity.versions.find(({ text }) => text === "She appreciates the second greeting.")!;
+    const finalUtterance = episode.grounding.filter(({ unitId }) => unitId === "input").at(-1)!;
+    assert.equal(witnessed.sources[0].id, finalUtterance.id);
+    assert.equal(witnessed.sources[0].range?.start, message.lastIndexOf(question));
+    assert.equal(witnessed.romanticInterest, 1);
+    assert((witnessed.relationshipScore ?? 0) > 0);
+    assert(
+      !world.continuity.versions.some(({ text }) => text === "She feels flattered." || text === "She feels reassured."),
     );
     assert(world.continuity.versions.some(({ text }) => text === "Hello. I heard the bell this morning."));
     assert(!world.continuity.versions.some(({ text }) => text === secret));

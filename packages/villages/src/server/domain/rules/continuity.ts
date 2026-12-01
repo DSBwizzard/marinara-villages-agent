@@ -238,6 +238,8 @@ export function perceivedContinuitySource(source: ContinuityEvidence, actorId: s
 export const UNWITNESSED_CONTINUITY_SUPPORT = "unwitnessed continuity support";
 export const ROOM_OUTCOME_UNVERIFIED = "room condition needs an actual outcome";
 export const MISSING_PRIVATE_STATE_EVIDENCE = "private state needs its owner's evidence";
+export const MISSING_RELATIONSHIP_EVENT = "relationship change needs a current experienced event";
+export const UNWITNESSED_ROMANTIC_INTERACTION = "romantic interest needs the owner to witness this interaction";
 export function isRelationshipEvent(source: ContinuityEvidence) {
   return ["speech", "written", "observation", "native"].includes(source.kind);
 }
@@ -712,7 +714,7 @@ export function applyContinuityWrite(
           !perception &&
           ownerAnswer &&
           sources.some((source) => source.episodeId === context.episodeId && source.kind === "self")),
-      "relationship change needs a current experienced event",
+      MISSING_RELATIONSHIP_EVENT,
     );
     memoryRequire(impact || romance || perception || write.relationship.answer, "empty relationship update");
     if (write.relationship.answer !== undefined) {
@@ -783,7 +785,7 @@ export function applyContinuityWrite(
                 ((source.kind === "speech" || source.kind === "written") &&
                   source.perceptions.some((row) => row.actorId === owner.id && row.channel === "words"))),
           ),
-        "romantic interest needs the owner to witness this interaction",
+        UNWITNESSED_ROMANTIC_INTERACTION,
       );
       const latest = latestRomanticInterests(collection).get(relationshipKey(owner, subject));
       memoryRequire(
