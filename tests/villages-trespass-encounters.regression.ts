@@ -164,16 +164,31 @@ for (const mode of ["aside", "private", "legacy", "malformed", "narration", "sto
   assert.equal(party.moves[0]?.actorId, "a", "An audible aside records actual following and explicit sneaking");
 }
 
-for (const mode of ["spoken", "seen", "seen-trespass", "private", "request", "stop", "legacy"]) {
+for (const mode of [
+  "spoken",
+  "seen",
+  "seen-other",
+  "seen-unattributed",
+  "seen-trespass",
+  "private",
+  "request",
+  "stop",
+  "legacy",
+]) {
   const f = nativeFixture(),
     seen = mode.startsWith("seen");
   if (mode === "legacy") delete f.readset.sceneFollowing;
+  if (mode === "seen-other" || mode === "seen-unattributed") {
+    f.readset.namedSpeechActions = true;
+    f.readset.sceneSpeechActions = [{ kind: "follow", actorId: "a", agrees: true }];
+  }
   const result = f.accept({
     segments: [
       {
         id: "follow",
         kind: seen ? "narration" : "dialogue",
         ...(seen ? {} : { speakerId: "a" }),
+        ...(mode === "seen-other" ? { actors: ["b"] } : {}),
         text:
           mode === "stop"
             ? "I'll stay here."
@@ -201,7 +216,7 @@ for (const mode of ["spoken", "seen", "seen-trespass", "private", "request", "st
   });
   assert.equal(
     result.held,
-    ["seen-trespass", "private", "request", "legacy"].includes(mode),
+    ["seen-other", "seen-unattributed", "seen-trespass", "private", "request", "legacy"].includes(mode),
     mode + JSON.stringify(result.rejected),
   );
   if (result.held) continue;

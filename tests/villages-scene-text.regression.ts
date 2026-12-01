@@ -147,6 +147,24 @@ await runCase("scene-text/inline-aside", () => {
     assert.equal(decode("[reserved]: Hello.\n" + header + ": Come through.").value, null);
   }
   assert.equal(decode("[reserved]: Hello.\ngrant-entry 1: Come through.").value, null);
+  const choices: NarrationReadset = {
+    ...captured,
+    sceneVisitOptions: [{ actorId: "reserved", venueId: "mill", zoneId: "common" }],
+    sceneSpeechActions: [
+      { kind: "follow", actorId: "reserved", agrees: true },
+      { kind: "follow", actorId: "reserved", agrees: true, to: "private", trespass: true },
+      { kind: "visit", actorId: "reserved", option: 1 },
+    ],
+  };
+  for (const line of [
+    "[follow 2 gesture]: A nod.",
+    "[grant-entry 3 gesture]: A nod.",
+    "[follow 1 gesture] [whisper outgoing]: A nod.",
+    "[follow 1 gesture]: A nod toward [npc:unadmitted].",
+    "[follow 1 gesture]: [outgoing]: A nod.",
+    "[grant-entry 3]: Come see [new:stranger].",
+  ])
+    assert.equal(decodeTaggedSceneReply("[reserved]: Hello.\n" + line, choices).value, null, line);
   assert.equal(
     decode(
       'Narration! [actors outgoing]: Lane waits.\n[command]: {"type":"move.decide","who":"reserved","agrees":true}',

@@ -219,7 +219,7 @@ export function decodeTaggedSceneReply(
     if (!header) {
       if (
         readset.namedSpeechActions &&
-        /^(?:grant-entry|follow|action)[ \t]+[+-]?\d+(?:[ \t]+escort)?\s*:/iu.test(line)
+        /^(?:grant-entry|follow|action)[ \t]+[+-]?\d+(?:[ \t]+(?:escort|gesture))?\s*:/iu.test(line)
       )
         return { value: null, issue: "invalid_action_option" };
       const malformed = line.startsWith("[") && reservedControl(line.slice(1));
@@ -623,16 +623,21 @@ export function decodeTaggedSceneReply(
       const token = markedSpeaker ? speaker.slice(1) : speaker;
       const action =
         reserved === "action"
-          ? /^(action|grant-entry|follow)[ \t]+([1-9]\d?)(?:[ \t]+(escort))?$/iu.exec(speaker.trim())
+          ? /^(action|grant-entry|follow)[ \t]+([1-9]\d?)(?:[ \t]+(escort|gesture))?$/iu.exec(speaker.trim())
           : null;
       const choice = action ? readset.sceneSpeechActions?.[Number(action[2]) - 1] : undefined;
-      const escort = !!action?.[3];
+      const modifier = action?.[3]?.toLowerCase();
+      const escort = modifier === "escort";
+      const gesture = modifier === "gesture";
       if (
         reserved === "action" &&
         (!choice ||
           action?.[1].toLowerCase() !==
             (readset.namedSpeechActions ? (choice.kind === "visit" ? "grant-entry" : "follow") : "action") ||
           !speakers.has(choice.actorId) ||
+          (readset.namedSpeechActions && (text.match(privateNpcHandle) || /^\[[^\]\r\n]+\]\s*:/u.test(text))) ||
+          (gesture &&
+            (!readset.namedSpeechActions || choice.kind !== "follow" || choice.trespass || meta.length > 0)) ||
           commands.length + Number(!!visit) >= 16 ||
           (choice.kind === "visit"
             ? !!visit || readset.sceneVisitOptions?.[choice.option - 1]?.actorId !== choice.actorId
@@ -663,20 +668,22 @@ export function decodeTaggedSceneReply(
         issue = "invalid_dialogue_tag";
         continue;
       }
-      const beat: Beat = {
-        id,
-        kind: "dialogue",
-        speakerId,
-        text: introducedName
-          ? introductionSpeech
-          : appointment
-            ? "Appointment offered."
-            : work
-              ? "Work proposed."
-              : text,
-        requires: requirements,
-        ...(choice || work || agenda ? { targetId: "player" } : {}),
-      };
+      const beat: Beat = gesture
+        ? { id, kind: "narration", actors: [speakerId], text, requires: requirements }
+        : {
+            id,
+            kind: "dialogue",
+            speakerId,
+            text: introducedName
+              ? introductionSpeech
+              : appointment
+                ? "Appointment offered."
+                : work
+                  ? "Work proposed."
+                  : text,
+            requires: requirements,
+            ...(choice || work || agenda ? { targetId: "player" } : {}),
+          };
       let valid = true;
       for (const tag of meta) {
         const index = tag.indexOf(" ");
@@ -847,7 +854,7 @@ export function decodeTaggedSceneReply(
             agrees: choice.agrees,
             ...(choice.to ? { to: choice.to } : {}),
             ...(choice.trespass ? { trespass: true } : {}),
-            source: [{ segment: id }],
+            source: [{ segment: id, ...(gesture ? { perceive: { kind: "seen", by: ["player"] } } : {}) }],
           });
           bind(beat, effectId);
           if (authoritative && !authoredDecisions)

@@ -918,10 +918,13 @@ await runCase("scene-travel/doorway-after-hours", async () => {
 });
 
 await runCase("scene-travel/mixed-speech-actions", async () => {
-  for (const crossing of ["none", "allowed", "rejected"]) {
-    const movesAway = crossing === "allowed";
+  for (const crossing of ["none", "allowed", "rejected", "gesture", "gesture-scoped", "gesture-away"]) {
+    const gesture = crossing.startsWith("gesture");
+    const movesAway = crossing === "allowed" || crossing === "gesture-away";
     const rejectedCrossing = crossing === "rejected";
-    const host = await packagedSceneServer({
+    const gestureText = "Mara nods and reaches for her coat.";
+    let host = await packagedSceneServer({
+      rawCompletion: true,
       configure(world) {
         world.spontaneousEvents = false;
         const venue = world.venues[0];
@@ -955,20 +958,24 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
       >;
       const invited = invites.find(({ actorId, zoneId }) => actorId === "mara" && zoneId === "workshop");
       const agreed = following.mara.find(
-        ([, decision]) => decision === "start following the player when they move",
+        ([, decision]) =>
+          decision ===
+          (crossing === "gesture-scoped"
+            ? "agree to cross to Workshop with the player when the player moves"
+            : "start following the player when they move"),
       )?.[0];
       assert(invited && agreed && invited.option !== agreed);
       return {
         content: [
           "Narration: The tools rattle softly.",
           `[grant-entry ${invited.option}]: Come into the Workshop.`,
-          ...(crossing === "none"
+          ...(!movesAway && !rejectedCrossing
             ? []
             : [
                 "Narration!: Mara steps through the doorway.",
                 `[command]: {"type":"move","who":"mara","to":"${movesAway ? "exterior" : "unavailable"}"}`,
               ]),
-          `[follow ${agreed}]: I'll come with you.`,
+          gesture ? `[follow ${agreed} gesture]: ${gestureText}` : `[follow ${agreed}]: I'll come with you.`,
         ].join("\n"),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
@@ -1000,11 +1007,31 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
       assert.equal(session.zoneId, "common");
       assert.deepEqual(
         session.lines.map((line: { content: string }) => line.content),
-        ["The tools rattle softly.", "Come into the Workshop.", "I'll come with you."],
+        ["The tools rattle softly.", "Come into the Workshop.", gesture ? gestureText : "I'll come with you."],
       );
       const world = await repository.readAuthority({ memories: true });
       assert.equal(world.venues[0].access!.permissions.length, 1);
       const episode = world.episodes.records.at(-1)!;
+      if (gesture) {
+        const beat = episode.segments.find((line) => line.content === gestureText)!;
+        assert.equal(beat.kind, "narration");
+        assert.equal(beat.performedBy, "mara");
+        assert(beat.heardBy.includes("player"));
+        const gestureSource = episode.grounding.find(
+          (source) => source.unitId === beat.id && source.kind === "observation",
+        )!;
+        assert.equal(gestureSource.actorId, "mara");
+        assert(gestureSource.perceptions.some((row) => row.actorId === "player" && row.channel === "sight"));
+        const agreement = episode.commandReceipts.find(({ kind }) => kind === "movement-agreement")!.movementAgreement!;
+        assert.equal(agreement.actorId, "mara");
+        assert.equal(agreement.from, "common");
+        assert.equal(agreement.zoneId, crossing === "gesture-scoped" ? "workshop" : "common");
+        assert.equal(agreement.following, crossing === "gesture-scoped" ? undefined : true);
+        const records = host.records;
+        await host.stop();
+        host = await packagedSceneServer({ records, rawCompletion: true });
+        host.model.chatComplete = async () => assert.fail("Reopening a committed gesture must not call the GM");
+      }
       assert.deepEqual(episode.commandReceipts.map(({ kind }) => kind).toSorted(), ["access", "movement-agreement"]);
       assert.equal((await send()).statusCode, 200, "One submission cannot run the actions twice");
       assert.equal((await repository.readAuthority()).venues[0].access!.permissions.length, 1);
@@ -1022,7 +1049,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
       assert.equal(move.statusCode, 200, move.body);
       assert.equal(move.json().session.zoneId, "workshop");
       assert.equal(move.json().session.trespassing, undefined);
-      assert.equal(move.json().session.activeIds.includes("mara"), crossing === "none");
+      assert(move.json().session.activeIds.includes("mara"));
       assert.equal(calls, 1, "One reply settles both actions. Move and replay purchase nothing.");
     } finally {
       await host.stop();
