@@ -1,5 +1,7 @@
 // Test cases: scene-travel/prepared-place, scene-travel/unprepared-place, scene-travel/invitation, scene-travel/revoked, scene-travel/restore, scene-travel/prose-only, scene-travel/group-visit, scene-travel/overheard, scene-travel/boundary, scene-travel/open-park-boundary, scene-travel/trespass, scene-travel/crossing-rejected, scene-travel/departure-rejected, scene-travel/resident-crossing, scene-travel/resident-departure, scene-travel/follow-after-move, scene-travel/local-permission, scene-travel/doorway-after-hours, scene-travel/mixed-speech-actions, scene-travel/permission-across-doorway, scene-travel/adjacent-arrival, scene-travel/reading-steps
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
+import { scenePromptPacket } from "./fixtures/villages-scene-writing.fixture.js";
+import { sceneLocationContext } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { sceneReadingSteps } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
@@ -1057,6 +1059,34 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
       assert.equal(move.json().session.trespassing, undefined);
       assert(move.json().session.activeIds.includes("mara"));
       assert.equal(calls, 1, "One reply settles both actions. Move and replay purchase nothing.");
+      if (crossing === "gesture-scoped") {
+        host.model.chatComplete = async (messages) => {
+          calls++;
+          const { location } = scenePromptPacket(messages.map((row) => row.content).join("\n"), "location");
+          const traveler = location.residents.find((row: { characterId: string }) => row.characterId === "mara");
+          assert.equal(traveler.arrivedWithPlayerFrom.id, "common");
+          assert.equal(traveler.zone.id, "workshop");
+          return { content: "[mara]: The workbench is right here.", finishReason: "stop" };
+        };
+        const current = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+        assert.equal(current.statusCode, 200, current.body);
+        const next = await host.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms/turn",
+          payload: {
+            ...input,
+            submissionId: "after-crossing",
+            expectedSceneRevision: current.json().session.sceneRevision,
+          },
+        });
+        assert.equal(next.statusCode, 200, next.body);
+        assert.equal(calls, 2);
+        const arrived = host.scene();
+        const context = () => sceneLocationContext(arrived, world.venues[0], ["mara"], [], world).residents[0];
+        assert.equal(context().arrivedWithPlayerFrom?.id, "common");
+        world.villagers[0].incarnation = "replacement";
+        assert.equal(context().arrivedWithPlayerFrom, undefined);
+      }
     } finally {
       await host.stop();
     }

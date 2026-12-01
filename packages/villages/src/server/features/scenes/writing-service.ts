@@ -422,7 +422,7 @@ export function createSceneWriting({
     const { agendaOptions, activities, ...agendaFacts } = agenda;
     const agendaDestinations = agendaVenues.flatMap(({ name, zones }) => zones.map((zone) => [name, zone.name]));
     const agendaContext = "agenda-context";
-    const location = sceneLocationContext(scene, venue, selectedIds, activities);
+    const location = sceneLocationContext(scene, venue, selectedIds, activities, authority);
     const otherPeople = worldCharacterReferences(village, {
       placeId: scene.placeId,
       mapId: venue.presentation.mapId,
@@ -653,7 +653,7 @@ export function createSceneWriting({
             : scene.visitorIntroduction
               ? 'Optional presentation: after a Mari line, use [cue]: {"expression":"supplied-expression","look":{"target":"player"}}. Use supplied sprite choices.'
               : tagged
-                ? 'Immediately after the relevant beat, use [cue]: {"staging":[{"characterId":"visible-id","expression":"supplied-expression","look":{"target":"player"}}]}. For the speaker alone, [cue]: {"expression":"supplied-expression"} also works. Choose from that actor’s supplied sprite expressions.'
+                ? 'After narration identify the visible resident: [cue]: {"staging":[{"characterId":"visible-id","expression":"supplied-expression","look":{"target":"player"}}]}. After dialogue, [cue]: {"expression":"supplied-expression"} targets the speaker. Choose from the target’s supplied sprite expressions.'
                 : 'Optional staging inside each segment: "staging":[{"characterId":"speaker-id","expression":"supplied-expression","look":{"target":"player"}}]. Use supplied sprite choices and visible actors; look may also target "villager" with characterId or "direction" with direction "left"|"right". Code owns placement.',
           JSON.stringify({
             calendar,
@@ -780,6 +780,9 @@ export function createSceneWriting({
           ? "Finish the departure and end before arrival. "
           : `Keep the player in ${JSON.stringify("name" in playerZone ? playerZone.name : playerZone.id)} until they use Move or Visit. Residents can move separately. `) +
         attendanceDirection +
+        (location.residents.some((resident) => resident.arrivedWithPlayerFrom)
+          ? "A resident with arrivedWithPlayerFrom has already made that crossing with the player. Continue from their shared arrival. Other residents know only what they witnessed.\n"
+          : "") +
         (groundedEntrance
           ? "Already beside the player on the entrance side: " +
             JSON.stringify(
@@ -888,6 +891,7 @@ export function createSceneWriting({
               taggedSceneReply: true as const,
               normalizedSceneHeaders: true as const,
               retainVisibleActions: true as const,
+              narrationSpriteTarget: true as const,
               authoritativeSceneBeats: true as const,
               ...(decisionBeats ? { decisionBeats: true as const, namedSpeechActions: true as const } : {}),
               explicitNpcIntroduction: true as const,
@@ -1115,7 +1119,11 @@ export function createSceneWriting({
       readset: {
         ...original.readset,
         ...(original.readset.taggedSceneReply
-          ? { normalizedSceneHeaders: true as const, retainVisibleActions: true as const }
+          ? {
+              normalizedSceneHeaders: true as const,
+              retainVisibleActions: true as const,
+              narrationSpriteTarget: true as const,
+            }
           : {}),
         ...(original.readset.stripSceneReplyDecorations === 4 ? { stripSceneReplyDecorations: 5 as const } : {}),
         source: {

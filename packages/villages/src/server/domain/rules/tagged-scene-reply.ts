@@ -329,12 +329,27 @@ export function decodeTaggedSceneReply(
         break;
       }
       if (control === "cue") {
-        const cue = parsePrivateRecord(text);
+        let cue = parsePrivateRecord(text);
         if (!cue && authoredDecisions) {
           cueRejected = true;
           continue;
         }
         if (!cue) break;
+        if (
+          readset.narrationSpriteTarget &&
+          anchor?.kind === "narration" &&
+          ("expression" in cue || "look" in cue) &&
+          Object.keys(cue).every((key) => key === "expression" || key === "look")
+        ) {
+          const candidates = Array.isArray(anchor.actors)
+            ? anchor.actors
+            : [...new Set([...scene.activeIds, ...speakers, ...newcomers.keys()])].filter(
+                (actor) => positionAtBeat(actor) === positionAtBeat("player"),
+              );
+          const actor = candidates.length === 1 ? candidates[0] : undefined;
+          if (typeof actor === "string" && speakers.has(actor) && positionAtBeat(actor) === positionAtBeat("player"))
+            cue = { staging: [{ characterId: actor, ...cue }] };
+        }
         if (
           anchor &&
           cue &&

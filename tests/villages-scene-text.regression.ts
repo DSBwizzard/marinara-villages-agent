@@ -274,6 +274,39 @@ await runCase("scene-text/header-format", () => {
     ],
   } as NarrationReadset;
   const parse = (value: string) => decodeTaggedSceneReply(value, captured);
+  const cue = '\n[cue]: {"expression":"smile","look":{"target":"player"}}\n[reserved]: Hello.';
+  for (const [header, target] of [
+    ["Narration [actors reserved]", "reserved"],
+    ["Narration [actors reserved outgoing]", undefined],
+    ["Narration [actors player]", undefined],
+    ["Narration", undefined],
+  ] as const) {
+    const reply = decodeTaggedSceneReply(header + ": A chair shifts." + cue, {
+      ...captured,
+      narrationSpriteTarget: true,
+    }).value!;
+    if (target) {
+      const first = readNarrationReply(reply, actors).segments[0];
+      assert.deepEqual(first.staging, [{ characterId: target, expression: "smile", look: { target: "player" } }]);
+      assert(!reply.cueRejected);
+    } else assert.equal(reply.cueRejected, true);
+  }
+  assert.equal(parse("Narration [actors reserved]: A chair shifts." + cue).value?.cueRejected, true);
+  const soloScene = {
+    ...scene,
+    activeIds: ["reserved"],
+    accompanying: ["outgoing", "bystander"].map((characterId) => ({ characterId, zoneId: "exterior" })),
+  };
+  const soloCue = (header: string) =>
+    decodeTaggedSceneReply(header + ": A chair shifts." + cue, {
+      ...captured,
+      source: { ...captured.source, scene: soloScene },
+      narrationSpriteTarget: true,
+    }).value!;
+  assert.deepEqual(readNarrationReply(soloCue("Narration"), actors).segments[0].staging, [
+    { characterId: "reserved", expression: "smile", look: { target: "player" } },
+  ]);
+  assert.equal(soloCue("Narration [actors outgoing]").cueRejected, true);
   for (const [header, body, before = ""] of [
     ["[enter 1]", "A boot crosses the threshold."],
     ["[grant-entry 2 escort]", "Take my arm."],
