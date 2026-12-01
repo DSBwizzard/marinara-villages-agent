@@ -112,10 +112,7 @@ export function projectEpisodeRecall(
     }
     return [line];
   });
-  const gmUnits = [
-    ...("text" in view.gmPrivateInput && view.gmPrivateInput.text.length > 0 ? [episodeUnit(episode, "input")] : []),
-    ...segments.filter((row) => "gmOnlyText" in row).map((row) => episodeUnit(episode, row.id)),
-  ];
+  const gmUnits = segments.filter((row) => "gmOnlyText" in row).map((row) => episodeUnit(episode, row.id));
   for (const holder of [...(episode.room ? [episode.room] : []), ...episodeContextRooms(episode)]) {
     const key = continuityHolderKey(holder),
       units = [...segments.map((line) => line.id), ...(view.letters ?? []).map((letter) => letter.id)].filter(
@@ -146,6 +143,7 @@ export function projectEpisodeRecall(
     .map((actor) => actor.id);
   const interaction = {
     ...view,
+    gmPrivateInput: { withheld: true as const },
     ...(formerActors.length ? { formerActors } : {}),
     ...(view.letters
       ? {

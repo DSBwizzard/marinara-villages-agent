@@ -1,5 +1,6 @@
 import type { NpcIdentity, PlaceRegistry } from "../models/places.js";
 import { isImmutableMemoryValue } from "./memory-integrity.js";
+import type { RecallPriority } from "./recall-priority.js";
 
 export const npcNameKey = (name: string) =>
   name
@@ -54,7 +55,13 @@ export function namedNpcIds(registry: PlaceRegistry, query: string, index = npcI
 
 export function selectNpcCandidates(
   registry: PlaceRegistry,
-  scope: { mapId?: string; placeId?: string; query?: string; authorityIds?: readonly string[] },
+  scope: {
+    mapId?: string;
+    placeId?: string;
+    query?: string;
+    authorityIds?: readonly string[];
+    recall?: RecallPriority;
+  },
   excluded: readonly string[] = [],
   limit = 4,
 ): NpcIdentity[] {
@@ -67,15 +74,19 @@ export function selectNpcCandidates(
   return [...candidates]
     .flatMap((id) => {
       const npc = registry.npcs[id];
-      return npc && !npc.disabled && !excludedIds.has(id) ? [npc] : [];
+      return npc && !npc.disabled && !excludedIds.has(id)
+        ? [{ npc, relevance: npc.appearance ? (scope.recall?.(npc.appearance, local.has(id) ? 2 : 1) ?? 0) : 0 }]
+        : [];
     })
     .sort(
-      (a, b) =>
+      ({ npc: a, relevance: ar }, { npc: b, relevance: br }) =>
         Number(named.has(b.id)) - Number(named.has(a.id)) ||
+        br - ar ||
         Number(authority.has(b.id)) - Number(authority.has(a.id)) ||
         Number(local.has(b.id)) - Number(local.has(a.id)) ||
         b.updatedAt.localeCompare(a.updatedAt) ||
         a.id.localeCompare(b.id),
     )
-    .slice(0, limit);
+    .slice(0, limit)
+    .map(({ npc }) => npc);
 }

@@ -312,13 +312,18 @@ await runCase("narration-circumstance/room-damage", () => {
       "repair-turn",
       repairAt,
     );
-    assert.equal(taggedResult.held, false, JSON.stringify(taggedResult.rejected));
+    assert.equal(taggedResult.held, variant === "incomplete", JSON.stringify(taggedResult.rejected));
+    if (variant === "incomplete") {
+      assert.equal(taggedResult.episode, undefined);
+      assert.equal(taggedState.narrative!.conditions[0].clearedAt, null);
+      continue;
+    }
     const episode = readAcceptedEpisode(taggedResult.episode, taggedState.seed);
     assert.deepEqual(
       episode.segments.map(({ content }) => content),
-      variant === "incomplete" ? [beforeWork] : [beforeWork, work],
+      [beforeWork, work],
     );
-    assert.equal(taggedState.narrative!.conditions[0].clearedAt, variant === "incomplete" ? null : repairAt);
+    assert.equal(taggedState.narrative!.conditions[0].clearedAt, repairAt);
     const accessNotices = narrationSceneNotices(taggedState, episode, venue.id).filter(({ kind }) => kind === "venue");
     assert.deepEqual(
       accessNotices.map(({ text }) => text),

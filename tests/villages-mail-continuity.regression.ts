@@ -919,6 +919,10 @@ await runCase("mail-continuity/scene-context", () => {
     "speech-follow-up",
     "About the brass compass?",
     at,
+    false,
+    false,
+    undefined,
+    (text) => Number(text.includes(spoken.segments[0].content)),
   );
   const oldTalk = speechContext.parts
     .map((part) => JSON.parse(part.block.text))

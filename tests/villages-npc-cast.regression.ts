@@ -137,7 +137,14 @@ await runCase("npc-cast/bounded-retrieval", () => {
       characterization: "PRIVATE_EXTRA_" + i,
     };
   f.state.worldPlaces.npcs["npc:extra-199"].appearance = "A distinctive man in a red velvet suit.";
-  const context = capturePlaceContext(f.state, f.state.venues[0].id, [], "I approach the man in the red velvet suit.");
+  const context = capturePlaceContext(
+    f.state,
+    f.state.venues[0].id,
+    [],
+    "I approach the person in the scarlet outfit.",
+    [],
+    (appearance) => Number(appearance === "A distinctive man in a red velvet suit."),
+  );
   assert.equal(
     Object.values(context.npcs)[0].id,
     "npc:extra-199",

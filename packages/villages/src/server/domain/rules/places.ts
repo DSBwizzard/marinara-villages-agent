@@ -8,6 +8,7 @@ import { connectionProblem } from "../../../shared/helpers/zone-contact.js";
 import { badRequest } from "./errors.js";
 import { readVenueAccess, readZonePolicy } from "./venue-access.js";
 import { selectNpcCandidates } from "./npc-index.js";
+import type { RecallPriority } from "./recall-priority.js";
 
 export const NPC_PREFIX = "npc:";
 
@@ -253,6 +254,7 @@ export function capturePlaceContext(
   actors: readonly string[],
   query = "",
   excludedCandidates: readonly string[] = [],
+  recall?: RecallPriority,
 ): PlaceRegistry {
   const registry = emptyPlaceRegistry(),
     source = placeRegistry(state);
@@ -286,7 +288,7 @@ export function capturePlaceContext(
     ...active,
     ...selectNpcCandidates(
       source,
-      { placeId, mapId: location?.presentation.mapId, query, authorityIds: [...authorityIds] },
+      { placeId, mapId: location?.presentation.mapId, query, authorityIds: [...authorityIds], recall },
       [...actors, ...excludedCandidates],
       Math.max(0, 8 - active.length),
     ),

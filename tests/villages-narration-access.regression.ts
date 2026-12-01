@@ -738,6 +738,7 @@ await runCase("narration-access/work-consent", () => {
       access: narrationAccessScopes(state, ["player", actorId]),
       taggedSceneReply: true as const,
       explicitSceneEvidence: true as const,
+      decisionBeats: true as const,
     };
     const worker = playerWork ? "player" : workerId;
     const reply =
@@ -750,8 +751,15 @@ await runCase("narration-access/work-consent", () => {
         days: ["Monday"],
         startMinute: 540,
         endMinute: 1020,
+        line: "Would the Monday library shift from nine to five work for you?",
       });
-    const raw = decodeTaggedSceneReply(reply, captured).value!;
+    const decoded = decodeTaggedSceneReply(reply, captured);
+    if (playerWork) {
+      assert.equal(decoded.value, null);
+      assert.equal(state.venues.find((venue) => venue.id === cafe.id)!.access!.workOffers?.length ?? 0, 0);
+      continue;
+    }
+    const raw = decoded.value!;
     const result = acceptNarration(
       state,
       { raw, readset: captured, responseDigest: memoryHash(reply) },
@@ -762,15 +770,10 @@ await runCase("narration-access/work-consent", () => {
     const offers = state.venues.find((venue) => venue.id === cafe.id)!.access!.workOffers ?? [];
     assert.deepEqual(
       offers.map((offer) => offer.characterId),
-      playerWork ? [] : [workerId],
+      [workerId],
       JSON.stringify(result.rejected),
     );
-    assert.equal(
-      result.episode!.segments[0].content,
-      playerWork
-        ? "The work offer is still unsettled."
-        : "The proposed shift is Keep the library, Monday, 09:00 to 17:00.",
-    );
+    assert.equal(result.episode!.segments[0].content, "Would the Monday library shift from nine to five work for you?");
   }
   const unadmitted = fixture(true);
   const negative = unadmitted.publication(

@@ -1724,7 +1724,9 @@ await runCase("narration-writing/long-followup", async () => {
   const witnessed = {
     segments: [{ kind: "dialogue", speakerId: f.id, text: "I remember.", witnessedWords: decoration }],
   };
-  assert.throws(() => readSceneNarrationReply(witnessed, [f.id], reply.readset, f.state.continuity), /witnessedWords/u);
+  const recoveredWords = readSceneNarrationReply(witnessed, [f.id], reply.readset, f.state.continuity);
+  assert.equal(recoveredWords.segments[0].text, "I remember.");
+  assert(!Object.hasOwn(recoveredWords.segments[0], "witnessedWords"));
   assert.deepEqual(witnessed.segments[0].witnessedWords, decoration);
   const selfWitnessed = { segments: [{ ...witnessed.segments[0], witnessedWords: { ref: "self" } }] };
   assert.throws(

@@ -160,6 +160,7 @@ export function acceptNarrationContinuity(
   publication: NarrationPublication,
   submissionId: string,
   acceptedAt: string,
+  authority = state,
 ) {
   const { readset, native, raw } = publication;
   const digest = memoryHash([publication.responseDigest, publication.raw, readset]);
@@ -300,16 +301,20 @@ export function acceptNarrationContinuity(
     ...episodeContextRooms({ actors: readset.source.actors, room: readset.admission.room }, Object.keys(provenance)),
   ];
   memoryRequire(
-    readset.admission.protectionFingerprint === narrationProtectionFingerprint(state, holders),
+    readset.admission.protectionFingerprint === narrationProtectionFingerprint(authority, holders),
     "continuity protection changed while narration was being prepared",
   );
-  const inherited = protectedGenerationSources(state.continuity, state.episodes);
+  const inherited = protectedGenerationSources(authority.continuity, authority.episodes);
   const blocked = Object.fromEntries(
     holders.map((holder) => [
       continuityHolderKey(holder),
       [
-        ...inherited,
-        ...continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
+        ...(holder.kind === "actor" ? inherited : []),
+        ...continuityProtectionUnits(
+          authority.continuity,
+          holder,
+          episodeSourceGraph(authority.episodes.records, holder),
+        ),
       ],
     ]),
   );

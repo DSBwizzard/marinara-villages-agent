@@ -190,7 +190,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     contexts.map((actor) => [
       continuityHolderKey(actor),
       [
-        ...inherited,
+        ...(actor.kind === "actor" ? inherited : []),
         ...continuityProtectionUnits(state.continuity, actor, episodeSourceGraph(state.episodes.records, actor)),
       ],
     ]),

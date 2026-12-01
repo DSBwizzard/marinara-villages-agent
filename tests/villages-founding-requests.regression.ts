@@ -273,4 +273,4 @@ assert.equal(
 
 const freshOpening = foundingRequestMessages({ ...context }, "routine");
 assert.doesNotMatch(freshOpening[0].content as string, /oversees major changes/);
-assert.match(freshOpening[0].content as string, /explicit choice/);
+assert.match(freshOpening[0].content as string, /never invent player words, decisions/i);

@@ -189,7 +189,7 @@ export function narrationContinuityContext(
   const loreAudience = ["player", ...writerIds];
   const actorIds = actors.map(({ id }) => id);
   const npcArrivals = (excluded: readonly string[] = []) =>
-    Object.values(capturePlaceContext(state, scene.placeId, actorIds, input, excluded).npcs).filter(
+    Object.values(capturePlaceContext(state, scene.placeId, actorIds, input, excluded, recall).npcs).filter(
       ({ id }) => !actorIds.includes(id),
     );
   const arrivalLimit = 4;

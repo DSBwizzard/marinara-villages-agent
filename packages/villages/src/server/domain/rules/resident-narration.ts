@@ -396,7 +396,7 @@ function prepareResidentNarration(
       holders.map((holder) => [
         continuityHolderKey(holder),
         [
-          ...inherited,
+          ...(holder.kind === "actor" ? inherited : []),
           ...continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
         ],
       ]),

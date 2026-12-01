@@ -55,6 +55,7 @@ const at = "2026-11-09T12:00:00.000Z",
 function fixture(
   input = "I think privately that I am nervous. I say, “My mother taught me weaving.”\n  🪑",
   visitor = false,
+  recall?: Parameters<typeof narrationContinuityContext>[9],
 ) {
   const state: VillageState = { ...defaultVillageState(), seed: "world", setupAt: at, foundedAt: at };
   const place = establishPlace(
@@ -132,6 +133,7 @@ function fixture(
       separateRecallFromEvidence,
       false,
       rememberFor,
+      recall,
     );
     const readset = fittedNarrationReadset(
       state,
@@ -1039,7 +1041,7 @@ await runCase("narration-acceptance/inherited-private-context", () => {
       context,
       context.parts.flatMap((part) => (part.block.evidenceId ? [part.block.evidenceId] : [])),
     );
-  assert.deepEqual(readset.admission.provenance![key], [episodeUnit(accepted, accepted.segments[0].id)]);
+  assert(readset.admission.provenance![key].includes(episodeUnit(accepted, accepted.segments[0].id)));
   assert(
     !fittedNarrationReadset(f.state, context, []).admission.provenance![key],
     "pruned context has no inherited scope",
@@ -1087,8 +1089,12 @@ await runCase("narration-acceptance/inherited-private-context", () => {
         "private protection follows two generated exchanges after cold reload",
       );
       assert(
-        view!.segments.some((line) => "text" in line),
-        "actual local words retain their audience",
+        holders.some((holder) =>
+          actorEpisodeView(ep, cold.continuity, holder, cold.episodes)?.segments.some(
+            (line) => line.channel === "words",
+          ),
+        ),
+        "actual local words retain their audience in historical playback",
       );
     }
     const race = {
@@ -2011,7 +2017,8 @@ await runCase("narration-acceptance/player-movement", () => {
 
 await runCase("narration-acceptance/inherited-room-context", () => {
   const callback = "Remember the shelf?",
-    f = fixture(callback),
+    rankShelf = (text: string) => Number(text.includes("blue cup")),
+    f = fixture(callback, false, rankShelf),
     room = { kind: "room" as const, placeId: "former-place", zoneId: "parlor" },
     key = continuityHolderKey(room);
   for (const [id, text] of [
@@ -2071,7 +2078,18 @@ await runCase("narration-acceptance/inherited-room-context", () => {
   });
   assert(pub.readset.admission.provenance![key]?.length, "the Scene really fits remote-room-derived history");
   assert.notEqual(pub.readset.admission.room!.placeId, room.placeId);
-  const context = narrationContinuityContext(f.state, f.scene, pub.readset.source.venue, "next", callback, at),
+  const context = narrationContinuityContext(
+      f.state,
+      f.scene,
+      pub.readset.source.venue,
+      "next",
+      callback,
+      at,
+      false,
+      false,
+      undefined,
+      rankShelf,
+    ),
     markers = JSON.stringify(context.roomReferences);
   assert(markers.includes(other.id));
   assert(

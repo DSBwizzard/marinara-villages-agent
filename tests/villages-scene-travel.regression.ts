@@ -13,6 +13,7 @@ import { fixtureSceneState } from "./helpers/village-storage.fixture.js";
 import { establishPlace } from "../packages/villages/src/server/domain/rules/place-discovery.js";
 import { findLocation } from "../packages/villages/src/server/domain/rules/places.js";
 import { initializeRoomContinuity } from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import { sceneResend } from "../packages/villages/src/client/features/scenes/villages-venue-send.js";
 
 const localCrossings = {
   boundary: {
@@ -856,12 +857,17 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     message: 'I call, "Mara, may I come in?"',
     expectedSceneRevision: host.scene().sceneRevision,
   });
-  const send = (id: string, payload = input()) =>
-    host.app.inject({
+  const send = async (id: string, payload = input(), replace?: string) => {
+    const current = replace
+      ? await host.app.inject({ method: "GET", url: `/api/villages/rooms/browser/operations/${replace}` })
+      : undefined;
+    if (current) assert.equal(current.statusCode, 200, current.body);
+    return host.app.inject({
       method: "POST",
       url: "/api/villages/rooms/turn",
-      payload: { ...payload, submissionId: id },
+      payload: { ...payload, ...sceneResend(current?.json().operation ?? null, payload, id) },
     });
+  };
   try {
     const initial = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
     assert.equal(initial.statusCode, 200, initial.body);
@@ -870,11 +876,11 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     assert.equal(declined.statusCode, 502, declined.body);
     assert(!declined.body.includes("Come into the Common room."));
     assert.deepEqual((await world()).venues[0].access!.permissions, []);
-    const unheard = await send("unheard-doorway-invitation");
+    const unheard = await send("unheard-doorway-invitation", input(), "invalid-doorway-invitation");
     assert.equal(unheard.statusCode, 502, unheard.body);
     assert(!unheard.body.includes("Come into the Common room."));
     assert.deepEqual((await world()).venues[0].access!.permissions, []);
-    const silent = await send("unheard-doorway-dialogue");
+    const silent = await send("unheard-doorway-dialogue", input(), "unheard-doorway-invitation");
     assert.equal(silent.statusCode, 502, silent.body);
     assert.deepEqual(silent.json().sceneFailure.diagnostic.checks, [
       { code: "no_perceived_scene_lines", path: ["segments"] },
@@ -882,7 +888,7 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     assert(!silent.body.includes("Quiet words spoken elsewhere."));
     assert.deepEqual((await world()).venues[0].access!.permissions, []);
     const invitation = input();
-    const spoken = await send("valid-doorway-invitation", invitation);
+    const spoken = await send("valid-doorway-invitation", invitation, "unheard-doorway-dialogue");
     assert.equal(spoken.statusCode, 200, spoken.body);
     assert.equal(spoken.json().session.zoneId, "exterior");
     const saved = (await world()).venues[0];
@@ -933,7 +939,6 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
         venue.zones!.find((zone) => zone.id === "workshop")!.access!.mode = "permission-required";
       },
     });
-    const maraName = host.scene().participants.find(({ characterId }) => characterId === "mara")!.name;
     let calls = 0;
     host.model.chatComplete = async (messages) => {
       calls++;
@@ -955,14 +960,14 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
       return {
         content: [
           "Narration: The tools rattle softly.",
-          `[action ${invited.option}]: You cannot come in.`,
+          `[action ${invited.option}]: Come into the Workshop.`,
           ...(crossing === "none"
             ? []
             : [
-                "Narration!:",
+                "Narration!: Mara steps through the doorway.",
                 `[command]: {"type":"move","who":"mara","to":"${movesAway ? "exterior" : "unavailable"}"}`,
               ]),
-          `[action ${agreed}]:`,
+          `[action ${agreed}]: I'll come with you.`,
         ].join("\n"),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
@@ -980,31 +985,26 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
       };
       const send = () => host.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload: input });
       const reply = await send();
+      const repository = createVillageRepository(() => host.documents as never);
+      if (movesAway || rejectedCrossing) {
+        assert.equal(reply.statusCode, 502, reply.body);
+        assert(!reply.body.includes("Come into the Workshop."));
+        assert.equal((await repository.readAuthority()).venues[0].access!.permissions.length, 0);
+        assert.equal(host.scene().submissions.at(-1)?.acceptance.status, "held");
+        assert.equal(calls, 1);
+        continue;
+      }
       assert.equal(reply.statusCode, 200, reply.body);
       const session = reply.json().session;
       assert.equal(session.zoneId, "common");
       assert.deepEqual(
         session.lines.map((line: { content: string }) => line.content),
-        [
-          "The tools rattle softly.",
-          "You can visit Workshop.",
-          ...(movesAway
-            ? [`${maraName} steps away.`, "No agreement was recorded."]
-            : rejectedCrossing
-              ? ["The crossing didn't go through."]
-              : ["I'll follow you."]),
-        ],
+        ["The tools rattle softly.", "Come into the Workshop.", "I'll come with you."],
       );
-      const repository = createVillageRepository(() => host.documents as never);
       const world = await repository.readAuthority({ memories: true });
       assert.equal(world.venues[0].access!.permissions.length, 1);
       const episode = world.episodes.records.at(-1)!;
-      assert.deepEqual(episode.commandReceipts.map(({ kind }) => kind).toSorted(), [
-        "access",
-        ...(movesAway ? ["movement"] : rejectedCrossing ? [] : ["movement-agreement"]),
-      ]);
-      if (movesAway)
-        assert(episode.rejectedEffects?.some(({ reason }) => /following needs this current local actor/u.test(reason)));
+      assert.deepEqual(episode.commandReceipts.map(({ kind }) => kind).toSorted(), ["access", "movement-agreement"]);
       assert.equal((await send()).statusCode, 200, "One submission cannot run the actions twice");
       assert.equal((await repository.readAuthority()).venues[0].access!.permissions.length, 1);
       const move = await host.app.inject({

@@ -619,7 +619,13 @@ export function acceptNarration(
             usableIds: [],
             episode: undefined,
           }
-        : acceptNarrationContinuity(prepared.candidate, { ...publication, native: prepared.native }, submissionId, at);
+        : acceptNarrationContinuity(
+            prepared.candidate,
+            { ...publication, native: prepared.native },
+            submissionId,
+            at,
+            state,
+          );
       return {
         ...prepared,
         result,
