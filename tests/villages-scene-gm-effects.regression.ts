@@ -148,7 +148,7 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     return {
       content:
         response === 1
-          ? `[mara]: ${wish}\n[keep]: ${JSON.stringify({ owner: "mara", class: "desire", text: wish })}`
+          ? `[mara] ${wish}\n[KEEP]\n${JSON.stringify({ owner: "mara", class: "desire", text: wish }, null, 2)}`
           : response === 2
             ? '[!mara]: I’ll remember where you like to sit.\n[keep]: {"for":["mara"],"class":"information","text":"I like to sit near the window.","source":[{"input":"I like to sit near the window.","ground":{"kind":"spoken","to":["mara"]}}]}'
             : "[mara]: That sounds pleasant.",

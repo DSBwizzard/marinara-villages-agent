@@ -5,6 +5,7 @@ import { venueWorkSchema, workTime } from "../../../shared/helpers/venue-work.js
 import { npcNameKey } from "./npc-index.js";
 import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS, readNarrationReply } from "./narration-contract.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
+import { sceneReplyLines } from "./scene-reply-lines.js";
 import { MODEL_JSON_MAX_CHARACTERS, modelJsonWithinBounds } from "./json-reply.js";
 import { bindSceneSourcePositions } from "./narration-sources.js";
 import { isPlayerVisitInvitation } from "./scene-visit-speech.js";
@@ -15,7 +16,7 @@ import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js
 
 export const TAGGED_SCENE_FORMAT = [
   "Use the turn's narration format when supplied. Otherwise, for a narration-only reply write plain prose, and when mixing narration, dialogue or effects use Narration: text or [speaker-id]: spoken text. Use one Scene beat per line. A unique displayed speaker name also works in brackets. Omit code fences.",
-  "Every speaker line contains only the words that character says aloud. Write gestures, facial expressions, and descriptions of how they speak on separate narration lines. Keep unspoken thoughts out of speaker lines.",
+  "Every speaker line contains only the words that character says aloud. When speech is interrupted by movement or a change in delivery, use a narration line for the action, then a new speaker line when speech resumes. Keep unspoken thoughts out of speaker lines. Write narration in ordinary prose. Reserve italics for emphasis within a sentence.",
   "[speaker-id] [whisper recipient-id]: text and [speaker-id] [shout]: text are optional. Put an aside on its own speaker line immediately after its main line. Use this two-line form.\n[speaker-id]: I'll be there.\n[speaker-id] [aside]: If I can find my boots.",
   "Use a decision's dedicated speech header when supplied. That single line speaks and records the decision. For other lasting proposals, use [keep]: {…} or [command]: {…}. These lines are private. Put prose that depends on such a proposal on [!speaker-id]: text or Narration!: text immediately before it.",
   "The game binds a proposal to the preceding beat. Commands get their anchor and default evidence from that beat. A keep may supply explicit evidence for other events.",
@@ -209,17 +210,22 @@ export function decodeTaggedSceneReply(
   };
   const requiredDecisionBeats: string[] = [];
   // Some providers prefix a tagged line with zero-width space. Preserve it inside prose.
-  const lines = content
-    .split(/\r?\n/u)
-    .map((value) => value.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:])/iu, ""))
-    .filter(Boolean);
+  const lines = readset.normalizedSceneHeaders
+    ? sceneReplyLines(content, speakers)
+    : content
+        .split(/\r?\n/u)
+        .map((value) => value.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:])/iu, ""))
+        .filter(Boolean);
+  if (!lines) return { value: null, issue: "structured_reply" };
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
     if (line.startsWith("```")) break;
     const pendingCrossing =
       readset.groundedEntrance && anchor && anchor === crossingAnchor && !anchor.text ? anchor : undefined;
-    // A complete bracketed arrival already separates the offered choice from its prose.
-    const headerLine = readset.sceneArrivals ? line.replace(/^(\[enter [1-9]\d?\])[ \t]+(?=[^\s\[:])/iu, "$1: ") : line;
+    const headerLine =
+      !readset.normalizedSceneHeaders && readset.sceneArrivals
+        ? line.replace(/^(\[enter [1-9]\d?\])[ \t]+(?=[^\s\[:])/iu, "$1: ")
+        : line;
     const taggedHeader = /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(headerLine);
     if (taggedHeader?.[2] && isArrivalHeader(taggedHeader[2])) {
       const choice = /^enter ([1-9]\d?)$/iu.exec(taggedHeader[2]);
@@ -233,7 +239,9 @@ export function decodeTaggedSceneReply(
     }
     // A marked speaker and immediately following decision form the same beat and citation position.
     if (readset.namedSpeechActions && taggedHeader?.[2]?.startsWith("!") && !taggedHeader[3]) {
-      const nextHeader = /^\[([^\]\r\n]+)\]$/u.exec(lines[index + 1] ?? "");
+      const nextHeader = (readset.normalizedSceneHeaders ? /^\[([^\]\r\n]+)\]:\s*$/u : /^\[([^\]\r\n]+)\]$/u).exec(
+        lines[index + 1] ?? "",
+      );
       const decision = nextHeader && numberedDecision.exec(nextHeader[1]);
       if (decision) {
         const choice = readset.sceneSpeechActions?.[Number(decision[2]) - 1];

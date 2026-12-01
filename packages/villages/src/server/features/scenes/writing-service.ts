@@ -886,6 +886,7 @@ export function createSceneWriting({
         ...(taggedReply
           ? {
               taggedSceneReply: true as const,
+              normalizedSceneHeaders: true as const,
               authoritativeSceneBeats: true as const,
               ...(decisionBeats ? { decisionBeats: true as const, namedSpeechActions: true as const } : {}),
               explicitNpcIntroduction: true as const,
@@ -1112,6 +1113,7 @@ export function createSceneWriting({
       ...original,
       readset: {
         ...original.readset,
+        ...(original.readset.taggedSceneReply ? { normalizedSceneHeaders: true as const } : {}),
         ...(original.readset.stripSceneReplyDecorations === 4 ? { stripSceneReplyDecorations: 5 as const } : {}),
         source: {
           ...source,

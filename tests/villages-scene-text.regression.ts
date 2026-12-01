@@ -1,4 +1,4 @@
-// Test cases: scene-text/order, scene-text/inline-aside, scene-text/private-witnesses, scene-text/rejection
+// Test cases: scene-text/order, scene-text/inline-aside, scene-text/private-witnesses, scene-text/rejection, scene-text/header-format
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { lineStagingCues } from "../packages/villages/src/shared/helpers/scene-staging.js";
@@ -251,6 +251,89 @@ await runCase("scene-text/inline-aside", () => {
     ],
   );
   assert.equal((parse(Array(24).fill(privateLine).join("\n")).segments as unknown[]).length, 24);
+});
+await runCase("scene-text/header-format", () => {
+  const captured = {
+    source: { scene },
+    npcCandidates: [],
+    namedSpeechActions: true,
+    decisionBeats: true,
+    normalizedSceneHeaders: true,
+    authoritativeSceneBeats: true,
+    explicitSceneEvidence: true,
+    explicitNpcIntroduction: true,
+    npcSpeakerNames: { reserved: "Lane" },
+    sceneSpeechActions: [
+      { kind: "follow", actorId: "reserved", agrees: true },
+      { kind: "visit", actorId: "reserved", option: 1 },
+    ],
+    sceneVisitOptions: [{ actorId: "reserved", venueId: "home", zoneId: "common" }],
+    sceneArrivals: ["neighbor"],
+    agendaOptions: [
+      { actorId: "reserved", time: { date: "2026-12-01", startMinute: 600, endMinute: 660, venueId: "home" } },
+    ],
+  } as NarrationReadset;
+  const parse = (value: string) => decodeTaggedSceneReply(value, captured);
+  for (const [header, body, before = ""] of [
+    ["[enter 1]", "A boot crosses the threshold."],
+    ["[grant-entry 2 escort]", "Take my arm."],
+    ["[follow 1 gesture]", "Lane reaches for a coat."],
+    ["[reserved] [introduce]", "My name is Lane."],
+    ["[reserved] [whisper outgoing]", "Only you can hear this."],
+    ["Narration [actors reserved]", "Lane turns."],
+    ["[reserved] [agenda]", '{"slot":1,"line":"I work then."}'],
+    ["[keep]", '{"owner":"reserved","class":"desire","text":"I want it."}', "[reserved]: I want it.\n"],
+    ["[command]", '{"type":"move","who":"neighbor","to":"common"}', "Narration!: A boot crosses the threshold.\n"],
+    ["[cue]", '{"expression":"smile"}', "[reserved]: Right here.\n"],
+  ]) {
+    const baseline = before + header + ": " + body + "\n[outgoing]: See you.";
+    const expected = parse(baseline);
+    assert(expected.value, header);
+    const variants = [
+      header + " " + body,
+      header + "： " + body,
+      header.replace(/\[([^\]]+)\]/gu, "[ $1 ]") + ": " + body,
+      "**" + header + " :** " + body,
+      header + ":\n  " + body,
+    ];
+    if (body.startsWith("{")) variants.push(header + "\n" + JSON.stringify(JSON.parse(body), null, 2));
+    for (const variant of variants)
+      assert.deepEqual(parse(before + variant + "\n[outgoing]: See you."), expected, variant);
+    assert.deepEqual(parse("```text\n" + baseline + "\n```"), expected);
+  }
+  const pair = "[!reserved]: I will walk with you.\n[follow 1]";
+  assert.deepEqual(parse(pair + ":"), parse(pair));
+  for (const bad of [
+    "[ follow 99 ] No such option.",
+    "[grant-entry 1] Wrong family.",
+    "[grant-entry 2]:\nShe turns away.",
+    "[grant-entry 2]\nShe turns away.",
+    "[!outgoing]: I will come.\n[follow 1]:",
+    "**[grant-entry 2] Unclosed decoration.",
+    "```text\n[grant-entry 2]: An example.\n```",
+    '[command] {\n  "type":"move",\n  "type":"depart"\n}',
+  ])
+    assert.equal(parse("[reserved]: Hello.\n" + bad).value, null, bad);
+  for (const sep of ["\n", "\r\n", "\r", "\u2028", "\u2029"]) {
+    const lines = parse(
+      "[reserved]: Hello." + sep + '[keep]: {"owner":"reserved","class":"desire","text":"Private wish."}',
+    );
+    assert.deepEqual(
+      (lines.value!.segments as { text: string }[]).map((beat) => beat.text),
+      ["Hello."],
+    );
+    assert.equal((lines.value!.keep as { text: string }[])[0].text, "Private wish.");
+  }
+  const incomplete = parse('[reserved]: Hello.\n[cue]: {\n "bad":true\n[outgoing]: Goodbye.');
+  assert.equal(incomplete.value!.cueRejected, true);
+  assert.deepEqual(
+    (incomplete.value!.segments as { text: string }[]).map((beat) => beat.text),
+    ["Hello.", "Goodbye."],
+  );
+  const old = { ...captured, normalizedSceneHeaders: undefined };
+  const frozen = "[reserved]: Morning.\n[reserved] I will stay.";
+  assert.equal((decodeTaggedSceneReply(frozen, old).value!.segments as unknown[]).length, 1);
+  assert.equal((parse(frozen).value!.segments as unknown[]).length, 2);
 });
 await runCase("scene-text/rejection", () => {
   for (const reply of [

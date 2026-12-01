@@ -965,7 +965,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
       return {
         content: [
           "Narration: The tools rattle softly.",
-          `[grant-entry ${invited.option}]: Come into the Workshop.`,
+          `[grant-entry ${invited.option}] Come into the Workshop.`,
           ...(!movesAway && !rejectedCrossing
             ? []
             : [
@@ -973,7 +973,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
                 `[command]: {"type":"move","who":"mara","to":"${movesAway ? "exterior" : "unavailable"}"}`,
               ]),
           gesture
-            ? `[follow ${agreed} gesture]: ${gestureText}`
+            ? `[follow ${agreed} gesture] ${gestureText}`
             : crossing === "split"
               ? `[!mara]: I'll come with you.\n[follow ${agreed}]`
               : `[follow ${agreed}]: I'll come with you.`,
