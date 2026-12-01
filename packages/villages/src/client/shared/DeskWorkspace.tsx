@@ -137,7 +137,7 @@ export function DeskWorkspace({
           <button
             type="button"
             className={`${P}-desk-return`}
-            aria-label={inScene ? "Return to Scene" : "Return to village"}
+            aria-label={inScene ? "Return to Scene" : undefined}
             disabled={disabled || phase !== "open"}
             aria-disabled={disabled || phase !== "open"}
             onClick={() => {
