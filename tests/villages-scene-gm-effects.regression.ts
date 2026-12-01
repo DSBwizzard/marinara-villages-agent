@@ -319,7 +319,12 @@ for (const scenario of scenarios)
               witnesses: ["mara"],
             },
             now,
-            { class: kind, owner: continuityActor(world, "mara")!, current: true },
+            {
+              class: kind,
+              owner: continuityActor(world, "mara")!,
+              current: true,
+              ...(kind === "perspective" ? { about: ["player"] } : {}),
+            },
           );
         if (scenario === "wish") retain("recipe", "I want to share my complete leek-soup recipe.", "desire");
         if (scenario === "relationship") {
