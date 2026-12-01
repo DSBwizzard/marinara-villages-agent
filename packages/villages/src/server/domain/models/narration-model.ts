@@ -8,7 +8,7 @@ export type SceneSpeechAction =
 
 /** Exact final fitted evidence and native circumstances, retained by the existing operation checkpoint. */
 export type NarrationReadset = {
-  visitorIntroductionFarewell?: true;
+  visitorIntroductionFarewell?: true | 2;
   visitorIds?: string[];
   agendaOptions?: {
     actorId: string;

@@ -11,6 +11,7 @@ import { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
 import { resolveSpriteExpression } from "./sprite-expressions.js";
 
 export { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
+export const MARI_FAREWELL_BEAT = "mari-farewell";
 export const visitorIntroductionId = (state: VillageState) =>
   state.visitorIntroduction?.sceneId || "mari-first-visit-" + memoryHash(villageWorldScope(state)).slice(0, 32);
 
@@ -77,7 +78,7 @@ export function appendVisitorIntroductionTutorial(scene: VenueScene, farewellId?
   memoryRequire(farewellIndex >= 0, "Mari's saved farewell is missing");
   const mari = scene.participants.find((person) => person.characterId === PROFESSOR_MARI_ID)!;
   const paragraphs: ["narration" | "dialogue", string, string][] = [
-    ["dialogue", "Wondering why I'm here?", "Thinking"],
+    ["dialogue", farewellId ? "Anyway, wondering why I'm here?" : "Wondering why I'm here?", "Thinking"],
     ["dialogue", "Me too!", "Surprised"],
     [
       "dialogue",

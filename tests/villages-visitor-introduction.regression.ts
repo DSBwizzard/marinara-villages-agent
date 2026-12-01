@@ -168,6 +168,37 @@ const taggedBookendReadset = {
   taggedSceneReply: true as const,
   authoritativeSceneBeats: true as const,
 };
+const markedFarewellReadset = { ...taggedBookendReadset, visitorIntroductionFarewell: 2 as const };
+const greeting = `[${PROFESSOR_MARI_ID}]: The garden looks splendid.`;
+const firstFarewell = `[${PROFESSOR_MARI_ID}] [farewell]: I'm off to inspect the stalls.`;
+const lastFarewell = `[${PROFESSOR_MARI_ID}]: Come find me tomorrow.`;
+const markedFarewell = decodeTaggedSceneReply(
+  [greeting, firstFarewell, lastFarewell].join("\n"),
+  markedFarewellReadset,
+).value;
+assert(markedFarewell);
+assert.deepEqual(
+  (markedFarewell.segments as { text: string }[]).map(({ text }) => text),
+  ["The garden looks splendid.", "I'm off to inspect the stalls.", "Come find me tomorrow."],
+  "The first farewell beat and its continuation both survive parsing",
+);
+assert.equal(
+  decodeTaggedSceneReply([greeting, firstFarewell, firstFarewell].join("\n"), markedFarewellReadset).value,
+  null,
+  "Two farewell boundaries do not silently place dialogue on the wrong side of the script",
+);
+const unmarked = decodeTaggedSceneReply([greeting, lastFarewell].join("\n"), markedFarewellReadset).value;
+assert(unmarked);
+assert.throws(
+  () =>
+    acceptNarration(
+      structuredClone(state),
+      { readset: markedFarewellReadset, raw: unmarked, responseDigest: memoryHash(unmarked) },
+      "greeting",
+      due.toISOString(),
+    ),
+  /final spoken farewell/,
+);
 for (const change of [
   `[command]: {"type":"depart","who":"${PROFESSOR_MARI_ID}"}`,
   `[keep]: {"for":["${PROFESSOR_MARI_ID}"],"class":"information","text":"A new fact."}`,
@@ -245,7 +276,7 @@ appendVisitorIntroductionTutorial(bookends, bookends.lines.at(-1)!.id);
 assert.equal(bookends.lines[0].content, bookendRaw.segments[0].text);
 assert(bookends.lines[0].heardBy.includes("player"));
 assert(!bookends.lines[0].heardBy.includes("unlisted-actor"));
-assert.equal(bookends.lines[1].content, "Wondering why I'm here?");
+assert.equal(bookends.lines[1].content, "Anyway, wondering why I'm here?");
 assert.equal(bookends.lines.at(-2)!.content, bookendRaw.segments[1].text);
 assert.equal(bookends.lines.length, 10, "One generated pair surrounds the seven fixed paragraphs and closing beat");
 assert.deepEqual(
