@@ -392,11 +392,12 @@ function prepareResidentNarration(
         : {}),
     },
     inherited = protectedGenerationSources(state.continuity, state.episodes),
+    inheritedRoom = protectedGenerationSources(state.continuity, state.episodes, "room"),
     blocked = Object.fromEntries(
       holders.map((holder) => [
         continuityHolderKey(holder),
         [
-          ...(holder.kind === "actor" ? inherited : []),
+          ...(holder.kind === "actor" ? inherited : inheritedRoom),
           ...continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
         ],
       ]),

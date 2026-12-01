@@ -16,7 +16,9 @@ export function retainGeneratedVersionContext(
 ) {
   for (const [key, sources] of Object.entries(provenance))
     if (sources.length)
-      for (const version of versions) if (!version.room) (dependencies[key] ??= {})["version:" + version.id] = sources;
+      for (const version of versions)
+        if (!version.room || JSON.parse(key)[0] === "actor")
+          (dependencies[key] ??= {})["version:" + version.id] = sources;
 }
 
 export function roomRemovalReceipt(placeId: string, zoneId: string): AcceptedEpisode["commandReceipts"][number] {

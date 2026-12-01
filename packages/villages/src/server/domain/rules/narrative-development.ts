@@ -16,7 +16,7 @@ import { activeNarrativeConditions } from "./narrative-environment.js";
 import { venueZones, zoneClosed, zoneControllerIds } from "./venue-zones.js";
 import { accessibleVenueRoute } from "./venue-path.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
-import { currentRoomViews } from "./continuity-retrieval.js";
+import { generationRoomViews } from "./continuity-retrieval.js";
 import {
   continuityConstraints,
   continuityHolderKey,
@@ -36,7 +36,7 @@ function narrativeStructure(venue: VillageState["venues"][number], zone: ReturnT
 }
 function narrativeRoom(state: VillageState, venueId: string, zoneId: string, at: string) {
   const holder = { kind: "room" as const, placeId: venueId, zoneId };
-  const views = currentRoomViews(state.continuity, state.episodes, holder, at).filter(
+  const views = generationRoomViews(state.continuity, state.episodes, holder, at).filter(
     (row) => row.version.room?.visibility === "observable",
   );
   const protections = continuityConstraints(state.continuity, [holder]);

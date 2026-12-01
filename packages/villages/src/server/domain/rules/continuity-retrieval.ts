@@ -11,6 +11,7 @@ import {
   continuityGuidesHolder,
   continuityProtectionUnits,
   continuityViews,
+  continuityVersionUnit,
   latestRelationshipScores,
   latestRomanticInterests,
   relationshipKey,
@@ -89,6 +90,18 @@ export function roomParagraphs(text: string): string[] {
   return text.split(/\r?\n(?:[^\S\r\n]*\r?\n)+/u).filter((paragraph) => paragraph.trim());
 }
 
+export function generationRoomViews(
+  collection: ContinuityCollection,
+  episodes: EpisodeCollection,
+  holder: Extract<ContinuityHolder, { kind: "room" }>,
+  at: string,
+) {
+  const protectedSources = protectedGenerationSources(collection, episodes, "room");
+  return currentRoomViews(collection, episodes, holder, at).filter(
+    ({ version }) => !protectedSources.has(continuityVersionUnit(version.id)),
+  );
+}
+
 /** Every current entry stays stored; only complete selected entries become legal mutation targets. */
 export function selectRoomContinuity(
   collection: ContinuityCollection,
@@ -105,7 +118,7 @@ export function selectRoomContinuity(
   },
 ) {
   memoryRequire(Number.isSafeInteger(request.bytes) && request.bytes > 0, "invalid room context budget");
-  const all = currentRoomViews(collection, episodes, holder, at);
+  const all = generationRoomViews(collection, episodes, holder, at);
   const required = new Set(
     request.wholeRoom ? all.map((row) => row.id) : [...request.requiredIds, ...(all[0] ? [all[0].id] : [])],
   );

@@ -55,6 +55,7 @@ for (const rating of ["sfw", "nsfw"] as const)
       message,
       mode: "chat",
       targetId: "",
+      ...(submissionId === "memory" ? { composition: [{ kind: "say", end: message.length }] } : {}),
       expectedSceneRevision: host.scene().sceneRevision,
     });
     const operation = async (id: string) => (await ok(api("GET", `/rooms/browser/operations/${id}`))).operation;
@@ -288,7 +289,7 @@ for (const rating of ["sfw", "nsfw"] as const)
       );
 
       const tea = "I prefer strong ginger tea.";
-      await send("memory", `I say, “${tea}”`, () => ({
+      await send("memory", `“${tea}”`, () => ({
         ...reply("Ginger tea, then."),
         keep: [
           {
@@ -299,6 +300,10 @@ for (const rating of ["sfw", "nsfw"] as const)
           },
         ],
       }));
+      assert(
+        village().continuity.versions.some((version) => version.text === tea),
+        JSON.stringify(host.scene().submissions.at(-1)?.acceptance),
+      );
       await send("wish", "What would you like to do some day?", () => ({
         ...reply("I'd like to teach someone to repair the old bridge."),
         keep: [

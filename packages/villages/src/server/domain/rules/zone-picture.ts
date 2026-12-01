@@ -1,6 +1,6 @@
 import { zoneDayNightDefault } from "../../../shared/helpers/zone-day-night.js";
 import type { VillageState, VillageVenue, VillageVenueZone } from "../models/world.js";
-import { currentRoomViews, roomParagraphs } from "./continuity-retrieval.js";
+import { generationRoomViews, roomParagraphs } from "./continuity-retrieval.js";
 
 export function applyZoneDayNightDefault(zone: VillageVenueZone, inferred: boolean | undefined): void {
   const before = zone.dayNight === true;
@@ -17,7 +17,7 @@ export function observableRoomDescription(
   zoneId: string,
   at: string,
 ): string {
-  return currentRoomViews(state.continuity, state.episodes, { kind: "room", placeId, zoneId }, at)
+  return generationRoomViews(state.continuity, state.episodes, { kind: "room", placeId, zoneId }, at)
     .filter(({ version }) => version.room?.visibility === "observable")
     .map(({ version }) => version.text)
     .join("\n\n");

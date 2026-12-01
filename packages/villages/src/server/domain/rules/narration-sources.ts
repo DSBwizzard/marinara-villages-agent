@@ -660,13 +660,10 @@ export function narrationPositions(
   return Object.fromEntries(context.actors.map((actor) => [actor.id, position(context, actor.id, moment)]));
 }
 
-export function admittedSceneSpeech(context: NarrationSourceContext): ContinuityEvidence[] {
-  const composition = sceneInputComposition(context);
-  if (composition === undefined) return [];
-  const moment = { index: 0, side: "before" as const };
+function localSpokenListeners(context: NarrationSourceContext, moment: { index: number; side: "before" | "after" }) {
   const origin = position(context, "player", moment);
   const neighbors = contactNeighbors(context.venue, origin, context.scene);
-  const listeners = context.actors.flatMap(({ id }) => {
+  return context.actors.flatMap(({ id }) => {
     const zone = position(context, id, moment);
     return zone &&
       (zone === origin ||
@@ -680,6 +677,12 @@ export function admittedSceneSpeech(context: NarrationSourceContext): Continuity
       ? [id]
       : [];
   });
+}
+
+export function admittedSceneSpeech(context: NarrationSourceContext): ContinuityEvidence[] {
+  const composition = sceneInputComposition(context);
+  if (composition === undefined) return [];
+  const listeners = localSpokenListeners(context, { index: 0, side: "before" });
   return sceneDraftSpeech(context.input, composition).map(({ text, start }) => {
     let occurrence = 1;
     for (
@@ -816,6 +819,12 @@ export function bindNarrationSource(
         source.perceptions.push({ actorId, channel: ground.kind === "spoken" ? "words" : "sight", text: span.text });
       }
       source.kind = ground.kind === "spoken" ? "speech" : "observation";
+      if (composition !== undefined && ground.kind === "spoken" && !context.rememberFor)
+        source.perceptions = localSpokenListeners(context, moment).map((actorId) => ({
+          actorId,
+          channel: "words",
+          text: span.text,
+        }));
     } else if (ground?.kind === "private") {
       source.kind = "private";
       source.perceptions = [{ actorId: "player", channel: "private", text: span.text }];
@@ -839,7 +848,11 @@ export function bindNarrationSource(
   memoryRequire(!ref.act || source.kind === "speech", "only actual communication supports an offer decision");
   if (ref.act) source.act = ref.act;
   if (source.moment) source.positions = narrationPositions(context, source.moment);
-  source.id = "source-" + memoryHash([context.episodeId, ref, source]).slice(0, 32);
+  const declaredSpeech =
+    sceneInputComposition(context) !== undefined && source.kind === "speech" && !context.rememberFor;
+  source.id =
+    "source-" +
+    memoryHash(declaredSpeech ? [context.episodeId, source] : [context.episodeId, ref, source]).slice(0, 32);
   return source;
 }
 

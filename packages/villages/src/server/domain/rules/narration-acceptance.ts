@@ -305,11 +305,12 @@ export function acceptNarrationContinuity(
     "continuity protection changed while narration was being prepared",
   );
   const inherited = protectedGenerationSources(authority.continuity, authority.episodes);
+  const inheritedRoom = protectedGenerationSources(authority.continuity, authority.episodes, "room");
   const blocked = Object.fromEntries(
     holders.map((holder) => [
       continuityHolderKey(holder),
       [
-        ...(holder.kind === "actor" ? inherited : []),
+        ...(holder.kind === "actor" ? inherited : inheritedRoom),
         ...continuityProtectionUnits(
           authority.continuity,
           holder,

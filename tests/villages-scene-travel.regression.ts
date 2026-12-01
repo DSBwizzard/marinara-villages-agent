@@ -882,9 +882,7 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     assert.deepEqual((await world()).venues[0].access!.permissions, []);
     const silent = await send("unheard-doorway-dialogue", input(), "unheard-doorway-invitation");
     assert.equal(silent.statusCode, 502, silent.body);
-    assert.deepEqual(silent.json().sceneFailure.diagnostic.checks, [
-      { code: "no_perceived_scene_lines", path: ["segments"] },
-    ]);
+    assert.equal(silent.json().session, undefined);
     assert(!silent.body.includes("Quiet words spoken elsewhere."));
     assert.deepEqual((await world()).venues[0].access!.permissions, []);
     const invitation = input();

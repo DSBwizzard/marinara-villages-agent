@@ -40,9 +40,23 @@ function protectedUnit(episode: AcceptedEpisode, unitId: string, blocked: Set<st
 }
 
 /** Only a generated output that used a holder's protected source can transfer that protection to other holders. */
-export function protectedGenerationSources(continuity: ContinuityCollection, history: EpisodeCollection) {
+export function protectedGenerationSources(
+  continuity: ContinuityCollection,
+  history: EpisodeCollection,
+  scope: "all" | "room" = "all",
+) {
+  // Room holders retain authority over shared physical records. Personal roots can protect later Room prose.
+  const sources =
+    scope === "all"
+      ? continuity
+      : {
+          ...continuity,
+          records: continuity.records.filter(
+            (record) => !Object.values(record.heads).some(({ holder }) => holder.kind === "room"),
+          ),
+        };
   const protectedHolders = new Map<string, ContinuityHolder>();
-  for (const record of continuity.records)
+  for (const record of sources.records)
     for (const [key, protection] of Object.entries(record.protection))
       if (protection.sourceUnits.length) protectedHolders.set(key, record.heads[key].holder);
   const blocked = new Set<string>();
@@ -51,7 +65,7 @@ export function protectedGenerationSources(continuity: ContinuityCollection, his
   const scoped = new Map(
     [...protectedHolders].map(([key, holder]) => [
       key,
-      blockedUnits(continuity, holder, graphs.get(key) ?? graphs.get("")!),
+      blockedUnits(sources, holder, graphs.get(key) ?? graphs.get("")!),
     ]),
   );
   for (const episode of history.records)

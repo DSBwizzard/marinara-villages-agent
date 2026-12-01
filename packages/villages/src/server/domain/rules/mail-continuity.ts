@@ -186,11 +186,12 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     ).values(),
   ];
   const inherited = protectedGenerationSources(state.continuity, state.episodes);
+  const inheritedRoom = protectedGenerationSources(state.continuity, state.episodes, "room");
   const blocked = Object.fromEntries(
     contexts.map((actor) => [
       continuityHolderKey(actor),
       [
-        ...(actor.kind === "actor" ? inherited : []),
+        ...(actor.kind === "actor" ? inherited : inheritedRoom),
         ...continuityProtectionUnits(state.continuity, actor, episodeSourceGraph(state.episodes.records, actor)),
       ],
     ]),

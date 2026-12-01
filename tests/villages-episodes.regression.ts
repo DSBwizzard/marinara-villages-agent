@@ -31,7 +31,11 @@ import {
   initializeRoomContinuity,
 } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
-import { generationActorViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
+import {
+  currentRoomViews,
+  generationActorViews,
+  generationRoomViews,
+} from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { continuityPreparationContext } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
@@ -716,7 +720,10 @@ await runCase("episodes/generated-memory-ancestry", () => {
     context.parts.map(({ block }) => block.evidenceId!),
   );
   const raw = {
-    segments: [{ id: "answer", kind: "dialogue", speakerId: "leo", text: "I might stay here a while.", requires: [] }],
+    segments: [
+      { id: "answer", kind: "dialogue", speakerId: "leo", text: "I might stay here a while.", requires: [] },
+      { id: "shelf", kind: "narration", text: "You notice a plain shelf.", requires: ["room-copy"] },
+    ],
     keep: [
       {
         id: "private-copy",
@@ -728,12 +735,22 @@ await runCase("episodes/generated-memory-ancestry", () => {
         source: ["self"],
         independent: true,
       },
+      {
+        id: "room-copy",
+        for: "room",
+        text: "A note on the shelf reads: " + text,
+        source: [{ segment: "shelf", perceive: { kind: "seen", by: ["player"] } }],
+      },
     ],
   };
   const result = acceptNarration(state, { raw, readset, responseDigest: memoryHash(raw) }, "copy-wish", at);
   assert(result.episode && !result.rejected.length, JSON.stringify(result.rejected));
   assert(
     generationActorViews(state.continuity, state.episodes, [leo], at).some(({ version }) => version.text === text),
+  );
+  const room = { kind: "room" as const, placeId: venue.id, zoneId: "parlor" };
+  assert(
+    generationRoomViews(state.continuity, state.episodes, room, at).some(({ version }) => version.text.includes(text)),
   );
   const root = state.continuity.records[0],
     key = continuityHolderKey(mara);
@@ -750,6 +767,12 @@ await runCase("episodes/generated-memory-ancestry", () => {
     !generationActorViews(state.continuity, state.episodes, [leo], at).some(({ version }) => version.text === text),
   );
   assert(!continuityPreparationContext(state, leo.id, at).wishes.includes(text));
+  assert(
+    currentRoomViews(state.continuity, state.episodes, room, at).some(({ version }) => version.text.includes(text)),
+  );
+  const next = narrationContinuityContext(state, scene, venue, "after-correction", "What can I see?", at);
+  assert(!next.parts.some(({ block }) => block.text.includes(text)));
+  assert(next.parts.some(({ block }) => block.text.includes("A room with a bench.")));
 });
 
 await runCase("episodes/independent-spans", async () => {
