@@ -61,6 +61,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     return null;
   };
   const active = controller.mailboxOpen ? "mailbox" : destination(controller.screen);
+  const inScene = !!controller.room && controller.room.status !== "closed";
   const daylight = useMenuDaylight(controller.snapshot);
   const currentDestination = useRef(active);
   currentDestination.current = active;
@@ -268,13 +269,13 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     (!leaveGuard.current || (await leaveGuard.current())) &&
     (!controller.spriteLeaveGuard.current || (await controller.spriteLeaveGuard.current()));
   // The desk has already checked its document and sprite drafts before moving.
-  const showMap = () => {
+  const showPlayScreen = (screen: "room" | "home") => {
     controller.setSpriteManagerId(null);
     controller.setExploreSheet(null);
     controller.setPickerOpen(false);
     controller.setSettingsError("");
     controller.setOpenPlaceId(null);
-    controller.setScreen("home");
+    controller.setScreen(screen);
   };
   const goTo = async (target: DeskDestination) => {
     if (target === active && !(target === "places" && controller.screen === "venue")) {
@@ -290,26 +291,26 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     } else {
       await move("places", () => {
         controller.setMailboxOpen(false);
-        showMap();
+        showPlayScreen("home");
         controller.setExploreSheet({ tab: "places" });
       });
     }
   };
-  const returnToVillage = async () => {
+  const exitMenu = async () => {
     if (!(await canLeave())) return;
+    if (inScene && peopleOrigin.current?.screen === "room") returnFocus.current = peopleOrigin.current.focus;
     peopleOrigin.current = null;
     await move(null, () => {
       controller.setMailboxOpen(false);
-      showMap();
+      showPlayScreen(inScene ? "room" : "home");
     });
   };
   const closePeople = async () => {
     if (!(await canLeave())) return;
     const origin = peopleOrigin.current;
     peopleOrigin.current = null;
-    if (!origin) {
-      if (controller.room && controller.room.status !== "closed") navigation.setScreen("room");
-      else await move(null, showMap);
+    if (!origin || origin.screen === "room") {
+      await move(null, () => showPlayScreen("home"));
       return;
     }
     returnFocus.current = origin.focus;
@@ -356,14 +357,8 @@ function VillagesContent({ element }: { element: HTMLElement }) {
           artworkError={artworkError}
           documentRef={documentRef}
           onNavigate={goTo}
-          onReturn={returnToVillage}
-          onScene={
-            controller.room && controller.room.status !== "closed"
-              ? async () => {
-                  if (await canLeave()) navigation.setScreen("room");
-                }
-              : undefined
-          }
+          onReturn={exitMenu}
+          inScene={inScene}
           onKeyDown={(event) => {
             if (active === "people" && event.key === "Tab") {
               const controls = [
@@ -394,8 +389,8 @@ function VillagesContent({ element }: { element: HTMLElement }) {
               return;
             }
             event.stopPropagation();
-            if (active === "people") void closePeople();
-            else void returnToVillage();
+            if (active === "people" && !inScene) void closePeople();
+            else void exitMenu();
           }}
         >
           <Mailbox
@@ -404,7 +399,8 @@ function VillagesContent({ element }: { element: HTMLElement }) {
             portraits={controller.portraits}
             initialResidentId={mailRecipient}
             onClose={() => {
-              navigation.setMailboxOpen(false);
+              if (inScene) void exitMenu();
+              else navigation.setMailboxOpen(false);
               void controller.loadSnapshot({ quiet: true });
             }}
           />
@@ -412,6 +408,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
             <VillageScreen
               controller={navigation}
               daylight={daylight}
+              onExitMenu={exitMenu}
               openMapVenue={(place) => {
                 setMapArrival(place.id);
                 controller.explorationReturnTab.current = "map";
@@ -440,6 +437,7 @@ type Controller = ReturnType<typeof ControllerFactory>;
 
 type VillageScreenProps = {
   controller: Controller;
+  onExitMenu(): void;
   daylight: boolean;
   people: import("react").ReactNode;
   openMapVenue: (place: import("../../shared/contracts/village.js").VillageVenue) => void;
@@ -530,7 +528,7 @@ function PeoplePages({
 }
 
 /** One map, one Venue, and the fixed menu pages; never a history of resident/world data. */
-function VillageDestinations({ controller, daylight, people, openMapVenue, arriving }: VillageScreenProps) {
+function VillageDestinations({ controller, daylight, people, openMapVenue, arriving, onExitMenu }: VillageScreenProps) {
   const { screen, menuPage, room, venueId } = controller;
   const [home, setHome] = useState(false);
   const [venue, setVenue] = useState<string | null>(null);
@@ -561,6 +559,7 @@ function VillageDestinations({ controller, daylight, people, openMapVenue, arriv
         <RetainedView key={entry} active={screen === "menu" && page === entry}>
           <MenuScreen
             controller={{ ...controller, screen: "menu", menuPage: entry, menuSection: menuCategory(entry) }}
+            onExitMenu={onExitMenu}
           />
         </RetainedView>
       ))}

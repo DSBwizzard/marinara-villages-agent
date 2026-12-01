@@ -9,8 +9,7 @@ A Village can be a small town, a space station, a workplace, or another shared s
 - Create a place with its own map, homes, and community spaces.
 - Visit residents and talk or act in ongoing Scenes.
 - Learn about people through shared experiences, memories, and relationships.
-- Work with residents on Projects that create or renovate places.
-- Return later to a Village whose clock and construction have kept moving.
+- Return later to a Village whose clock has kept moving.
 
 New Scenes follow the Village's current time between exchanges. Residents can leave for commitments and others can arrive while you remain in the Venue. Each admitted exchange keeps its captured time, participants, and witnesses; later arrivals do not automatically learn earlier conversations. Returning preserves earlier replies and leaves your draft unsent.
 
@@ -29,7 +28,7 @@ You need:
 - A Persona and one to three starting characters in your Engine library.
 - Map artwork, either uploaded or generated with an image connection. Image generation is optional if you supply your own artwork.
 
-Model requests use your configured providers and may cost money, including during founding and background resident activity. You can turn automatic resident activity off while keeping local time and construction running.
+Model requests use your configured providers and may cost money, including during founding and background resident activity. You can turn automatic resident activity off while letting local time advance.
 
 ## Your first Village
 
@@ -39,7 +38,7 @@ Model requests use your configured providers and may cost money, including durin
 4. In **Venues and Map**, open a Venue from the map and use its Zones to set up the starting homes. In Review, check the map and everyone’s sleeping place, then found the Village.
 5. Open a Venue from the map, choose **Visit**, and use **Say / Do** to begin interacting.
 
-The [player guide](packages/villages/README.md) walks through setup, Scenes, relationships, Projects, artwork, and recovery.
+The [player guide](packages/villages/README.md) walks through setup, Scenes, relationships, artwork, and recovery.
 
 ## Saved worlds and test updates
 

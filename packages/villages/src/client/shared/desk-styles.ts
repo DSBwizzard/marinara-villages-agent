@@ -26,7 +26,6 @@ export const DESK_STYLES = `
 .${P}-desk-nav button[aria-current="page"] span::after{content:"";display:block;width:55%;height:3px;margin-top:6px;border-radius:3px;background:var(--foreground)}
 .${P}-desk-nav svg{width:30px;height:30px;flex:none;color:inherit!important;animation:none}
 .${P}-desk-header .${P}-desk-return{order:1;align-self:center;max-width:100%;min-height:44px;padding:4px;border:0;background:transparent;color:inherit;font:400 20px/1.25 var(--menu-font);cursor:pointer;text-align:left}
-.${P}-desk-header .${P}-desk-scene{order:2;font-size:18px;align-self:start;padding-inline:10px}
 .${P}-desk-return-mobile{display:none}
 .${P}-desk-nav button:disabled,.${P}-desk-return:disabled{opacity:.6;cursor:default}
 .${P}-desk-stage{flex:1;min-width:0;min-height:0;position:relative}
@@ -221,7 +220,6 @@ export const DESK_STYLES = `
  .${P}-desk-nav svg{width:23px;height:23px}.${P}-desk-nav button[aria-current="page"] span::after{width:75%;height:2px;margin:4px auto 0}
  .${P}-desk-header .${P}-desk-return{grid-column:2;grid-row:1;font-size:18px;margin:0;padding:4px 8px;align-self:center;justify-self:end}
  .${P}-desk-return-desktop{display:none}.${P}-desk-return-mobile{display:inline}
- .${P}-desk-header .${P}-desk-scene{grid-column:1;grid-row:3;font-size:17px;justify-self:start;min-height:36px}
  .${P}-desk-workspace:not([data-desk="none"])>.${P}-desk-stage{margin-bottom:60px;padding:16px 12px 0;overflow-x:clip;overflow-y:auto;overscroll-behavior:contain}
  .${P}-desk-workspace:is([data-desk="people"],[data-desk="mailbox"])>.${P}-desk-stage{overflow:hidden}
  .${P}-desk-workspace[data-desk="settings"] .${P}-desk-document{height:auto;min-height:100%}

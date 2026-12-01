@@ -242,7 +242,7 @@ function AreaChoice({
 export function RepairPage({
   controller: c,
   onBack,
-  onScene,
+  inScene,
   preparation,
   preparationProblem,
   onRetryPreparation,
@@ -253,7 +253,7 @@ export function RepairPage({
 }: {
   controller: RepairController;
   onBack(): void;
-  onScene?(): void;
+  inScene?: boolean;
   preparation?: VillageSnapshot["foundingPreparation"];
   preparationProblem?: string;
   onRetryPreparation?(): Promise<void>;
@@ -901,22 +901,33 @@ export function RepairPage({
     </form>
   );
 
+  const exitRepair = () => {
+    if (c.saving) return;
+    c.leave();
+    onBack();
+  };
   return (
-    <div className="villages-repair" aria-label="REPAIR">
+    <div
+      className="villages-repair"
+      aria-label="REPAIR"
+      onKeyDown={(event) => {
+        if (inScene && event.key === "Escape" && !event.defaultPrevented) {
+          event.stopPropagation();
+          exitRepair();
+        }
+      }}
+    >
       <style>{REPAIR_STYLES + RELATIONSHIP_METER_STYLES}</style>
       <header className="repair-chrome">
         <button
           type="button"
-          aria-label="← Return to village"
+          aria-label={inScene ? "Return to Scene" : "← Return to village"}
           disabled={c.saving}
-          onClick={() => {
-            c.leave();
-            onBack();
-          }}
+          onClick={exitRepair}
         >
-          <span className="repair-menu-full">← Return to village</span>
+          <span className="repair-menu-full">← Return to {inScene ? "Scene" : "village"}</span>
           <span className="repair-menu-short" aria-hidden="true">
-            ← Village
+            ← {inScene ? "Scene" : "Village"}
           </span>
         </button>
         <strong>
@@ -2000,20 +2011,7 @@ export function RepairPage({
             ) : null}
           </>
         ) : (
-          <>
-            <span role="status">{c.busy ? "Working…" : c.notice}</span>
-            {onScene ? (
-              <button
-                type="button"
-                onClick={() => {
-                  c.leave();
-                  onScene();
-                }}
-              >
-                Back to Scene
-              </button>
-            ) : null}
-          </>
+          <span role="status">{c.busy ? "Working…" : c.notice}</span>
         )}
       </footer>
     </div>

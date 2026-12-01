@@ -277,7 +277,7 @@ await withBrowser(browser, async () => {
           .click();
         await expect(venueProfile).toBeVisible();
       }
-      await venueProfile.getByRole("button", { name: "Back to Scene", exact: true }).click();
+      await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
       await expect(composer).toHaveText(draftBeforeVenue);
       {
         await page.getByRole("button", { name: "Venue actions" }).click();

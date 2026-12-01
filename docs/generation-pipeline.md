@@ -65,7 +65,3 @@ Selected setup artwork finishes before entry; an explicit player skip can omit u
 ## Verification
 
 Provider-free checks cover serial slow success, cancellation, ownership fences, restart, saved-response reuse, explicit invalid-response replacement and duplicate-effect prevention. Real-provider checks establish latency and semantic quality only; they do not replace deterministic failure-path tests.
-
-## Opening Projects
-
-Opening ideas have a separate request and receipt from Agendas and Wishes. Each resident idea commits independently; missing ideas leave preparation incomplete without blocking a usable Village. Opening ideas use only the current dedicated response contract; Agenda results cannot supply or recover an opening idea. Source identity includes authored identity, setting, Venue facts and founding circumstances; stale results remain retained. An explicit preparation retry can request the revised source under a separate receipt identity.
