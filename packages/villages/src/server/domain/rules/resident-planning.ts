@@ -6,7 +6,8 @@ import { socialPlanSchema } from "../decoding/resident-plans-codec.js";
 import type { ResidentNarrationCapture } from "../models/resident-narration.js";
 import {
   CHARACTER_DIALOGUE_DIRECTION,
-  NARRATION_KEEP,
+  OBSERVED_MEMORY_DIRECTION,
+  RESIDENT_KEEP,
   NARRATION_SEGMENT_CHARACTERS,
   RELATIONSHIP_ANSWER,
   RELATIONSHIP_ANSWER_STYLE,
@@ -161,6 +162,7 @@ const proposal = z
     requires: z.array(effectId).max(48).default([]),
     commands: z.array(z.unknown()).max(16).default([]),
     planId: id.optional(),
+    planAgreement: z.array(effectId).min(2).max(4).optional(),
     planWishId: id.optional(),
     // Old saved responses may still contain this field. Applying a response ignores it.
     routineIdea: z
@@ -280,7 +282,8 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     `reflection:{actorId,text} is one offered resident's brief private thought (max ${NARRATION_SEGMENT_CHARACTERS} characters). Use segment:reflection with private perception for its own grounded keep; it proves no external observation, consent or other person's response. No public learning from private reflection.`,
     "mail:{senderId,text} is an exact personal letter to the player from one offered resident instead of an encounter/reflection. Source letter refers to its exact writing; keep may retain only its actual writer or future reader. Player learning happens only when they read it. A letter grants no access and performs no native action.",
     PERSONAL_LETTER_INSTRUCTION,
-    NARRATION_KEEP,
+    RESIDENT_KEEP,
+    OBSERVED_MEMORY_DIRECTION,
     RELATIONSHIP_DIRECTION,
     RELATIONSHIP_KEEP,
     ...(capture.relationshipAnswerIds?.length
@@ -297,7 +300,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       : "Optional future native choices: planId selects one exact offered plan ID. Availability is not preference or consent. housingRequests:[{characterId,venueId}] proposes one offered move, never a completed relocation. These are proposals, not asserted native successes. No employment, asset creation or unseen physical work.",
     ...(context.plans.some((plan) => plan.followThrough)
       ? [
-          "A followThrough plan needs an encounter where both residents speak their agreement to that plan's time and place. Write the time and place in the proposal. If the second resident declines, omit planId. If the plan pursues a supplied current Wish of either resident, include its ID as planWishId. Attendance does not fulfill the Wish.",
+          "A followThrough plan needs an encounter where each participant agrees to that exact plan. Write the chosen time and place in the encounter. Give each participant's deciding line its own id and list those IDs in planAgreement alongside planId. If anyone declines or leaves the terms tentative, omit both fields. If the plan pursues a supplied current Wish of either resident, include its ID as planWishId. Attendance does not fulfill the Wish.",
         ]
       : []),
     "Village: " + context.village + ". Setting: " + context.setting,
@@ -346,6 +349,7 @@ export function readResidentPlanningProposal(
 ): ResidentPlanningProposal {
   const value = proposal.parse(payload),
     actors = context.narration.opportunity.actorIds;
+  memoryRequire(!value.planAgreement || value.planId, "meetup agreements need the selected plan");
   if (context.activity) {
     memoryRequire(
       !value.encounter &&
@@ -403,15 +407,25 @@ export function readResidentPlanningProposal(
   memoryRequire(!value.planId || context.plans.some((plan) => plan.id === value.planId), "future plan was not offered");
   const plan = context.plans.find((row) => row.id === value.planId);
   if (plan?.followThrough) {
-    const lines = (value.encounter as { lines?: { speakerId?: string; kind?: string }[] } | undefined)?.lines;
+    const lines = (value.encounter as { lines?: { id?: string; speakerId?: string; kind?: string }[] } | undefined)
+      ?.lines;
+    const agreement = new Set(value.planAgreement);
     memoryRequire(
       Array.isArray(lines) &&
+        agreement.size === plan.actors.length &&
+        agreement.size === value.planAgreement?.length &&
         plan.actors.every(({ id }) =>
-          lines.some((line) => line?.speakerId === id && (line.kind === undefined || line.kind === "dialogue")),
+          lines.some(
+            (line) =>
+              line?.id &&
+              agreement.has(line.id) &&
+              line.speakerId === id &&
+              (line.kind === undefined || line.kind === "dialogue"),
+          ),
         ),
-      "an accepted meetup needs both participants' dialogue",
+      "an accepted meetup needs each participant's marked agreement to its terms",
     );
-  }
+  } else memoryRequire(!value.planAgreement, "this plan does not have an encounter agreement");
   memoryRequire(
     !value.planWishId ||
       (plan?.followThrough &&

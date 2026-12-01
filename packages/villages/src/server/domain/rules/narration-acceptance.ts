@@ -528,7 +528,6 @@ export function acceptNarrationContinuity(
       optionalActorMemories.add(header.id);
     const optionalNote =
       Array.isArray(note.for) &&
-      typeof note.text === "string" &&
       (note.class === "experience" || note.class === "information") &&
       Object.keys(note).every((key) => ["for", "text", "class", "source"].includes(key));
     const roomArray =

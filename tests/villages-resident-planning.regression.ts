@@ -300,7 +300,6 @@ await runCase("resident-planning/mail", async () => {
         id: "remember",
         for: ["mara", "player"],
         class: "information",
-        text: "Mara wrote that the common room has a blue cup.",
         source: ["letter"],
       },
     ],
@@ -313,6 +312,7 @@ await runCase("resident-planning/mail", async () => {
   assert.equal(f.views("player").length, 0);
   readDeliveredLetter(f.state, letter.id, new Date().toISOString());
   assert.equal(f.views("player").length, 1);
+  assert.equal(f.views("player")[0].version.text, letter.text);
   assert.equal(f.calls.length, 1);
   const storage = sceneHistoryFixture(),
     repository = createVillageRepository(() => storage.gate.documents);
@@ -428,7 +428,6 @@ await runCase("resident-planning/catchup", async () => {
         id: "learn",
         for: ["mara"],
         class: "information",
-        text: "Leo said their afternoon was quiet.",
         source: ["answer"],
       },
     ],
@@ -439,7 +438,8 @@ await runCase("resident-planning/catchup", async () => {
   assert.equal(f.state.returnCatchup.batch!.records![0].status, "settled");
   assert.equal(f.state.returnCatchup.capture!.continuityRevision, f.state.continuity.revision);
   assert.equal(f.state.returnCatchup.capture!.episodeRevision, f.state.episodes.revision);
-  assert(f.views("mara").length);
+  assert.equal(f.views("mara")[0].version.text, "Quiet, thank you.");
+  assert.doesNotMatch(f.calls[0].find(({ role }: { role: string }) => role === "system").content, /visible-action/);
   assert(!f.state.socialOutbox?.length);
   assert.equal(f.calls.length, 1);
   assert.equal(coerceVillageState(f.state).returnCatchup!.capture!.episodeRevision, f.state.episodes.revision);

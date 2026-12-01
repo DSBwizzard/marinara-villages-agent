@@ -26,16 +26,11 @@ import { inspectedLoreUse, villageLoreContext } from "../../domain/rules/lore-co
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
 import {
   narrationDirection,
-  NARRATION_RESPONSE,
+  OBSERVED_MEMORY_DIRECTION,
   ordinarySceneDirection,
-  ORDINARY_SCENE_FORMAT,
-  ORDINARY_SCENE_KEEP,
-  ordinarySceneCitationIds,
-  ordinarySceneKeepSources,
   RELATIONSHIP_DIRECTION,
   RELATIONSHIP_KEEP,
-  SCENE_NARRATION_FORMAT,
-  SCENE_NARRATION_KEEP,
+  SCENE_KEEP_SOURCES,
   SCENE_OFFER_DECISION,
   SCENE_RELATIONSHIP_KEEP,
 } from "../../domain/rules/narration-contract.js";
@@ -454,18 +449,10 @@ export function createSceneWriting({
       format: blocksFor([
         scene.visitorIntroduction
           ? `Write one beat per line. Use [${PROFESSOR_MARI_ID}]: spoken text for every line Mari says to the player. Use Narration: text for an optional visible arrival beat. Put speech on its own speaker line. Use only those lines and optional presentation cues. Omit code fences.`
-          : tagged
-            ? TAGGED_SCENE_FORMAT
-            : nativeCommands
-              ? SCENE_NARRATION_FORMAT
-              : ORDINARY_SCENE_FORMAT,
+          : TAGGED_SCENE_FORMAT,
         tagged
-          ? 'Use an optional [keep]: {"for":["resident-id"],"class":"information","text":"Complete lasting meaning."} after its evidence. For a Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} List only actual knowers, and keep only meaningful changes. Use supplied IDs to revise or close existing meanings. A promise alone does not fulfill a Wish. Private evidence cannot teach another person. Room facts use for:"room". Follow supplied Forget and Correct protections.'
-          : nativeCommands
-            ? SCENE_NARRATION_KEEP
-            : scene.visitorIntroduction
-              ? ""
-              : ORDINARY_SCENE_KEEP,
+          ? 'Use [keep] after its evidence. For a Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} List only actual knowers, and keep only meaningful changes. Use supplied IDs to revise or close existing meanings. A promise alone does not fulfill a Wish. Private evidence cannot teach another person. Room facts use for:"room". Follow supplied Forget and Correct protections.'
+          : "",
         scoredRelationships ? RELATIONSHIP_DIRECTION : "",
         scoredRelationships && !scene.visitorIntroduction
           ? nativeCommands
@@ -504,10 +491,10 @@ export function createSceneWriting({
             ? "Put native actions on separate [command] lines. Change access only with a supplied access command."
             : "Propose native actions with commands. Change access only with a supplied access command."
           : "",
-        taggedReply ? "" : nativeCommands ? NARRATION_RESPONSE : ordinarySceneCitationIds(positions),
-        !scene.visitorIntroduction && (!nativeCommands || tagged) ? ordinarySceneKeepSources(tagged || positions) : "",
+        tagged ? SCENE_KEEP_SOURCES : "",
         decisionBeats
-          ? "New factual Memories file the exact source witnessed by their holders. Cite the actual speech, writing, or witnessed event. An existing private Memory becomes known to another person only through fresh evidence available to them. Use a marked beat and a native action for settled changes. If terms remain undecided, keep the exchange tentative."
+          ? OBSERVED_MEMORY_DIRECTION +
+            " An existing private Memory becomes known to another person only through fresh evidence available to them. Use a marked beat and a native action for settled changes. If terms remain undecided, keep the exchange tentative."
           : "",
         scene.visitorIntroduction
           ? ""

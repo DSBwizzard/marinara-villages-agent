@@ -245,7 +245,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     }
     const effect: SceneEffectResult = { ...header };
     try {
-      const proposal = readContinuityProposal(raw);
+      const proposal = readContinuityProposal(raw, false, true);
       memoryRequire(!proposal.agenda, "A new Agenda item needs a Scene with its admitted schedule");
       memoryRequire(
         Array.isArray(proposal.for) &&

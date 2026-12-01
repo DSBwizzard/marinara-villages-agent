@@ -746,7 +746,8 @@ await runCase("narration-writing/single-request", async () => {
     "chat",
   );
   const casualPrompt = casual.fitted.messages.map((row) => row.content).join("\n");
-  assert.match(casualPrompt, /New factual Memories file the exact source witnessed by their holders/u);
+  assert.match(casualPrompt, /give for and source and omit text/u);
+  assert.doesNotMatch(casualPrompt, /visible-action/u);
   assert.match(casualPrompt, /offer:\{proposer,participants\}/u);
   assert.match(casualPrompt, /act:"offer"/u);
   assert.doesNotMatch(

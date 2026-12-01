@@ -10,6 +10,7 @@ import {
 } from "../../domain/rules/continuity.js";
 import { ACTOR_MEMORY_TARGETS_ROOM, SCENE_REPLY_NOT_PERCEIVED } from "../../domain/rules/narration-acceptance.js";
 import { MISSING_CONTINUITY_TEXT } from "../../domain/rules/narration-contract.js";
+import { SCENE_ATTEMPT_NOT_OBSERVED, SCENE_PRIVATE_INPUT_NOT_EVIDENCE } from "../../domain/rules/narration-sources.js";
 import { badGateway } from "../../domain/rules/errors.js";
 import { sceneFailureMetadata, type WorkFailure } from "../../domain/rules/work-failure.js";
 
@@ -18,6 +19,8 @@ const ruleChecks = new Map([
   ["continuity actor was not admitted", { code: "continuity_actor_not_admitted", path: ["for"] }],
   [ACTOR_MEMORY_TARGETS_ROOM, { code: "room_target_in_actor_memory", path: ["for"] }],
   [MISSING_CONTINUITY_TEXT, { code: "missing_continuity_text", path: ["text"] }],
+  [SCENE_ATTEMPT_NOT_OBSERVED, { code: "action_outcome_not_observed", path: ["source"] }],
+  [SCENE_PRIVATE_INPUT_NOT_EVIDENCE, { code: "private_input_not_evidence", path: ["source"] }],
   [MISSING_PRIVATE_STATE_EVIDENCE, { code: "missing_private_state_evidence", path: ["source"] }],
   [ROOM_OUTCOME_UNVERIFIED, { code: "room_outcome_unverified", path: ["source"] }],
   [SCENE_REPLY_NOT_PERCEIVED, { code: "no_perceived_scene_lines", path: ["segments"] }],

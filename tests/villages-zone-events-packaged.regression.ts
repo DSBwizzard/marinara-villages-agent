@@ -238,6 +238,7 @@ const documents = {
 let completions = 0;
 let answer: { content: string; finishReason: string } | undefined;
 let lastInput = "";
+let lastPrompt = "";
 const contactMessage = "I call out across the terrace.";
 const model = {
   connectionId: "synthetic",
@@ -249,6 +250,7 @@ const model = {
     completions++;
     assert.match(messages[0].content, /GM of Villages/);
     const prompt = messages.map(({ content }) => content).join("\n");
+    lastPrompt = prompt;
     assert.equal(messages.at(-2)?.role, "user");
     lastInput = messages.at(-2)!.content;
     if (lastInput === contactMessage) {
@@ -828,6 +830,64 @@ try {
     ["discard"],
   );
   assert.deepEqual(turnOf("optional-effect")?.acceptance.rejected, optionalEpisode.rejectedEffects);
+
+  const thought = "I secretly suspect the old compass is stolen.",
+    attempt = "I try to push the cup away.",
+    observation = "The cup slides across the table and settles beside Aqua.",
+    composed = {
+      ...submit("composed-evidence", thought + "\n\n" + attempt),
+      composition: [
+        { kind: "say", end: thought.length },
+        { kind: "do", end: thought.length + 2 + attempt.length },
+      ],
+    };
+  answer = {
+    content: [
+      "Narration: " + observation,
+      "[aqua]: Easy there.",
+      '[keep]: {"id":"observed","for":["aqua"],"class":"experience","source":[{"segment":1,"perceive":{"kind":"seen","by":["aqua"]}}]}',
+      "[keep]: " +
+        JSON.stringify({
+          id: "attempt",
+          for: ["aqua"],
+          class: "experience",
+          source: [{ input: attempt, ground: { kind: "visible-action", to: ["aqua"] } }],
+        }),
+      "[keep]: " +
+        JSON.stringify({
+          id: "thought",
+          class: "perspective",
+          for: ["player"],
+          owner: "player",
+          text: thought,
+          source: [{ input: thought, ground: { kind: "private" } }],
+        }),
+    ].join("\n"),
+    finishReason: "stop",
+  };
+  const beforeComposed = completions;
+  await request("/rooms/turn", composed);
+  assert.match(lastPrompt, /A witnessed action uses the line showing its result/);
+  assert.doesNotMatch(lastPrompt, /visible-action/);
+  assert.equal(turnOf(composed.submissionId)?.acceptance.status, "applied");
+  const composedEpisode = episodeOf(composed.submissionId)!;
+  assert.equal(composedEpisode.continuityVersionIds.length, 1);
+  assert.deepEqual(
+    composedEpisode.rejectedEffects?.map(({ id }) => id),
+    ["attempt", "thought"],
+  );
+  assert.equal(
+    storedVillage(records).continuity.versions.find(({ id }) => id === composedEpisode.continuityVersionIds[0])?.text,
+    observation,
+  );
+  assert(!composedEpisode.grounding.some(({ excerpt }) => excerpt === thought || excerpt === attempt));
+  await restart();
+  assert.equal((await request("/rooms/active")).session.replyWarning, undefined);
+  await request("/rooms/turn", composed);
+  assert.equal(completions, beforeComposed + 1);
+  await turn("composed-next", { segments: [{ kind: "dialogue", speakerId: "aqua", text: "The table is dry." }] });
+  assert(!lastPrompt.includes(thought));
+  assert(!lastPrompt.includes(attempt));
 
   const held = submit("required-effect", "  I privately reconsider my plans.  ");
   const beforeHeld = completions;

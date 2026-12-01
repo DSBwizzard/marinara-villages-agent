@@ -621,7 +621,7 @@ function prepareResidentNarration(
     }
     const effect: SceneEffectResult = { ...header };
     try {
-      const proposal = readContinuityProposal(row);
+      const proposal = readContinuityProposal(row, false, true);
       memoryRequire(
         !reflector || (Array.isArray(proposal.for) && proposal.for.every((id) => id === reflector)),
         "private reflection may retain only its actual owner",

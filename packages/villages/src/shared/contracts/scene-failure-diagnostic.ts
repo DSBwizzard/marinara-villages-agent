@@ -13,6 +13,8 @@ const validationCodes = new Set([
   "unwitnessed_requested_memory",
   "invalid_movement_route",
   "continuity_evidence_not_witnessed",
+  "action_outcome_not_observed",
+  "private_input_not_evidence",
   "continuity_actor_not_admitted",
   "room_target_in_actor_memory",
   "room_outcome_unverified",

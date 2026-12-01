@@ -373,10 +373,19 @@ await runCase("social-mail/one-request", async () => {
   assert.equal(f.requests, 0);
   assert.equal(input.incoming.text, "  I appreciated your café garden. 🌼\n  ");
   const letterText = "Ada walks each morning. The new route (looks promising!) runs by the garden.";
-  f.answer({ content: JSON.stringify({ reply: { text: letterText } }), finishReason: "stop" });
+  f.answer({
+    content: JSON.stringify({
+      reply: {
+        text: letterText,
+        keep: [{ for: ["ada", "player"], class: "information", source: ["letter"] }],
+      },
+    }),
+    finishReason: "stop",
+  });
   const result = (await f.service.handler.generate(input)) as PersonalMailResult;
   assert.equal(f.requests, 1);
   const prompt = JSON.stringify(f.captured[0].messages);
+  assert.match(prompt, /give for and source and omit text/u);
   for (const field of [
     "system",
     "description",
@@ -406,6 +415,7 @@ await runCase("social-mail/one-request", async () => {
   const state = await f.read();
   assert.equal(state.episodes.records.length, 4);
   assert(state.episodes.records.every((row) => !row.sceneId && !row.segments.length));
+  assert(state.continuity.versions.some(({ text }: { text: string }) => text === letterText));
   await f.service.readLetter(reply.thread.id, reply.message.id, f.scope, token);
   await f.apply(input, result);
   assert.deepEqual(await f.read(), state, "lost acknowledgement adds no learning, source or reply");

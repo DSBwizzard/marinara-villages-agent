@@ -451,16 +451,27 @@ await runCase("native-plans/planner-publication", async () => {
       proposal = {
         proposal: {
           planId: plan.id,
+          ...(plan.followThrough ? { planAgreement: ["proposal", "agreement"] } : {}),
           encounter: {
             opportunityId: input.context.narration.opportunity.id,
             lines: [
-              { speakerId: "a", text: "Shall we meet in the common space after this?" },
-              { speakerId: "b", text: "Yes, I will meet you there." },
+              { id: "proposal", speakerId: "a", text: "Shall we meet in the common space after this?" },
+              { id: "agreement", speakerId: "b", text: "Yes, I will meet you there." },
             ],
           },
         },
         responseDigest: memoryHash("saved-native-plan"),
       };
+    assert.equal(plan.followThrough, true);
+    const { planAgreement: _agreement, ...unmarked } = proposal.proposal;
+    await assert.rejects(
+      repository().mutateAuthority(
+        (state) => service.handler.apply!(state, input, { ...proposal, proposal: unmarked }),
+        { memories: true },
+      ),
+      /each participant's marked agreement/,
+    );
+    assert.deepEqual((await repository().readAuthority({ memories: true })).residentPlans.plans, []);
     loseAcknowledgement = true;
     await assert.rejects(
       repository().mutateAuthority((state) => service.handler.apply!(state, input, proposal), { memories: true }),

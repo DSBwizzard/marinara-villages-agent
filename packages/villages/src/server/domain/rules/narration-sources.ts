@@ -23,6 +23,9 @@ import { contactNeighbors, contactPosition, type ContactMove } from "./venue-con
 import { nativeReceiptSupportsRoom } from "./episode-sources.js";
 import { sceneVisitCommand } from "./scene-visit-speech.js";
 
+export const SCENE_ATTEMPT_NOT_OBSERVED = "an attempted action needs an observable result to support a Memory";
+export const SCENE_PRIVATE_INPUT_NOT_EVIDENCE = "unspoken player input is available only while writing the reply";
+
 /** A complete native outcome is known only to holders who perceived every material proof. */
 export function narrationWitnesses(
   sources: ContinuityEvidence[],
@@ -774,8 +777,11 @@ export function bindNarrationSource(
           ),
         "the player did not declare that excerpt as spoken words",
       );
-    if (composition !== undefined && ground?.kind === "visible-action")
-      memoryRequire(false, "an attempted action needs an observable result to support a Memory");
+    if (composition !== undefined)
+      memoryRequire(
+        ground?.kind === "spoken",
+        ground?.kind === "visible-action" ? SCENE_ATTEMPT_NOT_OBSERVED : SCENE_PRIVATE_INPUT_NOT_EVIDENCE,
+      );
     if (ground?.kind === "spoken" || ground?.kind === "visible-action") {
       memoryRequire(moment, "perception needs its captured moment");
       const origin = position(context, "player", moment);

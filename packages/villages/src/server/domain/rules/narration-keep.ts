@@ -71,7 +71,11 @@ export function prepareContinuityKeep(
     exactObservedMemory?: boolean;
   },
 ) {
-  const proposal = readContinuityProposal(raw, sourceContext.ordinaryReplyRecovery || sourceContext.ordinaryDialogue),
+  const proposal = readContinuityProposal(
+      raw,
+      sourceContext.ordinaryReplyRecovery || sourceContext.ordinaryDialogue,
+      sourceContext.exactObservedMemory,
+    ),
     header = readNarrationEffectHeader(raw, "keep-" + ordinal);
   for (const field of ["replace", "parent"] as const)
     if (proposal[field] && sourceContext.resolveTarget) proposal[field] = sourceContext.resolveTarget(proposal[field]);
@@ -211,7 +215,9 @@ export function prepareContinuityKeep(
     !proposal.offer &&
     !proposal.accept &&
     !proposal.closeOffer &&
-    (learning || (["information", "experience"].includes(sourceOwner.class) && typeof proposal.text === "string"));
+    (learning ||
+      (["information", "experience"].includes(sourceOwner.class) &&
+        (!proposal.replace || typeof proposal.text === "string")));
   const exactText = exactObservedMemory
     ? [
         ...new Set(
@@ -370,6 +376,7 @@ export function prepareNarrationKeep(
   explicitSceneEvidence?: true,
   decisionBeats?: true,
 ) {
+  const exactObservedMemory = decisionBeats || sceneInputComposition(sourceContext) !== undefined;
   if (ordinaryReplyRecovery) {
     const row = asRecord(raw);
     const { proposer, participants, ...fields } = row;
@@ -386,7 +393,7 @@ export function prepareNarrationKeep(
         ? { ...canonical, for: [canonical.for] }
         : canonical;
     raw = keep;
-    const proposal = readContinuityProposal(keep, true);
+    const proposal = readContinuityProposal(keep, true, exactObservedMemory);
     const ref = proposal.source[0];
     const segment =
       typeof ref === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,47}$/u.test(ref) && ref !== "self"
@@ -449,7 +456,7 @@ export function prepareNarrationKeep(
     ordinaryDialogue,
     ordinaryReplyRecovery,
     explicitSceneEvidence,
-    exactObservedMemory: decisionBeats || sceneInputComposition(sourceContext) !== undefined,
+    exactObservedMemory,
     bindSource: (ref, owner) => bindNarrationSource(ref, sourceContext, owner),
     resolveTarget: (id) => {
       if (!id.startsWith("h:")) return id;
