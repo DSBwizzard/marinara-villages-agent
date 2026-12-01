@@ -167,9 +167,9 @@ function drawVillagesStyled(node: VillagesStyledNode, at: string) {
       return <del key={at}>{children}</del>;
     case "scene-direction":
       return (
-        <em key={at} data-scene-direction="true">
+        <span key={at} data-scene-direction="true">
           {children}
-        </em>
+        </span>
       );
     default:
       return (

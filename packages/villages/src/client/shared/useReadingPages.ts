@@ -34,7 +34,7 @@ function measurementNodes(nodes: readonly VillagesMarkdownNode[]): DocumentFragm
                 underline: "u",
                 strikethrough: "del",
                 highlight: "mark",
-                "scene-direction": "em",
+                "scene-direction": "span",
               } as const
             )[node.style];
     const element = document.createElement(name);

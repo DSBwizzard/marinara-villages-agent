@@ -295,12 +295,16 @@ await withBrowser(browser, async () => {
     }
     assert.deepEqual(await dock.boundingBox(), dockBeforeLongAside);
 
-    main.content = '"The kettle is ready." Mara lifts the lid. "Have some."';
+    main.content = '"The kettle is ready." Mara lifts the *heavy* lid. "Have some."';
     asides[0].content = "That kettle sounds furious.";
     asides[1].content = '"Save me the good chair." Eli leans in. "Please."';
     await load();
     const direction = reading.locator("[data-scene-direction]");
-    await expect(direction).toHaveText("Mara lifts the lid.");
+    await expect(direction).toHaveText("Mara lifts the heavy lid.");
+    await expect(direction).toHaveCSS("display", "inline");
+    await expect(direction).toHaveCSS("font-style", "normal");
+    await expect(direction.locator("em")).toHaveText("heavy");
+    await expect(direction.locator("em")).toHaveCSS("font-style", "italic");
     assert(await direction.evaluate((node) => node.parentElement.style.webkitTextFillColor === "transparent"));
     const paint = await direction.evaluate((node) => {
       const style = getComputedStyle(node);
@@ -309,7 +313,17 @@ await withBrowser(browser, async () => {
     assert.equal(paint.fill, paint.color);
     assert.notEqual(paint.color, "rgba(0, 0, 0, 0)", "The stage direction keeps a readable foreground");
     await expect(band.locator('[data-register="whisper"] [data-scene-direction]')).toHaveText("Eli leans in.");
+    await expect(band.locator('[data-register="whisper"] [data-scene-direction]')).toHaveCSS("font-style", "normal");
     await expect(reading.getByText("Eli leans in.", { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: resolve(output, `scene-prose-${width}x${height}.png`) });
+    await page.getByRole("button", { name: "Transcript", exact: true }).click();
+    const pastDirection = page
+      .getByRole("log", { name: "Scene history" })
+      .locator("[data-scene-direction]")
+      .filter({ hasText: "Mara lifts" });
+    await expect(pastDirection).toHaveCSS("display", "inline");
+    await expect(pastDirection).toHaveCSS("font-style", "normal");
+    await expect(pastDirection.locator("em")).toHaveCSS("font-style", "italic");
     assert.deepEqual(errors, []);
     await page.close();
   }
