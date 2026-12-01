@@ -27,7 +27,7 @@ const isEffectLabel = (value: unknown): value is string =>
   typeof value === "string" && value !== "self" && effectLabel.test(value);
 const controlPrefix = /^\s*!?\s*(keep|command|visit|cue)(?:[\s:\]]|$)/iu;
 const actionPrefix = /^\s*!?\s*action(?=[ \t]+[+-]?\d)/iu;
-const namedActionPrefix = /^\s*!?\s*(?:grant-entry|follow|action)(?:[\s:\]]|$)/iu;
+const namedActionPrefix = /^\s*!?\s*(?:grant-entry|follow|action)(?=[\s:\]]|$)/iu;
 const quotedSpeakerHeader = /^([^:\r\n]{1,100}):\s*(["“].*["”])$/u;
 const namedSpeakerHeader = /^([^:\r\n]{1,100}):[ \t]+(\S.*)$/u;
 const quotedInlineAside = /^("[^"]+"|“[^“”]+”)[ \t]+\[aside\][ \t]+("[^"]+"|“[^“”]+”)$/u;
@@ -137,15 +137,17 @@ export function decodeTaggedSceneReply(
     const key = aliasKey(alias);
     return ambiguous.has(key) ? undefined : aliases.get(key);
   };
-  const reservedControl = (text: string) =>
-    controlPrefix.exec(text)?.[1].toLowerCase() ??
-    ((
-      readset.namedSpeechActions
-        ? namedActionPrefix.test(text)
-        : readset.sceneSpeechActions?.length && actionPrefix.test(text)
-    )
-      ? "action"
-      : undefined);
+  const reservedControl = (text: string) => {
+    const control = controlPrefix.exec(text);
+    if (control) return control[1].toLowerCase();
+    if (!readset.namedSpeechActions)
+      return readset.sceneSpeechActions?.length && actionPrefix.test(text) ? "action" : undefined;
+    const prefix = namedActionPrefix.exec(text);
+    if (!prefix) return undefined;
+    const suffix = text.slice(prefix[0].length).trimStart();
+    if (suffix && !/^[+-]?\d/u.test(suffix) && (speakers.has(text) || resolveAlias(text))) return undefined;
+    return "action";
+  };
   const knownNames = new Map(Object.entries(readset.npcSpeakerNames ?? {}));
   const newcomers = new Map<string, string>();
   const arrivalZones = new Map<string, string>();
@@ -206,15 +208,20 @@ export function decodeTaggedSceneReply(
     if (line.startsWith("```")) break;
     const pendingCrossing =
       readset.groundedEntrance && anchor && anchor === crossingAnchor && !anchor.text ? anchor : undefined;
+    const taggedHeader = /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(line);
     const namedSpeaker =
-      quotedSpeakerHeader.exec(line) ??
-      (authoredDecisions || readset.groundedEntrance ? namedSpeakerHeader.exec(line) : null);
+      !taggedHeader &&
+      (quotedSpeakerHeader.exec(line) ??
+        (readset.namedSpeechActions || readset.groundedEntrance ? namedSpeakerHeader.exec(line) : null));
     const namedAlias = namedSpeaker && !reservedControl(namedSpeaker[1]) && resolveAlias(namedSpeaker[1]);
     const header =
-      /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(line) ??
-      (namedAlias && namedSpeaker ? [line, undefined, namedAlias.id, "", namedSpeaker[2]] : null);
+      taggedHeader ?? (namedAlias && namedSpeaker ? [line, undefined, namedAlias.id, "", namedSpeaker[2]] : null);
     if (!header) {
-      if (pendingCrossing) break;
+      if (
+        readset.namedSpeechActions &&
+        /^(?:grant-entry|follow|action)[ \t]+[+-]?\d+(?:[ \t]+escort)?\s*:/iu.test(line)
+      )
+        return { value: null, issue: "invalid_action_option" };
       const malformed = line.startsWith("[") && reservedControl(line.slice(1));
       if (
         authoredDecisions &&
@@ -229,6 +236,7 @@ export function decodeTaggedSceneReply(
         break;
       }
       if (malformed === "action") issue = "invalid_action_option";
+      if (pendingCrossing) break;
       anchor = undefined;
       continue;
     }
@@ -245,7 +253,7 @@ export function decodeTaggedSceneReply(
     if (nestedIntroduction) meta.push("introduce");
     const text = nestedIntroduction ? body.slice(introductionTag.length).trimStart() : (misplacedScope?.[2] ?? body);
     const control = speaker?.trim().toLowerCase();
-    const reserved = reservedControl(speaker ?? "");
+    const reserved = taggedHeader ? reservedControl(speaker ?? "") : undefined;
     const declaresDecision =
       authoredDecisions &&
       (reserved === "action" ||
@@ -377,13 +385,19 @@ export function decodeTaggedSceneReply(
       const playerDecision =
         authoritative &&
         control === "command" &&
-        anchor?.kind === "dialogue" &&
+        (readset.namedSpeechActions || anchor?.kind === "dialogue") &&
         (effect.type === "move.decide" || (effect.type === "access.decide" && isPlayerVisitInvitation(decision)));
       if (
         authoredDecisions &&
         control === "command" &&
         ((playerDecision &&
-          !(effect.type === "move.decide" && effect.trespass === true && effect.to === undefined && marked)) ||
+          !(
+            effect.type === "move.decide" &&
+            effect.trespass === true &&
+            effect.to === undefined &&
+            anchor?.kind === "dialogue" &&
+            marked
+          )) ||
           effect.type === "permission.grant" ||
           (["access.decide", "permission.revoke", "residence.request", "residence.decide"].includes(
             String(effect.type),
@@ -574,7 +588,7 @@ export function decodeTaggedSceneReply(
       }
       const actors = meta[0]?.startsWith("actors ")
         ? meta[0].slice(7).trim().split(/\s+/u)
-        : authoredDecisions && meta.length === 1 && speakers.has(meta[0])
+        : readset.namedSpeechActions && meta.length === 1 && speakers.has(meta[0])
           ? [meta[0]]
           : [];
       const setting = readset.groundedEntrance && meta.length === 1 && meta[0] === "scene";

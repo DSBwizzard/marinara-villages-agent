@@ -120,9 +120,39 @@ await runCase("scene-text/inline-aside", () => {
     decode("Narration [actors reserved]: A nod.\n[reserved]: Of course."),
   );
   assert.equal(decode("Narration [absent]: A nod.\nabsent: Of course.").value, null);
+  const doorway = structuredClone(scene);
+  for (const person of [...doorway.sceneAttendance!.occupants, ...(doorway.accompanying ?? [])]) {
+    if (person.characterId === "reserved") person.zoneId = "exterior";
+  }
+  const visibleAction = (header: string, from: typeof scene, moves: Parameters<typeof narrationLines>[4]) => {
+    const value = decode("Narration [" + header + "]: A gesture.").value!;
+    return narrationLines(
+      readNarrationReply(value, actors),
+      from,
+      "observed-gesture",
+      scene.startedAt,
+      moves,
+      [],
+      undefined,
+      undefined,
+      { explicitSceneEvidence: true },
+    ).lines;
+  };
+  for (const tag of ["actors reserved", "reserved", "actors outgoing reserved"]) {
+    assert.throws(() => visibleAction(tag, doorway, []), /outside the player's view/);
+    assert.equal(visibleAction(tag, doorway, [{ characterId: "reserved", zoneId: "common", segment: 0 }]).length, 1);
+    assert.equal(visibleAction(tag, scene, [{ characterId: "reserved", zoneId: "exterior", segment: 0 }]).length, 1);
+  }
   for (const header of ["[grant-entry]", "[follow one]", "[grant-entry 1]", "[action 1]"]) {
     assert.equal(decode("[reserved]: Hello.\n" + header + ": Come through.").value, null);
   }
+  assert.equal(decode("[reserved]: Hello.\ngrant-entry 1: Come through.").value, null);
+  assert.equal(
+    decode(
+      'Narration! [actors outgoing]: Lane waits.\n[command]: {"type":"move.decide","who":"reserved","agrees":true}',
+    ).value,
+    null,
+  );
   const names = structuredClone(captured);
   names.source.scene.participants.find((person) => person.characterId === "reserved")!.name = "outgoing";
   names.source.scene.participants.find((person) => person.characterId === "outgoing")!.name = "Lane";
@@ -130,6 +160,15 @@ await runCase("scene-text/inline-aside", () => {
   assert.deepEqual(
     (aliases.value!.segments as { speakerId: string }[]).map((beat) => beat.speakerId),
     ["reserved", "outgoing"],
+  );
+  names.source.scene.participants.find((person) => person.characterId === "reserved")!.name = "Action Jackson";
+  assert.deepEqual(
+    decodeTaggedSceneReply("Action Jackson: Here.", names),
+    decodeTaggedSceneReply("[Action Jackson]: Here.", names),
+  );
+  assert.equal(
+    (decodeTaggedSceneReply("[Action Jackson]: Here.", names).value!.segments as { speakerId: string }[])[0].speakerId,
+    "reserved",
   );
   const lines = route(result.segments as unknown[]);
   assert.deepEqual(

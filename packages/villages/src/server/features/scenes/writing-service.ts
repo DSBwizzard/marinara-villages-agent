@@ -758,7 +758,7 @@ export function createSceneWriting({
         (composition
           ? "Play the author's current submission in this exact order: " +
             JSON.stringify(composition) +
-            ". Spoken words use the starting positions. Any crossing or arrival you author happens after this submission. An attempt is what the player tries. Private text guides narration for this reply only. Single quotes inside it are private too. A resident needs their own evidence to mention, hint at, or react to the underlying secret. A Do attempt alone is not proof of a completed action.\n"
+            ". Spoken words use the starting positions. Any crossing or arrival you author happens after this submission. An attempt is what the player tries. Private text guides this reply only. Use it to choose observable details. Keep the thought itself, including paraphrases, out of shared narration. Single quotes inside it are private too. A resident needs their own evidence to mention, hint at, or react to the underlying secret. A Do attempt alone is not proof of a completed action.\n"
           : "") +
         (!tagged && canInviteForVisit
           ? 'Start with "visit" when the reply grants entry to any listed Zone, followed by "segments". Otherwise start with "segments".\n'

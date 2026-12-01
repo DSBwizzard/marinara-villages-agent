@@ -215,7 +215,7 @@ for (const rating of ["sfw", "nsfw"] as const)
           ],
         }),
         assumedPermission,
-        /sav|recover|permission|decid/i,
+        /"replyIssue":"invalid_action_option"/u,
         true,
       );
       assert(!village().venues[0].access!.permissions.some((record) => record.visitorId === "player"));

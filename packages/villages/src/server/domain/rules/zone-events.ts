@@ -174,7 +174,7 @@ export function routeZoneEvents(
   lines: VenueReplyLine[],
   moves: Pick<ContactMove, "characterId" | "zoneId" | "segment">[],
   playerMoves: readonly { zoneId: string; segment: number }[] = [],
-  fixDoorwayPositions = false,
+  explicitSceneEvidence = false,
 ) {
   const venue = scene.contactGeneration?.venue;
   if (!venue) return;
@@ -212,6 +212,16 @@ export function routeZoneEvents(
       throw badGateway("The reply used an unknown sound source. Your draft is preserved.");
     line.zoneId = origin;
     const local = inZones([origin], index);
+    if (explicitSceneEvidence && line.kind === "narration" && Array.isArray(row.actors)) {
+      // Either end of an actual crossing can be visible on its own beat.
+      const visible = (id: string) =>
+        id === "player" ||
+        local.includes(id) ||
+        (orderedMoves.some((move) => move.characterId === id && move.segment === index) &&
+          position(id, index - 1) === playerZoneAt(index - 1));
+      if (!row.actors.every(visible))
+        throw badGateway("The Scene describes an action outside the player's view. Your draft is preserved.");
+    }
     if (line.kind === "narration" && Array.isArray(row.actors) && row.actors.length === 1) {
       const performer = row.actors[0];
       if (performer === "player" || local.includes(performer)) line.performedBy = performer;
@@ -236,7 +246,7 @@ export function routeZoneEvents(
       origin !== playerZone &&
       line.targetId === "player" &&
       !!scene.contactGeneration?.doorwayVoiceIds?.includes(actor) &&
-      (!fixDoorwayPositions || (playerZone === scene.zoneId && origin === contactPosition(scene, actor)));
+      (!explicitSceneEvidence || (playerZone === scene.zoneId && origin === contactPosition(scene, actor)));
     const playerWords =
       speechDelivery(line) === "whisper"
         ? line.targetId === "player"
