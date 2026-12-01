@@ -1,5 +1,5 @@
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective, starting-history/later-arrivals, starting-history/concurrent-arrivals, starting-history/ten-card-cost, starting-history/existing-save-cost
+// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective, starting-history/later-arrivals, starting-history/concurrent-arrivals, starting-history/ten-card-cost, starting-history/existing-save-cost, starting-history/lore-admission, starting-history/lore-overflow
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
@@ -50,7 +50,7 @@ type HistoryPacket = {
   actors: { id: string; name: string }[];
   pending: string[];
   readCards: string[];
-  sources: { id: string; content: string; readForLater?: true; alsoFrom?: string[] }[];
+  sources: { id: string; content: string; readForLater?: true; readLore?: true; alsoFrom?: string[] }[];
 };
 async function fixture(answer: (packet: HistoryPacket, promptBytes: number) => object = result, lore: string[] = []) {
   const storage = sceneHistoryFixture(),
@@ -113,7 +113,8 @@ async function fixture(answer: (packet: HistoryPacket, promptBytes: number) => o
       await beforeModel?.();
       const packet: HistoryPacket = JSON.parse(messages[1].content);
       const content = JSON.stringify({
-        retain: Object.fromEntries(packet.readCards.map((id) => [id, []])),
+        retainLore: packet.sources.filter((row) => row.readLore).map(() => true),
+        retain: Object.fromEntries((packet.readCards ?? []).map((id) => [id, []])),
         ...answer(packet, Buffer.byteLength(JSON.stringify(messages))),
       });
       responseBytes.push(Buffer.byteLength(content));
@@ -125,7 +126,8 @@ async function fixture(answer: (packet: HistoryPacket, promptBytes: number) => o
     },
   };
   const feature = createStartingTies({
-    readVillageLore: async () => lore,
+    readStartingLore: async () =>
+      lore.map((content, index) => ({ id: String(index), bookId: "book", bookName: "Book", name: "Entry", content })),
     pendingStartingHistoryInputs: (seed) => service.pendingStartingHistoryInputs(seed),
     readVillageState: (options) => repository.readAuthority({ ...options, memories: true }),
     mutateVillageState: (mutate, options) => stateService.mutateVillageState(mutate, { ...options, memories: true }),
@@ -158,6 +160,7 @@ async function fixture(answer: (packet: HistoryPacket, promptBytes: number) => o
     service,
     calls: () => calls,
     responseBytes,
+    model,
     fault: (value: "before" | "after") => {
       fault = value;
     },
@@ -382,11 +385,11 @@ await runCase("starting-history/later-arrivals", async () => {
       const friendship = note("mara", "player", 3, 0, "The player is Mara's closest friend.", "persona:identity");
       if (packet.pending.includes("mara")) return { notes: [friendship], conflicts: [] };
       if (packet.pending.includes("ada")) {
-        assert(packet.sources.some(({ id, content }) => id === "lore:0" && content === lore));
+        const sourceId = packet.sources.find((row) => row.content.includes(lore))!.id;
         return {
           notes: [
-            note("mara", "ada", 3, 0, "Mara trusts Ada.", "lore:0"),
-            note("ada", "mara", -3, 0, "Ada avoids Mara.", "lore:0"),
+            note("mara", "ada", 3, 0, "Mara trusts Ada.", sourceId),
+            note("ada", "mara", -3, 0, "Ada avoids Mara.", sourceId),
             note("ada", "player", 0, 2, "Ada has a crush on the player.", "card:ada:scenario"),
             friendship,
           ],
@@ -825,6 +828,121 @@ await runCase("starting-history/established-perspective", async () => {
         ).length,
         "forget" in change ? 0 : 1,
       );
+    } finally {
+      f.close();
+    }
+  }
+});
+
+await runCase("starting-history/lore-admission", async () => {
+  const tie = "Elle a gardé la lettre du futur visiteur.";
+  const library = Array.from(
+    { length: 30 },
+    (_, i) => "Village entry " + i + " " + "blue mist ".repeat(8) + (i === 27 ? tie : ""),
+  );
+  const packets: HistoryPacket[] = [];
+  const f = await fixture((packet) => {
+    packets.push(packet);
+    return {
+      notes: [],
+      conflicts: [],
+      retainLore: packet.sources
+        .filter((row) => row.readLore)
+        .map((row) => (row.content.includes(tie) ? [{ quote: tie }] : null)),
+    };
+  }, library);
+  try {
+    await f.feature.prepare();
+    assert.equal(packets[0].sources.filter((row) => row.readLore).length, 30);
+    assert.equal(Object.keys((await f.cold()).startingHistory.lorePassages!).length, 30);
+    library[11] = "An edited passage.";
+    library.push("Newly eligible for the Visitor.");
+    await f.repository.mutateAuthority(
+      (state) => {
+        const person = state.villagers[0];
+        state.visitors = [
+          {
+            characterId: "visitor",
+            letterFontId: person.letterFontId,
+            incarnation: "first",
+            addedAt: at,
+            cardSnapshot: { ...person.cardSnapshot, id: "visitor", name: "Visitor" },
+            visitsEnabled: true,
+            visitsRevision: "first",
+          },
+        ];
+        state.startingHistory.reviewed.visitor = null;
+      },
+      { memories: true },
+    );
+    await f.feature.prepare();
+    const sent = packets[1].sources;
+    assert.equal(sent.filter((row) => row.readLore).length, 2);
+    assert(sent.some((row) => row.content === tie));
+    assert(!sent.some((row) => row.content.includes("blue mist")));
+    assert(startingHistoryReady(await f.cold()));
+    await f.feature.prepare();
+    assert.equal(f.calls(), 2);
+  } finally {
+    f.close();
+  }
+  const incomplete = await fixture(() => ({ notes: [], conflicts: [], retainLore: [null] }), ["first", "second"]);
+  try {
+    await incomplete.feature.prepare();
+    assert(!startingHistoryReady(await incomplete.cold()));
+    assert.equal((await incomplete.cold()).startingHistory.lorePassages, undefined);
+  } finally {
+    incomplete.close();
+  }
+});
+await runCase("starting-history/lore-overflow", async () => {
+  for (const choice of ["all", "limited", "batch", "shrank"] as const) {
+    const library = Array.from({ length: 4 }, (_, i) => String(i) + "灯".repeat(2500));
+    const packets: HistoryPacket[] = [];
+    const f = await fixture((packet) => {
+      packets.push(packet);
+      return { notes: [], conflicts: [], retainLore: packet.sources.filter((row) => row.readLore).map(() => null) };
+    }, library);
+    try {
+      await f.feature.prepare();
+      const review = (await f.cold()).startingHistory.loreReview!;
+      assert.equal(review.count, 4);
+      assert(review.fits > 0 && review.fits < review.count && review.fitTokens <= 3200 && review.total > 3200);
+      assert.equal(f.calls(), 0);
+      await f.feature.prepare();
+      assert.equal(f.calls(), 0);
+      if (choice === "batch") {
+        f.model.fitContext = (messages: any, options: any) => ({
+          messages,
+          maxTokens: options.maxTokens,
+          trimmed:
+            JSON.parse(messages[1].content).sources.filter((row: { readLore?: true }) => row.readLore).length > 3,
+        });
+        await assert.rejects(f.feature.chooseLore({ hash: review.hash, choice: "all" }), /context/);
+        assert.equal(f.calls(), 0);
+        assert.equal((await f.cold()).startingHistory.loreReview?.hash, review.hash);
+      }
+      if (choice === "shrank") library.splice(1);
+      await f.feature.chooseLore({ hash: review.hash, choice: choice === "shrank" ? "all" : choice });
+      await f.service.settleBackgroundWork();
+      if (choice === "batch") {
+        assert(!startingHistoryReady(await f.cold()));
+        const updated = (await f.cold()).startingHistory.loreReview!;
+        assert(updated.count < review.count && updated.total < review.total);
+        await assert.rejects(f.feature.chooseLore({ hash: review.hash, choice: "all" }), /changed/);
+        assert.equal(f.calls(), 1);
+        await f.feature.chooseLore({ hash: updated.hash, choice: "all" });
+        await f.service.settleBackgroundWork();
+        assert.equal(f.calls(), 2);
+      } else {
+        assert.equal(
+          packets[0].sources.filter((row) => row.readLore).length,
+          choice === "shrank" ? 1 : choice === "all" ? review.count : review.fits,
+        );
+        assert.equal(f.calls(), 1);
+      }
+      assert(startingHistoryReady(await f.cold()));
+      assert.equal((await f.cold()).startingHistory.loreReview, undefined);
     } finally {
       f.close();
     }

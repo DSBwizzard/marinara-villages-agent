@@ -667,7 +667,11 @@ export function LoreTokenBudgetField({
         />
         <span>tokens</span>
       </div>
-      {description ? <p id={`${id}-description`}>Maximum lorebook information added to each model request.</p> : null}
+      {description ? (
+        <p id={`${id}-description`}>
+          Lore tokens per play request. Founding and arrivals use up to 3,200 for starting history before asking.
+        </p>
+      ) : null}
     </div>
   );
 }

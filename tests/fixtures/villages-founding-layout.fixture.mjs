@@ -1309,9 +1309,7 @@ export async function verifyFoundingLayout(group) {
         await expect(loreResults.getByRole("checkbox")).toHaveCount(lorePageSize);
         const loreBudget = picker.getByRole("textbox", { name: "Lorebook Token Budget", exact: true });
         await expect(loreBudget).toBeVisible();
-        await expect(loreBudget).toHaveAccessibleDescription(
-          "Maximum lorebook information added to each model request.",
-        );
+        await expect(loreBudget).toHaveAccessibleDescription(/play request.*3,200/i);
         const loreFooter = picker.locator(".villages-lorebook-footer");
         await expect(loreFooter.getByText(/selected$/)).toHaveCount(0);
         if (!phone) {

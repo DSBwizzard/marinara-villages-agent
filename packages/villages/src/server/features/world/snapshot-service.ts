@@ -223,6 +223,9 @@ export function createVillageSnapshot({
             ...village.foundingPreparation,
             canPlay: foundingReadyForPlay(village) && (!!residenceAccess || startingHistoryReady(village)),
             startingHistoryReady: startingHistoryReady(village),
+            ...(!startingHistoryReady(village) && village.startingHistory.loreReview
+              ? { startingLoreReview: village.startingHistory.loreReview }
+              : {}),
             completedIds: foundingCompletedIds(village),
             privateSpacesTotal: privatePreparationRooms(village).length,
             privateSpacesReady: privatePreparationRooms(village).filter(

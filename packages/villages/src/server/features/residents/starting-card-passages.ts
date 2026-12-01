@@ -7,6 +7,8 @@ export type AuthoredSource = {
   content: string;
   hash: string;
   cardId?: string;
+  readLore?: true;
+  loreTitle?: string;
   original?: { id: string; hash: string; start: number };
 };
 type Citation = { sourceId: string; quote?: string; occurrence?: number };
@@ -42,29 +44,44 @@ export function cardSourcesForArrival(
       sources.push(...fields);
       continue;
     }
-    const byField = new Map<AuthoredSource, AuthoredSource[]>();
-    for (const { sourceId, start, end } of mergedPassages(prior.passages)) {
-      const field = fields.find((row) => row.id === sourceId);
-      memoryRequire(field && end <= field.content.length, "saved starting history excerpt does not match its card");
-      const content = field.content.slice(start, end);
-      const passages = byField.get(field) ?? [];
-      passages.push({
-        id: start === 0 && end === field.content.length ? field.id : field.id + "@" + start,
-        content,
-        hash: memoryHash(content),
-        original: { id: field.id, hash: field.hash, start },
-      });
-      byField.set(field, passages);
-    }
-    for (const [field, passages] of byField) {
-      // Many tiny citations can cost more input bytes than the relationship-rich field itself.
-      if (passages.reduce((size, row) => size + promptBytes(row), 0) > promptBytes(field))
-        sources.push({ id: field.id, content: field.content, hash: field.hash });
-      else sources.push(...passages);
-    }
+    sources.push(...savedPassages(fields, prior));
   }
   sources.push(...authored.filter((row) => !row.cardId));
   return { sources, indexCards };
+}
+
+export function savedPassages(fields: AuthoredSource[], prior: StartingCardPassages) {
+  const sources: AuthoredSource[] = [];
+  const byField = new Map<AuthoredSource, AuthoredSource[]>();
+  for (const { sourceId, start, end } of mergedPassages(prior.passages)) {
+    const field = fields.find((row) => row.id === sourceId);
+    memoryRequire(field && end <= field.content.length, "saved starting history excerpt does not match its source");
+    const content = field.content.slice(start, end);
+    const passages = byField.get(field) ?? [];
+    passages.push({
+      id: start === 0 && end === field.content.length ? field.id : field.id + "@" + start,
+      content,
+      hash: memoryHash(content),
+      original: {
+        id: field.original?.id ?? field.id,
+        hash: field.original?.hash ?? field.hash,
+        start: (field.original?.start ?? 0) + start,
+      },
+    });
+    byField.set(field, passages);
+  }
+  for (const [field, passages] of byField) {
+    // Many tiny citations can cost more input bytes than the relationship-rich field itself.
+    if (passages.reduce((size, row) => size + promptBytes(row), 0) > promptBytes(field))
+      sources.push({
+        id: field.id,
+        content: field.content,
+        hash: field.hash,
+        ...(field.original ? { original: field.original } : {}),
+      });
+    else sources.push(...passages);
+  }
+  return sources;
 }
 
 function promptBytes({ id, content }: AuthoredSource) {

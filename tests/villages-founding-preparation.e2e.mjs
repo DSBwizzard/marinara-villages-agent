@@ -222,6 +222,13 @@ await withBrowser(browser, async () => {
         tokens: 50,
       },
     ];
+    snapshot.foundingPreparation.startingLoreReview = {
+      hash: "a".repeat(64),
+      total: 4200,
+      count: 30,
+      fits: 23,
+      fitTokens: 3180,
+    };
     const conflict = {
       sourceHash: "history-source",
       actorIds: ["aqua"],
@@ -233,6 +240,13 @@ await withBrowser(browser, async () => {
       clarified = 0,
       historyRetries = 0;
     let inspection = { residents: [], processing: [], conflicts: [] };
+    let loreChoices = 0;
+    await page.route("**/api/villages/relationships/starting-lore", (route) => {
+      assert.deepEqual(route.request().postDataJSON(), { hash: "a".repeat(64), choice: "limited" });
+      loreChoices++;
+      delete snapshot.foundingPreparation.startingLoreReview;
+      return fulfill(route, { json: { ok: true } });
+    });
     await page.route("**/api/villages/relationships/inspect", (route) => {
       inspected++;
       return fulfill(route, { json: inspection });
@@ -265,6 +279,14 @@ await withBrowser(browser, async () => {
     await expect(root).toBeVisible();
     const history = root.getByRole("region", { name: "Starting history" });
     await expect(history).toContainText("Needs review");
+    const lore = history.getByRole("region", { name: "Starting lore" });
+    await expect(lore.getByRole("button", { name: "Use all 30 entries this time" })).toBeVisible();
+    assert.equal(loreChoices, 0);
+    assert(await lore.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+    if (screenshotDir) await page.screenshot({ path: resolve(screenshotDir, "starting-lore-" + width + ".png") });
+    await lore.getByRole("button", { name: /Use 23 entries/ }).click();
+    await expect(lore).toHaveCount(0);
+    assert.equal(loreChoices, 1);
     assert.equal(inspected, 0, "Private history is read only after explicit Inspect");
     await expect(root.getByText("Inspect starting history", { exact: true })).toHaveCSS("list-style-type", "none");
     await root.getByRole("button", { name: "Retry starting history", exact: true }).click();

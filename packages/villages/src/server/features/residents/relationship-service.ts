@@ -6,6 +6,7 @@ import type { readVillageState } from "../world/village-store.js";
 import { findCardCharacter, knownCardCharacters } from "../../domain/rules/visitors.js";
 export type RelationshipPorts = {
   backgroundWorkSummaries?: typeof import("../../jobs/background-work.js").backgroundWorkSummaries;
+  chooseStartingLore?: (value: unknown) => Promise<void>;
   clarifyStartingTies?: (value: unknown) => Promise<void>;
   readVillageState: typeof readVillageState;
   now(): Date;
@@ -16,7 +17,12 @@ export function createRelationships(ports: RelationshipPorts) {
     const village = await ports.readVillageState();
     return {
       profiles: continuityRelationships(village, ports.now().toISOString()),
-      starting: { pending: !startingHistoryReady(village) },
+      starting: {
+        pending: !startingHistoryReady(village),
+        ...(!startingHistoryReady(village) && village.startingHistory.loreReview
+          ? { loreReview: village.startingHistory.loreReview }
+          : {}),
+      },
     };
   }
   async function readRelationshipsInspect(): Promise<RelationshipInspectView> {
@@ -60,6 +66,11 @@ export function createRelationships(ports: RelationshipPorts) {
     await ports.clarifyStartingTies(value);
     return readRelationshipsInspect();
   }
-  return { readRelationshipsView, readRelationshipsInspect, clarifyRelationships };
+  async function chooseStartingLore(value: unknown) {
+    if (!ports.chooseStartingLore) throw new Error("Starting lore preparation is unavailable.");
+    await ports.chooseStartingLore(value);
+    return { ok: true };
+  }
+  return { chooseStartingLore, readRelationshipsView, readRelationshipsInspect, clarifyRelationships };
 }
 export type RelationshipService = ReturnType<typeof createRelationships>;

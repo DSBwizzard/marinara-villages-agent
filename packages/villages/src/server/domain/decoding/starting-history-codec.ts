@@ -7,28 +7,39 @@ const id = z.string().min(1).max(200),
     .array(id)
     .max(32)
     .refine((rows) => new Set(rows).size === rows.length);
+const passages = z.record(
+  z.string(),
+  z
+    .object({
+      fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+      passages: z.array(
+        z
+          .object({
+            sourceId: id,
+            start: z.number().int().nonnegative(),
+            end: z.number().int().positive(),
+          })
+          .strict()
+          .refine((span) => span.end > span.start),
+      ),
+    })
+    .strict(),
+);
 const current = z
   .object({
     reviewed: z.record(z.string(), id.nullable()),
-    cardPassages: z
-      .record(
-        z.string(),
-        z
-          .object({
-            fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-            passages: z.array(
-              z
-                .object({
-                  sourceId: id,
-                  start: z.number().int().nonnegative(),
-                  end: z.number().int().positive(),
-                })
-                .strict()
-                .refine((span) => span.end > span.start),
-            ),
-          })
-          .strict(),
-      )
+    cardPassages: passages.optional(),
+    lorePassages: passages.optional(),
+    loreReview: z
+      .object({
+        hash: z.string().regex(/^[a-f0-9]{64}$/),
+        total: z.number().int().nonnegative(),
+        count: z.number().int().nonnegative(),
+        fits: z.number().int().nonnegative(),
+        batchTokens: z.number().int().nonnegative().optional(),
+        fitTokens: z.number().int().nonnegative(),
+      })
+      .strict()
       .optional(),
     sourceHash: z.union([z.literal(""), z.string().regex(/^[a-f0-9]{64}$/)]),
     lore: z.array(z.unknown()).optional(),

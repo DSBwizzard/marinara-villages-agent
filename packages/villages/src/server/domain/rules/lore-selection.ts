@@ -65,8 +65,7 @@ function matchContext(key: string, text: string, source: string, entry: LoreEntr
 }
 
 /** No host I/O, authored regex execution, recursive activation, or model requests. */
-export function selectVillageLore(entries: readonly LoreEntry[], query: LoreQuery, budgetValue: number) {
-  const budget = coerceLoreTokenBudget(budgetValue);
+export function rankVillageLore(entries: readonly LoreEntry[], query: LoreQuery) {
   const recent = query.recent ?? [];
   const scopes = [query.current ?? "", ...recent, query.setting];
   const sources = [
@@ -189,6 +188,13 @@ export function selectVillageLore(entries: readonly LoreEntry[], query: LoreQuer
       compare(a.entry.bookId, b.entry.bookId) ||
       compare(a.entry.id, b.entry.id),
   );
+  return { candidates, diagnostics };
+}
+
+export function selectVillageLore(entries: readonly LoreEntry[], query: LoreQuery, budgetValue: number) {
+  const budget = coerceLoreTokenBudget(budgetValue);
+  const { candidates, diagnostics } = rankVillageLore(entries, query);
+  const recent = query.recent ?? [];
   const selected: string[] = [];
   const recentRequirements: number[][][] = [];
   let tokens = 0;

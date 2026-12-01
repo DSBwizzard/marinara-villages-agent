@@ -221,6 +221,7 @@ function PreparationProgress({ controller }: { controller: PreparationScreenCont
       {preparation?.startingHistoryReady !== undefined ? (
         <StartingHistoryPreparation
           ready={preparation.startingHistoryReady}
+          loreReview={preparation.startingLoreReview}
           work={
             snapshot?.backgroundWork
               ?.filter((row) => row.kind === "starting-ties")

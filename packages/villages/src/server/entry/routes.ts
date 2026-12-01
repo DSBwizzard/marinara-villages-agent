@@ -79,7 +79,8 @@ export async function villagesRoutes(engine: FastifyInstance) {
     if (
       state.foundingPreparation?.status === "ready" &&
       !startingHistoryReady(state) &&
-      (path === "/relationships/clarifications" ||
+      (path === "/relationships/starting-lore" ||
+        path === "/relationships/clarifications" ||
         (path === "/setup/preparation/retry" && !asRecord(body).characterId && !asRecord(body).task))
     )
       return null;

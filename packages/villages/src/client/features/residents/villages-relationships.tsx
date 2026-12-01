@@ -1,3 +1,4 @@
+import { StartingLoreChoice } from "../../shared/StartingLoreChoice.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { WarmthMeter, RomanticInterest, RELATIONSHIP_METER_STYLES } from "../../shared/RelationshipMeters.js";
 import { HistoryClarifications } from "../../shared/HistoryClarifications.js";
@@ -203,7 +204,11 @@ export function VillagesRelationships({
       }
     `}</style>
       {error ? <ErrorNotice action="person" message={error} /> : null}
-      {view?.starting.pending ? <p role="status">Starting history is not ready.</p> : null}
+      {view?.starting.loreReview ? (
+        <StartingLoreChoice review={view.starting.loreReview} />
+      ) : view?.starting.pending ? (
+        <p role="status">Starting history is not ready.</p>
+      ) : null}
       {!view ? (
         <p role="status">Reading relationships…</p>
       ) : (

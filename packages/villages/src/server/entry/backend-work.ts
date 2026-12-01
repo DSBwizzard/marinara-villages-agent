@@ -14,6 +14,7 @@ function createBackendWork() {
   return {
     navigation: createSceneNavigation(),
     returnAdmission: createSceneNavigation(),
+    startingAdmission: createSceneNavigation(),
     spriteWrites: createSpriteWrites(),
     signatureTasks: createResidentSignatureTasks(),
     sceneFence: createSceneWorkFence(),
@@ -30,6 +31,7 @@ export function backendWorkFor(identity: object | undefined) {
     work = createBackendWork();
     workByStore.set(identity, work);
   }
+  work.startingAdmission ??= createSceneNavigation();
   work.returnAdmission ??= createSceneNavigation();
   return work;
 }

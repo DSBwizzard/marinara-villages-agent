@@ -1,3 +1,5 @@
+import { StartingLoreChoice } from "../../shared/StartingLoreChoice.js";
+import type { StartingLoreReview } from "../../../shared/contracts/relationships.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
 import type { RelationshipInspectView } from "../../../shared/contracts/relationships.js";
@@ -8,11 +10,13 @@ import { HistoryClarifications } from "../../shared/HistoryClarifications.js";
 import { createVillagesClientId } from "../../shared/request-id.js";
 export function StartingHistoryPreparation({
   ready,
+  loreReview,
   work,
   onChange,
   retryMissing,
 }: {
   ready: boolean;
+  loreReview?: StartingLoreReview;
   work: VillageSnapshot["backgroundWork"][number] | undefined;
   onChange: () => Promise<void>;
   retryMissing?: () => Promise<void>;
@@ -51,7 +55,8 @@ export function StartingHistoryPreparation({
         </p>
       </div>
       {!ready && work?.error ? <ErrorNotice action="preparation" message={work.error} /> : null}
-      {!ready && missing && retryMissing && !view?.conflicts.length ? (
+      {!ready && loreReview ? <StartingLoreChoice review={loreReview} refresh={onChange} /> : null}
+      {!ready && !loreReview && missing && retryMissing && !view?.conflicts.length ? (
         <button type="button" onClick={() => void retryMissing()}>
           Retry starting history
         </button>

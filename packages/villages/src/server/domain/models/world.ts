@@ -999,7 +999,12 @@ export type VillageSnapshot = ClientVisibleSnapshot<{
   backgroundWork: import("./background-model.js").BackgroundSummary[];
   status: "ready";
   foundingPreparation:
-    (NonNullable<VillageState["foundingPreparation"]> & { canPlay: boolean; startingHistoryReady: boolean }) | null;
+    | (NonNullable<VillageState["foundingPreparation"]> & {
+        canPlay: boolean;
+        startingHistoryReady: boolean;
+        startingLoreReview?: import("../../../shared/contracts/relationships.js").StartingLoreReview;
+      })
+    | null;
   village: VillageMomentView;
   venueRequests: VillagePendingDecision[];
   projects: import("../../../shared/contracts/village.js").BuildProject[];
