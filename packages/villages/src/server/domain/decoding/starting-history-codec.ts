@@ -9,7 +9,7 @@ const id = z.string().min(1).max(200),
     .refine((rows) => new Set(rows).size === rows.length);
 const current = z
   .object({
-    reviewed: z.record(z.string(), id),
+    reviewed: z.record(z.string(), id.nullable()),
     sourceHash: z.union([z.literal(""), z.string().regex(/^[a-f0-9]{64}$/)]),
     lore: z.array(z.unknown()).optional(),
     clarifications: z.array(
@@ -17,6 +17,8 @@ const current = z
         .object({
           id,
           actorIds: ids.min(1),
+          question: z.string().min(1).max(600).optional(),
+          retired: z.literal(true).optional(),
           text: z.string().min(1).max(4000),
           at: z.string().refine((value) => Number.isFinite(Date.parse(value))),
         })

@@ -139,6 +139,7 @@ export interface SceneCommandPorts {
   mutateVillageState: typeof import("../world/village-store.js").mutateVillageState;
   settleVisitorAttendance?(state: VillageState, at: Date): VillageState | Promise<VillageState>;
   prepareIntroductionVisitor?(state: VillageState, at: Date): Promise<VillageState>;
+  queueStartingTies?(): Promise<void>;
   readVillageState: typeof import("../world/village-store.js").readVillageState;
 }
 /** Inert Scene command orchestration; callbacks retain originating feature connections. */
@@ -188,6 +189,7 @@ export function createSceneCommands({
   withVillageSceneAcceptance,
   settleVisitorAttendance,
   prepareIntroductionVisitor,
+  queueStartingTies,
   mutateVillageState: mutateVillageStateWithoutPlaces,
   readVillageState: readVillageStateWithoutPlaces,
 }: SceneCommandPorts) {
@@ -1700,6 +1702,7 @@ export function createSceneCommands({
         { memories: true },
       );
     await clearActivePointer(closed.id, true);
+    if (closed.visitorIntroduction) await queueStartingTies?.();
     if (countsAsMeeting) activityChanged?.();
     return closed;
   }

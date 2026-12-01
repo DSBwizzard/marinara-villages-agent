@@ -6,9 +6,11 @@ import { configureVillagesRuntime } from "../packages/villages/src/server/entry/
 import { completeWithRoom } from "../packages/villages/src/server/features/generation/model-requests.js";
 import { createStartingTies } from "../packages/villages/src/server/features/residents/starting-ties-service.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
+import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { continuityViews } from "../packages/villages/src/server/domain/rules/continuity.js";
 import { mutateVillageState, readVillageState } from "../packages/villages/src/server/features/world/village-store.js";
 import {
+  pendingStartingHistoryInputs,
   queueBackgroundJob,
   recoverBackgroundWork,
   registerBackgroundHandler,
@@ -188,10 +190,28 @@ try {
     })) as any;
   });
   const connection = "Aware of their public work without having met them. ".repeat(3).trim();
+  let legacyAdmission = true;
   const starting = createStartingTies({
+    pendingStartingHistoryInputs,
     readVillageState,
     mutateVillageState,
-    queueBackgroundJob,
+    queueBackgroundJob: (work: Parameters<typeof queueBackgroundJob>[0]) => {
+      if (!legacyAdmission) return queueBackgroundJob(work);
+      legacyAdmission = false;
+      // Reproduce a paid, pre-Visitor admission under its original slot and evidence hashes.
+      const input = structuredClone(work.input) as Record<string, any>;
+      delete input.source.setting;
+      delete input.source.worldRules;
+      delete input.source.loreTokenBudget;
+      input.stateHash = memoryHash(input.source);
+      input.sourceHash = memoryHash([input.source, input.sources]);
+      return queueBackgroundJob({
+        ...work,
+        input,
+        revision: input.sourceHash,
+        subjectId: "starting-ties:" + input.sourceHash,
+      });
+    },
     settleBackgroundWork,
     completeWithRoom,
     villagesConnectionIdFor: async () => "fake",
@@ -235,6 +255,8 @@ try {
   assert.equal(history.data.steps[0].status, "completed");
   assert.equal(calls, 4);
   registerBackgroundHandler("starting-ties", starting.handler);
+  await starting.prepare();
+  assert.equal(calls, 4, "ordinary preparation preserves the paid legacy slot until explicit Retry");
   await retryBackgroundJob(history.id, history.data.attempt, "recover-purchased-history", history.data.instanceId);
   await settleBackgroundWork();
   assert.equal(records.get(history.id).data.status, "completed");

@@ -294,7 +294,12 @@ export function VillagesRelationships({
                   setDebug(
                     await request<RelationshipInspectView>("/relationships/clarifications", {
                       method: "POST",
-                      body: JSON.stringify({ sourceHash: conflict.sourceHash, actorIds: conflict.actorIds, text }),
+                      body: JSON.stringify({
+                        sourceHash: conflict.sourceHash,
+                        actorIds: conflict.actorIds,
+                        question: conflict.question,
+                        text,
+                      }),
                     }),
                   );
                 }}

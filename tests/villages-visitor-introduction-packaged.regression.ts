@@ -18,6 +18,33 @@ const request = async (path: string, payload?: object) => {
   assert.equal(response.statusCode, 200, response.body);
   return response.json();
 };
+async function closeIntroduction(scene: { id: string; sceneRevision: number }) {
+  let preparations = 0;
+  const original = server.model.chatComplete;
+  server.model.chatComplete = async (messages) => {
+    const packet = JSON.parse(messages[1].content);
+    assert.deepEqual(packet.pending, ["__professor_mari__"]);
+    preparations++;
+    return {
+      content: JSON.stringify({ notes: [], conflicts: [] }),
+      finishReason: "stop",
+      usage: { inputTokens: 10, outputTokens: 10 },
+    };
+  };
+  try {
+    await request("/rooms/end", { sessionId: scene.id, expectedSceneRevision: scene.sceneRevision });
+    for (let i = 0; i < 200; i++) {
+      const world = server.records.get("villages-village").data;
+      if (world.startingHistory.reviewed.__professor_mari__ === world.visitors[0].incarnation) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const world = server.records.get("villages-village").data;
+    assert.equal(world.startingHistory.reviewed.__professor_mari__, world.visitors[0].incarnation);
+    assert.equal(preparations, 1);
+  } finally {
+    server.model.chatComplete = original;
+  }
+}
 try {
   const resumed = await request("/rooms", { venueId: "mill", zoneId: "common" });
   assert.equal(resumed.session.id, "browser", "An existing Scene is never interrupted");
@@ -176,7 +203,7 @@ try {
   assert.equal(message.statusCode, 409, message.body);
   assert.match(message.body, /introduction/);
   assert.equal(server.calls(), 0);
-  await request("/rooms/end", { sessionId: scene.id, expectedSceneRevision: active.session.sceneRevision });
+  await closeIntroduction(active.session);
   const stored = server.records.get("villages-village").data;
   assert(stored.visitorIntroduction.completedAt);
   assert(
@@ -230,6 +257,7 @@ try {
   const replayId = "mari-first-visit-explicit-replay";
   replayRoot.data.visitorIntroduction = { sceneId: replayId, completedAt: "" };
   replayRoot.data.visitors[0].incarnation = "mari-replay";
+  delete replayRoot.data.startingHistory.reviewed.__professor_mari__;
   delete replayRoot.data.visitors[0].firstMetAt;
   delete replayRoot.data.visitors[0].trip;
   replayRoot.revision++;
@@ -260,7 +288,7 @@ try {
     priorEpisode,
     "The replay never rewrites the prior accepted greeting",
   );
-  await request("/rooms/end", { sessionId: replayId, expectedSceneRevision: replay.sceneRevision });
+  await closeIntroduction(replay);
   const ordinary = await request("/rooms", { venueId: publicVenue.id, zoneId: "exterior" });
   assert.equal(
     ordinary.session.visitorIntroduction,
@@ -319,7 +347,7 @@ try {
   assert.equal(scene.status, "active");
   assert.equal(scene.lines[0].id, `${scene.id}-visitors-0`);
   assert.equal(server.calls(), 1, "Explicit fallback does not buy a replacement greeting");
-  await request("/rooms/end", { sessionId: scene.id, expectedSceneRevision: scene.sceneRevision });
+  await closeIntroduction(scene);
   assert(server.records.get("villages-village").data.visitorIntroduction.completedAt);
 } finally {
   await server.stop();

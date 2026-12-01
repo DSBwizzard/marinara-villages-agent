@@ -254,6 +254,7 @@ await withBrowser(browser, async () => {
       assert.deepEqual(route.request().postDataJSON(), {
         sourceHash: conflict.sourceHash,
         actorIds: conflict.actorIds,
+        question: conflict.question,
         text: "They are siblings.",
       });
       snapshot.backgroundWork[0].status = "running";

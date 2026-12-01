@@ -1589,6 +1589,16 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       } else if (["queued", "paused", "running"].includes(job.status) || job.replacement) launch(record.id, documents);
     }
   }
+  async function pendingStartingHistoryInputs(seed: string): Promise<unknown[]> {
+    const rows = await villagesDocuments().list(VILLAGES_PACKAGE_ID, KIND);
+    return rows.flatMap((row) => {
+      const job = row.data as Job;
+      if (job?.kind !== "starting-ties" || job.seed !== seed || ["completed", "obsolete"].includes(job.status))
+        return [];
+      validateBackgroundJobRecord(row);
+      return [job.input];
+    });
+  }
   async function backgroundWorkSummaries(): Promise<BackgroundSummary[]> {
     const documents = villagesDocuments();
     const records = await documents.list(VILLAGES_PACKAGE_ID, KIND);
@@ -1745,6 +1755,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     cancelReturnCatchup,
     registerBackgroundHandler,
     backgroundJobSnapshot: (kind: BackgroundKind, subjectId: string) => readJob(slotId({ kind, subjectId })),
+    pendingStartingHistoryInputs,
     decidingAutomaticRetry: (job: Job) => running.has(slotId(job)) && canAutomaticallyRetryBackgroundJob(job),
     backgroundStatus,
     hasVillagePresence,

@@ -1,15 +1,22 @@
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective
+// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective, starting-history/later-arrivals, starting-history/concurrent-arrivals
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
 import { createBackgroundWork } from "../packages/villages/src/server/jobs/background-service.js";
 import { createStartingTies } from "../packages/villages/src/server/features/residents/starting-ties-service.js";
+import { createResidentRoster } from "../packages/villages/src/server/features/residents/resident-roster-service.js";
+import { readVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
+import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
+import { relationshipAttitudes } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
+import { applyRelationshipRepair } from "../packages/villages/src/server/domain/rules/repair-relationships.js";
+import { continuityRelationships } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { createVillageStateService } from "../packages/villages/src/server/features/world/village-state-service.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import {
+  applyContinuityWrite,
   continuityHolderKey,
   continuityViews,
   protectContinuity,
@@ -39,7 +46,8 @@ const result = () => ({
   ],
   conflicts: [],
 });
-async function fixture(answer: () => unknown = result) {
+type HistoryPacket = { pending: string[]; sources: { id: string; content: string }[] };
+async function fixture(answer: (packet: HistoryPacket) => unknown = result, lore: string[] = []) {
   const storage = sceneHistoryFixture(),
     context = createBackgroundContext();
   const repository = createVillageRepository(() => storage.gate.documents),
@@ -94,13 +102,19 @@ async function fixture(answer: () => unknown = result) {
     maxContext: 32000,
     maxOutputTokens: 8192,
     fitContext: (messages: any, options: any) => ({ messages, maxTokens: options.maxTokens }),
-    chatComplete: async () => {
+    chatComplete: async (messages: { content: string }[]) => {
       calls++;
       await beforeModel?.();
-      return { content: JSON.stringify(answer()), finishReason: "stop", usage: { totalTokens: 23 } };
+      return {
+        content: JSON.stringify(answer(JSON.parse(messages[1].content))),
+        finishReason: "stop",
+        usage: { totalTokens: 23 },
+      };
     },
   };
   const feature = createStartingTies({
+    readVillageLore: async () => lore,
+    pendingStartingHistoryInputs: (seed) => service.pendingStartingHistoryInputs(seed),
     readVillageState: (options) => repository.readAuthority({ ...options, memories: true }),
     mutateVillageState: (mutate, options) => stateService.mutateVillageState(mutate, { ...options, memories: true }),
     queueBackgroundJob: (input) => service.queueBackgroundJob(input),
@@ -145,6 +159,208 @@ async function fixture(answer: () => unknown = result) {
     },
   };
 }
+await runCase("starting-history/later-arrivals", async () => {
+  const note = (owner: string, subject: string, warmth: number, romance: number, text: string, sourceId: string) => ({
+    for: [owner],
+    about: [subject],
+    class: "perspective",
+    text,
+    attitude: { warmth, romance },
+    citations: [{ sourceId }],
+  });
+  const lore = "Mara confía en Ada por encima de casi todos. Ada evita a Mara.";
+  const packets: string[][] = [];
+  const f = await fixture(
+    (packet) => {
+      packets.push(packet.pending);
+      const friendship = note("mara", "player", 3, 0, "The player is Mara's closest friend.", "persona:identity");
+      if (packet.pending.includes("mara")) return { notes: [friendship], conflicts: [] };
+      if (packet.pending.includes("ada")) {
+        assert(packet.sources.some(({ id, content }) => id === "lore:0" && content === lore));
+        return {
+          notes: [
+            note("mara", "ada", 3, 0, "Mara trusts Ada.", "lore:0"),
+            note("ada", "mara", -3, 0, "Ada avoids Mara.", "lore:0"),
+            note("ada", "player", 0, 2, "Ada has a crush on the player.", "card:ada:scenario"),
+            friendship,
+          ],
+          conflicts: [],
+        };
+      }
+      return {
+        notes: [
+          note("john", "ada", 2, 0, "John enjoys Ada's company.", "card:john:scenario"),
+          note("ada", "john", 2, 0, "Ada enjoys John's company.", "card:john:scenario"),
+        ],
+        conflicts: [],
+      };
+    },
+    [lore],
+  );
+  const mutate = async (change: Parameters<typeof f.repository.mutateAuthority>[0]) => {
+    await f.repository.mutateAuthority(change, { memories: true });
+    return f.cold();
+  };
+  const score = async (owner: string, subject: string) => {
+    const state = await f.cold();
+    return relationshipAttitudes(state.continuity, [
+      continuityActor(state, owner)!,
+      continuityActor(state, subject)!,
+    ]).find((entry) => entry.for === owner && entry.about === subject);
+  };
+  try {
+    await mutate((state) => {
+      state.playerPersonaId = "persona";
+      state.playerPersonaIdentity = "Mara y yo somos mejores amigas.";
+    });
+    const roster = createResidentRoster({
+      readVillageState: f.cold,
+      mutateVillageState: mutate,
+      queueStartingTies: f.feature.queue,
+      queueVillagerAgenda: async () => {},
+      retireBackgroundResident: () => {},
+      findVillagerCard: async (id) =>
+        readVillagerCard({
+          id,
+          comment: "",
+          data: {
+            name: id,
+            scenario: id === "ada" ? "Ada s'éprend du joueur." : "John et Ada aiment passer du temps ensemble.",
+          },
+        }),
+    });
+    await f.feature.prepare();
+    assert.deepEqual(await score("mara", "player"), { for: "mara", about: "player", score: 60, romanticInterest: 0 });
+    const firstDay = await f.cold();
+    const owner = continuityActor(firstDay, "mara")!,
+      subject = continuityActor(firstDay, "player")!;
+    const excerpt = "I gave away the secret you trusted me with.";
+    const afterBreach = applyContinuityWrite(
+      firstDay.continuity,
+      {
+        id: "reaction",
+        owner,
+        holders: [owner],
+        about: [subject],
+        class: "perspective",
+        current: true,
+        text: "Mara recoils from the betrayal.",
+        sourceIds: ["admission"],
+        relationship: { impact: "turning-negative", romance: "unwelcome" },
+      },
+      {
+        seed: firstDay.seed,
+        at,
+        episodeId: "betrayal",
+        operationId: "betrayal",
+        actors: [owner, subject],
+        subjects: [subject],
+        relationshipActors: [owner, subject],
+        relationshipCalendar: { date: at.slice(0, 10), historical: {} },
+        continuityRevision: firstDay.continuity.revision,
+        protectedRoots: [],
+        supplied: [],
+        sources: [
+          {
+            id: "admission",
+            seed: firstDay.seed,
+            episodeId: "betrayal",
+            unitId: "words",
+            fingerprint: memoryHash(excerpt),
+            actorId: "player",
+            kind: "speech",
+            excerpt,
+            perceptions: [{ actorId: "mara", channel: "words", text: excerpt }],
+          },
+        ],
+      },
+    );
+    const reaction = afterBreach.versions.at(-1)!;
+    assert.equal(reaction.relationshipDay?.start, 60);
+    assert.equal(reaction.relationshipScore, 50);
+    assert.equal(reaction.romanticInterest, -1);
+    const scope = villageWorldScope(await f.cold());
+    await mutate((state) =>
+      applyRelationshipRepair(
+        state,
+        "mara",
+        "player",
+        {
+          operationId: "changed-since-founding",
+          values: { warmth: -62, romance: -4 },
+        } as Parameters<typeof applyRelationshipRepair>[3],
+        at,
+      ),
+    );
+    await roster.setVisitor("ada", scope, true);
+    await f.service.settleBackgroundWork();
+    assert.deepEqual(packets, [["mara", "leo"], ["ada"]]);
+    assert.equal((await score("mara", "player"))?.score, -62);
+    assert.equal((await score("mara", "ada"))?.score, 60);
+    assert.equal((await score("ada", "mara"))?.score, -60);
+    assert.equal((await score("ada", "player"))?.romanticInterest, 4);
+    assert.equal(await score("leo", "ada"), undefined);
+    assert(
+      !continuityRelationships(await f.cold(), at).some(
+        (row) => row.characterId === "ada" || row.scores.some(({ person }) => person.id === "ada"),
+      ),
+    );
+    await roster.addVillager("john");
+    await f.service.settleBackgroundWork();
+    assert.equal((await score("john", "ada"))?.score, 25);
+    assert.equal((await score("ada", "john"))?.score, 25);
+    await roster.setVisitor("ada", scope, false);
+    await roster.setVisitor("ada", scope, true);
+    await mutate((state) => {
+      state.visitors![0].firstMetAt = at;
+    });
+    await roster.addVillager("ada", undefined, undefined, scope);
+    await f.feature.prepare();
+    assert.equal((await score("ada", "player"))?.romanticInterest, 4);
+    assert.equal((await score("mara", "player"))?.score, -62);
+    assert.deepEqual(packets, [["mara", "leo"], ["ada"], ["john"]]);
+  } finally {
+    f.close();
+  }
+});
+await runCase("starting-history/concurrent-arrivals", async () => {
+  const batches: string[][] = [];
+  const f = await fixture((packet) => {
+    batches.push(packet.pending);
+    return result();
+  });
+  try {
+    let added = false;
+    f.beforeModel(async () => {
+      if (added) return;
+      added = true;
+      await f.repository.mutateAuthority(
+        (state) => {
+          const existing = state.villagers[0];
+          for (const id of ["c", "d"])
+            state.villagers.push({
+              ...existing,
+              characterId: id,
+              incarnation: id,
+              cardSnapshot: { ...existing.cardSnapshot, id, name: id },
+            });
+        },
+        { memories: true },
+      );
+      await Promise.all([f.feature.queue(), f.feature.queue()]);
+    });
+    await f.feature.prepare();
+    assert.deepEqual(batches, [
+      ["mara", "leo"],
+      ["c", "d"],
+    ]);
+    const state = await f.cold();
+    assert(startingHistoryReady(state));
+    assert.equal(state.continuity.records.length, 2);
+  } finally {
+    f.close();
+  }
+});
 await runCase("starting-history/cold-authority", async () => {
   const f = await fixture();
   try {
@@ -217,13 +433,31 @@ await runCase("starting-history/save-recovery", async () => {
   }
 });
 await runCase("starting-history/source-validation", async () => {
-  for (const invalid of ["source", "quote", "private-player", "audience"] as const) {
+  for (const invalid of [
+    "source",
+    "quote",
+    "private-player",
+    "audience",
+    "range",
+    "duplicate",
+    "group",
+    "self",
+    "history",
+  ] as const) {
     const f = await fixture(() => {
       const value = result();
       if (invalid === "source") value.notes[0].citations[0].sourceId = "invented";
       if (invalid === "quote") value.notes[0].citations[0].quote = "Mara and Leo are married.";
       if (invalid === "private-player") value.notes[1].for = ["player"];
       if (invalid === "audience") value.notes[0].for = ["outsider"];
+      if (["range", "duplicate", "group", "self", "history"].includes(invalid)) {
+        Object.assign(value.notes[invalid === "history" ? 0 : 1], {
+          attitude: { warmth: invalid === "range" ? 5 : 3, romance: 0 },
+        });
+        if (invalid === "duplicate") value.notes.push(value.notes[1]);
+        if (invalid === "group") value.notes[1].about.push("player");
+        if (invalid === "self") value.notes[1].about = ["mara"];
+      }
       return value;
     });
     try {
@@ -244,10 +478,10 @@ await runCase("starting-history/creator-conflict", async () => {
     clarified
       ? result()
       : {
-          notes: [],
+          notes: [{ ...result().notes[1], for: ["leo"], about: ["player"] }],
           conflicts: [
             {
-              actorIds: ["mara", "leo"],
+              actorIds: ["mara"],
               question: "Which account establishes their prior connection?",
               citations: [
                 { sourceId: "card:mara:backstory", quote: "Mara taught Leo pottery." },
@@ -262,6 +496,11 @@ await runCase("starting-history/creator-conflict", async () => {
     const state = await f.cold();
     assert(!startingHistoryReady(state));
     assert.equal(state.startingHistory.conflicts.length, 1);
+    assert.deepEqual(
+      state.startingHistory.reviewed,
+      {},
+      "the batch stays pending until all directions can be initialized",
+    );
     await f.feature.prepare();
     assert.equal(f.calls(), 1, "an unresolved creator decision does not buy another request");
     await assert.rejects(
@@ -271,7 +510,7 @@ await runCase("starting-history/creator-conflict", async () => {
     clarified = true;
     await f.feature.clarify({
       sourceHash: state.startingHistory.sourceHash,
-      actorIds: ["mara", "leo"],
+      actorIds: ["mara"],
       text: "Mara taught Leo; both know this.",
     });
     await f.service.settleBackgroundWork();

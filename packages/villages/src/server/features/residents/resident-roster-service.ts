@@ -15,6 +15,7 @@ import { venueZones } from "../../domain/rules/venue-zones.js";
 import { randomVillageSeed } from "../../domain/rules/village-clock.js";
 import { MAX_VILLAGERS } from "../../domain/rules/village-limits.js";
 import { snapshotFromCard } from "../../domain/rules/resident-card-snapshot.js";
+import { historyReviewed } from "../../domain/rules/starting-history.js";
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { clearVisitorLodging, setVisitorVisits } from "../../domain/rules/visitors.js";
 
@@ -128,7 +129,7 @@ export function createResidentRoster({
           clearVisitorLodging(state, visitor);
           state.visitors = state.visitors!.filter((person) => person.characterId !== characterId);
         }
-        if (visitor?.firstMetAt) {
+        if (visitor && historyReviewed(state.startingHistory, visitor)) {
           state.startingHistory.reviewed[characterId] = visitor.incarnation;
           promoted = true;
         }
@@ -157,7 +158,7 @@ export function createResidentRoster({
     const addedAt = villageNow().toISOString();
     const incarnation = randomUUID();
     const letterFontId = chooseLetterFont(randomVillageSeed());
-    await mutateVillageState((state) => {
+    const updated = await mutateVillageState((state) => {
       if (villageWorldScope(state) !== scope) throw conflict("The Village changed.");
       if (
         state.villagers.some((person) => person.characterId === characterId) ||
@@ -172,6 +173,7 @@ export function createResidentRoster({
         return;
       }
       if (!visitsEnabled || !card) throw notFound("That character is not in your library.");
+      state.startingHistory.reviewed[characterId] = null;
       (state.visitors ??= []).push({
         characterId,
         incarnation,
@@ -183,6 +185,7 @@ export function createResidentRoster({
         visitsRevision: incarnation,
       });
     });
+    if (updated.visitors?.some((person) => person.incarnation === incarnation)) await queueStartingTies?.();
   }
 
   /** Remove a villager from the village roster. */
@@ -191,6 +194,11 @@ export function createResidentRoster({
     await mutateVillageState((state) => {
       const departing = state.villagers.find((villager) => villager.characterId === characterId);
       if (departing) {
+        state.startingHistory.conflicts = state.startingHistory.conflicts.filter(
+          (row) => !row.actorIds.includes(characterId),
+        );
+        for (const answer of state.startingHistory.clarifications)
+          if (answer.actorIds.includes(characterId)) answer.retired = true;
         state.formerLetterFonts ??= {};
         Object.defineProperty(state.formerLetterFonts, characterId, {
           value: departing.letterFontId,

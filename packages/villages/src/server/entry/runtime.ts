@@ -244,6 +244,7 @@ import {
   configureBackgroundWork,
   decidingAutomaticRetry,
   hasVillagePresence,
+  pendingStartingHistoryInputs,
   previewBackgroundJobs,
   queueBackgroundJob,
   retireBackgroundResident,
@@ -443,6 +444,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
   const releaseSceneWork = configureSceneWork(createSceneWork(backendWork.navigation));
   const startingTies = createStartingTies({
     readVillageLore,
+    pendingStartingHistoryInputs,
     readVillageState: readVillageMemoryState,
     mutateVillageState: mutateVillageMemoryState,
     queueBackgroundJob,
@@ -561,6 +563,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
       retry: sceneRetry,
       prepareIntroductionVisitor: (state, at) =>
         prepareIntroductionVisitor(state, at, mutateVillageMemoryState, (id) => spriteSetup().automaticManager(id)),
+      queueStartingTies: startingTies.queue,
       selectActiveScene: sceneRepository.selectActiveScene,
       readTerminal: sceneTerminals.read,
       withSceneWork: backendWork.sceneFence.run,
