@@ -1,4 +1,4 @@
-// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh
+// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
@@ -1244,4 +1244,51 @@ await runCase("weekly-agenda/opening-offer-echo", () => {
   assert.equal(opening.episode?.segments[0].content, segment.text);
   assert.equal(opening.episode?.continuityVersionIds.length, 0);
   assert.equal(world.residentPlans.appointments, undefined);
+});
+
+await runCase("weekly-agenda/scene-line-repair", async () => {
+  const host = await packagedSceneServer();
+  const request = async (path: string, payload?: Record<string, unknown>) => {
+    const response = await host.app.inject({
+      method: payload === undefined ? "GET" : "POST",
+      url: "/api/villages" + path,
+      ...(payload ? { payload } : {}),
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  };
+  try {
+    await request("/rooms/active");
+    const turn = await request("/rooms/turn", {
+      sessionId: "browser",
+      submissionId: randomUUID(),
+      expectedSceneRevision: host.scene().sceneRevision,
+      message: '"Hi Mara."',
+      sayLength: '"Hi Mara."'.length,
+      mode: "chat",
+    });
+    const scope = turn.session.playback.scope;
+    await request("/rooms/end", { sessionId: "browser", expectedSceneRevision: host.scene().sceneRevision });
+    const original = "Hello there.";
+    const corrected = "Mara greeted you from beside the door.";
+    const page = await request("/repair/records?topic=world&section=scenes");
+    const line = page.records.find((row: { summary: string }) => row.summary === original);
+    assert(line, "Repair offers the exact heard line");
+    const review = await request("/repair/review", {
+      recordId: line.id,
+      action: "correct",
+      operationId: randomUUID(),
+      values: { text: corrected },
+      knowers: [],
+      expectedRecord: line.token,
+    });
+    await request("/repair/apply", { id: review.id, token: review.token });
+    for (const path of ["history", "playback"]) {
+      const window = await request("/rooms/browser/" + path + "?" + new URLSearchParams({ scope }));
+      assert.equal(window.lines.find((line: { content: string }) => line.content === original)?.correction, corrected);
+    }
+    assert.equal(host.calls(), 1, "Repair and playback never dispatch the GM");
+  } finally {
+    await host.stop();
+  }
 });

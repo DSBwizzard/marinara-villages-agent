@@ -624,7 +624,8 @@ await runCase("episodes/independent-spans", async () => {
     inputSource(original, "Rowan taught chair repair."),
     { ...inputSource(original, "Delia taught weaving."), id: "second-fact" },
   ];
-  original.grounding = sources;
+  const overlapping = { ...inputSource(original, "Rowan taught chair repair"), id: "overlapping-first-fact" };
+  original.grounding = [...sources, overlapping];
   let continuity = emptyContinuity();
   for (const [i, source] of sources.entries())
     continuity = applyContinuityWrite(
@@ -673,7 +674,7 @@ await runCase("episodes/independent-spans", async () => {
       actorEpisodeView(cold.value.episodes.records[0], cold.value.continuity, mara, cold.value.episodes)?.input.map(
         (row) => row.text,
       ),
-      [sources[1 - protectedIndex].excerpt],
+      protectedIndex === 0 ? [sources[1].excerpt] : [sources[0].excerpt, overlapping.excerpt],
     );
     assert.deepEqual(
       gmEpisodeView(cold.value.episodes.records[0], cold.value.continuity, [mara], cold.value.episodes)?.gmPrivateInput,
