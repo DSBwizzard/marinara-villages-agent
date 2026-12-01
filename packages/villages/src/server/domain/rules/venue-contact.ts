@@ -37,6 +37,16 @@ export type ContactMove = {
 export function contactNeighbors(venue: VillageVenue, zoneId: string, scene?: VenueScene): string[] {
   return contactNeighborIds(venueZones(sceneLayoutVenue(venue, scene)), zoneId);
 }
+export function hearsPlayerSpeech(scene: VenueScene, actor: string, zone: string, origin: string, neighbors: string[]) {
+  return (
+    !!zone &&
+    (zone === origin ||
+      (neighbors.includes(zone) &&
+        !!scene.doorwayContacts?.some(
+          (row) => row.characterId === actor && row.playerZoneId === origin && row.characterZoneId === zone,
+        )))
+  );
+}
 export function contactPosition(
   scene: Pick<VenueScene, "departedIds" | "accompanying" | "sceneAttendance">,
   characterId: string,

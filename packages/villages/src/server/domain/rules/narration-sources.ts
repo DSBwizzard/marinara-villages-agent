@@ -19,7 +19,7 @@ import {
   type NarrationSource,
 } from "./narration-contract.js";
 import { exactInputSpan } from "./source-span.js";
-import { contactNeighbors, contactPosition, type ContactMove } from "./venue-contact.js";
+import { contactNeighbors, contactPosition, hearsPlayerSpeech, type ContactMove } from "./venue-contact.js";
 import { nativeReceiptSupportsRoom } from "./episode-sources.js";
 import { sceneVisitCommand } from "./scene-visit-speech.js";
 
@@ -673,17 +673,7 @@ function localSpokenListeners(context: NarrationSourceContext, moment: { index: 
   const neighbors = contactNeighbors(context.venue, origin, context.scene);
   return context.actors.flatMap(({ id }) => {
     const zone = position(context, id, moment);
-    return zone &&
-      (zone === origin ||
-        context.scene.doorwayContacts?.some(
-          (contact) =>
-            contact.characterId === id &&
-            contact.playerZoneId === origin &&
-            contact.characterZoneId === zone &&
-            neighbors.includes(zone),
-        ))
-      ? [id]
-      : [];
+    return hearsPlayerSpeech(context.scene, id, zone, origin, neighbors) ? [id] : [];
   });
 }
 

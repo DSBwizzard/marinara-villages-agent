@@ -3,10 +3,17 @@ import { captureSceneLayout } from "./scene-layout.js";
 import type { SceneAttendance, VenueScene } from "../models/scene-model.js";
 import type { VillageAgendaBlock, VillageState, VillageVenue, VillagePlaceView } from "../models/world.js";
 import { agendaAt } from "./agenda-plan.js";
-import { agendaDateKey } from "./agenda-week.js";
-import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { agendaBlocksFor, agendaDateKey } from "./agenda-week.js";
+import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { evaluateZoneAccess } from "./venue-access.js";
-import { contactPath, physicalVenuePath, physicallyUsableZone, sceneAccessContext } from "./venue-contact.js";
+import { contactNeighborIds } from "../../../shared/helpers/zone-contact.js";
+import {
+  contactPath,
+  contactPosition,
+  physicalVenuePath,
+  physicallyUsableZone,
+  sceneAccessContext,
+} from "./venue-contact.js";
 import { sceneAccessState, sceneLayoutVenue } from "./scene-layout.js";
 import { MAX_ZONE_VILLAGERS } from "./venue-model.js";
 import { conflict } from "./errors.js";
@@ -16,7 +23,7 @@ import { venueResidentIds } from "./venue-model.js";
 import { chooseAgendaZone, resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import { deriveVillageMoment } from "./village-clock.js";
 import { villagePresence } from "./village-projections.js";
-import { sameVisitorPhase, visitorPosition } from "./visitors.js";
+import { findCardCharacter, sameVisitorPhase, visitorPosition } from "./visitors.js";
 
 export function sameSceneRoutine(village: VillageState, scene: VenueScene, actorId: string, now: Date): boolean {
   const resident = village.villagers.find((row) => row.characterId === actorId);
@@ -209,7 +216,52 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
       ),
     );
   }
-  return { attendance, accompanying, departedIds: (scene.departedIds ?? []).filter(sameRoutine), sameRoutine };
+  const departedIds = (scene.departedIds ?? []).filter(sameRoutine);
+  const projected = { sceneAttendance: attendance, accompanying, departedIds };
+  const doorwayContacts = (scene.doorwayContacts ?? []).filter((contact) => {
+    const id = contact.characterId;
+    if (
+      contact.playerZoneId !== scene.zoneId ||
+      contactPosition(scene, id) !== contact.characterZoneId ||
+      contactPosition(projected, id) !== contact.characterZoneId ||
+      !contactNeighborIds(attendance.layout ?? [], contact.playerZoneId).includes(contact.characterZoneId)
+    )
+      return false;
+    const past = scene.continuity?.facts && findCardCharacter(scene.continuity.facts, id);
+    const current = findCardCharacter(village, id);
+    if ((past || current) && (!past || !current || past.incarnation !== current.incarnation)) return false;
+    if (sameRoutine(id)) return true;
+    const resident = village.villagers.find((person) => person.characterId === id);
+    if (!resident?.agenda) return false;
+    // Both endpoints can match after a resident left and returned. Check intervening activities too.
+    const zone = village.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const before = new ZonedDate(scene.sceneAttendance?.capturedAt ?? scene.startedAt, zone),
+      after = new ZonedDate(now, zone);
+    const day = agendaDateKey(before),
+      start = before.getHours() * 60 + before.getMinutes(),
+      end = after.getHours() * 60 + after.getMinutes();
+    if (day !== agendaDateKey(after) || after < before || end < start) return false;
+    const priorAgenda = scene.continuity?.facts.villagers.find((person) => person.characterId === id)?.agenda;
+    const interval = (agenda: NonNullable<typeof priorAgenda>) =>
+      agendaBlocksFor(agenda, before).filter((row) => row.endMinute > start && row.startMinute <= end);
+    if (!priorAgenda || JSON.stringify(interval(priorAgenda)) !== JSON.stringify(interval(resident.agenda)))
+      return false;
+    let block = agendaAt(resident.agenda, start, before);
+    while (block && block.endMinute <= end) {
+      const minute = block.endMinute;
+      const boundary = calendarAt(before, day, minute);
+      block = agendaAt(resident.agenda, minute, boundary);
+      if (
+        !block ||
+        block.endMinute <= minute ||
+        captureSceneAttendance(village, venue.id, boundary).occupants.find((actor) => actor.characterId === id)
+          ?.zoneId !== contact.characterZoneId
+      )
+        return false;
+    }
+    return !!block;
+  });
+  return { attendance, accompanying, departedIds, sameRoutine, doorwayContacts };
 }
 /** Iterate escort dependencies using actual Scene positions, never background schedules. */
 export function accessExits(session: VenueScene, village: VillageState, venue: VillageVenue) {

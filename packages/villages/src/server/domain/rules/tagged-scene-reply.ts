@@ -138,7 +138,12 @@ export function decodeTaggedSceneReply(
     const key = aliasKey(alias);
     return ambiguous.has(key) ? undefined : aliases.get(key);
   };
+  const isArrivalHeader = (label: string) =>
+    !!readset.sceneArrivals &&
+    /^enter(?:\s|:|\]|$)/iu.test(label) &&
+    (/^enter\s+[+-]?\d/iu.test(label) || (!speakers.has(label) && !resolveAlias(label)));
   const reservedControl = (text: string) => {
+    if (isArrivalHeader(text)) return "action";
     const control = controlPrefix.exec(text);
     if (control) return control[1].toLowerCase();
     if (!readset.namedSpeechActions)
@@ -214,6 +219,16 @@ export function decodeTaggedSceneReply(
     const pendingCrossing =
       readset.groundedEntrance && anchor && anchor === crossingAnchor && !anchor.text ? anchor : undefined;
     const taggedHeader = /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(line);
+    if (taggedHeader?.[2] && isArrivalHeader(taggedHeader[2])) {
+      const choice = /^enter ([1-9]\d?)$/iu.exec(taggedHeader[2]);
+      const who = choice && readset.sceneArrivals?.[Number(choice[1]) - 1];
+      if (!who || !scene.zoneId || positionAtBeat(who) === scene.zoneId || taggedHeader[3] || !taggedHeader[4].trim())
+        return { value: null, issue: "invalid_action_option" };
+      // Treat the chosen arrival as one marked narration beat with the ordinary validated move attached.
+      taggedHeader[1] = "!";
+      delete taggedHeader[2];
+      lines.splice(index + 1, 0, "[command]: " + JSON.stringify({ type: "move", who, to: scene.zoneId }));
+    }
     // A marked speaker and immediately following decision form the same beat and citation position.
     if (readset.namedSpeechActions && taggedHeader?.[2]?.startsWith("!") && !taggedHeader[3]) {
       const nextHeader = /^\[([^\]\r\n]+)\]$/u.exec(lines[index + 1] ?? "");
@@ -234,6 +249,8 @@ export function decodeTaggedSceneReply(
     const header =
       taggedHeader ?? (namedAlias && namedSpeaker ? [line, undefined, namedAlias.id, "", namedSpeaker[2]] : null);
     if (!header) {
+      if (readset.sceneArrivals && /^enter[ \t]+[+-]?\d+\s*:/iu.test(line))
+        return { value: null, issue: "invalid_action_option" };
       if (authoredDecisions && /^\s*\{?\s*"(?:staging|expression|look)"\s*:/u.test(line)) {
         cueRejected = true;
         continue;

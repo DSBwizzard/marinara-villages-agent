@@ -32,6 +32,7 @@ export type NarrationReadset = {
   ordinaryDialogue?: true;
   playerNavigation?: "explicit" | "conclude";
   sceneResidentMovement?: true;
+  sceneArrivals?: string[];
   sceneFollowing?: true | 2;
   automaticTrespass?: true;
   sceneVisitOptions?: { actorId: string; venueId: string; zoneId: string; afterHours?: true }[];

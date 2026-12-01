@@ -132,6 +132,7 @@ export function createSceneRetry(ports: RetryPorts) {
     const visible = new Set([
       "player",
       ...source.scene.activeIds,
+      ...(source.scene.contactGeneration?.remoteIds ?? []),
       ...(source.scene.doorwayContacts ?? []).map((contact) => contact.characterId),
     ]);
     const local = (value: VenueScene) =>
@@ -139,6 +140,15 @@ export function createSceneRetry(ports: RetryPorts) {
         .map((person) => person.characterId)
         .sort();
     if (
+      (source.scene.doorwayContacts ?? []).some(
+        (original) =>
+          !live.doorwayContacts.some(
+            (current) =>
+              current.characterId === original.characterId &&
+              current.characterZoneId === original.characterZoneId &&
+              current.playerZoneId === original.playerZoneId,
+          ),
+      ) ||
       Array.from(visible).some((id) => before[id] !== after[id]) ||
       memoryHash(local(projected)) !== memoryHash(local(source.scene)) ||
       memoryHash(live.attendance.layout) !== memoryHash(source.scene.sceneAttendance?.layout) ||

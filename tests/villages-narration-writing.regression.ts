@@ -587,7 +587,7 @@ await runCase("narration-writing/departed-speaker", async () => {
   const publication = await f.writing.generate(f.scene, '"Definitely seventeen."', "chat");
   const frame = f.messages().find((row) => row.content.includes("## Current Scene reference"));
   assert.match(frame.content, /"dialogueSpeakers":\[\]/u);
-  assert.match(f.messages().at(-1).content, /Use dialogueSpeakers or a newcomer admitted before speaking/u);
+  assert.match(f.messages().at(-1).content, /Use dialogueSpeakers for ordinary local speech at the start/u);
   const emptyCast = "No established speaker is present.";
   assert(f.messages().at(-1).content.includes(emptyCast));
   assert(

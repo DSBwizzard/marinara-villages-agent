@@ -157,6 +157,14 @@ await runCase("scene-text/inline-aside", () => {
     ],
   };
   const decisionReply = (text: string) => decodeTaggedSceneReply(text, choices);
+  for (const header of ["enter 1:", "[enter 0]:", "[enter tomorrow]:", "[enter 1] [shout]:", "[enter 1:"]) {
+    const result = decodeTaggedSceneReply(header + " A boot scuffs the threshold.\n[reserved]: Hello.", {
+      ...choices,
+      sceneArrivals: [],
+    });
+    assert.equal(result.value, null, header);
+    assert.equal(result.issue, "invalid_action_option", header);
+  }
   const sight = "Narration [actors reserved]: A sleeve brushes the rail.";
   const after =
     '[outgoing]: I saw you.\n[keep]: {"for":["outgoing"],"class":"information","text":"I saw you.","source":[{"segment":3}]}';

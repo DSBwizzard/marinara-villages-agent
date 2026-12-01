@@ -73,7 +73,7 @@ import {
 import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
 import { completionFailure } from "../../domain/rules/work-failure.js";
 import { zoneEventHearingContext, zoneEventScene } from "../../domain/rules/zone-events.js";
-import { contactNeighbors, contactPosition } from "../../domain/rules/venue-contact.js";
+import { contactNeighbors, contactPosition, hearsPlayerSpeech } from "../../domain/rules/venue-contact.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
 import { capturedSceneCalendar } from "../../domain/rules/scene-calendar.js";
 import { decodeTaggedSceneReply, TAGGED_SCENE_FORMAT } from "../../domain/rules/tagged-scene-reply.js";
@@ -432,15 +432,20 @@ export function createSceneWriting({
     const speakers = selectedIds.filter((id) => id !== "player");
     const visibleSpeakers = speakers.filter((id) => contactPosition(scene, id) === scene.zoneId);
     const doorwaySpeakers = scene.contactGeneration?.doorwayVoiceIds ?? [];
-    const doorwayArrivals = residentMovesInReply
-      ? movementOptions.destinations
-          .filter(
-            (row) => doorwaySpeakers.includes(row.characterId) && row.zoneIds.includes(scene.zoneId ?? "exterior"),
-          )
-          .map((row) => ({ type: "move", who: row.characterId, to: scene.zoneId ?? "exterior" }))
-      : [];
+    const playerZoneId = scene.zoneId ?? "exterior";
+    const neighbors = contactNeighbors(venue, playerZoneId, scene);
+    const adjacentSpeakers = speakers.filter((id) => neighbors.includes(contactPosition(scene, id)));
+    const initialListeners = speakers.filter((id) =>
+      hearsPlayerSpeech(scene, id, contactPosition(scene, id), playerZoneId, neighbors),
+    );
+    const arrivalActors =
+      tagged && residentMovesInReply && !context.codeRequestedMemory
+        ? movementOptions.destinations
+            .filter((row) => adjacentSpeakers.includes(row.characterId) && row.zoneIds.includes(playerZoneId))
+            .map((row) => row.characterId)
+        : [];
     const attendanceDirection =
-      "Use dialogueSpeakers or a newcomer admitted before speaking. History proves no presence. " +
+      "Use dialogueSpeakers for ordinary local speech at the start. Use the listed delivery for a remote voice. After an arrival or admission, the new local speaker can speak normally. History proves no presence. " +
       (!nativeCommands && !speakers.length
         ? "No established speaker is present. Ground arrivals in the current place and input. "
         : "");
@@ -533,7 +538,7 @@ export function createSceneWriting({
                 ". Describe what the player can observe from their side using the turn’s narration format, even if no one answers"
               : 'Doorway dialogue to the player: use targetId:"player" with these IDs: ' +
                 JSON.stringify(scene.contactGeneration.doorwayVoiceIds)) +
-            ". They stay in their Zone. Hearing, an open door, and gestures grant no sight or entry. Use a listed invitation option for permission."
+            ". A doorway reply leaves the speaker in their Zone on that beat. Hearing grants no sight or entry. Use a listed invitation option for permission."
           : "",
         canInviteForVisit && !tagged
           ? 'Entry needs a spoken invitation and "visit":{"option":1,"segment":2,"escort":false}. Use the speaker’s option and dialogue position. A group invite counts if it includes the player. Omit tentative or unmet terms. afterHours means admission despite the schedule. Escort only if offered. Leave movement to the player.'
@@ -601,7 +606,7 @@ export function createSceneWriting({
           : "",
         JSON.stringify({
           location,
-          dialogueSpeakers: speakers,
+          dialogueSpeakers: visibleSpeakers,
         }),
         zoneEventHearingContext({ ...scene, participants: cast }, venue),
       ]),
@@ -782,7 +787,7 @@ export function createSceneWriting({
           : "") +
         (mode === "leave"
           ? "Finish the departure and end before arrival. "
-          : `Keep the player in ${JSON.stringify("name" in playerZone ? playerZone.name : playerZone.id)} until they use Move or Visit. End crossing attempts before entry despite prior prose. `) +
+          : `Keep the player in ${JSON.stringify("name" in playerZone ? playerZone.name : playerZone.id)} until they use Move or Visit. Residents can move separately. `) +
         attendanceDirection +
         (groundedEntrance
           ? "Already beside the player on the entrance side: " +
@@ -803,12 +808,22 @@ export function createSceneWriting({
               (doorwaySpeakers.length
                 ? "These speakers are audible across a doorway: " +
                   doorwaySpeakers.map((id) => "[" + id + "] [to player]").join(", ") +
-                  ". For their answer use that header, or the single listed decision header when granting permission. Omit their gestures, face and other unseen actions. Local surroundings can use Narration [scene]. "
+                  ". For their answer use that header, or the single listed decision header when granting permission. Omit their gestures, face and other unseen actions. Describe the surroundings from the player's side. "
                 : "") +
-              (doorwayArrivals.length
-                ? "If someone actually comes into the player's Zone, write Narration!: with the arrival and attach one of these [command] values on the next line: " +
-                  JSON.stringify(doorwayArrivals) +
-                  ". Then their visible actions can follow. "
+              (adjacentSpeakers.length
+                ? "Adjacent residents can call across on " +
+                  adjacentSpeakers.map((id) => "[" + id + "] [shout]").join(", ") +
+                  ". A shout does not give sight. " +
+                  (spoken
+                    ? "Of the current cast, these residents heard the player's submitted speech before any arrival: " +
+                      JSON.stringify(initialListeners) +
+                      ". "
+                    : "")
+                : "") +
+              (arrivalActors.length
+                ? "If a resident enters this Zone, put the arrival prose itself on their entry header: " +
+                  arrivalActors.map((id, index) => "[enter " + (index + 1) + "] for " + id).join(", ") +
+                  ". This moves them on that beat. Their local speech and visible actions can follow. "
                 : "") +
               "Put each lasting change on its own tag line." +
               (decisionBeats && agenda.available
@@ -901,6 +916,7 @@ export function createSceneWriting({
         explicitSceneEvidence: true,
         playerNavigation: mode === "leave" ? "conclude" : "explicit",
         ...(residentMovesInReply ? { sceneResidentMovement: true as const } : {}),
+        ...(tagged && residentMovesInReply && !context.codeRequestedMemory ? { sceneArrivals: arrivalActors } : {}),
         ...(fitted.evidenceIds.includes("native-access") ? { visibleAccessZones: localVisitZones } : {}),
         ...(sceneSpeechActions.length ? { sceneSpeechActions } : {}),
         ...(canInviteForVisit && fitted.evidenceIds.includes("native-access")

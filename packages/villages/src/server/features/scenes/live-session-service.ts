@@ -568,7 +568,12 @@ export function createLiveScenes({
     const currentMoment = moment(now);
     const previousAt = session.sceneAttendance?.capturedAt ?? session.startedAt;
     const previousMoment = moment(new Date(previousAt));
-    const { attendance, accompanying, departedIds, sameRoutine } = projectLiveAttendance(village, session, venue, now);
+    const { attendance, accompanying, departedIds, sameRoutine, doorwayContacts } = projectLiveAttendance(
+      village,
+      session,
+      venue,
+      now,
+    );
     const untouched = cardCharacters(village).filter(
       (person) =>
         !person.spriteManager &&
@@ -605,7 +610,8 @@ export function createLiveScenes({
       session.continuity &&
       Math.floor(Date.parse(session.continuity.capturedAt) / 60_000) === Math.floor(now.getTime() / 60_000) &&
       JSON.stringify(session.continuity.facts) === JSON.stringify(continuity.facts) &&
-      JSON.stringify(session.sceneAttendance?.occupants) === JSON.stringify(attendance.occupants)
+      JSON.stringify(session.sceneAttendance?.occupants) === JSON.stringify(attendance.occupants) &&
+      JSON.stringify(session.doorwayContacts ?? []) === JSON.stringify(doorwayContacts)
     )
       return session;
     return changeSession(session.id, (state) => {
@@ -629,7 +635,7 @@ export function createLiveScenes({
       state.departureDestinations = Object.fromEntries(
         Object.entries(state.departureDestinations ?? {}).filter(([id]) => departedIds.includes(id)),
       );
-      state.doorwayContacts = (state.doorwayContacts ?? []).filter((row) => sameRoutine(row.characterId));
+      state.doorwayContacts = doorwayContacts;
       // Let the access-exit path move the player before publishing any new occupancy.
       if (accessExits(state, village, venue).some((exit) => exit.actor === "player")) return;
       const people = sceneZoneOccupants(state, venue, requireSceneZoneId(state));
