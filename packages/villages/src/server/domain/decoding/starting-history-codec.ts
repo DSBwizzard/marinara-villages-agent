@@ -10,6 +10,26 @@ const id = z.string().min(1).max(200),
 const current = z
   .object({
     reviewed: z.record(z.string(), id.nullable()),
+    cardPassages: z
+      .record(
+        z.string(),
+        z
+          .object({
+            fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+            passages: z.array(
+              z
+                .object({
+                  sourceId: id,
+                  start: z.number().int().nonnegative(),
+                  end: z.number().int().positive(),
+                })
+                .strict()
+                .refine((span) => span.end > span.start),
+            ),
+          })
+          .strict(),
+      )
+      .optional(),
     sourceHash: z.union([z.literal(""), z.string().regex(/^[a-f0-9]{64}$/)]),
     lore: z.array(z.unknown()).optional(),
     clarifications: z.array(

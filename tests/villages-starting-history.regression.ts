@@ -1,5 +1,5 @@
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective, starting-history/later-arrivals, starting-history/concurrent-arrivals
+// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective, starting-history/later-arrivals, starting-history/concurrent-arrivals, starting-history/ten-card-cost, starting-history/existing-save-cost
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
@@ -46,8 +46,13 @@ const result = () => ({
   ],
   conflicts: [],
 });
-type HistoryPacket = { pending: string[]; sources: { id: string; content: string }[] };
-async function fixture(answer: (packet: HistoryPacket) => unknown = result, lore: string[] = []) {
+type HistoryPacket = {
+  actors: { id: string; name: string }[];
+  pending: string[];
+  readCards: string[];
+  sources: { id: string; content: string; readForLater?: true; alsoFrom?: string[] }[];
+};
+async function fixture(answer: (packet: HistoryPacket, promptBytes: number) => object = result, lore: string[] = []) {
   const storage = sceneHistoryFixture(),
     context = createBackgroundContext();
   const repository = createVillageRepository(() => storage.gate.documents),
@@ -95,6 +100,7 @@ async function fixture(answer: (packet: HistoryPacket) => unknown = result, lore
     if (failing === "after") throw Error("Synthetic initial history lost acknowledgement");
     return saved;
   };
+  const responseBytes: number[] = [];
   const model: any = {
     connectionId: "synthetic",
     model: "synthetic",
@@ -105,8 +111,14 @@ async function fixture(answer: (packet: HistoryPacket) => unknown = result, lore
     chatComplete: async (messages: { content: string }[]) => {
       calls++;
       await beforeModel?.();
+      const packet: HistoryPacket = JSON.parse(messages[1].content);
+      const content = JSON.stringify({
+        retain: Object.fromEntries(packet.readCards.map((id) => [id, []])),
+        ...answer(packet, Buffer.byteLength(JSON.stringify(messages))),
+      });
+      responseBytes.push(Buffer.byteLength(content));
       return {
-        content: JSON.stringify(answer(JSON.parse(messages[1].content))),
+        content,
         finishReason: "stop",
         usage: { totalTokens: 23 },
       };
@@ -145,6 +157,7 @@ async function fixture(answer: (packet: HistoryPacket) => unknown = result, lore
     feature,
     service,
     calls: () => calls,
+    responseBytes,
     fault: (value: "before" | "after") => {
       fault = value;
     },
@@ -159,6 +172,199 @@ async function fixture(answer: (packet: HistoryPacket) => unknown = result, lore
     },
   };
 }
+await runCase("starting-history/ten-card-cost", async () => {
+  const tie = "La gardienne du phare lui a sauvé la vie. Mara lui fait entièrement confiance.";
+  const incoming = "灯台守は私だ。マラを避けている。";
+  const edited = "The composer once promised to teach Leo the violin.";
+  const passages = Array.from({ length: 10 }, (_, i) => ({
+    id: i === 0 ? "mara" : i === 1 ? "leo" : "resident-" + i,
+    content:
+      ("Shelf " + i + " contains painted pottery in many shapes and colours. ").repeat(85) + (i === 0 ? tie : ""),
+  }));
+  const fullBytes = passages.reduce((sum, row) => sum + Buffer.byteLength(row.content), 0);
+  const costs: number[] = [];
+  const f = await fixture((packet, bytes) => {
+    costs.push(bytes);
+    if (costs.length === 1) {
+      assert.equal(packet.pending.length, 10);
+      assert(packet.sources.some((row) => row.content.endsWith(tie) && row.readForLater));
+      return {
+        notes: [],
+        conflicts: [],
+        retain: {
+          ...Object.fromEntries(packet.readCards.map((id) => [id, []])),
+          mara: [
+            { sourceId: "card:mara:backstory", quote: "La gardienne du phare" },
+            { sourceId: "card:mara:backstory", quote: tie },
+          ],
+        },
+      };
+    }
+    // Every existing character remains addressable, including those without a retained passage.
+    assert.equal(packet.actors.length, 9 + costs.length);
+    assert(!packet.sources.some((row) => row.content.includes("Shelf ")));
+    const prior = packet.sources.find((row) => row.content === tie);
+    assert(prior && !prior.readForLater);
+    assert.equal(new Set(packet.sources.map((row) => row.id)).size, packet.sources.length);
+    assert(!packet.sources.some((row) => row.content === "La gardienne du phare"));
+    if (costs.length === 2) {
+      const card = packet.sources.find((row) => row.content === incoming);
+      assert(card?.readForLater);
+      assert(bytes < fullBytes / 5, "one Visitor should cost a fraction of the ten unchanged card bodies");
+      return {
+        conflicts: [],
+        retain: { guest: [{ sourceId: card.id, whole: true }] },
+        notes: [
+          {
+            for: ["mara"],
+            about: ["guest"],
+            class: "perspective",
+            text: "Mara trusts the keeper.",
+            attitude: { warmth: 3, romance: 0 },
+            citations: [{ sourceId: prior.id }, { sourceId: card.id }],
+          },
+          {
+            for: ["guest"],
+            about: ["mara"],
+            class: "perspective",
+            text: "The keeper avoids Mara.",
+            attitude: { warmth: -3, romance: 0 },
+            citations: [{ sourceId: card.id }],
+          },
+        ],
+      };
+    }
+    assert(packet.sources.some((row) => row.content === incoming && !row.readForLater));
+    assert(
+      packet.sources.some((row) => row.content === edited && row.readForLater),
+      "read changed card again",
+    );
+    assert.deepEqual(packet.readCards.sort(), ["composer", "leo"]);
+    return { notes: [], conflicts: [] };
+  });
+  try {
+    await f.repository.mutateAuthority(
+      (state) => {
+        const original = state.villagers[0];
+        state.villagers = passages.map(({ id, content }) => ({
+          ...original,
+          characterId: id,
+          incarnation: id,
+          cardSnapshot: { ...original.cardSnapshot, id, name: id, backstory: content },
+        }));
+      },
+      { memories: true },
+    );
+    await f.feature.prepare();
+    const roster = createResidentRoster({
+      readVillageState: f.cold,
+      mutateVillageState: async (change) => {
+        await f.repository.mutateAuthority(change, { memories: true });
+        return f.cold();
+      },
+      queueStartingTies: f.feature.queue,
+      queueVillagerAgenda: async () => {},
+      retireBackgroundResident: () => {},
+      findVillagerCard: async (id) =>
+        readVillagerCard({
+          id,
+          comment: "",
+          data: { name: id, scenario: id === "guest" ? incoming : "The composer is visiting." },
+        }),
+    });
+    const scope = villageWorldScope(await f.cold());
+    await roster.setVisitor("guest", scope, true);
+    await f.service.settleBackgroundWork();
+    const village = await f.cold();
+    assert(startingHistoryReady(village));
+    assert.deepEqual(
+      relationshipAttitudes(
+        village.continuity,
+        ["mara", "guest"].map((id) => continuityActor(village, id)!),
+      )
+        .map((row) => row.score)
+        .sort((a, b) => a - b),
+      [-60, 60],
+    );
+    const source = village.episodes.records.flatMap((episode) => episode.grounding).find((row) => row.excerpt === tie);
+    assert(source);
+    assert.equal(source.fingerprint, memoryHash(passages[0].content));
+    const start = passages[0].content.indexOf(tie);
+    assert.deepEqual(source.range, { start, end: start + tie.length });
+    await f.repository.mutateAuthority(
+      (state) => {
+        state.villagers[1].cardSnapshot.backstory = edited;
+      },
+      { memories: true },
+    );
+    await roster.setVisitor("composer", scope, true);
+    await f.service.settleBackgroundWork();
+    await f.feature.prepare();
+    assert(startingHistoryReady(await f.cold()));
+    assert.equal(costs.length, 3);
+    console.log(
+      `Starting history, simulated UTF-8 bytes (Founding, Visitor, Visitor with edited card): prompts ${costs.join(", ")}; responses ${f.responseBytes.join(", ")}.`,
+    );
+  } finally {
+    f.close();
+  }
+});
+await runCase("starting-history/existing-save-cost", async () => {
+  const ties = Array.from({ length: 10 }, (_, i) => "Leo trusts visitor " + i + ".");
+  const dense = ties.join(" ");
+  const f = await fixture((packet) => {
+    if (packet.pending.includes("first")) {
+      assert.deepEqual(packet.readCards.sort(), ["first", "leo", "mara"]);
+      return {
+        notes: [],
+        conflicts: [],
+        retain: {
+          first: [],
+          mara: [{ sourceId: "card:mara:backstory", whole: true }],
+          leo: ties.map((quote) => ({ sourceId: "card:leo:backstory", quote })),
+        },
+      };
+    }
+    assert.deepEqual(packet.readCards, ["second"]);
+    assert.deepEqual(
+      packet.sources.filter((row) => row.content.includes("Leo trusts")).map((row) => row.content),
+      [dense],
+      "keep one authored field when individual excerpt IDs would cost more",
+    );
+    assert(!packet.sources.find((row) => row.content === dense)?.readForLater);
+    return { notes: [], conflicts: [] };
+  });
+  try {
+    await f.repository.mutateAuthority(
+      (state) => {
+        state.villagers[1].cardSnapshot.backstory = dense;
+        state.startingHistory.reviewed = Object.fromEntries(state.villagers.map((v) => [v.characterId, v.incarnation]));
+      },
+      { memories: true },
+    );
+    await f.feature.prepare();
+    assert.equal(f.calls(), 0, "opening an existing save never pays to index cards");
+    for (const id of ["first", "second"]) {
+      await f.repository.mutateAuthority(
+        (state) => {
+          const base = state.villagers[0];
+          state.villagers.push({
+            ...base,
+            characterId: id,
+            incarnation: id,
+            cardSnapshot: { ...base.cardSnapshot, id, name: id, backstory: id },
+          });
+        },
+        { memories: true },
+      );
+      await f.feature.prepare();
+      assert(startingHistoryReady(await f.cold()));
+    }
+    assert.equal(f.calls(), 2);
+  } finally {
+    f.close();
+  }
+});
 await runCase("starting-history/later-arrivals", async () => {
   const note = (owner: string, subject: string, warmth: number, romance: number, text: string, sourceId: string) => ({
     for: [owner],
@@ -327,7 +533,7 @@ await runCase("starting-history/concurrent-arrivals", async () => {
   const batches: string[][] = [];
   const f = await fixture((packet) => {
     batches.push(packet.pending);
-    return result();
+    return packet.pending.includes("mara") ? result() : { notes: [], conflicts: [] };
   });
   try {
     let added = false;
@@ -443,9 +649,20 @@ await runCase("starting-history/source-validation", async () => {
     "group",
     "self",
     "history",
+    "missing-index",
+    "wrong-card",
+    "invented-excerpt",
   ] as const) {
     const f = await fixture(() => {
       const value = result();
+      if (invalid === "missing-index") return { ...value, retain: { mara: [] } };
+      if (invalid === "wrong-card")
+        return { ...value, retain: { mara: [{ sourceId: "card:leo:backstory", whole: true }], leo: [] } };
+      if (invalid === "invented-excerpt")
+        return {
+          ...value,
+          retain: { mara: [{ sourceId: "card:mara:backstory", quote: "A different family." }], leo: [] },
+        };
       if (invalid === "source") value.notes[0].citations[0].sourceId = "invented";
       if (invalid === "quote") value.notes[0].citations[0].quote = "Mara and Leo are married.";
       if (invalid === "private-player") value.notes[1].for = ["player"];

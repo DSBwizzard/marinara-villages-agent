@@ -26,7 +26,11 @@ async function closeIntroduction(scene: { id: string; sceneRevision: number }) {
     assert.deepEqual(packet.pending, ["__professor_mari__"]);
     preparations++;
     return {
-      content: JSON.stringify({ notes: [], conflicts: [] }),
+      content: JSON.stringify({
+        notes: [],
+        conflicts: [],
+        retain: Object.fromEntries(packet.readCards.map((id: string) => [id, []])),
+      }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };

@@ -194,6 +194,7 @@ export function createResidentRoster({
     await mutateVillageState((state) => {
       const departing = state.villagers.find((villager) => villager.characterId === characterId);
       if (departing) {
+        if (state.startingHistory.cardPassages) delete state.startingHistory.cardPassages[characterId];
         state.startingHistory.conflicts = state.startingHistory.conflicts.filter(
           (row) => !row.actorIds.includes(characterId),
         );

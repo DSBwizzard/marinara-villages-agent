@@ -203,6 +203,8 @@ try {
       delete input.source.setting;
       delete input.source.worldRules;
       delete input.source.loreTokenBudget;
+      delete input.indexCards;
+      for (const row of input.sources) delete row.cardId;
       input.stateHash = memoryHash(input.source);
       input.sourceHash = memoryHash([input.source, input.sources]);
       return queueBackgroundJob({
