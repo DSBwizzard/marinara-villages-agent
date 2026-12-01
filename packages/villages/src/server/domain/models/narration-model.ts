@@ -10,6 +10,7 @@ export type SceneSpeechAction =
 export type NarrationReadset = {
   visitorIntroductionFarewell?: true;
   visitorIds?: string[];
+  agendaAvailability?: import("zod").infer<typeof import("../decoding/agenda-codec.js").agendaAvailability>;
   agendaOptions?: {
     actorId: string;
     activity: string;

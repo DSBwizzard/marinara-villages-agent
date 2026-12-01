@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 const id = z.string().min(1).max(160);
-export const agendaTime = z
+const agendaTimeFields = z
   .object({
     date: z
       .string()
@@ -15,8 +15,28 @@ export const agendaTime = z
     venueId: id,
     zoneId: id.optional(),
   })
-  .strict()
-  .refine((time) => time.endMinute > time.startMinute);
+  .strict();
+
+const increasingTime = (time: { startMinute: number; endMinute: number }) => time.endMinute > time.startMinute;
+export const agendaTime = agendaTimeFields.refine(increasingTime);
+export const agendaWindow = agendaTimeFields.omit({ venueId: true, zoneId: true }).refine(increasingTime);
+export const agendaAvailability = z
+  .record(
+    id,
+    z.record(
+      z.iso.date(),
+      z
+        .array(z.tuple([z.number().int().min(0).max(1439), z.number().int().min(1).max(1440)]))
+        .max(48)
+        .refine((ranges) =>
+          ranges.every(([start, end], index) => start < end && (index === 0 || ranges[index - 1][1] < start)),
+        ),
+    ),
+  )
+  .refine(
+    (actors) =>
+      Object.keys(actors).length <= 32 && Object.values(actors).every((days) => Object.keys(days).length <= 7),
+  );
 
 export const agendaChange = z
   .object({
@@ -34,15 +54,19 @@ export type AgendaChange = z.infer<typeof agendaChange>;
 export const agendaEvidence = z
   .object({
     actorId: id,
-    time: agendaTime,
+    time: agendaTimeFields.extend({ venueId: z.string().max(160) }).refine(increasingTime),
     kind: z.enum(["told", "seen", "offer"]),
+    available: z.literal(true).optional(),
     activity: z.string().trim().min(1).max(240),
   })
   .strict();
 
-export const savedAgendaEvidence = agendaEvidence.extend({ confirmable: z.literal(true).optional() }).strict();
+export const savedAgendaEvidence = agendaEvidence
+  .extend({ confirmable: z.literal(true).optional() })
+  .strict()
+  .refine(({ kind, time, available }) => (time.venueId ? !available : kind === "told" && !time.zoneId));
 
-export const agendaOptions = z.array(agendaEvidence.omit({ kind: true })).max(16);
+export const agendaOptions = z.array(agendaEvidence.omit({ kind: true })).max(23);
 export const agendaVenues = z.array(z.object({ id, zones: z.array(id).max(8) }).strict()).max(10);
 
 export const playerAppointment = z

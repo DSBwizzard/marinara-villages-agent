@@ -234,10 +234,7 @@ export function createSceneWriting({
     const nativeCommands =
       !scene.visitorIntroduction &&
       ((mode !== "chat" && !spontaneousOpening) || !!scene.contactGeneration?.instruction);
-    const tagged =
-      !scene.visitorIntroduction &&
-      (!scene.contactGeneration?.instruction || !!scene.contactGeneration.contactKind) &&
-      (mode === "greet" || (freshReply && mode === "chat"));
+    const tagged = !scene.visitorIntroduction;
     const taggedReply = tagged || scene.visitorIntroduction;
     const decisionBeats = tagged;
     const leadSpeakerId = rememberFor ?? scene.contactGeneration?.leadSpeakerId;
@@ -527,7 +524,7 @@ export function createSceneWriting({
           : "",
         sceneSpeechActions.length
           ? (decisionBeats
-              ? "For each settled invitation or following decision, choose its listed number first, then write [action N]: followed by the deciding person's natural spoken words. Make the words match the exact decision. Use one line per decision. Keep refusals or tentative offers in ordinary dialogue when no listed decision applies. Leave movement to the player."
+              ? "For a single settled invitation and any following decisions, choose each listed number first, then write [action N]: followed by the deciding person's natural spoken words. Make the words match the exact decision. Use one line per decision. Keep refusals or tentative offers in ordinary dialogue when no listed decision applies. Leave movement to the player."
               : "For each settled invitation or following decision, copy its listed number and write [action N]: with nothing after the colon. One decision per line. The game supplies the speaker and their words. Keep tentative offers in ordinary dialogue. Leave movement to the player.") +
             (canInviteForVisit
               ? " Use [action N escort]: only when the speaker offers to accompany the player. A group invitation must include the player."
@@ -535,7 +532,7 @@ export function createSceneWriting({
           : "",
         residentMovesInReply && (!tagged || !context.codeRequestedMemory)
           ? tagged
-            ? 'An observed resident crossing uses Narration!: followed by [command]: {"type":"move","who":"resident-id","to":"zone-id"}. Write your own prose on the narration line when this turn uses authored decisions. Otherwise follow the narration format supplied below. Use supplied routes; trespass:true needs an eligible unauthorized route. For leaving, use type:"depart" and who. Put the crossing before any dialogue at the new position. Stay with the player.'
+            ? 'An observed resident crossing uses Narration!: followed by [command]: {"type":"move","who":"resident-id","to":"zone-id"}. Write your own crossing prose on the narration line. Use supplied routes; trespass:true needs an eligible unauthorized route. For leaving, use type:"depart" and who. Put the crossing before any dialogue at the new position. Stay with the player.'
             : 'Visible move: {"kind":"crossing","who":"resident-id","to":"zone-id","text":"They enter."}; trespass:true needs a supplied unauthorized adjacent route. Exit: {"kind":"departure","who":"resident-id","text":"They leave."}. Use supplied routes; movement precedes dialogue. Stay with the player.'
           : "",
         !npcIntroduction
@@ -545,17 +542,17 @@ export function createSceneWriting({
             : nativeCommands
               ? NARRATION_NATIVE
               : narrationNpcCommands(positions),
-        !nativeCommands && !scene.visitorIntroduction && (!tagged || offerSpeechActions)
+        offerSpeechActions
           ? tagged
-            ? 'The game moves followers after a recorded decision. For explicit outing-wide sneaking consent, use [!resident-id]: followed by their natural deciding words and then [command]: {"type":"move.decide","who":"resident-id","agrees":true,"trespass":true}.'
+            ? 'The game moves followers after a recorded decision. For explicit outing-wide sneaking consent, write the resident’s own words in [!resident-id]: followed by [command]: {"type":"move.decide","who":"resident-id","agrees":true,"trespass":true}.'
             : "Agreement to accompany: dialogue follow:{agrees:true}, also on spoken asides. Memory alone does not enable following. trespass:true needs explicit outing-wide sneaking consent. Omit to for ongoing following; to limits one adjacent crossing. agrees:false stops. Questions/conditions grant no consent. Use one form per decision. Observed following uses native move.decide with player-seen evidence."
           : "",
-        mode === "leave" && input.trim()
-          ? "scene.end can cite an actual player departure stated in this submission. Use the final segment."
+        mode === "leave"
+          ? "The player already chose to leave. Write the final local response. The game closes the Scene when the response is accepted."
           : "",
         npcIntroduction
           ? tagged
-            ? "When an NPC tells the player their own name, write [speaker-id] [introduce]: with nothing after the colon. The game supplies the introduction. Put any follow-up speech on its own [speaker-id]: line and continue without repeating the introduction."
+            ? "When an NPC tells the player their own name, use [speaker-id] [introduce]: followed by their natural spoken introduction with the supplied name. Put any follow-up speech on its own [speaker-id]: line."
             : 'For an unnamed NPC, use a distinct public role label like "Pastry seller" at admission. When their name becomes public, put speakerLabel:"Name" on their dialogue line heard by the player. Copy their exact saved name. Leave speakerLabel out while their name stays private.'
           : "",
       ]),
@@ -690,31 +687,23 @@ export function createSceneWriting({
         ...(places.length
           ? [{ evidenceId: "native-places", text: narrationPlacePrompt(places), optional: "memory" as const }]
           : []),
-        ...(agendaOptions.length ||
-        agenda.homeActivities ||
-        agenda.available ||
-        agenda.recentChange ||
-        agendaVenues.length
+        ...(agendaOptions.length || agenda.available || agenda.recentChange || agendaVenues.length
           ? [
               {
                 text: [
                   ...(agenda.available
                     ? [
-                        "Available lists each admitted resident's flexible minute ranges by local calendar date. An empty day has no flexible time. Choose a dated range that contains the whole appointment, or keep the discussion tentative.",
+                        "Available lists each admitted resident's flexible minute ranges by local date. An empty day has no flexible time. Choose a range that contains the whole appointment, or keep it tentative.",
+                        '[resident-id] [agenda]: {"available":{"date":"YYYY-MM-DD","startMinute":720,"endMinute":1020},"line":"<the resident’s own words sharing this window>"} records the part of the available range the resident actually shares. Use the same date and range in the words. Include protection when required.',
                       ]
                     : []),
                   ...(agenda.recentChange
                     ? ["This change is known to its villager. Explain it only from what they know."]
                     : []),
-                  ...(agenda.homeActivities
-                    ? [
-                        "Home activities are known only to their resident. Share them only when that resident chooses to.",
-                      ]
-                    : []),
                   ...(agendaOptions.length
                     ? [
                         decisionBeats
-                          ? 'When a resident shares an Agenda entry, choose the entry first and write [resident-id] [agenda]: {"slot":1,"line":"<the resident’s own words sharing that entry>"}. Use the supplied number belonging to that speaker and include protection when required. The game records the disclosure from this line.'
+                          ? 'When a resident shares an Agenda entry, choose the entry first and write [resident-id] [agenda]: {"slot":1,"line":"<the resident’s own words sharing that entry>"}. Use the supplied number belonging to that speaker, including for home activities. Include protection when required. The game records the disclosure from this line.'
                           : 'Agenda discovery: information keep for:["player"],about:[actorId],agenda:{actorId,kind:"told",time:{date,startMinute,endMinute,venueId,zoneId?}}. Copy the supplied slot and cite the villager’s words sharing it with the player. Omit text and any separate recap of the slot.',
                       ]
                     : []),
@@ -892,6 +881,9 @@ export function createSceneWriting({
           : {}),
         ...(visitorIds?.length ? { visitorIds } : {}),
         ...(fitted.evidenceIds.includes(agendaContext) && agendaOptions.length ? { agendaOptions } : {}),
+        ...(fitted.evidenceIds.includes(agendaContext) && agenda.available
+          ? { agendaAvailability: agenda.available }
+          : {}),
         ...(fitted.evidenceIds.includes(agendaContext) && agendaVenues.length
           ? {
               agendaVenues: agendaVenues.map(({ id, zones }) => ({ id, zones: zones.map((zone) => zone.id) })),
@@ -1117,7 +1109,31 @@ export function createSceneWriting({
     signal?: AbortSignal,
     visitEvent = false,
   ) {
-    return completeWithRoom(model, request.fitted.messages, request.fitted.maxTokens ?? VENUE_REPLY_MAX_TOKENS, {
+    const messages = request.fitted.messages.map((message, index, all) => {
+      // Retry can reuse the exact prompt captured before protection markers stopped
+      // carrying old prose. The final user input and response instructions are separate.
+      if (index >= all.length - 2 || !message.content.includes('"forbidden":')) return message;
+      const content = message.content
+        .split("\n")
+        .map((line) => {
+          if (!line.startsWith('{"calendar":')) return line;
+          try {
+            const packet = JSON.parse(line);
+            if (!Array.isArray(packet.protections)) return line;
+            packet.protections = packet.protections.map(({ id, for: holder, forgotten }) => ({
+              id,
+              for: holder,
+              forgotten,
+            }));
+            return JSON.stringify(packet);
+          } catch {
+            return line;
+          }
+        })
+        .join("\n");
+      return content === message.content ? message : { ...message, content };
+    });
+    return completeWithRoom(model, messages, request.fitted.maxTokens ?? VENUE_REPLY_MAX_TOKENS, {
       ...(request.plainJson || request.readset.taggedSceneReply ? {} : { responseFormat: { type: "json_object" } }),
       temperature: 0.85,
       usagePurpose: "conversation",

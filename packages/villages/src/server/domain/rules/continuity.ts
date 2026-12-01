@@ -130,18 +130,6 @@ export function continuityConstraints(collection: ContinuityCollection, holders:
           id: record.id,
           for: holder.kind === "actor" ? holder.id : "room",
           forgotten: protection.forgotten === true,
-          forbidden: [
-            ...new Set(
-              collection.versions
-                .filter((version) => protection.sourceUnits.includes(continuityVersionUnit(version.id)))
-                .map((version) => version.text),
-            ),
-          ],
-          ...(protection.repair &&
-          (holder.kind !== "room" ||
-            record.heads[continuityHolderKey(holder)]?.versionId === protection.repair.versionId)
-            ? { corrected: collection.versions.find((version) => version.id === protection.repair!.versionId)!.text }
-            : {}),
         },
       ];
     }),
@@ -180,9 +168,27 @@ export function continuityProtectionUnits(
   holder: ContinuityHolder,
   graph: ReadonlyMap<string, ReadonlySet<string>>,
 ) {
-  const key = continuityHolderKey(holder),
-    blocked = new Set(collection.records.flatMap((row) => row.protection[key]?.sourceUnits ?? [])),
-    queue = [...blocked];
+  const key = continuityHolderKey(holder);
+  const blocked = new Set(collection.records.flatMap((row) => row.protection[key]?.sourceUnits ?? []));
+  const ranges = new Map<string, [number, number][]>();
+  for (const value of blocked) {
+    const unit = JSON.parse(value) as [string, string, string, number?, number?];
+    if (unit.length !== 5) continue;
+    const identity = JSON.stringify(unit.slice(0, 3));
+    const intervals = ranges.get(identity) ?? [];
+    intervals.push([unit[3]!, unit[4]!]);
+    ranges.set(identity, intervals);
+  }
+  // Expand the original protected interval only. The enclosing input is a descendant,
+  // so it must not turn a correction of one quote into a correction of unrelated quotes.
+  if (ranges.size)
+    for (const value of graph.keys()) {
+      const unit = JSON.parse(value) as [string, string, string, number?, number?];
+      if (unit.length !== 5) continue;
+      if (ranges.get(JSON.stringify(unit.slice(0, 3)))?.some(([start, end]) => start < unit[4]! && end > unit[3]!))
+        blocked.add(value);
+    }
+  const queue = [...blocked];
   for (let index = 0; index < queue.length; index++)
     for (const child of graph.get(queue[index]) ?? [])
       if (!blocked.has(child)) {

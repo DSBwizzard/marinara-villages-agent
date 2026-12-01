@@ -1,6 +1,6 @@
 import { asRecord } from "./coerce.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
-import { agendaEvidence } from "../decoding/agenda-codec.js";
+import { agendaEvidence, agendaWindow } from "../decoding/agenda-codec.js";
 import { venueWorkSchema, workTime } from "../../../shared/helpers/venue-work.js";
 import { npcNameKey } from "./npc-index.js";
 import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS, readNarrationReply } from "./narration-contract.js";
@@ -31,7 +31,7 @@ const namedSpeakerHeader = /^([^:\r\n]{1,100}):[ \t]+(\S.*)$/u;
 const quotedInlineAside = /^("[^"]+"|“[^“”]+”)[ \t]+\[aside\][ \t]+("[^"]+"|“[^“”]+”)$/u;
 const privateNpcHandle = /\[((?:npc|new):[A-Za-z0-9_.:-]+)\]/gu;
 const npcHandle = /^(?:npc|new):[A-Za-z0-9_.:-]+$/u;
-const agendaTerms = agendaEvidence.omit({ actorId: true, kind: true });
+const agendaTerms = agendaEvidence.omit({ actorId: true, kind: true, available: true });
 type Beat = { id: string; kind: "narration" | "dialogue"; text: string; requires: string[] } & Record<string, unknown>;
 
 function plainNarration(
@@ -238,7 +238,10 @@ export function decodeTaggedSceneReply(
     const reserved = reservedControl(speaker ?? "");
     const declaresDecision =
       authoredDecisions &&
-      (reserved === "action" || meta.some((tag) => ["agenda", "appointment", "work"].includes(tag)));
+      (reserved === "action" ||
+        narration === "!" ||
+        speaker?.startsWith("!") ||
+        meta.some((tag) => ["agenda", "appointment", "work", "introduce"].includes(tag)));
     if (
       authoredDecisions &&
       (reserved === "visit" || (reserved === "command" && (control !== reserved || meta.length)))
@@ -339,6 +342,8 @@ export function decodeTaggedSceneReply(
         (requires !== undefined &&
           (!Array.isArray(requires) || requires.length > 8 || !requires.every(isEffectLabel))) ||
         (proposal?.independent !== undefined && proposal.independent !== true);
+      if (authoredDecisions && control === "command" && (!proposal || invalid))
+        return { value: null, issue: "invalid_action_option" };
       const effect: Record<string, unknown> = proposal && !invalid ? { ...proposal, id } : { id };
       const crossing = control === "command" && (effect.type === "move" || effect.type === "depart");
       if (pendingCrossing && !crossing) {
@@ -400,7 +405,7 @@ export function decodeTaggedSceneReply(
         }
         crossingAnchor = anchor;
       }
-      if (playerDecision && anchor) {
+      if (playerDecision && anchor && !authoredDecisions) {
         if (effect.type === "move.decide" && anchor.speakerId === effect.who && typeof effect.agrees === "boolean") {
           anchor.text = followSpeech(effect.agrees, effect.to, effect.trespass === true);
           actionAnchor = anchor;
@@ -489,10 +494,10 @@ export function decodeTaggedSceneReply(
     const agenda = authoredDecisions && meta.includes("agenda");
     const decisionTag = appointment || work || agenda;
     const returnId = readset.explicitNpcIntroduction && speaker?.startsWith("return ") && speaker.slice(7);
-    const gameSpeech = authoritative && (introduction || (reserved === "action" && !authoredDecisions));
+    const gameSpeech = authoritative && !authoredDecisions && (introduction || reserved === "action");
     const emptyAnchor = authoritative && narration === "!" && !text;
     if (
-      (!text && !introduction && !decisionTag && !returnId && !gameSpeech && !emptyAnchor) ||
+      (!text && !(introduction && !authoredDecisions) && !decisionTag && !returnId && !gameSpeech && !emptyAnchor) ||
       (!gameSpeech && (text.length > NARRATION_SEGMENT_CHARACTERS || (!decisionTag && /^[{`]/u.test(text))))
     )
       continue;
@@ -605,7 +610,9 @@ export function decodeTaggedSceneReply(
       if (admission) requirements.push(admission);
       const introducedName = introduction ? knownNames.get(speakerId) : undefined;
       const introductionSpeech = introducedName
-        ? `My name is ${introducedName}.${!authoritative && text ? " " + text : ""}`
+        ? authoredDecisions
+          ? text
+          : `My name is ${introducedName}.${!authoritative && text ? " " + text : ""}`
         : "";
       if (
         (introduction &&
@@ -659,7 +666,7 @@ export function decodeTaggedSceneReply(
       }
       if (
         !valid ||
-        (choice?.kind === "visit" && beat.presentation === "aside") ||
+        ((choice?.kind === "visit" || introduction) && beat.presentation === "aside") ||
         (decisionTag && (beat.presentation === "aside" || (beat.targetId && beat.targetId !== "player")))
       ) {
         issue = "invalid_dialogue_tag";
@@ -686,21 +693,25 @@ export function decodeTaggedSceneReply(
         ) {
           const source = [{ segment: id, act: "offer" }];
           if (agenda) {
-            const { slot, protection } = termsRecord;
+            const { slot, available, protection } = termsRecord;
+            const window = agendaWindow.safeParse(available);
             const offered =
               typeof slot === "number" && Number.isSafeInteger(slot) && slot > 0
                 ? readset.agendaOptions?.[slot - 1]
                 : undefined;
-            if (
-              offered?.actorId === speakerId &&
-              Object.keys(termsRecord).every((key) => key === "slot" || key === "protection")
-            ) {
+            const time =
+              available === undefined && offered?.actorId === speakerId
+                ? offered.time
+                : slot === undefined && window.success
+                  ? { ...window.data, venueId: "" }
+                  : null;
+            if (time && Object.keys(termsRecord).every((key) => ["slot", "available", "protection"].includes(key))) {
               keep.push({
                 id: effectId,
                 for: ["player"],
                 about: [speakerId],
                 class: "information",
-                agenda: { actorId: speakerId, kind: "told", time: offered.time },
+                agenda: { actorId: speakerId, kind: "told", time, ...(window.success ? { available: true } : {}) },
                 source: [{ segment: id }],
                 ...(protection === undefined ? {} : { protection }),
               });
@@ -725,7 +736,7 @@ export function decodeTaggedSceneReply(
                 ? { ...fields, time: { ...timeFields, ...location } }
                 : null;
             const terms = agendaTerms.safeParse(readset.indexedAppointmentDestinations ? indexed : fields);
-            if (terms.success) {
+            if (terms.success && terms.data.time.venueId) {
               const { activity, time } = terms.data;
               const people = [speakerId, "player"];
               const when = `${time.date} from ${workTime(time.startMinute)} to ${workTime(time.endMinute)}`;

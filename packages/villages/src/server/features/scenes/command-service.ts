@@ -1329,6 +1329,11 @@ export function createSceneCommands({
       expected !== scene.sceneRevision
     )
       throw venueRefusal("OPERATION_INTERRUPTED", "The failed request changed. Review the Scene before continuing.");
+    if (
+      kind === "turn" &&
+      scene.submissions.some((row) => row.id === operationId && row.acceptance.status === "pending")
+    )
+      throw venueRefusal("OPERATION_INTERRUPTED", "Recover the saved reply before replacing this turn.");
     if ((await abandonSavedExchange(scene, operationId)) === "applied")
       throw conflict("The saved reply already committed and has been recovered. Review the Scene before continuing.");
   }

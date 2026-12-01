@@ -79,6 +79,11 @@ export function SceneMessage({
           {isAttributedSceneDialogue(line)
             ? drawVillagesNodes(sceneDialogueNodes(line.content), key)
             : renderVillagesMarkdown(line.content, key)}
+          {line.correction && (
+            <p>
+              <strong>Correction</strong> {line.correction}
+            </p>
+          )}
         </div>
       </div>
     </article>

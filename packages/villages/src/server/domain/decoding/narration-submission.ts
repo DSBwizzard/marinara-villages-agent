@@ -6,7 +6,7 @@ import {
   validSceneComposition,
   validSceneSayLength,
 } from "../../../shared/helpers/scene-composer.js";
-import { agendaOptions, agendaVenues } from "./agenda-codec.js";
+import { agendaAvailability, agendaOptions, agendaVenues } from "./agenda-codec.js";
 import type { VenueSubmission } from "../models/scene-model.js";
 import { memoryRequire } from "../rules/memory-integrity.js";
 import { sceneEpisodeId } from "../rules/episode-sources.js";
@@ -152,6 +152,7 @@ const saved = z
                 (candidate.met === undefined || typeof candidate.met === "boolean"),
             ) &&
             z.array(z.string().min(1).max(160)).max(32).optional().safeParse(row.visitorIds).success &&
+            agendaAvailability.optional().safeParse(row.agendaAvailability).success &&
             agendaOptions.optional().safeParse(row.agendaOptions).success &&
             agendaVenues.optional().safeParse(row.agendaVenues).success &&
             repairs.safeParse(row.repairs).success &&

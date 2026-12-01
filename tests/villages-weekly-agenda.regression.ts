@@ -39,6 +39,12 @@ import {
   narrationContinuityContext,
 } from "../packages/villages/src/server/domain/rules/narration-context.js";
 import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
+import {
+  repairSceneLine,
+  sceneLineCorrections,
+} from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
+import { gmEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
+import { assertContinuityRetention } from "../packages/villages/src/server/domain/rules/continuity-retention.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
@@ -825,7 +831,14 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       )?.number;
       assert(Number.isSafeInteger(slot));
       return {
-        content: "[mara] [agenda]: " + JSON.stringify({ slot, line: "I sort maps here from nine until eleven." }),
+        content:
+          "[mara] [agenda]: " +
+          JSON.stringify({ slot, line: "I sort maps here from nine until eleven." }) +
+          "\n[mara] [agenda]: " +
+          JSON.stringify({
+            available: { date: tomorrow, startMinute: 720, endMinute: 780 },
+            line: "I have an hour free right after lunch tomorrow.",
+          }),
         finishReason: "stop",
       };
     };
@@ -859,6 +872,32 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       const returned = agendaWeek(state, "mara", new Date(), false);
       assert.equal(returned.days[1].blocks.length, 0);
       assert.deepEqual(
+        returned.disclosures?.map(({ id: _id, ...window }) => window),
+        [{ date: tomorrow, startMinute: 720, endMinute: 780, current: [[720, 780]] }],
+      );
+      const repaired = structuredClone(state);
+      const source = repaired.episodes.records.find((episode) =>
+        episode.segments.some(({ content }) => content === "I sort maps here from nine until eleven."),
+      )!;
+      const original = source.segments[0];
+      repairSceneLine(repaired, source.id + ":" + original.id, "Mara sorted maps at home.", "repair-disclosure", later);
+      assert.equal(sceneLineCorrections(repaired, source.sceneId!).get(original.id), "Mara sorted maps at home.");
+      assert.equal(source.segments[0].content, "I sort maps here from nine until eleven.");
+      assert(
+        !gmEpisodeView(
+          source,
+          repaired.continuity,
+          [continuityActor(repaired, "player")!],
+          repaired.episodes,
+        )?.segments.some(({ id }) => id === original.id),
+      );
+      assert(
+        !agendaWeek(repaired, "mara", new Date(), false).days[0].blocks.some(
+          ({ activity }) => activity === "Sort maps",
+        ),
+      );
+      assertContinuityRetention(repaired.continuity, repaired.episodes);
+      assert.deepEqual(
         returned.pending?.map(({ time }) => time),
         [{ ...time, zoneId: "common" }],
       );
@@ -868,6 +907,10 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         payload: { token: returned.pending![0].token },
       });
       assert.equal(confirmation.statusCode, 200, confirmation.body);
+      assert.deepEqual(
+        confirmation.json().disclosures,
+        returned.disclosures?.map((window) => ({ ...window, current: [] })),
+      );
       const [today, next] = confirmation.json().days;
       assert.deepEqual(
         today.blocks.map(({ activity, source }: { activity: string; source: string }) => [activity, source]),
@@ -886,6 +929,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       assert.equal(cancelled.statusCode, 200, cancelled.body);
       assert.equal(cancelled.json().confirmed, undefined);
       assert.equal(cancelled.json().pending, undefined);
+      assert.deepEqual(cancelled.json().disclosures, returned.disclosures);
       assert.equal(cancelled.json().days[1].blocks.length, 0);
       for (const payload of [{ token: returned.pending![0].token }, { token: cancelToken, cancel: true }]) {
         const stale = await host.app.inject({

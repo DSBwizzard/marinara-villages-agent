@@ -1542,29 +1542,20 @@ await runCase("scene-narration/connected-turn", async () => {
       promptBody = messages.map((message) => message.content).join("\n");
       if (operationId === "contact-turn")
         return {
-          content: JSON.stringify({ segments: [{ kind: "narration", text: "The doorway stays quiet." }] }),
+          content: "Narration: The doorway stays quiet.",
           finishReason: "stop",
         };
       return {
-        content: JSON.stringify({
-          segments: [
-            {
-              kind: "dialogue",
-              speakerId: f.actorId,
-              id: "answer",
-              text: "I will remember that you are learning weaving.",
-              requires: ["remember"],
-            },
-          ],
-          keep: [
-            {
-              id: "remember",
-              for: [f.actorId],
-              text: "The player said they are learning weaving.",
-              source: [{ input: "I am learning weaving.", ground: { kind: "spoken", to: [f.actorId] } }],
-            },
-          ],
-        }),
+        content:
+          "[!" +
+          f.actorId +
+          "]: I will remember that you are learning weaving.\n[keep]: " +
+          JSON.stringify({
+            id: "remember",
+            for: [f.actorId],
+            text: "The player said they are learning weaving.",
+            source: [{ input: "I am learning weaving.", ground: { kind: "spoken", to: [f.actorId] } }],
+          }),
         finishReason: "stop",
       };
     },
@@ -1606,7 +1597,7 @@ await runCase("scene-narration/connected-turn", async () => {
   assert.equal(f.world.episodes.records.length, 1);
   assert.equal(f.world.episodes.records[0].privateInput, message);
   assert.equal(promptInput, message, "the single GM receives the exact original freeform submission");
-  assert.equal(f.world.continuity.versions[0].text, "The player said they are learning weaving.");
+  assert.equal(f.world.continuity.versions[0].text, "I am learning weaving.");
   assert(
     !JSON.stringify(f.world.episodes.records[0].grounding).includes("nervous"),
     "private thought was never taught to the resident",

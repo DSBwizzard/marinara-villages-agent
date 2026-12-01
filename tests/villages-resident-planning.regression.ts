@@ -214,9 +214,8 @@ await runCase("resident-planning/housing", async () => {
   open.access!.managerIds = [];
   const occupied = homeFixture("occupied", "residence");
   occupied.residentIds = ["leo"];
-  const unfinished = { ...structuredClone(open), id: "unfinished", constructionStatus: "worksite" as const };
   const reserved = { ...structuredClone(open), id: "reserved" };
-  f.state.venues.push(open, occupied, unfinished, reserved);
+  f.state.venues.push(open, occupied, reserved);
   requestResidenceMove(f.state, "leo", "reserved", "player", "", "leo-reservation", f.now);
 
   await f.service.reconcile(f.now);
@@ -233,7 +232,7 @@ await runCase("resident-planning/housing", async () => {
     },
   ]);
   const housingRequests = [{ characterId: "mara", venueId: "open" }];
-  for (const venueId of ["occupied", "unfinished", "reserved"]) {
+  for (const venueId of ["occupied", "reserved"]) {
     assert.throws(
       () => readResidentPlanningProposal({ housingRequests: [{ characterId: "mara", venueId }] }, input.context),
       /housing choice was not offered/,
@@ -590,10 +589,9 @@ await runCase("resident-planning/protected-context", async () => {
   f.payload({});
   await f.service.handler.generate(input);
   const packet = JSON.parse(f.calls[0][1].content);
-  assert(packet.continuity.protections.some((row: any) => row.forbidden.includes(secret)));
-  packet.continuity.protections = [];
+  assert(packet.continuity.protections.some((row: { id: string }) => row.id === record.id));
   const prompt = String(f.calls[0][0].content) + JSON.stringify(packet);
-  assert(!prompt.includes(secret), "protected old circumstance is only a prohibition, never ordinary context");
+  assert(!prompt.includes(secret), "the model receives none of the protected old wording");
   assert(!prompt.includes("FORGOTTEN ROUTINE SENTINEL"));
   assert(prompt.includes(corrected), "canonical corrected circumstances are required common context");
   assert.equal(

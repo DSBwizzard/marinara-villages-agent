@@ -79,7 +79,11 @@ export function foundingRequestMessages(
           },
     ),
     lore: context.lore,
-    protections: context.continuity.protections,
+    protections: context.continuity.protections.map(({ id, for: holder, forgotten }) => ({
+      id,
+      for: holder,
+      forgotten,
+    })),
     ...(task === "routine" && context.starterWeekStart ? { starterWeekStart: context.starterWeekStart } : {}),
     ...(task === "wish"
       ? {

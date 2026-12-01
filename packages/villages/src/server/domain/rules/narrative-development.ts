@@ -20,6 +20,7 @@ import { currentRoomViews } from "./continuity-retrieval.js";
 import {
   continuityConstraints,
   continuityHolderKey,
+  continuityVersionUnit,
   continuityProtectionFingerprint,
   ROOM_CONTINUITY_TEXT_BYTES,
 } from "./continuity.js";
@@ -250,7 +251,8 @@ export function assertNarrativeAdmission(state: VillageState, grant: NarrativeAd
       narrativeStructure(venue, zone) !== target.structure ||
       room.roomBasis !== target.roomBasis ||
       JSON.stringify(grant.source === "world" ? room.room : []) !== JSON.stringify(target.room) ||
-      JSON.stringify(grant.source === "world" ? room.protections : []) !== JSON.stringify(target.protections) ||
+      JSON.stringify(grant.source === "world" ? room.protections : []) !==
+        JSON.stringify(target.protections.map(({ id, for: holder, forgotten }) => ({ id, for: holder, forgotten }))) ||
       target.roomWritable !== (grant.source === "world" && room.roomWritable) ||
       JSON.stringify(correctiveActors(state, venue, zone, grant.at)) !== JSON.stringify(target.correctiveActorIds) ||
       JSON.stringify([...zoneControllerIds(venue, zone)].sort()) !== JSON.stringify(target.controllers)
@@ -454,7 +456,15 @@ export function applyNarrativeDevelopment(
   const target = grant.targets[0]!;
   const { holder, views, protectionFingerprint } = narrativeRoom(state, target.venueId, target.zoneId, grant.at);
   const provenance = grant.source === "world" && target.room.length ? views.map((row) => row.version.id) : [];
-  const blocked = new Set(target.protections.flatMap((row) => row.forbidden));
+  const blocked = new Set(
+    state.continuity.versions
+      .filter((version) =>
+        state.continuity.records.some((row) =>
+          row.protection[continuityHolderKey(holder)]?.sourceUnits.includes(continuityVersionUnit(version.id)),
+        ),
+      )
+      .map((version) => version.text),
+  );
   const suppliedText = [
     proposed.title,
     proposed.summary,

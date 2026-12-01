@@ -1078,6 +1078,11 @@ export function RoomPanel({
                     ? drawVillagesNodes(sceneDialogueNodes(aside.content), `aside-${index}-`)
                     : renderVillagesMarkdown(aside.content, `aside-${index}-`)}
                 </p>
+                {aside.correction && (
+                  <p>
+                    <strong>Correction</strong> {aside.correction}
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -1267,6 +1272,11 @@ export function RoomPanel({
                   : activeParticipants.length === 0
                     ? `You are alone in this Zone of ${room.placeName}.`
                     : "…"}
+              </p>
+            )}
+            {step?.correction && !retrying && (
+              <p>
+                <strong>Correction</strong> {step.correction}
               </p>
             )}
             {!ended && busy && !retrying ? waiting : null}

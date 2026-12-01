@@ -301,6 +301,8 @@ export function prepareNarrationNative(
     const { command, effect } = row;
     if (readset.decisionBeats || sceneInputComposition(readset.source) !== undefined)
       memoryRequire(command.type !== "permission.grant", "Use the current access decision");
+    if (readset.decisionBeats)
+      memoryRequire(command.type !== "appointment" && command.type !== "scene.end", "Use the current Scene action");
     const sources = command.source.map((ref) => bindNarrationSource(ref, context));
     const beat = reply.segments[row.segment];
     if (readset.taggedSceneReply && beat.kind === "dialogue" && beat.offerWork)
@@ -650,7 +652,14 @@ export function acceptNarration(
       if (rejected.some(({ id }) => id === "requested-memory" || id === "remember-fact")) return selected.result;
     } catch (error) {
       if (!(error instanceof TaggedNpcAdmissionFailure)) throw error;
-      if (composed) throw error.cause;
+      if (composed)
+        return {
+          held: true as const,
+          rejected: [{ id: error.effectId, reason: "The NPC arrival did not pass Scene validation." }],
+          acceptedIds: [],
+          usableIds: [],
+          episode: undefined,
+        };
       admissionFailure = error;
       rejected = [{ id: error.effectId, reason: error.message }];
     }

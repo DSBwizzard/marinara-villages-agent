@@ -319,7 +319,18 @@ export function createSocialMail(ports: SocialMailPorts) {
           },
           {
             role: "user",
-            content: JSON.stringify({ incoming: input.incoming, at: input.capture.at, context: input.capture.prompt }),
+            content: JSON.stringify({
+              incoming: input.incoming,
+              at: input.capture.at,
+              context: {
+                ...input.capture.prompt,
+                protections: input.capture.prompt.protections.map(({ id, for: holder, forgotten }) => ({
+                  id,
+                  for: holder,
+                  forgotten,
+                })),
+              },
+            }),
           },
         ],
         output = Math.min(4096, model.maxOutputTokens ?? 4096);

@@ -25,7 +25,7 @@ export function worldNarrativeContext(grant: NarrativeAdmission) {
       ordinaryUseRestrictionAllowed: grant.targets[0]!.ordinaryUseRestrictionAllowed,
       room,
       roomWritable,
-      protections,
+      protections: protections.map(({ id, for: holder, forgotten }) => ({ id, for: holder, forgotten })),
       correctiveAccessAvailable: correctiveActorIds.length > 0,
     },
     situations: grant.situations.map(({ id, revision, scope, status }) => ({ id, revision, scope, status })),

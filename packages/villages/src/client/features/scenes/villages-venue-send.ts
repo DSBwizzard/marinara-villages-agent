@@ -24,6 +24,7 @@ type SceneSendInput = {
 };
 type SavedSceneRequest = {
   freshReply?: true;
+  recoverable?: boolean;
   id: string;
   status: string;
   kind?: string;
@@ -59,6 +60,10 @@ export function sceneResend(
     sameSceneComposition(sceneInputComposition(prior), sceneInputComposition(input)) &&
     prior.contact?.kind === input.contact?.kind &&
     prior.contact?.boundaryZoneId === input.contact?.boundaryZoneId;
+  if (saved.kind === "turn" && (saved.recoverable || saved.acceptance === "pending")) {
+    if (!same) throw new Error("Recover the saved reply before sending a new message. Your draft is preserved.");
+    return { submissionId: saved.id, retryOfAttemptId: saved.attemptId };
+  }
   if (same && !saved.freshReply && saved.acceptance !== "held" && saved.acceptance !== "abandoned")
     return { submissionId: saved.id, retryOfAttemptId: saved.attemptId };
   if (saved.kind !== "turn")

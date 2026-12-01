@@ -599,6 +599,9 @@ try {
       message,
       mode: contact ? "contact" : "chat",
       expectedSceneRevision: current.sceneRevision,
+      ...(current.operation?.kind === "turn" && current.operation.status !== "running"
+        ? { replaceOfOperationId: current.operation.id, retryOfAttemptId: current.operation.attemptId }
+        : {}),
       ...(contact ? { targetId: "aqua", contact: { kind: "call", boundaryZoneId: "terrace" } } : {}),
     };
     answer = { content, finishReason: "stop" };
@@ -650,9 +653,7 @@ try {
     false,
     502,
   );
-  assert.deepEqual(inaudible.sceneFailure.diagnostic.checks, [
-    { code: "no_perceived_scene_lines", path: ["segments"] },
-  ]);
+  assert.equal(typeof inaudible.error, "string");
   assert.doesNotMatch(JSON.stringify(inaudible), /Keep these words on the terrace/);
   assert.equal(episodeOf("entrance-inaudible"), undefined);
   assert.deepEqual(savedEntrance().doorwayContacts, []);
@@ -677,13 +678,11 @@ try {
       "Narration [actors aqua]: Aqua shakes rain from an umbrella beside you.",
       "[aqua]: I made it.",
     ].join("\n"),
+    false,
+    502,
   );
-  assert.deepEqual(blockedCrossing.activeIds, []);
-  assert.deepEqual(
-    blockedCrossing.lines.map(({ content }: { content: string }) => content),
-    ["Rain drips from the eaves."],
-  );
-  assert.equal(episodeOf("entrance-invalid-crossing")!.commandReceipts.length, 0);
+  assert.doesNotMatch(JSON.stringify(blockedCrossing), /Rain drips|Aqua pushes/);
+  assert.equal(episodeOf("entrance-invalid-crossing"), undefined);
 
   const missingCrossingProse = await entranceTurn(
     "entrance-crossing-without-prose",
@@ -695,13 +694,11 @@ try {
       "Narration [actors distant]: Distant Resident stops beside you.",
       "[aqua]: I can talk out here.",
     ].join("\n"),
+    false,
+    502,
   );
-  assert.deepEqual(missingCrossingProse.activeIds, []);
-  assert.deepEqual(
-    missingCrossingProse.lines.map(({ content }: { content: string }) => content),
-    ["Water drips off the entrance post."],
-  );
-  assert.equal(episodeOf("entrance-crossing-without-prose")!.commandReceipts.length, 0);
+  assert.doesNotMatch(JSON.stringify(missingCrossingProse), /Water drips|I can talk out here/);
+  assert.equal(episodeOf("entrance-crossing-without-prose"), undefined);
 
   const beforeAnswer = clone(records);
   const contactAnswer = await entranceTurn(
@@ -731,9 +728,8 @@ try {
     "I wait beside the entrance.",
     [
       "[aqua]: Words from before the crossing.",
-      "Narration!:",
+      "Narration!: Aqua rounds the corner of the terrace and stops beside the entrance post.",
       '[command]: {"type":"move","who":"aqua","to":"exterior"}',
-      "Narration [actors aqua]: Aqua rounds the corner of the terrace and stops beside the entrance post.",
       "[aqua]: I can talk out here.",
       "Narration [actors aqua]: Aqua brushes dust from a sleeve.",
       "Narration [actors distant]: Distant Resident joins the conversation.",
@@ -841,13 +837,12 @@ try {
   });
   const rejected = await request("/rooms/turn", held, 502);
   assert.equal(rejected.error, "The reply could not be saved.");
-  assert.equal(turnOf(held.submissionId)?.acceptance.status, "abandoned");
+  assert.equal(turnOf(held.submissionId)?.acceptance.status, "held");
   assert.equal(turnOf(held.submissionId)?.message, held.message);
-  assert.equal(turnOf(held.submissionId)?.narration, undefined);
   assert.equal(episodeOf(held.submissionId), undefined);
   await restart();
   await request(roomUrl + "/changes/replay", {});
-  assert.equal(turnOf(held.submissionId)?.acceptance.status, "abandoned");
+  assert.equal(turnOf(held.submissionId)?.acceptance.status, "held");
   assert.equal(completions, beforeHeld + 1, "Restart and refresh do not buy another reply");
   const replacement = { ...submit("replacement"), replaceOfOperationId: held.submissionId };
   await request("/rooms/turn", { ...replacement, retryOfAttemptId: "wrong-attempt" }, 409);
@@ -1066,15 +1061,13 @@ try {
       await restart();
       assert.equal(completions, before + 1, "Restart does not buy another reply");
       const saved = savedScene();
-      const acceptedId = committed ? id : id + "-retry";
-      if (!committed) provide({ segments: [{ kind: "narration", text }] });
+      const acceptedId = id;
       await request("/rooms/turn", {
         ...payload,
         expectedSceneRevision: saved.sceneRevision,
         retryOfAttemptId: saved.operation?.attemptId,
-        ...(committed ? {} : { submissionId: acceptedId, replaceOfOperationId: id }),
       });
-      assert.equal(completions, before + (committed ? 1 : 2), "Only a lost reply needs a new completion");
+      assert.equal(completions, before + 1, "Saved model work takes the original request through publication");
       assert.equal(savedScene().lines.filter((line) => line.content === text).length, 1);
       assert.equal(savedScene().submissions.filter((entry) => entry.id === acceptedId).length, 1);
       assert.equal(

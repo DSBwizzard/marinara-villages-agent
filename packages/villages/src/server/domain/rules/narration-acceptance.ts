@@ -1046,8 +1046,9 @@ export function acceptNarrationContinuity(
       ),
     "invalid saved read-only knowledge proofs",
   );
+  const submittedSpeech = admittedSceneSpeech(source);
   const currentSources = [
-    ...admittedSceneSpeech(source),
+    ...submittedSpeech,
     ...Object.values(source.historical).filter((row) => row.kind === "knowledge"),
     ...readOnlyKnowledge,
     ...acceptedKeeps.flatMap((keep) => keep.sources),
@@ -1067,10 +1068,33 @@ export function acceptNarrationContinuity(
   const holderDependencies: NonNullable<AcceptedEpisode["holderDependencies"]> = {};
   for (const holder of holders) {
     const key = continuityHolderKey(holder),
-      units = provenance[key] ?? [];
+      units = [
+        ...new Set([
+          ...(provenance[key] ?? []),
+          ...submittedSpeech
+            .filter(
+              (proof) =>
+                holder.kind === "actor" &&
+                proof.perceptions.some(({ actorId, channel }) => actorId === holder.id && channel === "words"),
+            )
+            .map(continuitySourceUnit),
+        ]),
+      ];
     if (!units.length && !source.actors.some((actor) => continuityHolderKey(actor) === key) && holder.kind !== "room")
       continue;
-    holderDependencies[key] = Object.fromEntries(source.lines.map((line) => [line.id, [...units]]));
+    const heard: string[] = [];
+    holderDependencies[key] = Object.fromEntries(
+      source.lines.map((line) => {
+        const antecedents = [...units, ...heard];
+        if (
+          holder.kind === "actor" &&
+          line.kind !== "narration" &&
+          (line.speakerId === holder.id || line.heardBy?.includes(holder.id))
+        )
+          heard.push(JSON.stringify([source.episodeId, line.id, memoryHash(line)]));
+        return [line.id, antecedents];
+      }),
+    );
   }
   for (const version of versions) {
     for (const holder of holders.filter(
@@ -1109,7 +1133,9 @@ export function acceptNarrationContinuity(
     responseDigest: digest,
     admittedContinuityRevision: readset.continuityRevision,
     privateInput: source.input,
-    ...(sceneInputComposition(source) === undefined ? {} : { inputForReplyOnly: true as const }),
+    ...(readset.decisionBeats || sceneInputComposition(source) !== undefined
+      ? { inputForReplyOnly: true as const }
+      : {}),
     actors: source.actors.map((actor) => ({
       id: actor.id,
       incarnation: actor.incarnation,

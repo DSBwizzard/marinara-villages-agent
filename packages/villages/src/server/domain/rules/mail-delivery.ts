@@ -8,9 +8,9 @@ import { gmEpisodeView } from "./episodes.js";
 import { mailStagePublication } from "./mail-context.js";
 import { continuityContextScopeKey } from "./continuity-context.js";
 import { episodeContextRooms } from "./episode-sources.js";
-import { continuityHolderKey, continuityProtectionFingerprint } from "./continuity.js";
+import { continuityHolderKey, continuityProtectionFingerprint, continuitySourceUnit } from "./continuity.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
-import { mailReceipt, mailSourceHash, type MailIdentity } from "./mail-evidence.js";
+import { mailEvidence, mailReceipt, mailSourceHash, type MailIdentity } from "./mail-evidence.js";
 import { asRecord } from "./coerce.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { applyVisitPreference } from "./visitors.js";
@@ -185,7 +185,7 @@ function deliverLetter(
       "prepared mail changed its accepted writer meanings",
     );
   }
-  return { roots, rejected: [...written.rejected, ...read.rejected] };
+  return { roots, rejected: [...written.rejected, ...read.rejected], reading };
 }
 
 export type MailExchange = {
@@ -240,6 +240,9 @@ export function acceptMailExchange(state: VillageState, exchange: MailExchange, 
   if (exchange.replyText) {
     const reply: MailIdentity = { id: incoming.id + ":reply", at: capture.at, from: incoming.to, to: incoming.from },
       replyCapture = afterMailWrites(capture, before, candidate),
+      writerKey = continuityHolderKey({ kind: "actor", ...incoming.to }),
+      receipt = mailReceipt(capture.seed, incoming, incoming.text, "read"),
+      ancestry = continuitySourceUnit(mailEvidence(delivered.reading.admission.episodeId, capture.seed, receipt)),
       keep = exchange.replyMeaning.keep.map((raw) => {
         const value = asRecord(raw);
         if (typeof value.replace !== "string" || !value.replace.startsWith("incoming:")) return raw;
@@ -248,6 +251,10 @@ export function acceptMailExchange(state: VillageState, exchange: MailExchange, 
         supplyRoot(replyCapture, candidate, root, before);
         return { ...value, replace: root };
       });
+    replyCapture.provenance = {
+      ...replyCapture.provenance,
+      [writerKey]: [...new Set([...(replyCapture.provenance[writerKey] ?? []), ancestry])],
+    };
     deliverLetter(
       candidate,
       replyCapture,

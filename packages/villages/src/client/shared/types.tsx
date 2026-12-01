@@ -217,7 +217,8 @@ export type RoomStep = {
   name: string;
   player: boolean;
   text: string;
-  asides: Array<VillagesWalkAside & { speakerId?: string; name?: string }>;
+  correction?: string;
+  asides: Array<VillagesWalkAside & { speakerId?: string; name?: string; correction?: string }>;
   register?: VillageBeatRegister;
   delivery?: SpeechDelivery;
 };

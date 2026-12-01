@@ -47,6 +47,7 @@ import type { VillageState } from "../../domain/models/world.js";
 import { badRequest, conflict, notFound, VillagesRequestError } from "../../domain/rules/errors.js";
 import { memoryHash } from "../../domain/rules/memory-integrity.js";
 import { continuityHolderKey } from "../../domain/rules/continuity.js";
+import { repairableSceneLines, repairSceneLine } from "../../domain/rules/scene-line-repair.js";
 import { backgroundRecoveryState } from "../../domain/rules/work-recovery.js";
 import { validateBackgroundJobRecord } from "../../adapters/storage/background-responses.js";
 import { readDeliveredLetter } from "../../domain/rules/mail-delivery.js";
@@ -404,6 +405,14 @@ export function createRepairService(ports: RepairPorts) {
       throw notFound("Choose a person from People.");
     if (includeArchives) {
       const sceneIds = new Set<string>();
+      const openSceneIds = new Set<string>();
+      const episodesByScene = new Map<string, typeof state.episodes.records>();
+      for (const episode of state.episodes.records) {
+        if (!episode.sceneId) continue;
+        const episodes = episodesByScene.get(episode.sceneId) ?? [];
+        episodes.push(episode);
+        episodesByScene.set(episode.sceneId, episodes);
+      }
       for (const row of await documents.list(PKG, "venue-visit")) {
         const scene = await readSceneWorkIndex(documents, row.data);
         sceneIds.add(scene.id);
@@ -423,8 +432,12 @@ export function createRepairService(ports: RepairPorts) {
             related: [],
             revision: scene.sceneRevision,
           });
-        if (scene.status !== "closed") continue;
+        if (scene.status !== "closed") {
+          openSceneIds.add(scene.id);
+          continue;
+        }
         const annotation = await documents.getById(PKG, docId("repair-annotation", scene.id));
+        if (!annotation && repairableSceneLines(state, scene.id, episodesByScene.get(scene.id) ?? []).length) continue;
         result.push({
           id: repairId("scene", scene.id),
           topic: "world",
@@ -442,6 +455,22 @@ export function createRepairService(ports: RepairPorts) {
           actions: [{ id: "correct", label: "Modify" }],
           related: [],
         });
+      }
+      for (const [sceneId, episodes] of episodesByScene) {
+        if (openSceneIds.has(sceneId)) continue;
+        for (const { episode, line, correction } of repairableSceneLines(state, sceneId, episodes)) {
+          const place = episode.placeName ?? "Scene";
+          result.push({
+            id: repairId("scene-line", episode.id + ":" + line.id),
+            topic: "world",
+            title: line.name ? place + ", " + line.name : place,
+            summary: line.content,
+            fields: [{ key: "text", label: "Historical correction", type: "text", value: correction, multiline: true }],
+            source: [line.content],
+            actions: [{ id: "correct", label: "Modify" }],
+            related: [],
+          });
+        }
       }
       for (const row of await documents.list(PKG, "repair-annotation")) {
         const annotation = row.data as {
@@ -589,7 +618,7 @@ export function createRepairService(ports: RepairPorts) {
       circumstances: ["new-situation", "narrative-situation", "narrative-claim"],
       conditions: ["new-condition", "narrative-condition"],
       weather: ["narrative-weather"],
-      scenes: ["scene"],
+      scenes: ["scene", "scene-line"],
       snapshots: ["snapshot-schedule"],
     };
     const worldKindsInSection =
@@ -663,7 +692,7 @@ export function createRepairService(ports: RepairPorts) {
     const kind = repairParts(id)[0];
     const { records } = await allRecords(
         ["memory", "new-memory", "new-wish", "npc", "place"].includes(kind),
-        ["scene", "saved-scene"].includes(kind),
+        ["scene", "scene-line", "saved-scene"].includes(kind),
         personId,
       ),
       record = records.find((r) => r.id === id);
@@ -739,7 +768,14 @@ export function createRepairService(ports: RepairPorts) {
     const [kind, id] = repairParts(record.id),
       now = villageNow((await repository.readAuthority()).clock?.advanceMs),
       at = now.toISOString();
-    if (kind === "scene") {
+    if (kind === "scene-line") {
+      const { text } = request.values;
+      if (request.action !== "correct" || typeof text !== "string")
+        throw badRequest("Enter a short historical correction.");
+      await repository.mutateAuthority((state) => repairSceneLine(state, id, text, request.operationId, at), {
+        memories: true,
+      });
+    } else if (kind === "scene") {
       if (
         request.action !== "correct" ||
         typeof request.values.text !== "string" ||
@@ -874,7 +910,7 @@ export function createRepairService(ports: RepairPorts) {
       const includeMemories = ["memory", "new-memory", "new-wish", "npc", "place", "saved-scene"].includes(
         repairParts(request.recordId)[0],
       );
-      const includeArchives = ["scene", "saved-scene"].includes(repairParts(request.recordId)[0]);
+      const includeArchives = ["scene", "scene-line", "saved-scene"].includes(repairParts(request.recordId)[0]);
       const { state, records } = await allRecords(includeMemories, includeArchives, request.personId),
         record = records.find((r) => r.id === request.recordId);
       if (!record) throw notFound("That record is unavailable.");
@@ -889,6 +925,7 @@ export function createRepairService(ports: RepairPorts) {
           "npc",
           "place",
           "room",
+          "scene-line",
           "access",
           "permission",
           "home",
@@ -1003,6 +1040,8 @@ export function createRepairService(ports: RepairPorts) {
     if (kind === "visitor" && request.values.visitsEnabled === false)
       affected.push("The current visit ends. Visit preferences and lodging are cleared.");
     if (kind === "scene") affected.push("Historical annotation; mechanical outcomes are retained.");
+    if (kind === "scene-line")
+      affected.push("Future recall uses the correction. Playback preserves the original line.");
     if (kind === "saved-scene")
       affected.push("Retained Scene effects change. A previously requested conclusion may finish after recovery.");
     if (await sceneOpen()) affected.push("The unfinished Scene keeps its captured context and draft.");

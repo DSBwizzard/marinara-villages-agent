@@ -1093,7 +1093,7 @@ export function useRetrySavedScene(ports: {
             operation.kind !== room.operation.kind ||
             operation.attemptId !== room.operation.attemptId ||
             operation.status !== room.operation.status ||
-            !!operation.recoverable !== !!room.operation.recoverable ||
+            (room.operation.kind === "greet" && !!operation.recoverable !== !!room.operation.recoverable) ||
             (!!expected && !sameSavedOperation(expected.operation, operation)))
         )
           throw new Error(
@@ -1117,7 +1117,9 @@ export function useRetrySavedScene(ports: {
           operation.kind === "turn" &&
           (operation.input?.mode === "chat" || (operation.input?.mode === "contact" && operation.freshReply)) &&
           !operation.input.trespassReaction &&
-          !operation.committed;
+          !operation.committed &&
+          !operation.recoverable &&
+          operation.acceptance !== "pending";
         const answer = await request<{ session: SceneView; recordEvents?: RoomRecordEvent[] }>(path, {
           method: "POST",
           signal: AbortSignal.timeout(300_000),

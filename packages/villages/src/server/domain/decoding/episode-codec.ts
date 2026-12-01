@@ -921,6 +921,7 @@ export function episodeSourceGraph(records: AcceptedEpisode[], holder?: Continui
 }
 function buildEpisodeGraph(records: AcceptedEpisode[], scope: string) {
   const nodes = new Map<string, { index: number; dependencies: string[] }>();
+  const writtenLetters = new Map<string, string>();
   records.forEach((episode, index) => {
     const unitIds = new Set([
       "input",
@@ -939,6 +940,18 @@ function buildEpisodeGraph(records: AcceptedEpisode[], scope: string) {
           ...(episode.holderDependencies?.[scope]?.[unitId] ?? []),
         ],
       });
+    }
+    for (const receipt of episode.commandReceipts) {
+      if (!receipt.mail) continue;
+      const { sourceHash, phase, from } = receipt.mail;
+      const key = episodeUnit(episode, "mail:" + sourceHash);
+      if (phase === "written") writtenLetters.set(sourceHash, key);
+      else if (scope === continuityHolderKey({ kind: "actor", ...from }) && from.id !== "player") {
+        // A reader's original playback stays intact. The writer's future recall
+        // carries the ancestry of the same generated letter in both stages.
+        const written = writtenLetters.get(sourceHash);
+        if (written) nodes.get(key)!.dependencies.push(written);
+      }
     }
     for (const source of episode.grounding)
       if (source.kind === "knowledge") {

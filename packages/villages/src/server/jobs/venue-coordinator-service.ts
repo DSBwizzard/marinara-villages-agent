@@ -502,6 +502,28 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
     }
   }
 
+  async function hasRetainedTurnReply(
+    sceneId: string,
+    villageSeed: string | undefined,
+    operation: VenueOperation,
+    acceptance?: "pending" | "held" | "applied" | "abandoned",
+  ) {
+    if (operation.kind !== "turn" || (acceptance && acceptance !== "pending")) return false;
+    if (
+      acceptance === "pending" ||
+      Object.keys(operation.checkpoints).some((stage) => stage.startsWith("writing-completion:"))
+    )
+      return true;
+    const owner = { id: sceneId, villageSeed };
+    for (const [key, attempt] of Object.entries(operation.attempts)) {
+      if (!key.startsWith("turn:") || attempt.status === "rejected") continue;
+      if (attempt.status === "complete") return true;
+      const signature = JSON.stringify([sceneId, operation.id, operation.sceneRevision, operation.input, key]);
+      if (await createSceneResponseReceipts(villagesDocuments()).read(owner, signature)) return true;
+    }
+    return false;
+  }
+
   async function coordinateVenue<T>(
     sessionId: string,
     id: string,
@@ -572,6 +594,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
         let operation!: VenueOperation;
         let villageSeed: string | undefined;
         let authorizedRetry = false;
+        let recoveringTurn = false;
         const claim: Parameters<typeof updateWithSubmissions>[1] = async (data, submissions, documents) => {
           villageSeed = typeof data.villageSeed === "string" ? data.villageSeed : undefined;
           controller.signal.throwIfAborted();
@@ -586,7 +609,18 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
             throw venueRefusal("OPERATION_INTERRUPTED", "That request was abandoned. Send a new message.");
           if (prior?.id === id && JSON.stringify(prior.input) !== fingerprint)
             throw venueRefusal("SUBMISSION_MISMATCH", "That submission ID belongs to a different line.");
-          if (prior?.id === id && prior.freshReply && prior.error && !options.replay && !options.recovery)
+          if (prior?.id === id && prior.kind === "turn" && prior.error) {
+            const turn = submissions.find((entry) => entry.id === prior.id);
+            recoveringTurn = await hasRetainedTurnReply(sessionId, villageSeed, prior, turn?.acceptance.status);
+          }
+          if (
+            prior?.id === id &&
+            prior.freshReply &&
+            prior.error &&
+            !options.replay &&
+            !options.recovery &&
+            !(recoveringTurn && retryOfAttemptId === prior.attemptId)
+          )
             throw venueRefusal("OPERATION_INTERRUPTED", "Choose Retry to request another reply.");
           let abandoned = false;
           if (options.abandonOfOperationId) {
@@ -638,8 +672,9 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
                 "OPERATION_INTERRUPTED",
                 "The Scene changed after that message. Review the updated Scene and send again. Your draft is preserved.",
               );
-            // Generated/checkpointed content is not a committed turn. An explicit edited Send
-            // abandons it; the new token fences late results without replaying rejected output.
+            const turn = submissions.find((entry) => entry.id === prior.id);
+            if (await hasRetainedTurnReply(sessionId, villageSeed, prior, turn?.acceptance.status))
+              throw venueRefusal("OPERATION_INTERRUPTED", "Recover the saved reply before replacing this turn.");
             retainAbandonedOperation(data);
             acknowledgeUnknownAttempts(data, prior);
           }
@@ -676,7 +711,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
             !!prior.error &&
             Object.values(prior.attempts).some((attempt) => attempt.status === "rejected");
           if (
-            (options.recovery || rejectedTerminal) &&
+            (options.recovery || recoveringTurn || rejectedTerminal) &&
             prior?.id === id &&
             (prior.status !== "complete" || rejectedTerminal) &&
             prior.sceneRevision !== sceneRevision(data) &&
@@ -696,7 +731,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
             operation = {
               ...prior,
               token: randomUUID(),
-              attemptId: options.recovery ? prior.attemptId : randomUUID(),
+              attemptId: options.recovery || recoveringTurn ? prior.attemptId : randomUUID(),
               status: "running",
               error: "",
             };
@@ -750,6 +785,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
             !options.abandonOfOperationId &&
             !(kind === "close" && typeof input.abandonOperationId === "string") &&
             !options.recovery &&
+            !recoveringTurn &&
             (!options.replay || authorizedRetry),
           scope: kind,
           explicitRetry: authorizedRetry,
@@ -1067,6 +1103,15 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
       ? {
           ...operationSummary(operation),
           ...publication,
+          ...(operation.status !== "running" &&
+          (await hasRetainedTurnReply(
+            id,
+            typeof data.villageSeed === "string" ? data.villageSeed : undefined,
+            operation,
+            publication?.acceptance,
+          ))
+            ? { recoverable: true }
+            : {}),
           id: operation.id,
           status: operation.status,
           kind: operation.kind,

@@ -210,7 +210,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
                   room.operation?.status !== "running" &&
                   room.operation &&
                   (room.operation.status === "interrupted" || !!room.operation.error) &&
-                  room.operation.kind !== "turn" &&
+                  (room.operation.kind !== "turn" || !contactRecovery) &&
                   room.status !== "opening" &&
                   room.operation.kind !== "retry" ? (
                     <button

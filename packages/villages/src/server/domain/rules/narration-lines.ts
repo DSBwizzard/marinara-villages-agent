@@ -71,6 +71,8 @@ export function narrationLines(
       const npc = row.kind === "dialogue" ? npcIdentity?.(line.speakerId) : undefined;
       const firstAtAdmission =
         npc && !line.contactHidden && line.heardBy.includes("player") && newlyHeard.delete(line.speakerId);
+      if (nameFormat.explicitNpcIntroduction && row.kind === "dialogue" && row.introduceName)
+        memoryRequire(npc && playerHeardNpcSpeech(line), "the player did not hear the NPC introduction");
       if (
         npc &&
         row.kind === "dialogue" &&

@@ -4,6 +4,7 @@ import { calendarReplay } from "../../domain/rules/clock-state.js";
 import type { Handler } from "../../domain/models/background-model.js";
 import type { ResidentPlanningOpportunity, ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
+import { continuityHolderKey } from "../../domain/rules/continuity.js";
 import { activityMoments, keepsakeAvailable } from "../../domain/rules/activity-followup.js";
 import { dueRelationshipAnswers, perceptionPrompt } from "../../domain/rules/continuity-library.js";
 import { activityDate, eventAttemptAvailable } from "../../domain/rules/event-attempts.js";
@@ -163,7 +164,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const current =
         activity?.outcome === "pending" &&
         (activity.purpose ?? "") === (context.activity.purpose ?? "") &&
-        memoryHash(activityMoments(state, activity)) === memoryHash(context.activity.moments);
+        memoryHash(activityMoments(state, activity).map(({ id, text }) => ({ id, text }))) ===
+          memoryHash(context.activity.moments.map(({ id, text }) => ({ id, text })));
       if (catchup && !current) throw new ReturnOpportunityUnavailable("The Activity’s witnessed moments changed.");
       memoryRequire(current, "The Activity's witnessed moments changed.");
     }
@@ -615,9 +617,21 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         const from = continuityActor(next, proposal.mail.senderId)!,
           to = continuityActor(next, "player")!;
         const letterId = "resident-mail-" + memoryHash([state.seed, opportunity.id]).slice(0, 32);
+        const writer = continuityHolderKey(from);
+        const activity = input.context.activity && next.residentPlans.activities?.[opportunity.id];
+        const momentUnits = activity ? activityMoments(next, activity).map(({ unit }) => unit) : [];
+        const mailContext = momentUnits.length
+          ? {
+              ...capture.context,
+              provenance: {
+                ...capture.context.provenance,
+                [writer]: [...new Set([...(capture.context.provenance[writer] ?? []), ...momentUnits])],
+              },
+            }
+          : capture.context;
         acceptResidentLetter(
           next,
-          capture.context,
+          mailContext,
           {
             id: letterId,
             at: capture.context.at,

@@ -175,9 +175,10 @@ assert(
 assert(!notes.some((row) => row.text === old), "Forgotten history cannot reappear as resident knowledge");
 assert(
   scenePromptPacket(prompt, "calendar").protections.some(
-    (row: { for: string; forbidden: string[] }) => row.for === "outgoing" && row.forbidden.includes(old),
+    (row: { for: string; forgotten: boolean }) => row.for === "outgoing" && row.forgotten,
   ),
 );
+assert(!prompt.includes(old), "Protected wording is absent from the entire model request");
 
 const reserved = participants.find((row) => row.characterId === "reserved")!;
 const one = await prepareScenePrompt(state, cards[1], "greet", "", {

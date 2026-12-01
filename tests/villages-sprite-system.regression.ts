@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { sceneFixtureText } from "./helpers/tagged-scene.fixture.js";
 import { selectSpriteImage } from "../packages/villages/src/client/features/scenes/villages-sprite-stage.js";
 import { readEffectiveVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import { readNarrationSubmission } from "../packages/villages/src/server/domain/decoding/narration-submission.js";
@@ -251,7 +252,7 @@ const writer = createSceneWriting({
     assert(catalog.sprites[0].expressions.includes('"name":"smile_pajamas"'));
     assert.deepEqual(catalog.state.a, { expression: side, look: { target: "villager", characterId: "b" } });
     assert.doesNotMatch(JSON.stringify(catalog), /original\.png|render\.png|front_a|Smile_01|remote/);
-    return { finishReason: "stop", content: JSON.stringify(raw) };
+    return { finishReason: "stop", content: sceneFixtureText(messages, JSON.stringify(raw)) };
   },
   rejectVenueCompletion: () => assert.fail("Optional presentation cannot reject purchased Scene prose"),
   measurePipeline: async (_label: string, _metadata: unknown, work: () => Promise<unknown>) => work(),

@@ -421,8 +421,7 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
   assert.equal(fresh.repaired, false);
   assert.equal(fresh.version.sources[0].episodeId, correctedResult.episode!.id);
   const constraint = continuityConstraints(corrected.continuity, [context.room]).find((row) => row.id === linked.id)!;
-  assert.equal(constraint.corrected, undefined);
-  assert.ok(constraint.forbidden.includes("A snapped rope lies beside the sign."));
+  assert.deepEqual(constraint, { id: linked.id, for: "room", forgotten: false });
   const bound = structuredClone(state);
   const boundZone = bound.venues[0].zones!.find((row) => row.id === zone.id)!;
   boundZone.access!.managerIds = ["keeper"];

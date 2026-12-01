@@ -296,7 +296,7 @@ await withBrowser({ close: server.stop }, async () => {
       if (edit) {
         await chip.click();
         await expect(page.getByRole("button", { name: "Replay", exact: true })).toHaveCount(0);
-        await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
         await page.getByRole("button", { name: "Copy error report", exact: true }).click();
         await expect(page.getByText("Error report copied.")).toBeVisible();
         const report = await page.evaluate(() => window.sceneReport);
@@ -366,7 +366,7 @@ await withBrowser({ close: server.stop }, async () => {
     const chip = page.getByRole("button", { name: /^\d+ Scene errors?$/ });
     await expect(chip).toHaveAccessibleName("1 Scene error");
     await chip.click();
-    await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Copy error report", exact: true }).click();
     await expect(page.getByText("Error report copied.")).toBeVisible();
     const droppedReport = await page.evaluate(() => window.sceneReport);
@@ -393,7 +393,7 @@ await withBrowser({ close: server.stop }, async () => {
     await expect(composer).toHaveText(draft);
     await expect(chip).toHaveAccessibleName("1 Scene error");
     await chip.click();
-    await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Copy error report", exact: true }).click();
     await expect(page.getByText("Error report copied.")).toBeVisible();
     const parserReport = await page.evaluate(() => window.sceneReport);

@@ -136,7 +136,7 @@ export type ResidentPlanningContext = {
   residents: { characterId: string; name: string; profile: string }[];
   housing: { characterId: string; destinations: { id: string; name: string }[] }[];
   plans: SocialPlan[];
-  activity?: { purpose?: string; recentKeepsake?: true; moments: { id: string; text: string }[] };
+  activity?: { purpose?: string; recentKeepsake?: true; moments: { id: string; text: string; unit?: string }[] };
   perception?: ReturnType<typeof perceptionPrompt>;
   narration: ResidentNarrationCapture;
 };
@@ -210,6 +210,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           player: context.playerPersonaName,
           resident: context.residents[0],
           ...context.activity,
+          moments: context.activity.moments.map(({ id, text }) => ({ id, text })),
         }),
       },
     ];
@@ -244,7 +245,9 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                 : [],
             )
             .slice(-12),
-          protections: protections.filter((row) => row.for === id),
+          protections: protections
+            .filter((row) => row.for === id)
+            .map(({ id, for: holder, forgotten }) => ({ id, for: holder, forgotten })),
         };
       });
     return [
@@ -309,8 +312,24 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         calendar: context.moment,
         environment: context.environment,
         residents: context.residents,
-        continuity: capture.context.prompt,
-        room: capture.room ? { ...capture.room.packet, protections: capture.room.protections } : undefined,
+        continuity: {
+          ...capture.context.prompt,
+          protections: capture.context.prompt.protections.map(({ id, for: holder, forgotten }) => ({
+            id,
+            for: holder,
+            forgotten,
+          })),
+        },
+        room: capture.room
+          ? {
+              ...capture.room.packet,
+              protections: capture.room.protections.map(({ id, for: holder, forgotten }) => ({
+                id,
+                for: holder,
+                forgotten,
+              })),
+            }
+          : undefined,
         nativeCalendar: capture.calendar,
         access: narrationAccessPrompt(capture.access),
         residences: narrationResidencePrompt(capture.residence),
@@ -489,7 +508,9 @@ const contextSchema = z
         purpose: z.string().min(1).max(240).optional(),
         recentKeepsake: z.literal(true).optional(),
         moments: z
-          .array(z.object({ id, text: z.string().min(1).max(1200) }).strict())
+          .array(
+            z.object({ id, text: z.string().min(1).max(1200), unit: z.string().min(1).max(700).optional() }).strict(),
+          )
           .min(1)
           .max(12),
       })

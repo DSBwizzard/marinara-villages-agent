@@ -610,7 +610,7 @@ await runCase("npc-admission/returning", () => {
     text = context.parts.map((part) => part.block.text).join("\n");
   assert(text.includes("Mara wants to restore a pond."));
   assert(!text.includes("Mara privately wants to tend a garden."));
-  assert(context.protections.some((row) => row.for === holder.id && row.corrected === "Mara wants to restore a pond."));
+  assert(context.protections.some((row) => row.for === holder.id && !row.forgotten));
   const registryBefore = memoryHash(f.state.worldPlaces);
   const result = acceptNarration(f.state, publication, "return", at);
   assert.equal(result.held, false, JSON.stringify(result.rejected));
