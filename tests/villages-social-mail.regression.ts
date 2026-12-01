@@ -255,10 +255,13 @@ await runCase("social-mail/neutral-visitor", async () => {
   const text = "Please stay away.";
   await f.send("letter-only", text);
   const invented = { kind: "invite", requestQuote: text, replyQuote: "I understand." };
-  f.answer({content: JSON.stringify({reply: {text: invented.replyQuote, visitPreference: invented}}), finishReason: "stop"});
+  f.answer({
+    content: JSON.stringify({ reply: { text: invented.replyQuote, visitPreference: invented } }),
+    finishReason: "stop",
+  });
   const input = f.input();
-  const answer = await f.service.handler.generate(input) as PersonalMailResult;
-  const saved = await f.apply(input, {...answer, visitPreference: invented});
+  const answer = (await f.service.handler.generate(input)) as PersonalMailResult;
+  const saved = await f.apply(input, { ...answer, visitPreference: invented });
   assert.equal(saved.visitors?.[0].visitPreference, undefined);
   assert.equal(saved.mailbox.messages[input.incoming.id + ":reply"].text, invented.replyQuote);
   assert.equal(f.captured.length, 1);
