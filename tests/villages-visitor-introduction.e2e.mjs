@@ -48,8 +48,9 @@ await withBrowser(browser, async () => {
     };
     const savedLines = [
       "A story can bump into you here.",
-      "Wondering why I'm here?",
+      "Anyway, wondering why I'm here?",
       "Me too!",
+      "I'm off to see the stalls.",
       "Do keep in touch.",
     ].map((content, i) => ({
       id: "mari-" + i,
@@ -59,7 +60,9 @@ await withBrowser(browser, async () => {
       kind: "dialogue",
       content,
       at: now,
-      staging: [{ characterId: mari.characterId, expression: ["Neutral", "Thinking", "Surprised", "Neutral"][i] }],
+      staging: [
+        { characterId: mari.characterId, expression: ["Neutral", "Thinking", "Surprised", "Neutral", "Neutral"][i] },
+      ],
     }));
     await page.route("**/api/capability-packages/villages/assets/mari-visitor-sprites/*.png", (route) =>
       fulfill(route, {
@@ -117,11 +120,13 @@ await withBrowser(browser, async () => {
     });
     await expect(page.getByRole("textbox", { name: /Message at/ })).toHaveCount(0);
     await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
-    await expect(paragraph).toContainText("Wondering why I'm here?");
+    await expect(paragraph).toContainText("Anyway, wondering why I'm here?");
     await expect(page.locator('img[src$="/Thinking.png"]').first()).toBeVisible();
     await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
     await expect(paragraph).toContainText("Me too!");
     await expect(page.locator('img[src$="/Surprised.png"]').first()).toBeVisible();
+    await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
+    await expect(paragraph).toContainText("I'm off to see the stalls.");
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     await expect(paragraph).toContainText("A story can bump into you here.");

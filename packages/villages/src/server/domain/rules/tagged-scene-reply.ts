@@ -11,6 +11,7 @@ import { isPlayerVisitInvitation } from "./scene-visit-speech.js";
 import type { NarrationReadset } from "../models/narration-model.js";
 import type { SceneReplyIssue } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { contactPosition } from "./venue-contact.js";
+import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
 
 export const TAGGED_SCENE_FORMAT = [
   "Use the turn's narration format when supplied. Otherwise, for a narration-only reply write plain prose, and when mixing narration, dialogue or effects use Narration: text or [speaker-id]: spoken text. Use one Scene beat per line. A unique displayed speaker name also works in brackets. Omit code fences.",
@@ -485,7 +486,16 @@ export function decodeTaggedSceneReply(
       if (declaresDecision) return { value: null, issue: "invalid_action_option" };
       continue;
     }
-    const id = "beat-" + (positions.length + 1);
+    const startsFarewell =
+      readset.visitorIntroductionFarewell === 2 &&
+      speaker === PROFESSOR_MARI_ID &&
+      meta.length === 1 &&
+      meta[0] === "farewell";
+    if (startsFarewell) {
+      if (positions.includes(MARI_FAREWELL_BEAT)) return { value: null, issue: "invalid_dialogue_tag" };
+      meta.pop();
+    }
+    const id = startsFarewell ? MARI_FAREWELL_BEAT : "beat-" + (positions.length + 1);
     positions.push(id);
     if (declaresDecision) requiredDecisionBeats.push(id);
     const introduction = !!readset.explicitNpcIntroduction && meta.includes("introduce");

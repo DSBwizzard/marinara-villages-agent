@@ -45,6 +45,7 @@ import { nativeCommand, readNarrationNativeCommand } from "./narration-command-c
 import { applyNarrationAccess, assertNarrationDecision, narrationAccessScopes } from "./narration-access.js";
 import { asRecord } from "./coerce.js";
 import { isPlayerVisitInvitation } from "./scene-visit-speech.js";
+import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
 
 class TaggedNpcAdmissionFailure extends Error {
   constructor(
@@ -595,15 +596,23 @@ export function acceptNarration(
       "Mari's introduction can only contain her opening greeting; no commands or lasting changes.",
     );
     if (publication.readset.visitorIntroductionFarewell) {
-      const segments = raw.segments as unknown[],
-        last = asRecord(segments.at(-1));
+      const segments = (raw.segments as unknown[]).map(asRecord);
+      const farewell =
+        publication.readset.visitorIntroductionFarewell === 2
+          ? segments.findIndex(({ id }) => id === MARI_FAREWELL_BEAT)
+          : segments.length - 1;
       memoryRequire(
-        segments.length >= 2 &&
-          last.kind === "dialogue" &&
-          last.speakerId === "__professor_mari__" &&
-          last.presentation !== "aside" &&
-          (last.delivery === undefined || last.delivery === "ordinary") &&
-          segments.slice(0, -1).some((row) => asRecord(row).kind === "dialogue"),
+        farewell > 0 &&
+          segments.slice(0, farewell).some(({ kind }) => kind === "dialogue") &&
+          segments
+            .slice(farewell)
+            .every(
+              ({ kind, speakerId, presentation, delivery }) =>
+                kind === "dialogue" &&
+                speakerId === PROFESSOR_MARI_ID &&
+                presentation !== "aside" &&
+                (delivery === undefined || delivery === "ordinary"),
+            ),
         "Mari's introduction needs a greeting and a final spoken farewell.",
       );
     }
