@@ -202,8 +202,8 @@ export async function packagedSceneServer(
   };
   const resolveModel = async () => ({
     ...model,
-    async chatComplete(messages: any[], options?: unknown) {
-      const response = await model.chatComplete(messages, options);
+    async chatComplete(messages: any[], requestOptions?: unknown) {
+      const response = await model.chatComplete(messages, requestOptions);
       return {
         ...response,
         content: options.rawCompletion ? response.content : sceneFixtureText(messages, response.content),

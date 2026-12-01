@@ -17,7 +17,7 @@ export const TAGGED_SCENE_FORMAT = [
   "Use the turn's narration format when supplied. Otherwise, for a narration-only reply write plain prose, and when mixing narration, dialogue or effects use Narration: text or [speaker-id]: spoken text. Use one Scene beat per line. A unique displayed speaker name also works in brackets. Omit code fences.",
   "Every speaker line contains only the words that character says aloud. Write gestures, facial expressions, and descriptions of how they speak on separate narration lines. Keep unspoken thoughts out of speaker lines.",
   "[speaker-id] [whisper recipient-id]: text and [speaker-id] [shout]: text are optional. Put an aside on its own speaker line immediately after its main line. Use this two-line form.\n[speaker-id]: I'll be there.\n[speaker-id] [aside]: If I can find my boots.",
-  "Put each lasting proposal on its own [keep]: {…} or [command]: {…} line. These lines are private. Write any prose that asserts a lasting change as [!speaker-id]: text or Narration!: text immediately before its proposal.",
+  "Use a decision's dedicated speech header when supplied. That single line speaks and records the decision. For other lasting proposals, use [keep]: {…} or [command]: {…}. These lines are private. Put prose that depends on such a proposal on [!speaker-id]: text or Narration!: text immediately before it.",
   "The game binds a proposal to the preceding beat. Commands get their anchor and default evidence from that beat. A keep may supply explicit evidence for other events.",
   "Do not repeat an outcome in other prose. Player movement and Village time come from the game. Show what people attempt and how they react.",
 ].join("\n");
@@ -26,7 +26,8 @@ const effectLabel = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/u;
 const isEffectLabel = (value: unknown): value is string =>
   typeof value === "string" && value !== "self" && effectLabel.test(value);
 const controlPrefix = /^\s*!?\s*(keep|command|visit|cue)(?:[\s:\]]|$)/iu;
-const actionPrefix = /^\s*!?\s*(action)(?=[ \t]+[+-]?\d)/iu;
+const actionPrefix = /^\s*!?\s*action(?=[ \t]+[+-]?\d)/iu;
+const namedActionPrefix = /^\s*!?\s*(?:grant-entry|follow|action)(?:[\s:\]]|$)/iu;
 const quotedSpeakerHeader = /^([^:\r\n]{1,100}):\s*(["“].*["”])$/u;
 const namedSpeakerHeader = /^([^:\r\n]{1,100}):[ \t]+(\S.*)$/u;
 const quotedInlineAside = /^("[^"]+"|“[^“”]+”)[ \t]+\[aside\][ \t]+("[^"]+"|“[^“”]+”)$/u;
@@ -137,8 +138,14 @@ export function decodeTaggedSceneReply(
     return ambiguous.has(key) ? undefined : aliases.get(key);
   };
   const reservedControl = (text: string) =>
-    (controlPrefix.exec(text) ??
-      (readset.sceneSpeechActions?.length ? actionPrefix.exec(text) : null))?.[1].toLowerCase();
+    controlPrefix.exec(text)?.[1].toLowerCase() ??
+    ((
+      readset.namedSpeechActions
+        ? namedActionPrefix.test(text)
+        : readset.sceneSpeechActions?.length && actionPrefix.test(text)
+    )
+      ? "action"
+      : undefined);
   const knownNames = new Map(Object.entries(readset.npcSpeakerNames ?? {}));
   const newcomers = new Map<string, string>();
   const arrivalZones = new Map<string, string>();
@@ -193,17 +200,19 @@ export function decodeTaggedSceneReply(
   };
   const requiredDecisionBeats: string[] = [];
   for (const value of content.split(/\r?\n/u)) {
-    const line = value.trim();
+    // Some providers prefix a tagged line with zero-width space. Preserve it inside prose.
+    const line = value.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:])/iu, "");
     if (!line) continue;
     if (line.startsWith("```")) break;
     const pendingCrossing =
       readset.groundedEntrance && anchor && anchor === crossingAnchor && !anchor.text ? anchor : undefined;
     const namedSpeaker =
-      quotedSpeakerHeader.exec(line) ?? (readset.groundedEntrance ? namedSpeakerHeader.exec(line) : null);
+      quotedSpeakerHeader.exec(line) ??
+      (authoredDecisions || readset.groundedEntrance ? namedSpeakerHeader.exec(line) : null);
     const namedAlias = namedSpeaker && !reservedControl(namedSpeaker[1]) && resolveAlias(namedSpeaker[1]);
     const header =
       /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(line) ??
-      (namedAlias && namedSpeaker ? [line, undefined, namedSpeaker[1], "", namedSpeaker[2]] : null);
+      (namedAlias && namedSpeaker ? [line, undefined, namedAlias.id, "", namedSpeaker[2]] : null);
     if (!header) {
       if (pendingCrossing) break;
       const malformed = line.startsWith("[") && reservedControl(line.slice(1));
@@ -563,7 +572,11 @@ export function decodeTaggedSceneReply(
         issue = "unknown_speaker";
         continue;
       }
-      const actors = meta[0]?.startsWith("actors ") ? meta[0].slice(7).trim().split(/\s+/u) : [];
+      const actors = meta[0]?.startsWith("actors ")
+        ? meta[0].slice(7).trim().split(/\s+/u)
+        : authoredDecisions && meta.length === 1 && speakers.has(meta[0])
+          ? [meta[0]]
+          : [];
       const setting = readset.groundedEntrance && meta.length === 1 && meta[0] === "scene";
       const nativeAnchor = readset.groundedEntrance && narration === "!" && !meta.length;
       if (readset.groundedEntrance && !setting && !nativeAnchor && !actors.length) continue;
@@ -595,12 +608,16 @@ export function decodeTaggedSceneReply(
     } else {
       const token = markedSpeaker ? speaker.slice(1) : speaker;
       const action =
-        reserved === "action" ? /^action[ \t]+([1-9]\d?)(?:[ \t]+(escort))?$/iu.exec(speaker.trim()) : null;
-      const choice = action ? readset.sceneSpeechActions?.[Number(action[1]) - 1] : undefined;
-      const escort = !!action?.[2];
+        reserved === "action"
+          ? /^(action|grant-entry|follow)[ \t]+([1-9]\d?)(?:[ \t]+(escort))?$/iu.exec(speaker.trim())
+          : null;
+      const choice = action ? readset.sceneSpeechActions?.[Number(action[2]) - 1] : undefined;
+      const escort = !!action?.[3];
       if (
         reserved === "action" &&
         (!choice ||
+          action?.[1].toLowerCase() !==
+            (readset.namedSpeechActions ? (choice.kind === "visit" ? "grant-entry" : "follow") : "action") ||
           !speakers.has(choice.actorId) ||
           commands.length + Number(!!visit) >= 16 ||
           (choice.kind === "visit"

@@ -104,6 +104,33 @@ await runCase("scene-text/inline-aside", () => {
   const cited = '[reserved]: "The rail is oak." [aside] "I know the carpenter."';
   const keep = '[keep]: {"for":["reserved"],"class":"information","text":"The rail is oak.","source":[{"segment":3}]}';
   const result = parse([privateLine, literal, cited, keep].join("\n"));
+  const spoken = "[reserved]: A\u200bB";
+  assert.deepEqual(parse("\u200b" + spoken + "\n\u200b" + privateLine), parse(spoken + "\n" + privateLine));
+  assert.equal(route(parse("\u200b" + spoken).segments as unknown[])[0].content, "A\u200bB");
+  const captured = {
+    source: { scene },
+    npcCandidates: [],
+    decisionBeats: true,
+    namedSpeechActions: true,
+    authoritativeSceneBeats: true,
+  } as NarrationReadset;
+  const decode = (reply: string) => decodeTaggedSceneReply(reply, captured);
+  assert.deepEqual(
+    decode("Narration [reserved]: A nod.\nreserved: Of course."),
+    decode("Narration [actors reserved]: A nod.\n[reserved]: Of course."),
+  );
+  assert.equal(decode("Narration [absent]: A nod.\nabsent: Of course.").value, null);
+  for (const header of ["[grant-entry]", "[follow one]", "[grant-entry 1]", "[action 1]"]) {
+    assert.equal(decode("[reserved]: Hello.\n" + header + ": Come through.").value, null);
+  }
+  const names = structuredClone(captured);
+  names.source.scene.participants.find((person) => person.characterId === "reserved")!.name = "outgoing";
+  names.source.scene.participants.find((person) => person.characterId === "outgoing")!.name = "Lane";
+  const aliases = decodeTaggedSceneReply("outgoing: Here.\n[outgoing]: There.", names);
+  assert.deepEqual(
+    (aliases.value!.segments as { speakerId: string }[]).map((beat) => beat.speakerId),
+    ["reserved", "outgoing"],
+  );
   const lines = route(result.segments as unknown[]);
   assert.deepEqual(
     lines.map((line) => line.content),

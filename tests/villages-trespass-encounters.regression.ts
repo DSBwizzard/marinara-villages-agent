@@ -824,7 +824,7 @@ for (const select of [true, false]) {
       );
     assert(follow, "This resident has an admitted action for that crossing");
     return {
-      content: `[action ${follow[0]}]: I'll cross into the Common without permission with you.`,
+      content: `[follow ${follow[0]}]: I'll cross into the Common without permission with you.`,
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -954,7 +954,7 @@ for (const scenario of ["ordinary", "sneaking", "staying", "escorted"]) {
       content:
         scenario === "sneaking"
           ? `[!mara]: I'll sneak around this place with you for this outing.\n[command]: {"type":"move.decide","who":"mara","agrees":true,"trespass":true}`
-          : `[action ${follow[0]}]: I'll come with you.`,
+          : `[follow ${follow[0]}]: I'll come with you.`,
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };

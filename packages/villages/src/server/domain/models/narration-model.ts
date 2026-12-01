@@ -36,6 +36,7 @@ export type NarrationReadset = {
   automaticTrespass?: true;
   sceneVisitOptions?: { actorId: string; venueId: string; zoneId: string; afterHours?: true }[];
   sceneSpeechActions?: SceneSpeechAction[];
+  namedSpeechActions?: true;
   strictSceneReply?: true;
   taggedSceneReply?: true;
   authoritativeSceneBeats?: true;

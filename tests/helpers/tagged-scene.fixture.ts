@@ -108,7 +108,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       visits.find((option: any) => option.option === raw.visit.option && option.actorId === line.speakerId);
     const spokenMark =
       visit || grouped
-        ? `[action ${(visit || grouped).option}${(visit ? grant.decision.accompanies : raw.visit.escort) ? " escort" : ""}]`
+        ? `[grant-entry ${(visit || grouped).option}${(visit ? grant.decision.accompanies : raw.visit.escort) ? " escort" : ""}]`
         : marking;
     if (line.follow) commands.push({ type: "move.decide", who: line.speakerId, ...line.follow });
     const cue = Object.fromEntries(

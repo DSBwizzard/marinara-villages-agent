@@ -152,6 +152,7 @@ export async function runLiveSceneComparison(config, output) {
           sessionId: config.sessionId,
           submissionId: turn.submissionId,
           message: pair.message,
+          composition: pair.composition ?? [{ kind: "say", end: pair.message.length }],
           mode: "chat",
           targetId: "",
           expectedSceneRevision: active.session.sceneRevision,

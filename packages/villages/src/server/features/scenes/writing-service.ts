@@ -527,11 +527,9 @@ export function createSceneWriting({
           ? 'Entry needs a spoken invitation and "visit":{"option":1,"segment":2,"escort":false}. Use the speaker’s option and dialogue position. A group invite counts if it includes the player. Omit tentative or unmet terms. afterHours means admission despite the schedule. Escort only if offered. Leave movement to the player.'
           : "",
         sceneSpeechActions.length
-          ? (decisionBeats
-              ? "For a single settled invitation and any following decisions, choose each listed number first, then write [action N]: followed by the deciding person's natural spoken words. Make the words match the exact decision. Use one line per decision. Keep refusals or tentative offers in ordinary dialogue when no listed decision applies. Leave movement to the player."
-              : "For each settled invitation or following decision, copy its listed number and write [action N]: with nothing after the colon. One decision per line. The game supplies the speaker and their words. Keep tentative offers in ordinary dialogue. Leave movement to the player.") +
+          ? "A visit grant authorizes the player's entry. Use [grant-entry N]: only when issuing that permission now. An unmet condition stays ordinary dialogue; the player can ask again after meeting it. For someone's decision to travel with the player, use [follow N]: with the matching following number. Their natural deciding words go directly after the colon on that one line. Leave movement to the player." +
             (canInviteForVisit
-              ? " Use [action N escort]: only when the speaker offers to accompany the player. A group invitation must include the player."
+              ? " Use [grant-entry N escort]: when the grant includes an escort. A group invitation must include the player."
               : "")
           : "",
         residentMovesInReply && (!tagged || !context.codeRequestedMemory)
@@ -697,7 +695,7 @@ export function createSceneWriting({
                   ...(agenda.available
                     ? [
                         "Available lists each admitted resident's flexible minute ranges by local date. An empty day has no flexible time. Choose a range that contains the whole appointment, or keep it tentative.",
-                        '[resident-id] [agenda]: {"available":{"date":"YYYY-MM-DD","startMinute":720,"endMinute":1020},"line":"<the resident’s own words sharing this window>"} records the part of the available range the resident actually shares. Use the same date and range in the words. Include protection when required.',
+                        '[resident-id] [agenda]: {"available":{"date":"YYYY-MM-DD","startMinute":720,"endMinute":1020},"line":"<the resident’s own words sharing this window>"} records the part of the available range the resident actually shares. Use this form for availability even when it falls inside a numbered activity. Give the time once, on this line, with the exact date and range you chose. Include protection when required.',
                       ]
                     : []),
                   ...(agenda.recentChange
@@ -786,8 +784,18 @@ export function createSceneWriting({
               "Narration [actors resident-id]: She folds her hands and lowers her voice.\n" +
               "[resident-id]: I hoped you would stop by.\n" +
               "Put each lasting change on its own tag line." +
+              (decisionBeats && agenda.available
+                ? ' When a resident tells the player a free time, put their answer on [resident-id] [agenda]: {"available":{"date":"YYYY-MM-DD","startMinute":720,"endMinute":780},"line":"<their spoken answer>"}. Choose the actual date and minutes first.'
+                : "") +
               (canInviteForVisit
-                ? "\nVisit invitations available in this Scene: " + JSON.stringify(visitOptions)
+                ? "\nVisit invitations available in this Scene: " +
+                  JSON.stringify(
+                    visitOptions.map((option) => ({
+                      ...option,
+                      grants: "player entry",
+                      header: `[grant-entry ${option.option}]`,
+                    })),
+                  )
                 : "") +
               (followingOptions.length
                 ? "\nFollowing decisions available in this Scene, grouped by speaker as [number, decision]: " +
@@ -795,9 +803,7 @@ export function createSceneWriting({
                 : "") +
               (sceneSpeechActions.length
                 ? "\nChoose a following number only for travelling together after the player uses Move. When a resident goes on their own while the player stays, attach their movement command to the crossing beat. " +
-                  (decisionBeats
-                    ? "Choose the eligible action first and write its deciding line after [action N]:. Leave tentative plans as dialogue."
-                    : "For a definite invitation or following decision, write [action N]: with the matching number and no other text. If none fits, leave the plan open.") +
+                  "To give permission now, use the listed [grant-entry N]: header for the spoken grant. If entry depends on something that has yet to happen, use ordinary dialogue and leave access unchanged. A grant can include an escort. For the resident's decision about accompanying the player, speak on [follow N]:. Following grants no access." +
                   " Use the dedicated command for outing-wide sneaking consent."
                 : "")
             : 'Return "segments" and any "keep" or "commands" in one JSON object.'),
@@ -851,7 +857,7 @@ export function createSceneWriting({
           ? {
               taggedSceneReply: true as const,
               authoritativeSceneBeats: true as const,
-              ...(decisionBeats ? { decisionBeats: true as const } : {}),
+              ...(decisionBeats ? { decisionBeats: true as const, namedSpeechActions: true as const } : {}),
               explicitNpcIntroduction: true as const,
             }
           : {}),

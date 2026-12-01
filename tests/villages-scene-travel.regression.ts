@@ -182,8 +182,8 @@ for (const scenario of [
       if (calls === 1) {
         const prompt = messages.map(({ content }) => content).join("\n");
         assert.match(prompt, /Visit invitations available.*Willow Hotel/);
-        assert.match(prompt, /write \[action N\].*natural spoken words/);
-        assert.match(prompt, /A group invitation must include the player/);
+        assert.match(prompt, /\[grant-entry N\]/);
+        assert.match(prompt, /\[follow N\]/);
       }
       if (follow) {
         const prompt = messages.map(({ content }) => content).join("\n");
@@ -670,7 +670,7 @@ for (const scenario of [
   });
 
 await runCase("scene-travel/local-permission", async () => {
-  for (const mode of ["invite", "whisper", "conditional", "unlisted", "unrelated"]) {
+  for (const mode of ["invite", "whisper", "conditional", "anonymous", "wrong-kind", "unlisted", "unrelated"]) {
     const host = await packagedSceneServer({
       configure(world) {
         world.spontaneousEvents = false;
@@ -740,10 +740,12 @@ await runCase("scene-travel/local-permission", async () => {
             : mode === "unrelated"
               ? "[mara]: Just a quiet afternoon."
               : mode === "whisper"
-                ? `Narration: A breeze stirs the grass.\n[action ${option}] [whisper leo]: Yes, go take a look at the Airstrip.`
+                ? `Narration: A breeze stirs the grass.\n[grant-entry ${option}] [whisper leo]: Yes, go take a look at the Airstrip.`
                 : [
                     "Narration: A breeze stirs the grass.",
-                    `[action ${mode === "unlisted" ? 99 : option}]: Yes, go take a look at the Airstrip.`,
+                    mode === "anonymous"
+                      ? `[action ${option}]: I'll consider it once you bring the key back.`
+                      : `[${mode === "wrong-kind" ? "follow" : "grant-entry"} ${mode === "unlisted" ? 99 : option}]: Yes, go take a look at the Airstrip.`,
                   ].join("\n"),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
@@ -759,7 +761,7 @@ await runCase("scene-travel/local-permission", async () => {
         expectedSceneRevision: before.sceneRevision,
       };
       const response = await host.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload: input });
-      if (mode === "unlisted" || mode === "whisper") {
+      if (["unlisted", "whisper", "anonymous", "wrong-kind"].includes(mode)) {
         assert.equal(response.statusCode, 502, response.body);
         assert(!response.body.includes("Yes, go take a look at the Airstrip."));
         const world = await createVillageRepository(() => host.documents as never).readAuthority();
@@ -839,7 +841,7 @@ await runCase("scene-travel/doorway-after-hours", async () => {
         calls === 3
           ? "[mara]: Quiet words spoken elsewhere."
           : calls === 4
-            ? `[action ${choice.option}]: Come into the Common room.`
+            ? `[grant-entry ${choice.option}]: Come into the Common room.`
             : [
                 "Narration [scene]: Water drips from the eaves.",
                 (calls === 2 ? "[!mara]" : "[!mara] [to player]") + ": Come into the Common room.",
@@ -959,14 +961,14 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
       return {
         content: [
           "Narration: The tools rattle softly.",
-          `[action ${invited.option}]: Come into the Workshop.`,
+          `[grant-entry ${invited.option}]: Come into the Workshop.`,
           ...(crossing === "none"
             ? []
             : [
                 "Narration!: Mara steps through the doorway.",
                 `[command]: {"type":"move","who":"mara","to":"${movesAway ? "exterior" : "unavailable"}"}`,
               ]),
-          `[action ${agreed}]: I'll come with you.`,
+          `[follow ${agreed}]: I'll come with you.`,
         ].join("\n"),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
