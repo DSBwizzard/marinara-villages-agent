@@ -372,18 +372,21 @@ export function VenueScreen({
     if (venueNameDirty) controller.setVenueEditDraft(null);
     return true;
   };
+  const activeScene = !!room && room.status !== "closed";
   const back = async () => {
     if (!(await canLeave())) return;
-    leaveVenue();
-    if (room && room.status !== "closed") setScreen("room");
+    if (activeScene) setScreen("room");
+    else leaveVenue();
   };
   if (!place || !snapshot)
     return (
       <div className={`${ELEMENT_TAG}-root`}>
         <h1>{locationError || "Loading location…"}</h1>
-        <button type="button" onClick={back}>
-          {room && room.status !== "closed" ? "Back to Scene" : "Back"}
-        </button>
+        {fromMap || !activeScene ? (
+          <button type="button" onClick={back}>
+            {activeScene ? "Return to Scene" : "Back"}
+          </button>
+        ) : null}
       </div>
     );
   const zones = venueDisplayZones(place);
@@ -393,7 +396,6 @@ export function VenueScreen({
   const activeProject = snapshot.projects.find(
     (project) => project.venueId === place.id && project.lifecycle?.phase !== "complete",
   );
-  const activeScene = !!room && room.status !== "closed";
   const entrance = place.zones?.find((zone) => zone.kind === "exterior");
   const entranceArt =
     (snapshot.isFounded && lighting === "night" && entrance?.dayNight ? entrance.nightImage : null) ??
@@ -408,12 +410,10 @@ export function VenueScreen({
   const zoneBackdrop = browsing && (!mobile || zoneDetailsOpen) && zoneArt?.url !== entranceArt?.url ? zoneArt : null;
   const storybookBackdrop = (zoneDetailsOpen && !zoneArt) || (!entranceArt && !zoneBackdrop);
   const daylightBackdrop = !fromMap && storybookBackdrop && (storybookDaylight ?? lighting !== "night");
-  const visit = () =>
-    activeScene && room.placeId === place.id ? setScreen("room") : void openRoom(place, exterior?.id);
   const about = venueSection === "about" && !zoneDetailsOpen;
   const description = venue ? place.form : detail?.description || place.description;
-  const returnToMap = async () => {
-    if (await canLeave()) leaveVenue(fromMap ? undefined : "map");
+  const backToLocations = async () => {
+    if (await canLeave()) leaveVenue("map");
   };
   const closeConnections = async () => {
     if (!(await canLeave())) return;
@@ -499,40 +499,43 @@ export function VenueScreen({
             if (!arrangementBusy) setArrangementPage(arrangementBack(arrangementPage));
           } else if (zoneDetailsOpen) void closeZoneDetails();
           else if (editingConnections) void closeConnections();
-          else void returnToMap();
+          else void back();
         }}
         navigation={
-          <>
-            <button
-              type="button"
-              className={`${ELEMENT_TAG}-venue-back`}
-              ref={zoneDetailsOpen ? subpageBack : undefined}
-              aria-label={zoneDetailsOpen ? undefined : fromMap ? "Back to map" : undefined}
-              disabled={navigationBusy}
-              onClick={
-                arrangementPage
-                  ? () => {
-                      if (!arrangementBusy) setArrangementPage(arrangementBack(arrangementPage));
-                    }
-                  : zoneDetailsOpen
-                    ? closeZoneDetails
-                    : returnToMap
-              }
-            >
-              {arrangementPage
-                ? `← ${arrangementBackLabel(arrangementPage, place)}`
+          <button
+            type="button"
+            className={`${ELEMENT_TAG}-venue-back`}
+            ref={zoneDetailsOpen ? subpageBack : undefined}
+            aria-label={
+              !arrangementPage && !zoneDetailsOpen && fromMap
+                ? activeScene
+                  ? "Return to Scene"
+                  : "Back to map"
+                : undefined
+            }
+            disabled={navigationBusy}
+            onClick={
+              arrangementPage
+                ? () => {
+                    if (!arrangementBusy) setArrangementPage(arrangementBack(arrangementPage));
+                  }
                 : zoneDetailsOpen
-                  ? `← ${place.name}`
+                  ? closeZoneDetails
                   : fromMap
-                    ? "← Map"
-                    : "← Locations"}
-            </button>
-            {activeScene && !arrangementPage ? (
-              <button type="button" className={`${ELEMENT_TAG}-venue-back`} disabled={navigationBusy} onClick={back}>
-                Back to Scene
-              </button>
-            ) : null}
-          </>
+                    ? back
+                    : backToLocations
+            }
+          >
+            {arrangementPage
+              ? `← ${arrangementBackLabel(arrangementPage, place)}`
+              : zoneDetailsOpen
+                ? `← ${place.name}`
+                : fromMap
+                  ? activeScene
+                    ? "← Scene"
+                    : "← Map"
+                  : "← Locations"}
+          </button>
         }
         tabs={{
           hidden: !!arrangementPage,
@@ -608,28 +611,17 @@ export function VenueScreen({
                 >
                   View Project
                 </button>
-              ) : (
+              ) : !activeScene || room.placeId !== place.id ? (
                 <button
                   type="button"
                   className={`${ELEMENT_TAG}-venue-primary`}
-                  aria-label={
-                    !roomBusy && (!activeScene || room.placeId !== place.id)
-                      ? venue
-                        ? "Visit venue"
-                        : "Visit location"
-                      : undefined
-                  }
-                  disabled={
-                    roomBusy ||
-                    (agendaWaiting && !activeScene) ||
-                    (!!activeScene && room.placeId !== place.id) ||
-                    place.constructionStatus === "worksite"
-                  }
-                  onClick={visit}
+                  aria-label={roomBusy ? undefined : venue ? "Visit venue" : "Visit location"}
+                  disabled={roomBusy || agendaWaiting || activeScene || place.constructionStatus === "worksite"}
+                  onClick={() => void openRoom(place, exterior?.id)}
                 >
-                  {roomBusy ? "Opening Scene…" : activeScene && room.placeId === place.id ? "Return to Scene" : "Visit"}
+                  {roomBusy ? "Opening Scene…" : "Visit"}
                 </button>
-              )}
+              ) : null}
               {!venue && detail?.visited && detail.prepared ? (
                 <button
                   type="button"

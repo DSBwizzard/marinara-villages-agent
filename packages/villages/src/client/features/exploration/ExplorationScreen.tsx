@@ -349,6 +349,7 @@ export function ExplorationScreen({
               snapshot={snapshot}
               mapId={selectedMap?.id ?? ""}
               focusSearch={focusSearch}
+              inScene={!!room && room.status !== "closed"}
               search={explorationSearch.places}
               onSearch={(value) => setExplorationSearch((current) => ({ ...current, places: value }))}
               onMap={async (mapId) => {

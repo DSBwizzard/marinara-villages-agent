@@ -139,6 +139,7 @@ await withBrowser(browser, async () => {
           zone.referencePending = false;
         }
         if (req.method() === "POST") zone.pictureOutdated = false;
+        if (zone.kind === "exterior") venue.presentation.image = zone.image;
       } else if (req.method() !== "GET" && /\/rooms(?:\/|$)/.test(path))
         assert.fail("artwork must not mutate the Scene");
       await fulfill(route, { json: authorSceneResponse(value, snapshot.worldScope) });
@@ -165,7 +166,7 @@ await withBrowser(browser, async () => {
       await page.getByRole("menuitem", { name: "View Venue", exact: true }).click();
       await openZonePicture();
     };
-    const returnToScene = () => page.getByRole("button", { name: "Back to Scene", exact: true }).click();
+    const returnToScene = () => page.evaluate(() => window.featureController.returnToScene());
     await openSettings();
     await expect(page.getByRole("button", { name: "Generate Image", exact: true })).toBeEnabled();
     await expect(page.getByText("Artwork is out of date.", { exact: true })).toBeVisible();

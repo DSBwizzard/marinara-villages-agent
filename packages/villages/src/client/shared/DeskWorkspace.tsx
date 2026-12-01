@@ -52,7 +52,7 @@ export function DeskWorkspace({
   documentRef,
   onNavigate,
   onReturn,
-  onScene,
+  inScene,
   onKeyDown,
   children,
 }: {
@@ -65,7 +65,7 @@ export function DeskWorkspace({
   documentRef: RefObject<HTMLDivElement | null>;
   onNavigate(destination: DeskDestination): void;
   onReturn(): void;
-  onScene?: () => void;
+  inScene?: boolean;
   onKeyDown: React.KeyboardEventHandler<HTMLDivElement>;
   children: ReactNode;
 }) {
@@ -134,23 +134,10 @@ export function DeskWorkspace({
               </button>
             ))}
           </nav>
-          {onScene ? (
-            <button
-              type="button"
-              className={`${P}-desk-return ${P}-desk-scene`}
-              aria-label="Return to Scene"
-              disabled={disabled || phase !== "open"}
-              aria-disabled={disabled || phase !== "open"}
-              onClick={() => {
-                if (phase === "open") onScene();
-              }}
-            >
-              ← Scene
-            </button>
-          ) : null}
           <button
             type="button"
             className={`${P}-desk-return`}
+            aria-label={inScene ? "Return to Scene" : "Return to village"}
             disabled={disabled || phase !== "open"}
             aria-disabled={disabled || phase !== "open"}
             onClick={() => {
@@ -158,9 +145,9 @@ export function DeskWorkspace({
             }}
           >
             <span className={`${P}-desk-return-desktop`}>
-              <span aria-hidden="true">← </span>Return to village
+              <span aria-hidden="true">← </span>Return to {inScene ? "Scene" : "village"}
             </span>
-            <span className={`${P}-desk-return-mobile`}>← Village</span>
+            <span className={`${P}-desk-return-mobile`}>← {inScene ? "Scene" : "Village"}</span>
           </button>
         </header>
         {artworkError ? (

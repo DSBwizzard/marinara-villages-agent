@@ -34,7 +34,7 @@ await withBrowser(browser, async () => {
     state.settings.venues = state.settings.venues.slice(0, 2);
     state.settings.venues[0].name = "Lobby";
     state.settings.venues[1].name = "Corner Café";
-    state.settings.venues[1].presentation.mapId = "map-street";
+    Object.assign(state.settings.venues[1].presentation, { mapId: "map-street", x: 0.5, y: 0.5 });
     const writes = [];
     let generation = null;
     let holdMapSave = false,
@@ -115,6 +115,7 @@ await withBrowser(browser, async () => {
           processingSummary: { pending: 0, failed: 0, rejected: 0 },
           unresolved: [],
         };
+      else if (path.endsWith("/repair")) value = { identity: state.worldScope, people: [], sceneOpen: !!session };
       else if (path.endsWith("/operation")) value = { operation: null };
       else if (path.endsWith("/connections"))
         value = { systemConnectionId: "", narrationConnectionId: "", imageConnectionId: "" };
@@ -366,6 +367,13 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "Maple Street 1 Venues", exact: true }).click();
     await expect(mapImage("Maple Street")).toBeVisible();
     await expect(places).toHaveCount(0);
+    await page.locator(`[data-pin-id="${state.settings.venues[1].id}"]`).click();
+    const arrival = page.locator("." + P + "-venue-profile");
+    await arrival.getByRole("button", { name: "Return to Scene", exact: true }).click();
+    await expect(composer).toBeVisible();
+    await expect(composer).toHaveValue("An unfinished thought");
+    await page.getByRole("button", { name: "Venue actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Map", exact: true }).click();
     await page
       .getByRole("navigation", { name: "Village exploration" })
       .getByRole("button", { name: "Locations", exact: true })
@@ -373,8 +381,39 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("button", { name: "Visit", exact: true })).toHaveCount(0);
     await expect(page.locator("[data-desk]")).toHaveAttribute("data-desk", "places");
     await expect(page.locator("[data-desk]")).toHaveAttribute("data-phase", "open");
-    await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
+    const returnToScene = page.getByRole("button", { name: "Return to Scene", exact: true });
+    const menuNav = page.getByRole("navigation", { name: "Village navigation", exact: true });
+    const openSettings = async () => {
+      await page.getByRole("button", { name: "Venue actions", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+      await expect(returnToScene).toBeEnabled();
+    };
+    await expect(returnToScene).toBeInViewport();
+    await expect(page.getByRole("button", { name: /Return to village|Back to Scene|← Village/ })).toHaveCount(0);
+    await page.getByRole("searchbox", { name: "Search locations" }).press("Escape");
     await expect(composer).toHaveValue("An unfinished thought");
+    await openSettings();
+    if (process.env.VILLAGES_MENU_SCREENSHOTS)
+      await page.screenshot({ path: resolve(process.env.VILLAGES_MENU_SCREENSHOTS, `scene-settings-${width}.png`) });
+    await menuNav.getByRole("button", { name: "People" }).click();
+    await expect(returnToScene).toBeEnabled();
+    await menuNav.getByRole("button", { name: "People" }).press("Escape");
+    await expect(composer).toHaveValue("An unfinished thought");
+    await openSettings();
+    await menuNav.getByRole("button", { name: "Mailbox" }).click();
+    await page.getByRole("button", { name: "Close Mailbox" }).click();
+    await expect(composer).toHaveValue("An unfinished thought");
+    await openSettings();
+    if (width < 600) await page.getByRole("combobox", { name: "Section" }).selectOption("repair");
+    else await page.getByRole("button", { name: "REPAIR", exact: true }).click();
+    const repair = page.locator(".villages-repair");
+    await expect(repair).toBeVisible();
+    await expect(page.getByRole("button", { name: /Return to village|Back to Scene|← Village/ })).toHaveCount(0);
+    await repair.getByRole("button", { name: "Return to Scene", exact: true }).click();
+    await expect(composer).toBeVisible();
+    await expect(composer).toHaveValue("An unfinished thought");
+    if (process.env.VILLAGES_MENU_SCREENSHOTS)
+      await page.screenshot({ path: resolve(process.env.VILLAGES_MENU_SCREENSHOTS, `scene-return-${width}.png`) });
     assert.equal(writes.length, beforeBrowsing, "map browsing preserves the active Scene without world commands");
     await page.getByRole("button", { name: "Venue actions", exact: true }).click();
     await page.getByRole("menuitem", { name: "Map", exact: true }).click();
