@@ -668,7 +668,7 @@ export function narrationPositions(
   return Object.fromEntries(context.actors.map((actor) => [actor.id, position(context, actor.id, moment)]));
 }
 
-function localSpokenListeners(context: NarrationSourceContext, moment: { index: number; side: "before" | "after" }) {
+function spokenListeners(context: NarrationSourceContext, moment: { index: number; side: "before" | "after" }) {
   const origin = position(context, "player", moment);
   const neighbors = contactNeighbors(context.venue, origin, context.scene);
   return context.actors.flatMap(({ id }) => {
@@ -688,7 +688,7 @@ function spokenReference(
     index = context.input.indexOf(text, index + 1)
   )
     occurrence++;
-  const listeners = localSpokenListeners(context, { index: 0, side: "before" });
+  const listeners = spokenListeners(context, { index: 0, side: "before" });
   return { input: text, occurrence, ground: { kind: "spoken", to: listeners, at: "start" } };
 }
 
@@ -796,10 +796,8 @@ export function bindNarrationSource(
       memoryRequire(moment, "perception needs its captured moment");
       const origin = position(context, "player", moment);
       memoryRequire(origin, "input has no captured player position");
-      const words =
-        ground.kind === "spoken" && ground.delivery === "shout"
-          ? [origin, ...contactNeighbors(context.venue, origin, context.scene)]
-          : [origin];
+      const neighbors = contactNeighbors(context.venue, origin, context.scene);
+      const words = ground.kind === "spoken" && ground.delivery === "shout" ? [origin, ...neighbors] : [origin];
       if (ground.kind === "spoken" && ground.delivery === "whisper")
         memoryRequire(
           ground.targetId &&
@@ -813,13 +811,7 @@ export function bindNarrationSource(
         const doorway =
           ground.kind === "spoken" &&
           ground.delivery !== "whisper" &&
-          context.scene.doorwayContacts?.some(
-            (contact) =>
-              contact.characterId === actorId &&
-              contact.playerZoneId === origin &&
-              contact.characterZoneId === actorZone &&
-              contactNeighbors(context.venue, origin, context.scene).includes(actorZone),
-          );
+          hearsPlayerSpeech(context.scene, actorId, actorZone, origin, neighbors);
         memoryRequire(
           context.actors.some((actor) => actor.id === actorId) &&
             actorZone &&
@@ -836,7 +828,7 @@ export function bindNarrationSource(
       }
       source.kind = ground.kind === "spoken" ? "speech" : "observation";
       if (composition !== undefined && ground.kind === "spoken" && !context.rememberFor)
-        source.perceptions = localSpokenListeners(context, moment).map((actorId) => ({
+        source.perceptions = spokenListeners(context, moment).map((actorId) => ({
           actorId,
           channel: "words",
           text: span.text,

@@ -244,7 +244,7 @@ for (const scenario of [
                 ? { kind: "crossing", who: "mara", to: "exterior", text: "Gidget slips out through the door." }
                 : { kind: "departure", who: "mara", text: "Gidget waves and heads home." },
               ...(residentCrossing
-                ? [{ kind: "dialogue", speakerId: "mara", text: "A remark only heard outside." }]
+                ? [{ kind: "dialogue", speakerId: "mara", text: "There is a breeze outside." }]
                 : []),
               { kind: "dialogue", speakerId: "ella", text: "We can stay here a while." },
             ],
@@ -445,7 +445,7 @@ for (const scenario of [
         assert.deepEqual(arrived.activeIds, ["ella"]);
         const kitchenSpeech = host.scene().lines.find((line) => line.content === ellaArrivalLine);
         assert.equal(kitchenSpeech?.zoneId, "kitchen");
-        assert.deepEqual(kitchenSpeech.heardBy.toSorted(), ["ella", "player"]);
+        assert.deepEqual(kitchenSpeech.heardBy.toSorted(), ["ella", "mara", "player"]);
         assert.equal(calls, 2);
         const current = (await getActive()).json().session;
         const next = await turn(current.id, current.sceneRevision, "plate", waitInKitchen);
@@ -473,10 +473,8 @@ for (const scenario of [
           assert.equal(aside.asideFor, saved.lines.find((line) => line.content === "I'll go check on something.")?.id);
           assert.deepEqual(aside.heardBy.toSorted(), ["ella", "mara", "player"]);
           assert.equal(saved.submissions.at(-1)?.acceptance.rejected.length, 1);
-          assert(!outcome.body.includes("A remark only heard outside."));
-          assert(
-            !saved.lines.find((line) => line.content === "A remark only heard outside.")?.heardBy.includes("player"),
-          );
+          assert(outcome.body.includes("There is a breeze outside."));
+          assert(saved.lines.find((line) => line.content === "There is a breeze outside.")?.heardBy.includes("player"));
           const move = await host.app.inject({
             method: "POST",
             url: "/api/villages/rooms/zone",
@@ -828,8 +826,7 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     calls++;
     assert.equal((options as { responseFormat?: unknown }).responseFormat, undefined);
     const prompt = messages.map(({ content }) => content).join("\n");
-    assert.match(prompt, /\[mara\] \[to player\]: text/);
-    assert.match(prompt, /Describe what the player can observe from their side using the turn’s narration format/);
+    assert.match(prompt, /\[mara\]: <spoken words>/);
     const choices = JSON.parse(prompt.match(/Visit invitations available in this Scene: ([^\n]+)/)![1]);
     const choice = choices.find(
       (row: { actorId: string; zoneId: string }) => row.actorId === "mara" && row.zoneId === "common",
@@ -883,12 +880,13 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     assert(!unheard.body.includes("Come into the Common room."));
     assert.deepEqual((await world()).venues[0].access!.permissions, []);
     const silent = await send("unheard-doorway-dialogue", input(), "unheard-doorway-invitation");
-    assert.equal(silent.statusCode, 502, silent.body);
-    assert.equal(silent.json().session, undefined);
-    assert(!silent.body.includes("Quiet words spoken elsewhere."));
+    assert.equal(silent.statusCode, 200, silent.body);
+    assert(
+      silent.json().session.lines.some((line: { content: string }) => line.content === "Quiet words spoken elsewhere."),
+    );
     assert.deepEqual((await world()).venues[0].access!.permissions, []);
     const invitation = input();
-    const spoken = await send("valid-doorway-invitation", invitation, "unheard-doorway-dialogue");
+    const spoken = await send("valid-doorway-invitation", invitation);
     assert.equal(spoken.statusCode, 200, spoken.body);
     assert.equal(spoken.json().session.zoneId, "exterior");
     const saved = (await world()).venues[0];
@@ -1086,7 +1084,7 @@ await runCase("scene-travel/permission-across-doorway", async () => {
     if (calls === 1) return { content: "[mara]: I can hear you.", finishReason: "stop" };
     const reminder = messages.at(-1)!.content;
     assert.match(reminder, /eligible actors are \["player"\]/);
-    assert(reminder.includes("[mara] [to player]"));
+    assert(reminder.includes("[mara]: <spoken words>"));
     const choices = JSON.parse(reminder.match(/Visit invitations available in this Scene: ([^\n]+)/)![1]);
     const grant = choices.find((row: { zoneId: string }) => row.zoneId === "back-room");
     assert(grant);
@@ -1194,13 +1192,12 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       calls++;
       const reminder = messages.at(-1)!.content;
       assert(messages.some(({ content }) => content.includes('"dialogueSpeakers":[]')));
-      assert(reminder.includes("[enter 1] for mara"));
-      assert(
-        reminder.includes(
-          "heard the player's submitted speech before any arrival: " + JSON.stringify(established ? ["mara"] : []),
-        ),
-      );
-      return { content: "[enter 1]: " + arrival + "\n[mara]: Is the weather holding?", finishReason: "stop" };
+      assert(reminder.includes("mara → [enter 1]:"));
+      assert(reminder.includes("heard the player's submitted speech before any arrival: " + JSON.stringify(["mara"])));
+      return {
+        content: (established ? "[enter 1]: " : "[enter 1] ") + arrival + "\n[mara]: Is the weather holding?",
+        finishReason: "stop",
+      };
     };
     try {
       const input = {
@@ -1231,7 +1228,7 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       assert(inputEvidence);
       assert.equal(
         inputEvidence.perceptions.some((p) => p.actorId === "mara"),
-        established,
+        true,
       );
       assert.equal(calls, 1);
     } finally {

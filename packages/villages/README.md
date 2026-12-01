@@ -134,7 +134,7 @@ Read messages in small chunks with **Next**, and use **Transcript** to read earl
 
 For a first visit, try a greeting and a small action, then ask about the resident's day. Residents can agree, refuse, or suggest something else. A request or a future plan is not automatically a completed change.
 
-Ordinary speech reaches everyone in the same Zone. A whisper reaches its one local recipient. A deliberate shout can reach a directly connected Zone. Hearing someone in another Zone leaves them where they are. Exchanging an object requires being together. Saved exchanges retain their original witnesses.
+Ordinary speech reaches everyone in the speaker’s Zone and each directly connected Zone. You can speak to someone one room away using Say. A whisper reaches its one local recipient. Hearing someone across a connection gives you their words. Seeing their actions or exchanging an object requires being together. Saved exchanges retain their original witnesses.
 
 Heard asides appear above the Scene card beside the passage they accompany and remain in the transcript. They follow the same hearing rules as ordinary dialogue, whispers, and shouts.
 
@@ -259,7 +259,6 @@ Opening REPAIR and applying ordinary corrections preserve unfinished Scenes, acc
 **Wishes** are concrete personal social desires. They can arise through conversation, correspondence, resident encounters and occasional private reflection. Residents can act on them, reconsider an approach, keep them quietly in the background, fulfill them or withdraw them. Invitations and plans establish arrangements; the desired interaction must actually happen. NPCs can satisfy Wishes without player involvement.
 
 The Wishes notebook retains only what your Persona learned, with timestamps for its recorded entries. **Follow** controls Wish notices without changing what the resident wants. Inspect exposes private retained state separately. There are no hidden progress percentages, expiry rolls or active-Wish slot caps. Housing and other larger ambitions are deferred. See [Social Wishes](../../docs/wishes.md).
-
 
 ## Maps, artwork, and sprites
 

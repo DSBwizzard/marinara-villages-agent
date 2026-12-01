@@ -132,7 +132,7 @@ export type VenueScene = {
   contactGeneration?: {
     zoneEvents?: boolean;
     /** Captured on new requests so retained older replies keep their original routing. */
-    hearing?: "direct";
+    hearing?: "direct" | "connected";
     venue?: import("./world.js").VillageVenue;
     instruction: string;
     contactKind?: "call" | "knock";

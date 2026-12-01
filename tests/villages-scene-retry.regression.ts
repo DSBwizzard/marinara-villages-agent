@@ -567,16 +567,20 @@ await test("offstage-attendance", async (f) => {
   });
   const first = await f.send();
   assert.deepEqual(first.activeIds, ["mara"]);
-  const before = f.state().episodes.records.at(-1)!.actors;
+  const episode = f.state().episodes.records.at(-1)!;
+  const before = episode.actors;
   assert(before.some((actor) => actor.id === "bryn" && actor.zoneId === "exterior"));
-  const next = await f.retry(first, async () => {
+  f.responses.push(async () => {
     await f.repository.mutateAuthority((world) => {
       world.villagers.find((actor) => actor.characterId === "bryn")!.agenda!.activeDay!.blocks[0].venueId = "away";
     });
     return alternate;
   });
+  const alternateResult = await f.post("/retry", f.body(first));
+  assert.equal(alternateResult.statusCode, 409, alternateResult.body);
+  assert.match(alternateResult.body, /Scene changed/);
   assert.deepEqual(f.state().episodes.records.at(-1)!.actors, before);
-  assert(!JSON.stringify(next).includes("Bryn"));
+  assert.equal(f.latest().episodeId, episode.id);
 });
 for (const [name, reply] of [
   ["malformed", "{{ invalid"],

@@ -42,9 +42,10 @@ export function hearsPlayerSpeech(scene: VenueScene, actor: string, zone: string
     !!zone &&
     (zone === origin ||
       (neighbors.includes(zone) &&
-        !!scene.doorwayContacts?.some(
-          (row) => row.characterId === actor && row.playerZoneId === origin && row.characterZoneId === zone,
-        )))
+        (scene.contactGeneration?.hearing === "connected" ||
+          !!scene.doorwayContacts?.some(
+            (row) => row.characterId === actor && row.playerZoneId === origin && row.characterZoneId === zone,
+          ))))
   );
 }
 export function contactPosition(

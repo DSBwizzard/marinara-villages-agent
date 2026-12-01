@@ -107,7 +107,11 @@ assert.equal(
 );
 const called = zoneEventScene(base, venue, { targetId: "near", contactKind: "call" });
 assert.equal(zoneEventScene(base, venue, { targetId: "near" }).contactGeneration!.doorwayVoiceIds, undefined);
-assert.deepEqual(direct.contactGeneration!.actorIds, ["local"], "Ordinary turns only offer the local cast");
+assert.deepEqual(
+  direct.contactGeneration!.actorIds,
+  ["local", "near"],
+  "Connected residents can answer in an ordinary voice",
+);
 assert.deepEqual(called.contactGeneration!.remoteIds, ["near"], "Direct contact admits the neighboring actor");
 assert.equal(direct.contactGeneration!.leadSpeakerId, undefined);
 assert.equal(zoneEventScene(base, venue, { targetId: "local" }).contactGeneration!.leadSpeakerId, "local");
@@ -127,9 +131,9 @@ assert.deepEqual(
   zoneEventScene(base, venue, { contactKind: "call", zoneId: "hall" }).contactGeneration!.doorwayVoiceIds,
   ["near"],
 );
-assert.deepEqual(zoneEventScene(extended, chain, { targetId: "veryFar" }).contactGeneration!.remoteIds, []);
+assert.deepEqual(zoneEventScene(extended, chain, { targetId: "veryFar" }).contactGeneration!.remoteIds, ["near"]);
 const quiet = routed([{ kind: "dialogue", speakerId: "local", text: "Private local words." }], direct).lines[0];
-assert.deepEqual(quiet.heardBy, ["local", "player"]);
+assert.deepEqual(quiet.heardBy, ["local", "near", "player"]);
 assert.equal(quiet.soundOnly, undefined);
 const call = routed([{ kind: "dialogue", speakerId: "local", text: "Come here!", delivery: "shout" }], direct).lines[0];
 assert.deepEqual(call.heardBy, ["local", "near", "player"]);
@@ -161,8 +165,8 @@ const movedWords = narrationLines(
   undefined,
   { explicitSceneEvidence: true },
 ).lines[0];
-assert(!movedWords.heardBy.includes("player"));
-assert.equal(movedWords.contactHidden, true);
+assert(movedWords.heardBy.includes("player"));
+assert(!movedWords.contactHidden);
 
 for (const delivery of [undefined, "whisper", "shout"] as const) {
   for (const presentation of [undefined, "aside"] as const) {
@@ -267,6 +271,6 @@ assert.equal(
   zoneEventScene(crowded, venue, { targetId: "offstage7", contactKind: "call" }).contactGeneration!.remoteIds[0],
   "offstage7",
 );
-const broadcast = routed([{ kind: "dialogue", speakerId: "local", text: "Watch out!", delivery: "shout" }], bounded);
+const broadcast = routed([{ kind: "dialogue", speakerId: "local", text: "Can you hear me?" }], bounded);
 assert.equal(broadcast.lines[0].heardBy.length, 15, "cast limits never limit delivery");
 console.log("Zone event routing, private witnesses and captured movement passed.");

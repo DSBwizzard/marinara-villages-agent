@@ -587,7 +587,7 @@ await runCase("narration-writing/departed-speaker", async () => {
   const publication = await f.writing.generate(f.scene, '"Definitely seventeen."', "chat");
   const frame = f.messages().find((row) => row.content.includes("## Current Scene reference"));
   assert.match(frame.content, /"dialogueSpeakers":\[\]/u);
-  assert.match(f.messages().at(-1).content, /Use dialogueSpeakers for ordinary local speech at the start/u);
+  assert.match(f.messages().at(-1).content, /Ordinary speech carries within a Zone and one connection away/u);
   const emptyCast = "No established speaker is present.";
   assert(f.messages().at(-1).content.includes(emptyCast));
   assert(
@@ -1464,7 +1464,7 @@ await runCase("narration-writing/explicit-player-delivery", () => {
   );
   assert.deepEqual(
     lines.map((line) => line.heardBy.includes("player")),
-    [true, false, true, true],
+    [true, true, true, true],
   );
   assert.equal(lines[1].soundOnly, undefined);
   const context = narrationContinuityContext(f.state, scene, f.venue, "route", "", at);

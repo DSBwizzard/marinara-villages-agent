@@ -78,7 +78,7 @@ export function zoneEventScene(
         contact.characterZoneId === contactPosition(scene, person.characterId),
     ),
   );
-  // Only native Contact actions and established contacts open a doorway voice path.
+  // Contact targets influence casting and invitations. The audience comes from positions.
   const publicDoorway = new Set(
     scene.zoneId === "exterior" || scene.area === "outside" || intent.zoneId
       ? layout
@@ -104,7 +104,7 @@ export function zoneEventScene(
   );
   const selectedRemote = eligible.filter((person) => person.characterId === intent.targetId);
   const doorwayVoice = [...new Set([...established, ...opening].map(({ characterId }) => characterId))];
-  const candidates = [...selectedRemote, ...opening, ...established, ...eligible];
+  const candidates = [...selectedRemote, ...opening, ...established, ...eligible, ...near];
   const offered = [...new Map(candidates.map((person) => [person.characterId, person])).values()].slice(0, 4);
   const priority = [
     ...[...(intent.priorityIds ?? []), ...(intent.targetId ? [intent.targetId] : [])].filter(
@@ -136,7 +136,7 @@ export function zoneEventScene(
     participants: cast,
     contactGeneration: {
       zoneEvents: true,
-      hearing: "direct",
+      hearing: "connected",
       venue,
       instruction: "",
       ...(intent.contactKind ? { contactKind: intent.contactKind } : {}),
@@ -178,7 +178,8 @@ export function routeZoneEvents(
 ) {
   const venue = scene.contactGeneration?.venue;
   if (!venue) return;
-  const legacySound = scene.contactGeneration?.hearing !== "direct";
+  const legacySound = !scene.contactGeneration?.hearing;
+  const connectedSpeech = scene.contactGeneration?.hearing === "connected";
   const ids = [
     ...new Set([...(scene.sceneAttendance?.occupants ?? []).map((person) => person.characterId), ...scene.activeIds]),
   ].filter((id) => !scene.departedIds?.includes(id));
@@ -230,7 +231,8 @@ export function routeZoneEvents(
     const spoken = line.kind === "dialogue" || line.kind === "side";
     const loud = speechDelivery(line) === "shout" && spoken;
     const playerNear = near.includes(playerZone);
-    line.heardBy = spoken && loud ? inZones(near, index) : local;
+    const carriesAcross = spoken && (loud || connectedSpeech);
+    line.heardBy = carriesAcross ? inZones(near, index) : local;
     if (speechDelivery(line) === "whisper") {
       if (
         !line.targetId ||
@@ -250,13 +252,11 @@ export function routeZoneEvents(
     const playerWords =
       speechDelivery(line) === "whisper"
         ? line.targetId === "player"
-        : doorwayVoice || (loud ? near : [origin]).includes(playerZone);
+        : doorwayVoice || (carriesAcross ? near : [origin]).includes(playerZone);
     if (line.kind === "narration" || playerWords) line.heardBy.push("player");
     if (line.kind !== "narration") {
       line.viaDoorway = origin !== playerZone;
-      line.contactHidden =
-        (!loud && spoken ? origin !== playerZone && !doorwayVoice : !playerNear) ||
-        (speechDelivery(line) === "whisper" && line.targetId !== "player");
+      line.contactHidden = !playerWords;
     }
     if (row.sound !== undefined) {
       if (!legacySound) throw new InvalidNarratedSound();

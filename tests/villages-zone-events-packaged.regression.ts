@@ -2,6 +2,7 @@ import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 import AdmZip from "adm-zip";
 import Fastify from "fastify";
 import assert from "node:assert/strict";
+import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { mock } from "node:test";
@@ -425,6 +426,21 @@ try {
       (view) => view.version.text === spoken,
     ),
   );
+  for (const [id, canHear] of [
+    ["neighbor", true],
+    ["distant", false],
+  ] as const) {
+    const view = actorEpisodeView(
+      mixed,
+      logicalWorld.continuity,
+      continuityActor(logicalWorld, id)!,
+      logicalWorld.episodes,
+    );
+    const recalled = JSON.stringify(view);
+    assert.equal(recalled.includes(spoken), canHear);
+    assert.equal(recalled.includes("Tomorrow sounds good."), canHear);
+    assert(!recalled.includes("hidden brass key"));
+  }
   const scope = ordinary.session.playback.scope;
   for (const url of ["/history", "/playback"]) {
     const response = await request(roomUrl + url + "?" + new URLSearchParams({ scope }));
@@ -469,10 +485,10 @@ try {
   assert.match(doorwayPublic, /I can hear you from the Kitchen/);
   assert.doesNotMatch(JSON.stringify(doorway) + doorwayPublic, /Distant Resident|UNSEEN BEDROOM FURNITURE|"soundOnly"/);
   await turn("local", {
-    segments: [{ kind: "dialogue", speakerId: "aqua", text: "Only the terrace hears these words." }],
+    segments: [{ kind: "dialogue", speakerId: "aqua", text: "The tide is coming in." }],
   });
   const local = episodeOf("local")!.segments[0];
-  assert.deepEqual(local.heardBy.toSorted(), ["aqua", "feddy", "player"]);
+  assert.deepEqual(local.heardBy.toSorted(), ["aqua", "feddy", "neighbor", "player"]);
   assert.equal(local.soundOnly, undefined);
   const beforeRestart = completions;
   await restart();
@@ -483,7 +499,7 @@ try {
     "crossing",
     {
       segments: [
-        { id: "before", kind: "dialogue", speakerId: "neighbor", text: "PRIVATE WORDS BEFORE ARRIVAL" },
+        { id: "before", kind: "dialogue", speakerId: "neighbor", text: "I can hear the gulls from here." },
         {
           id: "cross",
           kind: "narration",
@@ -522,12 +538,12 @@ try {
     "kitchen",
   );
   const moved = episodeOf("crossing")!;
-  assert(!moved.segments[0].heardBy.includes("player"));
+  assert(moved.segments[0].heardBy.includes("player"));
   assert.deepEqual(moved.segments[2].heardBy.toSorted(), ["neighbor", "player"]);
   assert.equal(moved.commandReceipts[0].movement?.zoneId, "terrace");
   const arrivedPublic = JSON.stringify(arrival) + JSON.stringify(await history(scope));
   assert.match(arrivedPublic, /harbour workshop/);
-  assert.doesNotMatch(arrivedPublic, /PRIVATE WORDS BEFORE ARRIVAL/);
+  assert(arrivedPublic.includes("I can hear the gulls from here."));
 
   await restart(baseline);
   await request("/rooms/end", { sessionId: sceneId, expectedSceneRevision: savedScene().sceneRevision });
@@ -650,16 +666,13 @@ try {
   assert.deepEqual(savedEntrance().doorwayContacts, []);
   assert.deepEqual(episodeOf("entrance-cue")!.segments[0].heardBy, ["player"]);
 
-  const inaudible = await entranceTurn(
-    "entrance-inaudible",
+  const audible = await entranceTurn(
+    "entrance-ordinary",
     "I listen at the entrance.",
-    "[aqua]: Keep these words on the terrace.",
-    false,
-    502,
+    "[aqua]: The tide will turn soon.",
   );
-  assert.equal(typeof inaudible.error, "string");
-  assert.doesNotMatch(JSON.stringify(inaudible), /Keep these words on the terrace/);
-  assert.equal(episodeOf("entrance-inaudible"), undefined);
+  assert(audible.lines.some((line: { content: string }) => line.content === "The tide will turn soon."));
+  assert(episodeOf("entrance-ordinary")!.segments[0].heardBy.includes("player"));
   assert.deepEqual(savedEntrance().doorwayContacts, []);
 
   const offstage = await entranceTurn(
@@ -751,11 +764,12 @@ try {
   );
   assert.match(JSON.stringify(steppedOut.lines), /I can talk out here/);
   assert.match(JSON.stringify(steppedOut.lines), /Aqua brushes dust from a sleeve/);
-  assert.doesNotMatch(JSON.stringify(steppedOut), /Words from before the crossing|Distant Resident/);
+  assert.match(JSON.stringify(steppedOut), /Words from before the crossing/);
+  assert.doesNotMatch(JSON.stringify(steppedOut), /Distant Resident/);
   const crossing = episodeOf("entrance-crossing")!;
   assert.equal(crossing.commandReceipts[0].movement?.from, "terrace");
-  assert.deepEqual(crossing.segments[0].heardBy.toSorted(), ["aqua", "feddy"]);
-  assert.deepEqual(crossing.segments[2].heardBy.toSorted(), ["aqua", "player"]);
+  assert.deepEqual(crossing.segments[0].heardBy.toSorted(), ["aqua", "feddy", "neighbor", "player"]);
+  assert.deepEqual(crossing.segments[2].heardBy.toSorted(), ["aqua", "feddy", "player"]);
   assert.deepEqual(crossing.segments[3].heardBy.toSorted(), ["aqua", "player"]);
   const steppedBack = await entranceTurn(
     "entrance-crossing-back",
