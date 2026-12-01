@@ -1,4 +1,5 @@
 // Test cases: gm-effects/npc, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -82,7 +83,7 @@ await runCase("gm-effects/provider-reply", async () => {
       payload: {
         sessionId: "browser",
         submissionId,
-        message: "What do you like about the window?",
+        ...sceneChatDraft("What do you like about the window?"),
         mode: "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
@@ -244,7 +245,9 @@ await runCase("gm-effects/relationship-answer", async () => {
         payload: {
           sessionId: "browser",
           submissionId: ending ? "finish-meeting" : "first-meeting",
-          message: ending ? (native ? departure : "") : "I'd like to hear about your work.",
+          ...(conclude
+            ? { message: ending ? (native ? departure : "") : "I'd like to hear about your work." }
+            : sceneChatDraft(ending ? (native ? departure : "") : "I'd like to hear about your work.")),
           mode: conclude ? "leave" : "chat",
           targetId: "",
           expectedSceneRevision: host.scene().sceneRevision,
@@ -510,18 +513,19 @@ for (const scenario of scenarios)
       const payload = {
         sessionId: "browser",
         submissionId: "b1111111-1111-4111-8111-111111111111",
-        message:
-          scenario === "wish"
-            ? "Would you share your leek-soup recipe?"
-            : scenario === "relationship"
-              ? "How do you feel around Player?"
-              : leave
-                ? ""
-                : scenario === "npc"
-                  ? "I am waiting for an important letter."
-                  : scenario === "capacity"
-                    ? "Mara and Bryn, come outside now."
-                    : "Hello.",
+        ...(leave
+          ? { message: "" }
+          : sceneChatDraft(
+              scenario === "wish"
+                ? "Would you share your leek-soup recipe?"
+                : scenario === "relationship"
+                  ? "How do you feel around Player?"
+                  : scenario === "npc"
+                    ? '"I am waiting for an important letter."'
+                    : scenario === "capacity"
+                      ? "Mara and Bryn, come outside now."
+                      : "Hello.",
+            )),
         mode: leave ? "leave" : "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
@@ -560,7 +564,10 @@ for (const scenario of scenarios)
           const npc = Object.values(world.worldPlaces.npcs).find((row) => row.name === "Nell")!;
           assert(npc);
           const earlier = episode.grounding.find(
-            (source) => source.kind === "speech" && source.actorId === "player" && source.excerpt === payload.message,
+            (source) =>
+              source.kind === "speech" &&
+              source.actorId === "player" &&
+              source.excerpt === "I am waiting for an important letter.",
           );
           assert(earlier, "the original spoken excerpt has actual canonical grounding");
           assert(earlier.perceptions.some((row) => row.actorId === "mara"));
@@ -678,7 +685,7 @@ await runCase("gm-effects/room-appearance", async () => {
         payload: {
           sessionId: "browser",
           submissionId,
-          message,
+          ...sceneChatDraft(message),
           mode: "chat",
           targetId: "",
           expectedSceneRevision: host.scene().sceneRevision,

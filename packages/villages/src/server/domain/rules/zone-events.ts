@@ -212,6 +212,10 @@ export function routeZoneEvents(
       throw badGateway("The reply used an unknown sound source. Your draft is preserved.");
     line.zoneId = origin;
     const local = inZones([origin], index);
+    if (line.kind === "narration" && Array.isArray(row.actors) && row.actors.length === 1) {
+      const performer = row.actors[0];
+      if (performer === "player" || local.includes(performer)) line.performedBy = performer;
+    }
     const near = [origin, ...contactNeighbors(venue, origin, scene)];
     const spoken = line.kind === "dialogue" || line.kind === "side";
     const loud = speechDelivery(line) === "shout" && spoken;

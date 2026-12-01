@@ -1,4 +1,4 @@
-// Test cases: resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence
+// Test cases: resident-narration/observed-performer, resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import {
@@ -12,6 +12,7 @@ import {
 } from "../packages/villages/src/server/domain/rules/resident-narration.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import {
+  perceivedContinuitySource,
   continuityHolderKey,
   continuityViews,
   continuitySourceUnit,
@@ -1160,4 +1161,40 @@ await runCase("resident-narration/room-history-hop", () => {
     /context protection changed/,
   );
   assert.deepEqual(f.state, before);
+});
+
+await runCase("resident-narration/observed-performer", () => {
+  const f = fixture(),
+    capture = f.capture();
+  const beat = {
+    id: "gesture",
+    kind: "narration",
+    actors: ["leo"],
+    text: "Leo sets the repaired brooch in Mara's hand.",
+  };
+  const reply = {
+    ...f.ordinary,
+    encounter: { ...f.ordinary.encounter, lines: [...f.ordinary.encounter.lines, beat] },
+    keep: [
+      {
+        id: "rapport",
+        for: ["mara"],
+        owner: "mara",
+        class: "perspective",
+        current: true,
+        about: ["leo"],
+        text: "I was touched by his care.",
+        source: [{ segment: "gesture", perceive: { kind: "seen", by: ["mara"] } }],
+        relationship: { romance: "grows" },
+      },
+    ],
+    requires: ["rapport"],
+  };
+  const result = acceptResidentNarration(f.state, capture, reply, memoryHash(reply), later);
+  assert(!result.held && result.episode, JSON.stringify(result.rejected));
+  assert(f.views("mara").some((row) => row.version.romanticInterest === 1));
+  const evidence = result.episode.grounding.find((s) => s.kind === "observation" && s.actorId === "leo")!;
+  assert(evidence);
+  assert.equal(perceivedContinuitySource(evidence, "leo"), false);
+  f.cold();
 });

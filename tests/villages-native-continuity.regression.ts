@@ -58,7 +58,7 @@ await runCase("native-continuity/unobserved", () => {
     state,
     {
       id: "roof-completed",
-      kind: "project",
+      kind: "structure",
       targetId: "roof",
       revision: 1,
       text: "The roof repairs completed.",

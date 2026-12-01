@@ -659,8 +659,8 @@ await runCase("narration-writing/single-request", async () => {
   assert.doesNotMatch(frame.content, /"whisper\|shout"/u);
   assert(system.includes(CHARACTER_DIALOGUE_DIRECTION));
   assert.match(system, /Treat only quoted player text as spoken aloud/u);
-  assert.match(system, /Unquoted text is action, narration, or internal thoughts/u);
-  assert.match(system, /cannot be accessed by residents unless made observable/u);
+  assert.match(system, /Residents hear declared speech and can observe the resolved outcomes of attempts/u);
+  assert.match(system, /private thought and attempt boundaries/u);
   assert.match(system, /Leave unsupported outcomes unresolved/u);
   const identity = messages.slice(0, cut).find((row) => row.content.includes("AUTHORED IDENTITY"));
   assert(identity);
@@ -1662,7 +1662,7 @@ await runCase("narration-writing/long-followup", async () => {
   assert(memory.length < 4, "routine standing context has a separate budget");
   const shared = memory.find((row) => row.knownBy?.length === 2);
   assert(shared, "ordinary recall names the people who know the fact");
-  assert.deepEqual(Object.keys(shared).sort(), ["class", "knownBy", "text"]);
+  assert.deepEqual(Object.keys(shared).sort(), ["class", "evidence", "knownBy", "text"]);
   assert(!Object.values(reply.readset.source.historical).some((source) => source.excerpt === shared.text));
   assert(reply.readset.readOnlyKnowledge?.some((source) => source.excerpt === shared.text));
   for (const callback of [

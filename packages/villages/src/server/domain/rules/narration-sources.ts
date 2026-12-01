@@ -748,15 +748,23 @@ export function bindNarrationSource(
   };
   if ("input" in ref) {
     const composition = sceneInputComposition(context);
-    const span = exactInputSpan({ text: ref.input, occurrence: ref.occurrence }, context.input),
-      moment = inputMoment(
-        context.rememberFor
-          ? { ...ref, ground: { kind: "spoken", to: [context.rememberFor], at: "start" } }
-          : composition !== undefined && ref.ground?.kind === "spoken"
-            ? { ...ref, ground: { ...ref.ground, at: "start" } }
-            : ref,
-        context,
-      );
+    const selected = exactInputSpan({ text: ref.input, occurrence: ref.occurrence }, context.input);
+    const spoken =
+      composition !== undefined && ref.ground?.kind === "spoken"
+        ? sceneDraftSpeech(context.input, composition).find(
+            (line) => selected.start >= line.start && selected.end <= line.end,
+          )
+        : undefined;
+    // An excerpt locates the utterance. Its qualifications and captured audience travel with it.
+    const span = spoken ?? selected;
+    const moment = inputMoment(
+      context.rememberFor
+        ? { ...ref, ground: { kind: "spoken", to: [context.rememberFor], at: "start" } }
+        : composition !== undefined && ref.ground?.kind === "spoken"
+          ? { ...ref, ground: { ...ref.ground, at: "start" } }
+          : ref,
+      context,
+    );
     source.unitId = "input";
     source.fingerprint = memoryHash(context.input);
     source.excerpt = span.text;
@@ -770,11 +778,7 @@ export function bindNarrationSource(
     if (context.rememberFor) memoryRequire(ground?.kind === "spoken", "the reminder was submitted as spoken words");
     if (composition !== undefined && ground?.kind === "spoken")
       memoryRequire(
-        (ground.delivery === undefined || ground.delivery === "ordinary") &&
-          ground.targetId === undefined &&
-          sceneDraftSpeech(context.input, composition).some(
-            (spoken) => span.start >= spoken.start && span.end <= spoken.end,
-          ),
+        (ground.delivery === undefined || ground.delivery === "ordinary") && ground.targetId === undefined && spoken,
         "the player did not declare that excerpt as spoken words",
       );
     if (composition !== undefined)
@@ -942,6 +946,8 @@ export function bindNarrationSegment(
       "private narration is only its actor's own perspective",
     );
     if (perceive.kind === "private") source.actorId = perceive.by[0];
+    if (perceive.kind === "seen" && line.performedBy && full.includes(line.performedBy))
+      source.actorId = line.performedBy;
     for (const actorId of perceive.by) {
       memoryRequire(
         context.actors.some((actor) => actor.id === actorId) &&

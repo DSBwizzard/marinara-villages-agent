@@ -1,4 +1,5 @@
 // Test cases: scene-travel/prepared-place, scene-travel/unprepared-place, scene-travel/invitation, scene-travel/revoked, scene-travel/restore, scene-travel/prose-only, scene-travel/group-visit, scene-travel/overheard, scene-travel/boundary, scene-travel/open-park-boundary, scene-travel/trespass, scene-travel/crossing-rejected, scene-travel/departure-rejected, scene-travel/resident-crossing, scene-travel/resident-departure, scene-travel/follow-after-move, scene-travel/local-permission, scene-travel/doorway-after-hours, scene-travel/mixed-speech-actions
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
@@ -381,7 +382,7 @@ for (const scenario of [
         payload: {
           sessionId: id,
           submissionId,
-          message,
+          ...sceneChatDraft(message),
           mode: "chat",
           targetId: location ? undefined : "mara",
           expectedSceneRevision: revision,
@@ -752,7 +753,7 @@ await runCase("scene-travel/local-permission", async () => {
       const before = (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
       const input = {
         sessionId: before.id,
-        message: mode === "unrelated" ? "How is your afternoon?" : "May I look around the Airstrip?",
+        ...sceneChatDraft(mode === "unrelated" ? "How is your afternoon?" : "May I look around the Airstrip?"),
         mode: "chat",
         submissionId: "local-invite",
         expectedSceneRevision: before.sceneRevision,
@@ -978,7 +979,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
         sessionId: "browser",
         submissionId: "mixed-speech",
         expectedSceneRevision: active.json().session.sceneRevision,
-        message: '"Mara, may I enter the Workshop, and will you come with me?"',
+        ...sceneChatDraft('"Mara, may I enter the Workshop, and will you come with me?"'),
         mode: "chat",
       };
       const send = () => host.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload: input });

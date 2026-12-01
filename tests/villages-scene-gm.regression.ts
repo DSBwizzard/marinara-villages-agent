@@ -1,4 +1,5 @@
 // Test cases: packaged-scene/ordinary, packaged-scene/invitation, packaged-scene/revoked, packaged-scene/refused, packaged-scene/banned, packaged-scene/escort-ban, packaged-scene/strict-reply, packaged-scene/narration-and-speech
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -114,7 +115,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       const payload = {
         sessionId: "browser",
         submissionId: invited ? "a2222222-2222-4222-8222-222222222222" : "a1111111-1111-4111-8111-111111111111",
-        message,
+        ...sceneChatDraft(message),
         mode: "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
@@ -250,7 +251,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
             ...payload,
             submissionId: "b1111111-1111-4111-8111-111111111111",
             expectedSceneRevision: host.scene().sceneRevision,
-            message: "Why?",
+            ...sceneChatDraft("Why?"),
           },
         });
         assert.equal(next.statusCode, 200, next.body);
@@ -291,7 +292,7 @@ await runCase("packaged-scene/narration-and-speech", async () => {
       payload: {
         sessionId: "browser",
         submissionId: "narration-and-speech",
-        message: thought,
+        ...sceneChatDraft(thought),
         mode: "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
@@ -371,7 +372,7 @@ await runCase("packaged-scene/strict-reply", async () => {
       payload: {
         sessionId: "browser",
         submissionId: "d1111111-1111-4111-8111-111111111111",
-        message: "Hello.",
+        ...sceneChatDraft("Hello."),
         mode: "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,

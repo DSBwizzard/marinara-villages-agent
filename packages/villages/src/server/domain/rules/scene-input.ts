@@ -1,11 +1,14 @@
 import type { VenueScene, VenueSubmission } from "../models/scene-model.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 
+export const sceneInputLineId = (sceneId: string, submissionId: string) =>
+  "submission-input-" + memoryHash([sceneId, submissionId]).slice(0, 32);
+
 /** Own playback only: raw roleplay input has no fictional speaker, audience or evidence source. */
 export function appendSceneInput(scene: VenueScene, turn: VenueSubmission) {
   if (!turn.message) return;
   const line = {
-    id: "submission-input-" + memoryHash([scene.id, turn.id]).slice(0, 32),
+    id: sceneInputLineId(scene.id, turn.id),
     inputOf: turn.id,
     speakerId: "player",
     name: "You",

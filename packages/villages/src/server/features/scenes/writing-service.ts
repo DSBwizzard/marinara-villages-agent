@@ -488,13 +488,13 @@ export function createSceneWriting({
             : "",
         nativeCommands
           ? tagged
-            ? "Put native actions on separate [command] lines. Change access only with a supplied access command."
+            ? "Use the supplied decision form for changes in access. Use [command] for other native actions that require it."
             : "Propose native actions with commands. Change access only with a supplied access command."
           : "",
         tagged ? SCENE_KEEP_SOURCES : "",
         decisionBeats
           ? OBSERVED_MEMORY_DIRECTION +
-            " An existing private Memory becomes known to another person only through fresh evidence available to them. Use a marked beat and a native action for settled changes. If terms remain undecided, keep the exchange tentative."
+            " An existing private Memory becomes known to another person only through fresh evidence available to them. Choose each settled change and its exact terms before writing the deciding line. Put the line on its decision beat. Check both directions before sending: each settled agreement or disclosure has its matching decision, and each decision has words that actually express those terms. Use the refusal or withdrawal decision when ending an existing offer. A guess, question or unmet condition creates no new agreement."
           : "",
         scene.visitorIntroduction
           ? ""
@@ -749,7 +749,7 @@ export function createSceneWriting({
         (composition
           ? "Play the author's current submission in this exact order: " +
             JSON.stringify(composition) +
-            ". Spoken words use the starting positions. Any crossing or arrival you author happens after this submission. An attempt is what the player tries. Private text guides this reply only. Never repeat or attribute it to residents. A Do attempt alone is not proof of a completed action.\n"
+            ". Spoken words use the starting positions. Any crossing or arrival you author happens after this submission. An attempt is what the player tries. Private text guides narration for this reply only. Single quotes inside it are private too. A resident needs their own evidence to mention, hint at, or react to the underlying secret. A Do attempt alone is not proof of a completed action.\n"
           : "") +
         (!tagged && canInviteForVisit
           ? 'Start with "visit" when the reply grants entry to any listed Zone, followed by "segments". Otherwise start with "segments".\n'

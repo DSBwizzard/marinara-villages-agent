@@ -1,7 +1,7 @@
 import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { Job } from "../models/background-model.js";
 import type { VillageAgenda, VillageAgendaBlock, VillageState, VillageVillager } from "../models/world.js";
-import { AGENDA_NAP_ACTIVITY, fixedRestAgendaBlock, flexibleAgendaBlock } from "./agenda-flexibility.js";
+import { fixedRestAgendaBlock, flexibleAgendaBlock } from "./agenda-flexibility.js";
 import { agendaDateKey, agendaReadyOn, agendaTracksDatedPlans, ordinaryAgendaBlocksFor } from "./agenda-week.js";
 import { AGENDA_WEEK_DAYS } from "../../../shared/contracts/agenda.js";
 import { validateRoutineDay } from "./owned-routine.js";
@@ -192,12 +192,9 @@ export function weeklyChoiceBlock(
     activity: choice.activity,
     venueId: choice.venueId,
     startMinute,
-    endMinute: Math.min(
-      endMinute,
-      startMinute + (choice.maxMinutes ?? (choice.activity === AGENDA_NAP_ACTIVITY ? 60 : 1440)),
-    ),
+    endMinute: Math.min(endMinute, startMinute + (choice.maxMinutes ?? (choice.nap ? 60 : 1440))),
     flexible: true,
-    purpose: choice.nap || choice.activity === AGENDA_NAP_ACTIVITY ? "rest" : "ordinary",
+    purpose: choice.nap ? "rest" : "ordinary",
     ...(choice.nap ? { restKind: "nap" as const } : {}),
   };
 }
@@ -285,7 +282,7 @@ export function applyWeeklyAgenda(
         );
         blocks.push(plan);
         placed++;
-        if (choice.maxMinutes !== undefined || choice.activity === AGENDA_NAP_ACTIVITY) break;
+        if (choice.maxMinutes !== undefined || choice.nap) break;
       }
     }
     if (placed > before) {

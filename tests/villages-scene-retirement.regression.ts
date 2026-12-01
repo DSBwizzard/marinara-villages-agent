@@ -242,7 +242,7 @@ await runCase("scene-retirement/terminal", () => {
   scene.generationReceipts = [
     { operationId: "unknown", attemptId: "paid-attempt", stages: ["reply"], outcome: "unknown", acknowledgedAt: at },
   ];
-  scene.submissions[0].recordEvents = [{ id: "notice", kind: "project", text: "Project recorded" }];
+  scene.submissions[0].recordEvents = [{ id: "notice", kind: "memory", text: "Memory saved" }];
   scene.operation = {
     ...operation(),
     input: { message: "PRIVATE_OPERATION_SENTINEL" },
@@ -325,7 +325,7 @@ await runCase("scene-retirement/operation-status", async () => {
 
 await runCase("scene-retirement/notice-dismissal", async () => {
   const { world, scene } = sceneFixture();
-  scene.submissions[0].recordEvents = [{ id: "notice", kind: "project", text: "Saved" }];
+  scene.submissions[0].recordEvents = [{ id: "notice", kind: "memory", text: "Saved" }];
   const terminal = terminalForScene(scene, 1),
     providerFree = () => assert.fail("Notice dismissal cannot execute gameplay");
   const service = createSceneChanges({

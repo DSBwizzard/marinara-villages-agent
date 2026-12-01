@@ -56,7 +56,6 @@ const schemaFields = new Set([
   "actorId",
   "speakerId",
   "place",
-  "project",
   "when",
   "date",
   "minute",

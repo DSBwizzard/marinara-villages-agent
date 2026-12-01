@@ -13,6 +13,8 @@ export type VenueLine = {
   content: string;
   at: string;
   heardBy: string[];
+  /** Sole identified performer of a witnessed narration beat. */
+  performedBy?: string;
   /** Server-routed acoustic view without the accompanying visuals or private speech. */
   soundOnly?: { characterIds: string[]; player: boolean; text: string };
   zoneId?: string;
@@ -68,7 +70,7 @@ export type VenueSubmission = {
 };
 export type VenueRecordEvent = {
   id: string;
-  kind: "memory" | "wish" | "venue" | "request" | "project" | "relationship-up" | "relationship-down";
+  kind: "memory" | "wish" | "venue" | "request" | "relationship-up" | "relationship-down";
   text: string;
   wishUpdate?: { actorId?: string; wishId: string; state: "revealed" | "progress" | "fulfilled" };
   /** Player-visible saved details; formatting never makes a model request. */
@@ -162,6 +164,7 @@ export type VenueSession = VenueScene;
 export type ActiveVenue = { sessionId: string; placeId: string; playbackSceneId?: string; settlingSourceId?: string };
 export type GreetingTrace = (stage: string, elapsedMs: number, detail?: string) => void;
 export type VenueReplyLine = {
+  performedBy?: string;
   zoneId?: string;
   soundOnly?: VenueLine["soundOnly"];
   attentionEvidence?: boolean;

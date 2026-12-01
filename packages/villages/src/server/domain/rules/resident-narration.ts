@@ -67,6 +67,7 @@ const encounter = z
             id: label.optional(),
             kind: z.enum(["dialogue", "narration"]).optional(),
             speakerId: id.optional(),
+            actors: z.array(id).length(1).optional(),
             text: z.string().min(1).max(600),
           })
           .strict(),
@@ -363,12 +364,19 @@ function prepareResidentNarration(
       new Set(parsed!.segments.filter((line) => line.kind === "dialogue").map((line) => line.speakerId)).size >= 2,
     "encounter needs two actual speakers",
   );
+  for (const line of parsed?.segments ?? [])
+    if (line.kind === "narration" && line.actors)
+      memoryRequire(
+        line.actors.every((id) => actorIds.includes(id)),
+        "encounter performer was absent",
+      );
   const lines: VenueLine[] = (parsed?.segments ?? []).map((line, index) => ({
       id: episodeId + ":line:" + index,
       role: "assistant",
       speakerId: line.kind === "dialogue" ? line.speakerId : "__venue_scene__",
       name: line.kind === "dialogue" ? line.speakerId : "Narration",
       content: line.text,
+      ...(line.kind === "narration" && line.actors?.length === 1 ? { performedBy: line.actors[0] } : {}),
       kind: line.kind,
       at: capture.context.at,
       heardBy: reflector ? [reflector] : [...actorIds],

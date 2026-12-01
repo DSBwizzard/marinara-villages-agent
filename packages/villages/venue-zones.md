@@ -16,7 +16,7 @@ During play, **Manage → Zone connections** shows a diagram and lets the manage
 
 **Zones** shows current entry status. Select a Zone to see the terms of your invitation. **Move** also shows why a known destination is unavailable, including access needed through an intervening Zone. **Manage → Access** contains visitor rules, hours, grants and withdrawal for scopes you control.
 
-**Edit room details** in Manage offers a room picker, name field and artwork controls. Manage also offers a Venue name field and **Plan a renovation**. The renovation action opens the Project workflow with this Venue selected, or the existing active renovation. Physical form, Zone additions/removals, capabilities, capacity and substantial renovations go through Projects. Smaller supported actions update a Zone's long-term details through witnessed gameplay. Administrative corrections use REPAIR.
+**Edit room details** in Manage offers a room picker, name field and artwork controls. Manage also lets you rename the Venue. Smaller supported actions update a Zone's long-term details through witnessed gameplay. Administrative corrections use REPAIR.
 
 ## Authority and admission
 

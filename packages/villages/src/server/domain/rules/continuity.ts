@@ -20,6 +20,22 @@ import {
 
 export const CONTINUITY_TEXT_BYTES = 2400;
 export const ROOM_CONTINUITY_TEXT_BYTES = 16000;
+// A factual account can cite up to eight whole evidence units.
+export const OBSERVED_MEMORY_BYTES = 8 * ROOM_CONTINUITY_TEXT_BYTES + 7;
+
+export function observedMemorySources(sources: readonly ContinuityEvidence[]) {
+  return sources.filter((source) => ["speech", "written", "observation", "native"].includes(source.kind));
+}
+
+export function completeObservedMeaning(
+  kind: ContinuityVersion["class"],
+  text: string | undefined,
+  sources: readonly ContinuityEvidence[],
+) {
+  if (!text || (kind !== "information" && kind !== "experience")) return false;
+  const observed = observedMemorySources(sources);
+  return observed.length > 0 && text === observed.map((source) => source.excerpt).join("\n");
+}
 export const RELATIONSHIP_ANSWER_WORD_LIMIT = 15;
 const relationshipSentence = new Intl.Segmenter("en", { granularity: "sentence" });
 const relationshipWords = new Intl.Segmenter("en", { granularity: "word" });
@@ -215,7 +231,8 @@ export function perceivedContinuitySource(source: ContinuityEvidence, actorId: s
   if (source.kind === "context") return false;
   if (source.kind === "self" || source.kind === "private" || source.kind === "knowledge")
     return source.actorId === actorId;
-  if (source.kind === "native") return source.perceptions.some((row) => row.actorId === actorId);
+  if (source.kind === "native" || (source.kind === "observation" && source.unitId !== "input"))
+    return source.perceptions.some((row) => row.actorId === actorId);
   return source.actorId === actorId || source.perceptions.some((row) => row.actorId === actorId);
 }
 export const UNWITNESSED_CONTINUITY_SUPPORT = "unwitnessed continuity support";
@@ -474,7 +491,8 @@ export function applyContinuityWrite(
     memoryRequire(
       sources.every(
         (source) =>
-          (source.actorId === id || source.perceptions.some((row) => row.actorId === id && row.channel === "sight")) &&
+          ((source.actorId === id && (source.kind !== "observation" || source.unitId === "input")) ||
+            source.perceptions.some((row) => row.actorId === id && row.channel === "sight")) &&
           (source.episodeId === context.episodeId ? context.actors : context.sourceActors?.[source.episodeId])?.some(
             (original) => original.id === id && original.incarnation === actor.incarnation,
           ),
@@ -861,10 +879,31 @@ export function applyContinuityWrite(
     );
   for (const { key, holder, head, version: prior } of before) {
     const text = write.text ?? prior?.text;
+    const kind = room ? "information" : (write.class ?? prior?.class ?? "experience");
+    // The Episode owns the full audience. Store each factual account with the evidence this holder perceived.
+    const factual =
+      holder.kind === "actor" &&
+      !room &&
+      !owner &&
+      !record.offer &&
+      !write.offer &&
+      (kind === "information" || kind === "experience");
+    const projected = factual
+      ? sources.map((source) =>
+          ["speech", "written", "observation", "native"].includes(source.kind)
+            ? actorContinuityEvidence(source, holder.id)
+            : source,
+        )
+      : sources;
+    const observed = factual && completeObservedMeaning(kind, text, projected);
     const completeNativeMeaning = sources.length === 1 && sources[0].kind === "native" && sources[0].excerpt === text;
     memoryString(
       text,
-      holder.kind === "room" || completeNativeMeaning ? ROOM_CONTINUITY_TEXT_BYTES : CONTINUITY_TEXT_BYTES,
+      holder.kind === "room" || completeNativeMeaning
+        ? ROOM_CONTINUITY_TEXT_BYTES
+        : observed
+          ? OBSERVED_MEMORY_BYTES
+          : CONTINUITY_TEXT_BYTES,
     );
     memoryRequire(!prior?.closed || write.current !== true, "closed continuity cannot be reopened");
     const parentId = write.parentId ?? prior?.parentId;
@@ -874,7 +913,7 @@ export function applyContinuityWrite(
       rootId,
       createdRevision: collection.revision + 1,
       text,
-      class: room ? "information" : (write.class ?? prior?.class ?? "experience"),
+      class: kind,
       ...(write.agenda ? { agenda: structuredClone(write.agenda) } : {}),
       ...(relationshipScore !== undefined && owner && same(holder, owner)
         ? { relationshipScore, relationshipDay, ...(relationshipMilestone ? { relationshipMilestone } : {}) }
@@ -895,7 +934,7 @@ export function applyContinuityWrite(
       about: (write.about ?? prior?.about ?? []).map(({ id, incarnation }) => ({ id, incarnation })),
       ...(parentId ? { parentId } : {}),
       ...(facet ? { facet } : {}),
-      sources: sources.map((source) =>
+      sources: (observed ? projected : sources).map((source) =>
         structuredClone(
           holder.kind === "actor" && source.kind === "native"
             ? { ...source, perceptions: source.perceptions.filter((row) => row.actorId === holder.id) }

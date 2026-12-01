@@ -1,5 +1,9 @@
 import { parseSceneObject } from "../../packages/villages/src/server/domain/rules/scene-json-syntax.js";
 
+export function sceneChatDraft(message: string, kind: "say" | "do" = "say") {
+  return { message, composition: [{ kind, end: message.length }] };
+}
+
 /** Retain the same proposals in packaged fixtures when the active prompt asks for tagged text. */
 export function sceneFixtureText(messages: { content: string }[], content: string) {
   const reminder = messages.at(-1)?.content ?? "";

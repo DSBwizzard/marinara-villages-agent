@@ -984,7 +984,6 @@ export function decodeReturnCatchup(
               "villagers",
               "venues",
               "residences",
-              "projects", // Opaque field in historical departure captures.
               "residentPlans",
               "worldPlaces",
               "opening",

@@ -1,4 +1,5 @@
 // Test cases: scene-playthrough/sfw, scene-playthrough/nsfw
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { continuityRelationships } from "../packages/villages/src/server/domain/rules/continuity-library.js";
@@ -59,10 +60,9 @@ for (const rating of ["sfw", "nsfw"] as const)
     const payload = (submissionId: string, message: string) => ({
       sessionId: "browser",
       submissionId,
-      message,
+      ...sceneChatDraft(message, message.startsWith("“") || message.startsWith('"') ? "say" : "do"),
       mode: "chat",
       targetId: "",
-      ...(submissionId === "memory" ? { composition: [{ kind: "say", end: message.length }] } : {}),
       expectedSceneRevision: host.scene().sceneRevision,
     });
     const operation = async (id: string) => (await ok(api("GET", `/rooms/browser/operations/${id}`))).operation;
@@ -132,7 +132,12 @@ for (const rating of ["sfw", "nsfw"] as const)
       const action = rating === "sfw" ? "I knock the empty cup off the bench." : "I yank the tool from Mara's hand.";
       const first = payload("score", action);
       nextReply = () => ({
-        segments: [dialogue("Put that down. I'm going to want some space.")],
+        segments: [
+          narration(
+            rating === "sfw" ? "The cup hits the floor beside Mara." : "The tool slips from Mara's hand into yours.",
+          ),
+          dialogue("Put that down. I'm going to want some space."),
+        ],
         keep: [
           {
             id: "attitude",
@@ -142,7 +147,7 @@ for (const rating of ["sfw", "nsfw"] as const)
             for: ["mara"],
             about: ["player"],
             relationship: { impact: "meaningful-negative" },
-            source: [inputEvidence(action, "visible-action")],
+            source: [{ segment: "beat", perceive: { kind: "seen", by: ["mara"] } }],
           },
         ],
       });
@@ -156,7 +161,10 @@ for (const rating of ["sfw", "nsfw"] as const)
 
       const apology = "I hold out the item and offer to make things right.";
       await send("score-with-text", apology, () => ({
-        segments: [dialogue("Thank you for offering.")],
+        segments: [
+          { ...narration("You hold the item out to Mara."), actors: ["player"] },
+          dialogue("Thank you for offering."),
+        ],
         keep: [
           {
             class: "perspective",
@@ -165,12 +173,16 @@ for (const rating of ["sfw", "nsfw"] as const)
             for: ["mara"],
             about: ["player"],
             text: "Mara takes the offer as a first step toward putting things right.",
-            relationship: { impact: "small-positive" },
-            source: [inputEvidence(apology, "visible-action")],
+            relationship: { impact: "small-positive", romance: "grows" },
+            source: [{ segment: "beat", perceive: { kind: "seen", by: ["mara"] } }],
           },
         ],
       }));
       assert(continuityRelationships(village(), new Date().toISOString())[0].scores[0].score > score);
+      assert(
+        village().continuity.versions.some((row) => row.romanticInterest === 1),
+        "an attributed, witnessed action can change attraction",
+      );
       assert(village().continuity.versions.every((row) => row.sources.every((source) => source.kind !== "self")));
 
       const denied = await api("POST", "/rooms/zone", {
@@ -248,7 +260,7 @@ for (const rating of ["sfw", "nsfw"] as const)
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom);
       assert.match(
         host.scene().submissions.at(-1)!.acceptance.rejected[0].reason,
-        /room condition needs an actual outcome/,
+        /attempted action needs an observable result/,
       );
 
       const attempted = payload("required-room", spill);

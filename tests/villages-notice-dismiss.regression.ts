@@ -37,7 +37,7 @@ async function main() {
         episodeId: "notice-episode",
         progressProcessedAt: at,
         recordEvents: [
-          { id: noticeId, kind: "project", text: "The proposal was accepted." },
+          { id: noticeId, kind: "memory", text: "The proposal was accepted." },
           { id: "short", kind: "venue", text: "The room was opened." },
         ],
       }),

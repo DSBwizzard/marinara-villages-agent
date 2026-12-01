@@ -66,7 +66,6 @@ const episode = z
           .object({
             id,
             kind: z.enum([
-              "project",
               "access",
               "residence",
               "standing",
@@ -86,7 +85,6 @@ const episode = z
               "scene",
               "appointment",
               "meeting",
-              "venue-request",
               "mail",
             ]),
             targetId: receiptTarget,
@@ -677,6 +675,13 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       );
     }
     if (line) {
+      if (source.kind === "observation" && source.actorId)
+        memoryRequire(
+          line.performedBy === source.actorId &&
+            line.heardBy.includes(source.actorId) &&
+            source.perceptions.some((p) => p.channel === "sight"),
+          "observed action performer changed",
+        );
       memoryRequire(
         source.kind !== "speech" || (line.kind !== "narration" && source.actorId === line.speakerId),
         "segment source speaker changed",

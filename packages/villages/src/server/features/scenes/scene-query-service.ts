@@ -121,7 +121,7 @@ export function createSceneQueryService({
     scope: string,
     lines: ScenePlaybackWindow["lines"],
   ) {
-    if (scene.status !== "closed" || !lines.some((line) => line.role === "assistant")) return lines;
+    if (scene.status !== "closed" || !lines.length) return lines;
     const state = await readVillageState({ memories: true });
     if (villageWorldScope(state) !== scope) throw conflict("That Village changed. Reopen the Scene.");
     const corrections = sceneLineCorrections(state, scene.id);

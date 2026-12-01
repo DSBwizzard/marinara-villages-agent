@@ -239,7 +239,9 @@ export const SceneComposer = forwardRef<
       contentEditable={enabled}
       data-villages-scene-composer
       data-typing-mode={mode === "say" ? "Say" : "Do"}
-      data-placeholder="Use quotes for spoken words"
+      data-placeholder={
+        mode === "say" ? "Double quotes for speech, single quotes within thoughts" : "Describe what you try"
+      }
       className={`${ELEMENT_TAG}-scene-editor`}
       onClick={followCaret}
       onKeyUp={followCaret}

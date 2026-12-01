@@ -171,14 +171,14 @@ async function main() {
   );
   assert.equal(new Set(unlabeled.starterWeek!.slots.map(({ date }) => date)).size, 7);
   const seventhDay = unlabeled.starterWeek!.slots.findIndex(({ date }) => date === "2026-11-17");
-  assert.equal(unlabeled.starterWeek!.choices[seventhDay]?.activity, starterReply.starterDays[6]![1]![0]);
+  assert.equal(unlabeled.starterWeek!.choices[seventhDay]?.activity, "Sleeping at home");
   assert.throws(
     () =>
       parseCompactFounding(
         { ...starterReply, rest: [], starterDays: Array(7).fill(Array(8).fill(["Sleeping", 0])) },
         starterContext,
       ),
-    /Put recurring rest in the starter Agenda rest windows/,
+    /repeat|variety/i,
   );
   assert.throws(
     () => parseCompactFounding({ ...starterReply, rest: [[0, -1]] }, legacyStarterContext),

@@ -1,3 +1,4 @@
+import { sceneChatDraft } from "../helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../../scripts/test-cases.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -384,7 +385,7 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           id === "greeting"
             ? ""
             : id === "mixed-input"
-              ? '  I privately think "hidden key", then say "Good morning." *waves*\n  '
+              ? '  I privately think ‘hidden key’, then say "Good morning." *waves*\n  '
               : id === "movement-privacy"
                 ? "Bryn, could you come into the Common room?"
                 : id === "physical"
@@ -462,7 +463,7 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
               : {
                   sessionId: "browser",
                   submissionId: randomUUID(),
-                  message,
+                  ...sceneChatDraft(message),
                   mode: "chat",
                   targetId: id === "movement-privacy" ? "bryn" : "",
                   expectedSceneRevision: host.scene().sceneRevision,

@@ -1,4 +1,5 @@
-// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair
+// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
@@ -43,6 +44,11 @@ import {
   repairSceneLine,
   sceneLineCorrections,
 } from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
+import { createWeeklyAgenda } from "../packages/villages/src/server/features/residents/weekly-agenda-service.js";
+import {
+  selectActorContinuity,
+  generationActorViews,
+} from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { gmEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { assertContinuityRetention } from "../packages/villages/src/server/domain/rules/continuity-retention.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
@@ -50,6 +56,7 @@ import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zon
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { planRoutineDays } from "../packages/villages/src/server/domain/rules/resident-agenda.js";
 import {
+  weeklyChoiceBlock,
   agendaCalendar,
   agendaCoverage,
   applyWeeklyAgenda,
@@ -305,7 +312,7 @@ await runCase("weekly-agenda/return-refresh", async () => {
           sessionId: "browser",
           submissionId: randomUUID(),
           mode: "chat",
-          message: "Good morning.",
+          ...sceneChatDraft("Good morning."),
           targetId: "",
           expectedSceneRevision: host.scene().sceneRevision,
         },
@@ -851,8 +858,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
           payload: {
             sessionId: "browser",
             submissionId: randomUUID(),
-            message,
-            ...(calls > 0 ? { sayLength: message.length } : {}),
+            ...sceneChatDraft(message),
             mode: "chat",
             targetId: "",
             expectedSceneRevision: host.scene().sceneRevision,
@@ -951,7 +957,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
           payload: {
             sessionId: "browser",
             submissionId,
-            message,
+            ...sceneChatDraft(message),
             mode: "chat",
             targetId: "",
             expectedSceneRevision: host.scene().sceneRevision,
@@ -980,7 +986,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
 await runCase("weekly-agenda/composed-evidence", async () => {
   const host = await packagedSceneServer();
   const quote = "Hello Mara!";
-  const secret = "I stole the lilac key.";
+  const secret = "I imagine telling her ‘I stole the lilac key’ and keep quiet.";
   const attempt = "I pocket the brass key.";
   const inline = "Lovely morning.";
   const question = "How are you doing?";
@@ -1050,6 +1056,30 @@ await runCase("weekly-agenda/composed-evidence", async () => {
         },
       });
     const id = randomUUID();
+    for (const declaration of [
+      {},
+      { composition: [] },
+      { composition: [{ kind: "do", end: 1 }] },
+      { sayLength: -1 },
+      { composition, sayLength: 0 },
+      { composition, rememberFor: "mara" },
+    ]) {
+      const denied = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId: id,
+          expectedSceneRevision: host.scene().sceneRevision,
+          mode: "chat",
+          message,
+          ...declaration,
+        },
+      });
+      assert.equal(denied.statusCode, 400, denied.body);
+    }
+    assert.equal(calls, 0);
+    assert(!host.scene().submissions.some((row) => row.id === id));
     const first = await send(message, composition, id);
     assert.equal(first.statusCode, 200, first.body);
     assert.equal(calls, 1);
@@ -1083,8 +1113,6 @@ await runCase("weekly-agenda/composed-evidence", async () => {
 
 await runCase("weekly-agenda/held-decision", async () => {
   const host = await packagedSceneServer();
-  const persisted = host.records.get("villages-venue-visit-browser").data;
-  persisted.continuity.facts.projects = [];
   let calls = 0;
   host.model.chatComplete = async () => {
     calls++;
@@ -1259,12 +1287,23 @@ await runCase("weekly-agenda/scene-line-repair", async () => {
   };
   try {
     await request("/rooms/active");
+    const denial = "It would be a lie to say that I stole the key.";
+    const message = '"' + denial + '" I keep my suspicions to myself. "Goodbye."';
+    host.model.chatComplete = async () => ({
+      content:
+        "[mara]: Hello there.\n[keep]: " +
+        JSON.stringify({
+          for: ["mara"],
+          class: "information",
+          source: [{ input: "I stole the key", ground: { kind: "spoken", to: ["mara"] } }],
+        }),
+      finishReason: "stop",
+    });
     const turn = await request("/rooms/turn", {
       sessionId: "browser",
       submissionId: randomUUID(),
       expectedSceneRevision: host.scene().sceneRevision,
-      message: '"Hi Mara."',
-      sayLength: '"Hi Mara."'.length,
+      ...sceneChatDraft(message),
       mode: "chat",
     });
     const scope = turn.session.playback.scope;
@@ -1287,7 +1326,147 @@ await runCase("weekly-agenda/scene-line-repair", async () => {
       const window = await request("/rooms/browser/" + path + "?" + new URLSearchParams({ scope }));
       assert.equal(window.lines.find((line: { content: string }) => line.content === original)?.correction, corrected);
     }
-    assert.equal(host.calls(), 1, "Repair and playback never dispatch the GM");
+    const playerLine = page.records.find((row: { summary: string }) => row.summary === denial);
+    assert(playerLine);
+    assert(
+      !page.records.some(
+        (row: { summary: string }) => row.summary === "I stole the key" || row.summary.includes("my suspicions"),
+      ),
+    );
+    const readWorld = () => fixtureVillageState(host.records.get("villages-village").data, host.records);
+    assert(readWorld().continuity.versions.some(({ text }) => text === denial));
+    const correctedPlayer = "The player denied taking the key.";
+    const playerReview = await request("/repair/review", {
+      recordId: playerLine.id,
+      action: "correct",
+      operationId: randomUUID(),
+      values: { text: correctedPlayer },
+      knowers: [],
+      expectedRecord: playerLine.token,
+    });
+    await request("/repair/apply", { id: playerReview.id, token: playerReview.token });
+    const transcript = await request("/rooms/browser/history?" + new URLSearchParams({ scope }));
+    const playback = transcript.lines.find((row: { content: string }) => row.content === message);
+    assert(playback?.correction.includes(denial) && playback.correction.includes(correctedPlayer));
+    assert(!playback.correction.includes("Goodbye."));
+    const repaired = readWorld();
+    const holder = continuityActor(repaired, "mara")!;
+    const recalled = generationActorViews(
+      repaired.continuity,
+      repaired.episodes,
+      [holder],
+      new Date().toISOString(),
+    ).map((row) => row.version.text);
+    assert(recalled.includes(correctedPlayer));
+    assert(!recalled.includes(denial));
+  } finally {
+    await host.stop();
+  }
+});
+
+await runCase("weekly-agenda/activity-kind", () => {
+  const input = {
+    start: tomorrow,
+    end: tomorrow,
+    residents: [
+      {
+        id: "mara",
+        incarnation: "one",
+        generatedAt: at,
+        name: "Mara",
+        recent: [],
+        places: [],
+        slots: [{ date: tomorrow, part: 1, startMinute: 540, endMinute: 690 }],
+      },
+    ],
+  };
+  const planner = createWeeklyAgenda({} as Parameters<typeof createWeeklyAgenda>[0]).planner;
+  for (const [suggestion, label, nap, duration] of [
+    ["Sketch dormant trees", "Sketch dormant trees", false, 150],
+    ["Study how birds sleep", "Study how birds sleep", false, 150],
+    ["Napping", "Napping", false, 150],
+    [{ kind: "break", label: "Listen to sleepy birds", minutes: 30 }, "Listen to sleepy birds", false, 30],
+    [{ kind: "nap", label: "Under the willow", minutes: 45 }, "Under the willow", true, 45],
+  ] as const) {
+    const result = planner.recoverSavedResult(input, [
+      {
+        key: "weekly-agenda-v8",
+        status: "completed",
+        response: { content: JSON.stringify({ plans: { "1-1": [suggestion] } }), finishReason: "stop" },
+      },
+    ] as Parameters<typeof planner.recoverSavedResult>[1]);
+    const choice = result?.choices[0]?.[0];
+    assert(choice, label);
+    const block = weeklyChoiceBlock(choice, 540, 690);
+    assert.deepEqual(
+      [block.activity, block.purpose, block.restKind, block.endMinute - block.startMinute],
+      [label, nap ? "rest" : "ordinary", nap ? "nap" : undefined, duration],
+    );
+  }
+});
+await runCase("weekly-agenda/full-memory", async () => {
+  const host = await packagedSceneServer({ rawCompletion: true });
+  const opening = "Mara ".repeat(240).trimEnd() + ".";
+  const answer = "Several reasons. ".repeat(92) + "I decline the invitation.";
+  const both = opening + "\n" + answer;
+  const input = '"' + opening + '"';
+  const response =
+    "[mara]: " +
+    answer +
+    "\n[keep]: " +
+    JSON.stringify({
+      for: ["mara", "player"],
+      class: "information",
+      source: [{ segment: 1 }, { input: "Mara", occurrence: 1, ground: { kind: "spoken", to: ["mara"] } }],
+    });
+  let calls = 0;
+  host.model.chatComplete = async () => {
+    calls++;
+    return { content: response, finishReason: "stop" };
+  };
+  try {
+    await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    const id = randomUUID();
+    const sent = await host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/turn",
+      payload: {
+        sessionId: "browser",
+        submissionId: id,
+        expectedSceneRevision: host.scene().sceneRevision,
+        mode: "chat",
+        ...sceneChatDraft(input),
+      },
+    });
+    assert.equal(sent.statusCode, 200, sent.body);
+    assert.deepEqual(host.scene().submissions.at(-1)?.acceptance.rejected, []);
+    const cold = await packagedSceneServer({ records: structuredClone(host.records) });
+    try {
+      const world = fixtureVillageState(cold.records.get("villages-village").data, cold.records);
+      assertContinuityRetention(world.continuity, world.episodes);
+      const mara = continuityActor(world, "mara")!;
+      const versions = world.continuity.versions.filter((v) => v.text === both);
+      assert.equal(versions.length, 2);
+      assert(Buffer.byteLength(both) > 2400);
+      const select = (bytes: number) =>
+        selectActorContinuity(world.continuity, world.episodes, [mara], new Date().toISOString(), {
+          query: "invitation",
+          bytes,
+          requiredIds: [],
+          identity: (id) => continuityActor(world, id),
+        });
+      const row = select(10000).packet.entries.find((v) => v.text === both);
+      assert.deepEqual(row?.evidence, [
+        { kind: "speech", by: "player" },
+        { kind: "speech", by: "mara" },
+      ]);
+      const tight = select(700).packet;
+      assert(!tight.entries.some((v) => v.id === row?.id));
+      assert(!JSON.stringify(tight).includes("Several reasons"));
+      assert.equal(calls, 1);
+    } finally {
+      await cold.stop();
+    }
   } finally {
     await host.stop();
   }

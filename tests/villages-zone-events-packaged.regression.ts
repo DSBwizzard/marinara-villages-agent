@@ -25,7 +25,7 @@ import {
 } from "../packages/villages/src/server/features/scenes/scene-terminal.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
-import { sceneFixtureText } from "./helpers/tagged-scene.fixture.js";
+import { sceneChatDraft, sceneFixtureText } from "./helpers/tagged-scene.fixture.js";
 import {
   authorSceneFixture,
   authorVillageFixture,
@@ -349,7 +349,7 @@ async function setSpontaneousEvents(value: boolean) {
 const submit = (id: string, message = "I watch the water.") => ({
   sessionId: sceneId,
   submissionId: id,
-  message,
+  ...sceneChatDraft(message),
   mode: "chat",
   targetId: "",
   expectedSceneRevision: savedScene().sceneRevision,
@@ -358,7 +358,9 @@ const provide = (raw: object) => (answer = { content: JSON.stringify(raw), finis
 async function turn(id: string, raw: object, message?: string, contacted?: string) {
   const payload = {
     ...submit(id, message),
-    ...(contacted ? { mode: "contact", contact: { kind: "call", boundaryZoneId: contacted } } : {}),
+    ...(contacted
+      ? { composition: undefined, mode: "contact", contact: { kind: "call", boundaryZoneId: contacted } }
+      : {}),
   };
   provide(raw);
   const before = completions;
@@ -432,7 +434,7 @@ try {
     assert.deepEqual(input.heardBy ?? [], []);
     assert.doesNotMatch(JSON.stringify(response), /"readset"|"grounding"|"checkpoints"|"attempts"/);
   }
-  await request("/rooms/turn", { ...submit("mixed"), message: original + " changed" }, 409);
+  await request("/rooms/turn", submit("mixed", original + " changed"), 409);
   const gathering = clone(records);
   const openingRecord = initialOpening(["aqua", "feddy"], placeId, "founding");
   openingRecord.gatheringSceneId = sceneId;
@@ -443,6 +445,7 @@ try {
   provide({ segments: [{ kind: "dialogue", speakerId: "aqua", text: "I am here." }] });
   const contact = {
     ...submit("contact", contactMessage),
+    composition: undefined,
     mode: "contact",
     contact: { boundaryZoneId: "kitchen" },
   };
@@ -598,7 +601,7 @@ try {
     const payload = {
       sessionId: entranceId,
       submissionId,
-      message,
+      ...(contact ? { message: message } : sceneChatDraft(message)),
       mode: contact ? "contact" : "chat",
       expectedSceneRevision: current.sceneRevision,
       ...(current.operation?.kind === "turn" && current.operation.status !== "running"
@@ -1028,7 +1031,7 @@ try {
       submissionId: "first-gathering-response",
       mode: "chat",
       targetId: "aqua",
-      message: '"Where do you want the plates?"',
+      ...sceneChatDraft('"Where do you want the plates?"'),
     })
   ).session;
   assert.equal(answered.lines.at(-1)?.content, "Two by the window, please.");

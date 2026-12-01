@@ -1038,7 +1038,7 @@ await runCase("episodes/repeated-correction", async () => {
     state,
     {
       id: "roof-completed",
-      kind: "project",
+      kind: "structure",
       targetId: "roof",
       revision: 1,
       text: "The roof repairs were completed.",

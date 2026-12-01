@@ -29,7 +29,6 @@ export type AcceptedEpisode = {
   commandReceipts: {
     id: string;
     kind:
-      | "project"
       | "access"
       | "residence"
       | "standing"
@@ -49,7 +48,6 @@ export type AcceptedEpisode = {
       | "scene"
       | "appointment"
       | "meeting"
-      | "venue-request"
       | "mail";
     targetId: string;
     revision: number;

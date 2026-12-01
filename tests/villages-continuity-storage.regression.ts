@@ -261,7 +261,7 @@ await runCase("continuity-storage/native-replay", async () => {
   await f.seed();
   const receipt = {
     id: "project-complete:roof",
-    kind: "project" as const,
+    kind: "structure" as const,
     targetId: "roof",
     revision: 1,
     text: "The roof repairs were completed.",

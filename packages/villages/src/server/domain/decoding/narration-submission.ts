@@ -18,7 +18,7 @@ const id = z.string().min(1).max(200),
 export const sceneNoticeSchema = z
   .object({
     id,
-    kind: z.enum(["memory", "wish", "venue", "request", "project", "relationship-up", "relationship-down"]),
+    kind: z.enum(["memory", "wish", "venue", "request", "relationship-up", "relationship-down"]),
     text: z.string().min(1).max(4000),
     detail: z.string().max(4000).optional(),
     travel: z

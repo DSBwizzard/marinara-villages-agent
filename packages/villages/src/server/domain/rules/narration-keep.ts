@@ -8,7 +8,7 @@ import type {
 import type { NarrationReadset } from "../models/narration-model.js";
 import {
   actorContinuityEvidence,
-  CONTINUITY_TEXT_BYTES,
+  observedMemorySources,
   continuityHolderKey,
   ownedContinuityClass,
 } from "./continuity.js";
@@ -217,26 +217,29 @@ export function prepareContinuityKeep(
     !proposal.closeOffer &&
     (learning ||
       (["information", "experience"].includes(sourceOwner.class) &&
-        (!proposal.replace || typeof proposal.text === "string")));
-  const exactText = exactObservedMemory
-    ? [
-        ...new Set(
-          sources.flatMap((source) => {
-            if (!["speech", "written", "observation", "native"].includes(source.kind)) return [];
-            const views = holders.map((holder) =>
-              holder.kind === "actor" ? actorContinuityEvidence(source, holder.id).excerpt : "",
-            );
-            const shared = views[0];
-            return shared?.trim() && views.every((entry) => entry === shared) ? [shared] : [];
-          }),
-        ),
-      ].join("\n")
+        (!proposal.replace ||
+          typeof proposal.text === "string" ||
+          (proposal.retire === undefined && proposal.text !== null && proposal.current === undefined))));
+  // Within each witnessed exchange, preserve the order of the actual speech and actions.
+  if (exactObservedMemory && sources.every((source) => source.episodeId === sources[0].episodeId && source.moment)) {
+    const position = (source: ContinuityEvidence) => source.moment!.index * 2 + Number(source.moment!.side === "after");
+    sources.sort((a, b) => position(a) - position(b) || (a.range?.start ?? 0) - (b.range?.start ?? 0));
+  }
+  const observedText = exactObservedMemory
+    ? observedMemorySources(sources)
+        .map((source) => {
+          const views = holders.map((holder) =>
+            holder.kind === "actor" ? actorContinuityEvidence(source, holder.id).excerpt : "",
+          );
+          memoryRequire(
+            views[0]?.trim() && views.every((entry) => entry === views[0]),
+            "a Memory needs shared observed evidence",
+          );
+          return views[0];
+        })
+        .join("\n")
     : undefined;
-  if (exactObservedMemory) memoryRequire(exactText, "a Memory needs exact observed evidence");
-  const bytes = exactText ? Buffer.from(exactText) : undefined;
-  let end = bytes ? Math.min(bytes.length, CONTINUITY_TEXT_BYTES) : 0;
-  while (bytes && end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
-  const observedText = bytes?.subarray(0, end).toString("utf8").trimEnd();
+  if (exactObservedMemory) memoryRequire(observedText, "a Memory needs exact observed evidence");
   const speaker = holders[0];
   const dialogueOwner =
     sourceContext.ordinaryDialogue &&

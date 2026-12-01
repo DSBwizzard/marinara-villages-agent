@@ -7,6 +7,8 @@ import {
   continuityOfferSource,
   ownedContinuityClass,
   relationshipKey,
+  completeObservedMeaning,
+  OBSERVED_MEMORY_BYTES,
   CONTINUITY_TEXT_BYTES,
   ROOM_CONTINUITY_TEXT_BYTES,
 } from "../rules/continuity.js";
@@ -51,7 +53,7 @@ export const continuityEvidenceSchema = z
       .strict()
       .optional(),
     positions: z.record(z.string(), z.string()).optional(),
-    excerpt: text(ROOM_CONTINUITY_TEXT_BYTES),
+    excerpt: text(OBSERVED_MEMORY_BYTES),
     kind: z.enum(["speech", "written", "observation", "self", "private", "native", "context", "knowledge"]),
     actorId: id.optional(),
     perceptions: z
@@ -60,7 +62,7 @@ export const continuityEvidenceSchema = z
           .object({
             actorId: id,
             channel: z.enum(["words", "sight", "sound-only", "private"]),
-            text: text(ROOM_CONTINUITY_TEXT_BYTES),
+            text: text(OBSERVED_MEMORY_BYTES),
           })
           .strict(),
       )
@@ -72,6 +74,9 @@ export const continuityEvidenceSchema = z
   .strict()
   .refine(
     (value) =>
+      (value.kind === "knowledge" ||
+        (Buffer.byteLength(value.excerpt) <= ROOM_CONTINUITY_TEXT_BYTES &&
+          value.perceptions.every((row) => Buffer.byteLength(row.text) <= ROOM_CONTINUITY_TEXT_BYTES))) &&
       (!["native", "written"].includes(value.kind) || Boolean(value.committedReceiptId)) &&
       (value.kind !== "context" || !value.perceptions.length) &&
       (!value.act || value.kind === "speech" || value.kind === "written"),
@@ -99,7 +104,7 @@ const version = z
     id,
     rootId: id,
     createdRevision: revision.min(1),
-    text: text(ROOM_CONTINUITY_TEXT_BYTES),
+    text: text(OBSERVED_MEMORY_BYTES),
     class: z.enum(["experience", "information", "perspective", "desire", "motivation", "commitment", "open-matter"]),
     agenda: savedAgendaEvidence.optional(),
     relationshipScore: z.number().int().min(-100).max(100).optional(),
@@ -134,12 +139,23 @@ const version = z
   })
   .strict()
   .refine(
-    (value) => value.room || completeNativeMeaning(value) || Buffer.byteLength(value.text) <= CONTINUITY_TEXT_BYTES,
+    (value) =>
+      ((value.room || completeNativeMeaning(value)) && Buffer.byteLength(value.text) <= ROOM_CONTINUITY_TEXT_BYTES) ||
+      completeObservedMeaning(value.class, value.text, value.sources) ||
+      Buffer.byteLength(value.text) <= CONTINUITY_TEXT_BYTES,
   )
   .refine((value) =>
     value.administrative ? value.sources.length === 0 && value.administrative.at >= value.at : value.sources.length > 0,
   )
-  .refine((value) => Buffer.byteLength(JSON.stringify(value)) <= (completeNativeMeaning(value) ? 65536 : 32768));
+  .refine(
+    (value) =>
+      Buffer.byteLength(JSON.stringify(value)) <=
+      (completeNativeMeaning(value)
+        ? 65536
+        : completeObservedMeaning(value.class, value.text, value.sources)
+          ? OBSERVED_MEMORY_BYTES * 18 + 32768
+          : 32768),
+  );
 const record = z
   .object({
     id,

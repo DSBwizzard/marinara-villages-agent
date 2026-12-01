@@ -1,4 +1,5 @@
 // Test cases: scene-prefix/current-native-context
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -139,7 +140,7 @@ await runCase("scene-prefix/current-native-context", async () => {
           payload: {
             sessionId: "browser",
             submissionId: "f1111111-1111-4111-8111-111111111111",
-            message: "Hello.",
+            ...sceneChatDraft("Hello."),
             mode: "chat",
             targetId: "",
             expectedSceneRevision: host.scene().sceneRevision,
@@ -192,7 +193,7 @@ await runCase("scene-prefix/current-native-context", async () => {
           payload: {
             sessionId: "browser",
             submissionId,
-            message,
+            ...sceneChatDraft(message),
             mode: "chat",
             targetId: "",
             expectedSceneRevision: group.scene().sceneRevision,

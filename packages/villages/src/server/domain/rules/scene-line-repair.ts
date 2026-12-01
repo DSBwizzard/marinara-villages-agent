@@ -1,15 +1,46 @@
 import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { VillageState } from "../models/world.js";
 import { continuityActor } from "./continuity-actors.js";
-import { continuityHolderKey, protectContinuity } from "./continuity.js";
-import { episodeUnit } from "../decoding/episode-codec.js";
+import { continuityHolderKey, continuitySourceUnit, protectContinuity } from "./continuity.js";
+import { sceneInputLineId } from "./scene-input.js";
 import { episodeSpeechEvidence } from "./episode-sources.js";
 import { badRequest, notFound } from "./errors.js";
 import { memoryHash } from "./memory-integrity.js";
 import { addRepairMemory } from "./repair-memory.js";
 
+function playerUtterances(episode: AcceptedEpisode) {
+  const seen = new Set<string>();
+  return episode.grounding.filter((source) => {
+    if (
+      source.unitId !== "input" ||
+      source.actorId !== "player" ||
+      source.kind !== "speech" ||
+      !source.range ||
+      !source.perceptions.some((p) => p.actorId === "player" && p.channel === "words")
+    )
+      return false;
+    const unit = continuitySourceUnit(source);
+    if (seen.has(unit)) return false;
+    seen.add(unit);
+    return true;
+  });
+}
+
+function spokenLines(episode: AcceptedEpisode) {
+  return [
+    ...episode.segments.flatMap(({ id, name, content }) => {
+      const source = episodeSpeechEvidence(episode, id);
+      return source?.perceptions.some((row) => row.actorId === "player" && row.channel === "words")
+        ? [{ id, name, content, source }]
+        : [];
+    }),
+    ...playerUtterances(episode).map((source) => ({ id: source.id, name: "You", content: source.excerpt, source })),
+  ];
+}
+
 const repairSource = (episode: AcceptedEpisode, lineId: string) => {
-  const speech = episodeSpeechEvidence(episode, lineId);
+  const speech =
+    episodeSpeechEvidence(episode, lineId) ?? playerUtterances(episode).find((source) => source.id === lineId);
   return speech?.perceptions.some((row) => row.actorId === "player" && row.channel === "words") ? speech : undefined;
 };
 
@@ -28,14 +59,21 @@ export function sceneLineCorrections(state: VillageState, sceneId: string, episo
       !episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
     )
       continue;
-    for (const line of episode.segments) {
+    for (const line of spokenLines(episode)) {
       const identity = repairIdentity(episode, line.id, player);
       const rootId = state.continuity.receipts[identity]?.roots[0];
       if (!rootId) continue;
       const versionId = state.continuity.records.find((row) => row.id === rootId)?.protection[holderKey]?.repair
         ?.versionId;
       const version = state.continuity.versions.find((row) => row.id === versionId);
-      if (version) result.set(line.id, version.text);
+      if (version) {
+        result.set(line.id, version.text);
+        if (episode.sceneId && line.source.unitId === "input") {
+          const key = sceneInputLineId(episode.sceneId, episode.submissionId);
+          const note = "“" + line.content + "” — " + version.text;
+          result.set(key, [result.get(key), note].filter(Boolean).join("\n"));
+        }
+      }
     }
   }
   return result;
@@ -48,9 +86,11 @@ export function repairableSceneLines(state: VillageState, sceneId: string, episo
   return episodes.flatMap((episode) =>
     episode.sceneId === sceneId &&
     episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
-      ? episode.segments.flatMap((line) =>
-          repairSource(episode, line.id) ? [{ episode, line, correction: corrections.get(line.id) ?? "" }] : [],
-        )
+      ? spokenLines(episode).map(({ id, name, content }) => ({
+          episode,
+          line: { id, name, content },
+          correction: corrections.get(id) ?? "",
+        }))
       : [],
   );
 }
@@ -70,7 +110,7 @@ export function repairSceneLine(state: VillageState, target: string, text: strin
     throw notFound("That Scene line is unavailable.");
   if (!text.trim()) throw badRequest("Enter a short historical correction.");
   const correction = text.trim();
-  const evidence = episodeUnit(episode, lineId);
+  const evidence = continuitySourceUnit(source);
   for (const actor of episode.actors) {
     const holder = continuityActor(state, actor.id);
     if (

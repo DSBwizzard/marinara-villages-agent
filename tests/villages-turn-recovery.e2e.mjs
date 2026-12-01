@@ -123,7 +123,7 @@ await withBrowser(browser, async () => {
           id: "submission",
           status: mode === "retired-unknown" ? "interrupted" : "complete",
           terminal: true,
-          recordEvents: [{ id: "notice", kind: "project", text: "Project updated" }],
+          recordEvents: [{ id: "notice", kind: "memory", text: "Memory saved" }],
           ...(mode === "retired-unknown" ? { error: "The request outcome is unavailable." } : {}),
         };
         scene.submissions = [];

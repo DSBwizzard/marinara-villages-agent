@@ -1,4 +1,5 @@
 // Test cases: scene-retry/refusal, scene-retry/repeated, scene-retry/shorter, scene-retry/failure, scene-retry/startup, scene-retry/continue-after-interruption, scene-retry/failure-race, scene-retry/settlement-ack, scene-retry/memory, scene-retry/wish, scene-retry/relationship, scene-retry/unrelated-place, scene-retry/unrelated-mail, scene-retry/unrelated-during-generation, scene-retry/history-changed, scene-retry/history-race, scene-retry/legacy, scene-retry/stale-token, scene-retry/inactive, scene-retry/attendance, scene-retry/offstage-attendance, scene-retry/malformed, scene-retry/native-alternate, scene-retry/duplicate, scene-retry/journal-village, scene-retry/journal-scene, scene-retry/lost-ack, scene-retry/cleanup, scene-retry/wish-follow, scene-retry/fitted-knowledge, scene-retry/missing-base, scene-retry/before-journal, scene-retry/checkpoint, scene-retry/appointment
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -99,7 +100,7 @@ async function fixture() {
     // This suite exercises the alternate-reply feature for existing saved requests.
     const submissionId = randomUUID();
     const attemptId = randomUUID();
-    const input = { message, mode: "chat", targetId: "" };
+    const input = { message, mode: "chat", targetId: "", composition: sceneChatDraft(message).composition };
     const existing = host.scene().operation;
     if (existing?.kind !== "retry" || existing.status !== "interrupted")
       editFixtureScene(host.records.get("villages-venue-visit-browser"), host.records, (saved) => {
@@ -297,7 +298,7 @@ await test("startup", async (f) => {
         sessionId: "browser",
         submissionId: randomUUID(),
         mode: "chat",
-        message: "Let's keep talking.",
+        ...sceneChatDraft("Let's keep talking."),
         expectedSceneRevision: scene.sceneRevision,
       },
     });
@@ -323,7 +324,7 @@ await test("continue-after-interruption", async (f) => {
       sessionId: "browser",
       submissionId: randomUUID(),
       mode: "chat",
-      message: '"Let us keep talking."',
+      ...sceneChatDraft('"Let us keep talking."'),
       expectedSceneRevision: unavailable.sceneRevision,
       ...invalid,
     });

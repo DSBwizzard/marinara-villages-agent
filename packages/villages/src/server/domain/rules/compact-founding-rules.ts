@@ -11,7 +11,7 @@ import { asRecord } from "./coerce.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
 import { generatedAgendaActivityLabel } from "./agenda-plan.js";
 import { completeAgendaWeek, workingAgendaWeek, agendaDateKey } from "./agenda-week.js";
-import { AGENDA_NAP_ACTIVITY, sleepingAgendaLabel } from "./agenda-flexibility.js";
+import { AGENDA_NAP_ACTIVITY } from "./agenda-flexibility.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import {
   AGENDA_WEEK_DAYS,
@@ -267,7 +267,7 @@ export function starterAgendaBase(payload: Record<string, unknown>, start: strin
       if (kind !== "sleep" && kind !== "nap" && kind !== "other")
         return invalid("A starter Agenda rest window needs a valid kind.");
       activity = kind === "sleep" ? "Sleeping" : kind === "nap" ? AGENDA_NAP_ACTIVITY : label;
-      if (kind !== "nap") restKind = kind;
+      restKind = kind;
       from = startMinute;
       to = endMinute;
     } else {
@@ -332,7 +332,7 @@ function parseStarterWeek(
   context: CompactFoundingContext,
   start: string,
 ): CompactFoundingResult {
-  const { agenda, restBlocks, first } = starterAgendaBase(payload, start, context.starterRestFormat);
+  const { agenda, first } = starterAgendaBase(payload, start, context.starterRestFormat);
   const invalid = invalidStarter;
   if (!Array.isArray(payload.starterDays) || payload.starterDays.length !== AGENDA_WEEK_DAYS)
     return invalid("The starter Agenda needs plans for all seven days.");
@@ -344,19 +344,14 @@ function parseStarterWeek(
     const offered = weeklyAgendaSlots(agenda, date, context.characterId ?? context.card.id).slice(0, 8);
     if (!Array.isArray(entries) || entries.length !== 8 || !offered.length)
       return invalid("Each starter Agenda day needs eight activity choices and some waking time.");
-    const wakingChoices = entries.flatMap((entry): WeeklyAgendaChoice[] => {
+    const wakingChoices = entries.map((entry): WeeklyAgendaChoice => {
       if (!Array.isArray(entry) || entry.length !== 2) return invalid("A starter Agenda activity is invalid.");
       const [label, place] = entry;
       if (!Number.isInteger(place) || place < 0 || place > context.venues.length)
         return invalid("A starter Agenda activity has an unavailable place.");
       const activity = starterActivityTitle(label);
-      if (sleepingAgendaLabel(activity)) {
-        if (!restBlocks.length) return invalid("Put recurring rest in the starter Agenda rest windows.");
-        return [];
-      }
-      return [{ activity, venueId: place === 0 ? "" : context.venues[place - 1]!.id }];
+      return { activity, venueId: place === 0 ? "" : context.venues[place - 1]!.id };
     });
-    if (!wakingChoices.length) return invalid("Each starter Agenda day needs waking activities.");
     const dayTitles = new Set<string>();
     for (const [index, slot] of offered.entries()) {
       const suggestion = wakingChoices[index];

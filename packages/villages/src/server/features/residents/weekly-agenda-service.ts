@@ -12,11 +12,7 @@ import {
   ordinaryAgendaBlocksFor,
   workingAgendaWeek,
 } from "../../domain/rules/agenda-week.js";
-import {
-  AGENDA_NAP_ACTIVITY,
-  flexibleAgendaBlock,
-  sleepingAgendaLabel,
-} from "../../domain/rules/agenda-flexibility.js";
+import { AGENDA_NAP_ACTIVITY, flexibleAgendaBlock } from "../../domain/rules/agenda-flexibility.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
 import { asRecord } from "../../domain/rules/coerce.js";
 import {
@@ -189,11 +185,11 @@ function agendaChoice(
     const { kind, minutes, label } = asRecord(row);
     if (typeof minutes !== "number" || ![30, 45, 60].includes(minutes)) return null;
     if (kind === "nap") {
-      if (!namedNaps) return { activity: AGENDA_NAP_ACTIVITY, venueId: "", maxMinutes: minutes };
+      if (!namedNaps) return { activity: AGENDA_NAP_ACTIVITY, venueId: "", maxMinutes: minutes, nap: true };
       const activity = typeof label === "string" ? label.trim() : "";
       if (!clean(activity) || activity.length > 80 || /[\r\n\u0000-\u001f]/u.test(activity)) return null;
       return {
-        activity: activity === "Sleeping" ? AGENDA_NAP_ACTIVITY : activity,
+        activity,
         venueId: "",
         maxMinutes: minutes,
         nap: true,
@@ -210,7 +206,6 @@ function agendaChoice(
     activity.length > 80 ||
     !clean(activity) ||
     /[\r\n\u0000-\u001f]/u.test(activity) ||
-    sleepingAgendaLabel(activity) ||
     !Number.isInteger(place) ||
     place < 0 ||
     place > places.length
@@ -272,7 +267,7 @@ function parseWeek(
           if (!choice) continue;
           usableToday++;
           const key = clean(choice.activity);
-          if (choice.nap || (choice.activity === AGENDA_NAP_ACTIVITY && choice.maxMinutes !== undefined)) {
+          if (choice.nap) {
             if (napPlanned) continue;
             napPlanned = true;
           } else {

@@ -42,7 +42,8 @@ function readSceneContinuity(value: unknown): SceneContinuity | undefined {
     throw conflict("This saved Scene has an unsupported or invalid captured context. Its history is preserved.");
   const decoded = coerceVillageState(
     {
-      ...facts,
+      ...Object.fromEntries(sceneContinuityFields.map((key) => [key, facts[key]])),
+      worldPlaces: facts.worldPlaces,
       version: 20,
       setupAt: raw.setupAt,
       simulatedThrough: raw.capturedAt,

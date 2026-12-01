@@ -296,20 +296,17 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
       if (mode !== "chat" && mode !== "contact") throw badRequest("Unsupported Scene action.");
       if (mode === "contact" && request.body?.contact?.delivery === "device")
         throw badRequest("Device links are not supported by Contact.");
-      const rememberFor = request.body?.rememberFor;
-      if (
-        rememberFor !== undefined &&
-        (mode !== "chat" || typeof rememberFor !== "string" || !rememberFor || rememberFor.length > 200)
-      )
-        throw badRequest("Choose a recipient for the reminder.");
+      if (request.body?.rememberFor !== undefined) throw badRequest("Use the Scene composer to send this turn.");
       const message = readMessage(request.body?.message);
       const sayLength = request.body?.sayLength;
       const composition = request.body?.composition;
-      if (sayLength !== undefined && (mode !== "chat" || rememberFor || !validSceneSayLength(message, sayLength)))
+      if (mode === "chat" && composition === undefined && sayLength === undefined)
+        throw badRequest("Choose Say or Do before sending.");
+      if (sayLength !== undefined && (mode !== "chat" || !validSceneSayLength(message, sayLength)))
         throw badRequest("The Scene draft has an invalid Say or Do section.");
       if (
         composition !== undefined &&
-        (mode !== "chat" || rememberFor || sayLength !== undefined || !validSceneComposition(message, composition))
+        (mode !== "chat" || sayLength !== undefined || !validSceneComposition(message, composition))
       )
         throw badRequest("The Scene draft has invalid Say or Do parts.");
       return await sendVenueTurn({
@@ -317,9 +314,8 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
         message,
         mode,
         targetId: typeof request.body?.targetId === "string" ? request.body.targetId : "",
-        ...(typeof rememberFor === "string" ? { rememberFor } : {}),
         ...(typeof sayLength === "number" ? { sayLength } : {}),
-        ...(Array.isArray(composition) ? { composition } : {}),
+        ...(Array.isArray(composition) ? { composition: composition.map(({ kind, end }) => ({ kind, end })) } : {}),
         ...(mode === "contact"
           ? {
               contact: {

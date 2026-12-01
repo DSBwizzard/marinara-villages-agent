@@ -96,6 +96,11 @@ export function readSceneLines(value: unknown, participantIds: ReadonlySet<strin
                   ],
                 }
               : {}),
+            ...(row.kind === "narration" &&
+            typeof row.performedBy === "string" &&
+            (row.performedBy === "player" || participantIds.has(row.performedBy))
+              ? { performedBy: row.performedBy }
+              : {}),
             ...(row.contactHidden === true ? { contactHidden: true } : {}),
             ...(row.presenceChange === true ? { presenceChange: true as const } : {}),
             ...(row.attentionEvidence === true ? { attentionEvidence: true } : {}),

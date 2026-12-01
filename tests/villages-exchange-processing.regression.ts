@@ -1,4 +1,5 @@
 // Test cases: native-exchange/before-world, native-exchange/after-world, native-exchange/before-scene, native-exchange/after-scene
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -83,7 +84,7 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
       const payload = {
         sessionId: "browser",
         submissionId: "a1111111-1111-4111-8111-111111111111",
-        message: "I ask about tea and permission.",
+        ...sceneChatDraft("I ask about tea and permission."),
         mode: "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,

@@ -18,7 +18,7 @@ function fixture() {
     { characterId: "mara", incarnation: "one", cardSnapshot: { name: "Mara" } },
   ] as VillageState["villagers"];
   function fact(id: string, witnesses = ["player"], text = id) {
-    retainNativeFact(state, { id, kind: "project", targetId: id, revision: 1, text, witnesses }, at);
+    retainNativeFact(state, { id, kind: "structure", targetId: id, revision: 1, text, witnesses }, at);
   }
   fact("public-one");
   fact("public-two");

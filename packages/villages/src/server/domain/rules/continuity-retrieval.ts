@@ -7,6 +7,8 @@ import type {
 import type { EpisodeCollection } from "../models/episode-model.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import {
+  completeObservedMeaning,
+  observedMemorySources,
   continuityHolderKey,
   continuityGuidesHolder,
   continuityProtectionUnits,
@@ -159,7 +161,11 @@ export function selectRoomContinuity(
   };
 }
 
-function actorEntry(view: ContinuityView, identity: (id: string) => { incarnation: string } | undefined) {
+function actorEntry(
+  view: ContinuityView,
+  identity: (id: string) => { incarnation: string } | undefined,
+  episodes: ReadonlyMap<string, EpisodeCollection["records"][number]>,
+) {
   const version = view.version;
   const pastSubjects = version.about
     .filter((subject) => identity(subject.id)?.incarnation !== subject.incarnation)
@@ -173,6 +179,21 @@ function actorEntry(view: ContinuityView, identity: (id: string) => { incarnatio
     for: view.holder.kind === "actor" ? view.holder.id : "",
     text: version.text,
     class: version.class,
+    ...(!view.repaired &&
+    view.holder.kind === "actor" &&
+    completeObservedMeaning(version.class, version.text, version.sources)
+      ? {
+          evidence: observedMemorySources(version.sources).map((source) => {
+            const author =
+              source.actorId && episodes.get(source.episodeId)?.actors.find((actor) => actor.id === source.actorId);
+            return {
+              kind: source.perceptions[0]?.channel === "sound-only" ? "sound-only" : source.kind,
+              ...(source.actorId ? { by: source.actorId } : {}),
+              ...(author && identity(author.id)?.incarnation !== author.incarnation ? { past: true } : {}),
+            };
+          }),
+        }
+      : {}),
     ...(view.owner ? { owner: view.owner.id } : {}),
     ...(view.owner && identity(view.owner.id)?.incarnation !== view.owner.incarnation ? { pastOwner: true } : {}),
     ...(view.current ? { current: true } : {}),
@@ -257,9 +278,10 @@ export function selectActorContinuity(
       if (!required.includes(parent)) required.push(parent);
     }
   const selected = [...required];
+  const sourceEpisodes = new Map(episodes.records.map((episode) => [episode.id, episode]));
   const packet = () => ({
     partial: selected.length < all.length,
-    entries: selected.map((view) => actorEntry(view, request.identity)),
+    entries: selected.map((view) => actorEntry(view, request.identity, sourceEpisodes)),
   });
   const size = () => Buffer.byteLength(JSON.stringify(packet()));
   memoryRequire(size() <= request.bytes, "required actor continuity does not fit before generation");

@@ -1,3 +1,4 @@
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { fixture } from "./fixtures/villages-resident-world.fixture.js";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -834,7 +835,7 @@ for (const select of [true, false]) {
     let scene = (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
     let response = await post("/rooms/turn", {
       sessionId: scene.id,
-      message: "Want to sneak into the Common with me?",
+      ...sceneChatDraft("Want to sneak into the Common with me?"),
       mode: "chat",
       submissionId: "ask",
       expectedSceneRevision: scene.sceneRevision,
@@ -966,7 +967,7 @@ for (const scenario of ["ordinary", "sneaking", "staying", "escorted"]) {
     let result = await post("/rooms/turn", {
       sessionId: scene.id,
       mode: "chat",
-      message: "Come along with me?",
+      ...sceneChatDraft("Come along with me?"),
       submissionId: "follow-me",
       expectedSceneRevision: scene.sceneRevision,
     });
