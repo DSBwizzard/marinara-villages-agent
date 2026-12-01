@@ -46,6 +46,13 @@ export const EXPLORATION_STYLES = `
 }
 @keyframes ${P}-arrival-fade { from { opacity:0; } to { opacity:1; } }
 .${P}-map-tools { position:absolute; z-index:7; left:12px; right:12px; top:12px; display:flex; gap:6px; pointer-events:none; }
+.${P}-home-map-paper > .${P}-map-scene-return {
+  position:absolute; z-index:7; top:12px; left:12px; display:inline-flex; align-items:center; gap:8px;
+  min-height:48px; padding:0 16px; border:1px solid var(--explore-ink); border-radius:var(--explore-radius);
+  background:var(--explore-selected); color:var(--explore-ink); box-shadow:0 2px 6px #11172066;
+  font:inherit; font-size:15px; font-weight:700; cursor:pointer;
+}
+.${P}-map-scene-return > span { font-size:20px; line-height:1; }
 .${P}-map-tools > * { pointer-events:auto; }
 .${P}-map-tools > button,.${P}-map-tools summary { display:flex; align-items:center; gap:8px; min-height:44px; max-width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid var(--explore-border); border-radius:var(--explore-radius); background:var(--explore-surface); color:var(--explore-text); font:inherit; font-size:13px; cursor:pointer; list-style:none; }
 .${P}-map-tools > button { min-width:0; padding-block:6px; }
@@ -112,6 +119,7 @@ export const EXPLORATION_STYLES = `
 }
 .${P}-home-full button:disabled { opacity:.5; cursor:default; }
 .${P}-home-full :is(button,input,[tabindex]):focus-visible { outline:3px solid var(--explore-selected); outline-offset:-3px; }
+.${P}-home-full .${P}-map-scene-return:focus-visible { outline-color:var(--explore-ink); outline-offset:-4px; }
 .${P}-home-full button:hover:not(:disabled) { filter:brightness(1.12); }
 
 /* Engine accent animations must not recolor map-control icons. */

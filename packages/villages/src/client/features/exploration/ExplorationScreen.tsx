@@ -34,7 +34,7 @@ export function ExplorationScreen({
   const {
     selectedMap,
     setSelectedMapId,
-    showAllMaps,
+    showAllMaps: overviewRequested,
     setShowAllMaps,
     room,
     returnToScene,
@@ -70,6 +70,8 @@ export function ExplorationScreen({
     snapshot,
     townMapImage,
   } = controller;
+  const inScene = !!room && room.status !== "closed";
+  const showAllMaps = overviewRequested && !inScene;
   const [focusSearch, setFocusSearch] = useState(false);
   const directoryVenue = useRef<string | null>(null);
   const mapChoice = useRef<HTMLButtonElement>(null);
@@ -266,11 +268,6 @@ export function ExplorationScreen({
             </svg>
             {snapshot?.mailboxUnread ? <span className={ELEMENT_TAG + "-mailbox-dot"} aria-hidden="true" /> : null}
           </button>
-          {room && room.status !== "closed" && !markerDraft ? (
-            <button type="button" className={`${ELEMENT_TAG}-button`} onClick={returnToScene}>
-              Return to Scene
-            </button>
-          ) : null}
           {placingProjectId ? (
             <button
               type="button"
@@ -349,7 +346,7 @@ export function ExplorationScreen({
               snapshot={snapshot}
               mapId={selectedMap?.id ?? ""}
               focusSearch={focusSearch}
-              inScene={!!room && room.status !== "closed"}
+              inScene={inScene}
               search={explorationSearch.places}
               onSearch={(value) => setExplorationSearch((current) => ({ ...current, places: value }))}
               onMap={async (mapId) => {
@@ -415,7 +412,11 @@ export function ExplorationScreen({
         ) : (
           <RetainedView active={!navigatorOpen || !!markerDraft || !!arrival}>
             <div className={`${ELEMENT_TAG}-home-map-paper`}>
-              {!placingProjectId && !markerDraft && !arrival ? (
+              {inScene && !markerDraft && !arrival ? (
+                <button type="button" className={`${ELEMENT_TAG}-map-scene-return`} onClick={returnToScene}>
+                  <span aria-hidden="true">←</span> Return to Scene
+                </button>
+              ) : !placingProjectId && !markerDraft && !arrival ? (
                 <div className={`${ELEMENT_TAG}-map-tools`}>
                   <button
                     type="button"
