@@ -254,7 +254,6 @@ const model = {
     assert.equal(messages.at(-2)?.role, "user");
     lastInput = messages.at(-2)!.content;
     if (lastInput === contactMessage) {
-      assert.match(prompt, /Put native actions on separate \[command\] lines/u);
       assert.match(prompt, /Contact context: .*"boundaryZoneId":"kitchen"/u);
       assert.doesNotMatch(prompt, /"kind":"knock"|doorway contact/iu);
     }

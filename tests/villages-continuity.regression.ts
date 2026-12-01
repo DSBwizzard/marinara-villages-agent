@@ -876,7 +876,7 @@ await runCase("continuity/offer-privacy", () => {
 await runCase("continuity/concealed-observations", () => {
   const rug = source("rug", "player", "The key is hidden under the rug.", "scene-1", {
     kind: "observation",
-    perceptions: ["mara", "leo"].map((actorId) => ({
+    perceptions: ["player", "mara", "leo"].map((actorId) => ({
       actorId,
       channel: "sight",
       text: "The key is hidden under the rug.",
@@ -897,8 +897,25 @@ await runCase("continuity/concealed-observations", () => {
   const id = first.records[0].id;
   const painting = source("painting", "player", "The key is moved behind the painting.", "scene-2", {
     kind: "observation",
-    perceptions: [],
+    perceptions: [{ actorId: "player", channel: "sight", text: "The key is moved behind the painting." }],
   });
+  assert.throws(
+    () =>
+      apply(
+        first,
+        {
+          id: "unseen-key",
+          holders: [room],
+          text: painting.excerpt,
+          room: { knownBy: ["player"] },
+          sourceIds: [painting.id],
+        },
+        [{ ...painting, perceptions: [] }],
+        "unseen-key",
+        "scene-2",
+      ),
+    /unwitnessed concealed knowledge/,
+  );
   const moved = apply(
     first,
     {
