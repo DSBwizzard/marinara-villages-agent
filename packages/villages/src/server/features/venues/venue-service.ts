@@ -70,7 +70,7 @@ export function createVenueCommands({
         if (!zone) throw notFound("That zone no longer exists.");
         if (
           fromObservation &&
-          (!zone.observed || (expectedContext && observedPictureKey(state, zone) !== expectedContext))
+          (!zone.observed || (expectedContext && observedPictureKey(state, venueId, zone) !== expectedContext))
         )
           throw conflict("The remembered artwork changed. Generate again.");
         const renderedContext = fromObservation ? zone.observed!.context : zonePictureContext(state, venue, zone, at);

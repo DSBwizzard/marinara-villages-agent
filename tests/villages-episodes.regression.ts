@@ -57,6 +57,11 @@ import { captureSceneLayout } from "../packages/villages/src/server/domain/rules
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
+import {
+  captureRoomObservation,
+  observedPictureKey,
+  usableRoomObservation,
+} from "../packages/villages/src/server/domain/rules/zone-observation.js";
 
 const at = "2026-11-09T12:00:00.000Z";
 const actor = (id: string): Extract<ContinuityHolder, { kind: "actor" }> => ({ kind: "actor", id, incarnation: "one" });
@@ -749,6 +754,10 @@ await runCase("episodes/generated-memory-ancestry", () => {
     generationActorViews(state.continuity, state.episodes, [leo], at).some(({ version }) => version.text === text),
   );
   const room = { kind: "room" as const, placeId: venue.id, zoneId: "parlor" };
+  const zone = venue.zones!.find(({ id }) => id === room.zoneId)!;
+  zone.observed = captureRoomObservation(state, venue, zone, at);
+  const pictureRequest = observedPictureKey(state, venue.id, zone);
+  assert(usableRoomObservation(state, venue.id, zone));
   assert(
     generationRoomViews(state.continuity, state.episodes, room, at).some(({ version }) => version.text.includes(text)),
   );
@@ -773,6 +782,9 @@ await runCase("episodes/generated-memory-ancestry", () => {
   const next = narrationContinuityContext(state, scene, venue, "after-correction", "What can I see?", at);
   assert(!next.parts.some(({ block }) => block.text.includes(text)));
   assert(next.parts.some(({ block }) => block.text.includes("A room with a bench.")));
+  assert(zone.observed.context.includes(text));
+  assert(!usableRoomObservation(state, venue.id, zone));
+  assert.notEqual(observedPictureKey(state, venue.id, zone), pictureRequest);
 });
 
 await runCase("episodes/independent-spans", async () => {

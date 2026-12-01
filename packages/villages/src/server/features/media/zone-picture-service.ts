@@ -1,4 +1,9 @@
-import { rememberZoneArtwork, observedPictureKey, zoneObservationKey } from "../../domain/rules/zone-observation.js";
+import {
+  rememberZoneArtwork,
+  observedPictureKey,
+  zoneObservationKey,
+  usableRoomObservation,
+} from "../../domain/rules/zone-observation.js";
 import { DAYTIME_IMAGE_INSTRUCTION } from "../../domain/rules/location-image-rules.js";
 import { recordLoreUse } from "../../adapters/observability/runtime-debug.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
@@ -70,12 +75,12 @@ export function createZonePictures(
     replacement?: (guard: (state: VillageState) => boolean) => Promise<string | undefined>,
     canonical?: CanonicalPicture,
   ): Promise<CanonicalPicture | undefined> {
-    const admitted = await ports.readVillageState();
+    const admitted = await ports.readVillageState({ memories: true });
     const identity = JSON.stringify([admitted.seed, admitted.foundedAt]);
     return run(
       JSON.stringify([identity, venueId, zoneId, automatic ? "auto" : replacement ? "replace" : "update"]),
       async () => {
-        const village = await ports.readVillageState();
+        const village = await ports.readVillageState({ memories: true });
         if (JSON.stringify([village.seed, village.foundedAt]) !== identity) return;
         const { venue, zone } = find(village, venueId, zoneId);
         if (
@@ -100,6 +105,11 @@ export function createZonePictures(
           !!zone.picture?.reference && zone.picture.referenceAppliedId !== zone.picture.reference.id;
         const regenerate = !!replacement || referencePending;
         const observed = automatic ? undefined : zone.observed;
+        if (!automatic && !usableRoomObservation(village, venueId, zone)) {
+          if (!canonical)
+            throw conflict("Visit this Zone again before generating artwork from its corrected description.");
+          return;
+        }
         const source = observed ? observed.image : zone.image,
           base = observed ? source : (zone.picture?.base ?? source);
         const at = villageNow().toISOString();
@@ -121,7 +131,7 @@ export function createZonePictures(
           ? !source || regenerate
             ? sceneryImageKey(village, venue, at, zone.id)
             : undefined
-          : observedPictureKey(village, zone);
+          : observedPictureKey(village, venueId, zone);
         const epoch = village.zonePictureEpoch ?? 0,
           revision = zone.pictureRevision ?? 0;
         if (
@@ -150,11 +160,11 @@ export function createZonePictures(
             found.venue &&
             (automatic
               ? zonePictureContext(state, found.venue, current, instant) === target
-              : !!current.observed && current.observed.context === target) &&
+              : usableRoomObservation(state, venueId, current) && current.observed?.context === target) &&
             (!freshContext ||
               (automatic
                 ? sceneryImageKey(state, found.venue, instant, zone.id)
-                : observedPictureKey(state, current)) === freshContext) &&
+                : observedPictureKey(state, venueId, current)) === freshContext) &&
             eligible(state, current)
             ? current
             : undefined;
@@ -208,7 +218,10 @@ export function createZonePictures(
         } catch {
           problem = "Choose an enabled image connection to update artwork.";
         }
-        // Preserve the complete before/after accounts; never truncate a physical change.
+        // Earlier artwork prose is safe to reuse only while no source corrections are recorded.
+        const priorAccount = village.continuity.records.some((record) => Object.keys(record.protection).length)
+          ? ""
+          : zonePictureBaseline(prior ?? "");
         const prompt = night
           ? [
               "Relight reference 1, the current daytime image of this exact Zone, for nighttime. Keep the identical viewpoint, geometry, architecture, furniture, possessions, colors and art style. Change only illumination, the sky or visible outdoor view through existing openings, and established lamps. Do not add windows, lamps, objects, people or passing weather. Enclosed spaces may retain their established artificial lighting. Honor the complete physical account and standing world rules.",
@@ -218,17 +231,13 @@ export function createZonePictures(
               .filter(Boolean)
               .join("\n")
           : [
-              "Edit reference 1, the latest appearance of this exact Zone. Preserve viewpoint, architecture, furniture identities, colors, fabrics and all details not contradicted by the complete target physical account. Remove things the previous account names that are absent from the target. No people. Match the existing art style. Do not add possessions from personality context.",
+              "Edit reference 1, the latest appearance of this exact Zone. Keep its viewpoint and art style. Follow the complete target physical account for architecture, furniture and possessions. No people. Do not add possessions from personality context.",
               support?.multiple && base?.id !== source?.id
                 ? "Reference 2 is the original architectural anchor; preserve later furnishings unless the target changes them."
                 : "",
               "Venue form describes the whole building. Follow explicit architectural changes in the target while preserving unrelated furnishings and details.",
-              "Previous physical account: " +
-                (prior
-                  ? zonePictureBaseline(prior)
-                    ? zonePictureBaseline(prior)
-                    : "Not recorded"
-                  : "Not recorded; preserve existing visual details unless the target contradicts them."),
+              priorAccount ? "Previous physical account: " + priorAccount : "",
+              priorAccount ? "Remove things the previous account names that are absent from the target." : "",
               "Complete target physical account: " + target,
               DAYTIME_IMAGE_INSTRUCTION,
             ]
@@ -303,7 +312,7 @@ export function createZonePictures(
           claimed = true;
         });
         if (!claimed) {
-          if (!automatic && !valid(await ports.readVillageState()))
+          if (!automatic && !valid(await ports.readVillageState({ memories: true })))
             throw conflict("The scenery changed while its image was generated. Generate again.");
           return;
         }
@@ -334,7 +343,7 @@ export function createZonePictures(
           const references = [reference.dataUrl];
           if (!night && support!.multiple && base && base.id !== source.id)
             references.push((await ports.readZonePictureReference!(base)).dataUrl);
-          if (valid(await ports.readVillageState())?.picture?.claim !== claim) return;
+          if (valid(await ports.readVillageState({ memories: true }))?.picture?.claim !== claim) return;
           let inspection: LoreInspection | undefined;
           const lore = observed
             ? ""
@@ -356,7 +365,7 @@ export function createZonePictures(
           const currentSupport = await ports.resolveVillageImageEditing!();
           if (currentSupport?.signature !== support!.signature)
             throw conflict("The image connection changed. Retry artwork deliberately.");
-          if (valid(await ports.readVillageState())?.picture?.claim !== claim) return;
+          if (valid(await ports.readVillageState({ memories: true }))?.picture?.claim !== claim) return;
           const usedLore = included ? inspectedLoreUse(inspection, "Image") : [];
           const decoded = await ports.generateVillageImage({
             loreImages: inspectedLoreImages(inspection, usedLore),
@@ -364,7 +373,7 @@ export function createZonePictures(
               const current = await ports.resolveVillageImageEditing!();
               if (
                 current?.signature !== support!.signature ||
-                valid(await ports.readVillageState())?.picture?.claim !== claim
+                valid(await ports.readVillageState({ memories: true }))?.picture?.claim !== claim
               )
                 throw conflict("The scenery or image connection changed. Retry artwork deliberately.");
               await ports.assertVenueImageAccess(venueId, zone.id, !automatic);
@@ -387,7 +396,7 @@ export function createZonePictures(
             height: Math.max(64, Math.round(reference.height * scale)),
             maxBase64Length: MAX_LOCATION_IMAGE_BASE64_LENGTH,
           });
-          if (valid(await ports.readVillageState())?.picture?.claim !== claim) return;
+          if (valid(await ports.readVillageState({ memories: true }))?.picture?.claim !== claim) return;
           const image = await ports.uploadVillageGalleryImage({
             bytes: decoded.bytes,
             mime: decoded.mime,
@@ -480,7 +489,7 @@ export function createZonePictures(
   }
   async function completeNight(venueId: string, zoneId: string, canonical?: CanonicalPicture, automatic = false) {
     if (!canonical) return;
-    const village = await ports.readVillageState();
+    const village = await ports.readVillageState({ memories: true });
     const { venue, zone } = find(village, venueId, zoneId);
     const target =
       zone && !automatic

@@ -16,6 +16,13 @@ const ratingLines = { sfw: /\bSFW: Mature themes/, nsfw: /\bNSFW: Explicit adult
 for (const rating of ["sfw", "nsfw"] as const)
   await runCase(`scene-playthrough/${rating}`, async () => {
     const host = await packagedSceneServer({
+      embeddings: {
+        spaceId: "local:Xenova/all-MiniLM-L6-v2:q8:mean:normalized:v1",
+        label: "Provider-free relevance fixture",
+        async embed(texts) {
+          return texts.map((text) => (/what kind of tea|prefer strong ginger tea/i.test(text) ? [1, 0] : [0, 1]));
+        },
+      },
       configure(world, now) {
         configureSceneCostWorld(world, now, "refusal");
         world.narrationStyle.rating = rating;

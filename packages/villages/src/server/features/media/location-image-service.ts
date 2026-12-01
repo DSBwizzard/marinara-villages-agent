@@ -1,4 +1,9 @@
-import { rememberZoneArtwork, zoneObservationKey, observedPictureKey } from "../../domain/rules/zone-observation.js";
+import {
+  rememberZoneArtwork,
+  zoneObservationKey,
+  observedPictureKey,
+  usableRoomObservation,
+} from "../../domain/rules/zone-observation.js";
 import { observeVillageClock, villageNow } from "../../adapters/time/clock-gate.js";
 import { observableRoomDescription } from "../../domain/rules/zone-picture.js";
 import { DAYTIME_IMAGE_INSTRUCTION } from "../../domain/rules/location-image-rules.js";
@@ -74,7 +79,7 @@ export function createLocationImages(ports: LocationImagePorts) {
   } = ports;
 
   async function requireVenue(venueId: string): Promise<{ village: VillageState; venue: VillageVenue }> {
-    const village = await readVillageState();
+    const village = await readVillageState({ memories: true });
     const venue = village.venues.find((entry) => entry.id === venueId);
     if (!venue) throw notFound("That place is no longer in the village.");
     return { village, venue };
@@ -97,6 +102,10 @@ export function createLocationImages(ports: LocationImagePorts) {
     }
     const targetZone = resolveVenueZone(found.venue, zoneId);
     if (!targetZone) throw conflict("Choose the exact Zone before drawing its image.");
+    if (fromObservation && !usableRoomObservation(village, venueId, targetZone)) {
+      if (onlyIfEmpty) return;
+      throw conflict("Visit this Zone again before generating artwork from its corrected description.");
+    }
     await assertVenueImageAccess(venueId, zoneId, fromObservation);
     const at = villageNow().toISOString();
     const venue = {
@@ -109,7 +118,7 @@ export function createLocationImages(ports: LocationImagePorts) {
       ? sceneryCharacterContext(village, found.venue, targetZone?.kind === "personal" ? targetZone.ownerId : "")
       : "";
     const expectedContext = fromObservation
-      ? observedPictureKey(village, targetZone)
+      ? observedPictureKey(village, venueId, targetZone)
       : sceneryImageKey(village, found.venue, at, zoneId);
     if (!(await ports.canGenerateZonePicture(venueId, targetZone.id, guard, fromObservation)))
       throw conflict("Reload this Zone before generating its artwork.");
@@ -215,7 +224,7 @@ export function createLocationImages(ports: LocationImagePorts) {
         )
       : livePrompt;
     if (onlyIfEmpty) {
-      const latest = await readVillageState();
+      const latest = await readVillageState({ memories: fromObservation });
       const latestVenue = latest.venues.find((entry) => entry.id === venueId);
       const latestZone = latestVenue && resolveVenueZone(latestVenue, zoneId);
       if (
@@ -225,7 +234,7 @@ export function createLocationImages(ports: LocationImagePorts) {
         latestZone.freezePicture ||
         latestZone.picture?.removed ||
         (fromObservation
-          ? observedPictureKey(latest, latestZone)
+          ? observedPictureKey(latest, venueId, latestZone)
           : sceneryImageKey(latest, latestVenue, villageNow().toISOString(), zoneId)) !== expectedContext
       )
         return;
@@ -239,7 +248,7 @@ export function createLocationImages(ports: LocationImagePorts) {
       loreImages: inspectedLoreImages(inspection, usedLore),
       beforeDispatch: async () => {
         await observeVillageClock();
-        const latest = await readVillageState();
+        const latest = await readVillageState({ memories: true });
         const current = latest.venues.find((entry) => entry.id === venueId);
         const zone = current && resolveVenueZone(current, zoneId);
         if (
@@ -247,7 +256,7 @@ export function createLocationImages(ports: LocationImagePorts) {
           !zone ||
           latest.seed !== village.seed ||
           (fromObservation
-            ? observedPictureKey(latest, zone)
+            ? observedPictureKey(latest, venueId, zone)
             : sceneryImageKey(latest, current, villageNow().toISOString(), zone.id)) !== expectedContext ||
           (guard && !guard(latest)) ||
           (onlyIfEmpty && (latest.automaticZonePictures === false || zone.freezePicture || zone.picture?.removed))

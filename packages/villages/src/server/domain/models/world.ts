@@ -276,6 +276,7 @@ export type VillageVenueZone = VillageVenueSpace & {
 };
 export type ZoneObservation = {
   context: string;
+  roomVersions?: string[];
   name: string;
   description: string;
   purpose?: string;

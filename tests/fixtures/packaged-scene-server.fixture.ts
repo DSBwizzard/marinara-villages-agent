@@ -21,6 +21,7 @@ export async function packagedSceneServer(
     configureScene?: (scene: VenueScene, world: ReturnType<typeof defaultVillageState>) => void;
     bundle?: string;
     records?: Map<string, any>;
+    embeddings?: import("@marinara-engine/shared").CapabilityRuntimeHost["embeddings"];
   } = {},
 ) {
   const now = new Date().toISOString();
@@ -206,6 +207,7 @@ export async function packagedSceneServer(
     },
   });
   const runtime = {
+    embeddings: options.embeddings,
     persistence: { documents },
     resources: {
       listCharacters: async () => [

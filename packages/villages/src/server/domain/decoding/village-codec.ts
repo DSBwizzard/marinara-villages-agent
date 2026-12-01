@@ -1246,6 +1246,13 @@ function readZoneObservation(value: unknown): import("../models/world.js").ZoneO
     image = coerceVenueImage(night.image);
   return {
     context: row.context,
+    ...(Array.isArray(row.roomVersions)
+      ? {
+          roomVersions: row.roomVersions.filter(
+            (id): id is string => typeof id === "string" && /^continuity-version-[a-f0-9]{32}$/u.test(id),
+          ),
+        }
+      : {}),
     name: boundText(row.name, 100),
     description: row.description,
     purpose: boundText(row.purpose, 240),

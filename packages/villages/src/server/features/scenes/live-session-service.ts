@@ -1,5 +1,5 @@
-import { captureZoneObservation } from "../../domain/rules/zone-observation.js";
-import { observableRoomDescription, zonePictureContext } from "../../domain/rules/zone-picture.js";
+import { captureRoomObservation, zoneObservationKey } from "../../domain/rules/zone-observation.js";
+import { zonePictureContext } from "../../domain/rules/zone-picture.js";
 import { findLocation, hasAssociatedNpc } from "../../domain/rules/places.js";
 import { randomUUID } from "node:crypto";
 import { observeVillageClock, villageNow } from "../../adapters/time/clock-gate.js";
@@ -486,7 +486,7 @@ export function createLiveScenes({
       (latest.operation && (latest.operation.status !== "complete" || latest.operation.error))
     )
       return;
-    const village = await readVillageState(),
+    const village = await readVillageState({ memories: true }),
       venue = findLocation(village, session.placeId);
     const zone = venue && resolveVenueZone(venue, source.id);
     const at = villageNow();
@@ -506,35 +506,36 @@ export function createLiveScenes({
     )
       return;
     const instant = at.toISOString();
-    const observed = captureZoneObservation(
-      venue,
-      zone,
-      observableRoomDescription(village, venue.id, zone.id, instant),
-    );
+    const observed = captureRoomObservation(village, venue, zone, instant);
     const place = village.worldPlaces.places[session.placeId];
     if (zone.seen && JSON.stringify(zone.observed) === JSON.stringify(observed) && (!place || place.visited)) return;
-    await mutateVillageState((state) => {
-      const current = findLocation(state, session.placeId),
-        target = current && resolveVenueZone(current, source.id);
-      if (
-        state.seed === session.villageSeed &&
-        state.setupAt === village.setupAt &&
-        current &&
-        target &&
-        access(state, current, target) &&
-        zonePictureContext(state, current, target, instant) === observed.context
-      ) {
-        target.seen = true;
-        target.observed = captureZoneObservation(current, target, observed.description);
-        const place = state.worldPlaces.places[session.placeId];
-        if (place && !place.visited) {
-          place.visited = true;
-          place.report = false;
-          place.revision++;
-          state.worldPlaces.revision++;
+    await mutateVillageState(
+      (state) => {
+        const current = findLocation(state, session.placeId),
+          target = current && resolveVenueZone(current, source.id);
+        const currentObservation = current && target && captureRoomObservation(state, current, target, instant);
+        if (
+          state.seed === session.villageSeed &&
+          state.setupAt === village.setupAt &&
+          current &&
+          target &&
+          currentObservation &&
+          access(state, current, target) &&
+          zoneObservationKey(currentObservation) === zoneObservationKey(observed)
+        ) {
+          target.seen = true;
+          target.observed = currentObservation;
+          const place = state.worldPlaces.places[session.placeId];
+          if (place && !place.visited) {
+            place.visited = true;
+            place.report = false;
+            place.revision++;
+            state.worldPlaces.revision++;
+          }
         }
-      }
-    });
+      },
+      { memories: true },
+    );
   }
 
   async function refreshLiveScene(session: VenueScene, firstAdmission: boolean): Promise<VenueScene> {
