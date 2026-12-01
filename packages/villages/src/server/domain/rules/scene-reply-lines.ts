@@ -21,7 +21,8 @@ function sceneHeader(line: string, actorIds: ReadonlySet<string>) {
   }
   const trimmed = tail.trimStart();
   const colon = trimmed.startsWith(":") || trimmed.startsWith("：");
-  if (!colon && (trimmed.startsWith("[") || (tail && tail === trimmed))) return;
+  const attachedBody = match[0].endsWith("]") && /^[\p{L}\p{N}"“‘'{]/u.test(trimmed);
+  if (!colon && (trimmed.startsWith("[") || (tail && tail === trimmed && !attachedBody))) return;
   if (!colon && !match[2] && /^narration$/iu.test(match[1])) return;
   const label = match[1].startsWith("[") ? match[1].slice(1, -1).trim() : undefined;
   let first = label === undefined ? match[1] : "[" + label.replace(/^!\s+/u, "!") + "]";

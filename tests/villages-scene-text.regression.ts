@@ -291,6 +291,7 @@ await runCase("scene-text/header-format", () => {
     assert(expected.value, header);
     const variants = [
       header + " " + body,
+      header + body,
       header + "： " + body,
       header.replace(/\[([^\]]+)\]/gu, "[ $1 ]") + ": " + body,
       "**" + header + " :** " + body,
