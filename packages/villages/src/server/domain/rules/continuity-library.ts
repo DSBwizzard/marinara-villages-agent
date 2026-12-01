@@ -43,40 +43,46 @@ import { evaluateZoneAccess, mayInvite } from "./venue-access.js";
 import { zoneClosed } from "./venue-zones.js";
 import { capturedSceneCalendar } from "./scene-calendar.js";
 import { protectedGenerationSources } from "./episodes.js";
+import { generationActorViews } from "./continuity-retrieval.js";
 
 export function continuityContextRevision(state: VillageState, actorId: string) {
   const holder = continuityActor(state, actorId),
-    key = holder && continuityHolderKey(holder);
+    key = holder && continuityHolderKey(holder),
+    protectedSources = protectedGenerationSources(state.continuity, state.episodes);
   return memoryHash([
     state.seed,
     holder,
     Object.values(state.continuity.relationshipBaselines ?? {}).filter((row) => row.owner.id === actorId),
     state.continuity.records.flatMap((record) =>
-      key && record.heads[key] ? [[record.id, record.heads[key], record.protection[key] ?? null]] : [],
+      key && record.heads[key]
+        ? [
+            [
+              record.id,
+              record.heads[key],
+              record.protection[key] ?? null,
+              ...(protectedSources.has(continuityVersionUnit(record.heads[key].versionId)) ? [true] : []),
+            ],
+          ]
+        : [],
     ),
   ]);
 }
 
 export function continuityPreparationContext(state: VillageState, actorId: string, at: string) {
   const holder = continuityActor(state, actorId);
-  const wishes = continuityWishes(state, actorId, true, at),
-    circumstances = continuityCircumstances(state, actorId, at);
-  const rows = holder ? projections(state, holder, false, at) : [];
-  const wishRoots = new Set(wishes.map((wish) => wish.wishId)),
-    circumstanceRoots = nativeCircumstanceRoots(
-      state,
-      at,
-      rows.map((row) => ({ id: row.record.id, holder: holder!, version: row.version })),
-    );
+  const rows = holder ? generationActorViews(state.continuity, state.episodes, [holder], at) : [];
+  const wishes = rows.filter(
+    (row) => row.owner?.id === actorId && row.version.class === "desire" && !row.version.parentId,
+  );
+  const circumstanceRoots = nativeCircumstanceRoots(state, at, rows);
+  const circumstances = rows.filter((row) => circumstanceRoots.has(row.id));
   return {
     fingerprint: continuityContextRevision(state, actorId),
     protectionFingerprint: continuityProtectionFingerprint(state.continuity, holder ? [holder] : []),
     protections: continuityConstraints(state.continuity, holder ? [holder] : []),
-    sources: rows
-      .filter((row) => wishRoots.has(row.record.id) || circumstanceRoots.has(row.record.id))
-      .map((row) => row.version.id),
-    wishes: wishes.map((wish) => wish.text),
-    circumstances,
+    sources: [...new Set([...wishes, ...circumstances].map((row) => row.version.id))],
+    wishes: wishes.map((row) => row.version.text),
+    circumstances: circumstances.map((row) => row.version.text),
   };
 }
 

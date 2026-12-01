@@ -830,7 +830,19 @@ await runCase("mail-continuity/scene-context", () => {
     }),
     venue,
   );
-  const context = narrationContinuityContext(f.state, scene, venue, "follow-up", "About your Saturday letter—why?", at);
+  const rankLetter = (text: string) => Number(text.includes(terms));
+  const context = narrationContinuityContext(
+    f.state,
+    scene,
+    venue,
+    "follow-up",
+    "About your Saturday letter—why?",
+    at,
+    false,
+    false,
+    undefined,
+    rankLetter,
+  );
   const fit = fittedNarrationReadset(
     f.state,
     context,
@@ -855,6 +867,10 @@ await runCase("mail-continuity/scene-context", () => {
     "replacement-follow-up",
     "About that Saturday letter.",
     at,
+    false,
+    false,
+    undefined,
+    rankLetter,
   );
   const oldLetter = replaced.parts
     .map((part) => JSON.parse(part.block.text))

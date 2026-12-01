@@ -1,5 +1,5 @@
 import type { AcceptedEpisode } from "../models/episode-model.js";
-import type { ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
+import type { ContinuityEvidence, ContinuityHolder, ContinuityVersion } from "../models/continuity-model.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { continuityHolderKey, continuitySourceUnit } from "./continuity.js";
 
@@ -7,6 +7,16 @@ export const nativeEpisodeId = (seed: string, receiptId: string) =>
   "native-" + memoryHash([seed, receiptId]).slice(0, 32);
 export const sceneEpisodeId = (seed: string, sceneId: string, operationId: string) =>
   "episode-" + memoryHash([seed, sceneId, operationId]).slice(0, 32);
+
+/** A model-authored claim can inherit any source in its fitted request, regardless of its stated owner. */
+export function retainGeneratedVersionContext(
+  dependencies: NonNullable<AcceptedEpisode["holderDependencies"]>,
+  versions: readonly ContinuityVersion[],
+  provenance: Record<string, string[]>,
+) {
+  for (const [key, sources] of Object.entries(provenance))
+    if (sources.length) for (const version of versions) (dependencies[key] ??= {})["version:" + version.id] = sources;
+}
 
 export function roomRemovalReceipt(placeId: string, zoneId: string): AcceptedEpisode["commandReceipts"][number] {
   return {

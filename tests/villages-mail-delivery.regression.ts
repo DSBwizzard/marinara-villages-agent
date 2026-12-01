@@ -671,6 +671,8 @@ await runCase("mail-delivery/history-provenance", () => {
   const f = fixture(),
     thought = scene(f, "private-narration"),
     text = "I hope to learn weaving privately.";
+  const old = "2026-10-01T12:00:00.000Z";
+  thought.acceptedAt = thought.capturedAt = old;
   thought.segments = [
     {
       id: "thought",
@@ -679,7 +681,7 @@ await runCase("mail-delivery/history-provenance", () => {
       name: "Narration",
       kind: "narration",
       content: text,
-      at,
+      at: old,
       heardBy: ["mara"],
       zoneId: "parlor",
     },
@@ -703,7 +705,7 @@ await runCase("mail-delivery/history-provenance", () => {
       seed: f.state.seed,
       episodeId: thought.id,
       operationId: thought.operationId,
-      at,
+      at: old,
       actors: thought.actors,
       sources: [source],
       supplied: [],

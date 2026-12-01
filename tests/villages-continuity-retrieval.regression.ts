@@ -197,7 +197,7 @@ await runCase("continuity-retrieval/source-terms", () => {
       text: "We discussed our weekend plans.",
       sourceIds: [source.id],
     },
-    { ...context("conversation"), sources: [source] },
+    { ...context("conversation"), at: "2026-10-01T12:00:00.000Z", sources: [source] },
   );
   const select = (collection: typeof state, holder: typeof mara, query = "bring star chart") =>
     selectActorContinuity(collection, emptyEpisodes(), [holder], at, {

@@ -12,7 +12,7 @@ import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, relationshipActors, relationshipCalendar } from "./continuity-actors.js";
 import { dueRelationshipAnswers } from "./continuity-library.js";
 import { captureContinuityContext } from "./continuity-context.js";
-import { episodeContextRooms } from "./episode-sources.js";
+import { episodeContextRooms, retainGeneratedVersionContext } from "./episode-sources.js";
 import { selectRoomContinuity } from "./continuity-retrieval.js";
 import {
   applyContinuityWrite,
@@ -452,11 +452,7 @@ function prepareResidentNarration(
     provenance,
     ...(capture.room ? { room: capture.room.holder } : {}),
   };
-  const fitted = Object.values(historical).filter(
-    (source) =>
-      source.kind === "knowledge" &&
-      (lines.length > 0 || (relationship && actors.some((actor) => actor.id === source.actorId))),
-  );
+  const fitted = Object.values(historical).filter((source) => source.kind === "knowledge");
   for (const source of fitted)
     assertContinuityKnowledge(
       state.continuity,
@@ -783,12 +779,8 @@ function prepareResidentNarration(
     )
       holderDependencies[key] = Object.fromEntries(lines.map((line) => [line.id, [...units]]));
   }
+  retainGeneratedVersionContext(holderDependencies, versions, provenance);
   for (const version of versions) {
-    for (const holder of holders.filter(
-      (holder) => holder.kind === "room" && provenance[continuityHolderKey(holder)]?.length,
-    ))
-      (holderDependencies[continuityHolderKey(holder)] ??= {})["version:" + version.id] =
-        provenance[continuityHolderKey(holder)];
     const record = continuity.records.find((record) => record.id === version.rootId)!;
     for (const head of Object.values(record.heads).filter((head) => head.versionId === version.id)) {
       const key = continuityHolderKey(head.holder);

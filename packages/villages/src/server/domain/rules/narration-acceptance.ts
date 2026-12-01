@@ -39,7 +39,12 @@ import { venueDesignHash } from "./venue-structure.js";
 import { resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import type { ContactMove } from "./venue-contact.js";
 import { contactPosition } from "./venue-contact.js";
-import { episodeContextActors, episodeContextRooms, sceneEpisodeId } from "./episode-sources.js";
+import {
+  episodeContextActors,
+  episodeContextRooms,
+  retainGeneratedVersionContext,
+  sceneEpisodeId,
+} from "./episode-sources.js";
 import { activeNarrativeConditions } from "./narrative-environment.js";
 import {
   applySceneAppointment,
@@ -1099,12 +1104,8 @@ export function acceptNarrationContinuity(
       }),
     );
   }
+  retainGeneratedVersionContext(holderDependencies, versions, provenance);
   for (const version of versions) {
-    for (const holder of holders.filter(
-      (holder) => holder.kind === "room" && provenance[continuityHolderKey(holder)]?.length,
-    ))
-      (holderDependencies[continuityHolderKey(holder)] ??= {})["version:" + version.id] =
-        provenance[continuityHolderKey(holder)];
     const record = continuity.records.find((record) => record.id === version.rootId)!;
     for (const head of Object.values(record.heads).filter((head) => head.versionId === version.id)) {
       const key = continuityHolderKey(head.holder),

@@ -26,7 +26,7 @@ import { applySceneAppointment, assertFreshAppointmentDecision, cloneAppointment
 import { readContinuityProposal, readNarrationEffectHeader } from "./narration-contract.js";
 import { selectSceneEffects, type SceneEffectResult } from "./scene-acceptance.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
-import { episodeContextActors, episodeContextRooms } from "./episode-sources.js";
+import { episodeContextActors, episodeContextRooms, retainGeneratedVersionContext } from "./episode-sources.js";
 
 export type MailPublication = MailContinuityPlan & {
   mail: MailIdentity;
@@ -347,10 +347,8 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
         ? { ["mail:" + receipt.mail!.sourceHash]: admission.provenance?.[continuityHolderKey(room)] ?? [] }
         : {}),
     };
+  retainGeneratedVersionContext(holderDependencies, versions, admission.provenance ?? {});
   for (const version of versions) {
-    for (const room of contexts.filter((holder) => holder.kind === "room"))
-      (holderDependencies[continuityHolderKey(room)] ??= {})["version:" + version.id] =
-        admission.provenance?.[continuityHolderKey(room)] ?? [];
     const record = continuity.records.find((row) => row.id === version.rootId)!;
     for (const head of Object.values(record.heads).filter((head) => head.versionId === version.id)) {
       const key = continuityHolderKey(head.holder);

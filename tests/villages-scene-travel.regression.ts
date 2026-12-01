@@ -741,8 +741,7 @@ await runCase("scene-travel/local-permission", async () => {
                 ? `Narration: A breeze stirs the grass.\n[action ${option}] [whisper leo]: Yes, go take a look at the Airstrip.`
                 : [
                     "Narration: A breeze stirs the grass.",
-                    "[!mara]: Yes, go take a look at the Airstrip.",
-                    "[visit]: " + (mode === "unlisted" ? 12 : option),
+                    `[action ${mode === "unlisted" ? 99 : option}]: Yes, go take a look at the Airstrip.`,
                   ].join("\n"),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
@@ -759,11 +758,8 @@ await runCase("scene-travel/local-permission", async () => {
       };
       const response = await host.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload: input });
       if (mode === "unlisted" || mode === "whisper") {
-        assert.equal(response.statusCode, 200, response.body);
-        assert.deepEqual(
-          response.json().session.lines.map((line: { content: string }) => line.content),
-          ["A breeze stirs the grass."],
-        );
+        assert.equal(response.statusCode, 502, response.body);
+        assert(!response.body.includes("Yes, go take a look at the Airstrip."));
         const world = await createVillageRepository(() => host.documents as never).readAuthority();
         assert.equal(world.venues[0].access!.permissions.length, 0);
         continue;
@@ -871,18 +867,12 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     assert.equal(initial.statusCode, 200, initial.body);
     assert.deepEqual(initial.json().session.activeIds, []);
     const declined = await send("invalid-doorway-invitation");
-    assert.equal(declined.statusCode, 200, declined.body);
-    assert.deepEqual(
-      declined.json().session.lines.map((line: { content: string }) => line.content),
-      ["Water drips from the eaves."],
-    );
+    assert.equal(declined.statusCode, 502, declined.body);
+    assert(!declined.body.includes("Come into the Common room."));
     assert.deepEqual((await world()).venues[0].access!.permissions, []);
     const unheard = await send("unheard-doorway-invitation");
-    assert.equal(unheard.statusCode, 200, unheard.body);
-    assert.deepEqual(
-      unheard.json().session.lines.map((line: { content: string }) => line.content),
-      ["Water drips from the eaves."],
-    );
+    assert.equal(unheard.statusCode, 502, unheard.body);
+    assert(!unheard.body.includes("Come into the Common room."));
     assert.deepEqual((await world()).venues[0].access!.permissions, []);
     const silent = await send("unheard-doorway-dialogue");
     assert.equal(silent.statusCode, 502, silent.body);
@@ -896,10 +886,9 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     assert.equal(spoken.statusCode, 200, spoken.body);
     assert.equal(spoken.json().session.zoneId, "exterior");
     const saved = (await world()).venues[0];
-    const room = saved.zones!.find(({ id }) => id === "common")!.name;
     assert.deepEqual(
       spoken.json().session.lines.map(({ content }: { content: string }) => content),
-      [`You can visit ${room} after hours.`],
+      ["Come into the Common room."],
     );
     assert.equal(saved.access!.permissions[0]?.outsideHours, true);
     assert.equal((await send("valid-doorway-invitation", invitation)).statusCode, 200);

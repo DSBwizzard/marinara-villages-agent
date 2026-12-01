@@ -1,6 +1,6 @@
 import { readPlayerIdentity } from "../../domain/rules/player-identity.js";
 import { venueResidentIds } from "../../domain/rules/venue-model.js";
-import { continuityContextRevision } from "../../domain/rules/continuity-library.js";
+import { continuityContextRevision, continuityPreparationContext } from "../../domain/rules/continuity-library.js";
 import { admissionLoreContext } from "../../../shared/helpers/resident-admission.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { readEffectiveVillagerCard } from "../../adapters/engine/catalog.js";
@@ -137,12 +137,13 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     const agendaSetting = village.setting;
     await reportFoundingProgress(village.seed, { stage: "lore" }, characterId);
     let loreInspection: LoreInspection | undefined;
+    const continuity = continuityPreparationContext(village, characterId, villageNow().toISOString());
     const context = {
       continuity: {
-        fingerprint: continuityContextRevision(village, characterId),
-        sources: [],
-        protectionFingerprint: "",
-        protections: [],
+        fingerprint: continuity.fingerprint,
+        sources: continuity.sources,
+        protectionFingerprint: continuity.protectionFingerprint,
+        protections: continuity.protections,
       },
       ...(villager.identityDescription && !villager.identityDescription.initialGenerationComplete
         ? { identityDescriptionRevision: villager.identityDescription.revision }
@@ -151,7 +152,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       characterId,
       sourceRevision: foundingTaskRevision(village, characterId, "routine"),
       circumstances: {
-        worldFacts: [],
+        worldFacts: continuity.circumstances,
         worldRules: village.worldRules,
       },
       playerBackground: village.playerBackground,
@@ -164,7 +165,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
         const home = village.venues.find((venue) => venueResidentIds(venue).includes(characterId));
         return home ? [home.name, home.form].filter(Boolean).join("; ") : "";
       })(),
-      wishes: [],
+      wishes: continuity.wishes,
       lore: await readVillageLore(
         village.selectedLorebookIds,
         [

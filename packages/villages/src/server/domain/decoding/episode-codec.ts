@@ -834,11 +834,14 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
           .filter((receipt) => receipt.mail?.phase === "written" && receipt.mail.from.id !== "player")
           .map((receipt) => "mail:" + receipt.mail!.sourceHash),
       ];
+      const contextualUnits = [...generatedUnits, ...value.continuityVersionIds.map((id) => "version:" + id)];
       memoryRequire(
-        generatedUnits.length > 0 &&
-          Object.keys(dependencies).every((unit) => generatedUnits.includes(unit)) &&
+        Object.keys(dependencies).length > 0 &&
+          Object.entries(dependencies).every(
+            ([unit, sources]) => contextualUnits.includes(unit) && sources.length > 0,
+          ) &&
           generatedUnits.every((unit) => dependencies[unit]?.length),
-        "private reference provenance must cover generated segments only",
+        "private reference provenance must cover generated outputs only",
       );
     }
     if (contextRooms.some((room) => continuityHolderKey(room) === key)) {

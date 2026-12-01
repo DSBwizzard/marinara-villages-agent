@@ -159,7 +159,14 @@ await runCase("npc-admission/tagged-turn", () => {
     const raw = decodeTaggedSceneReply(content, readset).value;
     assert(raw);
     const publication = { raw, readset, responseDigest: memoryHash(content) };
+    const prior = memoryHash(f.state);
     const result = acceptNarration(f.state, publication, "tagged", at);
+    if (!admitted) {
+      assert(result.held);
+      assert.equal(result.episode, undefined);
+      assert.equal(memoryHash(f.state), prior);
+      continue;
+    }
     assert(!result.held, JSON.stringify(result.rejected));
     const episode = readAcceptedEpisode(result.episode!, f.state.seed);
     assert.equal(

@@ -25,11 +25,11 @@ const state = coerceVillageState({
 assert.equal(state.playerBackground, "At founding I held the crown.");
 const context = renderPlayerBackgroundContext(state);
 assert.match(context, /later established events/i);
-assert.match(context, /does not imply an official title/i);
+assert.match(context, /grant no title/i);
 assert.match(context, /consent/);
 assert.doesNotMatch(context, /has a recognized community role|fixed at founding/);
 assert.doesNotMatch(renderPlayerBackgroundContext({}), /oversees major changes/);
-assert.match(renderPlayerBackgroundContext({}), /explicit choice/);
+assert.match(renderPlayerBackgroundContext({}), /never invent player words, decisions/i);
 const prompt = await currentScenePrompt(
   state,
   readVillagerCard({ id: "mara", data: { name: "Mara", description: "A patient guard." } } as any),

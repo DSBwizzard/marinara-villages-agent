@@ -345,7 +345,16 @@ export function selectActorContinuity(
     .filter(({ row, active, relevant, score }) => !selected.includes(row) && (active || relevant || score > 0))
     .slice(0, 32))
     take(row);
-  for (const { row } of ranked.filter(({ row }) => !selected.includes(row)).slice(0, 8)) take(row);
+  const recentThreshold = Date.parse(at) - 7 * 86_400_000;
+  for (const { row } of ranked
+    .filter(
+      ({ row }) =>
+        !selected.includes(row) &&
+        (row.version.class === "information" || row.version.class === "experience") &&
+        Date.parse(row.version.at) >= recentThreshold,
+    )
+    .slice(0, 8))
+    take(row);
   return {
     packet: packet(),
     supplied: targets(selected),

@@ -762,7 +762,7 @@ export function createSceneWriting({
         (composition
           ? "Play the author's current submission in this exact order: " +
             JSON.stringify(composition) +
-            ". Spoken is audible dialogue, attempt is what the player tries, and private is context for this reply only. Never repeat or attribute private context to residents. A Do attempt alone is not proof of a completed action.\n"
+            ". Spoken words use the starting positions. Any crossing or arrival you author happens after this submission. An attempt is what the player tries. Private text guides this reply only. Never repeat or attribute it to residents. A Do attempt alone is not proof of a completed action.\n"
           : "") +
         (!tagged && canInviteForVisit
           ? 'Start with "visit" when the reply grants entry to any listed Zone, followed by "segments". Otherwise start with "segments".\n'
