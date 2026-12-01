@@ -554,7 +554,6 @@ ${DISCLOSURE_STYLES}
   white-space: pre-wrap; overflow-wrap: break-word;
   color: var(--marinara-chat-chrome-panel-text, var(--foreground));
 }
-.${ELEMENT_TAG}-chat-vn-aside[data-register="whisper"] .${ELEMENT_TAG}-chat-vn-aside-text { font-style: italic; }
 .${ELEMENT_TAG}-chat-vn-text [data-scene-direction="true"],
 .${ELEMENT_TAG}-chat-vn-aside-text [data-scene-direction="true"] {
   display: inline;
@@ -2002,7 +2001,7 @@ ${ELEMENT_TAG} {
 .${ELEMENT_TAG}-scene-history-visit time { font-size: .75rem; color: var(--marinara-chat-chrome-muted-text, var(--muted-foreground)); }
 .${ELEMENT_TAG}-scene-visit-current { border: 1px solid var(--border); border-radius: 1rem; padding: .15rem .45rem; font-size: .7rem; }
 .${ELEMENT_TAG}-scene-transcript button:focus-visible, .${ELEMENT_TAG}-scene-transcript-body:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-.${ELEMENT_TAG}-scene-history-event { font-size: .875rem; color: var(--marinara-chat-chrome-muted-text, var(--muted-foreground)); font-style: italic; }
+.${ELEMENT_TAG}-scene-history-event { font-size: .875rem; color: var(--marinara-chat-chrome-muted-text, var(--muted-foreground)); }
 @container ${ELEMENT_TAG} (max-width: 44rem) {
   .${ELEMENT_TAG}-scene-transcript { width: 100%; padding: .75rem; border: 0; }
   .${ELEMENT_TAG}-scene-message { gap: .5rem; }

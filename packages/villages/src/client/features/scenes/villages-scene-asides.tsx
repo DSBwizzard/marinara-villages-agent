@@ -5,7 +5,6 @@ import { type ReactNode, useLayoutEffect, useRef } from "react";
 const tag = "marinara-capability-villages";
 
 export const SCENE_ASIDE_STYLES = `
-.${tag}-chat-vn-card[data-delivery="whisper"] .${tag}-chat-vn-text { font-style: italic; }
 .${tag}-chat-vn-aside[data-register="shout"] .${tag}-chat-vn-aside-text { font-weight: 600; }
 .${tag}-scene-asides {
   position: absolute; z-index: 4; inset: var(--aside-top, 4rem) .75rem auto;

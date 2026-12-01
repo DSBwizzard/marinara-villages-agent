@@ -314,6 +314,10 @@ await withBrowser(browser, async () => {
     assert.notEqual(paint.color, "rgba(0, 0, 0, 0)", "The stage direction keeps a readable foreground");
     await expect(band.locator('[data-register="whisper"] [data-scene-direction]')).toHaveText("Eli leans in.");
     await expect(band.locator('[data-register="whisper"] [data-scene-direction]')).toHaveCSS("font-style", "normal");
+    await expect(band.locator('[data-register="whisper"] .' + tag + "-chat-vn-aside-text")).toHaveCSS(
+      "font-style",
+      "normal",
+    );
     await expect(reading.getByText("Eli leans in.", { exact: true })).toHaveCount(0);
     await page.screenshot({ path: resolve(output, `scene-prose-${width}x${height}.png`) });
     await page.getByRole("button", { name: "Transcript", exact: true }).click();
