@@ -918,7 +918,7 @@ await runCase("scene-travel/doorway-after-hours", async () => {
 });
 
 await runCase("scene-travel/mixed-speech-actions", async () => {
-  for (const crossing of ["none", "allowed", "rejected", "gesture", "gesture-scoped", "gesture-away"]) {
+  for (const crossing of ["none", "allowed", "rejected", "gesture", "gesture-scoped", "gesture-away", "split"]) {
     const gesture = crossing.startsWith("gesture");
     const movesAway = crossing === "allowed" || crossing === "gesture-away";
     const rejectedCrossing = crossing === "rejected";
@@ -975,7 +975,11 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
                 "Narration!: Mara steps through the doorway.",
                 `[command]: {"type":"move","who":"mara","to":"${movesAway ? "exterior" : "unavailable"}"}`,
               ]),
-          gesture ? `[follow ${agreed} gesture]: ${gestureText}` : `[follow ${agreed}]: I'll come with you.`,
+          gesture
+            ? `[follow ${agreed} gesture]: ${gestureText}`
+            : crossing === "split"
+              ? `[!mara]: I'll come with you.\n[follow ${agreed}]`
+              : `[follow ${agreed}]: I'll come with you.`,
         ].join("\n"),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },

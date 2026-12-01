@@ -527,7 +527,7 @@ export function createSceneWriting({
           ? 'Entry needs a spoken invitation and "visit":{"option":1,"segment":2,"escort":false}. Use the speaker’s option and dialogue position. A group invite counts if it includes the player. Omit tentative or unmet terms. afterHours means admission despite the schedule. Escort only if offered. Leave movement to the player.'
           : "",
         sceneSpeechActions.length
-          ? "A visit grant authorizes the player's entry. Use [grant-entry N]: only when issuing that permission now. An unmet condition stays ordinary dialogue; the player can ask again after meeting it. For a spoken decision to travel with the player, use [follow N]: with the matching following number. Put the resident's own words on that line. Leave movement to the player." +
+          ? "A visit grant authorizes the player's entry. Use [grant-entry N]: only when issuing that permission now. An unmet condition stays ordinary dialogue; the player can ask again after meeting it. For a spoken decision to travel with the player, use [follow N]: with the matching following number. The numbered header replaces the speaker label on that line. Put the resident's own words directly after it. Leave movement to the player." +
             (canInviteForVisit
               ? " Use [grant-entry N escort]: when the grant includes an escort. A group invitation must include the player."
               : "")

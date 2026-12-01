@@ -156,6 +156,28 @@ await runCase("scene-text/inline-aside", () => {
       { kind: "visit", actorId: "reserved", option: 1 },
     ],
   };
+  const decisionReply = (text: string) => decodeTaggedSceneReply(text, choices);
+  const sight = "Narration [actors reserved]: A sleeve brushes the rail.";
+  const after =
+    '[outgoing]: I saw you.\n[keep]: {"for":["outgoing"],"class":"information","text":"I saw you.","source":[{"segment":3}]}';
+  for (const decision of ["follow 1", "grant-entry 3", "grant-entry 3 escort"]) {
+    const single = decisionReply([sight, "[" + decision + "]: My answer.", after].join("\n"));
+    assert(single.value, decision);
+    const split = [sight, "[!reserved]: My answer.", "\u200b[" + decision + "]", after].join("\r\n\r\n");
+    assert.deepEqual(decisionReply(split), single);
+  }
+  for (const pair of [
+    "[!outgoing]: My answer.\n[follow 1]",
+    "[reserved]: My answer.\n[follow 1]",
+    "[!reserved] [whisper outgoing]: My answer.\n[follow 1]",
+    "[!reserved]: My answer.\n[outgoing]: I see.\n[follow 1]",
+    "[!reserved]: My answer.\n[grant-entry 1]",
+    "[!reserved]: My answer.\n[follow 3]",
+    "[!reserved]: My answer.\n[follow 99]",
+    "[!reserved]: My answer.\n[follow 1 gesture]",
+    "[!reserved]: My answer.\n[follow 1]\n[follow 1]",
+  ])
+    assert.equal(decisionReply(sight + "\n" + pair).value, null, pair);
   for (const line of [
     "[follow 2 gesture]: A nod.",
     "[grant-entry 3 gesture]: A nod.",

@@ -28,6 +28,7 @@ const isEffectLabel = (value: unknown): value is string =>
 const controlPrefix = /^\s*!?\s*(keep|command|visit|cue)(?:[\s:\]]|$)/iu;
 const actionPrefix = /^\s*!?\s*action(?=[ \t]+[+-]?\d)/iu;
 const namedActionPrefix = /^\s*!?\s*(?:grant-entry|follow|action)(?=[\s:\]]|$)/iu;
+const numberedDecision = /^(action|grant-entry|follow)[ \t]+([1-9]\d?)(?:[ \t]+(escort|gesture))?$/iu;
 const quotedSpeakerHeader = /^([^:\r\n]{1,100}):\s*(["“].*["”])$/u;
 const namedSpeakerHeader = /^([^:\r\n]{1,100}):[ \t]+(\S.*)$/u;
 const quotedInlineAside = /^("[^"]+"|“[^“”]+”)[ \t]+\[aside\][ \t]+("[^"]+"|“[^“”]+”)$/u;
@@ -201,14 +202,29 @@ export function decodeTaggedSceneReply(
     }
   };
   const requiredDecisionBeats: string[] = [];
-  for (const value of content.split(/\r?\n/u)) {
-    // Some providers prefix a tagged line with zero-width space. Preserve it inside prose.
-    const line = value.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:])/iu, "");
-    if (!line) continue;
+  // Some providers prefix a tagged line with zero-width space. Preserve it inside prose.
+  const lines = content
+    .split(/\r?\n/u)
+    .map((value) => value.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:])/iu, ""))
+    .filter(Boolean);
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
     if (line.startsWith("```")) break;
     const pendingCrossing =
       readset.groundedEntrance && anchor && anchor === crossingAnchor && !anchor.text ? anchor : undefined;
     const taggedHeader = /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(line);
+    // A marked speaker and immediately following decision form the same beat and citation position.
+    if (readset.namedSpeechActions && taggedHeader?.[2]?.startsWith("!") && !taggedHeader[3]) {
+      const nextHeader = /^\[([^\]\r\n]+)\]$/u.exec(lines[index + 1] ?? "");
+      const decision = nextHeader && numberedDecision.exec(nextHeader[1]);
+      if (decision) {
+        const choice = readset.sceneSpeechActions?.[Number(decision[2]) - 1];
+        if (!choice || choice.actorId !== taggedHeader[2].slice(1) || decision[3]?.toLowerCase() === "gesture")
+          return { value: null, issue: "invalid_action_option" };
+        taggedHeader[2] = decision[0];
+        index++;
+      }
+    }
     const namedSpeaker =
       !taggedHeader &&
       (quotedSpeakerHeader.exec(line) ??
@@ -621,10 +637,7 @@ export function decodeTaggedSceneReply(
       if (nativeAnchor) nativeAnchors.add(anchor);
     } else {
       const token = markedSpeaker ? speaker.slice(1) : speaker;
-      const action =
-        reserved === "action"
-          ? /^(action|grant-entry|follow)[ \t]+([1-9]\d?)(?:[ \t]+(escort|gesture))?$/iu.exec(speaker.trim())
-          : null;
+      const action = reserved === "action" ? numberedDecision.exec(speaker.trim()) : null;
       const choice = action ? readset.sceneSpeechActions?.[Number(action[2]) - 1] : undefined;
       const modifier = action?.[3]?.toLowerCase();
       const escort = modifier === "escort";
