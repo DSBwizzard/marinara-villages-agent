@@ -1,4 +1,5 @@
 import { clientImplementation } from "./client-source.js";
+import { sceneLineParser } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 // Villages — proof for the chat reader that draws the Engine's own inline markdown.
 //
 // The rule set is the Engine's (`packages/client/src/lib/inline-markdown-regex.ts`,
@@ -179,7 +180,14 @@ for (const raw of ["{currentParagraph}", "{ruling.reason}"]) {
 const countIn = (needle: string) => entrySource.split(needle).length - 1;
 
 assert.equal(countIn("renderVillagesMarkdown(message.content"), 0, "private transcripts are gone");
-assert(entrySource.includes("renderVillagesMarkdown(line.content"), "Scene messages use the shared Markdown reader");
+const parseSpeech = sceneLineParser({ role: "assistant", kind: "dialogue", speakerId: "mara" });
+assert.deepEqual(parseSpeech("Read the **blue** [card](https://example.org)."), [
+  text("Read the "),
+  mark("bold", text("blue")),
+  text(" "),
+  link("card", "https://example.org"),
+  text("."),
+]);
 const scenePanel = readFileSync(
   resolve(repoRoot, "packages/villages/src/client/features/scenes/ScenePanel.tsx"),
   "utf8",

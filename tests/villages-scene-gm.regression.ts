@@ -328,6 +328,7 @@ await runCase("packaged-scene/narration-and-speech", async () => {
     assert.deepEqual(
       recall.segments.map(({ channel, text }) => [channel, text]),
       [
+        ["sight", action],
         ["words", speech],
         ["words", whisper],
       ],
