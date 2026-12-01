@@ -29,6 +29,7 @@ export function PlacesDirectory({
   search,
   onSearch,
   focusSearch,
+  inScene,
   onMap,
   onLocation,
 }: {
@@ -37,6 +38,7 @@ export function PlacesDirectory({
   search: string;
   onSearch(value: string): void;
   focusSearch: boolean;
+  inScene: boolean;
   onMap(mapId: string): void;
   onLocation(place: VillageVenue): void;
 }) {
@@ -197,7 +199,7 @@ export function PlacesDirectory({
       className={P + "-locations-directory"}
       aria-label="Locations directory"
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
+        if (!inScene && event.key === "Escape") {
           event.stopPropagation();
           onMap(filterMap);
         }

@@ -18,7 +18,7 @@ import { StorybookHeading } from "../shared/StorybookHeading.js";
 import type { MenuScreenController } from "./menu-contracts.js";
 import { MENU_PAGE_TITLES } from "./navigation.js";
 
-export function MenuScreen({ controller }: { controller: MenuScreenController }) {
+export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenController; onExitMenu(): void }) {
   const confirmVillages = useConfirmation(controller.menuPage);
   const {
     connections,
@@ -141,8 +141,8 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
               : undefined,
         }}
         onCharacterTools={(id) => controller.openPerson({ actorId: id, section: "tools", returnTo: "menu" })}
-        onBack={rawGoHome}
-        onScene={room && room.status !== "closed" ? () => setScreen("room") : undefined}
+        onBack={onExitMenu}
+        inScene={!!room && room.status !== "closed"}
       />
     );
   }
@@ -213,18 +213,6 @@ export function MenuScreen({ controller }: { controller: MenuScreenController })
             <div>
               <h1 className={`${ELEMENT_TAG}-title`}>{MENU_PAGE_TITLES[menuPage]}</h1>
             </div>
-            {room && room.status !== "closed" ? (
-              <button
-                type="button"
-                className={`${ELEMENT_TAG}-button`}
-                disabled={navigationBusy}
-                onClick={async () => {
-                  if (await canLeave()) setScreen("room");
-                }}
-              >
-                Back to Scene
-              </button>
-            ) : null}
             {error ? <ErrorNotice action="open" message={error} className={`${ELEMENT_TAG}-error`} /> : null}
           </header>
 

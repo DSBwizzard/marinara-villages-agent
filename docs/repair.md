@@ -1,6 +1,6 @@
 # REPAIR
 
-REPAIR selects targets with the familiar People portraits, Location buttons and Zone controls, using charcoal surfaces and a warm accent. People uses a 2×2 grid with nearby pagination. Locations groups results by map in two columns on desktop and one on phones. Map and type filters appear when they offer a choice, and pagination appears when results need more room. ← Locations restores the chooser’s search, filters, and results page. Every page has ← Return to village.
+REPAIR selects targets with the familiar People portraits, Location buttons and Zone controls, using charcoal surfaces and a warm accent. People uses a 2×2 grid with nearby pagination. Locations groups results by map in two columns on desktop and one on phones. Map and type filters appear when they offer a choice, and pagination appears when results need more room. ← Locations restores the chooser’s search, filters, and results page. Every page has a return button. It takes you back to the active Scene, or to the map when no Scene is open.
 
 REPAIR content aligns with the left edge of the shell, including wide windows. The doctor’s bag icon sits immediately before the REPAIR title with a transparent background. The shared layout keeps the same small outer gutter across directories and editors.
 
