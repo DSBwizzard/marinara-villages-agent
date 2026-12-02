@@ -1573,6 +1573,10 @@ await runCase("weekly-agenda/no-bookable-window", async () => {
     const packet = messages.map(({ content }) => content).join("\n");
     assert(packet.includes("Care for the mill"));
     assert(!packet.includes("Appointment speakers:"));
+    assert(
+      !packet.includes('[agenda]: {"available"'),
+      "a full calendar can disclose scheduled activities, and has no free window to share",
+    );
     assert(!packet.includes("[appointment]:"), "a full calendar keeps its facts without advertising a booking form");
     return {
       content: "[mara]: I can show you the machinery while I work.",

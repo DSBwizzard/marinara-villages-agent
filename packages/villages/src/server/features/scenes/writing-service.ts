@@ -329,6 +329,21 @@ export function createSceneWriting({
             id !== "player" && hearsPlayerSpeech(scene, id, contactPosition(scene, id), playerZoneId, neighbors),
         ));
     const localAccess = access.find((scope) => scope.venueId === venue.id);
+    const accessWriters = access.flatMap((scope) =>
+      scope.authorities.filter((row) => selectedIds.includes(row.actorId)),
+    );
+    const workWriters = access
+      .filter((scope) => village.venues.some((place) => place.id === scope.venueId))
+      .flatMap((scope) => scope.authorities.filter((row) => selectedIds.includes(row.actorId)));
+    const canManageAccess = accessWriters.some(
+      (row) =>
+        row.venuePolicy ||
+        row.zones.length ||
+        row.permissions.length ||
+        row.bans.length ||
+        row.work.length ||
+        row.workOffers.length,
+    );
     const presentWorkManager = localAccess?.authorities.some(
       (actor) => actor.venuePolicy && selectedIds.includes(actor.actorId),
     );
@@ -720,14 +735,16 @@ export function createSceneWriting({
       ],
       circumstances: [
         ...blocksFor([
-          (nativeCommands || (tagged && !context.codeRequestedMemory)) && showAccess ? NARRATION_ACCESS_COMMANDS : "",
+          ((!tagged && nativeCommands) || (tagged && !context.codeRequestedMemory && canManageAccess)) && showAccess
+            ? NARRATION_ACCESS_COMMANDS
+            : "",
           !tagged && canInviteForVisit
             ? "Visit invitations available in this Scene: " + JSON.stringify(visitOptions)
             : "",
-          tagged &&
-          access.some((scope) =>
-            scope.authorities.some((row) => selectedIds.includes(row.actorId) && row.workOffers.length),
-          )
+          tagged && !requestedMemory && workWriters.some((row) => row.work.length)
+            ? 'To propose ending a listed shift, use the worker or manager\u2019s own marked speech and access.decide with zone:null, outcome:"access-management", management:{action:"work-propose",characterId,terms:null}. Ending the shift requires the usual approvals.'
+            : "",
+          tagged && !requestedMemory && workWriters.some((row) => row.workOffers.length)
             ? 'The speaker may decide their listed pending Work offer on their own marked speech, with access.decide, zone:null and access-management {action:"work-decide",offerId,accept:true|false}. The player decides in Work. Changed terms require fresh approvals.'
             : "",
           (nativeCommands || tagged) && !requestedMemory && housing ? NARRATION_HOUSING_COMMANDS : "",
@@ -835,7 +852,11 @@ export function createSceneWriting({
                         "Only these speakers can disclose an Agenda: " +
                           agendaSpeakers.map(({ characterId, name }) => `${name} [${characterId}]`).join(", ") +
                           ". Each uses their own available ranges by local date. An empty day has no flexible time. A booking must fit wholly inside one range.",
-                        '[resident-id] [agenda]: {"available":{"date":"YYYY-MM-DD","startMinute":720,"endMinute":1020},"line":"<the resident’s own words sharing this window>"} records the part of the available range the resident actually shares. Use this form for availability even when it falls inside a numbered activity. Give the time once, on this line, with the exact date and range you chose. Include protection when required.',
+                        ...(bookableSpeakers.length
+                          ? [
+                              '[resident-id] [agenda]: {"available":{"date":"YYYY-MM-DD","startMinute":720,"endMinute":1020},"line":"<the resident’s own words sharing this window>"} records the part of the available range the resident actually shares. Use this form for availability even when it falls inside a numbered activity. Give the time once, on this line, with the exact date and range you chose. Include protection when required.',
+                            ]
+                          : []),
                       ]
                     : []),
                   ...(agenda.recentChange
