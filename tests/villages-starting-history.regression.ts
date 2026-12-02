@@ -698,7 +698,7 @@ await runCase("starting-history/played-status", async () => {
       const [entry] = entries;
       assert.deepEqual(entry.holders.map((holder: { for: string }) => holder.for).sort(), ["mara", "player"]);
       return (
-        "[!mara]: We signed the decree. Our divorce is final.\n[keep]: " +
+        `[!mara]: ${changed}\n[keep]: ` +
         JSON.stringify({ for: ["mara", "player"], replace: entry.id, text: changed, class: "information" })
       );
     });
@@ -710,6 +710,7 @@ await runCase("starting-history/played-status", async () => {
     await mutate((state) => {
       const applied = acceptNarration(state, publication, "completed-divorce", playedAt);
       assert(!applied.held && !applied.rejected.length, JSON.stringify(applied.rejected));
+      assert.equal(applied.acceptedIds.length, 1);
     });
     const check = async () => {
       const state = await f.cold();

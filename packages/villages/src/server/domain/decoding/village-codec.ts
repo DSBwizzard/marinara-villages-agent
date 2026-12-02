@@ -1271,7 +1271,7 @@ export function coerceVillageState(
   { applySpriteDefaults = true, preserveCapturedAgenda = false, holdDamagedDeparture = false } = {},
 ): VillageState {
   const raw = asRecord(value);
-  if (value != null && raw.version !== 20)
+  if (value != null && (raw.version !== 20 || Object.hasOwn(raw, "projects")))
     throw new VillagesRequestError(
       500,
       "Unsupported Village format. Start a fresh Village.",

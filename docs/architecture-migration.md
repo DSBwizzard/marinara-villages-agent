@@ -64,7 +64,7 @@ Common continuity supplies the ordered current room account. Scene changes repla
 
 Saved-data changes require an explicit format decision and preservation of existing storage.
 
-The current build requires a fresh format-20 Village. It rejects unsupported formats and departure captures that still include retired Projects before recovery or provider dispatch. Older saves stay in their independent storage with their matching runtime. Billing evidence, unknown outcomes, explicit pauses and recovery holds retain their protections.
+The current build requires a fresh format-20 Village. It rejects unsupported formats and saves that still include retired Projects. Older saves stay in their independent storage with their matching runtime. Billing evidence, unknown outcomes, explicit pauses and recovery holds retain their protections.
 
 ### Recovery disposition
 

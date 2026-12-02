@@ -37,7 +37,7 @@ export function readVillageRoot(record: CapabilityDocumentRecord | null) {
   );
   const raw = record.data;
   memoryObject(raw);
-  if (raw.version !== 20)
+  if (raw.version !== 20 || Object.hasOwn(raw, "projects"))
     throw new VillagesRequestError(
       500,
       "Unsupported Village format. Start a fresh Village.",

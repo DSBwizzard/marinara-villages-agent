@@ -6,11 +6,16 @@ import {
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 
 // Fresh-world contract: neither an empty setup nor a played old world is converted.
-for (const version of [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) {
+const unsupportedFormats = [
+  ...[0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19].map((version) => ({ version })),
+  { version: 20, projects: [] },
+  { version: 20, projects: [{ id: "old-project" }] },
+];
+for (const format of unsupportedFormats) {
   for (const played of [false, true]) {
     const state = {
       ...defaultVillageState(),
-      version,
+      ...format,
       name: "Saved draft",
       seed: "original",
       selectedLorebookIds: ["test-book"],

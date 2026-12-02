@@ -653,7 +653,7 @@ async function checkPackage(width) {
   await page.getByRole("button", { name: "People", exact: true }).click();
   await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
   await page
-    .getByRole("navigation", { name: "Village navigation", exact: true })
+    .getByRole("navigation", { name: /^Village (exploration|navigation)$/ })
     .getByRole("button", { name: "People", exact: true })
     .focus();
   await page.keyboard.press("Escape");
