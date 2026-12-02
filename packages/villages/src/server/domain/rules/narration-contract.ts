@@ -164,6 +164,14 @@ export function readNarrationReply(raw: unknown, actors: string[]) {
   };
 }
 
+export function isSceneDecisionKeep(note: Record<string, unknown>) {
+  // The flattened offer also requests a decision, even when its terms are incomplete.
+  return (
+    note.class === "offer" ||
+    ["agenda", "offer", "accept", "closeOffer", "retire"].some((key) => Object.hasOwn(note, key))
+  );
+}
+
 const proposal = z
   .object({
     id: label.optional(),
@@ -248,6 +256,10 @@ const effectHeader = z.object({
   independent: z.literal(true).optional(),
   requires: z.array(label).max(8).optional(),
 });
+
+export function knownSceneKeepClass(value: unknown) {
+  return value === "offer" || proposal.shape.class.safeParse(value).success;
+}
 
 export function readNarrationEffectHeader(raw: unknown, fallbackId: string) {
   const value = effectHeader.parse(raw);

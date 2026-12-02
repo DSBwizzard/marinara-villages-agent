@@ -20,7 +20,7 @@ import { appendEpisode, protectedGenerationSources } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
 import { narrationProtectionFingerprint } from "./narration-context.js";
-import { readNarrationEffectHeader } from "./narration-contract.js";
+import { isSceneDecisionKeep, readNarrationEffectHeader } from "./narration-contract.js";
 import { prepareNarrationKeep } from "./narration-keep.js";
 import {
   admittedSceneSpeech,
@@ -373,6 +373,7 @@ export function acceptNarrationContinuity(
   const allowTranscriptNotes = readset.ordinaryDialogue && !reply.commands.length && !admission.protectedRoots.length;
   const requestedMemory = readset.requestedMemory;
   const incidentalNotes = new Set<string>();
+  const decisionKeeps = new Set<string>();
   const memoryFallback = readset.optionalActorMemories;
   const onlyResidentCrossings =
     memoryFallback === 5 &&
@@ -454,6 +455,7 @@ export function acceptNarrationContinuity(
       continue;
     }
     const note = asRecord(raw);
+    if (readset.decisionBeats && isSceneDecisionKeep(note)) decisionKeeps.add(header.id);
     const offer = asRecord(note.offer);
     // An opening can echo the offered calendar context as a source-free offer. Keep it out of authority.
     const openingOfferEcho =
@@ -810,7 +812,8 @@ export function acceptNarrationContinuity(
     if (incidentalNotes.has(effect.id) && !referenced.has(effect.id)) effect.independent = true;
   for (;;) {
     for (const effect of effects)
-      if (effect.failure && !referenced.has(effect.id) && optionalActorMemories?.has(effect.id))
+      if (decisionKeeps.has(effect.id)) delete effect.independent;
+      else if (effect.failure && !referenced.has(effect.id) && optionalActorMemories?.has(effect.id))
         effect.independent = true;
     selection = selectSceneEffects(effects, [
       ...reply.assertedDependencies,

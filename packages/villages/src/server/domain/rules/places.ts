@@ -242,7 +242,7 @@ export function npcProfile(npc: NpcIdentity): string {
       ? `Associations: ${npc.associations.map((row) => `${row.placeId}: ${row.role}`).join("; ")}`
       : "",
     npc.availability ? `Usual routine: ${npc.availability}` : "",
-    "Supporting NPC. Keep future plans and favors conversational. They can remember interests and act now. Use specific game actions such as following when available. They have no formal offers, appointment calendar or relationship scores. Associations grant neither presence nor authority.",
+    "Supporting NPC. Keep future plans and favors conversational. They may remember interests, help now or follow when available. Leave their future attendance uncertain, even if a Villager wants them there. They cannot promise a meeting or issue an offer to accept. They have no Agenda or relationship scores. Associations grant neither presence nor authority.",
   ]
     .filter(Boolean)
     .join("\n");

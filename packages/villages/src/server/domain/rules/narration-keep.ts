@@ -430,15 +430,19 @@ export function prepareNarrationKeep(
   decisionBeats?: true,
 ) {
   const exactObservedMemory = decisionBeats || sceneInputComposition(sourceContext) !== undefined;
-  if (ordinaryReplyRecovery) {
+  if (ordinaryReplyRecovery || decisionBeats) {
     const row = asRecord(raw);
     const { proposer, participants, ...fields } = row;
-    const flattenedOffer =
+    if (
       row.class === "offer" &&
       !Object.hasOwn(row, "offer") &&
       typeof proposer === "string" &&
-      Array.isArray(participants);
-    const canonical = flattenedOffer ? { ...fields, class: "commitment", offer: { proposer, participants } } : row;
+      Array.isArray(participants)
+    )
+      raw = { ...fields, class: "commitment", offer: { proposer, participants } };
+  }
+  if (ordinaryReplyRecovery) {
+    const canonical = asRecord(raw);
     const keep =
       typeof canonical.for === "string" &&
       canonical.for !== "room" &&

@@ -3,7 +3,14 @@ import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js
 import { agendaEvidence, agendaWindow } from "../decoding/agenda-codec.js";
 import { venueWorkSchema, workTime } from "../../../shared/helpers/venue-work.js";
 import { npcNameKey } from "./npc-index.js";
-import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS, readNarrationReply } from "./narration-contract.js";
+import {
+  MAX_NARRATION_SEGMENTS,
+  NARRATION_SEGMENT_CHARACTERS,
+  readNarrationReply,
+  isSceneDecisionKeep,
+  knownSceneKeepClass,
+} from "./narration-contract.js";
+import { nativeCommand } from "./narration-command-contract.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
 import { sceneReplyLines } from "./scene-reply-lines.js";
 import { MODEL_JSON_MAX_CHARACTERS, modelJsonWithinBounds } from "./json-reply.js";
@@ -288,9 +295,15 @@ export function decodeTaggedSceneReply(
       if (readset.sceneArrivals && /^enter[ \t]+[+-]?\d+\s*:/iu.test(line))
         return { value: null, issue: "invalid_action_option" };
       if (authoredDecisions && /^\s*\{?\s*"(?:staging|expression|look)"\s*:/u.test(line)) {
+        const record = line.startsWith("{") ? line : "{" + line + "}";
+        const cue = modelJsonWithinBounds(record) && parseSceneObject(record);
+        if (!cue || !Object.keys(cue).every((key) => ["staging", "expression", "look"].includes(key)))
+          return { value: null, issue: "invalid_private_record" };
         cueRejected = true;
         continue;
       }
+      if (authoredDecisions && (line.startsWith("{") || /^[\p{L}_][\p{L}\p{N}._ -]{0,99}[:：]\s*\{/u.test(line)))
+        return { value: null, issue: "invalid_private_record" };
       if (
         readset.namedSpeechActions &&
         /^(?:grant-entry|follow|action)[ \t]+[+-]?\d+(?:[ \t]+(?:escort|gesture))?\s*:/iu.test(line)
@@ -311,6 +324,8 @@ export function decodeTaggedSceneReply(
         break;
       }
       if (malformed === "action") issue = "invalid_action_option";
+      if (authoredDecisions && readset.normalizedSceneHeaders && line.startsWith("["))
+        return { value: null, issue: "invalid_dialogue_tag" };
       if (pendingCrossing) break;
       anchor = undefined;
       continue;
@@ -428,6 +443,15 @@ export function decodeTaggedSceneReply(
       }
       const list = control === "keep" ? keep : commands;
       const proposal = parsePrivateRecord(text);
+      if (authoredDecisions && !proposal) return { value: null, issue: "invalid_private_record" };
+      if (
+        authoredDecisions &&
+        proposal &&
+        (control === "keep"
+          ? !knownSceneKeepClass(proposal.class) || Object.hasOwn(proposal, "type") || Object.hasOwn(proposal, "kind")
+          : !nativeCommand.options.some((option) => option.shape.type.value === proposal.type))
+      )
+        return { value: null, issue: "unknown_update_kind" };
       if (
         control === "keep"
           ? list.length >= 32
@@ -462,6 +486,8 @@ export function decodeTaggedSceneReply(
         (proposal?.independent !== undefined && proposal.independent !== true);
       if (authoredDecisions && control === "command" && (!proposal || invalid))
         return { value: null, issue: "invalid_action_option" };
+      if (authoredDecisions && control === "keep" && invalid && proposal && isSceneDecisionKeep(proposal))
+        return { value: null, issue: "invalid_private_record" };
       const effect: Record<string, unknown> = proposal && !invalid ? { ...proposal, id } : { id };
       const crossing = control === "command" && (effect.type === "move" || effect.type === "depart");
       if (pendingCrossing && !crossing) {
@@ -649,11 +675,18 @@ export function decodeTaggedSceneReply(
     const returnId = readset.explicitNpcIntroduction && speaker?.startsWith("return ") && speaker.slice(7);
     const gameSpeech = authoritative && !authoredDecisions && (introduction || reserved === "action");
     const emptyAnchor = authoritative && narration === "!" && !text;
+    if (authoredDecisions && !decisionTag && text.startsWith("{")) return { value: null, issue: "unknown_update_kind" };
     if (
       (!text && !(introduction && !authoredDecisions) && !decisionTag && !returnId && !gameSpeech && !emptyAnchor) ||
       (!gameSpeech && (text.length > NARRATION_SEGMENT_CHARACTERS || (!decisionTag && /^[{`]/u.test(text))))
-    )
+    ) {
+      if (authoredDecisions)
+        return {
+          value: null,
+          issue: text.length > NARRATION_SEGMENT_CHARACTERS ? "reply_limits" : "invalid_dialogue_tag",
+        };
       continue;
+    }
     const markedSpeaker = !!speaker?.startsWith("!");
     marked = narration === "!" || markedSpeaker || decisionTag;
     const requirements = marked ? ["missing-" + id] : [];
@@ -713,7 +746,10 @@ export function decodeTaggedSceneReply(
           : [];
       const setting = readset.groundedEntrance && meta.length === 1 && meta[0] === "scene";
       const nativeAnchor = readset.groundedEntrance && narration === "!" && !meta.length;
-      if (readset.groundedEntrance && !setting && !nativeAnchor && !actors.length) continue;
+      if (readset.groundedEntrance && !setting && !nativeAnchor && !actors.length) {
+        if (authoredDecisions && meta.length) return { value: null, issue: "invalid_dialogue_tag" };
+        continue;
+      }
       if (
         meta.length &&
         !setting &&
@@ -767,6 +803,7 @@ export function decodeTaggedSceneReply(
       const speakerId = choice?.actorId ?? alias?.id ?? token;
       const admission = choice ? undefined : newcomers.get(speakerId);
       if (token === "player" || speakerId === "player" || (!speakers.has(speakerId) && !admission)) {
+        if (authoredDecisions) return { value: null, issue: "unknown_speaker" };
         issue = "unknown_speaker";
         continue;
       }
@@ -834,6 +871,7 @@ export function decodeTaggedSceneReply(
         ((choice?.kind === "visit" || introduction) && beat.presentation === "aside") ||
         (decisionTag && (beat.presentation === "aside" || (beat.targetId && beat.targetId !== "player")))
       ) {
+        if (authoredDecisions) return { value: null, issue: "invalid_dialogue_tag" };
         issue = "invalid_dialogue_tag";
         continue;
       }
@@ -1058,7 +1096,7 @@ export function decodeTaggedSceneReply(
       nativeCommands.includes(proposal) ||
       dependencies.has(String(proposal.id)) ||
       proposal.class === "commitment" ||
-      ["agenda", "offer", "accept", "closeOffer", "retire"].some((key) => Object.hasOwn(proposal, key));
+      isSceneDecisionKeep(proposal);
     const anchors = decision ? required : cited;
     anchors.add(proposal.at);
     if (!Array.isArray(proposal.source)) continue;

@@ -8,6 +8,7 @@ const metaWord =
   /^(actors|scene|whisper|to|shout|aside|work|appointment|agenda|introduce|remember|farewell|name)(?:\s+(.+))?$/iu;
 
 function sceneHeader(line: string, actorIds: ReadonlySet<string>) {
+  line = line.replace(/^(keep|cue|command)\s*([:：])(?=\s*(?:\{|$))/iu, "[$1]$2");
   const bold = line.startsWith("**") ? "**" : line.startsWith("__") ? "__" : "";
   const source = bold ? line.slice(2) : line;
   const match = headerStart.exec(source);

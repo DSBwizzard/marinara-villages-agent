@@ -703,7 +703,7 @@ await runCase("narration-writing/single-request", async () => {
 
   const deepSeek = fixture(undefined, "deepseek-flash");
   const fresh = fixture(undefined, "deepseek-flash");
-  fresh.respondWith("Narration: Rain taps the glass.\n[keep]: {broken");
+  fresh.respondWith(`[${fresh.id}]: Listen to the rain on the glass.`);
   const tagged = await fresh.writing.generate(fresh.scene, input, "chat", undefined, undefined, undefined, true);
   const taggedPrompt = fresh
     .messages()

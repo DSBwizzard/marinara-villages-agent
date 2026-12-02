@@ -126,6 +126,7 @@ export const sceneReplyIssues = {
   invalid_dialogue_tag: "a dialogue tag or recipient was invalid",
   invalid_action_option: "a Scene action was unavailable or used an invalid header",
   invalid_private_record: "a private record was malformed",
+  unknown_update_kind: "the GM proposed an unknown kind of Scene update",
   reply_limits: "the reply exceeded parser limits",
 } as const;
 

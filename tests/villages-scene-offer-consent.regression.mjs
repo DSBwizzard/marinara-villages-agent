@@ -15,7 +15,7 @@ try {
     packet = messages.map((m) => m.content).join("\n");
     return { content: typeof script === "function" ? script(packet) : script, finishReason: "stop" };
   };
-  const turn = async (id, text, reply) => {
+  const turn = async (id, text, reply, expectedStatus = 200, retry) => {
     script = reply;
     const before = calls;
     const result = await api("POST", "/rooms/turn", {
@@ -24,9 +24,10 @@ try {
       sessionId: "browser",
       submissionId: id,
       expectedSceneRevision: host.scene().sceneRevision,
+      ...retry,
     });
     assert.equal(calls, before + 1, id);
-    assert.equal(result.statusCode, 200, result.body);
+    assert.equal(result.statusCode, expectedStatus, result.body);
     return world().episodes.records.find((e) => e.submissionId === id);
   };
   assert.equal((await api("GET", "/rooms/active")).statusCode, 200);
@@ -47,28 +48,41 @@ try {
   );
   const root = () => world().continuity.records.find((row) => row.offer);
   assert.equal(world().continuity.versions.find((v) => v.id === root().offer.termsVersionId).text, terms);
-  const rejected = await turn("reply", '"No, keep it."', (prompt) => {
-    const rows = prompt
-      .split("\n")
-      .filter((s) => s.startsWith('{"privateContinuity"'))
-      .flatMap((s) => JSON.parse(s).privateContinuity);
-    const selected = rows.find((row) => row.offer && row.text === terms);
-    assert.ok(selected);
-    return (
-      "[mara]: I hear you.\n[keep]: " +
-      JSON.stringify({
-        replace: selected.id,
-        for: ["player", "mara"],
-        accept: "player",
-        source: [{ spoken: 1, act: "accept" }],
-      })
-    );
-  });
-  assert.equal(rejected.rejectedEffects.length, 1);
+  const rejected = await turn(
+    "reply",
+    '"No, keep it."',
+    (prompt) => {
+      const rows = prompt
+        .split("\n")
+        .filter((s) => s.startsWith('{"privateContinuity"'))
+        .flatMap((s) => JSON.parse(s).privateContinuity);
+      const selected = rows.find((row) => row.offer && row.text === terms);
+      assert.ok(selected);
+      return (
+        "[mara]: I hear you.\n[keep]: " +
+        JSON.stringify({
+          replace: selected.id,
+          for: ["player", "mara"],
+          accept: "player",
+          source: [{ spoken: 1, act: "accept" }],
+        })
+      );
+    },
+    502,
+  );
+  assert.equal(rejected, undefined);
+  const changes = await api("GET", "/rooms/browser/changes");
+  assert.ok(changes.json().unresolved.some((entry) => entry.submissionId === "reply" && entry.status === "held"));
   assert.deepEqual(
     root().offer.events.map((e) => e.act),
     ["offer"],
   );
+  const held = (await api("GET", "/rooms/browser/operations/reply")).json().operation;
+  assert.equal(held.input.message, '"No, keep it."');
+  await turn("retry", held.input.message, "[mara]: I hear you.", 200, {
+    replaceOfOperationId: held.id,
+    retryOfAttemptId: held.attemptId,
+  });
   const choices = await api("GET", "/rooms/browser/offers");
   assert.equal(choices.statusCode, 200, choices.body);
   const [choice] = choices.json().offers;
@@ -82,7 +96,7 @@ try {
     root().offer.events.map((e) => e.act),
     ["offer", "accept"],
   );
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   await turn("later", '"Good afternoon."', "[mara]: Good afternoon.");
   assert.ok(packet.includes('"state":"accepted"'));
 } finally {

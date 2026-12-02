@@ -519,12 +519,22 @@ await withBrowser(browser, async () => {
     // Reload restores the failed input, but later edits remain in the box.
     failure = "normal";
     await composer.fill("Reload draft");
+    await page.getByRole("button", { name: "Do", exact: true }).click();
+    await composer.focus();
+    await page.keyboard.insertText("I lift the cup.");
     await send.click();
     await expectSceneError(page, "The request contains invalid details.");
-    await expect(composer).toHaveText("Reload draft");
+    await expect(composer).toContainText("I lift the cup.");
     await expect(composer).toBeEnabled();
+    const beforeReload = turns.length;
+    await page.evaluate(() => {
+      for (const key of Object.keys(sessionStorage))
+        if (key.startsWith("villages:scene:")) sessionStorage.removeItem(key);
+    });
     await load();
-    await expect(composer).toHaveText("Reload draft");
+    await expect(composer.locator('[data-scene-mode="say"]')).toHaveText("Reload draft");
+    await expect(composer.locator('[data-scene-mode="do"]')).toHaveText("I lift the cup.");
+    assert.equal(turns.length, beforeReload);
     await composer.fill("Edited after reload");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(composer).toHaveText("Edited after reload");

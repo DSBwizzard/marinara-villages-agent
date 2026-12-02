@@ -37,7 +37,7 @@ async function exchange(lines, check, follow, options = {}) {
         expectedSceneRevision: h.scene().sceneRevision,
       });
     const first = await turn("first", '"Hello." ' + secret + ' "The blue kettle is mine."');
-    assert.equal(first.statusCode, 200, first.body);
+    if (first.statusCode !== 200) assert.fail((await api("GET", "/rooms/browser/changes")).body);
     assert.equal(calls, 1);
     assert.ok(prompt.includes(secret));
     const current = world();
@@ -259,6 +259,77 @@ await runCase("optional-updates/room-fact", async () => {
   );
 });
 
+await runCase("optional-updates/unknown-kind-retry", async () => {
+  for (const [update, issue] of [
+    [
+      note({ class: "unknown-kind", for: ["mara"], source: [{ segment: 1 }], independent: true }),
+      "unknown_update_kind",
+    ],
+    ['[command]: {"type":"unknown-kind","independent":true}', "unknown_update_kind"],
+    [note({ kind: "new-kind", for: ["mara"] }), "unknown_update_kind"],
+    [note({ type: "new-kind", for: ["mara"] }), "unknown_update_kind"],
+    ['[booking]: {"time":720}', "unknown_update_kind"],
+    ['[mara] [booking]: {"time":720}', "unknown_update_kind"],
+    ["[reserve 3]: See you then.", "unknown_speaker"],
+    ["[mara] [unlisted]: See you then.", "invalid_dialogue_tag"],
+    ['[keep]: {"class":"unknown-kind",}', "invalid_private_record"],
+    ['keep: {"class":"unknown-kind"}', "unknown_update_kind"],
+    ['{"class":"unknown-kind"}', "invalid_private_record"],
+    ['booking: {"time":720}', "invalid_private_record"],
+    ['{"expression":"smile","class":"unknown-kind"}', "invalid_private_record"],
+  ]) {
+    const host = await packagedSceneServer({ rawCompletion: true });
+    try {
+      const api = (method, path, payload) => host.app.inject({ method, url: "/api/villages" + path, payload });
+      await api("GET", "/rooms/active");
+      let calls = 0;
+      host.model.chatComplete = async () => ({
+        content: ++calls === 1 ? "[mara]: We'll meet at dawn.\n" + update : "[mara]: I can help you now.",
+        finishReason: "stop",
+      });
+      const draft = sceneDraftMessage([
+        { kind: "say", text: '"Could you teach me?" I hope she has time.' },
+        { kind: "do", text: "I set down the kettle." },
+      ]);
+      const payload = {
+        ...draft,
+        mode: "chat",
+        sessionId: "browser",
+        submissionId: "unknown",
+        expectedSceneRevision: host.scene().sceneRevision,
+      };
+      const failed = await api("POST", "/rooms/turn", payload);
+      assert.equal(failed.statusCode, 502, failed.body);
+      const world = () => fixtureVillageState(host.records.get("villages-village").data, host.records);
+      assert.ok(!world().episodes.records.some((row) => row.submissionId === "unknown"));
+      const reloaded = (await api("GET", "/rooms/active")).json().session;
+      assert.ok(!reloaded.lines.some((line) => line.content.includes("at dawn")));
+      const held = (await api("GET", "/rooms/browser/operations/unknown")).json().operation;
+      assert.equal(held.status, "interrupted");
+      assert.equal(held.input.message, draft.message);
+      assert.deepEqual(held.input.composition, draft.composition);
+      assert.ok(JSON.stringify(held).includes(issue), JSON.stringify(held));
+      assert.equal(calls, 1);
+      const retry = {
+        ...payload,
+        expectedSceneRevision: reloaded.sceneRevision,
+        submissionId: "retry-unknown",
+        replaceOfOperationId: held.id,
+        retryOfAttemptId: held.attemptId,
+      };
+      const saved = await api("POST", "/rooms/turn", retry);
+      assert.equal(saved.statusCode, 200, saved.body);
+      assert.equal(calls, 2);
+      const replay = await api("POST", "/rooms/turn", retry);
+      assert.equal(replay.statusCode, 200, replay.body);
+      assert.equal(calls, 2);
+      assert.equal(world().episodes.records.filter((row) => row.submissionId === retry.submissionId).length, 1);
+    } finally {
+      await host.stop();
+    }
+  }
+});
+
 await runCase("optional-updates/agenda-and-independent-keeps", async () => {
   const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
   const time = { date, startMinute: 1435, endMinute: 1439 };
@@ -303,9 +374,15 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       undefined,
     ],
     [
-      `[!${baker}]: Meet me here tomorrow at ten.\n` +
+      `[${baker}]: Come back tomorrow and I will show you how.\n` +
+        note({ owner: baker, for: [baker, "player"], class: "offer", text: "A lesson tomorrow morning." }),
+      undefined,
+    ],
+    [
+      `[${baker}]: Meet me here tomorrow at ten.\n` +
         note({
           class: "commitment",
+          independent: true,
           for: [baker, "player"],
           offer: { proposer: baker, participants: [baker, "player"] },
           source: [{ segment: 1, act: "offer" }],
@@ -363,6 +440,26 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       await host.stop();
     }
   }
+  await exchange(
+    [
+      "[mara]: I can bring the kettle if you bring the cups.",
+      "keep: " +
+        JSON.stringify({
+          class: "offer",
+          for: ["mara", "player"],
+          proposer: "mara",
+          participants: ["mara", "player"],
+          text: "Mara brings the kettle and the player brings the cups.",
+          source: [{ segment: 1, act: "offer" }],
+        }),
+    ],
+    ({ episode, continuity }) => {
+      assert.deepEqual(episode.rejectedEffects ?? [], []);
+      assert.ok(continuity.records.some((record) => record.offer?.proposer?.id === "mara"));
+    },
+    undefined,
+    mixedCast,
+  );
   await exchange(
     [
       `[${baker}]: Show me how you hold the kettle. We can start right here.`,

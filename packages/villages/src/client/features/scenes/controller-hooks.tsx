@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { RoomOperation, RoomRecordEvent, SceneChangeIssue, SceneView } from "../../../shared/contracts/village.js";
+import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import { useFocusRevision } from "../../shared/activity.js";
 import { messageFrom, request, VillageApiError } from "../../shared/api.js";
 import type { SceneFailure, SceneGreetingFailure } from "./scene-error-report.js";
@@ -341,6 +342,7 @@ export function useSceneOperationPolling(ports: {
 
 export function useSceneInterruptedSubmission(ports: {
   composerEditVersionRef: React.RefObject<number>;
+  roomDraftParts: import("./useScenesState.js").ScenesState["roomDraftParts"];
   restoredSceneDraftRef: React.RefObject<string>;
   room: import("../../../shared/contracts/village.js").SceneView;
   roomBusy: boolean;
@@ -354,6 +356,7 @@ export function useSceneInterruptedSubmission(ports: {
 }) {
   const {
     composerEditVersionRef,
+    roomDraftParts,
     restoredSceneDraftRef,
     room,
     roomBusy,
@@ -400,7 +403,13 @@ export function useSceneInterruptedSubmission(ports: {
         // The live request owns restoration once the player has edited this composer.
         if ((operation.input.mode !== "contact" && editVersion !== 0) || composerEditVersionRef.current !== editVersion)
           return;
-        setRoomDraft((current) => current || operation.input?.message || "");
+        const text = operation.input.message;
+        const composition = sceneInputComposition(operation.input);
+        setRoomDraft((current) => {
+          if (current) return current;
+          roomDraftParts.current = composition === undefined ? null : { sceneId: room.id, text, composition };
+          return text;
+        });
       })
       .catch(() => {});
     return () => {
@@ -412,6 +421,7 @@ export function useSceneInterruptedSubmission(ports: {
     recoveryPending,
     restoredSceneDraftRef,
     composerEditVersionRef,
+    roomDraftParts,
     setRoomDraft,
     setRoomMoveZoneId,
     roomMoveOperationIdRef,

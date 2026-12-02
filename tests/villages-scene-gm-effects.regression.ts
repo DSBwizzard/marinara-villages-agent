@@ -64,7 +64,7 @@ await runCase("gm-effects/provider-reply", async () => {
             "[mara]: I'll tell you why I prefer this spot.",
             "[mara]: " + note,
             "[keep]: " + JSON.stringify(keep[0]),
-            '[keep]: {"text":"Private malformed field"',
+            '[keep]: {"class":"experience","for":["mara"],"text":"Private malformed field","source":[{"spoken":999}]}',
           ].join("\n")
         : calls === 2
           ? " ".repeat(149)
