@@ -8,7 +8,7 @@ import type { VillageAgendaBlock, VillageState } from "../models/world.js";
 import { agendaBlocksFor, agendaDateKey, agendaPersonalPlansPending } from "./agenda-week.js";
 import { generatedAgendaActivityLabel, restingAgendaBlock, scheduledAgendaActivity } from "./agenda-plan.js";
 import { flexibleAgendaBlock } from "./agenda-flexibility.js";
-import { continuityActor } from "./continuity-actors.js";
+import { continuityActor, supportsMutualOffer } from "./continuity-actors.js";
 import { continuityProtectionUnits, continuityViews, latestRelationshipScores, relationshipKey } from "./continuity.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { conflict, notFound } from "./errors.js";
@@ -23,6 +23,8 @@ import { WARMTH_THRESHOLDS } from "../../../shared/contracts/relationships.js";
 import { villageWorldScope } from "./village-identity.js";
 
 export const AGENDA_SHARED_WARMTH = WARMTH_THRESHOLDS[1];
+export const NO_RESIDENT_AGENDA = "The speaker has no resident Agenda for this decision";
+export const INFORMAL_NPC_OFFER = "Supporting NPCs participate in favors through ordinary conversation";
 const dateAt = (world: VillageState, instant: Date) =>
   new ZonedDate(instant, world.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
 const dayOffset = (now: ZonedDate, offset: number) => {
@@ -431,10 +433,9 @@ export function sceneAgendaEvidence(
   const { actorId, time, kind } = evidence;
   const actor = continuityActor(world, actorId);
   const resident = world.villagers.find((row) => row.characterId === actorId);
+  memoryRequire(resident?.agenda && !readset.visitorIds?.includes(actorId), NO_RESIDENT_AGENDA);
   memoryRequire(
     actor &&
-      resident?.agenda &&
-      !readset.visitorIds?.includes(actorId) &&
       write.holders.some((row) => row.kind === "actor" && row.id === "player") &&
       write.about?.some((row) => row.id === actorId && row.incarnation === actor.incarnation) &&
       !write.target &&
@@ -575,7 +576,13 @@ export function cloneAppointmentState(state: VillageState): VillageState {
   };
 }
 
-export function assertFreshAppointmentDecision(world: VillageState, write: ContinuityWrite, capturedAt: string) {
+export function assertCurrentOfferDecision(world: VillageState, write: ContinuityWrite, capturedAt: string) {
+  const parties =
+    write.offer?.participants ??
+    (write.accept && write.target
+      ? world.continuity.records.find((row) => row.id === write.target!.id)?.offer?.participants.map(({ id }) => id)
+      : undefined);
+  if (parties) memoryRequire(supportsMutualOffer(world, parties), INFORMAL_NPC_OFFER);
   const repair = write.closeOffer && write.target && world.residentPlans.appointmentRepairs?.[write.target.id];
   memoryRequire(
     !repair || Date.parse(capturedAt) > Date.parse(repair.at),

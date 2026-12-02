@@ -241,8 +241,8 @@ export function npcProfile(npc: NpcIdentity): string {
     npc.associations.length
       ? `Associations: ${npc.associations.map((row) => `${row.placeId}: ${row.role}`).join("; ")}`
       : "",
-    npc.availability ? `Availability: ${npc.availability}` : "",
-    "Supporting NPC; no simulation or relationship scores. Associations grant neither presence nor authority.",
+    npc.availability ? `Usual routine: ${npc.availability}` : "",
+    "Supporting NPC. Keep future plans and favors conversational. They can remember interests and act now. Use specific game actions such as following when available. They have no formal offers, appointment calendar or relationship scores. Associations grant neither presence nor authority.",
   ]
     .filter(Boolean)
     .join("\n");

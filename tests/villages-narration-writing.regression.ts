@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { sceneFixtureText } from "./helpers/tagged-scene.fixture.js";
 import { runCase } from "../scripts/test-cases.mjs";
+import { readEffectiveVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import {
   activationScope,
   createActivationScope,
@@ -65,6 +66,7 @@ function fixture(
   beforeRead?: () => void | Promise<void>,
   modelId = "fixture",
   rankRecall?: SceneWritingPorts["rankRecall"],
+  residentHost = false,
 ) {
   const state = { ...defaultVillageState(), seed: "world", setupAt: at, foundedAt: at };
   const place = establishPlace(
@@ -89,7 +91,16 @@ function fixture(
     at,
     true,
   );
-  const id = Object.keys(state.worldPlaces.npcs)[0];
+  const id = residentHost ? "resident:mara" : Object.keys(state.worldPlaces.npcs)[0];
+  if (residentHost) {
+    state.villagers.push({
+      characterId: id,
+      incarnation: "resident-mara-one",
+      letterFontId: "caveat",
+      addedAt: at,
+      cardSnapshot: { id, name: "Mara", capturedAt: at, revision: 1, sourceStatus: "available", tags: [] },
+    });
+  }
   const scene = coerceSession({
     version: 5,
     id: "scene",
@@ -153,9 +164,7 @@ function fixture(
         return { ...model, connectionId, model: connectionId === "changed" ? "different-model" : model.model };
       },
     }),
-    readEffectiveVillagerCard: () => {
-      throw new Error("Only NPC identity expected");
-    },
+    readEffectiveVillagerCard,
     readVillageLore: async () => {
       assert(!unavailable);
       return [];
@@ -815,7 +824,7 @@ await runCase("narration-writing/single-request", async () => {
 });
 
 await runCase("narration-writing/open-offer-guidance", async () => {
-  const f = fixture();
+  const f = fixture(undefined, undefined, undefined, true);
   const text = "Would you paint the mill sign with me?";
   const { readset } = await f.writing.prepareVenueTurnMessages(f.scene, "What did you have in mind?", "chat");
   const raw = {

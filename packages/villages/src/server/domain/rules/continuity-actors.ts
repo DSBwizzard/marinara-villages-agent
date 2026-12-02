@@ -19,6 +19,10 @@ export function continuityActor(
   if (findNpc(state, id)) return { kind: "actor", id, incarnation: memoryHash([state.seed, state.setupAt, id]) };
 }
 
+export function supportsMutualOffer(world: VillageState, parties: readonly string[]) {
+  return parties.every((id) => id === "player" || !!findCardCharacter(world, id));
+}
+
 export function relationshipActors(state: VillageState) {
   return [
     continuityActor(state, "player")!,

@@ -6,6 +6,8 @@ import type { AcceptedEpisode } from "../models/episode-model.js";
 import { ZonedDate, calendarAt } from "../../../shared/helpers/zoned-date.js";
 import { readSceneCalendar, sceneAppointment, sceneDateKey } from "./scene-calendar.js";
 import { memoryRequire } from "./memory-integrity.js";
+import { findNpc } from "./places.js";
+import { NO_RESIDENT_AGENDA } from "./agenda-overview.js";
 
 /** Bind an actually spoken appointment date; this creates no clock change or obligation engine. */
 export function narrationAppointment(
@@ -15,6 +17,7 @@ export function narrationAppointment(
   sources: ContinuityEvidence[],
   receiptId: string,
 ): AcceptedEpisode["commandReceipts"][number] {
+  memoryRequire(!findNpc(state, command.by), NO_RESIDENT_AGENDA);
   const calendar = readSceneCalendar(readset.calendar);
   memoryRequire(calendar.instant === readset.capturedAt, "the captured appointment calendar changed");
   const chosen = sceneAppointment({ when: command.when, minute: command.minute }, calendar),

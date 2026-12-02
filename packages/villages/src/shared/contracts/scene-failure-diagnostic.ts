@@ -32,6 +32,8 @@ const validationCodes = new Set([
   "invalid_scene_invitation",
   "no_perceived_scene_lines",
   "past_scene_appointment",
+  "speaker_has_no_agenda",
+  "informal_npc_offer",
 ]);
 const schemaFields = new Set([
   "segment",

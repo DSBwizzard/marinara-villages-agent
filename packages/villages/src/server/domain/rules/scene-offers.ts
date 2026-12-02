@@ -1,7 +1,7 @@
 import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState } from "../models/world.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
-import { continuityActor } from "./continuity-actors.js";
+import { continuityActor, supportsMutualOffer } from "./continuity-actors.js";
 import { continuityHolderKey, continuityProtectionUnits, continuityViews } from "./continuity.js";
 import { conflict } from "./errors.js";
 import { memoryHash } from "./memory-integrity.js";
@@ -43,6 +43,13 @@ function availableOffers(world: VillageState, scene: VenueScene, at: string) {
     )
       return [];
     const parties = view.offer.participants;
+    if (
+      !supportsMutualOffer(
+        world,
+        parties.map(({ id }) => id),
+      )
+    )
+      return [];
     if (
       !parties.every((party) => {
         const holder = continuityActor(world, party.id);

@@ -262,6 +262,139 @@ await runCase("optional-updates/room-fact", async () => {
 await runCase("optional-updates/agenda-and-independent-keeps", async () => {
   const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
   const time = { date, startMinute: 1435, endMinute: 1439 };
+  const baker = "npc:baker";
+  const participant = { characterId: baker, name: "Baker", doing: "Baking", zoneId: "common" };
+  const mixedCast = {
+    configure(world, at) {
+      world.worldPlaces.npcs[baker] = {
+        id: baker,
+        name: "Baker",
+        label: "Baker",
+        characterization: "A baker.",
+        revision: 1,
+        facts: [],
+        associations: [{ placeId: "mill", role: "Baker" }],
+        availability: "",
+        disabled: false,
+        source: "fixture",
+        updatedAt: at,
+      };
+    },
+    configureScene(scene) {
+      scene.activeIds.push(baker);
+      scene.participants.push(participant);
+      scene.sceneAttendance.occupants.push(participant);
+      scene.accompanying.push({ characterId: baker, zoneId: "common" });
+    },
+  };
+  for (const [invalid, diagnostic] of [
+    [
+      `[${baker}] [agenda]: ` + JSON.stringify({ available: time, line: "I have that time free." }),
+      "speaker_has_no_agenda",
+    ],
+    [
+      `[${baker}] [appointment]: ` +
+        JSON.stringify({ activity: "Bake", time: { ...time, destination: 1 }, line: "I'll meet you then." }),
+      "speaker_has_no_agenda",
+    ],
+    [
+      `[!${baker}]: I'll meet you then.\n[command]: ` +
+        JSON.stringify({ type: "appointment", by: baker, when: { dayOffset: 1 }, minute: 600 }),
+      undefined,
+    ],
+    [
+      `[!${baker}]: Meet me here tomorrow at ten.\n` +
+        note({
+          class: "commitment",
+          for: [baker, "player"],
+          offer: { proposer: baker, participants: [baker, "player"] },
+          source: [{ segment: 1, act: "offer" }],
+        }),
+      "informal_npc_offer",
+    ],
+    [
+      "[!mara]: The baker and I will meet you tomorrow.\n" +
+        note({
+          class: "commitment",
+          for: ["mara", "player", baker],
+          offer: { proposer: "mara", participants: ["mara", "player", baker] },
+          source: [{ segment: 1, act: "offer" }],
+        }),
+      "informal_npc_offer",
+    ],
+  ]) {
+    const host = await packagedSceneServer({ ...mixedCast, rawCompletion: true });
+    try {
+      const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      assert.equal(active.statusCode, 200, active.body);
+      let calls = 0;
+      host.model.chatComplete = async (messages) => {
+        calls++;
+        const prompt = messages.map((message) => message.content).join("\n");
+        assert.ok(prompt.includes("Mara [mara]"));
+        assert.ok(prompt.includes("Keep future plans and favors conversational"));
+        return { content: invalid, finishReason: "stop" };
+      };
+      const res = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          ...sceneDraftMessage([{ kind: "say", text: '"Could we bake together tomorrow?"' }]),
+          mode: "chat",
+          sessionId: "browser",
+          submissionId: "npc-plan",
+          expectedSceneRevision: host.scene().sceneRevision,
+        },
+      });
+      assert.equal(res.statusCode, 502, res.body);
+      assert.equal(calls, 1);
+      const changes = await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/changes" });
+      const held = changes.json().unresolved.find((entry) => entry.submissionId === "npc-plan");
+      assert.equal(held?.status, "held");
+      if (diagnostic)
+        assert.ok(
+          held.diagnostic.checks.some((check) => check.code === diagnostic),
+          JSON.stringify(held),
+        );
+      const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
+      assert.ok(!world.episodes.records.some((episode) => episode.submissionId === "npc-plan"));
+      assert.ok(!world.continuity.records.some((record) => record.offer));
+    } finally {
+      await host.stop();
+    }
+  }
+  await exchange(
+    [
+      `[${baker}]: Show me how you hold the kettle. We can start right here.`,
+      note({ class: "experience", for: [baker], source: [{ spoken: 2 }] }),
+    ],
+    ({ episode, versions }) => {
+      assert.deepEqual(episode.rejectedEffects ?? [], []);
+      assert.deepEqual(episode.commandReceipts, []);
+      assert.ok(versions.some((version) => version.text.includes("The blue kettle is mine.")));
+      assert.ok(versions.every((version) => !version.agenda));
+    },
+    undefined,
+    mixedCast,
+  );
+  await exchange(
+    [
+      "[mara] [appointment]: " +
+        JSON.stringify({
+          activity: "Look for the baker",
+          time: { ...time, destination: 1 },
+          line: "Meet me here and we can look for the baker together.",
+        }),
+    ],
+    ({ versions, episode }) => {
+      assert.deepEqual(episode.rejectedEffects ?? [], []);
+      const terms = versions.find((version) => version.agenda?.kind === "offer");
+      assert.equal(terms.agenda.actorId, "mara");
+      assert.equal(terms.agenda.activity, "Look for the baker");
+    },
+    undefined,
+    mixedCast,
+  );
   const meeting =
     "[mara] [appointment]: " +
     JSON.stringify({ activity: "Drink tea", time: { ...time, destination: 1 }, line: "I saved you a chair." });

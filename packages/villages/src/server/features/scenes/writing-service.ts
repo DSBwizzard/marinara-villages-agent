@@ -420,6 +420,7 @@ export function createSceneWriting({
       agendaVenues,
     );
     const { agendaOptions, activities, ...agendaFacts } = agenda;
+    const agendaSpeakers = cast.filter(({ characterId }) => Object.hasOwn(agenda.available ?? {}, characterId));
     const agendaDestinations = agendaVenues.flatMap(({ name, zones }) => zones.map((zone) => [name, zone.name]));
     const agendaContext = "agenda-context";
     const location = sceneLocationContext(scene, venue, selectedIds, activities, authority);
@@ -706,7 +707,9 @@ export function createSceneWriting({
                 text: [
                   ...(agenda.available
                     ? [
-                        "Available lists each admitted resident's flexible minute ranges by local date. An empty day has no flexible time. Choose a range that contains the whole appointment, or keep it tentative.",
+                        "Only these speakers can disclose an Agenda or offer an appointment: " +
+                          agendaSpeakers.map(({ characterId, name }) => `${name} [${characterId}]`).join(", ") +
+                          ". Each uses their own available ranges by local date. An empty day has no flexible time. A booking must fit wholly inside one range.",
                         '[resident-id] [agenda]: {"available":{"date":"YYYY-MM-DD","startMinute":720,"endMinute":1020},"line":"<the resident’s own words sharing this window>"} records the part of the available range the resident actually shares. Use this form for availability even when it falls inside a numbered activity. Give the time once, on this line, with the exact date and range you chose. Include protection when required.',
                       ]
                     : []),
@@ -727,7 +730,7 @@ export function createSceneWriting({
                             (decisionBeats
                               ? ',"line":"<the resident’s natural words consistent with those terms>"'
                               : "") +
-                            "}. Copy a future date from available and a number from agendaDestinations. Each destination is [number, Venue, Zone]. If the desired place is absent, discuss an available alternative or leave the plan tentative. Include protection if required. The game supplies the Agenda confirmation. Express interest or refusal in ordinary dialogue. Keep specific promises to book on the appointment line."
+                            "}. Use the speaker’s available date and a listed destination [number, Venue, Zone]. This reserves the player and that Villager only. They may meet to discuss or look for someone else. If the plan requires another person to attend, or lacks a listed place, keep it tentative. Include protection if required. The game supplies confirmation. Put the booking terms on this line."
                           : 'For a joint plan use a commitment offer for both parties, about:[actorId], agenda:{actorId,kind:"offer",activity,time:{date,startMinute,endMinute,venueId,zoneId?}}. Use a supplied Venue/Zone. Cite each actual decision with act.',
                       ]
                     : []),
@@ -821,8 +824,8 @@ export function createSceneWriting({
                   ". They are inside from this beat onward. If they stay on their own side of the doorway, use audible speech or surroundings instead. "
                 : "") +
               "Put each lasting change on its own tag line." +
-              (decisionBeats && agenda.available
-                ? ' When a resident tells the player a free time, put their answer on [resident-id] [agenda]: {"available":{"date":"YYYY-MM-DD","startMinute":720,"endMinute":780},"line":"<their spoken answer>"}. Choose the actual date and minutes first.'
+              (decisionBeats && agendaSpeakers.length
+                ? " Use [agenda] and [appointment] only for a listed calendar owner speaking about their own schedule. Other speakers can remember the idea or act on it now. Leave future plans with them informal."
                 : "") +
               (canInviteForVisit
                 ? "\nVisit invitations available in this Scene: " +

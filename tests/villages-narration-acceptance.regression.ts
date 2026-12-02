@@ -702,7 +702,7 @@ await runCase("narration-acceptance/ordinary-dialogue", () => {
     [true, "reply", "Then say the word and I'll never help you again.", true, true],
     [true, "reply", '"Then say the word and I\'ll walk you through," she said.', true, true],
   ] as const) {
-    const f = fixture();
+    const f = fixture(undefined, true);
     const p = f.publication({
       segments: [{ ...f.response()[0], text }],
       keep: [
@@ -732,7 +732,7 @@ await runCase("narration-acceptance/ordinary-dialogue", () => {
     "redundant-owner",
     "different-owner",
   ]) {
-    const f = fixture();
+    const f = fixture(undefined, true);
     const text = "Come to the bench and I'll show you.";
     const reply = {
       ...f.response()[0],
@@ -797,8 +797,8 @@ await runCase("narration-acceptance/ordinary-dialogue", () => {
     "missing-holders-decision",
     "null-holders",
   ]) {
-    const f = fixture("Yes, I accept.");
-    const witness = { ...f.state.worldPlaces.npcs[f.id], id: "npc:leo", name: "Leo", label: "Leo" };
+    const f = fixture("Yes, I accept.", true);
+    const witness = { ...Object.values(f.state.worldPlaces.npcs)[0], id: "npc:leo", name: "Leo", label: "Leo" };
     if (variant === "missing-holders-unheard") {
       f.state.worldPlaces.npcs[witness.id] = witness;
       f.scene.activeIds.push(witness.id);
@@ -942,7 +942,7 @@ await runCase("narration-acceptance/ordinary-dialogue", () => {
     [1.5, true, true, true],
     ["2", true, true, true],
   ] as const) {
-    const f = fixture();
+    const f = fixture(undefined, true);
     const text = "Come to the bench and I'll show you.";
     const p = f.publication({
       segments: [
@@ -973,7 +973,7 @@ await runCase("narration-acceptance/ordinary-dialogue", () => {
     }
   }
   for (const positions of [true, false]) {
-    const f = fixture();
+    const f = fixture(undefined, true);
     const text = "Come to the bench and I'll show you.";
     const p = f.publication({
       segments: [{ kind: "dialogue", speakerId: f.id, text }],

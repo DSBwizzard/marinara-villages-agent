@@ -48,7 +48,7 @@ import {
 import { activeNarrativeConditions } from "./narrative-environment.js";
 import {
   applySceneAppointment,
-  assertFreshAppointmentDecision,
+  assertCurrentOfferDecision,
   cloneAppointmentState,
   sceneAgendaEvidence,
 } from "./agenda-overview.js";
@@ -949,7 +949,7 @@ export function acceptNarrationContinuity(
             );
             write = { ...write, relationship: changes };
           }
-          assertFreshAppointmentDecision(scheduledWorld, write, readset.capturedAt);
+          assertCurrentOfferDecision(scheduledWorld, write, readset.capturedAt);
           const next = applyContinuityWrite(continuity, write, keep.admission);
           if (write.closeOffer && (!readset.explicitSceneEvidence || write.closeOffer.by !== "player")) {
             const candidate = cloneAppointmentState(scheduledWorld);

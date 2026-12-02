@@ -1,5 +1,6 @@
 import type { VenueScene, VenueSubmission } from "../../domain/models/scene-model.js";
 import { memoryHash } from "../../domain/rules/memory-integrity.js";
+import { INFORMAL_NPC_OFFER, NO_RESIDENT_AGENDA } from "../../domain/rules/agenda-overview.js";
 import { privateRejectedText } from "../../domain/rules/rejected-response.js";
 import { sceneFailureDiagnostic } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { asRecord } from "../../domain/rules/coerce.js";
@@ -66,6 +67,8 @@ const ruleChecks = new Map([
   ],
   ["The reply would overcrowd a Zone. Your draft is preserved.", { code: "scene_capacity", path: [] }],
   ["an appointment cannot be in the past of its admitted Scene", { code: "past_scene_appointment", path: ["when"] }],
+  [NO_RESIDENT_AGENDA, { code: "speaker_has_no_agenda", path: ["agenda", "actorId"] }],
+  [INFORMAL_NPC_OFFER, { code: "informal_npc_offer", path: ["keep"] }],
 ]);
 
 function schemaChecks(value: unknown, depth = 0, parent: unknown[] = []): unknown[] {

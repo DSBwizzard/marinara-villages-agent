@@ -3,7 +3,7 @@ import type { VillageState } from "../models/world.js";
 import type { ContinuityCapture, ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
 import { episodeContextRooms } from "./episode-sources.js";
 import { nativeCircumstanceRoots } from "./native-continuity.js";
-import { continuityActor } from "./continuity-actors.js";
+import { continuityActor, supportsMutualOffer } from "./continuity-actors.js";
 import {
   continuityConstraints,
   continuityHolderKey,
@@ -60,6 +60,7 @@ export function captureContinuityContext(
       bytes: 24000,
       requiredIds: [...nativeCircumstanceRoots(state, at, views, scope)],
       identity: (id) => continuityActor(state, id),
+      supportsOffer: (parties) => supportsMutualOffer(state, parties),
       recall,
     }),
     history = selectEpisodeHistory(state.episodes, state.continuity, holders, query, 12000, undefined, recall),

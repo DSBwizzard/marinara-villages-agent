@@ -247,12 +247,17 @@ export function selectActorContinuity(
     bytes: number;
     requiredIds: string[];
     identity: (id: string) => { incarnation: string } | undefined;
+    supportsOffer?: (parties: string[]) => boolean;
     includeExtraInitiative?: boolean;
     recall?: RecallPriority;
   },
 ) {
   memoryRequire(Number.isSafeInteger(request.bytes) && request.bytes > 0, "invalid actor context budget");
-  const all = generationActorViews(collection, episodes, holders, at);
+  const all = generationActorViews(collection, episodes, holders, at).map((view) =>
+    view.offer?.state === "offered" && request.supportsOffer?.(view.offer.participants.map(({ id }) => id)) === false
+      ? { ...view, offer: undefined, current: false }
+      : view,
+  );
   const recent = new Set(recentSharedEpisodes(episodes, holders).flatMap((episode) => episode.continuityVersionIds));
   const required = all.filter(
     (row) =>

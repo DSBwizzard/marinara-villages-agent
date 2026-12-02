@@ -12,7 +12,7 @@ import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
 import { coerceSession } from "../decoding/scene-codec.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
-import { continuityActor } from "./continuity-actors.js";
+import { continuityActor, supportsMutualOffer } from "./continuity-actors.js";
 import {
   CONTINUITY_TEXT_BYTES,
   continuityHolderKey,
@@ -268,6 +268,7 @@ export function narrationContinuityContext(
     query: recallQuery,
     bytes: capacity,
     identity: (id) => continuityActor(state, id),
+    supportsOffer: (parties) => supportsMutualOffer(state, parties),
     requiredIds: [...requiredRoots].filter((id) => views.some((view) => view.id === id)),
     includeExtraInitiative: opening,
     recall,
@@ -578,11 +579,17 @@ export function narrationContinuityContext(
             ref = actorRefs.get(JSON.stringify([row.for, row.id]))!;
           part.sources[ref] = source;
           (part.provenance[key] ??= []).push(continuitySourceUnit(source));
-          part.targets.push({ id: view.id, recordRevision: view.recordRevision, heads: { [key]: view.headRevision } });
+          const informal = view.offer?.state === "offered" && !row.offer;
+          if (!informal)
+            part.targets.push({
+              id: view.id,
+              recordRevision: view.recordRevision,
+              heads: { [key]: view.headRevision },
+            });
           for (const episode of state.episodes.records)
             if (episode.continuityVersionIds.includes(view.version.id)) part.episodeIds.push(episode.id);
           part.episodeIds.push(...view.version.sources.map((source) => source.episodeId));
-          if (row.current && holder.id !== "player" && continuityGuidesHolder(view))
+          if (!informal && row.current && holder.id !== "player" && continuityGuidesHolder(view))
             part.offered.push({ holder, ids: [row.id] });
           return {
             ...row,

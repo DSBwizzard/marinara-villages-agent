@@ -46,7 +46,7 @@ import { villagePresence } from "./village-projections.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { VenueLine } from "../models/scene-model.js";
 import { agendaBlocksFor } from "./agenda-week.js";
-import { assertFreshAppointmentDecision } from "./agenda-overview.js";
+import { assertCurrentOfferDecision } from "./agenda-overview.js";
 import type { CapturedAgendaShape } from "./agenda-composition.js";
 import { readResidentNarrationCapture } from "../decoding/resident-narration-codec.js";
 import { narrationAccessScopes, applyNarrationAccess, assertNarrationDecision } from "./narration-access.js";
@@ -722,7 +722,7 @@ function prepareResidentNarration(
       const keep = prepared.get(id);
       try {
         if (keep) {
-          assertFreshAppointmentDecision(state, keep.write, capture.context.at);
+          assertCurrentOfferDecision(state, keep.write, capture.context.at);
           continuity = applyContinuityWrite(continuity, keep.write, keep.admission);
         }
         const receipt = receipts[id];
