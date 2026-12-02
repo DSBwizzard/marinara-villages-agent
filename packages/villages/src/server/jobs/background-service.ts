@@ -1492,13 +1492,17 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       recovered = recoverSavedResult(savedPrior);
       if (!recovered && (!savedPrior.hasResult || savedPrior.partialResult) && !savedPrior.replacement) {
         const seed = savedPrior.seed;
-        refreshedInput = await handlers.get(savedPrior.kind)?.refreshRetryInput?.(savedPrior.input, async () => {
-          const state = await (ports.readVillageAuthority ?? readVillageState)({
-            memories: savedPrior.kind === "weekly-agenda" && asRecord(savedPrior.input).coverage === true,
-          });
-          if (state.seed !== seed) throw conflict("That job belongs to a different Village.");
-          return state;
-        });
+        refreshedInput = await handlers.get(savedPrior.kind)?.refreshRetryInput?.(
+          savedPrior.input,
+          async () => {
+            const state = await (ports.readVillageAuthority ?? readVillageState)({
+              memories: savedPrior.kind === "weekly-agenda" && asRecord(savedPrior.input).coverage === true,
+            });
+            if (state.seed !== seed) throw conflict("That job belongs to a different Village.");
+            return state;
+          },
+          savedPrior.steps,
+        );
         if (refreshedInput !== undefined) {
           // A provider can publish its late reply while we read the new capture data.
           savedPrior = await adoptLateResponses(id, savedPrior, documents);

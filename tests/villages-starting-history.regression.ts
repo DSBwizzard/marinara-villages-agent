@@ -8,7 +8,7 @@ import {
   relationshipPlayView,
 } from "../packages/villages/src/server/domain/rules/authored-relationships.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective, starting-history/later-arrivals, starting-history/concurrent-arrivals, starting-history/ten-card-cost, starting-history/existing-save-cost, starting-history/lore-admission, starting-history/lore-overflow, starting-history/played-status
+// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective, starting-history/later-arrivals, starting-history/concurrent-arrivals, starting-history/ten-card-cost, starting-history/existing-save-cost, starting-history/lore-admission, starting-history/lore-overflow, starting-history/played-status, starting-history/retained-reading-retry, starting-history/roster-identities
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
@@ -56,7 +56,7 @@ const result = () => ({
   conflicts: [],
 });
 type HistoryPacket = {
-  actors: { id: string; name: string }[];
+  actors: { id: string; name: string; useId?: true }[];
   pending: string[];
   readCards: string[];
   sources: { id: string; content: string; readForLater?: true; readLore?: true; alsoFrom?: string[] }[];
@@ -213,7 +213,7 @@ await runCase("starting-history/ten-card-cost", async () => {
       };
     }
     // Every existing character remains addressable, including those without a retained passage.
-    assert.equal(packet.actors.length, 9 + costs.length);
+    assert.equal(packet.actors.filter((actor) => actor.id !== "player").length, 9 + costs.length);
     assert(!packet.sources.some((row) => row.content.includes("Shelf ")));
     const prior = packet.sources.find((row) => row.content === tie);
     assert(prior && !prior.readForLater);
@@ -822,6 +822,80 @@ await runCase("starting-history/save-recovery", async () => {
     } finally {
       f.close();
     }
+  }
+});
+await runCase("starting-history/roster-identities", async () => {
+  const f = await fixture((packet) => {
+    assert(packet.actors.find((p) => p.id === "mara")?.useId);
+    assert(packet.actors.find((p) => p.id === "leo")?.useId);
+    return { notes: [{ ...result().notes[1], for: ["mara"], about: ["player"] }], conflicts: [] };
+  });
+  try {
+    await f.repository.mutateAuthority((state) => {
+      state.villagers[0]!.cardSnapshot!.name = "player";
+      state.villagers[1]!.cardSnapshot!.name = "player";
+    });
+    await f.feature.prepare();
+    const state = await f.cold();
+    assert(startingHistoryReady(state), f.job().data.error);
+    assert.equal(state.continuity.records[0]?.owner?.id, "mara");
+  } finally {
+    f.close();
+  }
+});
+await runCase("starting-history/retained-reading-retry", async () => {
+  const original = "Mara trusts\n\t the player.";
+  let attempts = 0;
+  const f = await fixture(
+    (packet) => {
+      attempts++;
+      assert(packet.actors.some((actor) => actor.id === "player"));
+      const evidence = packet.sources.find((row) => row.content.endsWith(original))!;
+      const note = {
+        for: ["Mara"],
+        about: [attempts === 1 ? "Mara" : "player"],
+        class: "perspective",
+        text: "Mara trusts the player.",
+        attitude: { warmth: 2, romance: 0 },
+        citations: [{ sourceId: evidence.id, quote: "Mara trusts the player." }],
+      };
+      if (attempts === 1) {
+        assert(evidence.readLore);
+        return {
+          notes: [note],
+          conflicts: [],
+          retain: { Mara: [], leo: [] },
+          retainLore: { [evidence.id]: [{ quote: "Mara trusts the player." }] },
+        };
+      }
+      assert.equal(packet.readCards, undefined);
+      assert(packet.sources.every((row) => !row.readLore && !row.readForLater));
+      return { notes: [note], conflicts: [], retainLore: {}, retain: { Mara: [99999] } };
+    },
+    [original],
+  );
+  try {
+    await f.repository.mutateAuthority((state) => {
+      state.villagers[0]!.cardSnapshot!.name = "Mara";
+    });
+    await f.feature.prepare();
+    const job = f.job();
+    assert.equal(job.data.status, "failed");
+    assert.equal((await f.cold()).continuity.records.length, 0);
+    await f.service.retryBackgroundJob(job.id, job.data.attempt, "retry-roles", job.data.instanceId);
+    await f.service.settleBackgroundWork();
+    const world = await f.cold();
+    assert.equal(f.job().data.status, "completed", f.job().data.error);
+    assert(startingHistoryReady(world));
+    assert.equal(attempts, 2);
+    assert.equal(world.continuity.records.length, 1);
+    const spans = Object.values(world.startingHistory.lorePassages!).flatMap((row) => row.passages);
+    assert.deepEqual(
+      spans.map(({ start, end }) => ("Entry: " + original).slice(start, end)),
+      [original],
+    );
+  } finally {
+    f.close();
   }
 });
 await runCase("starting-history/source-validation", async () => {

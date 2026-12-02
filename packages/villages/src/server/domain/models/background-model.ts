@@ -115,7 +115,11 @@ export type Handler = {
   /** A new revision may accept a paid reply only when its captured generation evidence still matches. */
   canReuseSavedReply?(previous: any, next: any): boolean;
   /** Fill in missing capture data for an explicit retry that will start a new request. */
-  refreshRetryInput?(input: any, readState: () => Promise<VillageState>): Promise<unknown>;
+  refreshRetryInput?(
+    input: any,
+    readState: () => Promise<VillageState>,
+    savedSteps?: readonly Step[],
+  ): Promise<unknown>;
   afterApply?(input: any, finite: boolean): Promise<void>;
   afterFailure?(input: any): Promise<void>;
 };

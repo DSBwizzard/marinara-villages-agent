@@ -137,6 +137,7 @@ export function selectLorePassages(sources: AuthoredSource[], retained?: Retaine
               sourceId: field.id,
               ...citation,
             }).span;
+            memoryRequire(end - start <= 600, "retain a brief authored excerpt");
             return { sourceId: field.id, start, end };
           });
     selections[field.id] = { fingerprint: memoryHash([field.hash, field.loreTitle]), passages };

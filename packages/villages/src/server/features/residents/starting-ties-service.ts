@@ -226,7 +226,41 @@ function isFoundingHistory(state: VillageState, pending: string[]) {
 }
 
 // Numbers are local to this immutable evidence packet. Persist only canonical source IDs.
-function expandCitations(reply: Record<string, unknown>, sources: ReturnType<typeof promptSources>) {
+function roster(snapshot: ReturnType<typeof source>) {
+  const people = [
+    { id: "player", name: snapshot.playerName },
+    ...snapshot.actors.map(({ id, card }) => ({ id, name: card.name })),
+  ];
+  return people.map((person) =>
+    people.some((other) => other.id !== person.id && (other.id === person.name || other.name === person.name))
+      ? { ...person, useId: true }
+      : person,
+  );
+}
+function expandCitations(
+  reply: Record<string, unknown>,
+  sources: ReturnType<typeof promptSources>,
+  people: { id: string; name: string }[],
+) {
+  const ids = new Set(people.map((person) => person.id));
+  function resolve(value: unknown) {
+    if (typeof value !== "string" || ids.has(value)) return value;
+    const matches = people.filter((person) => person.name === value && !!value);
+    return matches.length === 1 ? matches[0]!.id : value;
+  }
+  function resolveList(value: unknown) {
+    return Array.isArray(value) ? value.map(resolve) : value;
+  }
+  function loreSlots(value: unknown) {
+    if (!value || Array.isArray(value) || typeof value !== "object") return value;
+    const numbered = sources.flatMap((s, i) => (s.readLore ? [String(i + 1)] : []));
+    const slots = asRecord(value);
+    memoryRequire(
+      Object.keys(slots).length === numbered.length && numbered.every((key) => Object.hasOwn(slots, key)),
+      "starting history must account for every numbered lore source",
+    );
+    return numbered.map((key) => slots[key]);
+  }
   function expand(value: unknown, retain = false) {
     const row = typeof value === "number" ? { sourceId: value, ...(retain ? { whole: true } : {}) } : asRecord(value);
     if (typeof row.sourceId !== "number") return value;
@@ -238,23 +272,36 @@ function expandCitations(reply: Record<string, unknown>, sources: ReturnType<typ
     return Array.isArray(items)
       ? items.map((item) => {
           const row = asRecord(item);
-          return Array.isArray(row.citations) ? { ...row, citations: row.citations.map((cite) => expand(cite)) } : item;
+          return Array.isArray(row.citations)
+            ? {
+                ...row,
+                ...("for" in row ? { for: resolveList(row.for) } : {}),
+                ...("about" in row ? { about: resolveList(row.about) } : {}),
+                ...("actorIds" in row ? { actorIds: resolveList(row.actorIds) } : {}),
+                citations: row.citations.map((cite) => expand(cite)),
+              }
+            : item;
         })
       : items;
   }
+  function retainedCards(value: Record<string, unknown>) {
+    const entries = new Map<string, unknown>();
+    for (const [key, cites] of Object.entries(value)) {
+      const id = resolve(key) as string;
+      memoryRequire(!entries.has(id), "duplicate retained card identity");
+      entries.set(id, Array.isArray(cites) ? cites.map((cite) => expand(cite, true)) : cites);
+    }
+    return Object.fromEntries(entries);
+  }
   return {
     ...reply,
+    ...(reply.retainLore !== undefined ? { retainLore: loreSlots(reply.retainLore) } : {}),
     ...(Array.isArray(reply.covered) ? { covered: reply.covered.map((cite) => expand(cite)) } : {}),
     notes: withCitations(reply.notes),
     conflicts: withCitations(reply.conflicts),
     ...(reply.retain && typeof reply.retain === "object" && !Array.isArray(reply.retain)
       ? {
-          retain: Object.fromEntries(
-            Object.entries(reply.retain).map(([id, cites]) => [
-              id,
-              Array.isArray(cites) ? cites.map((cite) => expand(cite, true)) : cites,
-            ]),
-          ),
+          retain: retainedCards(asRecord(reply.retain)),
         }
       : {}),
   };
@@ -312,8 +359,13 @@ export function createStartingTies(ports: StartingTiesPorts) {
           ? `Starting history stopped mid-reply at the ${maxTokens.toLocaleString("en-US")}-token output limit.`
           : `The model reached the ${maxTokens.toLocaleString("en-US")}-token output limit before returning any starting history.`,
       );
-    const raw = extractModelJsonObject(answer);
-    const parsed = resultSchema.parse(numbered ? expandCitations(asRecord(raw), promptSources(input.sources)) : raw);
+    const raw = asRecord(extractModelJsonObject(answer));
+    if (input.savedReading) {
+      delete raw.retain;
+      delete raw.retainLore;
+    }
+    const expanded = numbered ? expandCitations(raw, promptSources(input.sources), roster(input.source)) : raw;
+    const parsed = resultSchema.parse({ ...expanded, ...input.savedReading });
     cardSelections(input, parsed);
     selectLorePassages(input.sources, parsed.retainLore);
     return validateResult(input, parsed);
@@ -340,6 +392,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
     const model = await ports
       .villagesLanguageModels()
       .resolveForRequest({ connectionId: await ports.villagesConnectionIdFor("system") });
+    const reuseReading = !!input.savedReading;
     const messages = input.loreBatch
       ? [
           {
@@ -354,28 +407,28 @@ export function createStartingTies(ports: StartingTiesPorts) {
             role: "system" as const,
             content:
               'Read authored history in its own language. Return JSON {notes:[{for:[actor IDs],about:[actor IDs],text,class:"perspective|experience|information",attitude?:{warmth,romance},citations:[]}],conflicts:[{actorIds:[affected non-player IDs],question,citations:[]}]}. Cite every source stating the relationship, using {sourceId:number,quote,occurrence?} for just its relationship clause. A number alone means the entire field describes the relationship. Leave surrounding character and world details intact. ' +
-              "Use supplied IDs. Consider every supported direction involving a pending person, including existing Villagers and Visitors toward a newcomer. Seed each independent status, boundary or obligation as its own information note with all parties in about and only actual knowers in for. Keep feelings separate as perspectives and history as experience. Skip already established stances and anyone awaiting clarification. For additional passages that restate existing ties without creating a new note, return their exact citations in optional covered[]. A newcomer’s account of two established people is only that newcomer’s belief. Keep each private perspective with its one owner. A mutual tie can support two independent perspectives. Rumor, belief and one-sided feelings do not establish reciprocity. Never author the player's feelings, intentions, consent or obligations. Preserve known family, friendships, marriages and boundaries. Keep past events as history, for exactly those who know them. " +
+              "Use only roster identities in for and about. Use an exact ID or a unique roster name. For anyone marked useId, copy their ID. The ID player always means the player. If a passage describes someone outside this roster, keep it for future arrivals. Never substitute a person on the roster for someone absent. Create no note about the absent person. For each perspective put only the feeling's owner in for and only its recipient in about. Consider every supported direction involving a pending person, including existing Villagers and Visitors toward a newcomer. Seed each independent status, boundary or obligation as its own information note with all parties in about and only actual knowers in for. Keep feelings separate as perspectives and history as experience. Skip already established stances and anyone awaiting clarification. For additional passages that restate existing ties without creating a new note, return their exact citations in optional covered[]. A newcomer’s account of two established people is only that newcomer’s belief. Keep each private perspective with its one owner. A mutual tie can support two independent perspectives. Rumor, belief and one-sided feelings do not establish reciprocity. Never author the player's feelings, intentions, consent or obligations. Preserve known family, friendships, marriages and boundaries. Keep past events as history, for exactly those who know them. " +
               "For a supported current stance, put attitude on one perspective about exactly one other person. Score the axes independently using signed integer bands. Zero means neutral or unspecified. Positive Warmth 1/2/3/4: open, friendly, close (best friends), devoted even at a cost. Negative: guarded, distant, actively avoidant, hostile even at a cost. Positive Romance 1/2/3/4: curiosity, attraction, wanting to date, wanting partnership. Negative: mild reluctance, avoiding advances, seeking romantic distance, lasting aversion. Friendship, kinship or marriage alone says nothing about attraction; platonic affection alone says nothing about aversion. Distinguish present feelings from past, hypothetical and illustrative dialogue. Omit attitude on history alone. " +
-              "Keep notes concise. Ask a question with both citations only for incompatible social facts affecting relationships or knowledge. Respect clarifications. " +
-              (input.indexCards && input.sources.some((row: AuthoredSource) => row.cardId)
+              "Keep notes concise and limited to interpersonal history. For a shared fact put its actual knowers together in one note. When close friendship supports Warmth, also give each supported direction its own scored perspective. Cite only a brief exact clause, keeping punctuation and spelling. Ask a question with both citations only for incompatible social facts affecting relationships or knowledge. Respect clarifications. " +
+              (!reuseReading && input.indexCards && input.sources.some((row: AuthoredSource) => row.cardId)
                 ? 'In "retain", give each readCards ID a list of citations from its readForLater sources, or []. Keep excerpts up to 600 characters for future arrivals: identities, aliases, roles, ties, history, knowledge and boundaries, including absent people. Keep direction and qualifiers. Use a source number alone to keep a whole relevant field. '
                 : "") +
-              (input.sources.some((row: AuthoredSource) => row.readLore)
+              (!reuseReading && input.sources.some((row: AuthoredSource) => row.readLore)
                 ? 'For the sources marked readLore, return "retainLore" with exactly one slot per marked source in order. Use null for no useful passages, true to retain the whole entry, or an array of {quote,occurrence?} for brief exact excerpts. Select brief exact passages useful when a different person arrives: identity, aliases, places or roles identifying people, relationships, shared history, who knows what and boundaries. Include absent or unnamed people and keep qualifiers, direction and secrets intact. Omit unrelated material. Use true only when the whole entry is needed. Each excerpt can contain up to 600 UTF-16 units. '
+                : "") +
+              (reuseReading
+                ? "The source passages have already been indexed. Return only notes, conflicts and any covered citations. "
                 : "") +
               LORE_REFERENCE_RULE,
           },
           {
             role: "user" as const,
             content: JSON.stringify({
-              actors: input.source.actors.map((actor: { id: string; card: { name: string } }) => ({
-                id: actor.id,
-                name: actor.card.name,
-              })),
+              actors: roster(input.source),
               playerName: input.source.playerName,
               worldName: input.source.worldName,
               pending: input.source.pending,
-              ...(input.indexCards ? { readCards: cardsToRead(input.sources) } : {}),
+              ...(!reuseReading && input.indexCards ? { readCards: cardsToRead(input.sources) } : {}),
               establishedPairs: input.source.establishedPairs,
               clarifications: input.source.clarifications.map(
                 ({ id, actorIds, question }: { id: string; actorIds: string[]; question?: string }) => ({
@@ -384,8 +437,9 @@ export function createStartingTies(ports: StartingTiesPorts) {
                   question,
                 }),
               ),
-              sources: promptSources(input.sources).map(({ id, ...row }, index) => ({
+              sources: promptSources(input.sources).map(({ id, readLore, readForLater, ...row }, index) => ({
                 ...row,
+                ...(!reuseReading ? { readLore, readForLater } : {}),
                 id: index + 1,
                 ...(row.loreTitle ? {} : { from: id }),
               })),
@@ -404,6 +458,27 @@ export function createStartingTies(ports: StartingTiesPorts) {
   }
   const handler: Handler = {
     valid,
+    async refreshRetryInput(input, _readState, steps = []) {
+      if (input.loreBatch || input.savedReading || !input.indexCards) return;
+      const saved = steps.find(
+        (step) => step.status === "completed" && step.key === "starting-ties-v2:" + input.sourceHash,
+      )?.response;
+      if (!saved || ["length", "max_tokens"].includes(saved.finishReason ?? "")) return;
+      try {
+        const raw = asRecord(extractModelJsonObject(saved));
+        const reading = expandCitations(
+          { retain: raw.retain, retainLore: raw.retainLore },
+          promptSources(input.sources),
+          roster(input.source),
+        );
+        const parsed = resultSchema.parse({ ...reading, notes: [], conflicts: [] });
+        cardSelections(input, parsed);
+        selectLorePassages(input.sources, parsed.retainLore);
+        return { ...input, savedReading: { retain: parsed.retain, retainLore: parsed.retainLore } };
+      } catch {
+        return;
+      }
+    },
     recoverSavedResult: (input, steps) => {
       const numberedKey = "starting-ties-v2:" + input.sourceHash;
       const saved = steps.find(

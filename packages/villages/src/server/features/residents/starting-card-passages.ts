@@ -13,15 +13,44 @@ export type AuthoredSource = {
 };
 type Citation = { sourceId: string; quote?: string; occurrence?: number };
 
+// A JSON response may flatten paragraph breaks. Bind only equivalent whitespace and
+// keep the exact original range, including its line endings, for durable provenance.
+function authoredSpan(content: string, text: string, occurrence?: number) {
+  if (content.includes(text)) {
+    try {
+      return exactInputSpan({ text, occurrence }, content);
+    } catch (error) {
+      if (occurrence === undefined) throw error;
+    }
+  }
+  const offsets: number[] = [];
+  const folded = content.replace(/\s+|\S+/gu, (run: string, offset: number) => {
+    if (/^\s/u.test(run)) {
+      offsets.push(offset);
+      return " ";
+    }
+    for (let index = 0; index < run.length; index++) offsets.push(offset + index);
+    return run;
+  });
+  offsets.push(content.length);
+  const found = exactInputSpan({ text: text.replace(/\s+/gu, " "), occurrence }, folded);
+  const start = offsets[found.start]!,
+    end = offsets[found.end]!;
+  return { start, end, text: content.slice(start, end) };
+}
 export function checkedCitation(sources: AuthoredSource[], value: Citation) {
   const row = sources.find((source) => source.id === value.sourceId);
   memoryRequire(row && row.hash === memoryHash(row.content), "starting history source is unavailable");
   const text = value.quote ?? row.content;
   memoryRequire(text.length <= 2000, "choose an excerpt from a long starting history source");
   try {
-    const span = exactInputSpan({ text, occurrence: value.occurrence }, row.content);
+    const span = authoredSpan(row.content, text, value.occurrence);
+    memoryRequire(span.text.length <= 2000, "choose a shorter authored excerpt");
     const offset = row.original?.start ?? 0;
-    return { original: row.original ?? row, span: { text, start: offset + span.start, end: offset + span.end } };
+    return {
+      original: row.original ?? row,
+      span: { text: span.text, start: offset + span.start, end: offset + span.end },
+    };
   } catch {
     throw new Error("Starting history must cite an exact, unambiguous authored excerpt.");
   }
@@ -126,6 +155,7 @@ export function selectedCardPassages(
         "retain either a whole card field or a brief exact excerpt",
       );
       const span = citation.whole ? { start: 0, end: source.content.length } : checkedCitation(sources, citation).span;
+      memoryRequire(citation.whole || span.end - span.start <= 600, "retain a brief authored excerpt");
       for (const field of fields)
         selections[id].passages.push({ sourceId: field.id, start: span.start, end: span.end });
     }
