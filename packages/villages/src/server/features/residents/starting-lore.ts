@@ -87,7 +87,11 @@ export function startingLorePlan(entries: Entry[], saved: Record<string, Startin
     const sources = loreFields(id, content, loreTitle).flatMap((field) => {
       const prior = saved[field.id];
       return prior?.fingerprint === memoryHash([field.hash, loreTitle])
-        ? savedPassages([field], prior).map((row) => ({ ...row, loreTitle }))
+        ? savedPassages([field], prior).map((row) => ({
+            ...row,
+            loreTitle,
+            ...(field.original ? { cacheChunk: { id: field.id, hash: field.hash, start: field.original.start } } : {}),
+          }))
         : [field];
     });
     if (!sources.length) continue;

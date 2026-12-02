@@ -10,6 +10,7 @@ export type AuthoredSource = {
   readLore?: true;
   loreTitle?: string;
   original?: { id: string; hash: string; start: number };
+  cacheChunk?: { id: string; hash: string; start: number };
 };
 type Citation = { sourceId: string; quote?: string; occurrence?: number };
 
@@ -132,6 +133,7 @@ export function selectedCardPassages(
   indexCards: Record<string, string>,
   sources: AuthoredSource[],
   retained: Record<string, (Citation & { whole?: true })[]>,
+  cachedLore?: Record<string, StartingCardPassages>,
 ): Record<string, StartingCardPassages> {
   const selections: Record<string, StartingCardPassages> = Object.fromEntries(
     Object.entries(indexCards).map(([id, fingerprint]) => [id, { fingerprint, passages: [] }]),
@@ -144,16 +146,39 @@ export function selectedCardPassages(
   for (const [id, citations] of Object.entries(retained)) {
     for (const citation of citations) {
       const source = sources.find((row) => row.id === citation.sourceId);
-      memoryRequire(source?.cardId, "retain an excerpt from a newly read card");
-      // A duplicate field may have been displayed under its other source ID.
-      const fields = sources.filter((row) => row.cardId === id && row.content === source.content);
-      memoryRequire(fields.length, "retained excerpt belongs to a different card");
+      memoryRequire(source, "retain a known source");
       memoryRequire(
         citation.whole
           ? citation.quote === undefined && citation.occurrence === undefined
           : (citation.quote ?? source.content).length <= 600,
         "retain either a whole card field or a brief exact excerpt",
       );
+      // An already-indexed lore excerpt can be listed again by the model. It belongs
+      // to its lorebook. Verify its saved range before applying, without copying it into a card.
+      if (source.loreTitle !== undefined && !source.readLore) {
+        memoryRequire(source.hash === memoryHash(source.content), "saved lore excerpt has changed");
+        const offset = source.original?.start ?? 0;
+        const span = citation.whole
+          ? { start: offset, end: offset + source.content.length }
+          : checkedCitation(sources, citation).span;
+        memoryRequire(citation.whole || span.end - span.start <= 600, "retain a brief authored excerpt");
+        if (cachedLore) {
+          const field = source.cacheChunk ?? source.original ?? source;
+          const start = span.start - (source.cacheChunk?.start ?? 0);
+          const end = span.end - (source.cacheChunk?.start ?? 0);
+          const saved = cachedLore[field.id];
+          memoryRequire(
+            saved?.fingerprint === memoryHash([field.hash, source.loreTitle]) &&
+              mergedPassages(saved.passages).some((p) => p.sourceId === field.id && p.start <= start && p.end >= end),
+            "retained lore excerpt no longer matches its saved range",
+          );
+        }
+        continue;
+      }
+      memoryRequire(source.cardId, "retain an excerpt from a newly read card");
+      // A duplicate field may have been displayed under its other source ID.
+      const fields = sources.filter((row) => row.cardId === id && row.content === source.content);
+      memoryRequire(fields.length, "retained excerpt belongs to a different card");
       const span = citation.whole ? { start: 0, end: source.content.length } : checkedCitation(sources, citation).span;
       memoryRequire(citation.whole || span.end - span.start <= 600, "retain a brief authored excerpt");
       for (const field of fields)
