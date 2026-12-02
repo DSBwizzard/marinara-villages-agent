@@ -63,10 +63,9 @@ export const LOCATIONS_DIRECTORY_STYLES = `
  .${P}-locations-pagination{font-size:13px;gap:5px;padding-top:8px}.${P}-locations-pagination>div{gap:5px}.${P}-locations-pagination button{padding-inline:10px;font-size:14px}
 }
 .${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-scroll{padding:12px;scrollbar-gutter:auto}
+.${P}-locations-directory[data-view="venues"] .${P}-locations-scroll{padding-top:0}
 .${P}-locations-phone-header{display:flex;align-items:center;gap:8px;flex:none;min-height:56px;padding:6px 12px;background:var(--explore-chrome,var(--popover));border-bottom:1px solid var(--border)}
 .${P}-locations-phone-header h1{flex:1;min-width:0;margin:0;font:600 clamp(20px,6cqw,26px)/1.2 var(--menu-font,Georgia,serif);overflow-wrap:anywhere}
-.${P}-locations-directory[data-view="venues"] .${P}-locations-phone-header{background:color-mix(in srgb,var(--menu-mobile-rail,#4e3044b0),transparent 25%)}
-.${P}-locations-phone-header .${P}-storybook-heading{font-size:clamp(23px,6.8cqw,30px);gap:8px}
 .${P}-locations-phone-header button,.${P}-locations-links button,.${P}-locations-directory .${P}-locations-scene-return{border:1px solid var(--border);border-radius:6px;background:var(--popover);font:inherit;color:inherit;padding:5px 10px}
 .${P}-locations-phone-header .${P}-locations-back{flex:none;width:44px;border:0;background:transparent;padding:0}
 .${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-group{margin:0 0 12px}

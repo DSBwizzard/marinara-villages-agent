@@ -335,7 +335,7 @@ export function PlacesDirectory({
     >
       <style>{LOCATIONS_DIRECTORY_STYLES}</style>
       {mobile && (
-        <header className={P + "-locations-phone-header"}>
+        <header className={P + (view === "venues" ? "-directory-head" : "-locations-phone-header")}>
           {view === "venues" ? (
             <StorybookHeading ref={heading} tabIndex={-1}>
               Locations

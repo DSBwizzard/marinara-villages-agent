@@ -297,6 +297,23 @@ await withBrowser(browser, async () => {
       await expect(places.getByRole("heading", { name: "Maple House", exact: true })).toBeVisible();
       await expect(places.getByRole("button", { name: "Lobby, Venue", exact: true })).toBeVisible();
       await expect(cafe).toHaveCount(0);
+      const placement = (heading) =>
+        heading.evaluate(async (node) => {
+          await document.fonts.ready;
+          const { x, y, height } = node.getBoundingClientRect();
+          const { fontSize, fontWeight, letterSpacing } = getComputedStyle(node);
+          return { x, y, height, fontSize, fontWeight, letterSpacing };
+        });
+      const locationsHeading = places.getByRole("heading", { name: "Locations", exact: true });
+      await expect(locationsHeading.locator("..")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      const locationsPlacement = await placement(locationsHeading);
+      await page
+        .getByRole("navigation", { name: "Village exploration" })
+        .getByRole("button", { name: "People", exact: true })
+        .click();
+      const peopleHeading = page.getByRole("heading", { name: "People", exact: true });
+      await expect(peopleHeading).toBeVisible();
+      assert.deepEqual(locationsPlacement, await placement(peopleHeading));
     } else await expect(cafe).toBeVisible();
     await expect(page.getByRole("button", { name: /Lobby.*Workplace/ })).toHaveCount(0);
     assert.equal(
