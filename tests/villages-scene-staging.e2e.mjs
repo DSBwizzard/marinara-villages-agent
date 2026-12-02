@@ -318,13 +318,10 @@ await withBrowser(browser, async () => {
       );
       // The mobile composer appears only on the last page of the long greeting.
       const greetingNext = page.getByRole("button", { name: "Next paragraph" });
-      for (
-        let pageIndex = 0;
-        pageIndex < 30 && !(await composer.isEnabled()) && (await greetingNext.isEnabled());
-        pageIndex++
-      )
+      while (await greetingNext.isEnabled()) {
+        await expect(composer).toBeHidden();
         await greetingNext.click();
-      while (await greetingNext.isEnabled()) await greetingNext.click();
+      }
       await composer.fill("Let us make room.");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       const next = page.getByRole("button", { name: "Next paragraph" });

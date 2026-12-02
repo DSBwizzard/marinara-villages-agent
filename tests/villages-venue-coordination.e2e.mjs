@@ -258,8 +258,7 @@ await withBrowser(browser, async () => {
     await composer(two).fill("Second tab draft");
     await send(two).click();
     await expect(two.getByText(/This Scene is (?:still )?responding/).first()).toBeVisible();
-    await expect(composer(two)).toBeEditable();
-    await expect(composer(two)).toHaveText("Second tab draft");
+    await expect(composer(two)).toBeHidden();
     assert.equal(calls, 1);
     held();
     await expect.poll(() => record.data.operation.status).toBe("complete");
