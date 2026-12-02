@@ -23,6 +23,8 @@ const validationCodes = new Set([
   "missing_continuity_text",
   "missing_private_state_evidence",
   "missing_relationship_event",
+  "invalid_relationship_record",
+  "ineligible_relationship_actor",
   "unwitnessed_relationship_interaction",
   "unknown_spoken_line",
   "unknown_scene_line",
@@ -88,6 +90,7 @@ const schemaFields = new Set([
   "class",
   "owner",
   "about",
+  "relationship",
   "profile",
 ]);
 const schemaTypes = new Set(["string", "number", "int", "boolean", "object", "array", "null"]);

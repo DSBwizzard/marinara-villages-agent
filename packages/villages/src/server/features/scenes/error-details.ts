@@ -7,6 +7,8 @@ import { asRecord } from "../../domain/rules/coerce.js";
 import {
   MISSING_PRIVATE_STATE_EVIDENCE,
   MISSING_RELATIONSHIP_EVENT,
+  INVALID_RELATIONSHIP_RECORD,
+  INELIGIBLE_RELATIONSHIP_ACTOR,
   UNWITNESSED_ROMANTIC_INTERACTION,
   ROOM_OUTCOME_UNVERIFIED,
   UNWITNESSED_CONTINUITY_SUPPORT,
@@ -51,6 +53,8 @@ const ruleChecks = new Map([
   [SCENE_PRIVATE_INPUT_NOT_EVIDENCE, { code: "private_input_not_evidence", path: ["source"] }],
   [MISSING_PRIVATE_STATE_EVIDENCE, { code: "missing_private_state_evidence", path: ["source"] }],
   [MISSING_RELATIONSHIP_EVENT, { code: "missing_relationship_event", path: ["source"] }],
+  [INVALID_RELATIONSHIP_RECORD, { code: "invalid_relationship_record", path: ["relationship"] }],
+  [INELIGIBLE_RELATIONSHIP_ACTOR, { code: "ineligible_relationship_actor", path: ["relationship"] }],
   [UNWITNESSED_ROMANTIC_INTERACTION, { code: "unwitnessed_relationship_interaction", path: ["source"] }],
   [UNKNOWN_SPOKEN_LINE, { code: "unknown_spoken_line", path: ["source"] }],
   [UNKNOWN_SCENE_LINE, { code: "unknown_scene_line", path: ["source"] }],

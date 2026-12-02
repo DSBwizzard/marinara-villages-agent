@@ -239,6 +239,9 @@ export const UNWITNESSED_CONTINUITY_SUPPORT = "unwitnessed continuity support";
 export const ROOM_OUTCOME_UNVERIFIED = "room condition needs an actual outcome";
 export const MISSING_PRIVATE_STATE_EVIDENCE = "private state needs its owner's evidence";
 export const MISSING_RELATIONSHIP_EVENT = "relationship change needs a current experienced event";
+export const INELIGIBLE_RELATIONSHIP_ACTOR = "relationship scores require eligible actors";
+export const INVALID_RELATIONSHIP_RECORD =
+  "relationship change needs a current villager-owned perspective about one person";
 export function witnessedSubject(sources: ContinuityEvidence[], owner: string, subject: string, episodeId: string) {
   return sources.some(
     (source) =>
@@ -706,14 +709,13 @@ export function applyContinuityWrite(
     const subject = about[0];
     const active = (actor: ActorIdentity) =>
       context.relationshipActors?.some((row) => row.id === actor.id && row.incarnation === actor.incarnation);
+    memoryRequire((!owner || active(owner)) && (!subject || active(subject)), INELIGIBLE_RELATIONSHIP_ACTOR);
     memoryRequire(
       owner &&
         owner.id !== "player" &&
         ownerBefore &&
-        active(owner) &&
         about.length === 1 &&
         subject.id !== owner.id &&
-        active(subject) &&
         write.class === "perspective" &&
         !write.parentId &&
         !ownerBefore.version?.parentId &&
@@ -722,7 +724,7 @@ export function applyContinuityWrite(
         !write.offer &&
         !record.offer &&
         write.current === true,
-      "relationship change needs a current villager-owned perspective about one person",
+      INVALID_RELATIONSHIP_RECORD,
     );
     const baseline = collection.relationshipBaselines?.[relationshipKey(owner, subject)];
     memoryRequire(

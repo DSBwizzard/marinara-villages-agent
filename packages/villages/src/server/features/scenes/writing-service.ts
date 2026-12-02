@@ -568,6 +568,9 @@ export function createSceneWriting({
       ]),
       identity: blocksFor([
         ...profiles,
+        scoredRelationships && cards.length < cast.length
+          ? `Relationship score owners in this Scene: ${cards.map((card) => `${card.name} [${card.id}]`).join(", ")}. A score can concern the player or another listed owner. Supporting NPCs use ordinary Memories without a relationship field.`
+          : "",
         JSON.stringify({
           player: { name: player.name, description: player.description },
           startingBackground: nativeCommands ? renderPlayerBackgroundContext(village) : village.playerBackground,

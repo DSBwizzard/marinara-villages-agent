@@ -408,7 +408,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       host.model.chatComplete = async (messages) => {
         calls++;
         const prompt = messages.map((message) => message.content).join("\n");
-        assert.ok(prompt.includes("Mara [mara]"));
+        assert.ok(prompt.includes("Relationship score owners in this Scene: Mara [mara]."));
         assert.ok(prompt.includes("Keep future plans and favors conversational"));
         return { content: invalid, finishReason: "stop" };
       };
