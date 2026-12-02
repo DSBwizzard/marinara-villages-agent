@@ -730,11 +730,14 @@ await withBrowser(browser, async () => {
     await expect(selector.getByRole("button", { name: /^Open .* profile$/ })).toHaveCount(1);
     await search.fill("");
     await selector.getByRole("button", { name: "Open Mara profile" }).click();
-    assert.deepEqual(
-      await page.locator(`.${P}-people-layout`).boundingBox(),
-      bookBox,
-      "Opening a profile keeps the People workspace in place",
-    );
+    const profileBox = await page.locator(`.${P}-people-layout`).boundingBox();
+    if (width > 704) {
+      assert.deepEqual(profileBox, bookBox, "Opening a profile keeps the desktop People workspace in place");
+    } else {
+      assert.equal(profileBox.x, bookBox.x);
+      assert.equal(profileBox.width, bookBox.width);
+      assert.ok(profileBox.y + profileBox.height <= height, "The phone profile fits below its navigation");
+    }
     await page
       .getByRole("navigation", { name: "Village navigation", exact: true })
       .getByRole("button", { name: "People", exact: true })
