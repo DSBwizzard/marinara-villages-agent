@@ -8,7 +8,7 @@ export function sceneChatDraft(message: string, kind: "say" | "do" = "say") {
 export function sceneFixtureText(messages: { content: string }[], content: string) {
   const reminder = messages.at(-1)?.content ?? "";
   if (!reminder.includes("Put each lasting change on its own tag line.")) return content;
-  const entrance = reminder.includes("Narration [scene]: text");
+  const entrance = reminder.includes("Narration [scene]:");
   const visits = JSON.parse(
     reminder
       .split("\n")
@@ -126,7 +126,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
   });
   if (notes.some((row: any) => !spokenNotes.has(row))) {
     lines.push(
-      "--",
+      ...(raw.segments.at(-1)?.requires?.length ? ["--"] : []),
       ...notes.filter((row: any) => !spokenNotes.has(row)).map((row: any) => "[keep]: " + JSON.stringify(source(row))),
     );
   }

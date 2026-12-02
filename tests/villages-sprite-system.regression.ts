@@ -169,6 +169,7 @@ const raw = {
       id: "gesture",
       kind: "narration",
       text: "A smiles.",
+      actors: ["a"],
       staging: [{ characterId: "a", expression: "smile_pajamas_wounded", sideExpression: first, position: "right" }],
     },
     {
