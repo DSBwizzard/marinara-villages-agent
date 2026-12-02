@@ -34,17 +34,11 @@ export function LocationDirectoryRow({
       <VillageIcon name={venue ? "places" : "compass"} />
       <span className={`${P}-location-caption`}>
         <strong>{name}</strong>
-        {!compact ? <small>{mapName}</small> : null}
+        {!compact && mapName ? <small>{mapName}</small> : null}
       </span>
       {!compact ? (
         <span className={`${P}-location-status`}>
-          {venue ? (
-            <span className={`${P}-venue-badge`}>Venue</span>
-          ) : report ? (
-            <small>Reported</small>
-          ) : visited === false ? (
-            <small>Unvisited</small>
-          ) : null}
+          {!venue && report ? <small>Reported</small> : !venue && visited === false ? <small>Unvisited</small> : null}
         </span>
       ) : null}
       <span aria-hidden="true" className={`${P}-location-chevron`}>

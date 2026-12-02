@@ -1,4 +1,5 @@
 // Test cases: packaged-scene/ordinary, packaged-scene/invitation, packaged-scene/revoked, packaged-scene/refused, packaged-scene/banned, packaged-scene/escort-ban, packaged-scene/strict-reply, packaged-scene/narration-and-speech
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -69,10 +70,8 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       assert(prompt.includes("Access commands use supplied venue and zone IDs"));
       if (calls === 2)
         assert(
-          messages.some(
-            (row) => row.role === "user" && row.content.includes('"gmPrivateInput":' + JSON.stringify(message)),
-          ),
-          "ordinary GM history preserves the complete earlier contribution",
+          messages.every((row) => !row.content.includes(message)),
+          "a previous raw draft is not model-facing history",
         );
       return {
         finishReason: "stop",
@@ -116,7 +115,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       const payload = {
         sessionId: "browser",
         submissionId: invited ? "a2222222-2222-4222-8222-222222222222" : "a1111111-1111-4111-8111-111111111111",
-        message,
+        ...sceneChatDraft(message),
         mode: "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
@@ -252,7 +251,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
             ...payload,
             submissionId: "b1111111-1111-4111-8111-111111111111",
             expectedSceneRevision: host.scene().sceneRevision,
-            message: "Why?",
+            ...sceneChatDraft("Why?"),
           },
         });
         assert.equal(next.statusCode, 200, next.body);
@@ -273,7 +272,8 @@ await runCase("packaged-scene/narration-and-speech", async () => {
   let calls = 0;
   host.model.chatComplete = async (messages: { content: string }[]) => {
     calls++;
-    assert.match(messages.at(-1)!.content, /Narration \[actors resident-id\]: .+\n\[resident-id\]: /u);
+    const visible = messages.at(-1)!.content.match(/eligible actors are (\[[^\]]*\])/u);
+    assert(visible && JSON.parse(visible[1]).includes("mara"));
     return {
       finishReason: "stop",
       content: [
@@ -293,7 +293,7 @@ await runCase("packaged-scene/narration-and-speech", async () => {
       payload: {
         sessionId: "browser",
         submissionId: "narration-and-speech",
-        message: thought,
+        ...sceneChatDraft(thought),
         mode: "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
@@ -328,6 +328,7 @@ await runCase("packaged-scene/narration-and-speech", async () => {
     assert.deepEqual(
       recall.segments.map(({ channel, text }) => [channel, text]),
       [
+        ["sight", action],
         ["words", speech],
         ["words", whisper],
       ],
@@ -373,7 +374,7 @@ await runCase("packaged-scene/strict-reply", async () => {
       payload: {
         sessionId: "browser",
         submissionId: "d1111111-1111-4111-8111-111111111111",
-        message: "Hello.",
+        ...sceneChatDraft("Hello."),
         mode: "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
@@ -383,9 +384,11 @@ await runCase("packaged-scene/strict-reply", async () => {
     assert.equal(calls, 1, response.body);
     assert.equal(host.scene().submissions.length, 0, "an unusable reply never adds an exchange");
     assert.equal((host.scene().operation?.input as { message?: string })?.message, "Hello.");
-    assert.equal(host.scene().operation?.status, "complete");
+    assert.equal(host.scene().operation?.status, "interrupted");
     assert(!host.scene().lines.some((line) => line.content === "Unsupported reply."));
-    assert.equal(Object.keys(host.scene().operation?.checkpoints ?? {}).length, 0);
+    assert(
+      !Object.keys(host.scene().operation?.checkpoints ?? {}).some((key) => key.startsWith("writing-completion:")),
+    );
   } finally {
     await host.stop();
   }

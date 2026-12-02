@@ -148,6 +148,7 @@ export function createMailboxPresentation(village: VillageState, state: MailboxS
       token: mailboxLetterIdentity(village, state, mailboxThreadId(peer(message).id), message),
       id: message.id,
       fromId: message.from.id,
+      ...(known && message.visitRequest ? { visitRequest: message.visitRequest } : {}),
       preview: known ? [...message.text].slice(0, 160).join("") : "",
       at: message.at,
       status: message.status,

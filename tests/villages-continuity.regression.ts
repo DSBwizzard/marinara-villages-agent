@@ -334,7 +334,8 @@ await runCase("continuity/cross-scene-offer", () => {
   const accepted = apply(offer.state, write, [yes], "later", "scene-2");
   for (const holder of [player, mara]) {
     const view = rows(accepted, holder)[0];
-    assert.equal(view.offer?.state, "accepted");
+    assert.equal(view.offer?.state, "offered");
+    assert(view.offer?.contributions.some((event) => event.act === "accept" && event.by === "mara"));
     assert.equal(view.version.text, offer.terms, "the full original terms are retained without restatement");
   }
   assert.equal(accepted.records[0].offer?.events[0].sources[0].id, offer.proposal.id);
@@ -869,14 +870,15 @@ await runCase("continuity/offer-privacy", () => {
     "private-yes",
     "scene-2",
   );
-  assert.equal(rows(accepted)[0].offer?.state, "accepted");
+  assert.equal(rows(accepted)[0].offer?.state, "offered");
+  assert(rows(accepted)[0].offer?.contributions.some((event) => event.act === "accept"));
   assert.equal(rows(accepted, player)[0].offer?.state, "offered", "an unheard decision is not disclosed");
 });
 
 await runCase("continuity/concealed-observations", () => {
   const rug = source("rug", "player", "The key is hidden under the rug.", "scene-1", {
     kind: "observation",
-    perceptions: ["mara", "leo"].map((actorId) => ({
+    perceptions: ["player", "mara", "leo"].map((actorId) => ({
       actorId,
       channel: "sight",
       text: "The key is hidden under the rug.",
@@ -897,8 +899,25 @@ await runCase("continuity/concealed-observations", () => {
   const id = first.records[0].id;
   const painting = source("painting", "player", "The key is moved behind the painting.", "scene-2", {
     kind: "observation",
-    perceptions: [],
+    perceptions: [{ actorId: "player", channel: "sight", text: "The key is moved behind the painting." }],
   });
+  assert.throws(
+    () =>
+      apply(
+        first,
+        {
+          id: "unseen-key",
+          holders: [room],
+          text: painting.excerpt,
+          room: { knownBy: ["player"] },
+          sourceIds: [painting.id],
+        },
+        [{ ...painting, perceptions: [] }],
+        "unseen-key",
+        "scene-2",
+      ),
+    /unwitnessed concealed knowledge/,
+  );
   const moved = apply(
     first,
     {

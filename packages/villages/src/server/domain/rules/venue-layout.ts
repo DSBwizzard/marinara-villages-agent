@@ -59,19 +59,9 @@ export function applyVenueZoneLayout(
       changed.some((id) => id !== "exterior" && !managesAccess(venue, id, "player"))
     )
       throw conflict("Only the Venue and affected Zone managers may change these connections.");
-    if (
-      state.projects.some(
-        (project) =>
-          project.venueId === venue.id &&
-          project.lifecycle &&
-          !["complete", "cancelled"].includes(project.lifecycle.phase),
-      )
-    )
-      throw conflict("Finish the current Venue project before changing its connections.");
   }
   if (typeof row.base !== "string" || row.base !== zoneLayoutKey(zones, venue.zoneLayout))
     throw conflict("The layout changed. Reload the Venue before saving.");
-  if (venue.constructionStatus === "worksite") throw conflict("The worksite layout belongs to its build project.");
   venue.zoneLayout = positions;
   if (changed.length) {
     venue.zones = zones.map((zone) => ({ ...zone, connectedTo: contactNeighborIds(next, zone.id) }));
@@ -257,12 +247,7 @@ export function assertResidencePrivateDestination(
 ): void {
   if (!zoneId) return;
   const zone = venueZones(venue).find((zone) => zone.id === zoneId);
-  if (
-    !zone ||
-    zoneClosed(state, venue, zone) ||
-    zone.kind !== "personal" ||
-    (zone.ownerId && zone.ownerId !== characterId)
-  )
+  if (!zone || zoneClosed(zone) || zone.kind !== "personal" || (zone.ownerId && zone.ownerId !== characterId))
     throw conflict("That residential Private Space is no longer vacant.");
   if (
     state.residences.some(

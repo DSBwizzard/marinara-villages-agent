@@ -101,10 +101,9 @@ assert.throws(() =>
   ),
 );
 const { admitLocation } = await import("../packages/villages/src/server/domain/rules/place-admission.js");
-const { villageVenueUsage } = await import("../packages/villages/src/server/domain/rules/venue-capacity.js");
 state.setupAt = "2026-11-03T12:00:00.000Z";
 assert.throws(() => admitLocation(state, place.id), /Visit/);
-assert.equal(villageVenueUsage(state).total, 0);
+assert.equal(state.venues.length, 0);
 place.visited = true;
 const sameZone = place.location.zones![1],
   sameNpc = state.worldPlaces.npcs["npc:place:lantern:jo"];
@@ -120,8 +119,8 @@ assert.equal(state.venues[0], place.location);
 assert.equal(state.venues[0].zones![1], sameZone);
 assert.equal(state.worldPlaces.npcs[sameNpc.id], sameNpc);
 assert.equal(state.worldPlaces.places[place.id], undefined);
-assert.equal(villageVenueUsage(state).total, 1);
-assert.equal(state.projects.length, 0, "Admission creates no Project or work reservation");
+assert.equal(state.venues.length, 1);
+assert.equal("projects" in state, false, "Admission creates no Project or work reservation");
 assert.equal(state.venues[0].access?.managerIds.includes("player"), false, "Admission preserves controllers");
 assert.equal(
   state.venues[0].zones!.find((zone) => zone.id === "kitchen")!.seen,

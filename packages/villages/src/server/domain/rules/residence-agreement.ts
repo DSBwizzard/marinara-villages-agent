@@ -9,7 +9,7 @@ import { accessibleVenueRoute } from "./venue-path.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 
 export function accessibleSleepingRoute(
-  state: Pick<VillageState, "projects" | "narrative">,
+  state: Pick<VillageState, "narrative">,
   venue: VillageVenue,
   actor: string,
   sleepZoneId: string,
@@ -70,11 +70,9 @@ export function captureResidenceAgreement(
   at: string,
 ): NonNullable<VillageResidence["agreement"]> {
   const zones = venueZones(venue);
-  const shared = zones.filter(
-    (zone) => zone.kind !== "exterior" && zone.kind !== "personal" && !zoneClosed(state, venue, zone),
-  );
+  const shared = zones.filter((zone) => zone.kind !== "exterior" && zone.kind !== "personal" && !zoneClosed(zone));
   const sleep = zones.find((zone) => zone.id === (sleepZoneId || (shared.length === 1 ? shared[0].id : "")));
-  if (venue.constructionStatus === "worksite" || !sleep || sleep.kind === "exterior" || zoneClosed(state, venue, sleep))
+  if (!sleep || sleep.kind === "exterior" || zoneClosed(sleep))
     throw conflict("Choose an available sleeping Zone in this Residence.");
   if (
     venue.access?.bans.some((ban) => ban.active && ban.visitorId === actor && (!ban.zoneId || ban.zoneId === sleep.id))

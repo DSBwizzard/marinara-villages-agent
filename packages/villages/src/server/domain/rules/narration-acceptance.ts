@@ -1,4 +1,5 @@
 import type { ContinuityWrite } from "../models/continuity-model.js";
+import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import type { ContinuityCollection, ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
 import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
@@ -10,17 +11,20 @@ import {
   assertContinuityProvenance,
   continuityHolderKey,
   continuityProtectionUnits,
+  acceptedVersionSources,
   continuitySourceUnit,
+  witnessedSubject,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
 import { dueRelationshipAnswers } from "./continuity-library.js";
-import { appendEpisode } from "./episodes.js";
+import { appendEpisode, protectedGenerationSources } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
 import { narrationProtectionFingerprint } from "./narration-context.js";
-import { readNarrationEffectHeader } from "./narration-contract.js";
+import { isSceneDecisionKeep, readNarrationEffectHeader } from "./narration-contract.js";
 import { prepareNarrationKeep } from "./narration-keep.js";
 import {
+  admittedSceneSpeech,
   assertNarrationSourceOrder,
   bindNarrationReceipt,
   bindNarrationSource,
@@ -32,15 +36,20 @@ import { narrationLines } from "./narration-lines.js";
 import { SCENE_EXPRESSION_REJECTION } from "./sprite-expressions.js";
 import { admitNpcParticipants, bindNpcReferences, type NpcAdmission } from "./npc-participation.js";
 import { findLocation, findNpc } from "./places.js";
-import { venueDesignHash } from "./project-structure.js";
+import { venueDesignHash } from "./venue-structure.js";
 import { resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import type { ContactMove } from "./venue-contact.js";
 import { contactPosition } from "./venue-contact.js";
-import { episodeContextActors, episodeContextRooms, sceneEpisodeId } from "./episode-sources.js";
+import {
+  episodeContextActors,
+  episodeContextRooms,
+  retainGeneratedVersionContext,
+  sceneEpisodeId,
+} from "./episode-sources.js";
 import { activeNarrativeConditions } from "./narrative-environment.js";
 import {
   applySceneAppointment,
-  assertFreshAppointmentDecision,
+  assertCurrentOfferDecision,
   cloneAppointmentState,
   sceneAgendaEvidence,
 } from "./agenda-overview.js";
@@ -152,10 +161,9 @@ export function acceptNarrationContinuity(
   publication: NarrationPublication,
   submissionId: string,
   acceptedAt: string,
-  raw = publication.raw,
-  discarded: { id: string; reason: string }[] = [],
+  authority = state,
 ) {
-  const { readset, native } = publication;
+  const { readset, native, raw } = publication;
   const digest = memoryHash([publication.responseDigest, publication.raw, readset]);
   // A lost acknowledgement must not rebase a committed request onto changed heads or incarnations.
   const prior = acceptedNarrationEpisode(state, publication, submissionId);
@@ -215,7 +223,7 @@ export function acceptNarrationContinuity(
     movementDependencies.every((id) => native.effects.some((effect) => effect.id === id)),
     "movement has no owning native effect",
   );
-  let expressionRejected = false;
+  let expressionRejected = Boolean(readset.taggedSceneReply && raw.cueRejected === true);
   const { nameReveals, ...routed } = narrationLines(
     reply,
     scene,
@@ -243,6 +251,12 @@ export function acceptNarrationContinuity(
   };
   if (
     readset.taggedSceneReply &&
+    !(
+      routed.withheldAdjacentPassage &&
+      reply.segments.every((row) => row.kind === "dialogue" && row.localPassage) &&
+      !reply.commands.length &&
+      !reply.assertedDependencies.length
+    ) &&
     !source.lines.some((line) => (!line.contactHidden && line.heardBy?.includes("player")) || line.soundOnly?.player)
   )
     return {
@@ -294,13 +308,22 @@ export function acceptNarrationContinuity(
     ...episodeContextRooms({ actors: readset.source.actors, room: readset.admission.room }, Object.keys(provenance)),
   ];
   memoryRequire(
-    readset.admission.protectionFingerprint === narrationProtectionFingerprint(state, holders),
+    readset.admission.protectionFingerprint === narrationProtectionFingerprint(authority, holders),
     "continuity protection changed while narration was being prepared",
   );
+  const inherited = protectedGenerationSources(authority.continuity, authority.episodes);
+  const inheritedRoom = protectedGenerationSources(authority.continuity, authority.episodes, "room");
   const blocked = Object.fromEntries(
     holders.map((holder) => [
       continuityHolderKey(holder),
-      [...continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder))],
+      [
+        ...(holder.kind === "actor" ? inherited : inheritedRoom),
+        ...continuityProtectionUnits(
+          authority.continuity,
+          holder,
+          episodeSourceGraph(authority.episodes.records, holder),
+        ),
+      ],
     ]),
   );
   // Even no-keep prose must not publish from a fitted meaning corrected while the model was answering.
@@ -351,6 +374,7 @@ export function acceptNarrationContinuity(
   const allowTranscriptNotes = readset.ordinaryDialogue && !reply.commands.length && !admission.protectedRoots.length;
   const requestedMemory = readset.requestedMemory;
   const incidentalNotes = new Set<string>();
+  const decisionKeeps = new Set<string>();
   const memoryFallback = readset.optionalActorMemories;
   const onlyResidentCrossings =
     memoryFallback === 5 &&
@@ -432,6 +456,7 @@ export function acceptNarrationContinuity(
       continue;
     }
     const note = asRecord(raw);
+    if (readset.decisionBeats && isSceneDecisionKeep(note)) decisionKeeps.add(header.id);
     const offer = asRecord(note.offer);
     // An opening can echo the offered calendar context as a source-free offer. Keep it out of authority.
     const openingOfferEcho =
@@ -512,7 +537,6 @@ export function acceptNarrationContinuity(
       optionalActorMemories.add(header.id);
     const optionalNote =
       Array.isArray(note.for) &&
-      typeof note.text === "string" &&
       (note.class === "experience" || note.class === "information") &&
       Object.keys(note).every((key) => ["for", "text", "class", "source"].includes(key));
     const roomArray =
@@ -577,8 +601,37 @@ export function acceptNarrationContinuity(
         !roomArray || Object.keys(note).every((field) => roomFactFields.has(field)),
         ACTOR_MEMORY_TARGETS_ROOM,
       );
+      let proposal = roomArray ? { ...note, for: "room" } : raw;
+      const relationship = asRecord(note.relationship);
+      if (
+        readset.privateRelationshipAudience &&
+        note.class === "perspective" &&
+        (note.current === undefined || note.current === true) &&
+        typeof note.owner === "string" &&
+        note.owner !== "player" &&
+        Array.isArray(note.about) &&
+        note.about.length === 1 &&
+        typeof note.about[0] === "string" &&
+        note.about[0] !== note.owner &&
+        !Object.hasOwn(relationship, "answer") &&
+        (relationship.impact || relationship.romance || relationship.perception) &&
+        Object.keys(note).every((field) => field === "protection" || actorNoteFields.has(field))
+      ) {
+        // A witnessed contribution can change the owner's private attitude. It cannot disclose that attitude.
+        const recipients = note.for;
+        const subject = note.about[0];
+        memoryRequire(
+          recipients === undefined ||
+            (Array.isArray(recipients) &&
+              recipients.includes(note.owner) &&
+              new Set(recipients).size === recipients.length &&
+              recipients.every((id) => id === note.owner || id === subject)),
+          "a private relationship change belongs to its owner",
+        );
+        proposal = { ...note, for: [note.owner], current: true };
+      }
       const keep = prepareNarrationKeep(
-        roomArray ? { ...note, for: "room" } : raw,
+        proposal,
         index,
         state.continuity,
         admission,
@@ -587,8 +640,37 @@ export function acceptNarrationContinuity(
         readset.ordinaryReplyRecovery,
         readset.recognizeDirectOfferSpeech,
         readset.explicitSceneEvidence,
+        readset.decisionBeats,
       );
       const write = keep.write;
+      const owner = write.owner;
+      const subject = write.about?.[0];
+      // The ordinary Memory must already have its own private holder, exact text and witnessed source.
+      if (
+        readset.privateRelationshipAudience &&
+        (write.relationship?.impact || write.relationship?.romance) &&
+        write.class === "perspective" &&
+        write.text &&
+        owner &&
+        owner.id !== "player" &&
+        write.holders.length === 1 &&
+        write.holders[0].kind === "actor" &&
+        write.holders[0].id === owner.id &&
+        write.about?.length === 1 &&
+        subject &&
+        subject.id !== owner.id &&
+        !isSceneDecisionKeep(note) &&
+        [owner, subject].some(
+          (person) =>
+            !admission.relationshipActors.some(
+              (actor) => actor.id === person.id && actor.incarnation === person.incarnation,
+            ),
+        ) &&
+        witnessedSubject(keep.sources, owner.id, subject.id, source.episodeId)
+      ) {
+        delete write.relationship;
+        if (note.current === undefined) delete write.current;
+      }
       if (
         readset.coalesceOfferDecisions === true &&
         !reply.commands.length &&
@@ -611,22 +693,13 @@ export function acceptNarrationContinuity(
       for (const holder of keep.write.holders.filter((holder) => holder.kind === "room")) {
         const scope = (venue: typeof source.venue) => {
           const zone = venue.zones?.find((row) => row.id === holder.zoneId);
-          return (
-            zone &&
-            memoryHash([
-              venueDesignHash(venue, [holder.zoneId]),
-              venue.form ?? "",
-              venue.buildProjectId ?? "",
-              venue.constructionStatus ?? "",
-              zone.description,
-            ])
-          );
+          return zone && memoryHash([venueDesignHash(venue, [holder.zoneId]), venue.form ?? "", zone.description]);
         };
         const current = findLocation(state, holder.placeId);
         const zone = current && resolveVenueZone(current, holder.zoneId);
         memoryRequire(
-          current && zone && !zoneClosed(state, current, zone) && scope(current) === scope(source.venue),
-          "the Room's native structure or construction site changed",
+          current && zone && !zoneClosed(zone) && scope(current) === scope(source.venue),
+          "the Room's native structure changed",
         );
         const target = keep.write.target;
         if (target && (keep.write.retire || keep.write.room?.visibility === "concealed"))
@@ -768,7 +841,8 @@ export function acceptNarrationContinuity(
     if (incidentalNotes.has(effect.id) && !referenced.has(effect.id)) effect.independent = true;
   for (;;) {
     for (const effect of effects)
-      if (effect.failure && !referenced.has(effect.id) && optionalActorMemories?.has(effect.id))
+      if (decisionKeeps.has(effect.id)) delete effect.independent;
+      else if (effect.failure && !referenced.has(effect.id) && optionalActorMemories?.has(effect.id))
         effect.independent = true;
     selection = selectSceneEffects(effects, [
       ...reply.assertedDependencies,
@@ -787,7 +861,16 @@ export function acceptNarrationContinuity(
     ]);
     for (const id of essential)
       for (const required of effects.find((effect) => effect.id === id)?.requires ?? []) essential.add(required);
-    const ordered = selection.acceptedIds.toSorted((a, b) => Number(essential.has(b)) - Number(essential.has(a)));
+    // A tentative write may claim a Room observation only after its prerequisites succeed.
+    const ordered = new Set<string>();
+    const orderWithPrerequisites = (id: string) => {
+      if (ordered.has(id)) return;
+      for (const prerequisite of effects.find((effect) => effect.id === id)!.requires)
+        orderWithPrerequisites(prerequisite);
+      ordered.add(id);
+    };
+    for (const id of selection.acceptedIds.toSorted((a, b) => Number(essential.has(b)) - Number(essential.has(a))))
+      orderWithPrerequisites(id);
     const checked: ContinuityEvidence[] = [];
     for (const id of ordered) {
       const sources = [...(prepared.get(id)?.sources ?? []), ...(native.sources[id] ?? [])];
@@ -801,17 +884,50 @@ export function acceptNarrationContinuity(
       }
     }
     if (failed) continue;
+    const roomOutcomes = new Set<string>();
     for (const id of ordered) {
       const keep = prepared.get(id);
+      const roomOutcome =
+        keep?.write.text && !keep.write.retire && keep.roomOutcome ? continuitySourceUnit(keep.roomOutcome) : undefined;
       try {
         if (keep) {
+          if (roomOutcome)
+            memoryRequire(!roomOutcomes.has(roomOutcome), "separate Room entries need distinct witnessed outcomes");
           let write = keep.write;
+          if (
+            (readset.decisionBeats || sceneInputComposition(source) !== undefined) &&
+            write.closeOffer &&
+            scheduledWorld.residentPlans.appointments?.some(
+              (entry) => entry.id === write.target?.id && !entry.cancelled,
+            )
+          )
+            memoryRequire(
+              reply.segments.some(
+                (beat, index) =>
+                  beat.kind === "dialogue" &&
+                  beat.speakerId === write.closeOffer?.by &&
+                  beat.requires?.includes(id) &&
+                  keep.sources.some((proof) => proof.unitId === source.lines[index]?.id),
+              ),
+              "an appointment cancellation needs the resident's explicit deciding line",
+            );
           if (keep.agenda) {
             const evidence: NonNullable<ContinuityWrite["agenda"]> = {
               ...keep.agenda,
               activity: keep.agenda.activity ?? "",
             };
             write = { ...write, agenda: evidence };
+            if (evidence.kind === "told" && (readset.decisionBeats || sceneInputComposition(source) !== undefined))
+              memoryRequire(
+                reply.segments.some(
+                  (beat, index) =>
+                    beat.kind === "dialogue" &&
+                    beat.shareAgenda === true &&
+                    id === "decision-" + beat.id &&
+                    keep.sources.some((proof) => proof.unitId === source.lines[index]?.id),
+                ),
+                "choose the disclosed Agenda entry on its spoken line",
+              );
             const residentAssent = keep.sources.filter(
               (proof) =>
                 proof.actorId === evidence.actorId &&
@@ -840,7 +956,7 @@ export function acceptNarrationContinuity(
               );
             sceneAgendaEvidence(scheduledWorld, write, readset, keep.sources, acceptedAt);
             memoryRequire(evidence.activity.trim(), "An Agenda item needs its actual activity");
-            if (evidence.kind !== "offer") write.text ??= evidence.activity;
+            if (evidence.kind !== "offer") write.text = evidence.activity;
           }
           const owner = write.owner;
           const { answer, ...changes } = write.relationship ?? {};
@@ -865,7 +981,7 @@ export function acceptNarrationContinuity(
             );
             write = { ...write, relationship: changes };
           }
-          assertFreshAppointmentDecision(scheduledWorld, write, readset.capturedAt);
+          assertCurrentOfferDecision(scheduledWorld, write, readset.capturedAt);
           const next = applyContinuityWrite(continuity, write, keep.admission);
           if (write.closeOffer && (!readset.explicitSceneEvidence || write.closeOffer.by !== "player")) {
             const candidate = cloneAppointmentState(scheduledWorld);
@@ -905,10 +1021,12 @@ export function acceptNarrationContinuity(
             { ...admission, protectedRoots: [], sources: [evidence], supplied: [] },
           );
         }
+        if (roomOutcome) roomOutcomes.add(roomOutcome);
       } catch (error) {
         effects.find((effect) => effect.id === id)!.failure =
           error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000);
         failed = true;
+        break;
       }
     }
     if (!failed) break;
@@ -1024,7 +1142,9 @@ export function acceptNarrationContinuity(
       ),
     "invalid saved read-only knowledge proofs",
   );
+  const submittedSpeech = admittedSceneSpeech(source);
   const currentSources = [
+    ...submittedSpeech,
     ...Object.values(source.historical).filter((row) => row.kind === "knowledge"),
     ...readOnlyKnowledge,
     ...acceptedKeeps.flatMap((keep) => keep.sources),
@@ -1034,6 +1154,29 @@ export function acceptNarrationContinuity(
       .filter((id) => native.receipts[id])
       .map((id) => bindNarrationSource("native:" + id, source)),
   ].filter((row) => row.episodeId === source.episodeId);
+  const actionWitnesses = new Map<string, Set<string>>();
+  if (readset.retainVisibleActions) {
+    for (const [index, line] of source.lines.entries()) {
+      if (line.kind !== "narration" || !line.performedBy || line.contactHidden) continue;
+      const segment = reply.segments[index].id;
+      const seen = bindNarrationSource({ segment, perceive: { kind: "seen" } }, source);
+      actionWitnesses.set(line.id, new Set(seen.perceptions.map((p) => p.actorId)));
+      const alreadySeen = new Set(
+        currentSources
+          .filter((row) => row.unitId === line.id)
+          .flatMap((row) =>
+            row.perceptions.filter((p) => p.channel === "sight" && p.text === line.content).map((p) => p.actorId),
+          ),
+      );
+      const by = seen.perceptions.map((p) => p.actorId).filter((id) => !alreadySeen.has(id));
+      if (by.length)
+        currentSources.push(
+          by.length === seen.perceptions.length
+            ? seen
+            : bindNarrationSource({ segment, perceive: { kind: "seen", by } }, source),
+        );
+    }
+  }
   const grounding = new Map<string, ContinuityEvidence>();
   for (const row of currentSources) {
     const prior = grounding.get(row.id);
@@ -1044,17 +1187,36 @@ export function acceptNarrationContinuity(
   const holderDependencies: NonNullable<AcceptedEpisode["holderDependencies"]> = {};
   for (const holder of holders) {
     const key = continuityHolderKey(holder),
-      units = provenance[key] ?? [];
+      units = [
+        ...new Set([
+          ...(provenance[key] ?? []),
+          ...submittedSpeech
+            .filter(
+              (proof) =>
+                holder.kind === "actor" &&
+                proof.perceptions.some(({ actorId, channel }) => actorId === holder.id && channel === "words"),
+            )
+            .map(continuitySourceUnit),
+        ]),
+      ];
     if (!units.length && !source.actors.some((actor) => continuityHolderKey(actor) === key) && holder.kind !== "room")
       continue;
-    holderDependencies[key] = Object.fromEntries(source.lines.map((line) => [line.id, [...units]]));
+    const witnessed: string[] = [];
+    holderDependencies[key] = Object.fromEntries(
+      source.lines.map((line) => {
+        const antecedents = [...units, ...witnessed];
+        if (
+          holder.kind === "actor" &&
+          ((line.kind !== "narration" && (line.speakerId === holder.id || line.heardBy?.includes(holder.id))) ||
+            actionWitnesses.get(line.id)?.has(holder.id))
+        )
+          witnessed.push(JSON.stringify([source.episodeId, line.id, memoryHash(line)]));
+        return [line.id, antecedents];
+      }),
+    );
   }
+  retainGeneratedVersionContext(holderDependencies, versions, provenance);
   for (const version of versions) {
-    for (const holder of holders.filter(
-      (holder) => holder.kind === "room" && provenance[continuityHolderKey(holder)]?.length,
-    ))
-      (holderDependencies[continuityHolderKey(holder)] ??= {})["version:" + version.id] =
-        provenance[continuityHolderKey(holder)];
     const record = continuity.records.find((record) => record.id === version.rootId)!;
     for (const head of Object.values(record.heads).filter((head) => head.versionId === version.id)) {
       const key = continuityHolderKey(head.holder),
@@ -1086,6 +1248,9 @@ export function acceptNarrationContinuity(
     responseDigest: digest,
     admittedContinuityRevision: readset.continuityRevision,
     privateInput: source.input,
+    ...(readset.decisionBeats || sceneInputComposition(source) !== undefined
+      ? { inputForReplyOnly: true as const }
+      : {}),
     actors: source.actors.map((actor) => ({
       id: actor.id,
       incarnation: actor.incarnation,
@@ -1112,14 +1277,15 @@ export function acceptNarrationContinuity(
           },
         }
       : {}),
-    dependencies: { ...dependencies, ...nameDependencies },
+    dependencies: { ...dependencies, ...nameDependencies, ...acceptedVersionSources(versions) },
     holderDependencies,
     ...(readset.admission.room ? { room: readset.admission.room } : {}),
   };
   const warnings = expressionRejected ? [{ id: "!sprite-expression", reason: SCENE_EXPRESSION_REJECTION }] : [];
-  const rejected = [
-    ...new Map([...selection.rejected, ...discarded, ...warnings].map((row) => [row.id, row])).values(),
-  ].slice(0, MAX_SCENE_REJECTIONS);
+  const rejected = [...new Map([...selection.rejected, ...warnings].map((row) => [row.id, row])).values()].slice(
+    0,
+    MAX_SCENE_REJECTIONS,
+  );
   if (rejected.length) episode.rejectedEffects = rejected;
   const episodes = appendEpisode(state.episodes, episode, state.seed);
   assertContinuityRetention(continuity, episodes);

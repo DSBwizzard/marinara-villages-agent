@@ -8,7 +8,7 @@ import { MAX_ZONE_VILLAGERS } from "./venue-model.js";
 
 /** Only the opening gathering needs a place that admits the whole founding group. */
 export function openingPlayspace(
-  state: Pick<VillageState, "venues" | "projects" | "narrative"> & { timeZone?: string },
+  state: Pick<VillageState, "venues" | "narrative"> & { timeZone?: string },
   residentIds: readonly string[],
   at: Date,
 ) {
@@ -19,7 +19,7 @@ export function openingPlayspace(
     const zoneIds = (venue.zones ?? [])
       .filter(
         (zone) =>
-          !zoneClosed(state, venue, zone) &&
+          !zoneClosed(zone) &&
           !ordinaryUseRestricted(state.narrative, now.toISOString(), venue.id, zone.id) &&
           actors.every(
             (actor) =>

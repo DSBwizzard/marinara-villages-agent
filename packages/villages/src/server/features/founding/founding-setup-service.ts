@@ -21,7 +21,7 @@ import {
   readLoreTokenBudget,
   readSelectedLorebookIds,
 } from "../../domain/rules/lore-policy.js";
-import { initialOpening } from "../../domain/rules/opening-project.js";
+import { initialOpening } from "../../domain/rules/opening-gathering.js";
 import { openingPlayspace } from "../../domain/rules/opening-playspace.js";
 import { playerBackgroundForSetup } from "../../domain/rules/player-background.js";
 import { villageCurrentSetting } from "../../domain/rules/prompt-preset.js";

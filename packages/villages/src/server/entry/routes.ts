@@ -19,7 +19,6 @@ import {
   registerTownMapRoutes,
   registerVenueImageRoutes,
 } from "../features/media/routes.js";
-import { registerProjectRoutes } from "../features/projects/routes.js";
 import { registerPlaceRoutes } from "../features/places/routes.js";
 import { registerRepairRoutes } from "../features/repair/routes.js";
 import {
@@ -146,7 +145,6 @@ export async function villagesRoutes(engine: FastifyInstance) {
   registerConnectionRoutes(surface);
   registerFoundingRoutes(surface);
   registerVenueImageRoutes(surface);
-  registerProjectRoutes(surface);
   registerPlaceRoutes(surface);
   registerVenueManagementRoutes(surface);
   registerWorldMaintenanceRoutes(surface);

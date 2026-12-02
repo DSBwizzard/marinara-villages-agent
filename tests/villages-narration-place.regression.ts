@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
-import { fixture as projectFixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture as residentWorldFixture } from "./fixtures/villages-resident-world.fixture.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
@@ -35,7 +35,7 @@ const draft = {
   ],
 };
 function fixture() {
-  const state = projectFixture().state(),
+  const state = residentWorldFixture().state(),
     venue = state.venues[0],
     participants = state.villagers.map((actor) => ({
       characterId: actor.characterId,

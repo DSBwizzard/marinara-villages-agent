@@ -23,7 +23,9 @@ export type MailContinuityPlan = {
   responseDigest: string;
   roomContext?: MailRoomContext;
 };
+export type VisitRequest = "invite" | "space";
 export type MailboxMessage = {
+  visitRequest?: VisitRequest;
   id: string;
   requestId: string;
   at: string;
@@ -51,6 +53,7 @@ export type PersonalMailInput = {
   residentId: string;
   incarnation: string;
   incoming: {
+    visitRequest?: VisitRequest;
     id: string;
     at: string;
     from: { id: string; incarnation: string };
@@ -63,7 +66,6 @@ export type PersonalMailInput = {
   residentName: string;
 };
 export type PersonalMailResult = {
-  visitPreference?: { kind: "invite" | "space"; requestQuote: string; replyQuote: string };
   replyText: string;
   incomingMeaning: { keep: unknown[]; requires: string[] };
   replyMeaning: { keep: unknown[]; requires: string[] };

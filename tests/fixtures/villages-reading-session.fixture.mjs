@@ -16,7 +16,7 @@ const line=(id,content,speakerId='__venue_scene__')=>({id,content,role:'assistan
 const initial={id:'A',placeId:'mill',placeName:'The Mill',zoneId:'workshop',zoneArrivalId:'arrival-workshop',status:'active',startedAt:at,endedAt:'',activeIds:['mara','jo'],participants:[{characterId:'mara',name:'Mara',doing:''},{characterId:'jo',name:'Jo',doing:''}],lines:[line('old','Old Entrance dialogue.'),line('arrival-workshop','You arrive at Workshop.'),line('new-1','**Mara sets her cup down.**'),line('new-2','Welcome to the Workshop.','mara'),line('new-3','The workbench is covered in tools.')],submissions:[{id:'latest',replyLineIds:['new-1','new-2','new-3']}]};
 function Harness(){const reading=useSceneReadingSession(true);const [room,setRoom]=useState(initial),[draft,setDraft]=useState('Unsent draft');
 useLayoutEffect(syncVillagesStyles,[]);window.h={setRoom,room,line};
-const props={sceneReading:reading,worldScope:scope,mobile:innerWidth<704,nameColors:{},speechColors:{},picture:'',draft,busy:false,error:'',greetingNotice:'',open:true,ended:false,playerName:'Player',portraits:{},sprites:{},onDraft:setDraft,onSend:noop,sendOnEnter:false,spriteCardFlipEnabled:false,onViewVenue:noop,onEnd:noop,onRetryGreeting:noop,onContinueWithoutGreeting:noop,notices:[],onDismissNotice:noop,debugDiscardEnabled:false,onDebugDiscard:noop,sceneSettings:null,movementZones:[],onMovementTarget:noop,currentZoneLabel:'Workshop'};
+const props={sceneReading:reading,worldScope:scope,mobile:innerWidth<704,nameColors:{},speechColors:{},picture:'',draft,busy:false,error:'An earlier action failed.',greetingNotice:'',open:true,ended:false,playerName:'Player',portraits:{},sprites:{},onDraft:setDraft,onSend:noop,sendOnEnter:false,spriteCardFlipEnabled:false,onViewVenue:noop,onEnd:noop,onRetryGreeting:noop,onContinueWithoutGreeting:noop,notices:[],onDismissNotice:noop,debugDiscardEnabled:false,onDebugDiscard:noop,sceneSettings:null,movementZones:[],onMovementTarget:noop,currentZoneLabel:'Workshop'};
 return <marinara-capability-villages><div className='marinara-capability-villages-root marinara-capability-villages-room-screen' data-mobile={innerWidth<704?'true':'false'}><RoomPanel {...props} room={authorSceneView(room,scope)}/></div></marinara-capability-villages>}
 syncVillagesStyles();createRoot(document.getElementById('root')).render(<StrictMode><Harness/></StrictMode>);
 `,
@@ -79,6 +79,7 @@ export async function checkReadingSessionLifecycle(browser) {
     const next = page.getByRole("button", { name: "Next paragraph", exact: true }),
       previous = page.getByRole("button", { name: "Previous paragraph", exact: true });
     await expect(reply).toContainText("Mara sets her cup down.");
+    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toBeHidden();
     await expect(reply).not.toContainText("Welcome to the Workshop.");
     await expect(reply.locator("strong")).toHaveText("Mara sets her cup down.");
     await expect(previous).toHaveCount(0);
@@ -86,7 +87,7 @@ export async function checkReadingSessionLifecycle(browser) {
     await expect(reply).toHaveText("Welcome to the Workshop.");
     await next.click();
     await expect(reply).toHaveText("The workbench is covered in tools.");
-    await expect(next).toBeDisabled();
+    await expect(next).toBeHidden();
     await expect(reply).not.toContainText("Old Entrance");
     const cast = page.locator('[class$="-chat-cast-person"]');
     await expect(cast).toHaveCount(2);
@@ -108,7 +109,7 @@ export async function checkReadingSessionLifecycle(browser) {
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(trigger).toBeFocused();
-    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveValue("Unsent draft");
+    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveText("Unsent draft");
     await page.evaluate(() => {
       const h = window.h,
         arrival = h.line("arrival-return", "You arrive back at Workshop.");
@@ -117,7 +118,7 @@ export async function checkReadingSessionLifecycle(browser) {
     await expect(reply).toContainText("You arrive back at Workshop.");
     await expect(reply).not.toContainText("Welcome to the Workshop.");
     await expect(previous).toHaveCount(0);
-    await expect(next).toBeDisabled();
+    await expect(next).toBeHidden();
     const long = Array.from(
       { length: 12 },
       (_, i) => "Sentence " + i + " stays complete while the paragraph is fitted to the phone. ",
@@ -143,7 +144,7 @@ export async function checkReadingSessionLifecycle(browser) {
     }
     assert.equal(parts.join(""), long, "all pages preserve the paragraph exactly");
     await expect(reply).toHaveText("Final reply paragraph.");
-    await expect(next).toBeDisabled();
+    await expect(next).toBeHidden();
     const composer = await page.getByRole("textbox", { name: "Message at The Mill" }).boundingBox();
     assert(composer.y + composer.height <= 901);
     assert.deepEqual(writes, []);

@@ -248,31 +248,20 @@ await runCase("mail-continuity/written-consent", () => {
   );
   const reply = { ...f.identity, id: "letter-two", from: f.identity.to, to: f.identity.from },
     text = "I accept those exact Saturday terms, including Delia and the open path.";
-  f.stage(
+  const saved = f.stage(
     reply,
     text,
     "written",
-    [{ id: "accept", replace: root.id, for: ["player"], accept: "player", source: ["letter"] }],
-    [f.target(root.id)],
-    "accept",
-  );
-  assert.equal(f.rows()[0].offer?.state, "accepted");
-  assert.equal(f.rows(f.mara)[0].offer?.state, "offered", "an unread reply teaches no acceptance");
-  f.stage(
-    reply,
-    text,
-    "read",
-    [{ id: "learn", replace: root.id, for: ["mara"], source: ["letter"] }],
+    [{ id: "accept", replace: root.id, for: ["player"], accept: "player", source: ["letter"], independent: true }],
     [f.target(root.id)],
   );
+  assert.match(saved.episode.rejectedEffects?.find((row) => row.id === "accept")?.reason ?? "", /player confirmation/);
+  assert.equal(f.rows()[0].offer?.state, "offered");
+  f.stage(reply, text, "read", []);
   f.cold();
-  assert.equal(f.rows(f.mara)[0].offer?.state, "accepted");
+  assert.equal(f.rows(f.mara)[0].offer?.state, "offered");
   assert.equal(f.rows(f.mara)[0].version.text, terms);
-  assert.equal(
-    f.state.continuity.records[0].offer!.events.length,
-    2,
-    "late reading adds knowledge, not duplicate consent",
-  );
+  assert.equal(f.state.continuity.records[0].offer!.events.length, 1, "reading cannot grant consent");
 });
 
 await runCase("mail-continuity/read-no-consent", () => {
@@ -569,6 +558,12 @@ await runCase("mail-continuity/optional-effects", () => {
     ]);
   assert.equal(f.state.continuity.records.length, 1);
   assert.equal(f.state.mailbox.messages[f.identity.id].status, "delivered");
+  const replay = acceptMailContinuity(f.state, publication, at);
+  assert.deepEqual(
+    replay.rejected.map((row) => row.id),
+    ["optional"],
+  );
+  assert.deepEqual(replay.episode?.rejectedEffects, replay.rejected);
   const candidate = structuredClone(before),
     held = acceptMailContinuity(candidate, { ...publication, requires: ["optional"] }, at);
   assert.equal(held.held, true, "an asserted lasting result cannot drop its failed required keep");
@@ -830,7 +825,19 @@ await runCase("mail-continuity/scene-context", () => {
     }),
     venue,
   );
-  const context = narrationContinuityContext(f.state, scene, venue, "follow-up", "About your Saturday letter—why?", at);
+  const rankLetter = (text: string) => Number(text.includes(terms));
+  const context = narrationContinuityContext(
+    f.state,
+    scene,
+    venue,
+    "follow-up",
+    "About your Saturday letter—why?",
+    at,
+    false,
+    false,
+    undefined,
+    rankLetter,
+  );
   const fit = fittedNarrationReadset(
     f.state,
     context,
@@ -855,6 +862,10 @@ await runCase("mail-continuity/scene-context", () => {
     "replacement-follow-up",
     "About that Saturday letter.",
     at,
+    false,
+    false,
+    undefined,
+    rankLetter,
   );
   const oldLetter = replaced.parts
     .map((part) => JSON.parse(part.block.text))
@@ -903,6 +914,10 @@ await runCase("mail-continuity/scene-context", () => {
     "speech-follow-up",
     "About the brass compass?",
     at,
+    false,
+    false,
+    undefined,
+    (text) => Number(text.includes(spoken.segments[0].content)),
   );
   const oldTalk = speechContext.parts
     .map((part) => JSON.parse(part.block.text))

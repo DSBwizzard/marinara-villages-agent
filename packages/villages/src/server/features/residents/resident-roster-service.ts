@@ -210,26 +210,7 @@ export function createResidentRoster({
       }
       const remaining = state.villagers.filter((villager) => villager.characterId !== characterId);
       removed = remaining.length !== state.villagers.length;
-      if (removed)
-        for (const project of state.projects) {
-          if (
-            project.lifecycle?.phase === "working" &&
-            project.lifecycle.builderId === characterId &&
-            project.lifecycle.workOrder &&
-            !project.lifecycle.workOrder.pausedAt
-          ) {
-            const now = villageNow();
-            project.lifecycle.workOrder.remainingMs = Math.max(
-              0,
-              Date.parse(project.lifecycle.workOrder.completesAt) - now.getTime(),
-            );
-            project.lifecycle.workOrder.pausedAt = now.toISOString();
-            project.lifecycle.blockedReason = "Choose a willing resident lead, then Resume.";
-            project.status = project.lifecycle.phase = "paused";
-            project.updatedAt = now.toISOString();
-          }
-        }
-      state.villagers = remaining;
+      if (removed) state.villagers = remaining;
       state.residences = state.residences.filter((move) => move.characterId !== characterId);
       for (const venue of state.venues) {
         if (venueResidentIds(venue).includes(characterId)) {

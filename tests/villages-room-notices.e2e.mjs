@@ -288,7 +288,7 @@ await withBrowser(browser, async () => {
   await mount(empty);
   await expect(empty.getByRole("textbox", { name: "Message at The Park" })).toBeEnabled();
   await expect(empty.locator('[data-character-id="jimmy"]')).toBeVisible();
-  await expect(empty.getByRole("button", { name: "Next paragraph", exact: true })).toBeDisabled();
+  await expect(empty.getByRole("button", { name: "Next paragraph", exact: true })).toBeHidden();
   await empty.close();
   session.lines = history;
   assert.equal(interpretations, 0, "Wish display, polling, refresh and dismissal add no interpretation requests");

@@ -1,0 +1,1 @@
+export const MAX_PHYSICAL_DESIGN_LENGTH = 2000;

@@ -8,6 +8,7 @@ import { ELEMENT_TAG } from "../../shared/constants.js";
 import { ArtworkImage } from "../../shared/ArtworkImage.js";
 import { HomeDateWeather, placeSpot } from "../../shared/presentation.js";
 import { RetainedView } from "../../shared/RetainedView.js";
+import { loadLetterFont } from "../../shared/letter-font-css.js";
 import { useVillageLighting } from "../../shared/useVillageLighting.js";
 import type { ExplorationScreenController } from "./screen-contracts.js";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -24,10 +25,12 @@ type MarkerDraft = {
 export function ExplorationScreen({
   controller,
   openMapVenue,
+  daylight,
   arrival,
 }: {
   controller: ExplorationScreenController;
   openMapVenue: (place: VillageVenue) => void;
+  daylight: boolean;
   arrival?: ReactNode;
 }) {
   const lighting = useVillageLighting(controller.snapshot?.village);
@@ -51,7 +54,6 @@ export function ExplorationScreen({
     openMenu,
     openPlace,
     openPlaceId,
-    placingProjectId,
     placingPlace,
     setPlacingPlace,
     savedPins,
@@ -61,18 +63,18 @@ export function ExplorationScreen({
     setError,
     setExplorationSearch,
     setExploreSheet,
-    setFocusedProjectId,
     setNavigationView,
     setOpenPlaceId,
-    setPlacingProjectId,
     setSnapshot,
     settingsError,
     snapshot,
     townMapImage,
   } = controller;
+  useEffect(() => {
+    if (mobile) void loadLetterFont("lora").catch(() => {});
+  }, [mobile]);
   const inScene = !!room && room.status !== "closed";
-  const showAllMaps = overviewRequested && !inScene;
-  const [focusSearch, setFocusSearch] = useState(false);
+  const showAllMaps = overviewRequested && !inScene && !mobile;
   const directoryVenue = useRef<string | null>(null);
   const mapChoice = useRef<HTMLButtonElement>(null);
   const mapHeading = useRef<HTMLHeadingElement>(null);
@@ -130,18 +132,6 @@ export function ExplorationScreen({
     }
     const placements = Object.fromEntries([
       ...places.map((venue) => [venue.id, { x: venue.presentation.x, y: venue.presentation.y }]),
-      ...snapshot.projects
-        .filter(
-          (project) =>
-            project.kind === "new-venue" &&
-            !["complete", "cancelled"].includes(project.status) &&
-            !project.venueId &&
-            project.venueDraft?.position.mapId === selectedMap.id,
-        )
-        .map((project) => [
-          "project:" + project.id,
-          { x: project.venueDraft!.position.x, y: project.venueDraft!.position.y },
-        ]),
     ]);
     if (
       !updateMarkerDraft({
@@ -187,7 +177,7 @@ export function ExplorationScreen({
       setBusy(false);
     }
   };
-  const navigatorOpen = !placingProjectId && exploreSheet?.tab === "places";
+  const navigatorOpen = exploreSheet?.tab === "places";
   const pins = markerDraft
     ? places.flatMap((place) => {
         const point = markerDraft.placements[place.id];
@@ -212,12 +202,13 @@ export function ExplorationScreen({
             ...pin,
             text: place?.name ?? pin.text,
             selected: pin.id === openPlaceId,
-            onSelect: place && !busy && !placingProjectId && !placingPlace ? () => openMapVenue(place) : undefined,
+            onSelect: place && !busy && !placingPlace ? () => openMapVenue(place) : undefined,
           };
         });
   const navigation = (
     <ExplorationNavigation
       active={mobile ? (exploreSheet?.tab ?? "map") : "map"}
+      compact={mobile}
       disabled={!snapshot || busy || !!arrival}
       onChoose={(tab, button) => {
         explorationOrigin.current = button;
@@ -226,11 +217,9 @@ export function ExplorationScreen({
           closeExploration();
           setShowAllMaps(false);
         } else if (tab === "places") {
-          setFocusSearch(true);
           setExploreSheet({ tab: "places" });
         } else {
-          setExploreSheet(null);
-          openMenu(tab === "people" ? "villagers" : tab === "projects" ? "projects" : "index");
+          openMenu(tab === "people" ? "villagers" : "index");
         }
       }}
     />
@@ -239,6 +228,7 @@ export function ExplorationScreen({
     <div
       className={`${ELEMENT_TAG}-root ${ELEMENT_TAG}-home ${ELEMENT_TAG}-home-full`}
       data-mobile={mobile ? "true" : "false"}
+      data-theme={mobile ? (daylight ? "day" : "night") : undefined}
     >
       <div
         className={`${ELEMENT_TAG}-home-bar`}
@@ -247,17 +237,24 @@ export function ExplorationScreen({
       >
         <span className={`${ELEMENT_TAG}-map-identity`}>
           <strong>{snapshot?.village.name}</strong>
-          <HomeDateWeather weather={snapshot?.village.weather ?? ""} village={snapshot?.village} />
-          <span role="img" aria-label={lighting} title={lighting}>
-            {lighting === "night" ? "🌙" : lighting === "evening" ? "🌇" : lighting === "morning" ? "🌅" : "☀️"}
-          </span>
+          <HomeDateWeather
+            compact={mobile}
+            night={lighting === "night"}
+            weather={snapshot?.village.weather ?? ""}
+            village={snapshot?.village}
+          />
+          {!mobile && (
+            <span role="img" aria-label={lighting} title={lighting}>
+              {lighting === "night" ? "🌙" : lighting === "evening" ? "🌇" : lighting === "morning" ? "🌅" : "☀️"}
+            </span>
+          )}
         </span>
-        {!mobile && !placingProjectId && !markerDraft ? navigation : null}
+        {!mobile && !markerDraft ? navigation : null}
         <span className={`${ELEMENT_TAG}-home-bar-actions`}>
           <button
             type="button"
             className={ELEMENT_TAG + "-mailbox-launch"}
-            aria-label={snapshot?.mailboxUnread ? "Mailbox · Unread mail" : "Mailbox"}
+            aria-label={snapshot?.mailboxUnread ? "Mailbox, unread mail" : "Mailbox"}
             title="Mailbox"
             disabled={!!markerDraft}
             onClick={() => controller.setMailboxOpen(true)}
@@ -268,19 +265,6 @@ export function ExplorationScreen({
             </svg>
             {snapshot?.mailboxUnread ? <span className={ELEMENT_TAG + "-mailbox-dot"} aria-hidden="true" /> : null}
           </button>
-          {placingProjectId ? (
-            <button
-              type="button"
-              className={`${ELEMENT_TAG}-button`}
-              disabled={busy}
-              onClick={() => {
-                setPlacingProjectId("");
-                openMenu("projects");
-              }}
-            >
-              Cancel placement
-            </button>
-          ) : null}
         </span>
       </div>
       {placingPlace || markerDraft ? (
@@ -293,7 +277,7 @@ export function ExplorationScreen({
               </button>
             </>
           ) : null}
-          {!showAllMaps && !placingProjectId && selectedMap ? (
+          {!showAllMaps && selectedMap ? (
             markerDraft ? (
               <>
                 <label>
@@ -345,7 +329,9 @@ export function ExplorationScreen({
               key={snapshot.worldScope}
               snapshot={snapshot}
               mapId={selectedMap?.id ?? ""}
-              focusSearch={focusSearch}
+              mobile={mobile}
+              night={lighting === "night"}
+              onReturnToScene={returnToScene}
               inScene={inScene}
               search={explorationSearch.places}
               onSearch={(value) => setExplorationSearch((current) => ({ ...current, places: value }))}
@@ -361,10 +347,8 @@ export function ExplorationScreen({
                       venue.id === directoryVenue.current && venue.presentation.mapId === (mapId || selectedMap?.id),
                   )?.id ?? null,
                 );
-                setFocusSearch(false);
               }}
               onLocation={(place) => {
-                setFocusSearch(false);
                 directoryVenue.current = snapshot.settings.venues.some((venue) => venue.id === place.id)
                   ? place.id
                   : null;
@@ -416,7 +400,7 @@ export function ExplorationScreen({
                 <button type="button" className={`${ELEMENT_TAG}-map-scene-return`} onClick={returnToScene}>
                   <span aria-hidden="true">←</span> Return to Scene
                 </button>
-              ) : !placingProjectId && !markerDraft && !arrival ? (
+              ) : !mobile && !markerDraft && !arrival ? (
                 <div className={`${ELEMENT_TAG}-map-tools`}>
                   <button
                     type="button"
@@ -465,7 +449,7 @@ export function ExplorationScreen({
                   src={townMapImage || null}
                   alt={`A map of ${selectedMap?.name ?? snapshot?.village.name ?? "the village"}.`}
                   pins={pins}
-                  placing={(!!placingProjectId || !!placingPlace || !!markerDraft?.selected) && !busy}
+                  placing={(!!placingPlace || !!markerDraft?.selected) && !busy}
                   view={savedTownMapView}
                   shape={savedTownMapShape}
                   onPlace={(x, y) => {
@@ -497,30 +481,6 @@ export function ExplorationScreen({
                       moveMarker(markerDraft.selected, x, y);
                       return;
                     }
-                    if (!placingProjectId || busy) return;
-                    const projectId = placingProjectId;
-                    setBusy(true);
-                    setError("");
-                    void request<VillageSnapshot>(`/projects/${encodeURIComponent(projectId)}/place`, {
-                      method: "POST",
-                      body: JSON.stringify({
-                        x,
-                        y,
-                        mapId: selectedMap?.id,
-                        expectedMapRevision: selectedMap?.revision,
-                        requestId: createVillagesClientId(),
-                        expectedRevision: snapshot?.projects.find((project) => project.id === projectId)?.lifecycle
-                          ?.revision,
-                      }),
-                    })
-                      .then((next) => {
-                        setSnapshot(next);
-                        setPlacingProjectId("");
-                        setFocusedProjectId(projectId);
-                        openMenu("projects");
-                      })
-                      .catch((cause) => setError(messageFrom(cause, "The Project could not be placed here.")))
-                      .finally(() => setBusy(false));
                   }}
                   onDismiss={() => {
                     if (markerDraft) return;
@@ -561,9 +521,7 @@ export function ExplorationScreen({
                       {lastSceneEnding ? <p className={`${ELEMENT_TAG}-status`}>{lastSceneEnding}</p> : null}
                     </div>
                   ) : null}
-                  {!places.length && !placingProjectId ? (
-                    <div className={ELEMENT_TAG + "-maps-empty"}>No Venues on this map.</div>
-                  ) : null}
+                  {!places.length ? <div className={ELEMENT_TAG + "-maps-empty"}>No Venues on this map.</div> : null}
                 </MapStage>
               </div>
             </div>
@@ -575,7 +533,7 @@ export function ExplorationScreen({
           {arrival}
         </div>
       ) : null}
-      {mobile && !placingProjectId && !markerDraft ? navigation : null}
+      {mobile && !markerDraft ? navigation : null}
     </div>
   );
 }

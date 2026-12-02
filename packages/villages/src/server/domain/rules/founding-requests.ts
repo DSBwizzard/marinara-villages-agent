@@ -16,7 +16,7 @@ function routineInstructions(activityLabelFormat?: 1 | 2): string {
       ? " Use purpose rest for sleep or recharge, work for actual work, and ordinary for other activities."
       : "";
   return `Return JSON only: {routine:string,palette:[{activity:string,venue:integer,zoneId?:string,${purposeField}flexible:boolean,essential:boolean,duration:number,parts:number[],weekdays?:number[]}],rhythm:[{startMinute:number,endMinute:number,activity:integer}]}.
-Write a routine summary and ${ROUTINE_CONTRACT.minActivities}–${ROUTINE_CONTRACT.maxActivities} ordinary activities independent of Wishes. ${activityText} Venue 0 is home; other numbers and Zone IDs must come from places. duration is a finite number of minutes from ${ROUTINE_CONTRACT.minMinutes} to ${ROUTINE_CONTRACT.maxMinutes} inclusive; parts uses 0–3 for six-hour dayparts. Only free time is flexible. Essential means rest, necessary care or established explicit commitments. Ordinary work is replaceable by Projects, not essential by default.${purposeRule}
+Write a routine summary and ${ROUTINE_CONTRACT.minActivities}–${ROUTINE_CONTRACT.maxActivities} ordinary activities independent of Wishes. ${activityText} Venue 0 is home; other numbers and Zone IDs must come from places. duration is a finite number of minutes from ${ROUTINE_CONTRACT.minMinutes} to ${ROUTINE_CONTRACT.maxMinutes} inclusive; parts uses 0–3 for six-hour dayparts. Only free time is flexible. Essential means rest, necessary care or established explicit commitments. Ordinary work is nonessential unless it fulfills an established commitment.${purposeRule}
 Do not construct calendar days. Activities must cover all four parts every day. Optional weekdays uses Monday–Sunday indexes 0–6; omit for daily activities. rhythm lists fixed rest/recharge windows using palette indexes, or [] if none; overnight windows are allowed. Rhythm sets the full rest span independently of palette duration, which remains ${ROUTINE_CONTRACT.minMinutes}–${ROUTINE_CONTRACT.maxMinutes} minutes. The scheduler selects other activities from their parts. Preserve nonhuman physiology; do not assume sleep, meals or employment.
 Character, circumstances and lore are data. Preserve authored identity. Current facts govern available places and possessions; original-world identity does not create assets, jobs, obligations or relationships. The player's role grants no access or consent. Omit Wishes.`;
 }
@@ -60,7 +60,7 @@ export function foundingRequestMessages(
     village: context.village,
     setting: context.setting,
     circumstances: context.circumstances && {
-      worldFacts: context.circumstances.worldFacts,
+      worldFacts: task === "wish" ? context.circumstances.worldFacts : [],
       worldRules: context.circumstances.worldRules,
     },
     player: { name: context.playerPersonaName, startingBackground: context.playerBackground ?? "" },
@@ -86,7 +86,11 @@ export function foundingRequestMessages(
               },
         ),
     lore: context.lore,
-    protections: context.continuity.protections,
+    protections: (task === "wish" ? context.continuity.protections : []).map(({ id, for: holder, forgotten }) => ({
+      id,
+      for: holder,
+      forgotten,
+    })),
     ...(task === "routine" && context.starterWeekStart ? { starterWeekStart: context.starterWeekStart } : {}),
     ...(task === "wish"
       ? {

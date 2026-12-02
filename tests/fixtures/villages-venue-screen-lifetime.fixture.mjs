@@ -19,36 +19,36 @@ function Harness(){
 const [snapshot,rawSnapshot]=useState(window.seed),[screen,setScreen]=useState('venue'),[venueId,setVenueId]=useState('A / venue'),[venuePage,setVenuePage]=useState(window.page),[venueZoneKey,setVenueZoneKey]=useState(window.initialZone);
 const [room,setRoom]=useState(null); const [venueSection,setVenueSection]=useState('about');
 const [busy,rawBusy]=useState(false),[settingsError,rawSettingsError]=useState(''),[venueEditBusy,rawEditBusy]=useState(false),[venueEditError,rawEditError]=useState(''),[venueEditNotice,rawNotice]=useState(''),
-[venueEditDraft,rawDraft]=useState(window.draft),[venueProposalDraft,rawProposal]=useState(window.proposal),[placeProblem,rawProblem]=useState(null);
+[venueEditDraft,rawDraft]=useState(window.draft),[placeProblem,rawProblem]=useState(null);
 const setSnapshot=useCallback(v=>{window.calls.snapshot++;rawSnapshot(v)},[]),setBusy=useCallback(v=>{window.calls.busy++;rawBusy(v)},[]),setSettingsError=useCallback(v=>{window.calls.settingsError++;rawSettingsError(v)},[]),
 setVenueEditBusy=useCallback(v=>{window.calls.editBusy++;rawEditBusy(v)},[]),setVenueEditError=useCallback(v=>{window.calls.editError++;rawEditError(v)},[]),setVenueEditNotice=useCallback(v=>{window.calls.notice++;rawNotice(v)},[]),
-setVenueEditDraft=useCallback(v=>{window.calls.draft++;rawDraft(v)},[]),setVenueProposalDraft=useCallback(v=>{window.calls.proposal++;rawProposal(v)},[]),setPlaceProblem=useCallback(v=>{window.calls.problem++;rawProblem(v)},[]);
-const ports={snapshot,screen,venueId,venuePage,venueZoneKey,venueEditDraft,venueProposalDraft,setSnapshot,setBusy,setSettingsError,setVenueEditBusy,setVenueEditError,setVenueEditNotice,setVenueEditDraft,setVenueProposalDraft,setPlaceProblem};
+setVenueEditDraft=useCallback(v=>{window.calls.draft++;rawDraft(v)},[]),setPlaceProblem=useCallback(v=>{window.calls.problem++;rawProblem(v)},[]);
+const ports={snapshot,screen,venueId,venuePage,venueZoneKey,venueEditDraft,setSnapshot,setBusy,setSettingsError,setVenueEditBusy,setVenueEditError,setVenueEditNotice,setVenueEditDraft,setPlaceProblem};
 const commands=useVenueScreenCommands(ports),pace=useSaveBackgroundPace(ports),place=snapshot.settings.venues.find(v=>v.id===venueId);
 const actions={name:()=>commands.saveVenueName(place,venueEditDraft.name),image:()=>commands.saveVenueImageContext(place,{useAssignedVillagerContext:false,useVisualLore:true}),player:()=>commands.requestPlayerMove(place.id,' private / target '),access:()=>commands.changeVenueAccess(place.id,window.accessCommand),retry:()=>commands.retryPrivateSpacePreparation(),
 zone:()=>commands.saveVenueZone(place.id,venueZoneKey,window.zoneBody),residence:()=>commands.proposeResidenceMove('resident / A','target / B',' private / target '),
-layout:()=>commands.commitVenueZoneLayout(place.id),discard:()=>commands.discardVenueZoneLayout(place.id),proposal:()=>commands.submitVenueProposal(place,venueProposalDraft),pace:()=>pace('quiet')};
+layout:()=>commands.commitVenueZoneLayout(place.id),discard:()=>commands.discardVenueZoneLayout(place.id),pace:()=>pace('quiet')};
 const capture=p=>{window.pending.push(Promise.resolve(p).then(value=>({value}),cause=>({error:cause.message})));return window.pending.length-1};
 const run=kind=>capture(actions[kind]());const ui=Object.fromEntries(Object.entries(commands).map(([key,fn])=>[key,typeof fn==='function'?(...args)=>{const p=fn(...args);capture(p);return p}:fn]));
 const jump=({id=venueId,page=venuePage,zone=venueZoneKey,active=true}={})=>flushSync(()=>{setVenueId(id);setVenuePage(page);setVenueZoneKey(zone);setScreen(active?'venue':'home');
-const v=window.seed.settings.venues.find(v=>v.id===id);rawDraft(v?{...structuredClone(v),name:'Draft '+id}:null);rawProposal(structuredClone(window.proposal));rawEditError('B marker');rawNotice('B marker');rawSettingsError('B marker');rawProblem({id,text:'B marker'});});
+const v=window.seed.settings.venues.find(v=>v.id===id);rawDraft(v?{...structuredClone(v),name:'Draft '+id}:null);rawEditError('B marker');rawNotice('B marker');rawSettingsError('B marker');rawProblem({id,text:'B marker'});});
 window.h={run,scene:active=>setRoom(active?{id:'active-scene',status:'active'}:null),cross:kinds=>kinds.forEach(run),retain:kind=>{window.old=actions[kind]},old:()=>capture(window.old()),jump,
-edit:patch=>rawDraft(current=>({...current,...patch})),proposal:patch=>rawProposal(current=>({...current,...patch})),
+edit:patch=>rawDraft(current=>({...current,...patch})),
 reset:()=>flushSync(()=>{rawSnapshot({...window.seed,isFounded:false,settings:{...window.seed.settings,setting:'reset'}});rawBusy(true)}),
 refound:()=>flushSync(()=>{rawSnapshot({...window.seed,isFounded:true,settings:{...window.seed.settings,setting:'B'}});rawBusy(false);rawEditBusy(false);rawEditError('B marker');rawNotice('B marker');rawSettingsError('B marker')}),
 poll:()=>rawSnapshot(current=>structuredClone(current)),hydrate:()=>rawSnapshot(current=>({...current,isFounded:true})),
 world:()=>rawSnapshot(current=>({...current,worldScope:'d'.repeat(64),settings:{...current.settings,setting:'New world'}})),
 removeVenue:()=>rawSnapshot(current=>({...current,settings:{...current.settings,venues:current.settings.venues.filter(v=>v.id!==venueId)}})),
 revision:()=>rawSnapshot(current=>({...current,settings:{...current.settings,venues:current.settings.venues.map(v=>v.id===venueId?{...v,accessView:{...v.accessView,revision:v.accessView.revision+1}}:v)}})),
-read:()=>({setting:snapshot.settings.setting,founded:snapshot.isFounded,screen,venueId,venuePage,venueZoneKey,busy,settingsError,venueEditBusy,venueEditError,venueEditNotice,venueEditDraft,venueProposalDraft,placeProblem})};
-return <><pre id='state'>{JSON.stringify(window.h.read())}</pre>{<VenueScreen controller={{...ports,...ui,busy,settingsError,venueEditBusy,venueEditError,venueEditNotice,venueEditDraft,venueProposalDraft,placeProblem,
+read:()=>({setting:snapshot.settings.setting,founded:snapshot.isFounded,screen,venueId,venuePage,venueZoneKey,busy,settingsError,venueEditBusy,venueEditError,venueEditNotice,venueEditDraft,placeProblem})};
+return <><pre id='state'>{JSON.stringify(window.h.read())}</pre>{<VenueScreen controller={{...ports,...ui,busy,settingsError,venueEditBusy,venueEditError,venueEditNotice,venueEditDraft,placeProblem,
 homeBuildings:[],mobile:true,room,roomBusy:false,drawPlaceImage:async()=>{},dropPlaceImage:async()=>{},keepPlaceImage:async()=>{},leaveVenue:()=>jump({id:null,active:false}),openRoom:async()=>{},retryWork:async()=>{},
 moveTargetId:'target / B',movePrivateZoneId:' private / target ',playerMovePrivateZoneId:' private / target ',setMoveTargetId:()=>{},setMovePrivateZoneId:()=>{},setPlayerMovePrivateZoneId:()=>{},
 placeBusyId:'',nameOfCharacter:id=>id??'',standingAt:()=>[],setScreen,setVenuePage,setVenueZoneKey,
 venueSection,setVenueSection,planVenueRenovation:()=>{},openVenueRequests:()=>{}}}/>}
 </>;
 }
-window.pending=[];window.calls={snapshot:0,busy:0,settingsError:0,editBusy:0,editError:0,notice:0,draft:0,proposal:0,problem:0};
+window.pending=[];window.calls={snapshot:0,busy:0,settingsError:0,editBusy:0,editError:0,notice:0,draft:0,problem:0};
 const root=createRoot(document.getElementById('root'));window.unmount=()=>root.render(null);root.render(window.strict?<StrictMode><ConfirmationProvider><Harness/></ConfirmationProvider></StrictMode>:<ConfirmationProvider><Harness/></ConfirmationProvider>);
 `,
     },
@@ -126,10 +126,6 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
     options.prepareSeed?.(seed);
     const draft = structuredClone(seed.settings.venues[0]);
     if (!options.cleanName) draft.name = " Draft A ";
-    const proposal = {
-      title: " Improvement ",
-      description: " Raw proposed detail ",
-    };
     const accessCommand = {
       action: "zone-policy",
       zoneId: "zone / same",
@@ -156,7 +152,6 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
     await page.evaluate((values) => Object.assign(window, values), {
       seed,
       draft,
-      proposal,
       accessCommand,
       zoneBody,
       strict,
@@ -173,7 +168,6 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
       requests,
       seed,
       draft,
-      proposal,
       accessCommand,
       zoneBody,
       read,
@@ -210,7 +204,7 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
 /** Actual owner and delegated panels; HTTP is held independently and never reaches providers. */
 export async function verifyVenueScreenLifetimes(browser) {
   const mount = await createVenueScreenHarness(browser);
-  const kinds = ["name", "image", "player", "access", "retry", "zone", "residence", "proposal"];
+  const kinds = ["name", "image", "player", "access", "retry", "zone", "residence"];
   const paths = {
     name: "/locations/venue/A%20%2F%20venue",
     image: "/locations/venue/A%20%2F%20venue",
@@ -219,7 +213,6 @@ export async function verifyVenueScreenLifetimes(browser) {
     retry: "/private-spaces/retry",
     zone: "/venues/A%20%2F%20venue/zones/zone%20%2F%20same/name",
     residence: "/residences/proposals",
-    proposal: "/locations/venue/A%20%2F%20venue/proposals",
   };
   const bodies = (f) => ({
     name: { name: "Draft A" },
@@ -233,12 +226,6 @@ export async function verifyVenueScreenLifetimes(browser) {
     retry: null,
     zone: f.zoneBody,
     residence: { characterId: "resident / A", venueId: "target / B", privateZoneId: " private / target " },
-    proposal: {
-      requestId: f.requests[0].body?.requestId,
-
-      title: f.proposal.title,
-      detail: f.proposal.description,
-    },
   });
   async function settled(f, index) {
     const outcome = await f.settle(index);
@@ -298,7 +285,7 @@ export async function verifyVenueScreenLifetimes(browser) {
       }
       for (const kind of kinds)
         for (const fail of [false, true]) {
-          const f = await mount(strict, width, { page: kind === "proposal" ? "proposal" : "edit" });
+          const f = await mount(strict, width, { page: "edit" });
           await f.run(kind);
           await expect.poll(() => f.requests.length).toBe(1);
           assert.equal(f.requests[0].path, "/api/villages" + paths[kind]);
@@ -316,7 +303,6 @@ export async function verifyVenueScreenLifetimes(browser) {
             } else if (kind === "access") assert.equal(outcome.error, "synthetic Venue failure");
             else assert.equal(s.venueEditError, "synthetic Venue failure");
           } else {
-            if (kind === "proposal") assert.equal(s.venueProposalDraft, null);
             if (["zone", "access"].includes(kind)) assert.equal(outcome.value, true);
           }
           await f.finish();
@@ -324,7 +310,7 @@ export async function verifyVenueScreenLifetimes(browser) {
       // Each existing admission group rejects an immediate second command.
       for (const group of [
         ["image", "retry", "pace"],
-        ["name", "residence", "proposal"],
+        ["name", "residence"],
         ["player", "player"],
         ["access", "access"],
         ["zone", "zone"],
@@ -405,7 +391,7 @@ export async function verifyVenueScreenLifetimes(browser) {
         assert.equal(f.requests.length, 0);
         await f.finish();
       }
-      for (const kind of ["name", "proposal"]) {
+      for (const kind of ["name"]) {
         const f = await mount(strict, width, { cleanName: kind === "name" });
         if (kind === "name") {
           await f.page.getByRole("button", { name: "About", exact: true }).click();
@@ -414,17 +400,13 @@ export async function verifyVenueScreenLifetimes(browser) {
         }
         await f.run(kind);
         await expect.poll(() => f.requests.length).toBe(1);
-        if (kind === "proposal") await f.page.evaluate(() => window.h.proposal({ description: "Newer proposal" }));
-        else {
-          await f.page.getByRole("textbox", { name: "Venue name", exact: true }).fill(" Newer name ");
-        }
+        await f.page.getByRole("textbox", { name: "Venue name", exact: true }).fill(" Newer name ");
         const before = await f.read();
         await f.reply(0);
         await settled(f, 0);
         const s = await f.read();
         assert.equal(s.setting, "Reply 0");
         assert.deepEqual(s.venueEditDraft, before.venueEditDraft);
-        assert.deepEqual(s.venueProposalDraft, before.venueProposalDraft);
         await f.finish();
       }
       for (const hydrate of [false, true]) {

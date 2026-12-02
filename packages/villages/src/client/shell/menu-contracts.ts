@@ -1,10 +1,6 @@
-import type { VenueRequestsPagePorts } from "../features/venues/page-contracts.js";
+import type { HousingRequestsPagePorts } from "../features/venues/page-contracts.js";
 
 import type { ScenesState } from "../features/scenes/useScenesState.js";
-
-import type { useDecideVenueRequest } from "../features/venues/actions.js";
-
-import type { ProjectsState } from "../features/projects/useProjectsState.js";
 
 import type { useNavigationGoHome } from "./navigation-controller.js";
 
@@ -30,8 +26,6 @@ import type { useSaveBackgroundPace } from "../features/settings/actions.js";
 
 import type { useFoundingStartOver } from "../features/founding/setup-controller.js";
 
-import type { ProjectsController } from "../features/projects/useProjectsController.js";
-
 /** Menu assembly inputs; feature pages own their narrower contracts. */
 export type MenuScreenController = {
   readonly placeProblem: { id: string; text: string } | null;
@@ -43,18 +37,14 @@ export type MenuScreenController = {
   readonly repairController: import("../features/repair/useRepairController.js").RepairController;
   readonly housingVenueId: string;
   readonly setHousingVenueId: (id: string) => void;
-  readonly projectsController: ProjectsController;
   readonly retryWork?: (job: import("../../shared/contracts/village.js").BackgroundWork) => Promise<void>;
   readonly writing: ReturnType<typeof import("../features/settings/WritingSettings.js").useVillageWriting>;
   readonly connections: ReturnType<typeof import("../features/settings/AgentConnections.js").useAgentConnections>;
   readonly busy: boolean;
   readonly debugDiscardEnabled: ScenesState["debugDiscardEnabled"];
-  readonly decideVenueRequest: ReturnType<typeof useDecideVenueRequest>;
-  readonly generateRequestDescription: VenueRequestsPagePorts["generateRequestDescription"];
-  readonly completeResidenceMove: VenueRequestsPagePorts["completeResidenceMove"];
-  readonly decideResidenceMove: VenueRequestsPagePorts["decideResidenceMove"];
+  readonly completeResidenceMove: HousingRequestsPagePorts["completeResidenceMove"];
+  readonly decideResidenceMove: HousingRequestsPagePorts["decideResidenceMove"];
   readonly error: string;
-  readonly focusedProjectId: ProjectsState["focusedProjectId"];
   readonly goHome: ReturnType<typeof useNavigationGoHome>;
   readonly loreTokenBudgetDraft: SettingsState["loreTokenBudgetDraft"];
   readonly lorebookDraft: SettingsState["lorebookDraft"];
@@ -70,7 +60,6 @@ export type MenuScreenController = {
   readonly preparationProblem: FoundingState["preparationProblem"];
   readonly retryPreparation: ReturnType<typeof import("../features/founding/actions.js").useRetryPreparation>;
   readonly progressDebug: import("../../shared/contracts/village").ProgressDebugView;
-  readonly requestEdits: SettingsState["requestEdits"];
   readonly resetArmed: boolean;
   readonly room: import("../../shared/contracts/village").SceneView;
   readonly saveSendOnEnter: ReturnType<typeof useSaveVillageSwitch>;
@@ -85,14 +74,11 @@ export type MenuScreenController = {
   readonly sceneryStyleProfileId: FoundingState["sceneryStyleProfileId"];
   readonly screen: "room" | "venue" | "home" | "menu" | "setup" | "preparing" | "person";
   readonly setBusy: React.Dispatch<React.SetStateAction<boolean>>;
-  readonly setFocusedProjectId: ProjectsState["setFocusedProjectId"];
   readonly setLoreTokenBudgetDraft: SettingsState["setLoreTokenBudgetDraft"];
   readonly setLorebookDraft: SettingsState["setLorebookDraft"];
   readonly setMenuPage: React.Dispatch<React.SetStateAction<import("../shared/types").MenuPage>>;
   readonly setPersonalizeHomes: FoundingState["setPersonalizeHomes"];
-  readonly setPlacingProjectId: ProjectsState["setPlacingProjectId"];
   readonly loadProgressDebug: () => Promise<void>;
-  readonly setRequestEdits: SettingsState["setRequestEdits"];
   readonly setResetArmed: React.Dispatch<React.SetStateAction<boolean>>;
   readonly setSceneryStyle: FoundingState["setSceneryStyle"];
   readonly setSceneryStyleProfileId: FoundingState["setSceneryStyleProfileId"];
@@ -100,10 +86,8 @@ export type MenuScreenController = {
     React.SetStateAction<"room" | "venue" | "home" | "menu" | "setup" | "preparing" | "person">
   >;
   readonly setSettingsError: SettingsState["setSettingsError"];
-  readonly setSiteProjectId: ProjectsState["setSiteProjectId"];
   readonly setSnapshot: React.Dispatch<React.SetStateAction<import("../../shared/contracts/village").VillageSnapshot>>;
   readonly settingsError: SettingsState["settingsError"];
-  readonly siteProjectId: ProjectsState["siteProjectId"];
   readonly snapshot: import("../../shared/contracts/village").VillageSnapshot;
   readonly startOver: ReturnType<typeof useFoundingStartOver>;
 };

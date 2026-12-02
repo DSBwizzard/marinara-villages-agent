@@ -1,3 +1,4 @@
+import { continuityPreparationContext } from "../../domain/rules/continuity-library.js";
 import { playSources, relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import type { villagesLanguageModels } from "../../adapters/models/language-models.js";
@@ -13,14 +14,9 @@ import {
   ordinaryAgendaBlocksFor,
   workingAgendaWeek,
 } from "../../domain/rules/agenda-week.js";
-import {
-  AGENDA_NAP_ACTIVITY,
-  flexibleAgendaBlock,
-  sleepingAgendaLabel,
-} from "../../domain/rules/agenda-flexibility.js";
+import { AGENDA_NAP_ACTIVITY, flexibleAgendaBlock } from "../../domain/rules/agenda-flexibility.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
 import { asRecord } from "../../domain/rules/coerce.js";
-import { continuityPreparationContext } from "../../domain/rules/continuity-library.js";
 import {
   RoutineResponseError,
   starterAgendaBase,
@@ -172,7 +168,6 @@ function captureWeek(
           facts: [
             admissionLoreContext(state.worldName, [resident.admission]),
             resident.admission?.startingSituation ?? "",
-            ...continuity.circumstances,
           ]
             .filter(Boolean)
             .slice(0, 6)
@@ -254,11 +249,11 @@ function agendaChoice(
     const { kind, minutes, label } = asRecord(row);
     if (typeof minutes !== "number" || ![30, 45, 60].includes(minutes)) return null;
     if (kind === "nap") {
-      if (!namedNaps) return { activity: AGENDA_NAP_ACTIVITY, venueId: "", maxMinutes: minutes };
+      if (!namedNaps) return { activity: AGENDA_NAP_ACTIVITY, venueId: "", maxMinutes: minutes, nap: true };
       const activity = typeof label === "string" ? label.trim() : "";
       if (!clean(activity) || activity.length > 80 || /[\r\n\u0000-\u001f]/u.test(activity)) return null;
       return {
-        activity: activity === "Sleeping" ? AGENDA_NAP_ACTIVITY : activity,
+        activity,
         venueId: "",
         maxMinutes: minutes,
         nap: true,
@@ -270,7 +265,7 @@ function agendaChoice(
   }
   if (!Array.isArray(row) || row.length !== 2) return null;
   const choice = locatedActivity(row[0], row[1], places);
-  return choice && !sleepingAgendaLabel(choice.activity) ? choice : null;
+  return choice ? { ...choice, nap: false } : null;
 }
 
 function parseWeek(
@@ -343,7 +338,7 @@ function parseWeek(
           if (!choice) continue;
           usableToday++;
           const key = clean(choice.activity);
-          if (weeklyChoiceIsNap(choice) && (choice.nap || choice.maxMinutes !== undefined)) {
+          if (weeklyChoiceIsNap(choice)) {
             if (napPlanned) continue;
             napPlanned = true;
           } else {

@@ -3,7 +3,9 @@ import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState } from "../models/world.js";
 import { continuityActor } from "./continuity-actors.js";
-import { actorEpisodeView } from "./episodes.js";
+import { actorEpisodeView, gmEpisodeView } from "./episodes.js";
+import { episodeUnit } from "../decoding/episode-codec.js";
+import { continuitySourceUnit } from "./continuity.js";
 import { agendaDateKey } from "./agenda-week.js";
 import { memoryHash } from "./memory-integrity.js";
 
@@ -31,13 +33,15 @@ export function activityMoments(
     .flatMap((episode) => {
       const theirView = actorEpisodeView(episode, state.continuity, { kind: "actor", ...resident }, state.episodes);
       const ourView = actorEpisodeView(episode, state.continuity, { kind: "actor", ...player }, state.episodes);
-      if (!theirView || !ourView) return [];
+      const shared = gmEpisodeView(episode, state.continuity, [resident, player], state.episodes);
+      if (!theirView || !ourView || !shared) return [];
       const input = activity.purpose
         ? []
         : theirView.input.filter(
             (excerpt) =>
               ["words", "sight"].includes(excerpt.channel) &&
-              ourView.input.some((row) => row.id === excerpt.id && row.text === excerpt.text),
+              ourView.input.some((row) => row.id === excerpt.id && row.text === excerpt.text) &&
+              shared.groundedInput.some((row) => row.id === excerpt.id && row.for === resident.id),
           );
       const segments = theirView.segments.filter(
         (segment) =>
@@ -46,9 +50,22 @@ export function activityMoments(
           segment.channel !== "private" &&
           ourView.segments.some(
             (row) => row.id === segment.id && row.text === segment.text && row.channel === segment.channel,
-          ),
+          ) &&
+          shared.segments.some((row) => row.id === segment.id),
       );
-      return [...input, ...segments].map((moment) => ({ id: moment.id, text: moment.text.slice(0, 1200) }));
+      return [
+        ...input.flatMap((moment) => {
+          const source = episode.grounding.find((row) => row.id === moment.id);
+          return source
+            ? [{ id: moment.id, text: moment.text.slice(0, 1200), unit: continuitySourceUnit(source) }]
+            : [];
+        }),
+        ...segments.map((moment) => ({
+          id: moment.id,
+          text: moment.text.slice(0, 1200),
+          unit: episodeUnit(episode, moment.id),
+        })),
+      ];
     })
     .slice(-12);
 }

@@ -123,7 +123,7 @@ export function sceneErrorCategory(message: string): string | undefined {
     ],
     [/disclosure source exceeds its saved text limit/iu, "The AI quoted more dialogue than the game can check."],
     [
-      /another speaker's project statement|disclosure sources|citation|witness|invalid source|source reference|incompatible source|conflicting source|different (?:source|exchange)|exact current narration source/iu,
+      /disclosure sources|citation|witness|invalid source|source reference|incompatible source|conflicting source|different (?:source|exchange)|exact current narration source/iu,
       "The AI used missing or incorrect evidence for an update.",
     ],
     [/model request failed|provider/iu, "The AI service couldn’t complete the request."],

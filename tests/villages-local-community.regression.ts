@@ -30,9 +30,6 @@ import {
 } from "../packages/villages/src/server/domain/rules/residence-move.js";
 import { accessibleVenueRoute } from "../packages/villages/src/server/domain/rules/venue-path.js";
 import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
-import { readRenovationChange } from "../packages/villages/src/server/domain/rules/project-design.js";
-import { completeProject } from "../packages/villages/src/server/domain/rules/project-completion.js";
-import { draftRenovationProject } from "../packages/villages/src/server/features/projects/project-drafts.js";
 
 const at = "2026-11-02T12:00:00.000Z";
 const actors = [
@@ -390,114 +387,6 @@ await housing();
     );
   }
 }
-{
-  const { fixture } = await import("./fixtures/villages-projects.fixture.js");
-  const projects = fixture(),
-    id = await projects.newProject();
-  await projects.service.startProjectConstruction(id, projects.body(id));
-  await projects.service.debugCompleteProjectConstruction(id, projects.body(id));
-  const loaded = coerceVillageState(JSON.parse(JSON.stringify(projects.state())));
-  const built = loaded.venues.find((venue) => venue.id === projects.get(id).venueId)!;
-  assert.equal(built.constructionStatus, "complete");
-  assert.equal(
-    built.zones!.every((zone) => Array.isArray(zone.connectedTo) && (zone.kind === "exterior" || !!zone.access)),
-    true,
-    "Project output supplies canonical links and policies before native decoding",
-  );
-  const malformed = JSON.parse(JSON.stringify(projects.state())) as VillageState;
-  const savedPlan = malformed.projects.find((project) => project.id === id)!.plan!;
-  for (const zone of [...(savedPlan.spaces ?? []), ...(savedPlan.privateSpaces ?? [])]) delete zone.connectedTo;
-  assert.throws(
-    () => coerceVillageState(malformed),
-    /explicit connections/,
-    "Saved plans cannot invent passages on reload",
-  );
-  const unidentified = JSON.parse(JSON.stringify(projects.state())) as VillageState;
-  const unnamedPlan = unidentified.projects.find((project) => project.id === id)!.plan!;
-  const unnamedZones = [...(unnamedPlan.spaces ?? []), ...(unnamedPlan.privateSpaces ?? [])];
-  unnamedZones.forEach((zone) => {
-    zone.connectedTo = ["exterior"];
-  });
-  delete (unnamedZones[0] as { id?: string }).id;
-  assert.throws(
-    () => coerceVillageState(unidentified),
-    /explicit Zone identities/,
-    "Saved plans cannot invent Zone IDs",
-  );
-}
-{
-  const state = world({ a: "a", b: "a" }),
-    home = state.venues.find((venue) => venue.residentIds?.includes("a"))!;
-  const bedroom = home.zones!.find((zone) => zone.id === home.destinations!.b.sleep)!;
-  const lounge = { ...structuredClone(bedroom), id: "lounge", name: "Lounge", connectedTo: ["exterior"] };
-  home.zones!.push(lounge);
-  home.zones![0].connectedTo!.push(lounge.id);
-  const design = { detail: "Rework the home." };
-  const interiors = () => home.zones!.filter((zone) => zone.kind !== "exterior");
-  assert.throws(
-    () =>
-      readRenovationChange(
-        state,
-        home,
-        {
-          ...design,
-          zones: interiors()
-            .filter((zone) => zone.id !== bedroom.id)
-            .map((zone) => ({ ...zone, connectedTo: ["exterior"] })),
-        },
-        new Date(at),
-      ),
-    /sleeping destination/,
-  );
-  assert.doesNotThrow(() =>
-    readRenovationChange(
-      state,
-      home,
-      {
-        ...design,
-        zones: interiors().map((zone) => (zone.id === bedroom.id ? { ...zone, kind: "public" } : zone)),
-      },
-      new Date(at),
-    ),
-  );
-  lounge.access = { ...lounge.access!, managerIds: ["a"], memberIds: ["a"], memberRoles: [] };
-  lounge.kind = "personal";
-  lounge.ownerId = "a";
-  assert.throws(
-    () =>
-      readRenovationChange(
-        state,
-        home,
-        {
-          ...design,
-          zones: interiors().map((zone) => ({
-            ...zone,
-            connectedTo: zone.id === bedroom.id ? [lounge.id] : ["exterior", bedroom.id],
-          })),
-        },
-        new Date(at),
-      ),
-    /sleeping destination/,
-    "a private intermediate room cannot block another housemate's sleep",
-  );
-  lounge.kind = "public";
-  delete lounge.ownerId;
-  lounge.access = structuredClone(bedroom.access);
-  const project = draftRenovationProject(state, home.id, {
-    ...design,
-    zones: interiors().filter((zone) => zone.id !== lounge.id),
-  });
-  home.destinations!.a.sleep = lounge.id;
-  assert.throws(
-    () => completeProject(state, project, at),
-    /sleeping destination/,
-    "completion revalidates a changed sleeping assignment",
-  );
-  assert.equal(
-    home.zones!.some((zone) => zone.id === lounge.id),
-    true,
-  );
-}
 console.log(
   "Local community: housing, public Community, stable places, scoped circumstances, shared knowledge and consent persistence passed.",
 );
@@ -538,65 +427,6 @@ console.log(
 }
 
 {
-  const {
-    fixture,
-    renovation,
-    venue: makeVenue,
-    seedObservedProjectRoom,
-  } = await import("./fixtures/villages-projects.fixture.js");
-  const { venueFixture } = await import("./helpers/venues.fixture.js");
-  const { buildLocationPrompt } = await import("../packages/villages/src/server/domain/rules/location-image-rules.js");
-  const { venueInZone } = await import("../packages/villages/src/server/domain/rules/venue-zones.js");
-  const { observableRoomDescription } = await import("../packages/villages/src/server/domain/rules/zone-picture.js");
-  const { projectRoomEntries } = await import("../packages/villages/src/server/domain/rules/project-room-edits.js");
-  const f = fixture();
-  await f.mutate((state) => {
-    const mall = state.venues[0];
-    mall.name = "Seafront mall";
-    mall.description = "An abandoned mall with a boarded entrance";
-    mall.zones![0].description = mall.description;
-    seedObservedProjectRoom(state, mall, "common", "The atrium floor is damaged; shopfronts remain boarded.");
-    state.venues.push(
-      venueFixture({ ...makeVenue("second-mall", "community"), description: "An operating mall with glass doors" }),
-    );
-    state.venues.find((v) => v.id === "second-mall")!.zones![0].description = "An operating mall with glass doors";
-    state.setting = "An oceanfront expanse";
-    state.worldRules = "The sun never sets";
-  });
-  const mall = f.state().venues[0];
-  const [entry] = projectRoomEntries(f.state(), mall, "common", f.state().setupAt)!;
-  const id = await renovation(f, {
-    roomEdits: [
-      {
-        zoneId: "common",
-        entryId: entry.id,
-        version: entry.version,
-        text: "The atrium floor is repaired; shopfronts remain boarded.",
-      },
-    ],
-  });
-  await f.agree(id);
-  await f.service.startProjectConstruction(id, f.body(id));
-  await f.service.debugCompleteProjectConstruction(id, f.body(id));
-  const restarted = coerceVillageState(JSON.parse(JSON.stringify(f.state())));
-  const restored = restarted.venues.find((v) => v.id === mall.id)!;
-  const completedAt = restarted.projects.find((project) => project.id === id)!.lifecycle!.completedAt!;
-  const appearance = observableRoomDescription(restarted, restored.id, "common", completedAt);
-  assert.match(appearance, /floor is repaired; shopfronts remain boarded/);
-  assert.match(restored.description, /boarded entrance/);
-  assert.equal(restarted.venues.find((v) => v.id === "second-mall")!.description, "An operating mall with glass doors");
-  const picture = buildLocationPrompt(
-    restarted,
-    { ...venueInZone(restored, "common"), description: appearance },
-    "Old lore describes a damaged atrium",
-    "interior",
-  );
-  assert.match(picture, /floor is repaired/);
-  assert.match(picture, /Standing world rules: The sun never sets/);
-  assert.match(picture, /lore and starting descriptions cannot undo/);
-}
-
-{
   const initial = manualHomesFixture(
     [],
     actors,
@@ -631,47 +461,6 @@ console.log(
   assert.deepEqual(currentVillageCircumstances(state, "founding-home:a", "common:base"), []);
 }
 
-{
-  const { fixture } = await import("./fixtures/villages-projects.fixture.js");
-  const f = fixture();
-  await f.mutate((state) => {
-    const maps = state.maps,
-      villagers = state.villagers;
-    Object.assign(state, world());
-    state.maps = maps;
-    state.villagers = villagers;
-  });
-  const replacement = newSetupVenue("replacement-common", 0.3, 0.6);
-  replacement.name = "Replacement square";
-  const parsed = restorePlaces([...drafts(), replacement]).find((row) => row.id === replacement.id)!;
-  await f.mutate((state) => {
-    state.venues.push(parsed);
-  });
-  const target = f.state().venues.find((v) => v.id === "community")!;
-  await f.service.createRenovationProject(target.id, {
-    requestId: "repurpose-community",
-    title: "A new use",
-    detail: "Convert this gathering room into an unused residence",
-    form: "A home with a shared gathering room.",
-
-    zones: target.zones!.filter((z) => z.kind !== "exterior").map((z) => ({ ...z, kind: "public" })),
-  });
-  const id = f
-    .state()
-    .projects.find((project) => Object.hasOwn(project.lifecycle!.commandReceipts, "repurpose-community"))!.id;
-  await f.agree(id);
-  await f.service.startProjectConstruction(id, f.body(id));
-  await f.service.debugCompleteProjectConstruction(id, f.body(id));
-  const loaded = coerceVillageState(JSON.parse(JSON.stringify(f.state())));
-  assert.deepEqual(
-    Object.hasOwn(
-      loaded.venues.find((v) => v.id === target.id)!,
-      "classes",
-    ),
-    false,
-    "A Community Venue can be repurposed without a designation",
-  );
-}
 {
   let state = world({ a: "a", b: "a" });
   const target = state.venues.find((v) => v.residentIds?.includes("a"))!;

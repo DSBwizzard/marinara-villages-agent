@@ -156,6 +156,30 @@ await withBrowser(browser, async () => {
     await expect(text).toHaveText("A quiet afternoon.");
     const shortNarration = await dock.boundingBox();
     assert(shortNarration.height < shortDialogue.height, "narration reserves no empty speaker heading");
+    if (width === 390) {
+      line.content =
+        "She looks down at the envelope, looks across the table, and slowly runs one finger along the unbroken seal before she answers.";
+      session.lines.push({ ...line, id: "answer", content: "She waits." });
+      session.submissions[0].replyLineIds.push("answer");
+      await page.reload();
+      await page.addStyleTag({ content: "html { font-size: 125%; }" });
+      await page.addScriptTag({ path: resolve("packages/villages/client.js") });
+      await expect(text).toHaveText(line.content);
+      await expect(next).toBeEnabled();
+      await expect(draft).toBeHidden();
+      assert(
+        await reading.evaluate(
+          (el) =>
+            el.scrollHeight <= el.clientHeight + 1 && el.clientHeight > 3 * parseFloat(getComputedStyle(el).lineHeight),
+        ),
+      );
+      await page.screenshot({ path: "artifacts/scene-complete-sentence-phone.png" });
+      await next.click();
+      await expect(text).toHaveText("She waits.");
+      await expect(draft).toBeEditable();
+      session.lines.pop();
+      session.submissions[0].replyLineIds.pop();
+    }
     Object.assign(line, {
       kind: "dialogue",
       speakerId: residents[0].characterId,
@@ -165,7 +189,7 @@ await withBrowser(browser, async () => {
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     await expect(text).toContainText(atomic ? "Unbroken" : "Sentence 1");
-    await expect(draft).toBeDisabled();
+    await expect(draft).toBeHidden();
     await expect(page.getByRole("button", { name: "Previous paragraph" })).toHaveCount(0);
     await expect(page.locator(`.${tag}-chat-vn-counter`)).toHaveCount(0);
     await expect(reading).toHaveCSS("overflow-y", "hidden");
@@ -180,8 +204,7 @@ await withBrowser(browser, async () => {
       await expect(page.locator(".villages-dialogue-reader")).toHaveCSS("background-color", color);
     }
     const before = await dock.boundingBox();
-    assert(before.height > shortDialogue.height, "long dialogue grows only to the reading page limit");
-    const inputBefore = await draft.boundingBox();
+    assert(before.height <= height, "the full Scene dock stays within the screen while reading");
     const location = await page.locator(`.${tag}-room-place`).boundingBox();
     const chips = await page.locator(`.${tag}-scene-notice-chips`).boundingBox();
     assert.ok(
@@ -189,6 +212,7 @@ await withBrowser(browser, async () => {
       "chips stay below the location on the left",
     );
     if ((await tray.getAttribute("aria-expanded")) === "true") await tray.click();
+    const dockAfterClose = await dock.boundingBox();
     let combined = "",
       pageCount = 0;
     do {
@@ -196,18 +220,24 @@ await withBrowser(browser, async () => {
       pageCount++;
       assert(await text.locator(atomic ? "code,a" : "strong").count(), "formatted text survives each chunk");
       assert(await reading.evaluate((n) => n.scrollHeight <= n.clientHeight + 2), "every chunk fits without scrolling");
-      if (await next.isDisabled()) break;
-      await next.click();
+      if (!(await next.isVisible()) || (await next.isDisabled())) break;
+      await expect(draft).toBeHidden();
+      await next.press("Enter");
+      if (await next.isVisible()) await expect(next).toBeFocused();
     } while (pageCount < 100);
     assert(pageCount > 1 && pageCount < 100, "long replies advance in small chunks on desktop and phones");
     assert.equal(combined, expected, "every character appears exactly once");
     await expect(draft).toBeEnabled();
-    assert.deepEqual(await draft.boundingBox(), inputBefore, "readiness and message sizing do not move the input");
+    const readyDock = await dock.boundingBox();
+    assert(
+      Math.abs(readyDock.y + readyDock.height - dockAfterClose.y - dockAfterClose.height) < 2,
+      "the Scene dock stays anchored as its reader and composer resize",
+    );
     await draft.fill("Draft retained across dossier navigation");
     const last = await text.textContent();
     await page.getByRole("button", { name: "Venue actions" }).click();
     const menu = page.getByRole("menu", { name: "Venue actions" });
-    await expect(menu.getByRole("menuitem")).toHaveCount(8);
+    await expect(menu.getByRole("menuitem")).toHaveCount(7);
     await expect(menu.getByRole("menuitem").first()).toHaveAttribute("aria-label", "Settings");
     await expect(menu.getByRole("menuitem", { name: "Transcript" })).toHaveCount(0);
     await expect(menu.getByRole("menuitem", { name: "Retry Turn" })).toBeDisabled();
@@ -215,7 +245,7 @@ await withBrowser(browser, async () => {
       .getByRole("menuitem")
       .evaluateAll((nodes) => nodes.map((n) => ({ x: n.offsetLeft, delay: getComputedStyle(n).animationDelay })));
     assert.equal(new Set(items.map((i) => i.x)).size, mobile ? 3 : 1);
-    assert.equal(items[7].delay, "0.14s");
+    assert.equal(items[6].delay, "0.12s");
     await page.keyboard.press("ArrowDown");
     await expect(menu.getByRole("menuitem", { name: "View Venue", exact: true })).toBeFocused();
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -226,7 +256,7 @@ await withBrowser(browser, async () => {
       .getByRole("button", { name: "Return to Scene", exact: true })
       .click();
     await expect(text).toHaveText(last);
-    await expect(draft).toHaveValue("Draft retained across dossier navigation");
+    await expect(draft).toHaveText("Draft retained across dossier navigation");
     await expect(draft).toBeEnabled();
     if (mobile) {
       await draft.focus();

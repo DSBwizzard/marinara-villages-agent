@@ -1,10 +1,8 @@
-import type { VenueRequest } from "../../../shared/contracts/village.js";
 import { useState } from "react";
 
 /** Always mounted by the application controller so navigation retains this feature state. */
 export function useSettingsState() {
   const [resetArmed, setResetArmed] = useState(false);
-  const [requestEdits, setRequestEdits] = useState<Record<string, VenueRequest["venueDraft"]>>({});
 
   /**
    * Who the player is, as the picker has it.
@@ -32,8 +30,6 @@ export function useSettingsState() {
   return {
     resetArmed,
     setResetArmed,
-    requestEdits,
-    setRequestEdits,
     personaDraft,
     setPersonaDraft,
     lorebookDraft,

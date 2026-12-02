@@ -23,6 +23,7 @@ export function scenePlaybackSteps(window: ScenePlaybackWindow, playerName: stri
     const asides: RoomStep["asides"] = asideLines.map((line) => ({
       register: speechDelivery(line) === "ordinary" ? "side" : (speechDelivery(line) as "whisper" | "shout"),
       text: line.content,
+      ...(line.correction ? { correction: line.correction } : {}),
       ...(line.targetId
         ? { target: line.targetId === "player" ? "you" : (names.get(line.targetId) ?? line.targetId) }
         : {}),
@@ -45,6 +46,7 @@ export function scenePlaybackSteps(window: ScenePlaybackWindow, playerName: stri
         name: player ? playerName : line.name,
         player,
         text,
+        ...(last && line.correction ? { correction: line.correction } : {}),
         delivery: speechDelivery(line),
         asides: last ? asides : [],
         ...(line.kind ? { register: line.kind === "narration" ? "narration" : "speech" } : {}),

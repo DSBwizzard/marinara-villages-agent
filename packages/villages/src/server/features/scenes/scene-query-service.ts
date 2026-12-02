@@ -10,6 +10,7 @@ import {
 import type { VenueScene } from "../../domain/models/scene-model.js";
 import { publicSceneAuthority, publicSceneLiveReply, sceneTurnPublished } from "../../domain/rules/scene-public.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
+import { sceneLineCorrections } from "../../domain/rules/scene-line-repair.js";
 import { operationSummary } from "../../adapters/operations/operation-context.js";
 import { VILLAGES_PACKAGE_ID } from "../../adapters/engine/runtime-host.js";
 import { SESSION_KIND } from "../../adapters/storage/scene-slots.js";
@@ -115,6 +116,20 @@ export function createSceneQueryService({
         : await upgradeScenePublicHistory(documents, row, transcript, submissions, stored);
     return { documents, scope, scene, transcript, head };
   }
+  async function showLineCorrections(
+    scene: Pick<VenueScene, "id" | "status">,
+    scope: string,
+    lines: ScenePlaybackWindow["lines"],
+  ) {
+    if (scene.status !== "closed" || !lines.length) return lines;
+    const state = await readVillageState({ memories: true });
+    if (villageWorldScope(state) !== scope) throw conflict("That Village changed. Reopen the Scene.");
+    const corrections = sceneLineCorrections(state, scene.id);
+    return lines.map((line) => {
+      const correction = line.id && corrections.get(line.id);
+      return correction ? { ...line, correction } : line;
+    });
+  }
   async function readHistoryPage(id: string, value: unknown): Promise<SceneHistoryPage> {
     const parsed = historyQuery.safeParse(value);
     if (!parsed.success) throw badRequest("Invalid Scene history query.");
@@ -151,7 +166,11 @@ export function createSceneQueryService({
       scene,
       entries.map((entry) => entry.position),
     );
-    const projected = projectSceneHistoryPage(source, entries, scene.participants);
+    const projected = await showLineCorrections(
+      scene,
+      scope,
+      projectSceneHistoryPage(source, entries, scene.participants),
+    );
     let first = 0,
       last = projected.length,
       bytes = 0;
@@ -330,7 +349,11 @@ export function createSceneQueryService({
       scene,
       positions.map((entry) => entry.position),
     );
-    const projected = projectSceneHistoryPage(lines, positions, scene.participants);
+    const projected = await showLineCorrections(
+      scene,
+      scope,
+      projectSceneHistoryPage(lines, positions, scene.participants),
+    );
     const byId = new Map(projected.map((line) => [line.id, line]));
     const cursor = (direction: "older" | "newer" | "around", index: number) => {
       const entry = entries[index - start];

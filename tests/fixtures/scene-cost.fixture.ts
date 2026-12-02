@@ -1,3 +1,4 @@
+import { sceneChatDraft } from "../helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../../scripts/test-cases.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -6,7 +7,6 @@ import { resolve } from "node:path";
 import { verifyPackage } from "../../scripts/verify-package.mjs";
 import { packagedSceneServer } from "./packaged-scene-server.fixture.js";
 import { fixtureVillageState } from "../helpers/village-storage.fixture.js";
-import { draftRenovationProject } from "../../packages/villages/src/server/features/projects/project-drafts.js";
 import { initializeVenueAccess } from "../../packages/villages/src/server/domain/rules/venue-access.js";
 import { defaultVenueSpace } from "../../packages/villages/src/server/domain/rules/venue-model.js";
 import { continuityActor } from "../../packages/villages/src/server/domain/rules/continuity-actors.js";
@@ -38,8 +38,6 @@ export const sceneCostCases = [
   "relationship",
   "wish-progress",
   "wish-fulfilled",
-  "project-discussion",
-  "project-commitment",
   "invitation",
   "refusal",
   "physical",
@@ -111,17 +109,6 @@ export function configureSceneCostWorld(world: VillageState, now: string, id: Sc
     }
   };
   if (id.startsWith("wish-")) retain("recipe", "I want to share my complete leek-soup recipe in conversation.", true);
-  if (id.startsWith("project-"))
-    draftRenovationProject(
-      world,
-      "mill",
-      {
-        title: "Larger Common room",
-        detail: "Enlarge the shared room.",
-        form: "A larger building with a shared room.",
-      },
-      "project:common",
-    );
   if (["invitation", "refusal", "movement-privacy"].includes(id)) {
     venue.zones!.find((zone) => zone.id === "common")!.connectedTo!.push("workshop");
     venue.zones!.push({
@@ -250,7 +237,7 @@ function response(id: SceneCostCase, messages: any[]) {
       about: ["player"],
       current: true,
       text: "I feel more at ease with Player after being listened to.",
-      source: ["self"],
+      source: ["said", "self"],
     },
     cup = {
       id: "cup",
@@ -312,27 +299,6 @@ function response(id: SceneCostCase, messages: any[]) {
         ],
       };
     }
-    case "project-discussion":
-    case "project-commitment":
-      return {
-        segments: [
-          dialogue(
-            actor,
-            id === "project-commitment"
-              ? "I approve this exact Larger Common room design, and I want to lead its construction."
-              : "I might lead this design, but only if Bryn agrees first. I am not committing today.",
-          ),
-        ],
-        commands: (id === "project-commitment" ? ["approval", "builder"] : ["conditional"]).map((decision) => ({
-          id: decision,
-          type: "project.decide",
-          by: actor,
-          project: "project:common",
-          decision,
-          at: "said",
-          source: ["said"],
-        })),
-      };
     case "invitation":
     case "refusal":
       return {
@@ -344,29 +310,33 @@ function response(id: SceneCostCase, messages: any[]) {
               : "No, I don't want visitors in my Workshop now.",
           ),
         ],
-        commands: [
-          {
-            id: "entry",
-            type: "access.decide",
-            by: actor,
-            venue: "mill",
-            zone: "workshop",
-            decision: {
-              outcome: id === "invitation" ? "invite-now" : "refuse",
-              visitor: "player",
-              ...(id === "invitation" ? { accompanies: true } : {}),
-            },
-            at: "said",
-            source: ["said"],
-          },
-        ],
+        ...(id === "invitation"
+          ? {
+              commands: [
+                {
+                  id: "entry",
+                  type: "access.decide",
+                  by: actor,
+                  venue: "mill",
+                  zone: "workshop",
+                  decision: {
+                    outcome: id === "invitation" ? "invite-now" : "refuse",
+                    visitor: "player",
+                    ...(id === "invitation" ? { accompanies: true } : {}),
+                  },
+                  at: "said",
+                  source: ["said"],
+                },
+              ],
+            }
+          : {}),
       };
     case "physical":
       return { segments: [{ ...narration("Mara sets her cup on the wooden bench."), requires: ["cup"] }], keep: [cup] };
     case "movement-privacy":
       return {
         segments: [
-          dialogue("bryn", "PRIVATE WORDS BEFORE CROSSING", "before"),
+          dialogue("bryn", "I can hear you from here.", "before"),
           { ...narration("Bryn crosses from the Workshop into the Common room.", "cross"), requires: ["move"] },
           dialogue("bryn", "Now we can talk here.", "after"),
         ],
@@ -415,7 +385,7 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           id === "greeting"
             ? ""
             : id === "mixed-input"
-              ? '  I privately think "hidden key", then say "Good morning." *waves*\n  '
+              ? '  I privately think ‘hidden key’, then say "Good morning." *waves*\n  '
               : id === "movement-privacy"
                 ? "Bryn, could you come into the Common room?"
                 : id === "physical"
@@ -424,11 +394,9 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
                     ? "Which tea did you prefer?"
                     : id === "rich-resident"
                       ? "How is the greenhouse repair going?"
-                      : id.startsWith("project-")
-                        ? "What do you think of the Larger Common room design?"
-                        : id.startsWith("wish-")
-                          ? "Would you share your recipe?"
-                          : "How are you today?";
+                      : id.startsWith("wish-")
+                        ? "Would you share your recipe?"
+                        : "How are you today?";
       const calls: {
         inputCharacters: number;
         inputBytes: number;
@@ -495,7 +463,7 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
               : {
                   sessionId: "browser",
                   submissionId: randomUUID(),
-                  message,
+                  ...sceneChatDraft(message),
                   mode: "chat",
                   targetId: id === "movement-privacy" ? "bryn" : "",
                   expectedSceneRevision: host.scene().sceneRevision,
@@ -545,7 +513,10 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
         if (id === "relationship" || id === "combined")
           assert(
             own.some(
-              (row) => row.current && row.version.class === "perspective" && row.version.text.includes("more at ease"),
+              (row) =>
+                row.current &&
+                row.version.class === "perspective" &&
+                episode.segments.some((line) => line.speakerId === actor && line.content === row.version.text),
             ),
           );
         if (id.startsWith("wish-")) {
@@ -555,13 +526,6 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           assert.equal(desire.current, id !== "wish-fulfilled");
           if (id === "wish-fulfilled")
             assert.equal(desire.version.text, "I want to share my complete leek-soup recipe in conversation.");
-        }
-        if (id.startsWith("project-")) {
-          const flow = world.projects[0].lifecycle!;
-          assert.equal(world.projects[0].status, "planning");
-          assert.equal(flow.approvals.length, id === "project-commitment" ? 1 : 0);
-          assert.equal(flow.candidates.length, id === "project-commitment" ? 1 : 0);
-          assert.equal(flow.workOrder, null);
         }
         if (id === "physical" || id === "combined")
           assert(
@@ -584,17 +548,12 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
                 (row) => row.sceneId === scene.id && row.visitorId === "player" && row.accompaniedBy === actor,
               ),
             );
-          else
-            assert(
-              world.venues[0].access!.visitDenials.some(
-                (row) => row.sceneId === scene.id && row.visitorId === "player",
-              ),
-            );
+          else assert(!world.venues[0].access!.permissions.some((row) => row.visitorId === "player"));
         }
         if (id === "movement-privacy") {
-          const privateLine = scene.lines.find((line) => line.content.includes("PRIVATE WORDS"))!;
-          assert(!privateLine.heardBy.includes("player"));
-          assert(!accepted.body.includes("PRIVATE WORDS"));
+          const across = scene.lines.find((line) => line.content === "I can hear you from here.")!;
+          assert(across.heardBy.includes("player") && across.viaDoorway);
+          assert(accepted.body.includes(across.content));
           assert.equal(scene.accompanying!.find((row) => row.characterId === "bryn")!.zoneId, "common");
           assert(scene.lines.find((line) => line.content === "Now we can talk here.")!.heardBy.includes("player"));
         }

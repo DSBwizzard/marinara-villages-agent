@@ -1,5 +1,9 @@
 import type { VillageState, VillageVenue, VillageVenueZone, ZoneObservation } from "../models/world.js";
 import { zoneAppearanceContext } from "./zone-picture.js";
+import { generationRoomViews } from "./continuity-retrieval.js";
+import { continuityProtectionUnits, continuityVersionUnit } from "./continuity.js";
+import { protectedGenerationSources } from "./episodes.js";
+import { episodeSourceGraph } from "../decoding/episode-codec.js";
 
 /** Known presentation from authoring or a settled visit; never physical or access authority. */
 export function captureZoneObservation(
@@ -20,6 +24,28 @@ export function captureZoneObservation(
     night: zone.picture?.night,
     pictureContext: zone.picture?.context ?? zone.picture?.baseline,
   };
+}
+
+export function captureRoomObservation(state: VillageState, venue: VillageVenue, zone: VillageVenueZone, at: string) {
+  const room = { kind: "room" as const, placeId: venue.id, zoneId: zone.id };
+  const observed = generationRoomViews(state.continuity, state.episodes, room, at).filter(
+    ({ version }) => version.room?.visibility === "observable",
+  );
+  return {
+    ...captureZoneObservation(venue, zone, observed.map(({ version }) => version.text).join("\n\n")),
+    roomVersions: observed.map(({ version }) => version.id),
+  };
+}
+
+export function usableRoomObservation(state: VillageState, venueId: string, zone: VillageVenueZone) {
+  if (!zone.observed) return false;
+  if (!zone.observed.roomVersions?.length) return true;
+  const room = { kind: "room" as const, placeId: venueId, zoneId: zone.id };
+  const shared = protectedGenerationSources(state.continuity, state.episodes, "room");
+  const own = continuityProtectionUnits(state.continuity, room, episodeSourceGraph(state.episodes.records, room));
+  return zone.observed.roomVersions.every(
+    (id) => !shared.has(continuityVersionUnit(id)) && !own.has(continuityVersionUnit(id)),
+  );
 }
 
 export function rememberZoneArtwork(zone: VillageVenueZone, fromObservation = false): void {
@@ -58,11 +84,13 @@ export function zoneObservationKey(observed: ZoneObservation): string {
     observed.roomSpecification,
     observed.form,
     observed.dayNight,
+    ...(observed.roomVersions ? [observed.roomVersions] : []),
   ]);
 }
-export function observedPictureKey(state: VillageState, zone: VillageVenueZone): string {
+export function observedPictureKey(state: VillageState, venueId: string, zone: VillageVenueZone): string {
   return JSON.stringify([
     zone.observed,
+    usableRoomObservation(state, venueId, zone),
     state.sceneryArtStyle,
     state.sceneryStyleProfileId,
     state.setting,

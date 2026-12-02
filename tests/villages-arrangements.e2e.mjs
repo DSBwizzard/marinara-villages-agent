@@ -75,7 +75,7 @@ await withBrowser(browser, async () => {
     await profile.getByRole("button", { name: "Zones", exact: true }).click();
     await profile.getByRole("button", { name: /^Private Space/ }).click();
     await expect(profile.getByRole("navigation")).toHaveCount(0);
-    await expect(profile.getByLabel("Description", { exact: true })).toBeVisible();
+    await expect(profile.getByLabel("Description", { exact: true })).toHaveCount(0);
     await profile.locator(".marinara-capability-villages-venue-navigation button").click();
     await profile.getByRole("button", { name: "Assignments", exact: true }).click();
     await expect(profile.getByRole("button", { name: /^Residents.*2/ })).toBeVisible();

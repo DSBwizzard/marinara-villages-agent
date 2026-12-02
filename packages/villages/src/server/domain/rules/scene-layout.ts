@@ -20,7 +20,6 @@ export function sceneAccessState(state: VillageState, scene: VenueScene): Villag
         ...state,
         venues: facts.venues,
         worldPlaces: facts.worldPlaces ?? state.worldPlaces,
-        projects: facts.projects,
         narrative: facts.narrative,
       }
     : state;

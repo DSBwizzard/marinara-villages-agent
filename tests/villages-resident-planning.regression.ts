@@ -51,7 +51,7 @@ import { sceneHistoryFixture } from "./helpers/scene-history-store.fixture.js";
 import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 import { collectRetainedStorage } from "../packages/villages/src/server/features/repair/retained-storage-cleanup.js";
 import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
-import { venue as homeFixture } from "./fixtures/villages-projects.fixture.js";
+import { venue as homeFixture } from "./fixtures/villages-resident-world.fixture.js";
 import { narrationAccessPrompt } from "../packages/villages/src/server/domain/rules/narration-access.js";
 import { narrationResidencePrompt } from "../packages/villages/src/server/domain/rules/narration-residence.js";
 import { requestResidenceMove } from "../packages/villages/src/server/domain/rules/residence-move.js";
@@ -214,9 +214,8 @@ await runCase("resident-planning/housing", async () => {
   open.access!.managerIds = [];
   const occupied = homeFixture("occupied", "residence");
   occupied.residentIds = ["leo"];
-  const unfinished = { ...structuredClone(open), id: "unfinished", constructionStatus: "worksite" as const };
   const reserved = { ...structuredClone(open), id: "reserved" };
-  f.state.venues.push(open, occupied, unfinished, reserved);
+  f.state.venues.push(open, occupied, reserved);
   requestResidenceMove(f.state, "leo", "reserved", "player", "", "leo-reservation", f.now);
 
   await f.service.reconcile(f.now);
@@ -233,7 +232,7 @@ await runCase("resident-planning/housing", async () => {
     },
   ]);
   const housingRequests = [{ characterId: "mara", venueId: "open" }];
-  for (const venueId of ["occupied", "unfinished", "reserved"]) {
+  for (const venueId of ["occupied", "reserved"]) {
     assert.throws(
       () => readResidentPlanningProposal({ housingRequests: [{ characterId: "mara", venueId }] }, input.context),
       /housing choice was not offered/,
@@ -301,7 +300,6 @@ await runCase("resident-planning/mail", async () => {
         id: "remember",
         for: ["mara", "player"],
         class: "information",
-        text: "Mara wrote that the common room has a blue cup.",
         source: ["letter"],
       },
     ],
@@ -314,6 +312,7 @@ await runCase("resident-planning/mail", async () => {
   assert.equal(f.views("player").length, 0);
   readDeliveredLetter(f.state, letter.id, new Date().toISOString());
   assert.equal(f.views("player").length, 1);
+  assert.equal(f.views("player")[0].version.text, letter.text);
   assert.equal(f.calls.length, 1);
   const storage = sceneHistoryFixture(),
     repository = createVillageRepository(() => storage.gate.documents);
@@ -429,7 +428,6 @@ await runCase("resident-planning/catchup", async () => {
         id: "learn",
         for: ["mara"],
         class: "information",
-        text: "Leo said their afternoon was quiet.",
         source: ["answer"],
       },
     ],
@@ -440,7 +438,8 @@ await runCase("resident-planning/catchup", async () => {
   assert.equal(f.state.returnCatchup.batch!.records![0].status, "settled");
   assert.equal(f.state.returnCatchup.capture!.continuityRevision, f.state.continuity.revision);
   assert.equal(f.state.returnCatchup.capture!.episodeRevision, f.state.episodes.revision);
-  assert(f.views("mara").length);
+  assert.equal(f.views("mara")[0].version.text, "Quiet, thank you.");
+  assert.doesNotMatch(f.calls[0].find(({ role }: { role: string }) => role === "system").content, /visible-action/);
   assert(!f.state.socialOutbox?.length);
   assert.equal(f.calls.length, 1);
   assert.equal(coerceVillageState(f.state).returnCatchup!.capture!.episodeRevision, f.state.episodes.revision);
@@ -590,10 +589,9 @@ await runCase("resident-planning/protected-context", async () => {
   f.payload({});
   await f.service.handler.generate(input);
   const packet = JSON.parse(f.calls[0][1].content);
-  assert(packet.continuity.protections.some((row: any) => row.forbidden.includes(secret)));
-  packet.continuity.protections = [];
+  assert(packet.continuity.protections.some((row: { id: string }) => row.id === record.id));
   const prompt = String(f.calls[0][0].content) + JSON.stringify(packet);
-  assert(!prompt.includes(secret), "protected old circumstance is only a prohibition, never ordinary context");
+  assert(!prompt.includes(secret), "the model receives none of the protected old wording");
   assert(!prompt.includes("FORGOTTEN ROUTINE SENTINEL"));
   assert(prompt.includes(corrected), "canonical corrected circumstances are required common context");
   assert.equal(

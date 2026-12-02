@@ -115,7 +115,7 @@ await runCase("narration-sources/native-combination", () => {
       state,
       {
         id: "complete:" + id,
-        kind: "project",
+        kind: "structure",
         targetId: id,
         revision: 1,
         text: "The " + id + " project was completed.",

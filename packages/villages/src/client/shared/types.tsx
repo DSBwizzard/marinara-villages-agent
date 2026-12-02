@@ -217,7 +217,8 @@ export type RoomStep = {
   name: string;
   player: boolean;
   text: string;
-  asides: Array<VillagesWalkAside & { speakerId?: string; name?: string }>;
+  correction?: string;
+  asides: Array<VillagesWalkAside & { speakerId?: string; name?: string; correction?: string }>;
   register?: VillageBeatRegister;
   delivery?: SpeechDelivery;
 };
@@ -225,6 +226,6 @@ export type RoomStep = {
 /**
  * Pages reachable from the village menu.
  */
-type MenuTab = "villagers" | "venueRequests" | "projects" | "village" | "visual" | "general" | "advanced" | "progress";
+type MenuTab = "villagers" | "housingRequests" | "village" | "visual" | "general" | "advanced" | "progress";
 
 export type MenuPage = "index" | "repair" | MenuTab;

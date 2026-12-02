@@ -50,8 +50,8 @@ try {
   };
   for (const api of [request, requestHost]) {
     await assert.rejects(api("/path/to/PRIVATE_ENTITY?token=PRIVATE_QUERY", { method: "POST" }), (cause: unknown) => {
-      const report = formatSupportReport(requestNotice(cause, "projectDesign", artworkNotice.message));
-      assert.match(report, /Action: Save Project design/);
+      const report = formatSupportReport(requestNotice(cause, "artwork", artworkNotice.message));
+      assert.match(report, /Action: Manage artwork/);
       assert.match(report, /Code: NETWORK_ERROR/);
       assert.match(report, /Outcome: Couldn’t confirm the outcome\./);
       assert.doesNotMatch(report, /PRIVATE_|\/path\/to/);

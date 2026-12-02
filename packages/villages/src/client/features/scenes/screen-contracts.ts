@@ -48,6 +48,7 @@ export type SceneScreenController = {
   readonly roomBusy: ScenesState["roomBusy"];
   readonly roomContactBoundary: ScenesState["roomContactBoundary"];
   readonly roomDraft: ScenesState["roomDraft"];
+  readonly roomDraftParts: ScenesState["roomDraftParts"];
   readonly roomEnded: ScenesState["roomEnded"];
   readonly roomError: ScenesState["roomError"];
   readonly roomErrorTrace?: ScenesState["roomErrorTrace"];

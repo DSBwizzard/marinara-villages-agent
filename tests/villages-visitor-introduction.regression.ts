@@ -71,7 +71,19 @@ for (const zoneId of ["exterior", venue.zones!.find((zone) => zone.kind === "pub
     "A person at or within hearing of the entrance defers the visit",
   );
 }
-assert(!visitorIntroductionVenue(state, { ...venue, constructionStatus: "worksite" }, attendance, due));
+assert(
+  !visitorIntroductionVenue(
+    state,
+    {
+      ...venue,
+      zones: venue.zones!.map((zone) =>
+        zone.kind === "public" ? { ...zone, access: { ...zone.access!, mode: "permission-required" as const } } : zone,
+      ),
+    },
+    attendance,
+    due,
+  ),
+);
 assert(
   !visitorIntroductionVenue(
     state,

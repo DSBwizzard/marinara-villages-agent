@@ -1,5 +1,10 @@
 import { playSources, relationshipPlayView } from "../../domain/rules/authored-relationships.js";
-import { rememberZoneArtwork, zoneObservationKey, observedPictureKey } from "../../domain/rules/zone-observation.js";
+import {
+  rememberZoneArtwork,
+  zoneObservationKey,
+  observedPictureKey,
+  usableRoomObservation,
+} from "../../domain/rules/zone-observation.js";
 import { observeVillageClock, villageNow } from "../../adapters/time/clock-gate.js";
 import { observableRoomDescription } from "../../domain/rules/zone-picture.js";
 import { DAYTIME_IMAGE_INSTRUCTION } from "../../domain/rules/location-image-rules.js";
@@ -29,6 +34,7 @@ import {
   LOCATION_NEGATIVE_PROMPT,
 } from "../../domain/rules/location-image-rules.js";
 import {
+  knownExteriorDescription,
   sceneryAdmissionContext,
   sceneryCharacterContext,
   sceneryImageKey,
@@ -99,6 +105,10 @@ export function createLocationImages(ports: LocationImagePorts) {
     }
     const targetZone = resolveVenueZone(found.venue, zoneId);
     if (!targetZone) throw conflict("Choose the exact Zone before drawing its image.");
+    if (fromObservation && !usableRoomObservation(found.village, venueId, targetZone)) {
+      if (onlyIfEmpty) return;
+      throw conflict("Visit this Zone again before generating artwork from its corrected description.");
+    }
     await assertVenueImageAccess(venueId, zoneId, fromObservation);
     const at = villageNow().toISOString();
     const venue = {
@@ -111,7 +121,7 @@ export function createLocationImages(ports: LocationImagePorts) {
       ? sceneryCharacterContext(village, found.venue, targetZone?.kind === "personal" ? targetZone.ownerId : "")
       : "";
     const expectedContext = fromObservation
-      ? observedPictureKey(found.village, targetZone)
+      ? observedPictureKey(found.village, venueId, targetZone)
       : sceneryImageKey(found.village, found.venue, at, zoneId);
     if (!(await ports.canGenerateZonePicture(venueId, targetZone.id, guard, fromObservation)))
       throw conflict("Reload this Zone before generating its artwork.");
@@ -121,7 +131,7 @@ export function createLocationImages(ports: LocationImagePorts) {
       throw conflict("Choose an image connection that supports references before generating artwork.");
     const referenceImages = reference ? [(await ports.readZonePictureReference!(reference)).dataUrl] : undefined;
     const exterior = targetZone.kind === "exterior";
-    const exteriorContext = resolveVenueZone(found.venue, "exterior")?.observed?.description;
+    const exteriorContext = knownExteriorDescription(village, found.venue);
     let inspection: LoreInspection | undefined;
     const lore = fromObservation
       ? ""
@@ -218,7 +228,7 @@ export function createLocationImages(ports: LocationImagePorts) {
         )
       : livePrompt;
     if (onlyIfEmpty) {
-      const latest = await readVillageState();
+      const latest = await readVillageState({ memories: true });
       const latestVenue = latest.venues.find((entry) => entry.id === venueId);
       const latestZone = latestVenue && resolveVenueZone(latestVenue, zoneId);
       if (
@@ -228,7 +238,7 @@ export function createLocationImages(ports: LocationImagePorts) {
         latestZone.freezePicture ||
         latestZone.picture?.removed ||
         (fromObservation
-          ? observedPictureKey(latest, latestZone)
+          ? observedPictureKey(latest, venueId, latestZone)
           : sceneryImageKey(latest, latestVenue, villageNow().toISOString(), zoneId)) !== expectedContext
       )
         return;
@@ -242,7 +252,7 @@ export function createLocationImages(ports: LocationImagePorts) {
       loreImages: inspectedLoreImages(inspection, usedLore),
       beforeDispatch: async () => {
         await observeVillageClock();
-        const latest = await readVillageState();
+        const latest = await readVillageState({ memories: true });
         const current = latest.venues.find((entry) => entry.id === venueId);
         const zone = current && resolveVenueZone(current, zoneId);
         if (
@@ -250,7 +260,7 @@ export function createLocationImages(ports: LocationImagePorts) {
           !zone ||
           latest.seed !== village.seed ||
           (fromObservation
-            ? observedPictureKey(latest, zone)
+            ? observedPictureKey(latest, venueId, zone)
             : sceneryImageKey(latest, current, villageNow().toISOString(), zone.id)) !== expectedContext ||
           (guard && !guard(latest)) ||
           (onlyIfEmpty && (latest.automaticZonePictures === false || zone.freezePicture || zone.picture?.removed))

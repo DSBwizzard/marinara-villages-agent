@@ -4,7 +4,7 @@ import { type CSSProperties, type DOMAttributes, type ReactNode, useLayoutEffect
 
 const P = "marinara-capability-villages";
 
-export type ExplorationTab = "map" | "places" | "people" | "projects" | "more";
+export type ExplorationTab = "map" | "places" | "people" | "more";
 
 export type ExplorationSheet = { tab: "places" | "people" };
 
@@ -56,7 +56,7 @@ export function useExplorationViewport(host: HTMLElement, active: boolean): void
 }
 
 export function MapIcon({ name }: { name: ExplorationTab | "close" | "visit" }) {
-  if (name === "people" || name === "projects" || name === "places") return <VillageIcon name={name} />;
+  if (name === "people" || name === "places") return <VillageIcon name={name} />;
   const paths: Record<typeof name, ReactNode> = {
     map: (
       <>
@@ -95,19 +95,21 @@ export function MapIcon({ name }: { name: ExplorationTab | "close" | "visit" }) 
   );
 }
 
-export const EXPLORATION_DESTINATIONS = ["map", "places", "people", "projects", "more"] as const;
+export const EXPLORATION_DESTINATIONS = ["map", "places", "people", "more"] as const;
 
 export function ExplorationNavigation({
   active,
+  compact,
   disabled,
   onChoose,
 }: {
   active: ExplorationTab;
+  compact: boolean;
   disabled: boolean;
   onChoose: (tab: ExplorationTab, button: HTMLButtonElement) => void;
 }) {
   return (
-    <nav className={P + "-explore-nav"} aria-label="Village exploration">
+    <nav className={P + "-explore-nav"} data-compact={compact || undefined} aria-label="Village exploration">
       {EXPLORATION_DESTINATIONS.map((tab) => (
         <button
           key={tab}
@@ -140,6 +142,7 @@ export function ExplorationMarkers({
   offset?: { id: string; x: number; y: number } | null;
   pinInteractions?(pin: ExplorationPin): DOMAttributes<HTMLButtonElement>;
 }) {
+  const labels: { left: number; right: number; top: number }[] = [];
   return (
     <>
       {pins
@@ -149,6 +152,14 @@ export function ExplorationMarkers({
           const top = picture.top + pin.y * picture.height;
           if (left < 0 || top < 0 || left > frame.width || top > frame.height) return null;
           const pinLeft = left + (offset?.id === pin.id ? offset.x : 0);
+          const halfWidth = Math.min(frame.width <= 700 ? 70 : 90, pin.text.length * 3.8 + 7);
+          const label = { left: pinLeft - halfWidth, right: pinLeft + halfWidth, top };
+          const crowded =
+            !onNudge &&
+            labels.some(
+              (other) => Math.abs(top - other.top) < 26 && label.left < other.right + 4 && label.right > other.left - 4,
+            );
+          if (!crowded) labels.push(label);
           return (
             <span
               key={pin.id}
@@ -166,6 +177,7 @@ export function ExplorationMarkers({
                 type="button"
                 className={P + "-pin " + P + "-explore-marker"}
                 data-selected={pin.selected ? "true" : "false"}
+                data-crowded={crowded || undefined}
                 data-pin-id={pin.id}
                 data-kind="place"
                 aria-label={pin.text}

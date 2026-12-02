@@ -318,20 +318,17 @@ await withBrowser(browser, async () => {
       );
       // The mobile composer appears only on the last page of the long greeting.
       const greetingNext = page.getByRole("button", { name: "Next paragraph" });
-      for (
-        let pageIndex = 0;
-        pageIndex < 30 && !(await composer.isEnabled()) && (await greetingNext.isEnabled());
-        pageIndex++
-      )
+      while ((await greetingNext.isVisible()) && (await greetingNext.isEnabled())) {
+        await expect(composer).toBeHidden();
         await greetingNext.click();
-      while (await greetingNext.isEnabled()) await greetingNext.click();
+      }
       await composer.fill("Let us make room.");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       const next = page.getByRole("button", { name: "Next paragraph" });
       await expect(page.getByRole("region", { name: "Current paragraph" })).toContainText(
         "They make room near the right-hand window.",
       );
-      while (await greetingNext.isEnabled()) await greetingNext.click();
+      while ((await greetingNext.isVisible()) && (await greetingNext.isEnabled())) await greetingNext.click();
       await expect(mara).toHaveAttribute("data-position", "right");
       await expect(mara).toHaveAttribute("data-attention", "right");
       await expect(mara.locator("img")).toHaveAttribute("data-facing", "front");
@@ -414,7 +411,7 @@ await withBrowser(browser, async () => {
       assert.equal(await page.evaluate(() => window.spriteFlips.length), 0, "restored Scene does not flip");
       if (count > 1) {
         const before = await mara.evaluate((node) => node.offsetLeft);
-        while (await greetingNext.isEnabled()) await greetingNext.click();
+        while ((await greetingNext.isVisible()) && (await greetingNext.isEnabled())) await greetingNext.click();
         await composer.fill("Until next time.");
         await page.getByRole("button", { name: "Send", exact: true }).click();
         await expect(people).toHaveCount(count - 1);
@@ -431,7 +428,7 @@ await withBrowser(browser, async () => {
         const img = mara.locator("img");
         const initialArtwork = await img.getAttribute("src");
         const sendExpression = async (expression) => {
-          while (await next.isEnabled()) await next.click();
+          while ((await next.isVisible()) && (await next.isEnabled())) await next.click();
           await composer.fill("sprite:" + expression);
           await page.getByRole("button", { name: "Send", exact: true }).click();
         };

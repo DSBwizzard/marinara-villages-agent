@@ -302,7 +302,7 @@ async function main() {
     const before = structuredClone(held.saved);
     assert.equal(await held.service.refreshZoneParticipants(held.saved), held.saved);
     assert.deepEqual(held.saved, before);
-    assert(!held.calls.includes("world"));
+    assert(!held.calls.some((call) => call.startsWith("change:") || call === "world-change"));
   }
   const capturedAccess = fixture("captured-native-access");
   delete capturedAccess.world.venues[0]!.access;
@@ -316,20 +316,25 @@ async function main() {
     await assert.rejects(invalid.service.refreshZoneParticipants(invalid.saved), /no current live admission/);
     await assert.rejects(invalid.service.refreshZoneParticipants(invalid.saved, true), /no current live admission/);
     assert.deepEqual(invalid.saved, before);
-    assert(!invalid.calls.some((call) => call === "world" || call.startsWith("change:")));
+    assert(!invalid.calls.some((call) => call.startsWith("change:") || call === "world-change"));
     for (const hold of ["busy", "failed", "held"] as const) {
       const held = fixture(missing + "-" + hold);
       delete held.saved[missing];
       if (hold === "busy") held.setBusy(true);
       if (hold === "failed")
-        held.saved.operation = { id: "paid", kind: "turn", status: "failed", error: "Unknown provider outcome" } as any;
+        held.saved.operation = {
+          id: "paid",
+          kind: "turn",
+          status: "interrupted",
+          error: "Unknown provider outcome",
+        } as any;
       if (hold === "held") held.saved.submissions.push(held.submission("held"));
       const retained = structuredClone(held.saved);
       const observed = observations;
       assert.equal(await held.service.refreshZoneParticipants(held.saved), held.saved);
       assert.equal(observations, observed + 1, "Held work still observes authoritative Village time");
       assert.deepEqual(held.saved, retained);
-      assert(!held.calls.some((call) => call === "world" || call.startsWith("change:")));
+      assert(!held.calls.some((call) => call.startsWith("change:") || call === "world-change"));
     }
   }
   const setup = fixture("interrupted-setup");

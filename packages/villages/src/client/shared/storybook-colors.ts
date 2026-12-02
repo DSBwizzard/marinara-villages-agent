@@ -1,4 +1,6 @@
-export const STORYBOOK_NIGHT = `--background:#302d47;--foreground:#f0dfbc;--popover:#393047;--muted:#4f3c53;--muted-foreground:#d0c1b3;--border:#a39b8460;--primary:#969b7e;--primary-foreground:#292938;--secondary:#514157;--destructive:#f3b6b7;--menu-font:"village-letter-lora",Georgia,serif;--menu-heading-size:clamp(40px,3.6cqw,76px);--menu-rail-width:clamp(210px,20cqw,260px);--menu-art-placement:center bottom/cover no-repeat;--menu-rose:#b97980;--menu-sage:#969b7e;--menu-selected:#b979809e;--menu-tab-line:#d29399;--menu-field:#74536755;--menu-field-border:#b47f92aa;`;
+export const STORYBOOK_VILLAGER_CARD = "var(--menu-card,#969b7eb0)";
+
+export const STORYBOOK_NIGHT = `--background:#302d47;--foreground:#f0dfbc;--popover:#393047;--muted:#4f3c53;--muted-foreground:#d0c1b3;--border:#a39b8460;--primary:#969b7e;--primary-foreground:#292938;--secondary:#514157;--destructive:#f3b6b7;--menu-font:"village-letter-lora",Georgia,serif;--menu-heading-size:clamp(40px,3.6cqw,76px);--menu-rail-width:clamp(210px,20cqw,260px);--menu-bottom-nav-height:62px;--menu-art-placement:center bottom/cover no-repeat;--menu-rose:#b97980;--menu-sage:#969b7e;--menu-selected:#b979809e;--menu-tab-line:#d29399;--menu-field:#74536755;--menu-field-border:#b47f92aa;`;
 
 export const STORYBOOK_DAY = `
  --background:#b7d5e2;--foreground:#213e36;--popover:#d4e5de;--muted:#d4e4da;--muted-foreground:#3d5b53;
@@ -13,6 +15,6 @@ export const STORYBOOK_DAY = `
  --menu-warning-surface:#f4dddd;--menu-warning-ink:#7e2934;--menu-warning-line:#a4636a;
  --menu-dossier-ink:var(--foreground);--menu-dossier-muted:var(--muted-foreground);--menu-dossier-line:var(--border);
  --menu-field-day:var(--menu-field);--menu-dossier-tabs:#bdd8e5f5;
- --menu-project-primary:var(--primary);--menu-project-panel:#e1ecdeca;--menu-project-control:var(--secondary);
+ --menu-panel-primary:var(--primary);--menu-panel-panel:#e1ecdeca;--menu-panel-control:var(--secondary);
  --menu-map-surface:#d8e8dd;--menu-map-line:#638476;color-scheme:light;
 `;

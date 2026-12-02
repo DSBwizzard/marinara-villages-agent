@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { useVillageController } from "./useVillageController.js";
 
 export function OpeningReminder({ controller }: { controller: ReturnType<typeof useVillageController> }) {
-  const { snapshot, room, screen, roomBusy, sceneRestoration, placingProjectId } = controller;
+  const { snapshot, room, screen, roomBusy, sceneRestoration } = controller;
   const opening = snapshot?.opening;
   const attempted = useRef("");
   useEffect(() => {
@@ -15,7 +15,6 @@ export function OpeningReminder({ controller }: { controller: ReturnType<typeof 
       !snapshot?.foundingPreparation?.canPlay ||
       sceneRestoration.status !== "ready" ||
       screen !== "home" ||
-      placingProjectId ||
       roomBusy ||
       (room && room.status !== "closed")
     )
@@ -28,6 +27,6 @@ export function OpeningReminder({ controller }: { controller: ReturnType<typeof 
       (zone) => zone.kind === "public" && !zone.closed && zone.access?.mode === "public",
     );
     if (common) void controller.openRoom(venue, common.id);
-  }, [controller, opening, snapshot, sceneRestoration.status, screen, roomBusy, room, placingProjectId]);
+  }, [controller, opening, snapshot, sceneRestoration.status, screen, roomBusy, room]);
   return null;
 }

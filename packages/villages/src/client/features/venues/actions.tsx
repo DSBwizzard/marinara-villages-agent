@@ -1,10 +1,8 @@
 import { type SetStateAction, useCallback, useLayoutEffect, useRef } from "react";
-import type { VenueRequest, VillageSnapshot, VillageVenue } from "../../../shared/contracts/village.js";
+import type { VillageSnapshot, VillageVenue } from "../../../shared/contracts/village.js";
 import { messageFrom, request } from "../../shared/api.js";
 import { useConfirmation } from "../../shared/confirmation.js";
 import { useVillageMutationLifetime } from "../../shared/mutation-lifetime.js";
-import { destinationPlaces } from "../../shared/presentation.js";
-import type { MenuPage } from "../../shared/types.js";
 import type { ExplorationSheet, ExplorationTab } from "../exploration/villages-exploration.js";
 
 export function useOpenVenue(ports: {
@@ -63,17 +61,11 @@ export function useLeaveVenue(ports: {
   setVenueEditDraft: React.Dispatch<SetStateAction<VillageVenue>>;
   setVenueId: React.Dispatch<SetStateAction<string>>;
   setVenuePage: React.Dispatch<SetStateAction<"view" | "edit" | "proposal">>;
-  setVenueProposalDraft: React.Dispatch<
-    SetStateAction<{
-      title: string;
-      description: string;
-    }>
-  >;
   setVenueZoneKey: React.Dispatch<SetStateAction<string>>;
 }) {
   const { screen, element, explorationReturnTab, venueId, explorationOrigin, venueReturnTo } = ports;
 
-  const { setExploreSheet, setOpenPlaceId, setScreen, setVenueEditDraft, setVenuePage, setVenueProposalDraft } = ports;
+  const { setExploreSheet, setOpenPlaceId, setScreen, setVenueEditDraft, setVenuePage } = ports;
   const focusSelector = useRef("");
   useLayoutEffect(() => {
     if (screen !== "home" || !focusSelector.current) return;
@@ -103,7 +95,6 @@ export function useLeaveVenue(ports: {
       setExploreSheet(places ? { tab: "places" } : null);
       setVenuePage("view");
       setVenueEditDraft(null);
-      setVenueProposalDraft(null);
       setOpenPlaceId(null);
       setScreen(returnTo);
       if (returnTo === "home")
@@ -121,69 +112,10 @@ export function useLeaveVenue(ports: {
       setExploreSheet,
       setVenuePage,
       setVenueEditDraft,
-      setVenueProposalDraft,
       setOpenPlaceId,
       setScreen,
       venueReturnTo,
     ],
-  );
-}
-
-export function useSaveVenue(ports: {
-  openMenu: (tab: MenuPage) => void;
-  setBusy: React.Dispatch<SetStateAction<boolean>>;
-  setSettingsError: React.Dispatch<SetStateAction<string>>;
-  setSnapshot: React.Dispatch<SetStateAction<VillageSnapshot>>;
-  setVenueEditDraft: React.Dispatch<SetStateAction<VillageVenue>>;
-  setVenuesDraft: React.Dispatch<SetStateAction<VillageVenue[]>>;
-  snapshot: VillageSnapshot;
-}) {
-  const { openMenu, setBusy, setSettingsError, setSnapshot, setVenueEditDraft, setVenuesDraft, snapshot } = ports;
-  const lifetime = useVillageMutationLifetime(snapshot?.isFounded, setBusy);
-  return useCallback(
-    async (draft: VillageVenue) => {
-      const claim = lifetime.begin();
-      if (!claim) return;
-      setBusy(true);
-      setSettingsError("");
-      try {
-        const existing = snapshot?.settings.venues.some((venue) => venue.id === draft.id) ?? false;
-        const spaces = draft.spaces ?? [];
-        const next = await request<VillageSnapshot>(
-          existing ? `/locations/venue/${encodeURIComponent(draft.id)}` : "/projects",
-          {
-            method: existing ? "PUT" : "POST",
-            body: JSON.stringify(
-              existing
-                ? { name: draft.name, description: spaces[0]?.description ?? draft.description }
-                : {
-                    name: draft.name,
-                    description: spaces[0]?.description ?? draft.description,
-                  },
-            ),
-          },
-        );
-        if (!lifetime.owns(claim)) return;
-        const saved = destinationPlaces(next.settings.venues).find((venue) =>
-          existing ? venue.id === draft.id : venue.name.toLowerCase() === draft.name.trim().toLowerCase(),
-        );
-        setSnapshot(next);
-        setVenueEditDraft((current) => (current === draft ? null : current));
-        if (!existing) openMenu("projects");
-        setVenuesDraft((rows) => {
-          const merged = rows.map((row) => (row.id === draft.id && saved ? saved : row));
-          return [
-            ...merged,
-            ...destinationPlaces(next.settings.venues).filter((venue) => !merged.some((row) => row.id === venue.id)),
-          ];
-        });
-      } catch (cause) {
-        if (lifetime.owns(claim)) setSettingsError(messageFrom(cause, "That place could not be saved."));
-      } finally {
-        if (lifetime.finish(claim)) setBusy(false);
-      }
-    },
-    [snapshot, openMenu, setBusy, setSettingsError, setSnapshot, setVenueEditDraft, setVenuesDraft, lifetime],
   );
 }
 
@@ -249,56 +181,5 @@ export function useRemoveVenue(ports: {
       }
     },
     [snapshot, setBusy, setSettingsError, setSnapshot, setVenuesDraft, lifetime, confirmVillages],
-  );
-}
-
-export function useDecideVenueRequest(ports: {
-  snapshot: VillageSnapshot;
-  requestEdits: Record<string, { name: string; description: string }>;
-  setBusy: React.Dispatch<SetStateAction<boolean>>;
-  setRequestEdits: React.Dispatch<SetStateAction<Record<string, { name: string; description: string }>>>;
-  setSettingsError: React.Dispatch<SetStateAction<string>>;
-  setSnapshot: React.Dispatch<SetStateAction<VillageSnapshot>>;
-  setVenuesDraft: React.Dispatch<SetStateAction<VillageVenue[]>>;
-}) {
-  const { requestEdits, setBusy, setRequestEdits, setSettingsError, setSnapshot, setVenuesDraft } = ports;
-  const lifetime = useVillageMutationLifetime(ports.snapshot?.isFounded, setBusy);
-  return useCallback(
-    async (entry: VenueRequest, approved: boolean) => {
-      const claim = lifetime.begin();
-      if (!claim) return;
-      setBusy(true);
-      setSettingsError("");
-      try {
-        const submittedEdit = requestEdits[entry.id];
-        const draft = submittedEdit ?? entry.venueDraft;
-        const next = await request<VillageSnapshot>(
-          `/venue-requests/${encodeURIComponent(entry.id)}/${approved ? "approve" : "deny"}`,
-          { method: "POST", body: approved ? JSON.stringify(draft) : undefined },
-        );
-        if (!lifetime.owns(claim)) return;
-        setSnapshot(next);
-        if (approved) {
-          setVenuesDraft((rows) => {
-            const known = new Set(rows.map((venue) => venue.id));
-            return [...rows, ...destinationPlaces(next.settings.venues).filter((venue) => !known.has(venue.id))];
-          });
-        }
-        setRequestEdits((current) => {
-          if (current[entry.id] !== submittedEdit) return current;
-          const nextEdits = { ...current };
-          delete nextEdits[entry.id];
-          return nextEdits;
-        });
-      } catch (cause) {
-        if (lifetime.owns(claim))
-          setSettingsError(
-            messageFrom(cause, approved ? "That venue could not be approved." : "That request could not be denied."),
-          );
-      } finally {
-        if (lifetime.finish(claim)) setBusy(false);
-      }
-    },
-    [requestEdits, setBusy, setRequestEdits, setSettingsError, setSnapshot, setVenuesDraft, lifetime],
   );
 }

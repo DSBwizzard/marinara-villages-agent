@@ -18,6 +18,8 @@ export type AcceptedEpisode = {
   admittedContinuityRevision: number;
   /** Exact original submission; never a resident-readable transcript. */
   privateInput: string;
+  /** Private prose scoped to the reply the player submitted it for. */
+  inputForReplyOnly?: true;
   actors: { id: string; incarnation: string; zoneId: string }[];
   segments: VenueLine[];
   grounding: ContinuityEvidence[];
@@ -27,7 +29,6 @@ export type AcceptedEpisode = {
   commandReceipts: {
     id: string;
     kind:
-      | "project"
       | "access"
       | "residence"
       | "standing"
@@ -46,8 +47,8 @@ export type AcceptedEpisode = {
       | "contact"
       | "scene"
       | "appointment"
+      | "offer-decision"
       | "meeting"
-      | "venue-request"
       | "mail";
     targetId: string;
     revision: number;

@@ -13,7 +13,7 @@ import {
 import { readSceneSubmissionHead, sceneSubmissionStore } from "../adapters/storage/scene-submission-pages.js";
 import { coerceSession } from "../domain/decoding/scene-codec.js";
 import { sameSceneHistoryTurnPolicy, sceneTurnPublished } from "../domain/rules/scene-public.js";
-import { mutableSceneSubmission, narrationBlocker } from "../domain/rules/scene-submissions.js";
+import { isRejectedSceneDraft, mutableSceneSubmission, narrationBlocker } from "../domain/rules/scene-submissions.js";
 import { memoryRequire } from "../domain/rules/memory-integrity.js";
 import { immutableMemoryValue } from "../domain/rules/memory-integrity.js";
 import {
@@ -288,25 +288,13 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
     fingerprint: string,
     work: (signal?: AbortSignal) => Promise<T>,
     beforeDispatch?: () => Promise<void>,
-    freshReply?: true,
   ): Promise<T> {
     const current = context.getStore();
     if (!current) {
-      if (freshReply) throw venueRefusal("OPERATION_INTERRUPTED", "The Scene reply has no admitted request.");
       await beforeDispatch?.();
       return work();
     }
     assertVenueOwnership();
-    if (freshReply) {
-      if (!current.operation.freshReply || !current.allowPaid || current.counts.has("fresh reply"))
-        throw venueRefusal("OPERATION_INTERRUPTED", "Choose Retry to request another reply.");
-      current.counts.set("fresh reply", 1);
-      await beforeDispatch?.();
-      assertVenueOwnership();
-      const result = await work(current.controller.signal);
-      assertVenueOwnership();
-      return result;
-    }
     const index = current.counts.get(current.scope) ?? 0;
     current.counts.set(current.scope, index + 1);
     const key = `${current.scope}:${index}:${fingerprint}`;
@@ -514,6 +502,32 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
     }
   }
 
+  async function hasRetainedTurnReply(
+    sceneId: string,
+    villageSeed: string | undefined,
+    operation: VenueOperation,
+    acceptance?: "pending" | "held" | "applied" | "abandoned",
+  ) {
+    if (operation.kind !== "turn" || (acceptance && acceptance !== "pending")) return false;
+    if (
+      acceptance === "pending" ||
+      Object.keys(operation.checkpoints).some((stage) => stage.startsWith("writing-completion:"))
+    )
+      return true;
+    const owner = { id: sceneId, villageSeed };
+    const attempts = Object.entries(operation.attempts);
+    for (const [key, attempt] of attempts) {
+      if (!key.startsWith("turn:") || attempt.status === "rejected") continue;
+      const lane = key.slice(0, key.indexOf(":", "turn:".length) + 1);
+      if (attempts.some(([other, newer]) => other !== key && other.startsWith(lane) && newer.status === "rejected"))
+        continue;
+      if (attempt.status === "complete") return true;
+      const signature = JSON.stringify([sceneId, operation.id, operation.sceneRevision, operation.input, key]);
+      if (await createSceneResponseReceipts(villagesDocuments()).read(owner, signature)) return true;
+    }
+    return false;
+  }
+
   async function coordinateVenue<T>(
     sessionId: string,
     id: string,
@@ -584,6 +598,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
         let operation!: VenueOperation;
         let villageSeed: string | undefined;
         let authorizedRetry = false;
+        let recoveringTurn = false;
         const claim: Parameters<typeof updateWithSubmissions>[1] = async (data, submissions, documents) => {
           villageSeed = typeof data.villageSeed === "string" ? data.villageSeed : undefined;
           controller.signal.throwIfAborted();
@@ -598,7 +613,18 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
             throw venueRefusal("OPERATION_INTERRUPTED", "That request was abandoned. Send a new message.");
           if (prior?.id === id && JSON.stringify(prior.input) !== fingerprint)
             throw venueRefusal("SUBMISSION_MISMATCH", "That submission ID belongs to a different line.");
-          if (prior?.id === id && prior.freshReply && prior.error && !options.replay && !options.recovery)
+          if (prior?.id === id && prior.kind === "turn" && prior.error) {
+            const turn = submissions.find((entry) => entry.id === prior.id);
+            recoveringTurn = await hasRetainedTurnReply(sessionId, villageSeed, prior, turn?.acceptance.status);
+          }
+          if (
+            prior?.id === id &&
+            prior.freshReply &&
+            prior.error &&
+            !options.replay &&
+            !options.recovery &&
+            !(recoveringTurn && retryOfAttemptId === prior.attemptId)
+          )
             throw venueRefusal("OPERATION_INTERRUPTED", "Choose Retry to request another reply.");
           let abandoned = false;
           if (options.abandonOfOperationId) {
@@ -650,8 +676,9 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
                 "OPERATION_INTERRUPTED",
                 "The Scene changed after that message. Review the updated Scene and send again. Your draft is preserved.",
               );
-            // Generated/checkpointed content is not a committed turn. An explicit edited Send
-            // abandons it; the new token fences late results without replaying rejected output.
+            const turn = submissions.find((entry) => entry.id === prior.id);
+            if (await hasRetainedTurnReply(sessionId, villageSeed, prior, turn?.acceptance.status))
+              throw venueRefusal("OPERATION_INTERRUPTED", "Recover the saved reply before replacing this turn.");
             retainAbandonedOperation(data);
             acknowledgeUnknownAttempts(data, prior);
           }
@@ -688,7 +715,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
             !!prior.error &&
             Object.values(prior.attempts).some((attempt) => attempt.status === "rejected");
           if (
-            (options.recovery || rejectedTerminal) &&
+            (options.recovery || recoveringTurn || rejectedTerminal) &&
             prior?.id === id &&
             (prior.status !== "complete" || rejectedTerminal) &&
             prior.sceneRevision !== sceneRevision(data) &&
@@ -708,7 +735,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
             operation = {
               ...prior,
               token: randomUUID(),
-              attemptId: options.recovery ? prior.attemptId : randomUUID(),
+              attemptId: options.recovery || recoveringTurn ? prior.attemptId : randomUUID(),
               status: "running",
               error: "",
             };
@@ -731,7 +758,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
               stage: "admission",
               startedAt: new Date().toISOString(),
               sceneRevision: sceneRevision(data),
-              snapshot: options.freshReply ? null : snapshot,
+              snapshot,
               ...(options.freshReply ? { freshReply: true as const } : {}),
               checkpoints: reuseAttention
                 ? Object.fromEntries(Object.entries(prior.checkpoints).filter(([stage]) => stage === "scene-layout"))
@@ -762,6 +789,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
             !options.abandonOfOperationId &&
             !(kind === "close" && typeof input.abandonOperationId === "string") &&
             !options.recovery &&
+            !recoveringTurn &&
             (!options.replay || authorizedRetry),
           scope: kind,
           explicitRetry: authorizedRetry,
@@ -864,19 +892,9 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
                         )
                       ? "interrupted"
                       : "complete";
-                  if (
-                    operation.freshReply &&
-                    !submissions.some(
-                      (entry) =>
-                        entry.id === id &&
-                        (entry.acceptance.status === "pending" || entry.acceptance.status === "applied"),
-                    )
-                  )
-                    operation.status = "complete";
                   operation.error = retryRefused ? "" : safeFailureMessage(error);
-                  if (retryRefused || operation.freshReply) {
-                    if (operation.freshReply) operation.stage = "reply";
-                    else operation.stage = "complete";
+                  if (retryRefused) {
+                    operation.stage = "complete";
                     operation.snapshot = null;
                     operation.checkpoints = {};
                     operation.attempts = {};
@@ -1047,6 +1065,8 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
               ? {
                   submittedMessage: latest.message,
                   ...(latest.rememberFor ? { submittedRememberFor: latest.rememberFor } : {}),
+                  ...(latest.sayLength === undefined ? {} : { submittedSayLength: latest.sayLength }),
+                  ...(latest.composition === undefined ? {} : { submittedComposition: latest.composition }),
                 }
               : {}),
           }
@@ -1073,6 +1093,8 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
               ? {
                   submittedMessage: saved.message,
                   ...(saved.rememberFor ? { submittedRememberFor: saved.rememberFor } : {}),
+                  ...(saved.sayLength === undefined ? {} : { submittedSayLength: saved.sayLength }),
+                  ...(saved.composition === undefined ? {} : { submittedComposition: saved.composition }),
                 }
               : {}),
             replyReady: !saved || sceneTurnPublished(saved),
@@ -1085,6 +1107,15 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
       ? {
           ...operationSummary(operation),
           ...publication,
+          ...(operation.status !== "running" &&
+          (await hasRetainedTurnReply(
+            id,
+            typeof data.villageSeed === "string" ? data.villageSeed : undefined,
+            operation,
+            publication?.acceptance,
+          ))
+            ? { recoverable: true }
+            : {}),
           id: operation.id,
           status: operation.status,
           kind: operation.kind,
@@ -1122,6 +1153,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
       const { submissions } = await readSceneWorkIndex(documents, data);
       // Expired, uncommitted generation is archived evidence, not work to resume at startup.
       if (
+        isRejectedSceneDraft(operation, submissions) ||
         submissions.some(
           (turn) =>
             (turn.acceptance.status === "held" || turn.acceptance.status === "abandoned") &&
@@ -1145,6 +1177,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
         if (!current || current.status === "complete" || current.token !== operation.token) return;
         const currentScene = await readSceneWorkIndex(documents, latest!.data);
         if (
+          isRejectedSceneDraft(current, currentScene.submissions) ||
           currentScene.submissions.some(
             (turn) =>
               (turn.acceptance.status === "held" || turn.acceptance.status === "abandoned") &&
@@ -1158,7 +1191,6 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
           op.status = "interrupted";
           op.error = "The generation was interrupted. Its outcome may be unknown. No automatic retry was made.";
         });
-        if (current.freshReply) return;
         await recover(sceneId, current).catch((error) =>
           villagesLogger().warn("[villages] operation recovery deferred %s: %s", current.id, String(error)),
         );

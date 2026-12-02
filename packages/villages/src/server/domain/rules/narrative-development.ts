@@ -16,31 +16,27 @@ import { activeNarrativeConditions } from "./narrative-environment.js";
 import { venueZones, zoneClosed, zoneControllerIds } from "./venue-zones.js";
 import { accessibleVenueRoute } from "./venue-path.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
-import { currentRoomViews } from "./continuity-retrieval.js";
+import { generationRoomViews } from "./continuity-retrieval.js";
 import {
   continuityConstraints,
   continuityHolderKey,
+  continuityVersionUnit,
   continuityProtectionFingerprint,
   ROOM_CONTINUITY_TEXT_BYTES,
 } from "./continuity.js";
 import { memoryHash } from "./memory-integrity.js";
 import { retainNativeFact } from "./native-continuity.js";
 import { nativeEpisodeId } from "./episode-sources.js";
-import { venueDesignHash } from "./project-structure.js";
+import { venueDesignHash } from "./venue-structure.js";
 
 export const CONSEQUENCES = ["gentle", "moderate", "dramatic"] as const;
 const WORLD_ROOM_BYTES = 32000;
 function narrativeStructure(venue: VillageState["venues"][number], zone: ReturnType<typeof venueZones>[number]) {
-  return memoryHash([
-    venueDesignHash(venue, [zone.id]),
-    venue.form,
-    venue.constructionStatus,
-    zone.preparation?.status,
-  ]);
+  return memoryHash([venueDesignHash(venue, [zone.id]), venue.form, zone.preparation?.status]);
 }
 function narrativeRoom(state: VillageState, venueId: string, zoneId: string, at: string) {
   const holder = { kind: "room" as const, placeId: venueId, zoneId };
-  const views = currentRoomViews(state.continuity, state.episodes, holder, at).filter(
+  const views = generationRoomViews(state.continuity, state.episodes, holder, at).filter(
     (row) => row.version.room?.visibility === "observable",
   );
   const protections = continuityConstraints(state.continuity, [holder]);
@@ -160,8 +156,7 @@ export function admitNarrative(
       venueZones(venue)
         .filter(
           (zone) =>
-            !zoneClosed(state, venue, zone) &&
-            venue.constructionStatus !== "worksite" &&
+            !zoneClosed(zone) &&
             (!zone.preparation || zone.preparation.status === "ready") &&
             !narrative.claims?.some((claim) => claim.venueId === venue.id && claim.zoneId === zone.id) &&
             (!local || (venue.id === local.venueId && zone.id === local.zoneId)),
@@ -251,13 +246,13 @@ export function assertNarrativeAdmission(state: VillageState, grant: NarrativeAd
     if (
       !venue ||
       !zone ||
-      zoneClosed(state, venue, zone) ||
-      venue.constructionStatus === "worksite" ||
+      zoneClosed(zone) ||
       (zone.preparation && zone.preparation.status !== "ready") ||
       narrativeStructure(venue, zone) !== target.structure ||
       room.roomBasis !== target.roomBasis ||
       JSON.stringify(grant.source === "world" ? room.room : []) !== JSON.stringify(target.room) ||
-      JSON.stringify(grant.source === "world" ? room.protections : []) !== JSON.stringify(target.protections) ||
+      JSON.stringify(grant.source === "world" ? room.protections : []) !==
+        JSON.stringify(target.protections.map(({ id, for: holder, forgotten }) => ({ id, for: holder, forgotten }))) ||
       target.roomWritable !== (grant.source === "world" && room.roomWritable) ||
       JSON.stringify(correctiveActors(state, venue, zone, grant.at)) !== JSON.stringify(target.correctiveActorIds) ||
       JSON.stringify([...zoneControllerIds(venue, zone)].sort()) !== JSON.stringify(target.controllers)
@@ -461,7 +456,15 @@ export function applyNarrativeDevelopment(
   const target = grant.targets[0]!;
   const { holder, views, protectionFingerprint } = narrativeRoom(state, target.venueId, target.zoneId, grant.at);
   const provenance = grant.source === "world" && target.room.length ? views.map((row) => row.version.id) : [];
-  const blocked = new Set(target.protections.flatMap((row) => row.forbidden));
+  const blocked = new Set(
+    state.continuity.versions
+      .filter((version) =>
+        state.continuity.records.some((row) =>
+          row.protection[continuityHolderKey(holder)]?.sourceUnits.includes(continuityVersionUnit(version.id)),
+        ),
+      )
+      .map((version) => version.text),
+  );
   const suppliedText = [
     proposed.title,
     proposed.summary,

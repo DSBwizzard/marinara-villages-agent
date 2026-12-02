@@ -39,10 +39,7 @@ import {
   savedNpcNameReveal,
 } from "../packages/villages/src/server/domain/rules/npc-encounters.js";
 import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
-import {
-  pruneTaggedSceneReply,
-  decodeTaggedSceneReply,
-} from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
+import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
 const at = "2026-11-10T08:00:00.000Z";
 function fixture() {
   const state = { ...defaultVillageState(), seed: "npc-world", setupAt: at, foundedAt: at };
@@ -162,7 +159,14 @@ await runCase("npc-admission/tagged-turn", () => {
     const raw = decodeTaggedSceneReply(content, readset).value;
     assert(raw);
     const publication = { raw, readset, responseDigest: memoryHash(content) };
+    const prior = memoryHash(f.state);
     const result = acceptNarration(f.state, publication, "tagged", at);
+    if (!admitted) {
+      assert(result.held);
+      assert.equal(result.episode, undefined);
+      assert.equal(memoryHash(f.state), prior);
+      continue;
+    }
     assert(!result.held, JSON.stringify(result.rejected));
     const episode = readAcceptedEpisode(result.episode!, f.state.seed);
     assert.equal(
@@ -257,16 +261,6 @@ await runCase("npc-admission/tagged-turn", () => {
   }
   const f = fixture(),
     readset = f.publication({}).readset;
-  const raw = decodeTaggedSceneReply(
-    [
-      "Narration: Before crossing.",
-      "Narration!: Someone crosses.",
-      '[command]: {"id":"crossing","type":"move","who":"one","to":"next"}',
-      '[command]: {"id":"bad","type":"appointment","by":"one"}',
-      "Narration: From the new position.",
-    ].join("\n"),
-    readset,
-  ).value!;
   const privateTail = decodeTaggedSceneReply(
     "Narration: You hear rain.\n[keep] [aside]: {\nNarration: This could be an unfinished private note.",
     readset,
@@ -347,11 +341,6 @@ await runCase("npc-admission/tagged-turn", () => {
     ["<think>Private notes.</think>", "structured_reply"],
   ])
     assert.deepEqual(decodeTaggedSceneReply(content, readset), { value: null, issue });
-  const pruned = pruneTaggedSceneReply(raw, new Set(["bad"]))!;
-  assert.deepEqual(
-    (pruned.segments as { text: string }[]).map((line) => line.text),
-    ["Before crossing."],
-  );
   const crossing = decodeTaggedSceneReply(
     [
       "Narration!:",
@@ -367,13 +356,6 @@ await runCase("npc-admission/tagged-turn", () => {
     (crossing.segments as { text: string }[])[0].text,
     "Visible Seller steps away. Another Seller steps away.",
   );
-  const blocked = pruneTaggedSceneReply(crossing, new Set(["first"]), true)!;
-  assert.deepEqual(
-    blocked.segments.map(({ id, text }) => [id, text]),
-    [["outcome-beat-1", "The crossing didn't go through."]],
-  );
-  assert.deepEqual(blocked.commands, []);
-  assert.deepEqual(blocked.keep, []);
 });
 await runCase("npc-admission/native", () => {
   const f = fixture(),
@@ -610,7 +592,7 @@ await runCase("npc-admission/returning", () => {
     text = context.parts.map((part) => part.block.text).join("\n");
   assert(text.includes("Mara wants to restore a pond."));
   assert(!text.includes("Mara privately wants to tend a garden."));
-  assert(context.protections.some((row) => row.for === holder.id && row.corrected === "Mara wants to restore a pond."));
+  assert(context.protections.some((row) => row.for === holder.id && !row.forgotten));
   const registryBefore = memoryHash(f.state.worldPlaces);
   const result = acceptNarration(f.state, publication, "return", at);
   assert.equal(result.held, false, JSON.stringify(result.rejected));

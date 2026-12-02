@@ -1,24 +1,63 @@
 import type { VenueScene, VenueSubmission } from "../../domain/models/scene-model.js";
 import { memoryHash } from "../../domain/rules/memory-integrity.js";
+import { INFORMAL_NPC_OFFER, NO_RESIDENT_AGENDA } from "../../domain/rules/agenda-overview.js";
 import { privateRejectedText } from "../../domain/rules/rejected-response.js";
 import { sceneFailureDiagnostic } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { asRecord } from "../../domain/rules/coerce.js";
 import {
   MISSING_PRIVATE_STATE_EVIDENCE,
+  MISSING_RELATIONSHIP_EVENT,
+  INVALID_RELATIONSHIP_RECORD,
+  INELIGIBLE_RELATIONSHIP_ACTOR,
+  UNWITNESSED_ROMANTIC_INTERACTION,
   ROOM_OUTCOME_UNVERIFIED,
   UNWITNESSED_CONTINUITY_SUPPORT,
 } from "../../domain/rules/continuity.js";
 import { ACTOR_MEMORY_TARGETS_ROOM, SCENE_REPLY_NOT_PERCEIVED } from "../../domain/rules/narration-acceptance.js";
 import { MISSING_CONTINUITY_TEXT } from "../../domain/rules/narration-contract.js";
+import {
+  SCENE_ATTEMPT_NOT_OBSERVED,
+  SCENE_PRIVATE_INPUT_NOT_EVIDENCE,
+  UNKNOWN_SCENE_LINE,
+  UNKNOWN_SPOKEN_LINE,
+} from "../../domain/rules/narration-sources.js";
 import { badGateway } from "../../domain/rules/errors.js";
+import { SCENE_EXPRESSION_REJECTION } from "../../domain/rules/sprite-expressions.js";
 import { sceneFailureMetadata, type WorkFailure } from "../../domain/rules/work-failure.js";
 
 const ruleChecks = new Map([
+  ["separate Room entries need distinct witnessed outcomes", { code: "room_outcome_unverified", path: ["source"] }],
+  [SCENE_EXPRESSION_REJECTION, { code: "invalid_sprite_cue", path: [] }],
+  [
+    "a player offer decision requires player confirmation",
+    { code: "player_confirmation_required", path: ["decision"] },
+  ],
+  [
+    "a perspective about another person needs their witnessed contribution",
+    { code: "unwitnessed_relationship_interaction", path: ["source"] },
+  ],
+  ["a Memory needs exact observed evidence", { code: "continuity_evidence_not_witnessed", path: ["source"] }],
+  [
+    "a private perspective cannot establish shared knowledge",
+    { code: "continuity_evidence_not_witnessed", path: ["source"] },
+  ],
+  [
+    "self belongs only to an admitted non-player's private perspective",
+    { code: "missing_private_state_evidence", path: ["source"] },
+  ],
   [UNWITNESSED_CONTINUITY_SUPPORT, { code: "continuity_evidence_not_witnessed", path: ["source"] }],
   ["continuity actor was not admitted", { code: "continuity_actor_not_admitted", path: ["for"] }],
   [ACTOR_MEMORY_TARGETS_ROOM, { code: "room_target_in_actor_memory", path: ["for"] }],
   [MISSING_CONTINUITY_TEXT, { code: "missing_continuity_text", path: ["text"] }],
+  [SCENE_ATTEMPT_NOT_OBSERVED, { code: "action_outcome_not_observed", path: ["source"] }],
+  [SCENE_PRIVATE_INPUT_NOT_EVIDENCE, { code: "private_input_not_evidence", path: ["source"] }],
   [MISSING_PRIVATE_STATE_EVIDENCE, { code: "missing_private_state_evidence", path: ["source"] }],
+  [MISSING_RELATIONSHIP_EVENT, { code: "missing_relationship_event", path: ["source"] }],
+  [INVALID_RELATIONSHIP_RECORD, { code: "invalid_relationship_record", path: ["relationship"] }],
+  [INELIGIBLE_RELATIONSHIP_ACTOR, { code: "ineligible_relationship_actor", path: ["relationship"] }],
+  [UNWITNESSED_ROMANTIC_INTERACTION, { code: "unwitnessed_relationship_interaction", path: ["source"] }],
+  [UNKNOWN_SPOKEN_LINE, { code: "unknown_spoken_line", path: ["source"] }],
+  [UNKNOWN_SCENE_LINE, { code: "unknown_scene_line", path: ["source"] }],
   [ROOM_OUTCOME_UNVERIFIED, { code: "room_outcome_unverified", path: ["source"] }],
   [SCENE_REPLY_NOT_PERCEIVED, { code: "no_perceived_scene_lines", path: ["segments"] }],
   [
@@ -26,8 +65,14 @@ const ruleChecks = new Map([
     { code: "invalid_scene_speaker", path: ["segments", "speakerId"] },
   ],
   ["The invitation needs a listed option and its spoken line.", { code: "invalid_scene_invitation", path: ["visit"] }],
+  [
+    "The Scene describes an action outside the player's view. Your draft is preserved.",
+    { code: "scene_action_out_of_view", path: ["segments"] },
+  ],
   ["The reply would overcrowd a Zone. Your draft is preserved.", { code: "scene_capacity", path: [] }],
   ["an appointment cannot be in the past of its admitted Scene", { code: "past_scene_appointment", path: ["when"] }],
+  [NO_RESIDENT_AGENDA, { code: "speaker_has_no_agenda", path: ["agenda", "actorId"] }],
+  [INFORMAL_NPC_OFFER, { code: "informal_npc_offer", path: ["keep"] }],
 ]);
 
 function schemaChecks(value: unknown, depth = 0, parent: unknown[] = []): unknown[] {

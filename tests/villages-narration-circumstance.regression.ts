@@ -42,7 +42,7 @@ import {
   retainNativeFact,
 } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { venueDraftFixture } from "./helpers/venues.fixture.js";
-import { fixture as projectFixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture as residentWorldFixture } from "./fixtures/villages-resident-world.fixture.js";
 import {
   continuityCircumstances,
   continuityPreparationContext,
@@ -148,6 +148,13 @@ function roomDamage() {
     { id: "window", for: "room", replace: window.id, text: "A cracked window.", source: f.raw.commands[0].source },
     { id: "glass", for: "room", text: "Glass shards litter the floor.", source: f.raw.commands[0].source },
   ];
+  for (const keep of f.raw.keep) {
+    f.raw.segments.unshift({ id: keep.id + "-result", kind: "narration", text: keep.text });
+    keep.source = [
+      { segment: keep.id + "-result", perceive: { kind: "seen", by: ["player"] } },
+      ...f.raw.commands[0].source,
+    ];
+  }
   return { ...f, room, window, rug };
 }
 
@@ -169,6 +176,25 @@ await runCase("narration-circumstance/room-damage", () => {
     );
   }
   const f = roomDamage();
+  {
+    const retry = roomDamage();
+    retry.raw.segments.push({ id: "shutter", kind: "narration", text: "A shutter swings loose." });
+    const note = {
+      for: "room",
+      text: "A shutter swings loose.",
+      source: [{ segment: "shutter", perceive: { kind: "seen", by: ["player"] } }],
+      independent: true,
+    };
+    retry.raw.keep.push(
+      { ...note, id: "dependent-note", requires: ["colliding-window"] },
+      { ...note, id: "surviving-note" },
+      { ...retry.raw.keep[0], id: "colliding-window", independent: true },
+    );
+    const accepted = retry.accept();
+    assert(!accepted.held);
+    assert(accepted.acceptedIds.includes("surviving-note"));
+    assert.deepEqual(accepted.rejected.map((row) => row.id).sort(), ["colliding-window", "dependent-note"]);
+  }
   const { roomDamage: recipe, ...facts } = narrationCircumstancePrompt(f.readset.circumstance)!;
   assert.match(recipe ?? "", /roomKeeps/);
   assert.deepEqual(narrationCircumstancePrompt(f.readset.circumstance, false), facts);
@@ -312,13 +338,18 @@ await runCase("narration-circumstance/room-damage", () => {
       "repair-turn",
       repairAt,
     );
-    assert.equal(taggedResult.held, false, JSON.stringify(taggedResult.rejected));
+    assert.equal(taggedResult.held, variant === "incomplete", JSON.stringify(taggedResult.rejected));
+    if (variant === "incomplete") {
+      assert.equal(taggedResult.episode, undefined);
+      assert.equal(taggedState.narrative!.conditions[0].clearedAt, null);
+      continue;
+    }
     const episode = readAcceptedEpisode(taggedResult.episode, taggedState.seed);
     assert.deepEqual(
       episode.segments.map(({ content }) => content),
-      variant === "incomplete" ? [beforeWork] : [beforeWork, work],
+      [beforeWork, work],
     );
-    assert.equal(taggedState.narrative!.conditions[0].clearedAt, variant === "incomplete" ? null : repairAt);
+    assert.equal(taggedState.narrative!.conditions[0].clearedAt, repairAt);
     const accessNotices = narrationSceneNotices(taggedState, episode, venue.id).filter(({ kind }) => kind === "venue");
     assert.deepEqual(
       accessNotices.map(({ text }) => text),
@@ -746,7 +777,7 @@ function nextLocal(f: ReturnType<typeof fixture>, operation: string) {
 await runCase("narration-circumstance/inherited-knowers", () => {
   for (const replacement of [false, true]) {
     const f = fixture(),
-      resident = structuredClone(projectFixture().state().villagers[0]);
+      resident = structuredClone(residentWorldFixture().state().villagers[0]);
     resident.incarnation = "old-resident";
     f.state.villagers = [resident];
     const person = { characterId: resident.characterId, name: "Mara", doing: "Watching" };

@@ -1,17 +1,13 @@
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: native-plans/admission, native-plans/relationship-priority, native-plans/attendance, native-plans/follow-through, native-plans/epochs, native-plans/stale, native-plans/availability, native-plans/project-priority, native-plans/round-trip, native-plans/continuity, native-plans/planner-publication
+// Test cases: native-plans/admission, native-plans/relationship-priority, native-plans/attendance, native-plans/follow-through, native-plans/epochs, native-plans/stale, native-plans/availability, native-plans/round-trip, native-plans/continuity, native-plans/planner-publication
 import assert from "node:assert/strict";
 import { readEffectiveVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { readResidentPlans } from "../packages/villages/src/server/domain/decoding/resident-plans-codec.js";
-import type {
-  VillageState,
-  VillageAgenda,
-  VillageProject,
-} from "../packages/villages/src/server/domain/models/world.js";
+import type { VillageState, VillageAgenda } from "../packages/villages/src/server/domain/models/world.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { VILLAGE_WEEKDAYS } from "../packages/villages/src/server/domain/rules/village-clock.js";
@@ -27,10 +23,7 @@ import {
   socialPlanCandidates,
   socialPlanValid,
 } from "../packages/villages/src/server/domain/rules/social-rules.js";
-import {
-  allocateProjectFocus,
-  projectAgendaReservations,
-} from "../packages/villages/src/server/domain/rules/project-focus.js";
+import { refreshAgendaReservations } from "../packages/villages/src/server/domain/rules/agenda-reservations.js";
 import { arrangementActivityAt } from "../packages/villages/src/server/domain/rules/activity-arbitration.js";
 import { normalizeVillageMutation } from "../packages/villages/src/server/domain/rules/world-mutation.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
@@ -114,7 +107,7 @@ await runCase("native-plans/follow-through", () => {
   const plan = { ...f.plan, followThrough: true as const };
   acceptSocialPlan(f.state, [plan], plan.id, now);
   f.state.backgroundPace = "off";
-  projectAgendaReservations(f.state);
+  refreshAgendaReservations(f.state);
   recordSocialAttendance(f.state, f.during, new Set(["a"]));
   assert.equal(f.state.episodes.records.length, 0, "a resident in a conflicting Scene cannot attend");
   recordSocialAttendance(f.state, f.during, new Set());
@@ -217,7 +210,7 @@ await runCase("native-plans/attendance", () => {
   f.cold();
   assert.equal(f.state.residentPlans.plans[0].status, "completed");
   f.state.villagers[0].agenda!.week!.Tuesday![0].activity = "A different free routine";
-  projectAgendaReservations(f.state);
+  refreshAgendaReservations(f.state);
   assert.equal(
     agendaAt(f.state.villagers[0].agenda, f.plan.endMinute - 1, f.during)?.commitmentId,
     f.plan.id,
@@ -231,7 +224,7 @@ await runCase("native-plans/epochs", () => {
   const f = fixture();
   f.accept();
   f.state.villagers[0].incarnation = "replacement";
-  projectAgendaReservations(f.state);
+  refreshAgendaReservations(f.state);
   assert(
     f.state.villagers.every((resident) => !resident.agenda?.reservations?.some((row) => row.id === f.plan.id)),
     "neither participant keeps a meeting with a replaced actor",
@@ -330,60 +323,6 @@ await runCase("native-plans/availability", () => {
   );
 });
 
-await runCase("native-plans/project-priority", () => {
-  const f = fixture();
-  f.accept();
-  assert.equal(arrangementActivityAt(f.state, f.during), f.during.getTime());
-  completeSocialPlan(f.state, f.plan, ["a", "b"], "square", f.zone, f.during);
-  f.state.villagers[0].agenda!.week!.Tuesday![0].activity = "Another free routine";
-  const project = {
-    id: "project",
-    title: "A porch",
-    venueId: "square",
-    lifecycle: { builderId: "a", workOrder: { completesAt: "2026-11-10T18:00:00.000Z" } },
-  } as VillageProject;
-  const focus = allocateProjectFocus(f.state, project, now);
-  assert(focus.periods.length);
-  for (const period of focus.periods)
-    assert(
-      Date.parse(period.endsAt) <= f.during.getTime() ||
-        Date.parse(period.startsAt) >= f.during.getTime() + (f.plan.endMinute - f.plan.startMinute) * 60_000,
-      "new Project focus cannot consume accepted shared time",
-    );
-  assert.equal(
-    arrangementActivityAt(f.state, f.during),
-    null,
-    "completed encounters do not buy a second planning request",
-  );
-  const g = fixture();
-  g.state.projects = [
-    {
-      ...project,
-      lifecycle: {
-        ...project.lifecycle!,
-        workOrder: {
-          ...project.lifecycle!.workOrder!,
-          focus: {
-            remainingMs: 60 * 60_000,
-            periods: [
-              {
-                residentId: "a",
-                startsAt: g.during.toISOString(),
-                endsAt: new Date(g.during.getTime() + 60 * 60_000).toISOString(),
-              },
-            ],
-          },
-        },
-      },
-    },
-  ];
-  assert.equal(
-    socialPlanValid(g.state, g.plan, now),
-    false,
-    "an existing hard Project reservation also blocks new social admission",
-  );
-});
-
 await runCase("native-plans/round-trip", () => {
   const f = fixture();
   f.accept();
@@ -400,7 +339,7 @@ await runCase("native-plans/round-trip", () => {
     assert.throws(() => readResidentPlans(malformed));
   f.state.backgroundPace = "off";
   assert(reconcileSocialPlans(f.state, now));
-  projectAgendaReservations(f.state);
+  refreshAgendaReservations(f.state);
   assert.equal(f.state.residentPlans.plans[0].status, "cancelled");
   assert(!f.state.villagers[0].agenda!.reservations!.length);
   f.state.backgroundPace = "lively";
@@ -512,16 +451,27 @@ await runCase("native-plans/planner-publication", async () => {
       proposal = {
         proposal: {
           planId: plan.id,
+          ...(plan.followThrough ? { planAgreement: ["proposal", "agreement"] } : {}),
           encounter: {
             opportunityId: input.context.narration.opportunity.id,
             lines: [
-              { speakerId: "a", text: "Shall we meet in the common space after this?" },
-              { speakerId: "b", text: "Yes, I will meet you there." },
+              { id: "proposal", speakerId: "a", text: "Shall we meet in the common space after this?" },
+              { id: "agreement", speakerId: "b", text: "Yes, I will meet you there." },
             ],
           },
         },
         responseDigest: memoryHash("saved-native-plan"),
       };
+    assert.equal(plan.followThrough, true);
+    const { planAgreement: _agreement, ...unmarked } = proposal.proposal;
+    await assert.rejects(
+      repository().mutateAuthority(
+        (state) => service.handler.apply!(state, input, { ...proposal, proposal: unmarked }),
+        { memories: true },
+      ),
+      /each participant's marked agreement/,
+    );
+    assert.deepEqual((await repository().readAuthority({ memories: true })).residentPlans.plans, []);
     loseAcknowledgement = true;
     await assert.rejects(
       repository().mutateAuthority((state) => service.handler.apply!(state, input, proposal), { memories: true }),

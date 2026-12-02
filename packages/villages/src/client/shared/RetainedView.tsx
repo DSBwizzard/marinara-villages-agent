@@ -29,7 +29,7 @@ export function RetainedView({ active, children, label }: { active: boolean; chi
         role={label ? "region" : undefined}
         aria-label={label}
         onFocusCapture={(event) => {
-          focus.current = event.target;
+          if (!event.target.hasAttribute("data-skip-focus-restore")) focus.current = event.target;
         }}
       >
         {children}

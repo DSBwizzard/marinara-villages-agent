@@ -1,6 +1,6 @@
 # Scene response recovery
 
-New ordinary Scene replies use tagged prose and separate records for optional effects. Plain narration can stand on its own. When a proposed effect fails, the server can keep independent playable prose and withhold any lines that depend on the effect.
+New ordinary Scene replies use tagged prose and separate records for updates. An unknown update kind, an unreadable decision record, or a failed offer or Agenda decision holds the turn for Retry. The player keeps the original Say and Do parts. The game publishes the reply only after the decision passes its checks. A known optional Memory with bad evidence can still fail independently. Plain narration can stand on its own.
 
 Scene operations with a JSON contract still need one complete object and a normal finish. Bounded punctuation recovery runs before schema, source, witness, and effect validation. See [model JSON recovery](model-json-recovery.md).
 

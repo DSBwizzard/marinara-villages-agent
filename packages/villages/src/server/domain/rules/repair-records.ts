@@ -5,7 +5,6 @@ import { physicalRepairRecords, applyPhysicalRepair } from "./repair-physical.js
 import { placeRegistry, readNpc, findLocation, sceneActorIds } from "./places.js";
 import { assertDistinctNpcName } from "./npc-cast.js";
 import { cardCharacters, findCardCharacter } from "./visitors.js";
-import { projectRepairRecords, applyProjectRepair } from "./repair-projects.js";
 import { LETTER_FONTS } from "../../../shared/helpers/letter-fonts.js";
 import type { RepairBrowseItem, RepairField, RepairRecord, RepairRequest } from "../../../shared/contracts/repair.js";
 import type {
@@ -747,7 +746,7 @@ export function worldRepairRecords(
         { source: [], location: { kind, id: venue.id, zoneId: zone.id } },
       );
   }
-  records.push(...projectRepairRecords(state), ...visitorRepairRecords(state));
+  records.push(...visitorRepairRecords(state));
   records.push(
     ...physicalRepairRecords(state).map(({ location, ...record }) => ({
       ...record,
@@ -936,11 +935,7 @@ export function applyWorldRepair(state: VillageState, record: RepairRecord, requ
     });
     return;
   }
-  if (
-    applyPhysicalRepair(state, record, { ...request, values }, at) ||
-    applyProjectRepair(state, record, { ...request, values }, at)
-  )
-    return;
+  if (applyPhysicalRepair(state, record, { ...request, values }, at)) return;
   if (
     applyAccessRepair(state, record, { ...request, values }, at) ||
     applyHomeRepair(state, record, { ...request, values }, at) ||

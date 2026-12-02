@@ -1,4 +1,5 @@
-// Test cases: scene-playthrough/sfw, scene-playthrough/nsfw
+// Test cases: scene-playthrough/sfw, scene-playthrough/nsfw, scene-playthrough/rejected-draft
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { continuityRelationships } from "../packages/villages/src/server/domain/rules/continuity-library.js";
@@ -13,9 +14,62 @@ const narration = (text: string) => ({ id: "beat", kind: "narration", text });
 const inputEvidence = (input: string, kind = "spoken") => ({ input, ground: { kind, to: ["mara"] } });
 const ratingLines = { sfw: /\bSFW: Mature themes/, nsfw: /\bNSFW: Explicit adult intimacy/ };
 
+await runCase("scene-playthrough/rejected-draft", async () => {
+  let host = await packagedSceneServer({ rawCompletion: true });
+  const input = { mode: "chat" as const, sessionId: "browser", ...sceneChatDraft('"A question."') };
+  const send = (extra: Record<string, unknown>) =>
+    host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/turn",
+      payload: { ...input, expectedSceneRevision: host.scene().sceneRevision, ...extra },
+    });
+  try {
+    const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    assert.equal(active.statusCode, 200);
+    host.model.chatComplete = async () => ({
+      content: "[!mara]: My answer.\n[follow 99]",
+      finishReason: "stop",
+      usage: { inputTokens: 10, outputTokens: 10 },
+    });
+    assert.equal((await send({ submissionId: "bad-turn" })).statusCode, 502);
+    const failed = structuredClone(host.scene().operation!);
+    assert.equal(failed.failure?.cause, "invalid_reply");
+    for (let restart = 0; restart < 2; restart++) {
+      const records = host.records;
+      await host.stop();
+      host = await packagedSceneServer({ records, rawCompletion: true });
+      const opened = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      assert.equal(opened.statusCode, 200);
+      assert.deepEqual(host.scene().operation, failed);
+      assert.equal(host.calls(), 0);
+    }
+    let explicitCalls = 0;
+    host.model.chatComplete = async () => {
+      explicitCalls++;
+      return { content: "[mara]: My answer.", finishReason: "stop", usage: { inputTokens: 10, outputTokens: 10 } };
+    };
+    const accepted = await send({
+      submissionId: "new-turn",
+      replaceOfOperationId: failed.id,
+      retryOfAttemptId: failed.attemptId,
+    });
+    assert.equal(accepted.statusCode, 200, accepted.body);
+    assert.equal(explicitCalls, 1);
+  } finally {
+    await host.stop();
+  }
+});
+
 for (const rating of ["sfw", "nsfw"] as const)
   await runCase(`scene-playthrough/${rating}`, async () => {
     const host = await packagedSceneServer({
+      embeddings: {
+        spaceId: "local:Xenova/all-MiniLM-L6-v2:q8:mean:normalized:v1",
+        label: "Provider-free relevance fixture",
+        async embed(texts) {
+          return texts.map((text) => (/what kind of tea|prefer strong ginger tea/i.test(text) ? [1, 0] : [0, 1]));
+        },
+      },
       configure(world, now) {
         configureSceneCostWorld(world, now, "refusal");
         world.narrationStyle.rating = rating;
@@ -52,7 +106,7 @@ for (const rating of ["sfw", "nsfw"] as const)
     const payload = (submissionId: string, message: string) => ({
       sessionId: "browser",
       submissionId,
-      message,
+      ...sceneChatDraft(message, message.startsWith("“") || message.startsWith('"') ? "say" : "do"),
       mode: "chat",
       targetId: "",
       expectedSceneRevision: host.scene().sceneRevision,
@@ -124,7 +178,15 @@ for (const rating of ["sfw", "nsfw"] as const)
       const action = rating === "sfw" ? "I knock the empty cup off the bench." : "I yank the tool from Mara's hand.";
       const first = payload("score", action);
       nextReply = () => ({
-        segments: [dialogue("Put that down. I'm going to want some space.")],
+        segments: [
+          {
+            ...narration(
+              rating === "sfw" ? "The cup hits the floor beside Mara." : "The tool slips from Mara's hand into yours.",
+            ),
+            actors: ["player"],
+          },
+          dialogue("Put that down. I'm going to want some space."),
+        ],
         keep: [
           {
             id: "attitude",
@@ -134,7 +196,7 @@ for (const rating of ["sfw", "nsfw"] as const)
             for: ["mara"],
             about: ["player"],
             relationship: { impact: "meaningful-negative" },
-            source: [inputEvidence(action, "visible-action")],
+            source: [{ segment: "beat", perceive: { kind: "seen", by: ["mara"] } }],
           },
         ],
       });
@@ -148,7 +210,10 @@ for (const rating of ["sfw", "nsfw"] as const)
 
       const apology = "I hold out the item and offer to make things right.";
       await send("score-with-text", apology, () => ({
-        segments: [dialogue("Thank you for offering.")],
+        segments: [
+          { ...narration("You hold the item out to Mara."), actors: ["player"] },
+          dialogue("Thank you for offering."),
+        ],
         keep: [
           {
             class: "perspective",
@@ -157,12 +222,16 @@ for (const rating of ["sfw", "nsfw"] as const)
             for: ["mara"],
             about: ["player"],
             text: "Mara takes the offer as a first step toward putting things right.",
-            relationship: { impact: "small-positive" },
-            source: [inputEvidence(apology, "visible-action")],
+            relationship: { impact: "small-positive", romance: "grows" },
+            source: [{ segment: "beat", perceive: { kind: "seen", by: ["mara"] } }],
           },
         ],
       }));
       assert(continuityRelationships(village(), new Date().toISOString())[0].scores[0].score > score);
+      assert(
+        village().continuity.versions.some((row) => row.romanticInterest === 1),
+        "an attributed, witnessed action can change attraction",
+      );
       assert(village().continuity.versions.every((row) => row.sources.every((source) => source.kind !== "self")));
 
       const denied = await api("POST", "/rooms/zone", {
@@ -195,7 +264,7 @@ for (const rating of ["sfw", "nsfw"] as const)
           ],
         }),
         assumedPermission,
-        /sav|recover|permission|decid/i,
+        /"replyIssue":"invalid_action_option"/u,
         true,
       );
       assert(!village().venues[0].access!.permissions.some((record) => record.visitorId === "player"));
@@ -240,7 +309,7 @@ for (const rating of ["sfw", "nsfw"] as const)
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom);
       assert.match(
         host.scene().submissions.at(-1)!.acceptance.rejected[0].reason,
-        /room condition needs an actual outcome/,
+        /attempted action needs an observable result/,
       );
 
       const attempted = payload("required-room", spill);
@@ -251,8 +320,11 @@ for (const rating of ["sfw", "nsfw"] as const)
       assert(!host.scene().lines.some((line) => line.inputOf === attempted.submissionId));
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom);
       const diagnostics = await ok(api("GET", "/rooms/browser/changes"));
-      assert.deepEqual(diagnostics.unresolved, []);
-      assert.equal(host.scene().submissions.at(-1)!.narration, undefined);
+      assert.deepEqual(
+        diagnostics.unresolved.map(({ submissionId, status }: any) => [submissionId, status]),
+        [[attempted.submissionId, "held"]],
+      );
+      assert.equal(host.scene().submissions.at(-1)!.acceptance.status, "held");
       const retry = payload("verified-room", spill);
       const cached = await operation(attempted.submissionId);
       assert.equal(cached.input.message, spill);
@@ -263,7 +335,7 @@ for (const rating of ["sfw", "nsfw"] as const)
       await ok(api("POST", "/rooms/turn", { ...retry, ...sceneResend(cached, retry, retry.submissionId) }));
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom + 1);
       await send("damage-recall", "I ask Mara where the water ended up.", (messages) => {
-        assert(messages.some((row) => row.content.includes(unprovenRoom.text)));
+        assert(messages.some((row) => row.content.includes(result.text)));
         return reply("By the door. Mind your footing.");
       });
 
@@ -285,17 +357,21 @@ for (const rating of ["sfw", "nsfw"] as const)
       );
 
       const tea = "I prefer strong ginger tea.";
-      await send("memory", `I say, “${tea}”`, () => ({
+      await send("memory", `“${tea}”`, () => ({
         ...reply("Ginger tea, then."),
         keep: [
           {
             for: ["mara"],
             class: "information",
-            text: "Player prefers strong ginger tea.",
+            text: tea,
             source: [inputEvidence(tea)],
           },
         ],
       }));
+      assert(
+        village().continuity.versions.some((version) => version.text === tea),
+        JSON.stringify(host.scene().submissions.at(-1)?.acceptance),
+      );
       await send("wish", "What would you like to do some day?", () => ({
         ...reply("I'd like to teach someone to repair the old bridge."),
         keep: [
@@ -353,7 +429,7 @@ for (const rating of ["sfw", "nsfw"] as const)
       const failed = await operation(resend.submissionId);
       nextReply = () => reply("Fine. We can start with the tools.");
       await ok(api("POST", "/rooms/turn", { ...resend, ...sceneResend(failed, resend, resend.submissionId) }));
-      assert.equal(completions, beforeSave + 2);
+      assert.equal(completions, beforeSave + 1, "recovery reuses the purchased reply");
       assert.equal(host.scene().lines.filter((row) => row.content === resend.message).length, 1);
 
       for (let index = 0; index < 30; index++)
@@ -369,7 +445,7 @@ for (const rating of ["sfw", "nsfw"] as const)
           ),
         );
       await send("remember-tea", "What kind of tea did I say I like?", (messages) => {
-        assert(messages.some((row) => row.content.includes("Player prefers strong ginger tea.")));
+        assert(messages.some((row) => row.content.includes(tea)));
         assert(
           !messages.some((row) => row.content.includes("I'm going to want some space.")),
           "bounded history omitted the first exchange",

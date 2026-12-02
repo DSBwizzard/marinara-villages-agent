@@ -1,4 +1,5 @@
 // Test cases: scene-retry/refusal, scene-retry/repeated, scene-retry/shorter, scene-retry/failure, scene-retry/startup, scene-retry/continue-after-interruption, scene-retry/failure-race, scene-retry/settlement-ack, scene-retry/memory, scene-retry/wish, scene-retry/relationship, scene-retry/unrelated-place, scene-retry/unrelated-mail, scene-retry/unrelated-during-generation, scene-retry/history-changed, scene-retry/history-race, scene-retry/legacy, scene-retry/stale-token, scene-retry/inactive, scene-retry/attendance, scene-retry/offstage-attendance, scene-retry/malformed, scene-retry/native-alternate, scene-retry/duplicate, scene-retry/journal-village, scene-retry/journal-scene, scene-retry/lost-ack, scene-retry/cleanup, scene-retry/wish-follow, scene-retry/fitted-knowledge, scene-retry/missing-base, scene-retry/before-journal, scene-retry/checkpoint, scene-retry/appointment
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -99,7 +100,7 @@ async function fixture() {
     // This suite exercises the alternate-reply feature for existing saved requests.
     const submissionId = randomUUID();
     const attemptId = randomUUID();
-    const input = { message, mode: "chat", targetId: "" };
+    const input = { message, mode: "chat", targetId: "", composition: sceneChatDraft(message).composition };
     const existing = host.scene().operation;
     if (existing?.kind !== "retry" || existing.status !== "interrupted")
       editFixtureScene(host.records.get("villages-venue-visit-browser"), host.records, (saved) => {
@@ -297,7 +298,7 @@ await test("startup", async (f) => {
         sessionId: "browser",
         submissionId: randomUUID(),
         mode: "chat",
-        message: "Let's keep talking.",
+        ...sceneChatDraft("Let's keep talking."),
         expectedSceneRevision: scene.sceneRevision,
       },
     });
@@ -323,7 +324,7 @@ await test("continue-after-interruption", async (f) => {
       sessionId: "browser",
       submissionId: randomUUID(),
       mode: "chat",
-      message: '"Let us keep talking."',
+      ...sceneChatDraft('"Let us keep talking."'),
       expectedSceneRevision: unavailable.sceneRevision,
       ...invalid,
     });
@@ -566,16 +567,20 @@ await test("offstage-attendance", async (f) => {
   });
   const first = await f.send();
   assert.deepEqual(first.activeIds, ["mara"]);
-  const before = f.state().episodes.records.at(-1)!.actors;
+  const episode = f.state().episodes.records.at(-1)!;
+  const before = episode.actors;
   assert(before.some((actor) => actor.id === "bryn" && actor.zoneId === "exterior"));
-  const next = await f.retry(first, async () => {
+  f.responses.push(async () => {
     await f.repository.mutateAuthority((world) => {
       world.villagers.find((actor) => actor.characterId === "bryn")!.agenda!.activeDay!.blocks[0].venueId = "away";
     });
     return alternate;
   });
+  const alternateResult = await f.post("/retry", f.body(first));
+  assert.equal(alternateResult.statusCode, 409, alternateResult.body);
+  assert.match(alternateResult.body, /Scene changed/);
   assert.deepEqual(f.state().episodes.records.at(-1)!.actors, before);
-  assert(!JSON.stringify(next).includes("Bryn"));
+  assert.equal(f.latest().episodeId, episode.id);
 });
 for (const [name, reply] of [
   ["malformed", "{{ invalid"],
@@ -697,10 +702,10 @@ await test("wish-follow", async (f) => {
 await test("fitted-knowledge", async (f) => {
   await f.send(memory);
   const first = await f.send(refusal, "Mara, tell me about the ginger tea you keep in the mill.");
-  assert.match(f.prompts[1], /keeps ginger tea/);
+  assert.match(f.prompts[1], /keep(?:s)? ginger tea/);
   await f.retry(first);
   assert.equal(f.prompts[1], f.prompts[2]);
-  assert.equal(f.state().continuity.versions.filter((row) => row.text.includes("keeps ginger tea")).length, 2);
+  assert.equal(f.state().continuity.versions.filter((row) => /keep(?:s)? ginger tea/.test(row.text)).length, 2);
 });
 await test("missing-base", async (f) => {
   const first = await f.send();
@@ -765,31 +770,13 @@ await test("checkpoint", async (f) => {
 await test("appointment", async (f) => {
   const offer = "Let's look through maps here tomorrow from noon to one.";
   const date = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
-  const reply = {
-    segments: [
-      { ...alternate.segments[0], text: "Appointment offered.", offerAppointment: true, requires: ["resident-slot"] },
-    ],
-    keep: [
-      {
-        for: ["player", "mara"],
-        about: ["mara"],
-        id: "resident-slot",
-        class: "commitment",
-        text: "Look through maps at The Mill tomorrow from noon to one.",
-        offer: { proposer: "player", participants: ["player", "mara"] },
-        source: [
-          { input: offer, ground: { kind: "spoken", to: ["mara"] }, act: "offer" },
-          { segment: "said", act: "accept" },
-        ],
-        agenda: {
-          actorId: "mara",
-          kind: "offer",
-          activity: "Look through maps",
-          time: { date, startMinute: 720, endMinute: 780, venueId: "mill", zoneId: "common" },
-        },
-      },
-    ],
-  };
+  const reply = () =>
+    "[mara] [appointment]: " +
+    JSON.stringify({
+      activity: "Look through maps",
+      line: "Let's look through the maps tomorrow at noon, right here.",
+      time: { date, startMinute: 720, endMinute: 780, destination: 2 },
+    });
   const first = await f.send(refusal, offer);
   f.responses.push(reply);
   const blockedAlternate = await f.post("/retry", f.body(first));

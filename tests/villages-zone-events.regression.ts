@@ -55,6 +55,25 @@ const base = coerceSession({
   submissions: [],
 });
 const direct = zoneEventScene(base, venue);
+for (const speakerId of ["local", "near"]) {
+  const lines = routed(
+    [
+      { kind: "dialogue", speakerId, localPassage: true, text: '"Wait." That was his exact warning.' },
+      { kind: "dialogue", speakerId, text: "Hello there." },
+    ],
+    direct,
+  ).lines;
+  assert.equal(lines[0].kind, "narration");
+  assert.equal(lines[0].speakerId, "__venue_scene__");
+  assert.deepEqual(lines[0].heardBy, speakerId === "local" ? ["local", "player"] : ["near"]);
+  assert.equal(lines[0].performedBy, undefined);
+  assert.equal(lines[0].soundOnly, undefined);
+  assert.equal(
+    publicSceneResponse(lines).some((line) => line.content.includes("warning")),
+    speakerId === "local",
+  );
+  assert.ok(lines[1].heardBy.includes("player") && lines[1].heardBy.includes("near"));
+}
 const scene = zoneEventScene(base, venue, { targetId: "near", contactKind: "call" });
 scene.contactGeneration!.hearing = undefined;
 scene.contactGeneration!.actorIds!.push("far");
@@ -63,6 +82,24 @@ function routed(segments: unknown[], context = scene) {
   const reply = readNarrationReply({ segments }, context.contactGeneration!.actorIds!);
   return narrationLines(reply, context, "episode-zone-events", at, []);
 }
+for (const speakerId of ["local", "near"]) {
+  const lines = routed(
+    [
+      { id: "words", kind: "dialogue", speakerId, text: "Evening." },
+      { id: "gesture", kind: "narration", afterSpeech: "words", text: "A coat sleeve catches on the latch." },
+      { id: "more", kind: "dialogue", speakerId, text: "Sit down." },
+    ],
+    direct,
+  ).lines;
+  assert(lines[0].heardBy.includes("player") && lines[2].heardBy.includes("player"));
+  assert.deepEqual(lines[1].heardBy.toSorted(), speakerId === "local" ? ["local", "player"] : ["near"]);
+  assert.equal(lines[1].performedBy, undefined);
+  assert.equal(
+    publicSceneResponse(lines).some((line) => line.content.includes("coat sleeve")),
+    speakerId === "local",
+  );
+}
+assert.throws(() => routed([{ kind: "narration", afterSpeech: "missing", text: "A sleeve catches." }]));
 
 const chain = structuredClone(venue);
 chain.zones!.find((zone) => zone.id === "bedroom")!.connectedTo!.push("attic");
@@ -107,7 +144,11 @@ assert.equal(
 );
 const called = zoneEventScene(base, venue, { targetId: "near", contactKind: "call" });
 assert.equal(zoneEventScene(base, venue, { targetId: "near" }).contactGeneration!.doorwayVoiceIds, undefined);
-assert.deepEqual(direct.contactGeneration!.actorIds, ["local"], "Ordinary turns only offer the local cast");
+assert.deepEqual(
+  direct.contactGeneration!.actorIds,
+  ["local", "near"],
+  "Connected residents can answer in an ordinary voice",
+);
 assert.deepEqual(called.contactGeneration!.remoteIds, ["near"], "Direct contact admits the neighboring actor");
 assert.equal(direct.contactGeneration!.leadSpeakerId, undefined);
 assert.equal(zoneEventScene(base, venue, { targetId: "local" }).contactGeneration!.leadSpeakerId, "local");
@@ -118,6 +159,10 @@ const privateScene = {
   ...base,
   sceneAttendance: { ...base.sceneAttendance!, layout: captureSceneLayout(privateRoom) },
 };
+const privateCast = zoneEventScene(privateScene, privateRoom);
+assert(!privateCast.contactGeneration!.actorIds!.includes("near"));
+const fromNextDoor = routed([{ kind: "dialogue", speakerId: "local", text: "Is the kettle on?" }], privateCast);
+assert(fromNextDoor.lines[0].heardBy.includes("near"), "a private-room listener can hear without joining the cast");
 assert.deepEqual(
   zoneEventScene(privateScene, privateRoom, { targetId: "near", contactKind: "call" }).contactGeneration!
     .doorwayVoiceIds,
@@ -127,9 +172,9 @@ assert.deepEqual(
   zoneEventScene(base, venue, { contactKind: "call", zoneId: "hall" }).contactGeneration!.doorwayVoiceIds,
   ["near"],
 );
-assert.deepEqual(zoneEventScene(extended, chain, { targetId: "veryFar" }).contactGeneration!.remoteIds, []);
+assert.deepEqual(zoneEventScene(extended, chain, { targetId: "veryFar" }).contactGeneration!.remoteIds, ["near"]);
 const quiet = routed([{ kind: "dialogue", speakerId: "local", text: "Private local words." }], direct).lines[0];
-assert.deepEqual(quiet.heardBy, ["local", "player"]);
+assert.deepEqual(quiet.heardBy, ["local", "near", "player"]);
 assert.equal(quiet.soundOnly, undefined);
 const call = routed([{ kind: "dialogue", speakerId: "local", text: "Come here!", delivery: "shout" }], direct).lines[0];
 assert.deepEqual(call.heardBy, ["local", "near", "player"]);
@@ -161,8 +206,8 @@ const movedWords = narrationLines(
   undefined,
   { explicitSceneEvidence: true },
 ).lines[0];
-assert(!movedWords.heardBy.includes("player"));
-assert.equal(movedWords.contactHidden, true);
+assert(movedWords.heardBy.includes("player"));
+assert(!movedWords.contactHidden);
 
 for (const delivery of [undefined, "whisper", "shout"] as const) {
   for (const presentation of [undefined, "aside"] as const) {
@@ -267,6 +312,6 @@ assert.equal(
   zoneEventScene(crowded, venue, { targetId: "offstage7", contactKind: "call" }).contactGeneration!.remoteIds[0],
   "offstage7",
 );
-const broadcast = routed([{ kind: "dialogue", speakerId: "local", text: "Watch out!", delivery: "shout" }], bounded);
+const broadcast = routed([{ kind: "dialogue", speakerId: "local", text: "Can you hear me?" }], bounded);
 assert.equal(broadcast.lines[0].heardBy.length, 15, "cast limits never limit delivery");
 console.log("Zone event routing, private witnesses and captured movement passed.");

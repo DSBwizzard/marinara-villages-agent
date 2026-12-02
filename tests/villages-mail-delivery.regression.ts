@@ -43,7 +43,7 @@ const at = "2026-11-09T12:00:00.000Z",
   later = "2026-11-09T13:00:00.000Z",
   terms =
     "Visit the fair together on Saturday, only if Delia comes and the north path is open. Nobody must cancel work. 🌿";
-function fixture() {
+function fixture(incomingText?: string) {
   const state = { ...defaultVillageState(), seed: "world", setupAt: at };
   state.villagers = [
     { characterId: "mara", incarnation: "one", cardSnapshot: { name: "Mara" } },
@@ -55,7 +55,9 @@ function fixture() {
     at,
     from: { id: player.id, incarnation: player.incarnation },
     to: { id: mara.id, incarnation: mara.incarnation },
-    text: "Would you visit the fair with me on Saturday, only if Delia comes and the north path is open? Neither of us should cancel work.",
+    text:
+      incomingText ??
+      "Would you visit the fair with me on Saturday, only if Delia comes and the north path is open? Neither of us should cancel work.",
     requestId: "request",
   };
   state.mailbox = queueMailboxLetter(state.mailbox, state.seed, incoming, incoming.requestId, incoming.text);
@@ -106,15 +108,16 @@ await runCase("mail-delivery/shared-offer", () => {
   acceptMailExchange(f.state, f.exchange, at);
   assert.equal(f.state.continuity.records.length, 1, "one complete meaning crosses both letters and knowledge scopes");
   assert.equal(f.rows()[0].offer?.state, "offered", "unread acceptance cannot teach the player");
-  assert.equal(f.rows(f.mara)[0].offer?.state, "accepted");
+  assert.equal(f.rows(f.mara)[0].offer?.state, "offered");
   assert.equal(f.state.episodes.records.length, 3);
   assert(f.state.episodes.records.every((episode) => !episode.sceneId && episode.segments.length === 0));
   assert.equal(f.state.mailbox.messages[f.exchange.incoming.id].text, f.exchange.incoming.text);
   f.cold();
   readDeliveredLetter(f.state, f.exchange.incoming.id + ":reply", later);
   f.cold();
-  assert.equal(f.rows()[0].offer?.state, "accepted");
-  assert.equal(f.rows()[0].version.text, terms);
+  assert.equal(f.rows()[0].offer?.state, "offered");
+  assert.equal(f.rows()[0].version.text, f.exchange.incoming.text);
+  assert(f.rows()[0].offer?.contributions.some((event) => event.act === "accept"));
   assert.equal(f.state.continuity.records[0].offer!.events.length, 2);
   const before = structuredClone(f.state);
   readDeliveredLetter(f.state, f.exchange.incoming.id + ":reply", later);
@@ -151,7 +154,7 @@ await runCase("mail-delivery/recovery-time", () => {
     "the frozen reading proof is unchanged",
   );
   recovered.cold();
-  assert.equal(recovered.rows()[0].offer?.state, "accepted");
+  assert.equal(recovered.rows()[0].offer?.state, "offered");
 });
 
 await runCase("mail-delivery/frozen-reading", () => {
@@ -190,7 +193,7 @@ await runCase("mail-delivery/frozen-reading", () => {
   readDeliveredLetter(g.state, g.exchange.incoming.id + ":reply", later);
   assert.equal(
     g.rows()[0].offer?.state,
-    "accepted",
+    "offered",
     "an old author's original writing remains readable after replacement",
   );
   assert.equal(g.rows(continuityActor(g.state, "mara")!).length, 0);
@@ -227,7 +230,7 @@ await runCase("mail-delivery/rollback", () => {
   readDeliveredLetter(f.state, f.exchange.incoming.id + ":reply", later);
   assert.equal(
     f.rows()[0].offer?.state,
-    "accepted",
+    "offered",
     "independent malformed learning does not destroy supported fiction",
   );
 });
@@ -255,7 +258,14 @@ await runCase("mail-delivery/private-context", () => {
     "private-note",
   );
   assert.equal(acceptMailContinuity(f.state, publication, at).held, false);
-  const next = captureContinuityContext(f.state, ["player", "mara"], "private draft", at),
+  const next = captureContinuityContext(
+      f.state,
+      ["player", "mara"],
+      "something I wrote without sending",
+      at,
+      undefined,
+      (text) => Number(text.includes("private draft")),
+    ),
     outgoing = { id: "generated", at, from: f.exchange.incoming.to, to: f.exchange.incoming.from },
     generated = mailStagePublication(
       next,
@@ -534,7 +544,7 @@ await runCase("mail-delivery/group-context-fences", () => {
 
 await runCase("mail-delivery/unfitted-head", () => {
   for (const viaReply of [false, true]) {
-    const f = fixture();
+    const f = fixture("The blue kettle belongs on the shelf.");
     acceptMailExchange(
       f.state,
       {
@@ -559,7 +569,7 @@ await runCase("mail-delivery/unfitted-head", () => {
         mailStagePublication(
           capture,
           privateMail,
-          "I now prefer a different place.",
+          "I privately prefer the red kettle by the door.",
           "written",
           [
             {
@@ -662,6 +672,8 @@ await runCase("mail-delivery/history-provenance", () => {
   const f = fixture(),
     thought = scene(f, "private-narration"),
     text = "I hope to learn weaving privately.";
+  const old = "2026-10-01T12:00:00.000Z";
+  thought.acceptedAt = thought.capturedAt = old;
   thought.segments = [
     {
       id: "thought",
@@ -670,7 +682,7 @@ await runCase("mail-delivery/history-provenance", () => {
       name: "Narration",
       kind: "narration",
       content: text,
-      at,
+      at: old,
       heardBy: ["mara"],
       zoneId: "parlor",
     },
@@ -694,7 +706,7 @@ await runCase("mail-delivery/history-provenance", () => {
       seed: f.state.seed,
       episodeId: thought.id,
       operationId: thought.operationId,
-      at,
+      at: old,
       actors: thought.actors,
       sources: [source],
       supplied: [],

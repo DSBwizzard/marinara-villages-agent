@@ -230,20 +230,21 @@ console.log(
   const history = zoneEventScene({ ...moved, id: "earlier-visit", lines: [], contactGeneration: undefined }, venue);
   history.continuity = captureSceneContinuity(world, history, Date.parse(at));
   const witnessed = "Moonflower tea tastes bitter to me.";
-  const submitted = witnessed + " I privately think about my favorite blend.";
+  const submitted = `"${witnessed}" I privately think about my favorite blend.`;
   const context = narrationContinuityContext(world, history, venue, "earlier-turn", submitted, at);
   const readset = fittedNarrationReadset(
     world,
     context,
     context.parts.map((part) => part.block.evidenceId!),
   );
+  readset.source.composition = [{ kind: "say", end: submitted.length }];
   const raw = {
     segments: [{ kind: "dialogue", speakerId: "mari", text: "I'll steep the next pot differently." }],
     keep: [
       {
         for: ["mari"],
         class: "information",
-        text: "The player says moonflower tea tastes bitter.",
+        text: witnessed,
         source: [{ input: witnessed, ground: { kind: "spoken", to: ["mari"] } }],
       },
     ],
@@ -251,10 +252,28 @@ console.log(
   const accepted = acceptNarration(world, { raw, readset, responseDigest: memoryHash(raw) }, "earlier-submission", at);
   assert.equal(accepted.held, false, JSON.stringify(accepted.rejected));
   const before = memoryHash(world.episodes);
-  const fact = await currentScenePrompt(world, card, "chat", "Was the moonflower tea bitter to me?", scene);
-  assert(fact.includes("The player says moonflower tea tastes bitter."));
+  const rankRecall: NonNullable<Parameters<typeof currentScenePrompt>[6]> = async (_query, build) =>
+    build((text) => Number(text.includes(witnessed)));
+  const fact = await currentScenePrompt(
+    world,
+    card,
+    "chat",
+    "Was the moonflower tea bitter to me?",
+    scene,
+    undefined,
+    rankRecall,
+  );
+  assert(fact.includes(witnessed));
   assert(!fact.includes(submitted));
-  const prompt = await currentScenePrompt(world, card, "chat", "Quote what I said about moonflower tea.", scene);
+  const prompt = await currentScenePrompt(
+    world,
+    card,
+    "chat",
+    "Quote what I said about moonflower tea.",
+    scene,
+    undefined,
+    rankRecall,
+  );
   const interaction = scenePromptPacket(prompt, "interaction").interaction;
   assert.equal(interaction.gmPrivateInput, undefined);
   assert.equal(interaction.inputWithheld, true);

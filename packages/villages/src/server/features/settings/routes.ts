@@ -232,7 +232,7 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
       const body = request.body ?? {};
       if (body.venues !== undefined || body.setting !== undefined)
         throw badRequest(
-          "Use Founding to define the starting community, Projects for physical changes, or REPAIR to correct saved facts.",
+          "Use Founding to define the starting community, gameplay for physical changes, or REPAIR to correct saved facts.",
         );
       if (body.townMapImage !== undefined || body.townMapView !== undefined)
         throw conflict("Edit the village map in World Configuration.");
@@ -256,9 +256,7 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
       }
       if (body.worldName !== undefined) snapshot = await setVillageWorldName(body.worldName);
       if (body.setting !== undefined)
-        throw badRequest(
-          "Use REPAIR to correct the local geography. Physical changes belong to gameplay and Projects.",
-        );
+        throw badRequest("Use REPAIR to correct the local geography. Physical changes belong to gameplay.");
       if (body.backgroundPace !== undefined) snapshot = await setVillageBackgroundPace(body.backgroundPace);
       if (body.narrativeConsequence !== undefined)
         snapshot = await setVillageNarrativeConsequence(body.narrativeConsequence);

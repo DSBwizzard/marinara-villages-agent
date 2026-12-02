@@ -78,6 +78,8 @@ await withBrowser(browser, async () => {
         },
       ];
       let turns = 0;
+      let offerPending = count === 1;
+      let appointmentPending = count === 2;
       await page.route("**/api/villages**", async (route) => {
         const path = new URL(route.request().url()).pathname;
         let value = fixture;
@@ -92,7 +94,33 @@ await withBrowser(browser, async () => {
             recovery: [],
             recoveryTotal: 0,
           };
-        else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
+        else if (path.endsWith("/rooms/" + session.id + "/offers")) {
+          if (route.request().method() === "POST") {
+            assert.deepEqual(route.request().postDataJSON(), { token: "offer-token", act: "accept" });
+            offerPending = false;
+          }
+          value = {
+            appointments: appointmentPending
+              ? [
+                  {
+                    id: "tea",
+                    actorId: "mara",
+                    name: "Mara",
+                    token: "tea-token",
+                    terms: "Tea, tomorrow at 13:00, The Mill",
+                  },
+                ]
+              : [],
+            offers: offerPending
+              ? [{ token: "offer-token", terms: "Borrow the brass key until morning.", canWithdraw: false }]
+              : [],
+          };
+        } else if (path.endsWith("/agendas/mara/appointments")) {
+          assert.equal(route.request().method(), "POST");
+          assert.deepEqual(route.request().postDataJSON(), { token: "tea-token" });
+          appointmentPending = false;
+          value = { confirmed: [{ id: "tea" }] };
+        } else if (path.endsWith("/rooms/archive")) value = { visits: [], total: 0 };
         else if (path.endsWith("/rooms/" + session.id + "/history")) {
           assert.equal(new URL(route.request().url()).searchParams.get("scope"), fixture.worldScope);
           value = {
@@ -157,9 +185,28 @@ await withBrowser(browser, async () => {
       const dock = page.locator(`.${tag}-chat-vn`);
       const compactDock = await dock.boundingBox();
       const images = page.locator(`.${tag}-chat-cast-person > img`);
-      while (await page.getByRole("button", { name: "Next paragraph", exact: true }).isEnabled())
+      const appointment = page.getByRole("region", { name: "Appointment", exact: true });
+      if (count === 2) await expect(appointment).toHaveCount(0);
+      while (
+        (await page.getByRole("button", { name: "Next paragraph", exact: true }).isVisible()) &&
+        (await page.getByRole("button", { name: "Next paragraph", exact: true }).isEnabled())
+      )
         await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
       await expect(composer).toBeVisible();
+      if (count === 2) {
+        await expect(appointment).toContainText("Tea, tomorrow at 13:00, The Mill");
+        await appointment.getByRole("button", { name: "Confirm appointment" }).click();
+        await expect(page.getByRole("status").filter({ hasText: "Appointment confirmed with Mara." })).toBeVisible();
+        await expect(appointment).toHaveCount(0);
+        assert.equal(turns, 0);
+      }
+      if (count === 1) {
+        const offer = page.getByRole("region", { name: "Offer", exact: true });
+        await expect(offer).toContainText("Borrow the brass key until morning.");
+        await offer.getByRole("button", { name: "Accept", exact: true }).click();
+        await expect(offer).toHaveCount(0);
+        assert.equal(turns, 0);
+      }
       await expect(page.locator(".mari-home-browser-chrome")).toBeHidden();
       await expect(page.locator(`.${tag}-chat-vn-portrait`)).toBeVisible();
       await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height);
@@ -222,33 +269,33 @@ await withBrowser(browser, async () => {
       if (count === 1) await page.screenshot({ path: `artifacts/transcript-controls-${width}x${height}.png` });
       await page.getByRole("button", { name: "Close Transcript", exact: true }).click();
       await expect(send).toBeEnabled();
-      await expect(composer).toHaveValue("Tea sounds perfect.");
+      await expect(composer).toHaveText("Tea sounds perfect.");
       await page.getByRole("button", { name: "Venue actions" }).click();
       await expect(page.getByRole("menuitem", { name: "Hide dialogue", exact: true })).toHaveCount(0);
       await expect(page.getByRole("menuitem", { name: "Settings", exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Venue actions" }).click();
-      await expect(composer).toHaveValue("Tea sounds perfect.");
+      await expect(composer).toHaveText("Tea sounds perfect.");
       await page.getByRole("button", { name: "Venue actions" }).click();
       for (const action of ["Retry Turn", "Conclude"])
         await expect(page.getByRole("menuitem", { name: action, exact: true })).toBeVisible();
       await expect(page.getByRole("menuitemradio")).toHaveCount(0);
       await expect(page.getByRole("menuitem", { name: /^(Contact|Fulfill|Knock \/ Call)$/u })).toHaveCount(0);
-      await expect(page.getByRole("menuitem", { name: "Projects", exact: true })).toBeVisible();
-      await expect(page.getByRole("menuitem", { name: "Proposals", exact: true })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: "Projects", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("menuitem", { name: "Housing Requests", exact: true })).toBeVisible();
       await expect(page.getByRole("menuitem", { name: "View Mailbox" })).toHaveCount(1);
       assert.equal(await dock.getByRole("button", { name: /Mailbox|Projects|Proposals/ }).count(), 0);
       await expect(page.getByRole("menuitem").first()).toHaveAttribute("aria-label", "Settings");
-      await expect(page.getByRole("menuitem")).toHaveCount(8);
+      await expect(page.getByRole("menuitem")).toHaveCount(7);
       await expect(page.getByRole("menuitem", { name: "Scene settings" })).toHaveCount(0);
       await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
       await expect(page.locator("." + tag + "-room-screen")).toBeHidden();
       await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
       await expect(page.getByRole("checkbox", { name: "Send on Enter", exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
-      await expect(composer).toHaveValue("Tea sounds perfect.");
+      await expect(composer).toHaveText("Tea sounds perfect.");
 
       await page.getByRole("button", { name: "Venue actions" }).click();
-      const draftBeforeVenue = await composer.inputValue();
+      const draftBeforeVenue = await composer.textContent();
       await page.getByRole("menuitem", { name: "View Venue", exact: true }).click();
       const venueProfile = page.locator("." + tag + "-venue-profile");
       await expect(venueProfile).toBeVisible();
@@ -260,7 +307,7 @@ await withBrowser(browser, async () => {
         await expect(venueProfile).toBeVisible();
       }
       await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
-      await expect(composer).toHaveValue(draftBeforeVenue);
+      await expect(composer).toHaveText(draftBeforeVenue);
       {
         await page.getByRole("button", { name: "Venue actions" }).click();
         await page.getByRole("menuitem", { name: "View Mailbox" }).click();
@@ -269,13 +316,13 @@ await withBrowser(browser, async () => {
         await mailbox.getByRole("button", { name: "Close Mailbox", exact: true }).click();
       }
 
-      for (const menu of ["Projects", "Proposals"]) {
+      for (const menu of ["Housing Requests"]) {
         await page.getByRole("button", { name: "Venue actions" }).click();
         await page.getByRole("menuitem", { name: menu, exact: true }).click();
         await expect(page.locator("." + tag + "-room-screen")).toBeHidden();
         await expect(page.locator("." + tag + "-home")).toHaveCount(0);
         await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
-        await expect(composer).toHaveValue(draftBeforeVenue);
+        await expect(composer).toHaveText(draftBeforeVenue);
       }
 
       for (const [key, label] of [
@@ -285,13 +332,13 @@ await withBrowser(browser, async () => {
         ["advanced", "Advanced"],
       ]) {
         await page.getByRole("button", { name: "Venue actions" }).click();
-        await page.getByRole("menuitem", { name: "Proposals", exact: true }).click();
+        await page.getByRole("menuitem", { name: "Housing Requests", exact: true }).click();
         if (mobile) await page.getByRole("combobox", { name: "Section" }).selectOption(key);
         else await page.getByRole("button", { name: label, exact: true }).click();
         if (mobile && key === "general") await expect(page.getByRole("combobox", { name: "Section" })).toHaveValue(key);
         else await expect(page.getByRole("heading", { name: label, level: 1 })).toBeVisible();
         await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
-        await expect(composer).toHaveValue(draftBeforeVenue);
+        await expect(composer).toHaveText(draftBeforeVenue);
       }
 
       if (mobile) {
@@ -354,7 +401,7 @@ await withBrowser(browser, async () => {
           if (resizesLayout) await page.setViewportSize({ width, height });
           await expect(host).not.toHaveAttribute("data-scene-keyboard", "");
           await expect.poll(() => host.evaluate((el) => el.clientHeight)).toBe(height);
-          await expect(composer).toHaveValue("Keyboard draft");
+          await expect(composer).toHaveText("Keyboard draft");
         }
         // Panning that preserves the visible bottom also preserves the keyboard layout.
         await page.evaluate(
@@ -413,9 +460,12 @@ await withBrowser(browser, async () => {
       await expect.poll(() => turns).toBe(1);
       await expect(page.getByRole("region", { name: "Current paragraph" })).toBeVisible();
 
-      while (await page.getByRole("button", { name: "Next paragraph", exact: true }).isEnabled())
+      while (
+        (await page.getByRole("button", { name: "Next paragraph", exact: true }).isVisible()) &&
+        (await page.getByRole("button", { name: "Next paragraph", exact: true }).isEnabled())
+      )
         await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
-      await expect(composer).toHaveValue("");
+      await expect(composer).toHaveText("");
       assert.equal(turns, 1);
       if (count === 4) {
         await host.evaluate((el) => {

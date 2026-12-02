@@ -60,11 +60,11 @@ Reads, polling, notices, diagnostics and storage retries do not authorize paid d
 
 Engine document writes are buffered, without a package-visible durable flush barrier. A hard crash can lose recently acknowledged claims or responses. Recovery records improve normal-operation replay; they do not provide crash-proof billing deduplication.
 
-Common continuity supplies the ordered current room account. Scene changes replace or retire only the affected fitted entries and preserve unrelated entries. Witnessed nonstructural decoration, rearrangement, repair and plausible damage use common keeps. Structural changes use native Projects. A visited existing Place becomes eligible for Venue mechanics through explicit admission. Native world, artwork, preparation and repair operations retain their scoped authority, revisions and receipts. See [Places](places.md) and [Memories](memories-core.md).
+Common continuity supplies the ordered current room account. Scene changes replace or retire only the affected fitted entries and preserve unrelated entries. Witnessed nonstructural decoration, rearrangement, repair and plausible damage use common keeps. A visited existing Place becomes eligible for Venue mechanics through explicit admission. Native world, artwork, preparation and repair operations retain their scoped authority, revisions and receipts. See [Places](places.md) and [Memories](memories-core.md).
 
 Saved-data changes require an explicit format decision and preservation of existing storage.
 
-The current build requires a fresh format-20 Village. Unsupported formats are rejected before recovery or provider dispatch and their bytes remain untouched. Older saves stay in their independent storage with their matching runtime. Billing evidence, unknown outcomes, explicit pauses and recovery holds retain their protections.
+The current build requires a fresh format-20 Village. It rejects unsupported formats and saves that still include retired Projects. Older saves stay in their independent storage with their matching runtime. Billing evidence, unknown outcomes, explicit pauses and recovery holds retain their protections.
 
 ### Recovery disposition
 
@@ -129,7 +129,7 @@ Fresh ordinary chat and contact keep the provider reply in memory and recover fr
 
 Full work admission covers page allocation through the Scene CAS. A drained cleanup therefore sees either a complete native owner or abandoned, unowned pages; this path needs no separate publication-intent record. Cache entries alone cannot establish ownership or publish missing dependencies. Checkpoint and cleanup passes validate each shared block once, including canonical line shape, counts, duplicate IDs and cast dependencies, under separate proposed-write overlays. Retirement validates the authored source before logical coercion. Submissions and model context construction remain separate costs; transcript sharing alone does not bound a complete Scene request or all Scene persistence.
 
-Departure captures store detached native facts and the captured continuity and Episode revisions in the exact Village scope. Calendar, resident, narrative and Project projections use the captured facts. Reconciliation checks the retained revision fences. Restoration discards the active absence capture, while retained checkpoints keep their saved capture and its history dependencies.
+Departure captures store detached native facts and the captured continuity and Episode revisions in the exact Village scope. Calendar, resident and narrative projections use the captured facts. Reconciliation checks the retained revision fences. Restoration discards the active absence capture, while retained checkpoints keep their saved capture and its history dependencies.
 
 Resident catch-up inputs and capture fences use comparison fingerprints in the full world namespace. Fingerprints own no data. Missing context cannot authorize resident work. Social encounters and meeting history have no automatic lifetime limit.
 

@@ -1,13 +1,12 @@
 import { assertWorkSchedules } from "./venue-work.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
 import { placeRegistry, sceneActorIds } from "./places.js";
-import { projectAgendaReservations } from "./project-focus.js";
+import { refreshAgendaReservations } from "./agenda-reservations.js";
 import { reconcileSocialPlans } from "./social-rules.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 
-import { refreshProjectAgreements } from "./project-lifecycle-rules.js";
 import { initializeVenueAccess, reconcileVenueAccess } from "./venue-access.js";
-import { assertVillageVenueCapacity, villageVenueUsage } from "./venue-capacity.js";
+import { assertVillageVenueCapacity } from "./venue-capacity.js";
 import { synchronizeVenueZones } from "./venue-zones.js";
 import { randomVillageSeed } from "./village-clock.js";
 
@@ -27,19 +26,11 @@ export function normalizeVillageMutation(
       world.venues
         .filter((venue) => venue.presentation.mapId === id)
         .map((venue) => [venue.id, venue.presentation.x, venue.presentation.y]),
-      world.projects
-        .filter(
-          (project) =>
-            project.kind === "new-venue" &&
-            !["complete", "cancelled"].includes(project.status) &&
-            project.venueDraft?.position.mapId === id,
-        )
-        .map((project) => [project.id, project.venueDraft!.position.x, project.venueDraft!.position.y]),
     ]);
   const previousMaps = new Map(
     state.maps.map((map) => [map.id, { revision: map.revision, key: placementKey(state, map.id) }]),
   );
-  const previousCapacity = villageVenueUsage(state);
+  const previousCapacity = state.venues.length;
   mutate(state);
   for (const map of state.maps) {
     const prior = previousMaps.get(map.id);
@@ -50,8 +41,8 @@ export function normalizeVillageMutation(
     if (prior && venue.presentation.mapId !== prior.presentation.mapId)
       throw new Error("Moving an existing Venue between maps is not supported.");
   }
-  const capacity = villageVenueUsage(state);
-  if (capacity.total > previousCapacity.total) assertVillageVenueCapacity(state);
+  const capacity = state.venues.length;
+  if (capacity > previousCapacity) assertVillageVenueCapacity(state);
   const semanticAccess = (entry: VillageVenue) =>
     JSON.stringify({
       managers: entry.access?.managerIds,
@@ -117,7 +108,6 @@ export function normalizeVillageMutation(
       state.worldPlaces.revision++;
     }
   }
-  refreshProjectAgreements(state);
   reconcileSocialPlans(
     state,
     new ZonedDate(sources.now(), state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
@@ -126,7 +116,7 @@ export function normalizeVillageMutation(
     state.venues,
     state.villagers.map((row) => row.characterId),
   );
-  projectAgendaReservations(state);
+  refreshAgendaReservations(state);
   if (state.foundedAt.length === 0) state.foundedAt = sources.now().toISOString();
   if (state.seed.length === 0) state.seed = sources.seed();
 }

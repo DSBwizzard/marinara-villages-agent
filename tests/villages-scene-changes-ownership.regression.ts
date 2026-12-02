@@ -163,15 +163,22 @@ function fixture(owner: string) {
   assert.doesNotMatch(JSON.stringify(changes.unresolved[0].diagnostic), /effects|private-key/);
 }
 
-{
+for (const [reason, code, field = "source"] of [
+  ["private state needs its owner's evidence", "missing_private_state_evidence"],
+  ["relationship change needs a current experienced event", "missing_relationship_event"],
+  [
+    "relationship change needs a current villager-owned perspective about one person",
+    "invalid_relationship_record",
+    "relationship",
+  ],
+  ["romantic interest needs the owner to witness this interaction", "unwitnessed_relationship_interaction"],
+  ["the submission has no such spoken line", "unknown_spoken_line"],
+  ["relationship scores require eligible actors", "ineligible_relationship_actor", "relationship"],
+]) {
   const f = fixture("seed");
-  f.scene.submissions[1].acceptance.rejected = [
-    { id: "memory", reason: "Memory: private state needs its owner's evidence" },
-  ];
+  f.scene.submissions[1].acceptance.rejected = [{ id: "memory", reason: "Memory: " + reason }];
   const changes = await f.service.readSceneChanges("same");
-  assert.deepEqual(changes.unresolved[0].diagnostic?.checks, [
-    { code: "missing_private_state_evidence", path: ["source"] },
-  ]);
+  assert.deepEqual(changes.unresolved[0].diagnostic?.checks, [{ code, path: [field] }]);
 }
 
 {

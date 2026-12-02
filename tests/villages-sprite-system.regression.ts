@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { sceneFixtureText } from "./helpers/tagged-scene.fixture.js";
 import { selectSpriteImage } from "../packages/villages/src/client/features/scenes/villages-sprite-stage.js";
 import { readEffectiveVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import { readNarrationSubmission } from "../packages/villages/src/server/domain/decoding/narration-submission.js";
@@ -244,14 +245,14 @@ const writer = createSceneWriting({
     const prompt = messages.map(({ content }) => content).join("\n");
     assert.match(prompt, /Leave their next choice open/u);
     assert.doesNotMatch(prompt, /about 2,000 characters|several substantial exchanges/u);
-    assert.match(prompt, /Optional staging\b/u);
+    assert.match(prompt, /\[cue\]: \{"staging":/u);
     assert.doesNotMatch(prompt, /commands array|Native changes use commands|roomKeeps:\[/u);
     const catalog = scenePromptPacket(prompt, "calendar").presentation;
     assert(catalog.sprites[0].expressions.includes('"name":"smile"'));
     assert(catalog.sprites[0].expressions.includes('"name":"smile_pajamas"'));
     assert.deepEqual(catalog.state.a, { expression: side, look: { target: "villager", characterId: "b" } });
     assert.doesNotMatch(JSON.stringify(catalog), /original\.png|render\.png|front_a|Smile_01|remote/);
-    return { finishReason: "stop", content: JSON.stringify(raw) };
+    return { finishReason: "stop", content: sceneFixtureText(messages, JSON.stringify(raw)) };
   },
   rejectVenueCompletion: () => assert.fail("Optional presentation cannot reject purchased Scene prose"),
   measurePipeline: async (_label: string, _metadata: unknown, work: () => Promise<unknown>) => work(),
@@ -299,7 +300,7 @@ assert.deepEqual(
   [{ characterId: "a", expression: side }],
   "Offstage or foreign cues cannot select outside the assigned expression pool",
 );
-assert.deepEqual(lines[2].heardBy, ["a", "b", "player"]);
+assert.deepEqual(lines[2].heardBy, ["a", "b", "remote", "player"]);
 assert.deepEqual(lines[3].physicalIdsAfter, ["a"]);
 assert(
   [first, second, side].includes(lines[4].staging![0].expression!),

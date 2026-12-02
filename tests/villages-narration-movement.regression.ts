@@ -2,7 +2,7 @@ import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 // Test cases: narration-movement/player, narration-movement/resident, narration-movement/authority, narration-movement/capacity, narration-movement/independent, narration-movement/recovery, narration-movement/private-destination, narration-movement/two-turns, narration-movement/group-request, narration-movement/departure, narration-movement/calendar-allow, narration-movement/calendar-deny, narration-movement/calendar-group, narration-movement/calendar-replay, narration-movement/calendar-context, narration-movement/calendar-operations
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
-import { fixture as projectFixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture as residentWorldFixture } from "./fixtures/villages-resident-world.fixture.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import { readAcceptedEpisode } from "../packages/villages/src/server/domain/decoding/episode-codec.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
@@ -36,7 +36,7 @@ import { accessExits } from "../packages/villages/src/server/domain/rules/scene-
 const at = "2026-11-09T21:00:00.000Z",
   input = "I walk to the garden.";
 function fixture(full = false, message = input, configure?: (state: VillageState) => string | void) {
-  const state = projectFixture().state(),
+  const state = residentWorldFixture().state(),
     venue = state.venues[0];
   if (full)
     for (const id of ["d", "e", "f"])
@@ -454,9 +454,9 @@ await runCase("narration-movement/player", () => {
     result = f.accept();
   assert.equal(result.held, false, JSON.stringify(result.rejected));
   const episode = result.episode!;
-  assert(!episode.segments[0].heardBy.includes("c"));
+  assert(episode.segments[0].heardBy.includes("c"));
   assert(episode.segments[2].heardBy.includes("player"));
-  assert(!episode.segments[2].heardBy.includes("b"));
+  assert(episode.segments[2].heardBy.includes("b"));
   assert.equal(episode.commandReceipts[0].movement!.from, "common");
   assert.equal(episode.commandReceipts[0].movement!.zoneId, "garden");
   const scene = structuredClone(f.scene);
@@ -481,7 +481,7 @@ await runCase("narration-movement/resident", () => {
   f.raw.commands = [{ id: "move", type: "move", who: "a", to: "garden", at: "cross", source: [f.cross] }];
   const result = f.accept();
   assert.equal(result.held, false, JSON.stringify(result.rejected));
-  assert(!result.episode!.segments[1].heardBy.includes("player"));
+  assert(result.episode!.segments[1].heardBy.includes("player"));
   assert.equal(result.episode!.segments[1].soundOnly, undefined);
   const scene = structuredClone(f.scene);
   applyAcceptedSceneDelta(scene, result.episode!);

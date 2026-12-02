@@ -98,7 +98,7 @@ const pages = [
   ["World Configuration", "village"],
   ["Visual Settings", "visual"],
   ["Advanced", "advanced"],
-  ["Venue Requests", "venueRequests"],
+  ["Housing Requests", "housingRequests"],
   ["Debug", "progress"],
 ];
 
@@ -333,7 +333,7 @@ await withBrowser(browser, async () => {
         if (mobile) await expect(picker).toHaveValue("village");
         await page
           .getByRole("navigation", { name: "Village navigation" })
-          .getByRole("button", { name: "Projects", exact: true })
+          .getByRole("button", { name: "People", exact: true })
           .click();
         await page
           .getByRole("dialog", { name: "Confirm", exact: true })
@@ -346,7 +346,7 @@ await withBrowser(browser, async () => {
         await expect(
           page
             .getByRole("navigation", { name: "Village navigation" })
-            .getByRole("button", { name: "Projects", exact: true }),
+            .getByRole("button", { name: "People", exact: true }),
         ).toBeDisabled();
         await fulfill(heldMapSave, { json: snapshot });
         holdMapSave = false;
@@ -371,11 +371,11 @@ await withBrowser(browser, async () => {
         progressFails = true;
         await page
           .getByRole("navigation", { name: "Village navigation" })
-          .getByRole("button", { name: "Projects" })
+          .getByRole("button", { name: "People" })
           .click();
         await page
-          .getByRole("navigation", { name: "Village navigation" })
-          .getByRole("button", { name: "Settings", exact: true })
+          .getByRole("navigation", { name: mobile ? "Village exploration" : "Village navigation" })
+          .getByRole("button", { name: mobile ? "More" : "Settings", exact: true })
           .click();
         await selectSection("progress");
         await expect(main.getByRole("heading", { name: "Unprocessed saved turns" })).toHaveCount(0);

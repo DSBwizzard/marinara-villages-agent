@@ -68,7 +68,7 @@ export function weeklyAgendaVenues(state: VillageState, residentId: string, star
   return routineVenues(state.venues).filter((place) =>
     venueZones(place).some(
       (zone) =>
-        !zoneClosed(state, place, zone) &&
+        !zoneClosed(zone) &&
         [480, 780, 1140].some((minute) =>
           canOccupyZone(place, zone, residentId, { at: calendarAt(start, key, minute), environment: state.narrative }),
         ),
@@ -191,14 +191,15 @@ export function weeklyChoiceBlock(
   startMinute: number,
   endMinute: number,
 ): VillageAgendaBlock {
+  const nap = weeklyChoiceIsNap(choice);
   return {
     activity: choice.activity,
     venueId: choice.venueId,
     startMinute,
-    endMinute: Math.min(endMinute, startMinute + (choice.maxMinutes ?? (weeklyChoiceIsNap(choice) ? 60 : 1440))),
+    endMinute: Math.min(endMinute, startMinute + (choice.maxMinutes ?? (nap ? 60 : 1440))),
     flexible: true,
-    purpose: weeklyChoiceIsNap(choice) ? "rest" : "ordinary",
-    ...(choice.nap ? { restKind: "nap" as const } : {}),
+    purpose: nap ? "rest" : "ordinary",
+    ...(nap ? { restKind: "nap" as const } : {}),
   };
 }
 

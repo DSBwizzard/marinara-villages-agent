@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
-import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
+import {
+  coerceVillageState,
+  decodeReturnCatchup,
+} from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { continuityMemoryLibrary } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import {
   captureReturnContext,
@@ -198,6 +201,26 @@ await runCase("departure-history/publication", async () => {
     assert.notEqual(returnCaptureRevision(cold.returnCatchup!.capture), original);
     assert(departureContinuityAvailable(cold.returnCatchup!.capture!, cold));
     assert.deepEqual(f.root().data.memoryHead, initial.memoryHead);
+    const captured = cold.returnCatchup!.capture!;
+    assert.equal(Object.hasOwn(captured.world, "projects"), false);
+    for (const status of ["completed", "running"]) {
+      const tracking = {
+        capture: captured,
+        batch: {
+          id: "existing-absence",
+          status,
+          from: captured.at,
+          budgetDate: at.slice(0, 10),
+          opportunityLimit: 0,
+        },
+        deferredCapture: captured,
+        deferredCaptureRevision: returnCaptureRevision(captured),
+      };
+      assert.deepEqual(decodeReturnCatchup(tracking, true), tracking);
+    }
+    const legacy = structuredClone(cold);
+    Object.assign(legacy.returnCatchup!.capture!.world, { projects: [{ id: "old-work" }] });
+    assert.throws(() => coerceVillageState(legacy), /departure capture/);
     const invalid = structuredClone(cold);
     (invalid.returnCatchup!.capture!.world as any).relationshipContext = {};
     assert.throws(() => coerceVillageState(invalid), /departure capture/);

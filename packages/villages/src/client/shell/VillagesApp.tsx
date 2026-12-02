@@ -2,6 +2,7 @@ import { ErrorNotice } from "../shared/ErrorNotice.js";
 import { ConfirmationProvider } from "../shared/confirmation.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ExplorationScreen } from "../features/exploration/ExplorationScreen.js";
+import { ExplorationNavigation } from "../features/exploration/villages-exploration.js";
 import { FoundingScreen } from "../features/founding/FoundingScreen.js";
 import { PreparationScreen } from "../features/founding/PreparationScreen.js";
 import { Mailbox } from "../features/residents/Mailbox.js";
@@ -41,6 +42,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
   const lifetime = useRef({ epoch: 0 });
   const outgoing = useRef<Animation | null>(null);
   const incoming = useRef<Animation | null>(null);
+  const directArrival = useRef<number | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const peopleOrigin = useRef<{ screen: Controller["screen"]; menuPage: MenuPage; focus: HTMLElement | null } | null>(
     null,
@@ -55,7 +57,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
   const destination = (screen: Controller["screen"], page = controller.menuPage): DeskDestination | null => {
     if (screen === "person" || (screen === "menu" && page === "villagers")) return "people";
     if (screen === "menu" && page === "repair") return null;
-    if (screen === "menu") return page === "projects" ? "projects" : "settings";
+    if (screen === "menu") return "settings";
     if (screen === "venue") return arriving ? null : "places";
     if (screen === "home" && controller.exploreSheet?.tab === "places") return "places";
     return null;
@@ -89,38 +91,37 @@ function VillagesContent({ element }: { element: HTMLElement }) {
       setPhase("open");
       return;
     }
+    const ticket = lifetime.current.epoch;
+    const finishArrival = () => {
+      if (ticket !== lifetime.current.epoch) return;
+      moving.current = false;
+      setPhase("open");
+      const focus = element.shadowRoot?.activeElement ?? document.activeElement;
+      if (!focus || focus === document.body || !focus.checkVisibility())
+        [
+          ...(documentRef.current?.querySelectorAll<HTMLElement>(
+            "button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)",
+          ) ?? []),
+        ]
+          .find((node) => node.checkVisibility() && !node.closest("[inert],[hidden]"))
+          ?.focus({ preventScroll: true });
+    };
+    if (directArrival.current === ticket) {
+      directArrival.current = null;
+      finishArrival();
+      return;
+    }
     setPhase("opening");
     moving.current = false;
-    const ticket = lifetime.current.epoch;
     const animation = documentRef.current.animate([{ opacity: 0 }, { opacity: 1 }], {
       duration: reducedMotion() ? 0 : 140,
       easing: "ease-out",
     });
     incoming.current = animation;
-    void animation.finished
-      .then(() => {
-        if (ticket !== lifetime.current.epoch) return;
-        moving.current = false;
-        setPhase("open");
-        const focus = element.shadowRoot?.activeElement ?? document.activeElement;
-        if (!focus || focus === document.body || !focus.checkVisibility())
-          [
-            ...(documentRef.current?.querySelectorAll<HTMLElement>(
-              "button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)",
-            ) ?? []),
-          ]
-            .find((node) => node.checkVisibility() && !node.closest("[inert],[hidden]"))
-            ?.focus({ preventScroll: true });
-      })
-      .catch(() => {});
+    void animation.finished.then(finishArrival).catch(() => {});
     return () => animation.cancel();
   }, [active, element, controller.snapshot?.worldScope]);
   useLayoutEffect(() => {
-    if (phase === "opening" && active === "places" && controller.screen === "home") {
-      documentRef.current
-        ?.querySelector<HTMLInputElement>(`.${ELEMENT_TAG}-location-navigator input[type="search"]`)
-        ?.focus({ preventScroll: true });
-    }
     if (phase !== "open" || !returnFocus.current) return;
     const origin = returnFocus.current;
     const tab = origin.dataset.exploreTab;
@@ -135,14 +136,18 @@ function VillagesContent({ element }: { element: HTMLElement }) {
       returnFocus.current = null;
       focus.focus({ preventScroll: true });
     }
-  }, [phase, active, controller.screen, element]);
-  const move = async <T,>(next: DeskDestination | null, action: () => T | Promise<T>): Promise<T | undefined> => {
+  }, [phase, element]);
+  const move = async <T,>(
+    next: DeskDestination | null,
+    action: () => T | Promise<T>,
+    direct = false,
+  ): Promise<T | undefined> => {
     if (moving.current) return;
     if (next === active) return action();
     moving.current = true;
     const ticket = ++lifetime.current.epoch;
     setArtworkError("");
-    if (next) {
+    if (next && !direct) {
       setPhase("preparing");
       try {
         await prepareDeskArtwork(daylight);
@@ -157,7 +162,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
       if (ticket !== lifetime.current.epoch) return;
     }
     let exit: Animation | null = null;
-    if (active && documentRef.current && !reducedMotion()) {
+    if (!direct && active && documentRef.current && !reducedMotion()) {
       setPhase("closing");
       const from = getComputedStyle(documentRef.current).opacity;
       incoming.current?.cancel();
@@ -170,6 +175,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
       await exit.finished.catch(() => {});
     }
     if (ticket !== lifetime.current.epoch) return;
+    if (direct) directArrival.current = ticket;
     try {
       return await action();
     } finally {
@@ -204,10 +210,14 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     },
     openMenu: (page) => {
       if (page === "villagers") rememberPeopleOrigin();
-      return move(destination("menu", page), () => {
-        controller.setMailboxOpen(false);
-        controller.openMenu(page);
-      });
+      return move(
+        destination("menu", page),
+        () => {
+          controller.setMailboxOpen(false);
+          controller.openMenu(page);
+        },
+        controller.mobile && active === "places" && controller.screen === "home" && page === "villagers",
+      );
     },
     openPerson: async (person) => {
       if (moving.current || (leaveGuard.current && !(await leaveGuard.current()))) return false;
@@ -233,14 +243,8 @@ function VillagesContent({ element }: { element: HTMLElement }) {
         controller.openVenue(place);
       });
     },
-    openVenueRequests: (id) => {
-      void move("settings", () => controller.openVenueRequests(id));
-    },
-    openVenueProject: (id) => {
-      void move("projects", () => controller.openVenueProject(id));
-    },
-    planVenueRenovation: (place, draft) => {
-      void move("projects", () => controller.planVenueRenovation(place, draft));
+    openHousingRequests: (id) => {
+      void move("settings", () => controller.openHousingRequests(id));
     },
     returnToScene: () => {
       void move(null, controller.returnToScene);
@@ -290,26 +294,31 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     }
     if (!(await canLeave())) return;
     if (target === "people") navigation.openMenu("villagers");
-    else if (target === "projects") navigation.openMenu("projects");
     else if (target === "settings") navigation.openMenu("index");
     else if (target === "mailbox") {
       setMailRecipient("");
       await move("mailbox", () => controller.setMailboxOpen(true));
     } else {
-      await move("places", () => {
-        controller.setMailboxOpen(false);
-        showPlayScreen("home");
-        controller.setExploreSheet({ tab: "places" });
-      });
+      await move(
+        "places",
+        () => {
+          controller.setMailboxOpen(false);
+          showPlayScreen("home");
+          controller.setExploreSheet({ tab: "places" });
+        },
+        controller.mobile && active === "people" && controller.screen === "menu",
+      );
     }
   };
-  const exitMenu = async () => {
+  const exitMenu = async (screen: "room" | "home" = inScene ? "room" : "home", origin?: HTMLButtonElement) => {
     if (!(await canLeave())) return;
-    if (inScene && peopleOrigin.current?.screen === "room") returnFocus.current = peopleOrigin.current.focus;
+    if (origin) returnFocus.current = origin;
+    else if (screen === "room" && peopleOrigin.current?.screen === "room")
+      returnFocus.current = peopleOrigin.current.focus;
     peopleOrigin.current = null;
     await move(null, () => {
       controller.setMailboxOpen(false);
-      showPlayScreen(inScene ? "room" : "home");
+      showPlayScreen(screen);
     });
   };
   const closePeople = async () => {
@@ -366,6 +375,19 @@ function VillagesContent({ element }: { element: HTMLElement }) {
           onNavigate={goTo}
           onReturn={exitMenu}
           inScene={inScene}
+          phoneNavigation={
+            controller.mobile && active === "people" && controller.screen === "menu" ? (
+              <ExplorationNavigation
+                active="people"
+                compact
+                disabled={navigationDisabled || phase !== "open"}
+                onChoose={(tab, button) => {
+                  if (tab === "map") void exitMenu("home", button);
+                  else void goTo(tab === "more" ? "settings" : tab);
+                }}
+              />
+            ) : undefined
+          }
           onKeyDown={(event) => {
             if (active === "people" && event.key === "Tab") {
               const controls = [
@@ -519,6 +541,10 @@ function PeoplePages({
             controller={{ ...controller, screen: "menu", menuPage: "villagers" }}
             selectedId={controller.screen === "person" ? person?.actorId : undefined}
             onDirectory={onDirectory}
+            warmPortraits={
+              controller.mobile &&
+              (active || (controller.screen === "home" && controller.exploreSheet?.tab === "places"))
+            }
           />
         </RetainedView>
       </div>
@@ -549,7 +575,12 @@ function VillageDestinations({ controller, daylight, people, openMapVenue, arriv
     <>
       {home ? (
         <RetainedView active={screen === "home" || !!arrival}>
-          <ExplorationScreen controller={controller} openMapVenue={openMapVenue} arrival={arrival} />
+          <ExplorationScreen
+            controller={controller}
+            openMapVenue={openMapVenue}
+            daylight={daylight}
+            arrival={arrival}
+          />
         </RetainedView>
       ) : null}
       {room ? (

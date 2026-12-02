@@ -31,7 +31,7 @@ import { unwrittenVillageAgenda } from "../packages/villages/src/server/domain/r
 import { ensureNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
 import { evaluateZoneAccess, mayInvite } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { nativeHistoryFixture, retainAuthoredNote } from "./helpers/continuity.fixture.js";
-import { fixture as projectFixture, venue } from "./fixtures/villages-projects.fixture.js";
+import { fixture as residentWorldFixture, venue } from "./fixtures/villages-resident-world.fixture.js";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
 import { villagesRoutes } from "../packages/villages/src/server/entry/routes.js";
@@ -490,7 +490,7 @@ await runCase("repair/review-retirement-recovery", async () => {
 });
 await runCase("repair/people", async () => {
   const f = await fixture(),
-    model = projectFixture().state();
+    model = residentWorldFixture().state();
   model.villagers[0].cardSnapshot.name = "Nora";
   model.villagers[1].cardSnapshot.name = "Ellis";
   model.villagers[2].cardSnapshot.name = "Mira";
@@ -1161,7 +1161,7 @@ await runCase("repair/privacy", async () => {
 
 await runCase("repair/domain-editors", async () => {
   const f = await fixture(),
-    model = projectFixture().state();
+    model = residentWorldFixture().state();
   await f.repo.mutateAuthority(
     (s) => {
       Object.assign(s, model);
@@ -1624,7 +1624,7 @@ await runCase("repair/http", async () => {
 
 await runCase("repair/letter-fonts", async () => {
   const f = await fixture(),
-    model = projectFixture().state();
+    model = residentWorldFixture().state();
   await f.repo.mutateAuthority((state) => {
     state.villagers = model.villagers;
   });

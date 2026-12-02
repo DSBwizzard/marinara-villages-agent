@@ -1,4 +1,5 @@
 import type { VenueScene, VenueSubmission } from "../models/scene-model.js";
+import type { VenueOperation } from "../models/operation-model.js";
 import { immutableMemoryValue, memoryRequire } from "./memory-integrity.js";
 
 const canonical = new WeakSet<object>();
@@ -35,4 +36,30 @@ export function narrationBlocker(scene: Pick<VenueScene, "submissions">): string
   return scene.submissions.some((turn) => turn.acceptance.status === "pending" || turn.acceptance.status === "held")
     ? "Recover the saved reply before continuing this Scene."
     : null;
+}
+
+/** A rejected writer response with no submission has nothing to apply on startup. */
+export function isRejectedSceneDraft(operation: VenueOperation, submissions: readonly Pick<VenueSubmission, "id">[]) {
+  const stage = operation.stage;
+  if (
+    operation.kind !== "turn" ||
+    !operation.freshReply ||
+    operation.status !== "interrupted" ||
+    operation.input.mode !== "chat" ||
+    operation.failure?.cause !== "invalid_reply" ||
+    operation.failure.stage !== "scene-response" ||
+    !stage.startsWith("writing-completion:") ||
+    Object.keys(operation.checkpointClaims ?? {}).length ||
+    submissions.some((turn) => turn.id === operation.id)
+  )
+    return false;
+  const checkpoints = Object.keys(operation.checkpoints);
+  const attempts = Object.entries(operation.attempts);
+  return (
+    checkpoints.length === 1 &&
+    checkpoints[0] === "writing-request:" + stage.slice("writing-completion:".length) &&
+    attempts.length === 1 &&
+    attempts[0][0].startsWith(stage + ":") &&
+    attempts[0][1].status === "rejected"
+  );
 }

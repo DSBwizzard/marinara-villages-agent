@@ -23,8 +23,8 @@ function Harness(){
  const [draft,setDraft]=useState('A draft'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[ended,setEnded]=useState(false);
  const [screen,setScreen]=useState('room'),[snapshot,setSnapshot]=useState(window.snapshot);
  const [contactRecovery,setContactRecovery]=useState(null);
- const inFlight=useRef(false),submission=useRef(null),completion=useRef(null),events=useRef(new Set()),editVersion=useRef(0);
- const {sendRoom:send,replyPending}=useSendRoom({room,roomBusy:busy,roomDraft:draft,roomEnded:ended,contactRecovery,setContactRecovery,composerEditVersionRef:editVersion,
+ const inFlight=useRef(false),submission=useRef(null),completion=useRef(null),events=useRef(new Set()),editVersion=useRef(0),draftParts=useRef(null);
+ const {sendRoom:send,replyPending}=useSendRoom({room,roomBusy:busy,roomDraft:draft,roomDraftParts:draftParts,roomEnded:ended,contactRecovery,setContactRecovery,composerEditVersionRef:editVersion,
  snapshot,roomCompletionRef:completion,roomSendInFlightRef:inFlight,roomSubmissionIdRef:submission,seenRoomEventIdsRef:events,
  loadSnapshot:async()=>{window.loads++},receiveRoomRecordEvents:noop,setLastSceneEnding:noop,setRoom,setRoomBusy:setBusy,
  setRoomDraft:setDraft,setRoomEnded:setEnded,setRoomError:setError,setRoomGreetingNotice:noop,setRoomNotices:noop,

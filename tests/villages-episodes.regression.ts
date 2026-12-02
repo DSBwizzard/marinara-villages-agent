@@ -1,4 +1,4 @@
-// Test cases: episodes/natural-private-chronology, episodes/perception-arrivals, episodes/protection, episodes/identity, episodes/cold-pages-scale, episodes/shared-followup, episodes/ancestry, episodes/private-narration, episodes/self-native-retention, episodes/independent-spans, episodes/repeated-correction, episodes/shared-pair-budget, episodes/offstage-context
+// Test cases: episodes/natural-private-chronology, episodes/perception-arrivals, episodes/protection, episodes/identity, episodes/cold-pages-scale, episodes/shared-followup, episodes/ancestry, episodes/private-narration, episodes/self-native-retention, episodes/independent-spans, episodes/repeated-correction, episodes/shared-pair-budget, episodes/offstage-context, episodes/generated-memory-ancestry
 import { emptyMailbox } from "../packages/villages/src/server/domain/decoding/mailbox-codec.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -31,9 +31,16 @@ import {
   initializeRoomContinuity,
 } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
+import {
+  currentRoomViews,
+  generationActorViews,
+  generationRoomViews,
+} from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
+import { continuityPreparationContext } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { emptyPlaceRegistry } from "../packages/villages/src/server/domain/rules/places.js";
+import { projectEpisodeRecall } from "../packages/villages/src/server/domain/rules/episode-recall.js";
 import {
   encodeContinuityPages,
   decodeContinuityPages,
@@ -50,6 +57,11 @@ import { captureSceneLayout } from "../packages/villages/src/server/domain/rules
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
+import {
+  captureRoomObservation,
+  observedPictureKey,
+  usableRoomObservation,
+} from "../packages/villages/src/server/domain/rules/zone-observation.js";
 
 const at = "2026-11-09T12:00:00.000Z";
 const actor = (id: string): Extract<ContinuityHolder, { kind: "actor" }> => ({ kind: "actor", id, incarnation: "one" });
@@ -212,11 +224,11 @@ await runCase("episodes/offstage-context", async () => {
       };
       reference.segments.push({
         ...reference.segments[0],
-        id: "local-words",
+        id: "derived-words",
         speakerId: "leo",
         name: "Leo",
         kind: "dialogue",
-        content: "This is ordinary local conversation.",
+        content: "I heard about a SECRET GARDEN.",
       });
       const snapshot = continuityKnowledge(known, "world", reference.id),
         origin = state.episodes.records[0].grounding[0];
@@ -230,6 +242,17 @@ await runCase("episodes/offstage-context", async () => {
       state.episodes = appendEpisode(state.episodes, reference, "world");
       assertContinuityRetention(state.continuity, state.episodes);
       const saved = state.episodes.records.at(-1)!;
+      const later = episode("retelling", "Anything new?", "Somebody here is looking for a secret garden.");
+      const independent = episode("ordinary", "Hello.", "This is ordinary local conversation.");
+      for (const next of [later, independent]) {
+        next.actors = reference.actors.filter(({ id }) => id !== "mara");
+        next.segments[0] = { ...next.segments[0], speakerId: "leo", name: "Leo", heardBy: ["player", "leo"] };
+      }
+      later.holderDependencies = {
+        [continuityHolderKey(player)]: { [later.segments[0].id]: [episodeUnit(saved, "derived-words")] },
+      };
+      state.episodes = appendEpisode(state.episodes, later, "world");
+      state.episodes = appendEpisode(state.episodes, independent, "world");
       if (!present)
         assert.equal(
           projectActorEpisode(saved, state.continuity, mara, state.episodes),
@@ -259,11 +282,33 @@ await runCase("episodes/offstage-context", async () => {
           "unused offstage context is still governed by Correct and Forget",
         );
         assert(
-          view.segments.some((line) => line.text === "This is ordinary local conversation."),
+          projectActorEpisode(saved, changed, player, state.episodes)?.segments.some(
+            (line) => line.text === "I heard about a SECRET GARDEN.",
+          ),
+          "the Player's historical witness projection retains words they actually heard",
+        );
+        assert(
+          projectGmEpisode(state.episodes.records.at(-1)!, changed, [player, leo], state.episodes)?.segments.some(
+            (line) => line.text === "This is ordinary local conversation.",
+          ),
           "unaffected residents retain what they actually heard",
         );
         const selected = selectEpisodeHistory(state.episodes, changed, [player, leo], "SECRET GARDEN", 100000);
         assert(!JSON.stringify(selected).includes("SECRET GARDEN"));
+        let alias = 0;
+        const recall = projectEpisodeRecall(
+          { ...state, continuity: changed },
+          saved,
+          view,
+          [player, leo],
+          [player, leo],
+          new Map(),
+          () => `h:${++alias}`,
+        );
+        assert(!Object.values(recall.sources).some(({ unitId }) => unitId === "derived-words"));
+        assert(!Object.values(recall.provenance).flat().includes(episodeUnit(saved, "derived-words")));
+        const recalledLater = projectGmEpisode(state.episodes.records.at(-2)!, changed, [player, leo], state.episodes);
+        assert(!recalledLater?.segments.length, "the correction follows generated retellings across holders");
         const encoded = encodeContinuityPages(
           { continuity: changed, episodes: state.episodes, worldPlaces: emptyPlaceRegistry(), mailbox: emptyMailbox() },
           memoryHash("world").slice(0, 32),
@@ -277,7 +322,7 @@ await runCase("episodes/offstage-context", async () => {
         assert(
           !JSON.stringify(
             projectGmEpisode(
-              cold.value.episodes.records.at(-1)!,
+              cold.value.episodes.records.find(({ id }) => id === saved.id)!,
               cold.value.continuity,
               [player, leo],
               cold.value.episodes,
@@ -618,13 +663,138 @@ await runCase("episodes/self-native-retention", async () => {
   );
 });
 
+await runCase("episodes/generated-memory-ancestry", () => {
+  const state = { ...defaultVillageState(), seed: "world", setupAt: at, foundedAt: at, timeZone: "UTC" };
+  state.villagers = [mara, leo].map(({ id, incarnation }) => ({
+    characterId: id,
+    incarnation,
+    cardSnapshot: { name: id },
+  })) as VillageState["villagers"];
+  const text = "Own the hidden Key of Azure.";
+  retainNativeFact(
+    state,
+    {
+      id: "private-wish",
+      kind: "initialization",
+      targetId: mara.id,
+      revision: 1,
+      text,
+      witnesses: [mara.id],
+    },
+    at,
+    { owner: mara, current: true, class: "desire" },
+  );
+  const venue = venueFixture({
+    id: "home",
+    name: "Home",
+    zones: [
+      {
+        ...defaultVenueSpace("other"),
+        id: "parlor",
+        name: "Parlor",
+        kind: "public",
+        description: "A room with a bench.",
+        connectedTo: ["exterior"],
+      },
+    ],
+  });
+  state.venues = [venue];
+  for (const zone of venue.zones!)
+    initializeRoomContinuity(state, venue.id, zone.id, zone.description, "copy-room", at);
+  const cast = [mara, leo].map(({ id }) => ({ characterId: id, name: id, doing: "Talking", zoneId: "parlor" }));
+  const scene = zoneEventScene(
+    coerceSession({
+      version: 5,
+      id: "copy-scene",
+      villageSeed: state.seed,
+      placeId: venue.id,
+      zoneId: "parlor",
+      startedAt: at,
+      status: "active",
+      activeIds: cast.map(({ characterId }) => characterId),
+      participants: cast,
+      sceneAttendance: { capturedAt: at, layout: captureSceneLayout(venue), occupants: cast },
+    }),
+    venue,
+  );
+  const context = narrationContinuityContext(state, scene, venue, "copy-wish", "What would you both like to do?", at);
+  assert(context.parts.some(({ block }) => block.text.includes(text)));
+  const readset = fittedNarrationReadset(
+    state,
+    context,
+    context.parts.map(({ block }) => block.evidenceId!),
+  );
+  const raw = {
+    segments: [
+      { id: "answer", kind: "dialogue", speakerId: "leo", text: "I might stay here a while.", requires: [] },
+      { id: "shelf", kind: "narration", text: "You notice a plain shelf.", requires: ["room-copy"] },
+    ],
+    keep: [
+      {
+        id: "private-copy",
+        for: [leo.id],
+        owner: leo.id,
+        class: "desire",
+        current: true,
+        text,
+        source: ["self"],
+        independent: true,
+      },
+      {
+        id: "room-copy",
+        for: "room",
+        text: "A note on the shelf reads: " + text,
+        source: [{ segment: "shelf", perceive: { kind: "seen", by: ["player"] } }],
+      },
+    ],
+  };
+  const result = acceptNarration(state, { raw, readset, responseDigest: memoryHash(raw) }, "copy-wish", at);
+  assert(result.episode && !result.rejected.length, JSON.stringify(result.rejected));
+  assert(
+    generationActorViews(state.continuity, state.episodes, [leo], at).some(({ version }) => version.text === text),
+  );
+  const room = { kind: "room" as const, placeId: venue.id, zoneId: "parlor" };
+  const zone = venue.zones!.find(({ id }) => id === room.zoneId)!;
+  zone.observed = captureRoomObservation(state, venue, zone, at);
+  const pictureRequest = observedPictureKey(state, venue.id, zone);
+  assert(usableRoomObservation(state, venue.id, zone));
+  assert(
+    generationRoomViews(state.continuity, state.episodes, room, at).some(({ version }) => version.text.includes(text)),
+  );
+  const root = state.continuity.records[0],
+    key = continuityHolderKey(mara);
+  state.continuity = protectContinuity(
+    state.continuity,
+    { id: root.id, recordRevision: root.revision, heads: { [key]: root.heads[key].revision } },
+    [mara],
+    "change-wish",
+    at,
+    { text: "Raise wild flowers." },
+  );
+  assert(continuityViews(state.continuity, leo, at, new Set()).some(({ version }) => version.text === text));
+  assert(
+    !generationActorViews(state.continuity, state.episodes, [leo], at).some(({ version }) => version.text === text),
+  );
+  assert(!continuityPreparationContext(state, leo.id, at).wishes.includes(text));
+  assert(
+    currentRoomViews(state.continuity, state.episodes, room, at).some(({ version }) => version.text.includes(text)),
+  );
+  const next = narrationContinuityContext(state, scene, venue, "after-correction", "What can I see?", at);
+  assert(!next.parts.some(({ block }) => block.text.includes(text)));
+  assert(next.parts.some(({ block }) => block.text.includes("A room with a bench.")));
+  assert(zone.observed.context.includes(text));
+  assert(!usableRoomObservation(state, venue.id, zone));
+  assert.notEqual(observedPictureKey(state, venue.id, zone), pictureRequest);
+});
+
 await runCase("episodes/independent-spans", async () => {
   const original = episode("two-facts", "Rowan taught chair repair. Delia taught weaving.");
   const sources = [
     inputSource(original, "Rowan taught chair repair."),
     { ...inputSource(original, "Delia taught weaving."), id: "second-fact" },
   ];
-  original.grounding = sources;
+  const overlapping = { ...inputSource(original, "Rowan taught chair repair"), id: "overlapping-first-fact" };
+  original.grounding = [...sources, overlapping];
   let continuity = emptyContinuity();
   for (const [i, source] of sources.entries())
     continuity = applyContinuityWrite(
@@ -673,7 +843,7 @@ await runCase("episodes/independent-spans", async () => {
       actorEpisodeView(cold.value.episodes.records[0], cold.value.continuity, mara, cold.value.episodes)?.input.map(
         (row) => row.text,
       ),
-      [sources[1 - protectedIndex].excerpt],
+      protectedIndex === 0 ? [sources[1].excerpt] : [sources[0].excerpt, overlapping.excerpt],
     );
     assert.deepEqual(
       gmEpisodeView(cold.value.episodes.records[0], cold.value.continuity, [mara], cold.value.episodes)?.gmPrivateInput,
@@ -735,6 +905,10 @@ await runCase("episodes/independent-spans", async () => {
         "learn-other-span",
         "I'd like to revisit the detail about " + clean.excerpt,
         at,
+        false,
+        false,
+        undefined,
+        (text) => Number(text.includes(clean.excerpt)),
       ),
       readset = fittedNarrationReadset(
         state,
@@ -864,7 +1038,7 @@ await runCase("episodes/repeated-correction", async () => {
     state,
     {
       id: "roof-completed",
-      kind: "project",
+      kind: "structure",
       targetId: "roof",
       revision: 1,
       text: "The roof repairs were completed.",

@@ -3,6 +3,9 @@ import type { NpcIdentity } from "../models/places.js";
 import type { NarrationReadset } from "../models/narration-model.js";
 import { coerceSession } from "../decoding/scene-codec.js";
 import type { readNarrationReply } from "./narration-contract.js";
+import { agendaEvidence } from "../decoding/agenda-codec.js";
+import { asRecord } from "./coerce.js";
+import { workTime } from "../../../shared/helpers/venue-work.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import type { ContactMove } from "./venue-contact.js";
 import { routeZoneEvents } from "./zone-events.js";
@@ -16,6 +19,7 @@ import { settleSceneSpriteCues, type SpriteSelectionContext } from "./sprite-exp
 
 export const narrationLineId = (episodeId: string, beatId: string) =>
   "line-" + memoryHash([episodeId, beatId]).slice(0, 32);
+const disclosedAgenda = agendaEvidence.partial({ activity: true });
 
 /** Bind labels, routing and presentation once, before any source fingerprint or saved episode is authored. */
 export function narrationLines(
@@ -29,7 +33,12 @@ export function narrationLines(
   npcIdentity?: (id: string) => Pick<NpcIdentity, "name" | "label"> | undefined,
   nameFormat: Pick<
     NarrationReadset,
-    "taggedSceneReply" | "npcSpeakerNames" | "explicitNpcIntroduction" | "explicitSceneEvidence"
+    | "taggedSceneReply"
+    | "npcSpeakerNames"
+    | "explicitNpcIntroduction"
+    | "explicitSceneEvidence"
+    | "agendaOptions"
+    | "agendaVenues"
   > = {},
   onExpressionRejected?: () => void,
 ) {
@@ -49,7 +58,14 @@ export function narrationLines(
           ...(row.targetId ? { targetId: row.targetId } : {}),
         },
   );
-  routeZoneEvents(reply.segments, scene, lines, moves, playerMoves, nameFormat.explicitSceneEvidence);
+  const withheldAdjacentPassage = routeZoneEvents(
+    reply.segments,
+    scene,
+    lines,
+    moves,
+    playerMoves,
+    nameFormat.explicitSceneEvidence,
+  );
   if (scene.pendingNpcAdmissions?.length) fenceIntroductionWitnesses(lines, scene.pendingNpcAdmissions);
   if (settleSceneSpriteCues(lines, presentation, episodeId)) onExpressionRejected?.();
   const cast = [
@@ -71,9 +87,37 @@ export function narrationLines(
       const person = cast.find((person) => person.characterId === line.speakerId);
       memoryRequire(line.kind === "narration" || person, "narration speaker has no captured identity");
       const row = reply.segments[index];
+      let agendaDetail: string | undefined;
+      if (row.kind === "dialogue" && (row.shareAgenda || row.compactAppointment)) {
+        const keep = reply.keep
+          .map(asRecord)
+          .find((entry) => entry.id === "decision-" + row.id && row.requires?.includes(entry.id as string));
+        const result = disclosedAgenda.safeParse(keep?.agenda);
+        if (result.success && result.data.actorId === row.speakerId) {
+          const { time, available, activity } = result.data;
+          const selected = nameFormat.agendaOptions?.find(
+            (option) => option.actorId === row.speakerId && memoryHash(option.time) === memoryHash(time),
+          );
+          const label = available ? "Free time" : activity || selected?.activity;
+          const place = nameFormat.agendaVenues?.find((venue) => venue.id === time.venueId);
+          const zone = time.zoneId && place?.zoneNames?.[place.zones.indexOf(time.zoneId)];
+          if (label)
+            agendaDetail = [
+              label,
+              time.date,
+              workTime(time.startMinute) + "–" + workTime(time.endMinute),
+              place?.name,
+              zone,
+            ]
+              .filter(Boolean)
+              .join(", ");
+        }
+      }
       const npc = row.kind === "dialogue" ? npcIdentity?.(line.speakerId) : undefined;
       const firstAtAdmission =
         npc && !line.contactHidden && line.heardBy.includes("player") && newlyHeard.delete(line.speakerId);
+      if (nameFormat.explicitNpcIntroduction && row.kind === "dialogue" && row.introduceName)
+        memoryRequire(npc && playerHeardNpcSpeech(line), "the player did not hear the NPC introduction");
       if (
         npc &&
         row.kind === "dialogue" &&
@@ -95,6 +139,7 @@ export function narrationLines(
       }
       return {
         ...line,
+        ...(agendaDetail ? { agendaDetail } : {}),
         id: ids[index],
         role: "assistant",
         name:
@@ -110,6 +155,7 @@ export function narrationLines(
   memoryRequire(canonical.length === reply.segments.length, "canonical narration lost a generated segment");
   return {
     lines: canonical,
+    withheldAdjacentPassage,
     labels: Object.fromEntries(reply.segments.map((row, index) => [row.id, ids[index]])),
     nameReveals,
   };

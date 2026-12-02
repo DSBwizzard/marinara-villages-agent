@@ -1,5 +1,6 @@
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
-import { fixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture } from "./fixtures/villages-resident-world.fixture.js";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
@@ -163,16 +164,31 @@ for (const mode of ["aside", "private", "legacy", "malformed", "narration", "sto
   assert.equal(party.moves[0]?.actorId, "a", "An audible aside records actual following and explicit sneaking");
 }
 
-for (const mode of ["spoken", "seen", "seen-trespass", "private", "request", "stop", "legacy"]) {
+for (const mode of [
+  "spoken",
+  "seen",
+  "seen-other",
+  "seen-unattributed",
+  "seen-trespass",
+  "private",
+  "request",
+  "stop",
+  "legacy",
+]) {
   const f = nativeFixture(),
     seen = mode.startsWith("seen");
   if (mode === "legacy") delete f.readset.sceneFollowing;
+  if (mode === "seen-other" || mode === "seen-unattributed") {
+    f.readset.namedSpeechActions = true;
+    f.readset.sceneSpeechActions = [{ kind: "follow", actorId: "a", agrees: true }];
+  }
   const result = f.accept({
     segments: [
       {
         id: "follow",
         kind: seen ? "narration" : "dialogue",
         ...(seen ? {} : { speakerId: "a" }),
+        ...(mode === "seen-other" ? { actors: ["b"] } : {}),
         text:
           mode === "stop"
             ? "I'll stay here."
@@ -200,7 +216,7 @@ for (const mode of ["spoken", "seen", "seen-trespass", "private", "request", "st
   });
   assert.equal(
     result.held,
-    ["seen-trespass", "private", "request", "legacy"].includes(mode),
+    ["seen-other", "seen-unattributed", "seen-trespass", "private", "request", "legacy"].includes(mode),
     mode + JSON.stringify(result.rejected),
   );
   if (result.held) continue;
@@ -811,31 +827,19 @@ for (const select of [true, false]) {
   let calls = 0;
   host.model.chatComplete = async (messages) => {
     calls++;
-    assert.match(JSON.stringify(messages), /move\.decide/);
+    const label = "Following decisions available in this Scene, grouped by speaker as [number, decision]: ";
+    const menu = messages
+      .at(-1)!
+      .content.split("\n")
+      .find((line) => line.startsWith(label));
+    const follow =
+      menu &&
+      JSON.parse(menu.slice(label.length)).mara?.find(([, decision]: [number, string]) =>
+        decision.startsWith("agree to sneak across to Common"),
+      );
+    assert(follow, "This resident has an admitted action for that crossing");
     return {
-      content: JSON.stringify({
-        segments: [
-          {
-            id: "answer",
-            kind: "dialogue",
-            speakerId: "mara",
-            text: "I'll cross into the Common without permission with you.",
-            requires: ["agreement"],
-          },
-        ],
-        commands: [
-          {
-            id: "agreement",
-            type: "move.decide",
-            who: "mara",
-            to: "common",
-            agrees: true,
-            trespass: true,
-            at: "answer",
-            source: [{ segment: "answer" }],
-          },
-        ],
-      }),
+      content: `[follow ${follow[0]}]: I'll cross into the Common without permission with you.`,
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -846,7 +850,7 @@ for (const select of [true, false]) {
     let scene = (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
     let response = await post("/rooms/turn", {
       sessionId: scene.id,
-      message: "Want to sneak into the Common with me?",
+      ...sceneChatDraft("Want to sneak into the Common with me?"),
       mode: "chat",
       submissionId: "ask",
       expectedSceneRevision: scene.sceneRevision,
@@ -948,24 +952,24 @@ for (const scenario of ["ordinary", "sneaking", "staying", "escorted"]) {
     },
   });
   let calls = 0;
-  host.model.chatComplete = async () => {
+  host.model.chatComplete = async (messages) => {
     calls++;
+    const label = "Following decisions available in this Scene, grouped by speaker as [number, decision]: ";
+    const menu = messages
+      .at(-1)!
+      .content.split("\n")
+      .find((line) => line.startsWith(label));
+    const follow =
+      menu &&
+      JSON.parse(menu.slice(label.length)).mara?.find(
+        ([, decision]: [number, string]) => decision === "start following the player when they move",
+      );
+    assert(follow);
     return {
-      content: JSON.stringify({
-        segments: [
-          {
-            id: "f",
-            kind: "dialogue",
-            speakerId: "mara",
-            text:
-              scenario === "sneaking"
-                ? "I'll sneak around this place with you for this outing."
-                : "I'll come with you.",
-            presentation: "aside",
-            follow: { agrees: true, ...(scenario === "sneaking" ? { trespass: true } : {}) },
-          },
-        ],
-      }),
+      content:
+        scenario === "sneaking"
+          ? `[!mara]: I'll sneak around this place with you for this outing.\n[command]: {"type":"move.decide","who":"mara","agrees":true,"trespass":true}`
+          : `[follow ${follow[0]}]: I'll come with you.`,
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -978,7 +982,7 @@ for (const scenario of ["ordinary", "sneaking", "staying", "escorted"]) {
     let result = await post("/rooms/turn", {
       sessionId: scene.id,
       mode: "chat",
-      message: "Come along with me?",
+      ...sceneChatDraft("Come along with me?"),
       submissionId: "follow-me",
       expectedSceneRevision: scene.sceneRevision,
     });

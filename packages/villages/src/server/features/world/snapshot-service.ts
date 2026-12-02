@@ -1,7 +1,4 @@
-import { findLocation, placeRegistry } from "../../domain/rules/places.js";
-import { projectAgreementCurrent } from "../../domain/rules/project-terms.js";
-import { administrativeProjectCurrent } from "../../domain/rules/project-lifecycle-rules.js";
-import { continuityActor } from "../../domain/rules/continuity-actors.js";
+import { findLocation } from "../../domain/rules/places.js";
 import { hasUnreadMail } from "../../domain/rules/mailbox-view.js";
 import { createHash } from "node:crypto";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
@@ -11,7 +8,7 @@ import { foundingCompletedIds, foundingReadyForPlay } from "../../domain/rules/f
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
 import { todayAgendasPending } from "../../domain/rules/weekly-agenda.js";
-import { openingView } from "../../domain/rules/opening-project.js";
+import { openingView } from "../../domain/rules/opening-gathering.js";
 import { PROFESSOR_MARI_ID } from "../../domain/rules/visitor-introduction.js";
 import { sceneContinuityView } from "../../domain/rules/scene-continuity.js";
 import { sceneLayoutVenue } from "../../domain/rules/scene-layout.js";
@@ -59,14 +56,6 @@ export function createVillageSnapshot({
     const residentIds = cardCharacters(village).map((villager) => villager.characterId);
     const cards = await listVillagerCards(residentIds);
     const cardsById = new Map(cards.map((card) => [card.id, card]));
-    if (
-      village.projects.some(
-        (project) =>
-          project.lifecycle?.affectedIds.some((id) => id.startsWith("npc:")) &&
-          !["complete", "cancelled"].includes(project.status),
-      )
-    )
-      village = await readVillageState({ memories: true });
     const minuteOfDay = deriveVillageMoment({
       foundedAt: village.foundedAt,
       environment: village.narrative,
@@ -121,7 +110,7 @@ export function createVillageSnapshot({
         companionVenue &&
         companionZone &&
         canOccupyZone(companionVenue, companionZone, villager.characterId) &&
-        !zoneClosed(sceneWorld, companionVenue, companionZone)
+        !zoneClosed(companionZone)
       )
         destination = {
           id: companionVenue.id,
@@ -249,91 +238,7 @@ export function createVillageSnapshot({
           }
         : null,
       village: villageMomentView(village, now, exactSnapshotTransition(village, now)),
-      venueRequests: village.pendingDecisions
-        .filter(
-          (decision) =>
-            decision.kind === "venue" &&
-            decision.status !== "approved" &&
-            decision.status !== "denied" &&
-            decision.status !== "countered" &&
-            decision.venueDraft,
-        )
-        .map(({ requesterIncarnation, ...decision }) => ({
-          ...decision,
-          requesterCharacterId:
-            decision.requesterCharacterId &&
-            continuityActor(village, decision.requesterCharacterId)?.incarnation === requesterIncarnation
-              ? decision.requesterCharacterId
-              : undefined,
-        })),
       opening: openingView(village),
-      projects: village.projects.map((project) => ({
-        id: project.id,
-        kind: project.kind,
-        actorNames: Object.fromEntries(
-          (project.lifecycle?.affectedIds ?? []).flatMap((id) => {
-            const npc = placeRegistry(village)?.npcs[id];
-            return npc ? [[id, npc.label || npc.name]] : [];
-          }),
-        ),
-        title: project.title,
-        venueId: project.venueId,
-        status: project.status,
-        progress: project.progress,
-        updatedAt: project.updatedAt,
-        participantIds: project.participantIds,
-        requesterCharacterId:
-          project.requesterCharacterId &&
-          continuityActor(village, project.requesterCharacterId)?.incarnation === project.requesterIncarnation
-            ? project.requesterCharacterId
-            : undefined,
-        venueDraft: project.venueDraft,
-        plan: project.plan,
-        opening: project.opening ? { ...project.opening, provenance: "" } : undefined,
-        lifecycle: project.lifecycle
-          ? {
-              phase: project.lifecycle.phase,
-              revision: project.lifecycle.revision,
-              targetVenueId: project.lifecycle.targetVenueId,
-              change: project.lifecycle.change,
-              affectedIds: project.lifecycle.affectedIds,
-              approvals: project.lifecycle.approvals
-                .filter((row) => projectAgreementCurrent(village, row))
-                .map(({ residentId, source }) => ({ residentId, source })),
-              candidates: project.lifecycle.candidates
-                .filter((row) => projectAgreementCurrent(village, row))
-                .map(({ residentId }) => ({ residentId })),
-              builderId:
-                administrativeProjectCurrent(village, project) ||
-                project.lifecycle.candidates.some(
-                  (row) => row.residentId === project.lifecycle!.builderId && projectAgreementCurrent(village, row),
-                )
-                  ? project.lifecycle.builderId
-                  : "",
-              workOrder: project.lifecycle.workOrder
-                ? {
-                    startsAt: project.lifecycle.workOrder.startsAt,
-                    completesAt: project.lifecycle.workOrder.completesAt,
-                    pausedAt: project.lifecycle.workOrder.pausedAt,
-                    remainingMs: project.lifecycle.workOrder.remainingMs,
-                    ...(project.lifecycle.workOrder.focus
-                      ? {
-                          focus: {
-                            minutes: 360,
-                            nextPeriod:
-                              project.lifecycle.workOrder.focus.periods
-                                .filter((period) => Date.parse(period.endsAt) > now.getTime())
-                                .map(({ startsAt, endsAt }) => ({ startsAt, endsAt }))[0] ?? null,
-                          },
-                        }
-                      : {}),
-                  }
-                : null,
-              blockedReason: project.lifecycle.blockedReason,
-              completedAt: project.lifecycle.completedAt,
-            }
-          : undefined,
-      })),
       residences: village.residences.flatMap((move) => {
         if (move.status === "current") return [{ ...move, agreement: undefined, proposedPrivateZoneId: undefined }];
         return move.requestedBy === "player" || move.agreement?.requiredIds.includes("player") ? [move] : [];

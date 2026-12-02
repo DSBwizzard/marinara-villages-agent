@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-export function useVenueRequestFocus(ports: {
+export function useHousingRequestFocus(ports: {
   element: HTMLElement;
   focusedRequestId: string;
   menuPage: import("../../shared/types.js").MenuPage;
@@ -8,7 +8,7 @@ export function useVenueRequestFocus(ports: {
 }) {
   const { element, focusedRequestId, menuPage, screen } = ports;
   useEffect(() => {
-    if (screen !== "menu" || menuPage !== "venueRequests" || !focusedRequestId) return;
+    if (screen !== "menu" || menuPage !== "housingRequests" || !focusedRequestId) return;
     const target = element.querySelector<HTMLElement>(`[data-villager-request="${CSS.escape(focusedRequestId)}"]`);
     target?.scrollIntoView({ block: "nearest" });
     target?.focus({ preventScroll: true });

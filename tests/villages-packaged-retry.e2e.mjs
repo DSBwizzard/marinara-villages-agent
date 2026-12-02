@@ -120,6 +120,8 @@ await withBrowser({ close: server.stop }, async () => {
       })
       .toContain("Hello there.");
     assert.equal(server.calls(), 1, "reload restores saved output without dispatch");
+    await page.getByRole("button", { name: "Venue actions" }).click();
+    await expect(desktopRetry).toBeEnabled();
 
     let attempts = 0;
     server.model.chatComplete = async () => {
@@ -145,26 +147,26 @@ await withBrowser({ close: server.stop }, async () => {
     const sceneError = phone.getByRole("button", { name: /Scene errors?/ });
     await sceneError.click();
     const retry = phone.getByRole("button", { name: "Retry", exact: true });
-    await expect(retry).toHaveCount(0);
-    await expect(phoneComposer).toHaveValue("Should we wait for the rain?");
+    await expect(retry).toBeVisible();
+    await expect(phoneComposer).toHaveText("Should we wait for the rain?");
     assert.equal(attempts, 1);
     const failed = turns.at(-1).input;
     assert(!server.scene().lines.some((line) => line.inputOf === failed.submissionId));
     const failedScene = server.records.get(saved.id).data;
-    assert.deepEqual(failedScene.operation.checkpoints, {});
-    assert.deepEqual(failedScene.operation.attempts, {});
-    assert.equal(failedScene.operation.snapshot, null);
-    const receipts = () => [...server.records.keys()].filter((key) => key.startsWith("villages-generation-response-"));
-    assert.deepEqual(receipts(), []);
+    const stages = Object.keys(failedScene.operation.checkpoints);
+    assert(
+      stages.some((stage) => stage.startsWith("writing-request:")),
+      "Repair retains the fitted request",
+    );
+    assert(!stages.some((stage) => stage.startsWith("writing-completion:")), "a provider exception has no completion");
     await phone.reload();
     await phone.addScriptTag({ path: resolve("packages/villages/client.js") });
     await sceneError.click();
-    await expect(retry).toHaveCount(0);
-    await expect(phoneComposer).toHaveValue(failed.message);
+    await expect(retry).toBeVisible();
+    await expect(phoneComposer).toHaveText(failed.message);
     assert.equal(attempts, 1, "reload does not retry a paid reply");
     failedRetryExpected = false;
-    await phone.getByRole("button", { name: "Close Scene errors" }).click();
-    await phone.getByRole("button", { name: "Send", exact: true }).click();
+    await retry.click();
     await expect(phone.getByRole("region", { name: "Current paragraph" })).toContainText(
       "Let's wait for the shower to pass.",
     );
@@ -175,9 +177,8 @@ await withBrowser({ close: server.stop }, async () => {
     assert.equal(retried.replaceOfOperationId, failed.submissionId);
     assert.equal(retried.message, failed.message);
     assert.equal(server.scene().lines.filter((line) => line.content === failed.message).length, 1);
-    assert.deepEqual(receipts(), []);
     const active = await server.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
-    assert.equal(active.json().session.retryReply, undefined);
+    assert.ok(active.json().session.retryReply?.token, "an ordinary published reply can be retried");
   });
 });
 console.log("Packaged browser send, duplicate acknowledgment, reload and failed-reply Retry passed.");

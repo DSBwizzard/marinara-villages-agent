@@ -1,4 +1,6 @@
 import { hasPublishedRoomSubmission } from "./villages-room-reading";
+import { sceneDraftSpeech, type SceneComposition, type SceneMode } from "../../../shared/helpers/scene-composer.js";
+import { SceneComposer, type SceneComposerHandle } from "./SceneComposer.js";
 import {
   useCallback,
   useEffect,
@@ -25,7 +27,7 @@ import {
 import { messageFrom, request } from "../../shared/api.js";
 import { ArtworkImage } from "../../shared/ArtworkImage.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
-import { drawVillagesNodes, renderVillagesMarkdown, villagesSpeechPaintStyle } from "../../shared/presentation.js";
+import { drawVillagesNodes, villagesSpeechPaintStyle } from "../../shared/presentation.js";
 import type { Portrait, PortraitMap } from "../../shared/types.js";
 import { AvatarFace } from "../residents/ResidentPanels.js";
 import { NpcSprite, SceneFace } from "./SceneFace.js";
@@ -38,12 +40,12 @@ import { CardFlipSprite } from "../../shared/CardFlipSprite.js";
 import { useReadingPages } from "../../shared/useReadingPages.js";
 import { DialogueReader } from "../../shared/DialogueReader.js";
 import { SceneHistory } from "./SceneHistory.js";
-import { splitVillagesParagraphs, classifyVillagesParagraph } from "../../../shared/helpers/scene-paragraphs.js";
-import { groupSceneMoments, speechDelivery } from "../../../shared/helpers/scene-speech.js";
+import { SceneOffers } from "./SceneOffers.js";
+import { classifyVillagesParagraph } from "../../../shared/helpers/scene-paragraphs.js";
+import { speechDelivery } from "../../../shared/helpers/scene-speech.js";
 import { SceneAsides } from "./villages-scene-asides.js";
-import { isAttributedSceneDialogue, sceneDialogueNodes } from "./scene-dialogue.js";
+import { sceneLineParser, sceneReadingSteps } from "./scene-dialogue.js";
 import { selectSpriteImage } from "./villages-sprite-stage";
-import { shouldSubmitVenueKey } from "./villages-venue-send";
 import { SceneActionIcon } from "./SceneActionIcon.js";
 import { LoreActivitySlot } from "../../shared/LoreActivity.js";
 import { SceneMoveDialog, type SceneMoveZone } from "./SceneMoveDialog.js";
@@ -62,7 +64,6 @@ function roomNoticeLabel(kind: RoomRecordEvent["kind"]): string {
     wish: "Wish update",
     venue: "Venue change",
     request: "request",
-    project: "Project update",
     "relationship-up": "relationship change",
     "relationship-down": "relationship change",
   }[kind];
@@ -180,6 +181,7 @@ export function RoomPanel({
   speechColors,
   picture,
   draft,
+  draftComposition,
   recoveryDestination,
   contactRecovery,
   onRetryContact,
@@ -198,7 +200,6 @@ export function RoomPanel({
   sprites,
   onDraft,
   onSend,
-  onRemember,
   onRetryReply,
   retryPending,
   sendOnEnter,
@@ -214,7 +215,6 @@ export function RoomPanel({
   unresolvedChanges,
   onUseMailbox,
   onMap,
-  onProjects,
   onProposals,
   onSettings,
   movementZones,
@@ -233,6 +233,7 @@ export function RoomPanel({
   /** The picture of the place, or `""` for one that has never been drawn. */
   picture: string;
   draft: string;
+  draftComposition: SceneComposition;
   recoveryDestination: string;
   contactRecovery: import("./useScenesState.js").ContactRecovery | null;
   onRetryContact: () => void;
@@ -249,9 +250,8 @@ export function RoomPanel({
   playerPortrait: Portrait | undefined;
   portraits: PortraitMap;
   sprites: Record<string, ResidentSprite | null>;
-  onDraft: (value: string) => void;
+  onDraft: (value: string, composition: SceneComposition) => void;
   onSend: () => void;
-  onRemember?: (recipientId: string) => void;
   onRetryReply?: () => void;
   retryPending?: boolean;
   sendOnEnter: boolean;
@@ -267,7 +267,6 @@ export function RoomPanel({
   unresolvedChanges?: SceneChangeIssue[];
   onUseMailbox?: () => void;
   onMap?: () => void;
-  onProjects?: () => void;
   onProposals?: () => void;
   onSettings: () => void;
   movementZones: SceneMoveZone[];
@@ -290,7 +289,8 @@ export function RoomPanel({
   const [openMemory, setOpenMemory] = useState<RoomRecordEvent | null>(null);
   const memoryTriggerRef = useRef<HTMLButtonElement | null>(null);
   const memoryCloseRef = useRef<HTMLButtonElement | null>(null);
-  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerRef = useRef<SceneComposerHandle>(null);
+  const [composerMode, setComposerMode] = useState<SceneMode>("say");
   const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const historyRef = useRef<HTMLDivElement | null>(null);
   const transcriptTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -503,20 +503,7 @@ export function RoomPanel({
       diagnostic: room.replyWarningDiagnostic,
     });
   const replyKey = JSON.stringify([worldScope, room.id, room.zoneArrivalId, replyId]);
-  const steps = useMemo(
-    () =>
-      groupSceneMoments(replyLines).flatMap(({ line, asides }) => {
-        const paragraphs = splitVillagesParagraphs(line.content);
-        return paragraphs.map((text, paragraph) => ({
-          ...line,
-          text,
-          paragraph,
-          key: JSON.stringify([replyKey, line.id, paragraph]),
-          asides: paragraph === paragraphs.length - 1 ? asides : [],
-        }));
-      }),
-    [replyLines, replyKey],
-  );
+  const steps = useMemo(() => sceneReadingSteps(replyLines, replyKey), [replyLines, replyKey]);
   const { checkpoint } = sceneReading;
   const ownsBookmark = useCallback(
     (bookmark: typeof checkpoint.current.bookmark) =>
@@ -533,8 +520,10 @@ export function RoomPanel({
           0,
           steps.findIndex(
             (step) =>
-              step.id === checkpoint.current.bookmark?.lineId &&
-              step.paragraph === checkpoint.current.bookmark?.paragraph,
+              (step.id === checkpoint.current.bookmark?.lineId ||
+                step.actionId === checkpoint.current.bookmark?.lineId) &&
+              step.paragraph === checkpoint.current.bookmark?.paragraph &&
+              step.run === (checkpoint.current.bookmark?.run ?? 0),
           ),
         )
       : 0,
@@ -550,7 +539,7 @@ export function RoomPanel({
   const reveal = at === 0 && ownsBookmark(checkpoint.current.bookmark) && !!checkpoint.current.bookmark?.reveal;
   const readingPages = useReadingPages(step?.text ?? "", step?.key ?? replyKey, readingRef, sceneReading, {
     reveal,
-    parse: isAttributedSceneDialogue(step) ? sceneDialogueNodes : undefined,
+    parse: step?.parse ?? sceneLineParser(step),
   });
   const canReadNext = readingPages.revealing || at < steps.length - 1 || readingPages.index < readingPages.count - 1;
   const introductionActive = !!room.visitorIntroduction && !ended && room.status === "active" && steps.length > 0;
@@ -563,6 +552,7 @@ export function RoomPanel({
       replyId: replyId,
       lineId: step.id ?? "",
       paragraph: step.paragraph,
+      run: step.run,
       momentIndex: at,
       atEnd: !canReadNext,
       ...(reveal && readingPages.revealing ? { reveal: true } : {}),
@@ -625,47 +615,14 @@ export function RoomPanel({
       setHistoryOpen(false);
   }, [worldScope, room.id, room.zoneId]);
   const canDraft = !ended && room.status === "active" && !room.visitorIntroduction;
-  const canCompose = canDraft && !historyOpen && (!canReadNext || busy || !!error || !!turnRecovery);
+  const waitingToCompose = busy || canReadNext;
+  const canCompose = canDraft && !historyOpen && !waitingToCompose;
   const agendaWaiting = useAgendaWaiting();
-  const canRetryReply = canCompose && !canReadNext && !historyOpen && !busy && !!room.retryReply && !!onRetryReply;
-  const canSend = canCompose && !historyOpen && !busy && !contactRecovery && !agendaWaiting;
-  const canRemind = canSend && !!draft.trim();
-  const retryingReminder =
-    room.operation?.input?.rememberFor &&
-    room.operation.input.message === draft &&
-    (room.operation.status !== "complete" || room.operation.error);
-  const sendLabel = busy ? "Sending" : retryingReminder ? "Send reminder" : "Send";
+  const canRetryReply = canCompose && !!room.retryReply && !!onRetryReply;
+  const canSend = canCompose && !contactRecovery && !agendaWaiting;
+  const spoken = sceneDraftSpeech(draft, draftComposition);
+  const sendLabel = busy ? "Sending" : "Send";
   const travel = room.travel;
-  const resizeComposer = useCallback(() => {
-    const field = composerRef.current;
-    if (!field) return;
-    const style = window.getComputedStyle(field);
-    const lineHeight = Number.parseFloat(style.lineHeight);
-    const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
-    const oneLine = Math.ceil(lineHeight + padding);
-    const twoLines = Math.ceil(lineHeight * 2 + padding);
-    field.style.height = "auto";
-    field.style.height = `${Math.min(Math.max(field.scrollHeight, oneLine), twoLines)}px`;
-    field.style.overflowY = field.scrollHeight > twoLines + 1 ? "auto" : "hidden";
-  }, []);
-
-  useLayoutEffect(() => {
-    resizeComposer();
-  }, [canCompose, draft, resizeComposer]);
-
-  useEffect(() => {
-    const frame = composerRef.current?.parentElement;
-    if (!frame) return;
-    let width = frame.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (frame.clientWidth === width) return;
-      width = frame.clientWidth;
-      resizeComposer();
-    });
-    observer.observe(frame);
-    return () => observer.disconnect();
-  }, [canCompose, resizeComposer]);
-
   const submitComposer = () => {
     if (!canSend || !draft.trim()) return;
     setActionsView(null);
@@ -980,21 +937,8 @@ export function RoomPanel({
               <button
                 type="button"
                 role="menuitem"
-                aria-label="Projects"
-                title="Projects"
-                disabled={!onProjects}
-                onClick={() => {
-                  setActionsView(null);
-                  onProjects?.();
-                }}
-              >
-                <SceneActionIcon name="projects" />
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                aria-label="Proposals"
-                title="Proposals"
+                aria-label="Housing Requests"
+                title="Housing Requests"
                 disabled={!onProposals}
                 onClick={() => {
                   setActionsView(null);
@@ -1122,10 +1066,13 @@ export function RoomPanel({
                   ) : null}
                 </p>
                 <p className={`${ELEMENT_TAG}-chat-vn-aside-text`} style={speechStyle(aside.speakerId)}>
-                  {isAttributedSceneDialogue(aside)
-                    ? drawVillagesNodes(sceneDialogueNodes(aside.content), `aside-${index}-`)
-                    : renderVillagesMarkdown(aside.content, `aside-${index}-`)}
+                  {drawVillagesNodes(sceneLineParser(aside)(aside.content), `aside-${index}-`)}
                 </p>
+                {aside.correction && (
+                  <p>
+                    <strong>Correction</strong> {aside.correction}
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -1302,6 +1249,12 @@ export function RoomPanel({
               ) : (
                 <p className={`${ELEMENT_TAG}-chat-vn-text`} style={speechStyle(step.speakerId)}>
                   {drawVillagesNodes(readingPages.nodes, "vn-")}
+                  {step.agendaDetail && (
+                    <small>
+                      <br />
+                      Agenda — {step.agendaDetail}
+                    </small>
+                  )}
                 </p>
               )
             ) : (
@@ -1317,9 +1270,17 @@ export function RoomPanel({
                     : "…"}
               </p>
             )}
+            {step?.correction && !retrying && (
+              <p>
+                <strong>Correction</strong> {step.correction}
+              </p>
+            )}
             {!ended && busy && !retrying ? waiting : null}
           </div>
         </DialogueReader>
+        {!ended && !room.visitorIntroduction && room.status === "active" && (
+          <SceneOffers key={JSON.stringify([replyKey, room.sceneRevision])} sceneId={room.id} disabled={!canSend} />
+        )}
         <div className={`${ELEMENT_TAG}-scene-dock-tools`}>
           <button
             ref={transcriptTriggerRef}
@@ -1334,25 +1295,33 @@ export function RoomPanel({
           >
             <SceneActionIcon name="transcript" />
           </button>
-          <button
-            ref={moveTriggerRef}
-            type="button"
-            className={`${ELEMENT_TAG}-scene-move-trigger`}
-            disabled={!canSend || !movementZones.length}
-            onClick={() => setActionsView("move")}
-          >
-            <SceneActionIcon name="move" />
-            Move
-          </button>
-          {!ended || canReadNext ? (
+          {!waitingToCompose && !ended && !introductionActive && (
+            <button
+              ref={moveTriggerRef}
+              type="button"
+              className={`${ELEMENT_TAG}-scene-move-trigger`}
+              disabled={!canSend || !movementZones.length}
+              onClick={() => setActionsView("move")}
+            >
+              <SceneActionIcon name="move" />
+              Move
+            </button>
+          )}
+          {canReadNext || introductionActive ? (
             <button
               type="button"
               className={`${ELEMENT_TAG}-chat-vn-button`}
-              onClick={() => {
+              onClick={(event) => {
                 if (introductionActive && !canReadNext) {
                   onEnd();
                   return;
                 }
+                const next = event.currentTarget;
+                if (document.activeElement === next)
+                  requestAnimationFrame(() => {
+                    if (!next.isConnected && document.activeElement === document.body)
+                      readingRef.current?.focus({ preventScroll: true });
+                  });
                 if (readingPages.revealing) {
                   readingPages.finishReveal();
                   return;
@@ -1361,7 +1330,7 @@ export function RoomPanel({
                   if (at < steps.length - 1) setSelection({ key: replyKey, index: at + 1 });
                 }
               }}
-              disabled={(!canReadNext && !introductionActive) || retrying || (!!room.visitorIntroduction && busy)}
+              disabled={retrying || (!!room.visitorIntroduction && busy)}
               aria-label={introductionActive && !canReadNext ? "Continue" : "Next paragraph"}
             >
               {introductionActive && !canReadNext ? "Continue" : "Next"}
@@ -1389,7 +1358,7 @@ export function RoomPanel({
                 <button type="button" disabled={busy} onClick={onRetryContact}>
                   Retry original action
                 </button>
-                <button type="button" disabled={busy || !draft.trim()} onClick={onReplaceContact}>
+                <button type="button" disabled={!canCompose || busy || !draft.trim()} onClick={onReplaceContact}>
                   Replace with draft
                 </button>
                 <button type="button" disabled={busy} onClick={onReviewContact}>
@@ -1397,66 +1366,52 @@ export function RoomPanel({
                 </button>
               </div>
             ) : null}
-            <div className={`${ELEMENT_TAG}-composer-row`}>
-              <span className={`${ELEMENT_TAG}-chat-input`}>
-                <textarea
-                  autoComplete="off"
+            {canCompose && spoken.length ? (
+              <p className={`${ELEMENT_TAG}-scene-spoken-preview`}>
+                Spoken {spoken.map(({ text }) => `“${text}”`).join(" ")}
+              </p>
+            ) : null}
+            <div className={`${ELEMENT_TAG}-composer-row`} hidden={waitingToCompose}>
+              <div className={`${ELEMENT_TAG}-chat-input ${ELEMENT_TAG}-scene-composer-box`}>
+                <SceneComposer
+                  key={room.id}
                   ref={composerRef}
-                  data-villages-scene-composer
-                  className={`${ELEMENT_TAG}-textarea`}
-                  rows={1}
+                  label={`Message at ${room.placeName}`}
                   value={draft}
-                  disabled={!canCompose}
-                  onChange={(event) => onDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (shouldSubmitVenueKey(event.key, event.shiftKey, event.nativeEvent.isComposing, sendOnEnter)) {
-                      event.preventDefault();
-                      submitComposer();
-                    }
-                  }}
-                  placeholder="Message…"
-                  aria-label={`Message at ${room.placeName}`}
+                  composition={draftComposition}
+                  enabled={canCompose}
+                  sendOnEnter={sendOnEnter}
+                  onDraft={onDraft}
+                  onMode={setComposerMode}
+                  onSend={submitComposer}
                 />
-                <button
-                  type="button"
-                  className={`${ELEMENT_TAG}-chat-send`}
-                  onClick={submitComposer}
-                  disabled={!canSend || !draft.trim()}
-                  aria-label={sendLabel}
-                  title={sendLabel}
-                >
-                  <SceneControlIcon name={busy ? "sending" : "send"} />
-                </button>
-                {onRemember && activeParticipants.length ? (
-                  <details className={`${ELEMENT_TAG}-scene-reminder`}>
-                    <summary
-                      aria-label="Whisper a reminder"
-                      aria-disabled={!canRemind}
-                      onClick={(event) => {
-                        if (!canRemind) event.preventDefault();
-                      }}
-                    >
-                      Remind
-                    </summary>
-                    {canRemind ? (
-                      <div className={`${ELEMENT_TAG}-room-actions-menu ${ELEMENT_TAG}-scene-reminder-targets`}>
-                        {activeParticipants.map(({ characterId, name }) => (
-                          <button
-                            key={characterId}
-                            type="button"
-                            onClick={(event) => {
-                              event.currentTarget.closest("details")?.removeAttribute("open");
-                              onRemember(characterId);
-                            }}
-                          >
-                            Remind {name}
-                          </button>
-                        ))}
-                      </div>
-                    ) : null}
-                  </details>
-                ) : null}
-              </span>
+                <div className={`${ELEMENT_TAG}-scene-composer-tools`}>
+                  <div role="group" aria-label="Typing mode" className={`${ELEMENT_TAG}-scene-mode-switch`}>
+                    {(["say", "do"] as const).map((kind) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        aria-pressed={composerMode === kind}
+                        disabled={!canCompose}
+                        onPointerDown={(event) => event.preventDefault()}
+                        onClick={() => composerRef.current?.switchTo(kind)}
+                      >
+                        {kind === "say" ? "Say" : "Do"}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className={`${ELEMENT_TAG}-chat-send`}
+                    onClick={submitComposer}
+                    disabled={!canSend || !draft.trim()}
+                    aria-label={sendLabel}
+                    title={sendLabel}
+                  >
+                    <SceneControlIcon name={busy ? "sending" : "send"} />
+                  </button>
+                </div>
+              </div>
               <button
                 type="button"
                 className={`${ELEMENT_TAG}-chat-keyboard-done`}

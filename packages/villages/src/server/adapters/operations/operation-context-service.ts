@@ -51,7 +51,7 @@ export function createVenueOperationContext(villagesLogger: () => CapabilityRunt
     return context.getStore()?.operation.id ?? "uncoordinated";
   }
   function venueRequestMetrics(operation = context.getStore()?.operation) {
-    if (!operation || operation.freshReply) return null;
+    if (!operation) return null;
     return Object.entries(operation.attempts).map(([stage, attempt]) => ({
       stage,
       status: attempt.status,

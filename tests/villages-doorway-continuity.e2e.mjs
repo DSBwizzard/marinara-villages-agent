@@ -169,7 +169,7 @@ await withBrowser(browser, async () => {
     await expect(chip).toHaveCount(0);
     // The new Zone has Mara, but the saved end of the old conversation has an empty cast.
     const next = page.getByRole("button", { name: "Next paragraph", exact: true });
-    while (await next.isEnabled()) await next.click();
+    while ((await next.isVisible()) && (await next.isEnabled())) await next.click();
     await page.getByRole("button", { name: "Move", exact: true }).click();
     await page
       .getByRole("dialog", { name: "Move to Zone" })

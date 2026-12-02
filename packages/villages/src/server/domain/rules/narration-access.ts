@@ -224,6 +224,7 @@ export type NarrationAccessDecision = {
         | "invite-later"
         | "invite-outside-hours"
         | "host-visitor"
+        | "standing"
         | "refuse"
         | "dismiss"
         | "ban-zone"

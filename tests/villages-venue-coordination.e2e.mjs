@@ -192,6 +192,7 @@ await withBrowser(browser, async () => {
                 });
                 record.data.sceneRevision++;
               },
+              { freshReply: true, replaceOfOperationId: body.replaceOfOperationId },
             );
             value = { session: publicRoom(), recordEvents: [] };
           }
@@ -257,8 +258,7 @@ await withBrowser(browser, async () => {
     await composer(two).fill("Second tab draft");
     await send(two).click();
     await expect(two.getByText(/This Scene is (?:still )?responding/).first()).toBeVisible();
-    await expect(composer(two)).toBeEditable();
-    await expect(composer(two)).toHaveValue("Second tab draft");
+    await expect(composer(two)).toBeHidden();
     assert.equal(calls, 1);
     held();
     await expect.poll(() => record.data.operation.status).toBe("complete");
@@ -269,12 +269,12 @@ await withBrowser(browser, async () => {
     await expect(latest).toContainText("I heard your new message.", { timeout: 10000 });
     await expect(one.getByRole("button", { name: "Sending", exact: true })).toHaveCount(0);
     await readToComposer(two);
-    await expect(composer(two)).toHaveValue("Second tab draft");
+    await expect(composer(two)).toHaveText("Second tab draft");
     assert.equal(calls, 1, "completion polling never resends the second draft");
     await send(two).click();
     await expect.poll(() => record.data.submissions.length).toBe(2);
     await expect.poll(() => record.data.operation.status).toBe("complete");
-    await expect(composer(two)).toHaveValue("");
+    await expect(composer(two)).toHaveText("");
     await readToComposer(two, false);
     assert.equal(calls, 2);
     assert.equal(record.data.lines.filter((line) => line.content === "Second tab draft").length, 1);
@@ -298,10 +298,10 @@ await withBrowser(browser, async () => {
     assert.equal(calls, 2);
     await expect(latest).toBeVisible();
     await readToComposer(two);
-    await expect(composer(two)).toHaveValue("Review the updated scene");
+    await expect(composer(two)).toHaveText("Review the updated scene");
     await send(two).click();
     await expect.poll(() => record.data.submissions.length).toBe(3);
-    await expect(composer(two)).toHaveValue("");
+    await expect(composer(two)).toHaveText("");
     await readToComposer(two, false);
     assert.equal(calls, 3);
 
@@ -313,17 +313,15 @@ await withBrowser(browser, async () => {
     await send(two).click();
     await openRecovery();
     await expect(two.getByRole("button", { name: "Retry original message" })).toHaveCount(0);
-    await expect(composer(two)).toHaveValue("Preserve an interrupted request");
+    await expect(composer(two)).toHaveText("Preserve an interrupted request");
     assert.equal(calls, 4);
     await two.reload();
     await two.addScriptTag({ path: resolve("packages/villages/client.js") });
     await openRecovery();
     await expect(two.getByRole("button", { name: "Retry original message" })).toHaveCount(0);
-    await expect(composer(two)).toHaveValue("Preserve an interrupted request");
+    await expect(composer(two)).toHaveText("Preserve an interrupted request");
     assert.equal(calls, 4, "reload never retries an uncertain paid request");
-    await two.getByRole("button", { name: "Close Scene errors" }).click();
-    await send(two).click();
-    await expect(two.getByRole("button", { name: "Retry original message" })).toHaveCount(0);
+    await two.getByRole("button", { name: "Retry", exact: true }).click();
     await expect.poll(() => calls).toBe(5);
     await expect.poll(() => record.data.submissions.length).toBe(4);
     assert.deepEqual(errors, []);

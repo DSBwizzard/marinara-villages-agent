@@ -34,7 +34,7 @@ import {
   continuityMemoryLibrary,
   inspectContinuityRelationships,
 } from "../packages/villages/src/server/domain/rules/continuity-library.js";
-import { venue } from "./fixtures/villages-projects.fixture.js";
+import { venue } from "./fixtures/villages-resident-world.fixture.js";
 import {
   captureSceneContinuity,
   sceneContinuityView,

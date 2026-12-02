@@ -125,6 +125,7 @@ export function registerFoundingRoutes(engine: FastifyInstance) {
   );
   app.post("/setup/reset", async (_request, reply) => {
     try {
+      await peekVillageAuthority();
       await resetVenueSessions();
       return await resetVillage();
     } catch (error) {

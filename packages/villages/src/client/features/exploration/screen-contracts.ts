@@ -31,7 +31,6 @@ export type ExplorationScreenController = {
   readonly openMenu: (tab: MenuPage) => void;
   readonly openPerson: (navigation: DossierNavigation) => void;
   readonly openPlaceId: string | null;
-  readonly placingProjectId: string;
   readonly portraits: PortraitMap;
   readonly savedPins: MapPin[];
   readonly savedTownMapShape: MapFrameShape;
@@ -40,10 +39,8 @@ export type ExplorationScreenController = {
   readonly setError: React.Dispatch<React.SetStateAction<string>>;
   readonly setExplorationSearch: React.Dispatch<React.SetStateAction<{ places: string; people: string }>>;
   readonly setExploreSheet: React.Dispatch<React.SetStateAction<ExplorationSheet | null>>;
-  readonly setFocusedProjectId: (id: string) => void;
   readonly setNavigationView: React.Dispatch<React.SetStateAction<MapNavigationView | null>>;
   readonly setOpenPlaceId: React.Dispatch<React.SetStateAction<string | null>>;
-  readonly setPlacingProjectId: React.Dispatch<React.SetStateAction<string>>;
   readonly setSnapshot: React.Dispatch<React.SetStateAction<VillageSnapshot>>;
   readonly settingsError: string;
   readonly snapshot: VillageSnapshot;

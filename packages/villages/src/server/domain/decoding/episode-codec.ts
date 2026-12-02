@@ -48,6 +48,7 @@ const episode = z
     responseDigest: z.string().regex(/^[a-f0-9]{64}$/),
     admittedContinuityRevision: z.number().int().nonnegative().safe(),
     privateInput: z.string().max(4000),
+    inputForReplyOnly: z.literal(true).optional(),
     actors: z.array(z.object({ id, incarnation: id, zoneId: id }).strict()).max(32),
     segments: z.array(z.unknown()).max(24),
     grounding: z.array(continuityEvidenceSchema).max(1024),
@@ -65,7 +66,6 @@ const episode = z
           .object({
             id,
             kind: z.enum([
-              "project",
               "access",
               "residence",
               "standing",
@@ -84,8 +84,8 @@ const episode = z
               "contact",
               "scene",
               "appointment",
+              "offer-decision",
               "meeting",
-              "venue-request",
               "mail",
             ]),
             targetId: receiptTarget,
@@ -205,7 +205,13 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
   if (raw && typeof raw === "object" && validated.has(raw) && validated.get(raw) === seed)
     return raw as AcceptedEpisode;
   const value = episode.parse(raw) as AcceptedEpisode;
-  memoryRequire(!value.rejectedEffects || value.sceneId, "only a Scene episode records rejected effects");
+  memoryRequire(
+    !value.rejectedEffects ||
+      value.sceneId ||
+      value.opportunity ||
+      value.commandReceipts.some((receipt) => receipt.kind === "mail"),
+    "rejected updates need their originating exchange",
+  );
   memoryRequire(value.seed === seed && value.acceptedAt >= value.capturedAt, "invalid accepted episode world or time");
   const cast = new Map(value.actors.map((actor) => [actor.id, actor]));
   if (value.opportunity) {
@@ -609,6 +615,16 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         !source.actorId || receipt.witnesses.includes(source.actorId),
         "native source has a non-witness author",
       );
+      memoryRequire(
+        !source.act ||
+          (receipt.kind === "offer-decision" &&
+            !value.sceneId &&
+            !value.opportunity &&
+            source.actorId === "player" &&
+            receipt.id.startsWith("player-offer-" + source.act + "-") &&
+            source.act !== "offer"),
+        "invalid native offer decision",
+      );
       continue;
     }
     if (source.kind === "written") {
@@ -676,6 +692,13 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       );
     }
     if (line) {
+      if (source.kind === "observation" && source.actorId)
+        memoryRequire(
+          line.performedBy === source.actorId &&
+            line.heardBy.includes(source.actorId) &&
+            source.perceptions.some((p) => p.channel === "sight"),
+          "observed action performer changed",
+        );
       memoryRequire(
         source.kind !== "speech" || (line.kind !== "narration" && source.actorId === line.speakerId),
         "segment source speaker changed",
@@ -833,11 +856,14 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
           .filter((receipt) => receipt.mail?.phase === "written" && receipt.mail.from.id !== "player")
           .map((receipt) => "mail:" + receipt.mail!.sourceHash),
       ];
+      const contextualUnits = [...generatedUnits, ...value.continuityVersionIds.map((id) => "version:" + id)];
       memoryRequire(
-        generatedUnits.length > 0 &&
-          Object.keys(dependencies).every((unit) => generatedUnits.includes(unit)) &&
+        Object.keys(dependencies).length > 0 &&
+          Object.entries(dependencies).every(
+            ([unit, sources]) => contextualUnits.includes(unit) && sources.length > 0,
+          ) &&
           generatedUnits.every((unit) => dependencies[unit]?.length),
-        "private reference provenance must cover generated segments only",
+        "private reference provenance must cover generated outputs only",
       );
     }
     if (contextRooms.some((room) => continuityHolderKey(room) === key)) {
@@ -910,16 +936,22 @@ export function episodeUnit(episode: AcceptedEpisode, unitId: string) {
 const graphCache = new WeakMap<AcceptedEpisode[], Map<string, Map<string, Set<string>>>>();
 export function episodeSourceGraph(records: AcceptedEpisode[], holder?: ContinuityHolder) {
   const scope = holder ? continuityHolderKey(holder) : "";
+  const graphs = episodeSourceGraphs(records);
+  return graphs.get(scope) ?? graphs.get("")!;
+}
+
+export function episodeSourceGraphs(records: AcceptedEpisode[]) {
   let graphs = graphCache.get(records);
-  if (graphs) return graphs.get(scope) ?? graphs.get("")!;
+  if (graphs) return graphs;
   const scopes = [...new Set(["", ...records.flatMap((row) => Object.keys(row.holderDependencies ?? {}))])];
   graphs = new Map();
   for (const scoped of scopes) graphs.set(scoped, buildEpisodeGraph(records, scoped));
   if (Object.isFrozen(records) && records.every(Object.isFrozen)) graphCache.set(records, graphs);
-  return graphs.get(scope) ?? graphs.get("")!;
+  return graphs;
 }
 function buildEpisodeGraph(records: AcceptedEpisode[], scope: string) {
   const nodes = new Map<string, { index: number; dependencies: string[] }>();
+  const writtenLetters = new Map<string, string>();
   records.forEach((episode, index) => {
     const unitIds = new Set([
       "input",
@@ -938,6 +970,18 @@ function buildEpisodeGraph(records: AcceptedEpisode[], scope: string) {
           ...(episode.holderDependencies?.[scope]?.[unitId] ?? []),
         ],
       });
+    }
+    for (const receipt of episode.commandReceipts) {
+      if (!receipt.mail) continue;
+      const { sourceHash, phase, from } = receipt.mail;
+      const key = episodeUnit(episode, "mail:" + sourceHash);
+      if (phase === "written") writtenLetters.set(sourceHash, key);
+      else if (scope === continuityHolderKey({ kind: "actor", ...from }) && from.id !== "player") {
+        // A reader's original playback stays intact. The writer's future recall
+        // carries the ancestry of the same generated letter in both stages.
+        const written = writtenLetters.get(sourceHash);
+        if (written) nodes.get(key)!.dependencies.push(written);
+      }
     }
     for (const source of episode.grounding)
       if (source.kind === "knowledge") {

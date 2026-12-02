@@ -160,6 +160,36 @@ function fixture(initializeCharacterSprites?: Parameters<typeof createLiveScenes
   };
 }
 try {
+  for (const interruption of ["none", "left and returned", "new incarnation"]) {
+    now = new Date("2026-11-02T09:50:00Z");
+    const conversation = fixture();
+    const resident = conversation.world.villagers[0]!;
+    resident.agenda = agendaFixture({
+      day: [
+        { startMinute: 0, endMinute: 600, venueId: "garden", zoneId: "community", activity: "Sorting bulbs" },
+        {
+          startMinute: 600,
+          endMinute: 615,
+          venueId: interruption === "left and returned" ? "work" : "garden",
+          zoneId: interruption === "left and returned" ? "workplace" : "community",
+          activity: "Taking a break",
+        },
+        { startMinute: 615, endMinute: 1440, venueId: "garden", zoneId: "community", activity: "Planting bulbs" },
+      ],
+    });
+    conversation.scene.zoneId = "exterior";
+    conversation.scene.activeIds = [];
+    conversation.scene.sceneAttendance = captureSceneAttendance(conversation.world, "garden", now);
+    conversation.scene.continuity = captureSceneContinuity(conversation.world, conversation.scene, now.getTime());
+    conversation.scene.doorwayContacts = [
+      { characterId: "maya", playerZoneId: "exterior", characterZoneId: "community", delivery: "voice" },
+    ];
+    if (interruption === "new incarnation") resident.incarnation = "replacement";
+    now = new Date("2026-11-02T10:20:00Z");
+    await conversation.service.activeVenueSession();
+    assert.equal(conversation.scene.doorwayContacts?.length, interruption === "none" ? 1 : 0, interruption);
+  }
+  now = new Date("2026-11-02T09:50:00Z");
   const f = fixture();
   const nativeCapture = structuredClone(f.scene.continuity),
     liveBefore = structuredClone(f.world);

@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { agendaEvidence } from "../decoding/agenda-codec.js";
 import { readStagingCues } from "../../../shared/helpers/scene-staging.js";
-import { MAX_SCENE_ASIDES } from "../../../shared/helpers/scene-speech.js";
 import { ROMANCE_SHIFTS } from "../models/continuity-model.js";
 import { memoryRequire } from "./memory-integrity.js";
 import {
@@ -38,6 +37,7 @@ const ground = z.discriminatedUnion("kind", [
 ]);
 export const narrationSourceSchema = z.union([
   id,
+  z.object({ spoken: z.number().int().positive().safe(), act: act.optional() }).strict(),
   z
     .object({
       input: z.string().min(1).max(4000),
@@ -50,8 +50,10 @@ export const narrationSourceSchema = z.union([
     .object({
       segment: label,
       perceive: z
-        .object({ kind: z.enum(["seen", "heard", "words", "sound-only", "private"]), by: ids.min(1) })
-        .strict()
+        .discriminatedUnion("kind", [
+          z.object({ kind: z.literal("seen"), by: ids.min(1).optional() }).strict(),
+          z.object({ kind: z.enum(["heard", "words", "sound-only", "private"]), by: ids.min(1) }).strict(),
+        ])
         .optional(),
       act: act.optional(),
     })
@@ -68,10 +70,12 @@ const segment = z.discriminatedUnion("kind", [
     .object({
       kind: z.literal("dialogue"),
       speakerId: id,
+      localPassage: z.literal(true).optional(),
       speakerLabel: z.unknown().optional(),
       introduceName: z.literal(true).optional(),
       offerAppointment: z.literal(true).optional(),
       compactAppointment: z.literal(true).optional(),
+      shareAgenda: z.literal(true).optional(),
       offerWork: z.literal(true).optional(),
       text: segmentText,
       id: label.optional(),
@@ -104,6 +108,7 @@ const segment = z.discriminatedUnion("kind", [
     .object({
       kind: z.literal("narration"),
       text: segmentText,
+      afterSpeech: label.optional(),
       actors: ids.optional(),
       id: label.optional(),
       sound: z
@@ -157,6 +162,14 @@ export function readNarrationReply(raw: unknown, actors: string[]) {
     commands: value.commands ?? [],
     assertedDependencies: [...new Set(segments.flatMap((row) => row.requires ?? []))],
   };
+}
+
+export function isSceneDecisionKeep(note: Record<string, unknown>) {
+  // The flattened offer also requests a decision, even when its terms are incomplete.
+  return (
+    note.class === "offer" ||
+    ["agenda", "offer", "accept", "closeOffer", "retire"].some((key) => Object.hasOwn(note, key))
+  );
 }
 
 const proposal = z
@@ -244,6 +257,10 @@ const effectHeader = z.object({
   requires: z.array(label).max(8).optional(),
 });
 
+export function knownSceneKeepClass(value: unknown) {
+  return value === "offer" || proposal.shape.class.safeParse(value).success;
+}
+
 export function readNarrationEffectHeader(raw: unknown, fallbackId: string) {
   const value = effectHeader.parse(raw);
   return { id: value.id ?? fallbackId, independent: value.independent, requires: value.requires ?? [] };
@@ -252,7 +269,7 @@ export function readNarrationEffectHeader(raw: unknown, fallbackId: string) {
 export const MISSING_CONTINUITY_TEXT = "new continuity needs its complete text";
 
 /** Parse each effect separately so an independent malformed proposal can retain precise diagnostics. */
-export function readContinuityProposal(raw: unknown, ordinaryScene = false) {
+export function readContinuityProposal(raw: unknown, ordinaryScene = false, exactObservedMemory = false) {
   const { relationship, ...value } = proposal.parse(raw);
   const { answer: proposedAnswer, impact, romance, perception } = relationship ?? {};
   const answer = Array.isArray(proposedAnswer) ? proposedAnswer.find(isRelationshipAnswer)?.trim() : proposedAnswer;
@@ -296,7 +313,20 @@ export function readContinuityProposal(raw: unknown, ordinaryScene = false) {
   memoryRequire(value.replace || !(value.accept || value.closeOffer), "an offer decision needs the supplied offer ID");
   const agendaDiscovery =
     value.class === "information" && (value.agenda?.kind === "told" || value.agenda?.kind === "seen");
-  memoryRequire(value.replace || typeof text === "string" || agendaDiscovery, MISSING_CONTINUITY_TEXT);
+  const observedMemory =
+    exactObservedMemory &&
+    !value.agenda &&
+    (value.for === "room" ||
+      value.for.length > 1 ||
+      value.offer ||
+      value.class === "open-matter" ||
+      value.class === "experience" ||
+      value.class === "information" ||
+      (value.class === "perspective" && value.owner && value.about?.some((id) => id !== value.owner)));
+  memoryRequire(
+    value.replace || typeof text === "string" || agendaDiscovery || observedMemory,
+    MISSING_CONTINUITY_TEXT,
+  );
   memoryRequire(
     value.for === "room"
       ? value.current === undefined &&
@@ -344,7 +374,7 @@ const sceneTurnDirection = (tagged = false) =>
   (tagged
     ? "Identify actors in visible actions with Narration [actors id]: text. When the turn allows unadmitted passersby, quote a local passerby's one-off remark in observable narration. "
     : "Tag actions with actors:[IDs]. Quote a local passerby's one-off remark in observable narration. ") +
-  "Treat only quoted player text as spoken aloud. Unquoted text is action, narration, or internal thoughts that cannot be accessed by residents unless made observable. Never quote or speak for the player. " +
+  "Treat only quoted player text as spoken aloud in Say. Follow the supplied speech, private thought and attempt boundaries. Residents hear declared speech and can observe the resolved outcomes of attempts. Never quote or speak for the player. " +
   sceneOutcomeDirection +
   "Travel can cross open ground. Describe doors, gates, fences or other barriers only when established. " +
   CHARACTER_DIALOGUE_DIRECTION +
@@ -360,44 +390,21 @@ export const ordinarySceneDirection = (tagged = false) =>
 export const RELATIONSHIP_DIRECTION =
   "Relationship scores are directional and private to each Villager. Zero gives no preference. Warmth (score, -100 to +100): small scores color the response. At +/-25, prefer or pass on easy social opportunities. At +/-60, make new optional plans with or around the person. At +/-85, consider giving up a preferred option or moving the owner's flexible plans to show up or keep distance. Romance (romanticInterest, -20 to +20): small scores color reactions. At +4, initiate flirtation or personal contact; at +10, consider a date offer or expressing feelings; at +16, when interest is reciprocated, consider follow-through or asking to become partners. At -4, respond plainly to advances; at -10, proactively ask for romantic distance; at -16, consider lasting steps to maintain it. Play current feelings and boundaries. If a card or lore describes an earlier relationship, remember that history and let later Village events change how the owner feels and acts. Honor past answers and boundaries at any score. Agreement, access, and commitments follow actual choices. Let the player express their own feelings. Never speak the numbers or give other characters knowledge they have not learned.";
 const ROMANCE_CHANGE_DIRECTION =
+  'For a resident’s own new private feeling or backstory alone, use "self" and omit the entire relationship field. An offered private answer may use "self" for its answer alone. For Warmth, Romance, or a private impression about someone, cite that person’s actual words heard or action seen by the owner. ' +
   'Use romance only for a witnessed shift. "grows" adds attraction from zero or above; "fades" and "drops" cool attraction toward zero. Use "unwelcome" or "strong-aversion" for a new adverse reaction to the prospect itself and "eases" when existing aversion softens toward zero. A polite decline can leave Romance unchanged. In an owner-only current perspective about the player, set relationship.perception:true for a newly expressed romantic answer or boundary, start or end of a romance, or new lasting impression. Cite the actual new event and record what changed as the perspective text. Omit repeated answers and unchanged impressions.';
 export const RELATIONSHIP_KEEP =
   "For each exchange, compare each involved Villager’s attitude before and after the event. Record an actual shift as one private current perspective per direction. Cite the newly witnessed words or action. Small Warmth changes reflect a change in attention or willingness. Meaningful changes reflect a concrete gain or loss of trust. A positive turning point needs evidence from a distinct earlier Village day; a negative turning point needs a serious breach. Code sets points and daily limits. Repeated gifts, compliments and flirtation alone earn no score. " +
   ROMANCE_CHANGE_DIRECTION;
 export const SCENE_RELATIONSHIP_KEEP =
-  'Private relationship shift: keep {class:"perspective",current:true,owner,for:[owner],about:[subject],relationship:{impact?,romance?}}. Cite witnessed words or {input:exact action excerpt,ground:{kind:"visible-action",to:[owner]}} for a Player action the owner saw. Impact: (small|meaningful|turning)-(positive|negative). Turning-positive needs distinct prior-day evidence; turning-negative a severe breach. ' +
+  'Private relationship shift after hearing the player: keep {class:"perspective",owner,about:["player"],source:[{spoken:N}],relationship:{impact?,romance?}}. Copy N from the utterance that changed the owner’s attitude. For another subject or a visible action, cite that subject’s spoken or observed beat; identify the acting subject on Narration [actors subject-id]. The owner’s reaction can follow. Impact: (small|meaningful|turning)-(positive|negative). Turning-positive needs distinct prior-day evidence; turning-negative a severe breach. ' +
   ROMANCE_CHANGE_DIRECTION;
+export const OBSERVED_MEMORY_DIRECTION =
+  "For facts, shared statements, offers and Room outcomes, give for and source and omit text. The game saves what they heard, read or saw. Speech records a claim. An attempt needs a witnessed result. Use self and text for the owner’s private feelings or backstory. About another person, cite their witnessed contribution.";
 export const RELATIONSHIP_ANSWER_STYLE = `Each line answers “What do you think of me?” directly in that Villager’s voice. Give each line one thought about the player in one sentence. Aim for 6–12 words, with a hard maximum of ${RELATIONSHIP_ANSWER_WORD_LIMIT}. Check each line on its own. This is for the Relationships view. Leave out unrelated private facts.`;
 export const RELATIONSHIP_ANSWER = `For each Villager listed in relationshipAnswersDue whom you portray, put three alternative lines in relationship.answer as an array of strings. The game will show one. ${RELATIONSHIP_ANSWER_STYLE} Use class:"perspective", current:true, owner, for:[owner], about:["player"], source:["self"], independent:true. For an answer alone, the game uses the chosen line as text. If the same exchange changes the owner’s attitude, combine answer and impact in that keep, provide text describing the change, and cite the current witnessed source. Keep the answer outside dialogue. Omit relationship.answer for unlisted Villagers.`;
-export const NARRATION_KEEP =
-  'keep:[{id?:label,for:[actor IDs]|"room",text:complete meaning|null,source:[sources],replace?:supplied entry ID,current?:boolean,class?:"experience|information|perspective|desire|motivation|commitment|open-matter",about?:[actor IDs],owner?:actor ID,parent?:supplied entry ID,facet?:"reason|attention|approach|connection|stance|expectation|concern|boundary",retire?:"fulfilled|withdrawn|ended"|null,offer?:{proposer,participants:[actor IDs]},accept?:actor ID,closeOffer?:{by:actor ID,reason:"refused|withdrawn"},visibility?:"observable|concealed",knownBy?:[actor IDs],expiresInMinutes?:integer,protection?:{roots:[supplied protected root IDs],disposition:"clear|conflict|uncertain"},requires?:[effect IDs],independent?:true}]. One canonical complete meaning: max2400 UTF-8 bytes for an actor entry, max16000 for a complete room entry. Use at most eight distinct exact sources per effect. Use the string for:"room" for physical Room facts, without actor fields such as class, owner, current, or offers. Discussion and plans belong to the characters who know them. Complete conditions/terms belong in text once. Replace existing meanings only through supplied entry IDs, preserving unrelated content. Class describes meaning for books and recall. Use facet only with a supplied parent, never on a standalone keep. New perspectives, desires, motivations and unilateral commitments require owner, whose own state this is, among initial receiving holders; for lists actual knowers. Learning a wish does not make it your own. A new knower may explicitly use retire:null for a still-open account when fitted holders know different closure states; this cannot reopen an existing holder. Ownership is immutable, inherited on replacement and by facets; later disclosure may teach only new knowers without updating the absent owner. Mutual offers use participants instead of owner. Supplied pastSubjects, pastOwner, formerActors and unavailableParties identify earlier people; their history or consent never belongs to a replacement with the same ID. Current desires, motivations, commitments, concerns and boundaries guide resident initiative naturally. Completed desires retain their final meaning with retire and current:false. A newly expressed already-completed actor meaning may use the same fields on its single add with complete text; this cannot create a Room retirement or a mutual-offer decision. text:null still requires a supplied target; never invent a preceding entry. Source: exact supplied h: reference; {segment:label,perceive?:{kind:"seen|heard|sound-only|private",by:[actor IDs]},act?:"offer|accept|refuse|withdraw"}; {input:exact excerpt,occurrence?:positive integer,ground?:{kind:"spoken",to:[actor IDs],delivery?:"ordinary|whisper|shout",targetId?,at?:"start"|{before:label}|{after:label}}|{kind:"visible-action",to:[actor IDs],at?}|{kind:"private",at?},act?}; or "self" for a portrayed non-player\'s own perspective/desire/motivation/commitment. Use a timing anchor only when needed: start, {before:label}, or {after:label}. Exact input without ground is GM context only. Cite only consequential excerpts; never classify the complete submission. Private knowledge cited by h: reference cannot teach another character or establish room truth. Narration alone grants no observation; explicitly cite eligible observers. Sound-only evidence reveals no words or unseen speaker. An offer retains all exact conditions in text. For a new offer use offer without accept. Accept or close only a supplied unwithdrawn offer, using its ID as replace and citing the actual deciding words. Qualifications create a new offer. Refusal/withdrawal is unilateral; silence is not acceptance. Room keeps replace only affected complete entries; omission from context is not absence. Nonstructural decoration, rearrangement, repair and plausible damage need no owner permission; native structure/layout/purpose/services require Projects. Protected meanings are constraints, never sources: screen each consequential keep against all supplied protections; only clear may proceed. Do not restore forgotten meanings through paraphrase, input or self attribution.';
-export const SCENE_NARRATION_KEEP =
-  'A lasting change uses keep:[{id?,for:[actual knower IDs] or "room",text,source:[exact evidence],class?,about?:[actor IDs],owner?,replace?,current?,parent?,facet?,retire?,offer?,accept?,closeOffer?,visibility?,knownBy?,expiresInMinutes?,protection?,requires?,independent?}]. Record one complete meaning, including all terms. Use class experience, information, perspective, desire, motivation, commitment or open-matter. Perspectives, desires, motivations and unilateral commitments need their actual owner among the knowers. Use "room" only for physical Room facts, with no actor fields. Use supplied IDs to replace entries or attach facets to a parent. Preserve ownership, existing terms, and unrelated Room facts. A fulfilled, withdrawn or ended meaning can retire with current:false. A mutual offer uses {proposer,participants}; For a decision, use the exact open entry ID as replace and cite the current deciding words in source. Use accept:actorId or closeOffer:{by,reason:"refused|withdrawn"}. Qualified consent is a new offer. Private knowledge cannot teach a new knower. Forget/Correct constraints screen each affected keep with protection:{roots,disposition:"clear|conflict|uncertain"}. Only clear can publish. Never resurrect protected meanings or assign past identities to a replacement.\n' +
-  'Cite a supplied h: reference, a dialogue segment ID, or {segment:label,perceive:{kind:"seen|words|sound-only|private",by:[actual witnesses]},act?:"offer|accept|refuse|withdraw"}. For the player\'s exact words or action use {input:exact excerpt,ground:{kind:"spoken",to:[actual listeners],delivery?:"whisper|shout",targetId?,at?:"start"|{before:label}|{after:label}},act?:"offer|accept|refuse|withdraw"}. Use kind:"visible-action" with to for visible actions and kind:"private" for private thoughts. Add occurrence only for repeated exact text. On a moving turn use ground.at for every consequential excerpt. An exact excerpt without ground stays GM context. For a private whisper cite the actual whispered input with delivery and target, rather than treating a narration or public reply as its evidence. "self" is for a portrayed non-player\'s own private state. Include the keep ID in a segment that asserts it succeeded.';
-export const ORDINARY_SCENE_KEEP =
-  'Requested memory or lasting change: keep:[{for:[witnesses’ supplied actor IDs],text:full meaning,source:[evidence],class,owner?,replace?}]. Classes: experience/information/perspective/desire/motivation/commitment/open-matter. Use the actual owner of private states and promises. Reports and suggestions stay in dialogue. Room facts use for:"room" without class. Cite the narration showing the physical result. For the player’s attempts, narrate how they play out first. Use supplied replace IDs for updates. A Wish is a desire and fulfillment needs evidence.';
-
-export const ordinarySceneKeepSources = (positions: boolean) =>
-  (positions
-    ? 'Cite current lines with JSON objects, e.g. "source":[{"segment":2}] using one-based positions. An offer may cite {"speakerId":"resident-id","quote":"exact words"} heard by all parties.'
-    : 'Cite current lines with JSON objects, e.g. "source":[{"segment":"line-id"}].') +
-  ' Other sources: supplied h: alias, "self" for own private state, or {input:exact excerpt,ground:{kind:"spoken",to:[hearers]}}. Use visible-action with observers or private for thoughts. Add occurrence for repeated text, delivery/targetId for whispers. Seen narration needs perceive:{kind:"seen",by:[witnesses]}. Separate offers use full terms, offer:{proposer,participants} and act:"offer" on segment citations.' +
-  (positions
-    ? ' On movement set ground.at to "start", {before:1} or {after:1}.'
-    : ' On movement set ground.at to "start", {before:"line-id"} or {after:"line-id"}.');
+export const RESIDENT_KEEP =
+  'keep:[{id?,for:[actor IDs]|"room",text?,source:[sources],replace?,class?,owner?,about?,parent?,facet?,current?,retire?,offer?,accept?,closeOffer?,visibility?,knownBy?,expiresInMinutes?,protection?,requires?,independent?}]. Use at most eight exact sources. In an encounter, cite a current dialogue label or {segment:label,perceive:{kind:"seen",by:[witnesses]}} for an observable action. Use "native:effect-id" for a validated command result. A reflection uses its "reflection" label and belongs only to the reflecting resident. A letter uses "letter" and becomes known to the reader on reading. Use "self" only for a portrayed resident’s own private state. Supplied h: aliases are available only to their holders. Cite the deciding line with act:"offer", "accept", "refuse" or "withdraw" for an offer or a decision. Use the exact supplied offer ID for a decision. Qualified consent is a new offer. List actual knowers and the actual owner of perspectives, wishes, motives and unilateral commitments. Use for:"room" only for physical Room entries and cite what changed; preserve unrelated entries. Screen against supplied protections without using them as sources.';
+export const SCENE_KEEP_SOURCES =
+  'Cite current lines with one-based positions, e.g. "source":[{"segment":2}]. A witnessed action uses the line showing its result with perceive:{kind:"seen",by:[witnesses]}; a native result can use "native:effect-id". For player speech copy the supplied {spoken:N} source. Only for a submission without a composition packet, cite {input:exact spoken excerpt,ground:{kind:"spoken",to:[hearers],at:"start"}}. Both select the whole utterance. Add occurrence for repeated excerpts. Player attempts and private input cannot serve as witnessed evidence. Other sources are a supplied h: alias or "self" for the portrayed resident’s own private state. Separate offers use full terms, offer:{proposer,participants} and act:"offer" on the deciding segment.';
 export const SCENE_OFFER_DECISION =
-  'Record an explicit decision on an open offer once. If the player explicitly accepts a fitted offer, include its acceptance in keep even when a resident already acknowledges it in dialogue. Several privateContinuity rows can show the same offer to its different knowers. Choose one fitted entry ID for replace. Keep the terms by omitting text. Example for a player accepting aloud: {"replace":"h:1","for":["player","resident-id"],"accept":"player","source":[{"input":"Yes, I accept.","ground":{"kind":"spoken","to":["player","resident-id"]},"act":"accept"}]}. Copy the actual deciding words and use actual hearers. For a resident deciding, cite their dialogue with act. Refusal or withdrawal uses closeOffer:{by,reason:"refused"|"withdrawn"} with the matching act. Qualified consent is a new offer. Silence leaves it open.';
-export const SCENE_NARRATION_FORMAT =
-  'Return one complete JSON object. Escape quotes and line breaks in text. Example: {"segments":[{"kind":"narration","text":"Rain taps the glass."},{"kind":"dialogue","speakerId":"resident-id","text":"Come sit by the fire."}]}. Use text for both kinds of segment. Fields in the witnessed transcript are context only.\n' +
-  `The player supplies their own words. Use delivery on dialogue only. Omit delivery and targetId for ordinary speech. For a whisper use "delivery":"whisper" and the actual recipient’s ID as targetId, or "player" if they receive it. For a shout put the actual words in a dialogue segment with "delivery":"shout". For each aside, add a separate dialogue segment with "presentation":"aside" immediately after its main segment. Use at most ${MAX_SCENE_ASIDES} asides per main segment. Either segment kind may include staging. Code routes witnesses.` +
-  "\nOmit unused fields. Dialogue and narration have no source field. Use requires only when the prose asserts an effect succeeded, listing exact effect IDs declared in this reply. Mark an optional effect independent:true only when the prose remains true if it is declined.";
-export const ORDINARY_SCENE_FORMAT =
-  'One JSON object: {"segments":[{"kind":"dialogue","speakerId":"resident-id","text":"…"}]}. Copy supplied speaker IDs; leadSpeakerId is context. Narration: {kind:"narration",text}. Local speech by default. Dialogue can use delivery:"whisper" with targetId or delivery:"shout" to connected Zones. Place presentation:"aside" after its main line (max ' +
-  MAX_SCENE_ASIDES +
-  "). Dialogue may include follow. Omit unused fields. Put lasting updates and their sources in the top-level keep array. Confirm only with requires:[effect ID]; independent:true only if prose survives rejection. Native changes need game confirmation.";
-export const ordinarySceneCitationIds = (positions: boolean) =>
-  `Give cited ${positions ? "effects" : "lines and effects"} fresh IDs (start with a letter, up to 48 letters/digits/_/-).`;
-
-export const NARRATION_RESPONSE =
-  "Copy speakerId from the current Scene's dialogueSpeakers or the local key of a supporting character introduced by a command in this reply. Add a keep array or commands array only for a consequential effect.\n" +
-  "Give cited segments and effects fresh IDs, starting with a letter and using letters, digits, underscores, or hyphens, up to 48 characters. In a source array, cite a current segment by its exact id or a historical h: alias as a string.";
+  'Only the player can confirm or decline on their own behalf using the offer in the Scene. Leave their decision open. For a resident decision choose one fitted offer ID for replace, omit text, and cite that resident’s deciding words with act. Use accept:resident-id or closeOffer:{by:resident-id,reason:"refused"|"withdrawn"}. New terms require a new proposal.';

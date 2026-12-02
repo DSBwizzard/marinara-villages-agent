@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { fixture as projectFixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture as residentWorldFixture } from "./fixtures/villages-resident-world.fixture.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import {
@@ -14,7 +14,7 @@ import { stagingTranscriptEvents } from "../packages/villages/src/shared/helpers
 import { replayStaging } from "./helpers/scene-staging.fixture.js";
 
 const at = "2026-11-09T21:00:00.000Z";
-const state = projectFixture().state();
+const state = residentWorldFixture().state();
 const venue = state.venues[0];
 const person = { characterId: "a", name: "a", doing: "Reading" };
 const base = coerceSession({

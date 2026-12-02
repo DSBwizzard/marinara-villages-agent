@@ -46,11 +46,9 @@ export function ResidentsScreen({
     refreshPreviews,
     rewriteAgenda,
     screen,
-    setFocusedProjectId,
     setFocusedRequestId,
     setHousingVenueId,
     setProfileInspection,
-    setSiteProjectId,
     setSnapshot,
     setSpriteManagerId,
     snapshot,
@@ -96,65 +94,17 @@ export function ResidentsScreen({
       };
     });
     const relatedLinks: DossierLink[] = [];
-    relatedLinks.push(
-      {
-        id: "projects-all",
-        title: "Projects",
-        detail: "Open Projects",
-        playerVisible: true,
-        onOpen: async () => {
-          if (await canLeaveDocument()) await openMenu("projects");
-        },
+    relatedLinks.push({
+      id: "requests-all",
+      title: "Housing Requests",
+      detail: "Open Housing Requests",
+      playerVisible: true,
+      onOpen: async () => {
+        if (!(await canLeaveDocument())) return;
+        setHousingVenueId("");
+        await openMenu("housingRequests");
       },
-      {
-        id: "requests-all",
-        title: "Venue Requests",
-        detail: "Open Venue Requests",
-        playerVisible: true,
-        onOpen: async () => {
-          if (!(await canLeaveDocument())) return;
-          setHousingVenueId("");
-          await openMenu("venueRequests");
-        },
-      },
-    );
-    for (const project of snapshot?.projects ?? []) {
-      const flow = project.lifecycle;
-      if (
-        project.requesterCharacterId !== personProfile.actorId &&
-        !project.participantIds?.includes(personProfile.actorId) &&
-        flow?.builderId !== personProfile.actorId &&
-        !flow?.affectedIds?.includes(personProfile.actorId) &&
-        !flow?.approvals?.some((entry) => entry.residentId === personProfile.actorId)
-      )
-        continue;
-      relatedLinks.push({
-        id: "project:" + project.id,
-        title: project.title,
-        detail: "Project · " + project.status,
-        onOpen: async () => {
-          if (!(await canLeaveDocument())) return;
-          await openMenu("projects");
-          if (!navigationLifetime.isCurrent()) return;
-          setFocusedProjectId(project.id);
-          setSiteProjectId(project.id);
-        },
-      });
-    }
-    for (const proposal of snapshot?.venueRequests ?? []) {
-      if (proposal.requesterCharacterId !== personProfile.actorId) continue;
-      relatedLinks.push({
-        id: "request:" + proposal.id,
-        title: proposal.venueDraft.name,
-        detail: "Venue Request",
-        onOpen: async () => {
-          if (!(await canLeaveDocument())) return;
-          await openMenu("venueRequests");
-          if (!navigationLifetime.isCurrent()) return;
-          setFocusedRequestId("request:" + proposal.id);
-        },
-      });
-    }
+    });
     for (const residence of snapshot?.residences ?? []) {
       if (
         residence.characterId !== personProfile.actorId ||
@@ -165,10 +115,10 @@ export function ResidentsScreen({
       relatedLinks.push({
         id: "residence:" + residence.characterId,
         title: "Residence request",
-        detail: "Pending Venue Request",
+        detail: "Pending housing request",
         onOpen: async () => {
           if (!(await canLeaveDocument())) return;
-          await openMenu("venueRequests");
+          await openMenu("housingRequests");
           if (!navigationLifetime.isCurrent()) return;
           setFocusedRequestId("residence:" + residence.characterId);
         },

@@ -6,7 +6,8 @@ import { socialPlanSchema } from "../decoding/resident-plans-codec.js";
 import type { ResidentNarrationCapture } from "../models/resident-narration.js";
 import {
   CHARACTER_DIALOGUE_DIRECTION,
-  NARRATION_KEEP,
+  OBSERVED_MEMORY_DIRECTION,
+  RESIDENT_KEEP,
   NARRATION_SEGMENT_CHARACTERS,
   RELATIONSHIP_ANSWER,
   RELATIONSHIP_ANSWER_STYLE,
@@ -136,7 +137,7 @@ export type ResidentPlanningContext = {
   residents: { characterId: string; name: string; profile: string }[];
   housing: { characterId: string; destinations: { id: string; name: string }[] }[];
   plans: SocialPlan[];
-  activity?: { purpose?: string; recentKeepsake?: true; moments: { id: string; text: string }[] };
+  activity?: { purpose?: string; recentKeepsake?: true; moments: { id: string; text: string; unit?: string }[] };
   perception?: ReturnType<typeof perceptionPrompt>;
   narration: ResidentNarrationCapture;
 };
@@ -161,6 +162,7 @@ const proposal = z
     requires: z.array(effectId).max(48).default([]),
     commands: z.array(z.unknown()).max(16).default([]),
     planId: id.optional(),
+    planAgreement: z.array(effectId).min(2).max(4).optional(),
     planWishId: id.optional(),
     // Old saved responses may still contain this field. Applying a response ignores it.
     routineIdea: z
@@ -210,6 +212,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           player: context.playerPersonaName,
           resident: context.residents[0],
           ...context.activity,
+          moments: context.activity.moments.map(({ id, text }) => ({ id, text })),
         }),
       },
     ];
@@ -244,7 +247,9 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
                 : [],
             )
             .slice(-12),
-          protections: protections.filter((row) => row.for === id),
+          protections: protections
+            .filter((row) => row.for === id)
+            .map(({ id, for: holder, forgotten }) => ({ id, for: holder, forgotten })),
         };
       });
     return [
@@ -273,11 +278,12 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     "You are the GM for one captured resident opportunity. Return one JSON object. A quiet result {} is valid; no daily quota or obligation to act. The player is absent: never invent player participation, knowledge, actions or consent.",
     "Cards govern complete identity. The shared continuity contains individual knowledge and private GM history, never a shared resident mind. Current desires, perspectives and commitments guide initiative naturally without a separate lifecycle review. A refusal remains meaningful; an unchanged desire is no reason to repeat a declined invitation.",
     "For encounter dialogue: " + CHARACTER_DIALOGUE_DIRECTION,
-    "Choose at most one source: encounter, reflection or mail. encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text}]} requires the offered encounter and two to eight short lines, with two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
+    "Choose at most one source: encounter, reflection or mail. encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text,actors?:[sole acting resident ID]}]} requires the offered encounter and two to eight short lines, with two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
     `reflection:{actorId,text} is one offered resident's brief private thought (max ${NARRATION_SEGMENT_CHARACTERS} characters). Use segment:reflection with private perception for its own grounded keep; it proves no external observation, consent or other person's response. No public learning from private reflection.`,
     "mail:{senderId,text} is an exact personal letter to the player from one offered resident instead of an encounter/reflection. Source letter refers to its exact writing; keep may retain only its actual writer or future reader. Player learning happens only when they read it. A letter grants no access and performs no native action.",
     PERSONAL_LETTER_INSTRUCTION,
-    NARRATION_KEEP,
+    RESIDENT_KEEP,
+    OBSERVED_MEMORY_DIRECTION,
     RELATIONSHIP_DIRECTION,
     RELATIONSHIP_KEEP,
     ...(capture.relationshipAnswerIds?.length
@@ -294,7 +300,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
       : "Optional future native choices: planId selects one exact offered plan ID. Availability is not preference or consent. housingRequests:[{characterId,venueId}] proposes one offered move, never a completed relocation. These are proposals, not asserted native successes. No employment, asset creation or unseen physical work.",
     ...(context.plans.some((plan) => plan.followThrough)
       ? [
-          "A followThrough plan needs an encounter where both residents speak their agreement to that plan's time and place. Write the time and place in the proposal. If the second resident declines, omit planId. If the plan pursues a supplied current Wish of either resident, include its ID as planWishId. Attendance does not fulfill the Wish.",
+          "A followThrough plan needs an encounter where each participant agrees to that exact plan. Choose the plan and each participant’s decision first. Write each deciding line from that person’s choice and use the plan’s actual time and place. Check that the dialogue and the selected plan agree in both directions. Give each participant's deciding line its own id and list those IDs in planAgreement alongside planId. If anyone declines or leaves the terms tentative, omit both fields. If the plan pursues a supplied current Wish of either resident, include its ID as planWishId. Attendance does not fulfill the Wish.",
         ]
       : []),
     "Village: " + context.village + ". Setting: " + context.setting,
@@ -309,8 +315,24 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         calendar: context.moment,
         environment: context.environment,
         residents: context.residents,
-        continuity: capture.context.prompt,
-        room: capture.room ? { ...capture.room.packet, protections: capture.room.protections } : undefined,
+        continuity: {
+          ...capture.context.prompt,
+          protections: capture.context.prompt.protections.map(({ id, for: holder, forgotten }) => ({
+            id,
+            for: holder,
+            forgotten,
+          })),
+        },
+        room: capture.room
+          ? {
+              ...capture.room.packet,
+              protections: capture.room.protections.map(({ id, for: holder, forgotten }) => ({
+                id,
+                for: holder,
+                forgotten,
+              })),
+            }
+          : undefined,
         nativeCalendar: capture.calendar,
         access: narrationAccessPrompt(capture.access),
         residences: narrationResidencePrompt(capture.residence),
@@ -327,6 +349,7 @@ export function readResidentPlanningProposal(
 ): ResidentPlanningProposal {
   const value = proposal.parse(payload),
     actors = context.narration.opportunity.actorIds;
+  memoryRequire(!value.planAgreement || value.planId, "meetup agreements need the selected plan");
   if (context.activity) {
     memoryRequire(
       !value.encounter &&
@@ -384,15 +407,25 @@ export function readResidentPlanningProposal(
   memoryRequire(!value.planId || context.plans.some((plan) => plan.id === value.planId), "future plan was not offered");
   const plan = context.plans.find((row) => row.id === value.planId);
   if (plan?.followThrough) {
-    const lines = (value.encounter as { lines?: { speakerId?: string; kind?: string }[] } | undefined)?.lines;
+    const lines = (value.encounter as { lines?: { id?: string; speakerId?: string; kind?: string }[] } | undefined)
+      ?.lines;
+    const agreement = new Set(value.planAgreement);
     memoryRequire(
       Array.isArray(lines) &&
+        agreement.size === plan.actors.length &&
+        agreement.size === value.planAgreement?.length &&
         plan.actors.every(({ id }) =>
-          lines.some((line) => line?.speakerId === id && (line.kind === undefined || line.kind === "dialogue")),
+          lines.some(
+            (line) =>
+              line?.id &&
+              agreement.has(line.id) &&
+              line.speakerId === id &&
+              (line.kind === undefined || line.kind === "dialogue"),
+          ),
         ),
-      "an accepted meetup needs both participants' dialogue",
+      "an accepted meetup needs each participant's marked agreement to its terms",
     );
-  }
+  } else memoryRequire(!value.planAgreement, "this plan does not have an encounter agreement");
   memoryRequire(
     !value.planWishId ||
       (plan?.followThrough &&
@@ -478,6 +511,10 @@ const contextSchema = z
             warmth: z.number().int().min(-100).max(100),
             romance: z.number().int().min(-20).max(20),
             previous: z.string().max(320).optional(),
+            previousVersionId: z
+              .string()
+              .regex(/^continuity-version-[a-f0-9]{32}$/)
+              .optional(),
           })
           .strict(),
       )
@@ -489,7 +526,9 @@ const contextSchema = z
         purpose: z.string().min(1).max(240).optional(),
         recentKeepsake: z.literal(true).optional(),
         moments: z
-          .array(z.object({ id, text: z.string().min(1).max(1200) }).strict())
+          .array(
+            z.object({ id, text: z.string().min(1).max(1200), unit: z.string().min(1).max(700).optional() }).strict(),
+          )
           .min(1)
           .max(12),
       })

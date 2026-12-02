@@ -1,4 +1,4 @@
-// Test cases: resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence
+// Test cases: resident-narration/observed-performer, resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import {
@@ -12,6 +12,7 @@ import {
 } from "../packages/villages/src/server/domain/rules/resident-narration.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import {
+  perceivedContinuitySource,
   continuityHolderKey,
   continuityViews,
   continuitySourceUnit,
@@ -35,7 +36,7 @@ import {
   decodeContinuityPagesSync,
 } from "../packages/villages/src/server/adapters/storage/continuity-pages.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
-import { venue as homeFixture } from "./fixtures/villages-projects.fixture.js";
+import { venue as homeFixture } from "./fixtures/villages-resident-world.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { captureContinuityContext } from "../packages/villages/src/server/domain/rules/continuity-context.js";
 import { socialPlanCandidates, acceptSocialPlan } from "../packages/villages/src/server/domain/rules/social-rules.js";
@@ -317,6 +318,12 @@ await runCase("resident-narration/native-independent", () => {
     const result = acceptResidentNarration(f.state, f.admitted, f.reply, memoryHash(f.reply), later);
     assert(!result.held && result.episode, "discarded policy authority must be rebuilt before the essential grant");
     assert.deepEqual(result.acceptedIds, ["permission"]);
+    const replay = acceptResidentNarration(f.state, f.admitted, f.reply, memoryHash(f.reply), later);
+    assert.deepEqual(replay.rejected, result.rejected);
+    assert.deepEqual(
+      replay.rejected.map((row) => row.id),
+      ["missing", "optional"],
+    );
     assert.equal(f.state.venues[0].access!.revision, 1);
     assert(!f.state.venues[0].access!.changes.some((change) => change.action === "zone-policy"));
     assert.equal(f.state.venues[0].access!.permissions.length, 1);
@@ -1098,28 +1105,26 @@ await runCase("resident-narration/room-history-hop", () => {
     },
   );
   const sameRoom = f.state.episodes.records.at(-1)!;
-  const rejected = acceptMailExchange(
-    f.state,
-    {
-      capture: next,
-      incoming: {
-        id: "independent-incoming",
-        at,
-        from: player,
-        to: mara,
-        text: "Hello.",
-        requestId: "independent-incoming",
-      },
-      incomingMeaning: {
-        keep: [{ id: "bad", for: ["player", "mara"], text: "", source: ["letter"], independent: true }],
-        requires: [],
-      },
-      replyText: "Hello back.",
-      replyMeaning: { keep: [], requires: [] },
-      responseDigest: memoryHash("existing personal mail"),
+  const exchange = {
+    capture: next,
+    incoming: {
+      id: "independent-incoming",
+      at,
+      from: player,
+      to: mara,
+      text: "Hello.",
+      requestId: "independent-incoming",
     },
-    later,
-  );
+    incomingMeaning: {
+      keep: [{ id: "bad", for: ["player", "mara"], text: "", source: ["letter"], independent: true }],
+      requires: [],
+    },
+    replyText: "Hello back.",
+    replyMeaning: { keep: [], requires: [] },
+    responseDigest: memoryHash("existing personal mail"),
+  };
+  const rejected = acceptMailExchange(f.state, exchange, later);
+  assert.deepEqual(acceptMailExchange(f.state, exchange, later), rejected);
   assert(rejected.some((row) => row.id === "bad"));
   assert.equal(f.state.mailbox.messages["independent-incoming"].text, "Hello.");
   assert.equal(f.state.mailbox.messages["independent-incoming:reply"].text, "Hello back.");
@@ -1160,4 +1165,40 @@ await runCase("resident-narration/room-history-hop", () => {
     /context protection changed/,
   );
   assert.deepEqual(f.state, before);
+});
+
+await runCase("resident-narration/observed-performer", () => {
+  const f = fixture(),
+    capture = f.capture();
+  const beat = {
+    id: "gesture",
+    kind: "narration",
+    actors: ["leo"],
+    text: "Leo sets the repaired brooch in Mara's hand.",
+  };
+  const reply = {
+    ...f.ordinary,
+    encounter: { ...f.ordinary.encounter, lines: [...f.ordinary.encounter.lines, beat] },
+    keep: [
+      {
+        id: "rapport",
+        for: ["mara"],
+        owner: "mara",
+        class: "perspective",
+        current: true,
+        about: ["leo"],
+        text: "I was touched by his care.",
+        source: [{ segment: "gesture", perceive: { kind: "seen", by: ["mara"] } }],
+        relationship: { romance: "grows" },
+      },
+    ],
+    requires: ["rapport"],
+  };
+  const result = acceptResidentNarration(f.state, capture, reply, memoryHash(reply), later);
+  assert(!result.held && result.episode, JSON.stringify(result.rejected));
+  assert(f.views("mara").some((row) => row.version.romanticInterest === 1));
+  const evidence = result.episode.grounding.find((s) => s.kind === "observation" && s.actorId === "leo")!;
+  assert(evidence);
+  assert.equal(perceivedContinuitySource(evidence, "leo"), false);
+  f.cold();
 });

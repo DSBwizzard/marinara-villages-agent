@@ -257,7 +257,7 @@ async function main() {
     stamp,
   );
   assert.equal((await marker.service.buildVillageSnapshot(now)).sceneChanges!.revision, ready.revision);
-  turn.recordEvents = [{ id: "own", kind: "project", text: "Work is ready." }];
+  turn.recordEvents = [{ id: "own", kind: "memory", text: "Work is ready." }];
   assert.notEqual(
     (await marker.service.buildVillageSnapshot(now)).sceneChanges!.revision,
     ready.revision,

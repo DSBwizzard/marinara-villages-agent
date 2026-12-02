@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { build } from "../scripts/esbuild.mjs";
 import { runCase } from "../scripts/test-cases.mjs";
 import { chromium, expect, fulfill, mockEngineLookups, withBrowser } from "./fixtures/browser-diagnostics.mjs";
-import { projectSnapshot } from "./fixtures/villages-project-browser.fixture.mjs";
+import { venueBrowserSnapshot } from "./fixtures/villages-venue-browser.fixture.mjs";
 import { placeDirectoryPage } from "./fixtures/villages-places.fixture.mjs";
 import { mkdir } from "node:fs/promises";
 const P = "marinara-capability-villages";
@@ -19,9 +19,11 @@ import {DESK_STYLES} from './packages/villages/src/client/shared/desk-styles.js'
 import {prepareDeskArtwork,deskArtworkStyle} from './packages/villages/src/client/shared/desk-art.js';
 import {syncVillagesStyles} from './packages/villages/src/client/entry/styles.js';syncVillagesStyles();
 function App(){const[search,onSearch]=useState(''),[view,setView]=useState('directory'),[location,setLocation]=useState(null);
-return <div className='${P}-desk-container'><style>{DESK_STYLES}</style><section className='${P}-desk-workspace' data-desk='places' data-theme='day' style={deskArtworkStyle('places',true)}>
+const[mapId,setMapId]=useState('shore'),[night,setNight]=useState(false);
+window.setMapId=setMapId;window.setNight=setNight;
+return <div className='${P}-desk-container'><style>{DESK_STYLES}</style><section className='${P}-desk-workspace' data-desk='places' data-theme={night?'night':'day'} style={deskArtworkStyle('places',!night)}>
 <aside className='${P}-desk-header'><span className='${P}-menu-brand'>VILLAGES</span></aside><main className='${P}-desk-stage'><div className='${P}-desk-document'>
-<RetainedView active={view==='directory'}><PlacesDirectory snapshot={window.snapshot} mapId='shore' search={search} onSearch={onSearch} focusSearch={false}
+<RetainedView active={view==='directory'}><PlacesDirectory snapshot={window.snapshot} mapId={mapId} search={search} onSearch={onSearch} mobile={innerWidth<=704} night={night}
  onMap={map=>{window.map=map;setView('map')}} onLocation={place=>{window.opened=place.id;setLocation(place);setView('detail')}}/></RetainedView>
 {view==='map'?<><h1>Map</h1><button onClick={()=>setView('directory')}>Back to Locations</button></>:null}
 {view==='detail'?<><h1>{location.name}</h1><button onClick={()=>setView('directory')}>Back to Locations</button></>:null}
@@ -39,12 +41,12 @@ await mkdir(".build-tmp/location-directory", { recursive: true });
 await withBrowser(browser, async () => {
   for (const [name, width] of [
     ["desktop", 1440],
-    ["phone", 390],
+    ["phone", 360],
   ])
     await runCase("location-directory/" + name, async () => {
-      const page = await browser.newPage({ viewport: { width, height: 844 } });
+      const page = await browser.newPage({ viewport: { width, height: width === 360 ? 640 : 844 } });
       await mockEngineLookups(page);
-      const snapshot = projectSnapshot();
+      const snapshot = venueBrowserSnapshot();
       snapshot.worldScope = "directory:test";
       snapshot.settings.maps = ["shore", "ice"].map((id) => ({
         id,
@@ -56,11 +58,38 @@ await withBrowser(browser, async () => {
         name: n ? "Greenhouse Row" : "Window Commons",
         presentation: { ...venue.presentation, mapId: "shore" },
       }));
+      if (name === "phone") {
+        snapshot.settings.venues[0].presentation.image = {
+          id: "legacy",
+          url: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'/%3E",
+        };
+        snapshot.settings.venues[0].zones.find((zone) => zone.kind === "exterior").image = null;
+        snapshot.settings.venues[1].zones.find((zone) => zone.kind === "exterior").image = {
+          id: "greenhouse-entrance",
+          url: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='32'%20height='24'/%3E",
+        };
+        snapshot.settings.venues.push(
+          ...Array.from({ length: 6 }, (_, n) => ({
+            ...snapshot.settings.venues[0],
+            id: "additional:" + n,
+            name: "Yard " + n,
+          })),
+          {
+            ...snapshot.settings.venues[0],
+            id: "venue:ice",
+            name: "Ice Pavilion",
+            presentation: { ...snapshot.settings.venues[0].presentation, mapId: "ice" },
+          },
+        );
+        const yard = snapshot.settings.venues.find((venue) => venue.id === "additional:5");
+        yard.zones = structuredClone(yard.zones);
+        yard.zones.find((zone) => zone.kind === "exterior").image = { id: "yard-entrance", url: "/yard-entrance.svg" };
+      }
       const rows = [
         ...snapshot.settings.venues.map((venue) => ({
           id: venue.id,
           name: venue.name,
-          mapId: "shore",
+          mapId: venue.presentation.mapId,
           venue: true,
           visited: true,
         })),
@@ -85,6 +114,12 @@ await withBrowser(browser, async () => {
         fulfill(route, {
           contentType: "text/html",
           body: `<style>html,body{margin:0;height:100%;}#root{height:100%;}</style><${P}><div id="root"></div></${P}>`,
+        }),
+      );
+      await page.route("http://directory.test/yard-entrance.svg", (route) =>
+        fulfill(route, {
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24"/>',
         }),
       );
       await page.route("**/api/villages/**", async (route) => {
@@ -124,19 +159,79 @@ await withBrowser(browser, async () => {
       await page.evaluate((value) => (window.snapshot = value), snapshot);
       await page.addScriptTag({ content: bundle.outputFiles[0].text });
       const directory = page.getByRole("region", { name: "Locations directory", exact: true });
+      if (name === "phone") {
+        const search = directory.getByRole("searchbox");
+        const tiles = directory.getByRole("button", { name: /, Venue$/ });
+        const greenhouse = directory.getByRole("button", { name: "Greenhouse Row, Venue", exact: true });
+        const commons = directory.getByRole("button", { name: "Window Commons, Venue", exact: true });
+        const ice = directory.getByRole("button", { name: "Ice Pavilion, Venue", exact: true });
+        await expect(directory.getByRole("heading", { name: "The Shoreline Terraces", exact: true })).toBeVisible();
+        await expect(directory.getByText("1–4 of 8", { exact: true })).toBeVisible();
+        await expect(tiles).toHaveCount(4);
+        await expect(tiles.last()).toBeInViewport({ ratio: 1 });
+        await expect(ice).toHaveCount(0);
+        await expect(greenhouse).toBeInViewport({ ratio: 1 });
+        await expect(commons).toBeInViewport({ ratio: 1 });
+        await expect(greenhouse.locator("img")).toHaveAttribute(
+          "src",
+          snapshot.settings.venues[1].zones.find((zone) => zone.kind === "exterior").image.url,
+        );
+        await expect(commons.locator("img")).toHaveCount(0);
+        await expect(search).toHaveCount(0);
+        await expect(directory.getByRole("button", { name: /^(?:Map|Filters|Find)$/ })).toHaveCount(0);
+        await expect(page.locator("[data-desk]")).toHaveCSS("background-image", /url\("blob:/);
+        await page.screenshot({ path: ".build-tmp/location-directory/phone-day.png" });
+        await page.evaluate(() => window.setNight(true));
+        await expect(greenhouse).toHaveCSS("background-color", "rgba(150, 155, 126, 0.69)");
+        await page.screenshot({ path: ".build-tmp/location-directory/phone-night.png" });
+        const nextEntrance = directory.locator('[data-exploration-row="additional:5"] img');
+        await expect(nextEntrance).toHaveCSS("opacity", "1");
+        await expect(nextEntrance).toBeHidden();
+        const decoded = await nextEntrance.elementHandle();
+        await directory.getByRole("button", { name: "Next", exact: true }).click();
+        await expect(directory.getByRole("button", { name: "Yard 5, Venue", exact: true })).toBeVisible();
+        await expect(directory.getByText("5–8 of 8", { exact: true })).toBeVisible();
+        await expect(tiles).toHaveCount(4);
+        await expect(nextEntrance).toBeVisible();
+        assert(await nextEntrance.evaluate((image, original) => image === original, decoded));
+        assert.equal(paths.length, 0, "Mobile Venue pages use the already-loaded Village");
+        await directory.getByRole("button", { name: "Other locations", exact: true }).click();
+        await expect(directory.getByRole("button", { name: "Archive 00", exact: true })).toBeVisible();
+        await expect(directory.getByRole("button", { name: /, Venue$/ })).toHaveCount(0);
+        await directory.getByRole("button", { name: "Back to Locations", exact: true }).click();
+        await expect(directory.getByRole("heading", { name: "Locations", exact: true })).toBeFocused();
+        await expect(directory.getByText("5–8 of 8", { exact: true })).toBeVisible();
+        await page.evaluate(() => window.setMapId("ice"));
+        await expect(directory.getByRole("heading", { name: "Outer Icefields", exact: true })).toBeVisible();
+        await expect(ice).toBeVisible();
+        await expect(tiles).toHaveCount(1);
+        assert.deepEqual(
+          paths.map((path) => new URLSearchParams(path.split("?")[1]).get("kind")),
+          ["other"],
+        );
+        await directory.getByRole("button", { name: "Explore somewhere new", exact: true }).click();
+        await expect(directory.getByRole("textbox", { name: "New location" })).toBeVisible();
+        assert.equal(explorations.length, 0, "Opening Explore never starts a request");
+        await page.close();
+        return;
+      }
       const categories = directory.getByRole("navigation", { name: "Location categories", exact: true });
       const search = directory.getByRole("searchbox", { name: "Search locations", exact: true });
       const next = directory.getByRole("button", { name: "Next", exact: true }),
         previous = directory.getByRole("button", { name: "Previous", exact: true });
       const scroll = directory.locator(`.${P}-locations-scroll`);
       await expect(directory.getByText("1–50 of 67", { exact: true })).toBeVisible();
-      await expect(directory.locator(`.${P}-venue-badge`)).toHaveCount(2);
+      await expect(directory.locator("[data-exploration-row]").nth(1)).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: ".build-tmp/location-directory/" + name + "-known.png" });
+      await expect(categories).toBeHidden();
+      await expect(directory.getByLabel("Discover somewhere new", { exact: true })).toBeHidden();
+      await directory.getByRole("button", { name: "Filters", exact: true }).click();
       await expect(directory.getByText("Location", { exact: true })).toHaveCount(0);
       await expect(categories.getByRole("button", { name: /^Venues/ })).toHaveText("Venues2");
       await expect(categories.getByRole("button", { name: /^Other locations/ })).toHaveText("Other locations65");
       await expect(directory.locator("[data-exploration-row]")).toHaveCount(50);
       await expect(directory.getByRole("button", { name: "Map", exact: true })).toBeInViewport();
-      await expect(directory.getByRole("button", { name: "Explore", exact: true })).toHaveCount(1);
+      await expect(directory.getByRole("button", { name: "Explore somewhere new", exact: true })).toBeVisible();
       await expect(next).toBeInViewport({ ratio: 1 });
       await expect(previous).toBeDisabled();
       await page.screenshot({ path: ".build-tmp/location-directory/" + name + "-all.png", fullPage: true });
@@ -165,7 +260,7 @@ await withBrowser(browser, async () => {
       await previous.click();
       await expect(directory.getByText("1–50 of 65", { exact: true })).toBeVisible();
       await directory.getByRole("combobox", { name: "Filter by map", exact: true }).selectOption("ice");
-      await expect(directory.getByText("1–32 of 32", { exact: true })).toBeVisible();
+      await expect(directory.locator("[data-exploration-row]")).toHaveCount(32);
       await expect(directory.getByRole("button", { name: "Archive 00", exact: true })).toHaveCount(0);
       await search.fill("Archive 64");
       await expect(directory.getByRole("status")).toHaveText("No matching locations.");
@@ -186,6 +281,8 @@ await withBrowser(browser, async () => {
         "aria-pressed",
         "true",
       );
+      await directory.getByRole("button", { name: "Explore somewhere new" }).click();
+      assert.equal(explorations.length, 0);
       heldExplore = true;
       await directory.getByLabel("Discover somewhere new", { exact: true }).fill("A quiet archive");
       await directory.locator("form").evaluate((form) => {

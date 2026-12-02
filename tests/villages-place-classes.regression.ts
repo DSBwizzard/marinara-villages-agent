@@ -4,6 +4,7 @@ import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
 import { establishPlace } from "./helpers/places.fixture.js";
 import { readPlaceRegistry } from "../packages/villages/src/server/domain/rules/places.js";
 import { initializeRoomContinuity } from "../packages/villages/src/server/domain/rules/native-continuity.js";
+import { generationRoomViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 
 const host = await packagedSceneServer({
   configure(world, now) {
@@ -76,6 +77,15 @@ try {
   const old = state().worldPlaces.places.old;
   assert.equal(old.prepared, true);
   assert.equal(old.visited, true);
+  const exterior = location.zones!.find(({ id }) => id === "exterior")!;
+  const expectedRoomVersions = generationRoomViews(
+    before.continuity,
+    before.episodes,
+    { kind: "room", placeId: location.id, zoneId: exterior.id },
+    before.setupAt,
+  ).map(({ version }) => version.id);
+  assert(expectedRoomVersions.length);
+  exterior.observed!.roomVersions = expectedRoomVersions;
   assert.deepEqual(old.location, location, "A Visit preserves the authored layout");
   assert.deepEqual(
     state().worldPlaces.npcs,

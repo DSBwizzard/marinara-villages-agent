@@ -111,10 +111,15 @@ const spoken = bindNarrationSource(
 assert.equal(indicated.perceptions[0].channel, "sight");
 assert.equal(spoken.perceptions[0].channel, "words");
 assert.equal(spoken.range!.start, movement.input.indexOf("Join me."));
+const across = bindNarrationSource(
+  { input: "Stay safe.", ground: { kind: "spoken", to: ["resident"], at: { after: "crossing" } } },
+  movement,
+);
+assert.equal(across.perceptions[0].channel, "words");
 assert.throws(
   () =>
     bindNarrationSource(
-      { input: "Stay safe.", ground: { kind: "spoken", to: ["resident"], at: { after: "crossing" } } },
+      { input: "*I point inside.*", ground: { kind: "visible-action", to: ["resident"], at: { after: "crossing" } } },
       movement,
     ),
   /cannot perceive/,

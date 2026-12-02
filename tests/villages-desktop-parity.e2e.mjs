@@ -312,7 +312,12 @@ await withBrowser(browser, async () => {
     await expect(home.locator(".marinara-capability-villages-pin-photo-card")).toHaveCount(0);
     await expect(home.locator(".marinara-capability-villages-canvas-img")).toHaveAttribute("src", mapImage);
     await expect(home.locator('[data-pin-id="market"]')).toBeInViewport();
-    await expect(page.getByRole("img", { name: "Weather: clear" })).toBeVisible();
+    if (mobile) {
+      const weather = home.locator(".marinara-capability-villages-map-weather");
+      await weather.locator("summary").click();
+      await expect(weather.getByText("clear", { exact: true })).toBeVisible();
+      await weather.locator("summary").press("Escape");
+    } else await expect(page.getByRole("img", { name: "Weather: clear" })).toBeVisible();
     await expect(home.getByRole("region", { name: "Locations directory" })).toHaveCount(0);
     if (!mobile) {
       await expect(page.getByRole("button", { name: "Locations", exact: true })).toBeVisible();
@@ -335,6 +340,7 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("combobox", { name: "Section" })).toHaveValue("general");
     } else await expect(page.getByRole("heading", { name: "General Preferences", level: 1 })).toBeVisible();
     await page.getByRole("navigation", { name: "Village navigation" }).getByRole("button", { name: "People" }).click();
+    const peopleNav = page.getByRole("navigation", { name: "Village navigation", exact: true });
     await page.getByRole("button", { name: "Open Mara profile" }).click();
     await page.getByRole("button", { name: "Character Tools", exact: true }).click();
     const managerButton = page.getByRole("button", { name: "Appearance", exact: true }).first();
@@ -343,13 +349,9 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("heading", { name: "Mara’s appearance" })).toBeFocused();
     await page.getByRole("button", { name: "← Profile", exact: true }).click();
     await expect(managerButton).toBeFocused();
-    await page
-      .getByRole("navigation", { name: "Village navigation", exact: true })
-      .getByRole("button", { name: "People", exact: true })
-      .click();
+    await peopleNav.getByRole("button", { name: "People", exact: true }).click();
     await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
-    await page
-      .getByRole("navigation", { name: "Village navigation", exact: true })
+    await (mobile ? page.getByRole("navigation", { name: "Village exploration", exact: true }) : peopleNav)
       .getByRole("button", { name: "People", exact: true })
       .focus();
     await page.keyboard.press("Escape");
@@ -381,7 +383,7 @@ await withBrowser(browser, async () => {
     await doors.locator(".marinara-capability-villages-venue-navigation button").first().click();
     await sections.getByRole("button", { name: "About", exact: true }).click();
     await doors.getByRole("button", { name: "Edit", exact: true }).click();
-    await expect(doors.getByRole("button", { name: "Plan a renovation" })).toBeVisible();
+    await expect(doors.getByRole("button", { name: "Plan a renovation" })).toHaveCount(0);
     await sections.getByRole("button", { name: "About", exact: true }).click();
     if (process.env.VILLAGES_VISUAL_OUTPUT)
       await page.screenshot({
@@ -438,7 +440,10 @@ await withBrowser(browser, async () => {
       );
     } else {
       await expect(reading).toBeVisible();
-      if (await page.getByRole("button", { name: "Next paragraph" }).isDisabled()) {
+      if (
+        !(await page.getByRole("button", { name: "Next paragraph" }).isVisible()) ||
+        (await page.getByRole("button", { name: "Next paragraph" }).isDisabled())
+      ) {
         await expect(reading).toContainText(longGreeting);
       }
     }
@@ -447,14 +452,20 @@ await withBrowser(browser, async () => {
     const stageWithHistory = await stage.boundingBox();
     assert.equal(stageWithHistory.height, stageBox.height, "history overlay does not shrink the stage");
     await page.getByRole("button", { name: "Close Transcript", exact: true }).click();
-    while (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+    while (
+      (await page.getByRole("button", { name: "Next paragraph" }).isVisible()) &&
+      (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+    )
       await page.getByRole("button", { name: "Next paragraph" }).click();
     await expect(composer).toBeVisible();
     await page.getByRole("button", { name: "Venue actions" }).click();
-    await page.getByRole("menuitem", { name: "Projects", exact: true }).click();
-    await expect(page.getByRole("main", { name: "Projects" })).toBeVisible();
+    await page.getByRole("menuitem", { name: "Housing Requests", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Housing Requests" })).toBeVisible();
     await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
-    while (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+    while (
+      (await page.getByRole("button", { name: "Next paragraph" }).isVisible()) &&
+      (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+    )
       await page.getByRole("button", { name: "Next paragraph" }).click();
     await expect(composer).toBeVisible();
     await expect(page.getByRole("button", { name: /(?:Hide composer|Compose)/u })).toHaveCount(0);
@@ -498,13 +509,16 @@ await withBrowser(browser, async () => {
     await actions.click();
     await page.keyboard.press("Escape");
     await expect(actions).toBeFocused();
-    await expect(composer).toHaveValue("My response.");
+    await expect(composer).toHaveText("My response.");
     assert.equal(lastTurn, null, "opening Venue actions does not send the draft");
     assert.equal(lastClose, null, "opening Venue actions does not conclude the Scene");
-    while (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+    while (
+      (await page.getByRole("button", { name: "Next paragraph" }).isVisible()) &&
+      (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+    )
       await page.getByRole("button", { name: "Next paragraph" }).click();
     await page.getByRole("button", { name: "Send" }).click();
-    await expect(page.getByRole("button", { name: /^(Send|Sending)$/u })).toBeDisabled();
+    await expect(page.getByRole("button", { name: /^(Send|Sending)$/u })).toBeHidden();
     await expect(reading).toContainText("First reply.");
     assert.equal(lastTurn.mode, "chat");
     assert.equal(lastTurn.message, "My response.");
@@ -579,7 +593,7 @@ await withBrowser(browser, async () => {
         .getByRole("button", { name: "About", exact: true })
         .click();
       await page.getByRole("button", { name: "Edit", exact: true }).click();
-      await expect(page.getByRole("button", { name: "Plan a renovation" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Plan a renovation" })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Move here" })).toHaveCount(0);
       await expect(page.getByText("About this area", { exact: true })).toHaveCount(0);
     }

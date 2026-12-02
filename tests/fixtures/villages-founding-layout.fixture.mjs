@@ -3088,11 +3088,14 @@ export async function verifyFoundingLayout(group) {
         await advance();
         await expect(root).toHaveAttribute("data-review-stage", "confirm");
         await expectPose("neutral");
-        await expect(root.getByText("Ready to found Coastal Community?", { exact: true })).toBeVisible();
-        await retreat();
+        await expect(root.getByText(/^Ready to found Coastal Community\?/)).toBeVisible();
+        await root.getByRole("combobox", { name: "Review details" }).selectOption("setting");
+        await expect(root).toHaveAttribute("data-review-stage", "setting");
+        await button("Done").click();
+        await root.getByRole("combobox", { name: "Review details" }).selectOption("map");
         await expect(root).toHaveAttribute("data-review-stage", "map");
         await expect(button("Reset map view")).toBeVisible();
-        await advance();
+        await button("Done").click();
         await expect(root).toHaveAttribute("data-review-stage", "confirm");
         assert.equal(setupPosts, 0, "Review does not submit founding");
         const backdrop = await root.evaluate((node) => getComputedStyle(node).backgroundImage);

@@ -9,6 +9,7 @@ import {
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import { establishPlace } from "./helpers/places.fixture.js";
+import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
 import {
@@ -19,14 +20,19 @@ import { acceptNarration } from "../packages/villages/src/server/domain/rules/na
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 const at = "2026-10-15T20:00:00.000Z",
   zone = "America/Los_Angeles";
-function fixture(when: object = { dayOffset: 1 }, minute: number | undefined = 15 * 60, capturedAt = at) {
+function fixture(
+  when: object = { dayOffset: 1 },
+  minute: number | undefined = 15 * 60,
+  capturedAt = at,
+  supporting = false,
+) {
   const state = { ...defaultVillageState(), seed: "calendar-world", setupAt: at, foundedAt: at, timeZone: zone };
   const place = establishPlace(
     state,
     {
       name: "Cafe",
       description: "A cafe.",
-      people: [{ ref: "mara", name: "Mara", characterization: "A host." }],
+      people: supporting ? [{ ref: "mara", name: "Mara", characterization: "A host." }] : [],
       zones: [{ id: "parlor", name: "Parlor", kind: "public", description: "Tables." }],
     },
     "cafe",
@@ -35,7 +41,17 @@ function fixture(when: object = { dayOffset: 1 }, minute: number | undefined = 1
     at,
     true,
   );
-  const actor = Object.keys(state.worldPlaces.npcs)[0];
+  const actor = supporting ? Object.keys(state.worldPlaces.npcs)[0] : "resident-mara";
+  if (!supporting) {
+    state.villagers.push({
+      characterId: actor,
+      incarnation: "mara-one",
+      addedAt: at,
+      letterFontId: "caveat",
+      cardSnapshot: { id: actor, name: "Mara", revision: 1, capturedAt: at, sourceStatus: "available", tags: [] },
+      agenda: agendaFixture(),
+    });
+  }
   const scene = zoneEventScene(
     coerceSession({
       version: 5,
@@ -126,6 +142,9 @@ await runCase("scene-calendar/captured", () => {
   assert.deepEqual(f.readset.calendar, capturedSceneCalendar({ startedAt: at }, zone));
 });
 await runCase("scene-calendar/appointments", () => {
+  const informal = fixture({ dayOffset: 1 }, 900, at, true);
+  assert.equal(informal.accept().held, true);
+  assert.equal(informal.state.episodes.records.length, 0);
   for (const [when, date] of [
     [{ dayOffset: 1 }, "2026-10-16"],
     [{ weekday: "Thursday", afterToday: true }, "2026-10-22"],
@@ -197,7 +216,7 @@ await runCase("scene-calendar/clock-changes", () => {
     "delayed saved recovery retains the original Scene calendar without rescheduling or buying another interpretation",
   );
   const changedActor = fixture();
-  changedActor.state.worldPlaces.npcs[changedActor.actor].disabled = true;
+  changedActor.state.villagers = [];
   assert.throws(() => changedActor.accept(), /incarnation changed/);
   assert.equal(changedActor.state.episodes.records.length, 0);
 });
@@ -206,7 +225,7 @@ await runCase("scene-calendar/authority-order", () => {
   const accepted = f.accept();
   assert.equal(accepted.held, false);
   const before = memoryHash(f.state);
-  f.state.worldPlaces.npcs[f.actor].disabled = true;
+  f.state.villagers = [];
   f.state.timeZone = "UTC";
   const changed = memoryHash(f.state),
     replay = f.accept("2026-10-30T20:00:00.000Z");

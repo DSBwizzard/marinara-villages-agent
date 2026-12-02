@@ -126,8 +126,10 @@ await withBrowser(browser, async () => {
       await page.goto("http://asides.test/");
       await page.addScriptTag({ path: resolve("packages/villages/client.js") });
       const next = page.getByRole("button", { name: "Next paragraph", exact: true });
-      while (await next.isEnabled()) await next.click();
-      await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toBeVisible();
+      const composer = page.getByRole("textbox", { name: "Message at The Mill" });
+      await expect(next.or(composer).first()).toBeVisible();
+      while ((await next.isVisible()) && (await next.isEnabled())) await next.click();
+      await expect(composer).toBeVisible();
     }
     await load();
     const dock = page.locator(`.${tag}-chat-vn`);
@@ -253,7 +255,7 @@ await withBrowser(browser, async () => {
       assert.equal(spriteBox.height, originalSpriteHeight, "keyboard leaves sprite scale unchanged");
       assert.ok(spriteBox.y + 24 < composerBox.y, "the keyboard posture keeps the cast above the composer");
       await expect(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
-      await expect(composer).toHaveValue("A draft to keep.");
+      await expect(composer).toHaveText("A draft to keep.");
       await page.screenshot({ path: resolve(output, `asides-keyboard-${width}x${height}.png`) });
       await page.evaluate((height) => {
         window.sceneViewport.height = height;
@@ -268,7 +270,7 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("menuitem", { name: "Settings", exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Venue actions" }).click();
       await expect(band).toBeVisible();
-      await expect(composer).toHaveValue("A draft to keep.");
+      await expect(composer).toHaveText("A draft to keep.");
     }
     await page.getByRole("button", { name: "Transcript", exact: true }).click();
     await expect(page.getByRole("log", { name: "Scene history" })).toContainText("Save me the good chair.");
@@ -295,12 +297,16 @@ await withBrowser(browser, async () => {
     }
     assert.deepEqual(await dock.boundingBox(), dockBeforeLongAside);
 
-    main.content = '"The kettle is ready." Mara lifts the lid. "Have some."';
+    main.content = '"The kettle is ready." Mara lifts the *heavy* lid. "Have some."';
     asides[0].content = "That kettle sounds furious.";
-    asides[1].content = '"Save me the good chair." Eli leans in. "Please."';
+    asides[1].content = '"Save me the good chair." *Eli leans in.* "Please."';
     await load();
     const direction = reading.locator("[data-scene-direction]");
-    await expect(direction).toHaveText("Mara lifts the lid.");
+    await expect(direction).toHaveText("Mara lifts the heavy lid.");
+    await expect(direction).toHaveCSS("display", "inline");
+    await expect(direction).toHaveCSS("font-style", "normal");
+    await expect(direction.locator("em")).toHaveText("heavy");
+    await expect(direction.locator("em")).toHaveCSS("font-style", "italic");
     assert(await direction.evaluate((node) => node.parentElement.style.webkitTextFillColor === "transparent"));
     const paint = await direction.evaluate((node) => {
       const style = getComputedStyle(node);
@@ -309,7 +315,53 @@ await withBrowser(browser, async () => {
     assert.equal(paint.fill, paint.color);
     assert.notEqual(paint.color, "rgba(0, 0, 0, 0)", "The stage direction keeps a readable foreground");
     await expect(band.locator('[data-register="whisper"] [data-scene-direction]')).toHaveText("Eli leans in.");
+    await expect(band.locator('[data-register="whisper"] [data-scene-direction]')).toHaveCSS("font-style", "normal");
+    await expect(band.locator('[data-register="whisper"] [data-scene-direction] em')).toHaveCount(0);
+    await expect(band.locator('[data-register="whisper"] .' + tag + "-chat-vn-aside-text")).toHaveCSS(
+      "font-style",
+      "normal",
+    );
     await expect(reading.getByText("Eli leans in.", { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: resolve(output, `scene-prose-${width}x${height}.png`) });
+    await page.getByRole("button", { name: "Transcript", exact: true }).click();
+    const pastDirection = page
+      .getByRole("log", { name: "Scene history" })
+      .locator("[data-scene-direction]")
+      .filter({ hasText: "Mara lifts" });
+    await expect(pastDirection).toHaveCSS("display", "inline");
+    await expect(pastDirection).toHaveCSS("font-style", "normal");
+    await expect(pastDirection.locator("em")).toHaveCSS("font-style", "italic");
+    fixture.settings.characterSpeechColors = false;
+    session.id = "three-step-scene";
+    const greeting = { ...main, id: "greeting", content: "Hey, how are you doing?" };
+    const action = {
+      ...main,
+      id: "walk",
+      kind: "narration",
+      name: "Narration",
+      speakerId: "__venue_scene__",
+      content: "*She walks to the counter.*",
+      continuesSpeechId: "greeting",
+    };
+    session.lines = [
+      greeting,
+      action,
+      { ...action, id: "tea", continuesSpeechId: undefined, content: "_She sips her tea and looks up._" },
+      { ...main, id: "answer", content: "I hate this tea." },
+    ];
+    await page.goto("http://asides.test/");
+    await page.addScriptTag({ path: resolve("packages/villages/client.js") });
+    const nextStep = page.getByRole("button", { name: "Next paragraph", exact: true });
+    await expect(reading).toContainText("“Hey, how are you doing?” She walks to the counter.");
+    await expect(reading.locator("em")).toHaveCount(0);
+    await expect(reading).not.toContainText("sips her tea");
+    await page.screenshot({ path: resolve(output, `three-step-${width}x${height}.png`) });
+    await nextStep.click();
+    await expect(reading).toHaveText("She sips her tea and looks up.");
+    await expect(reading.locator("em")).toHaveCount(0);
+    await nextStep.click();
+    await expect(reading).toHaveText("I hate this tea.");
+    await expect(nextStep).toBeHidden();
     assert.deepEqual(errors, []);
     await page.close();
   }

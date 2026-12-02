@@ -29,8 +29,8 @@ export function VenueHomePanel({
     onBusyChange(busy);
     return () => onBusyChange(false);
   }, [busy, onBusyChange]);
-  const venues = controller.snapshot.settings.venues.filter(
-    (row) => row.constructionStatus !== "worksite" && row.zones?.some((zone) => zone.kind !== "exterior"),
+  const venues = controller.snapshot.settings.venues.filter((row) =>
+    row.zones?.some((zone) => zone.kind !== "exterior"),
   );
   const target = venues.find((row) => row.id === targetId);
   const zones = target?.zones?.filter((row) => row.kind !== "exterior") ?? [];

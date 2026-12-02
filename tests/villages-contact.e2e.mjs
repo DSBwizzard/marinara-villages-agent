@@ -185,7 +185,7 @@ await withBrowser(browser, async () => {
     await expect(sendEmpty).toBeEnabled();
     await sendEmpty.click();
     await expect.poll(() => submissions.length).toBe(1);
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     await readUntil(/quiet exterior/);
     await expect(page.getByRole("region", { name: "Current paragraph" })).toContainText("quiet exterior");
     await page.getByRole("button", { name: "Venue actions", exact: true }).click();
@@ -194,7 +194,7 @@ await withBrowser(browser, async () => {
     await composer.fill("I call through the entrance: Is anyone there?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => submissions.length).toBe(2);
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     assert.equal(submitted.mode, "chat");
     assert.equal(submitted.targetId, "");
     assert.equal(submitted.contact, undefined);
@@ -211,7 +211,7 @@ await withBrowser(browser, async () => {
     await page.getByRole("textbox", { name: "Message at The Mill", exact: true }).fill("Thanks. How are you?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => submissions.length).toBe(3);
-    await expect(composer).toHaveValue("");
+    await expect(composer).toHaveText("");
     assert.equal(submitted.mode, "chat");
     assert.equal(submitted.targetId, "");
     await expect(page.locator('[class$="-chat-cast-person"]')).toHaveCount(0);

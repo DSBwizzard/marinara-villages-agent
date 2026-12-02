@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { build } from "../scripts/esbuild.mjs";
 import { runCase } from "../scripts/test-cases.mjs";
 import { chromium, expect, fulfill, mockEngineLookups, withBrowser } from "./fixtures/browser-diagnostics.mjs";
-import { projectSnapshot } from "./fixtures/villages-project-browser.fixture.mjs";
+import { venueBrowserSnapshot } from "./fixtures/villages-venue-browser.fixture.mjs";
 import { placeDirectoryPage } from "./fixtures/villages-places.fixture.mjs";
 import { mkdir } from "node:fs/promises";
 const bundle = await build({
@@ -29,7 +29,7 @@ function App(){
  window.reopen=()=>setScreen('venue');
  return <>
   <RetainedView active={screen==='home'}><PlacesDirectory snapshot={snapshot} mapId='map'
-   search={search} onSearch={onSearch} focusSearch={false} onMap={()=>window.closed=true}
+   search={search} onSearch={onSearch} onMap={()=>window.closed=true}
    onLocation={open}/></RetainedView>
   {location?<RetainedView active={screen==='venue'}><VenueScreen controller={{
    snapshot,venueId:location.id,screen:'venue',mobile:innerWidth<600,
@@ -60,7 +60,7 @@ await withBrowser(browser, async () => {
     await runCase("places/" + name, async () => {
       const page = await browser.newPage({ viewport: { width, height: 800 } });
       await mockEngineLookups(page);
-      const snapshot = projectSnapshot();
+      const snapshot = venueBrowserSnapshot();
       snapshot.worldScope = "world:test";
       const place = {
         id: "place:lantern",
@@ -184,6 +184,7 @@ await withBrowser(browser, async () => {
       await page.evaluate(() => window.poll());
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.equal(detailReads(), hiddenReads, "A hidden retained location does not refresh");
+      await page.getByRole("button", { name: "Explore somewhere new" }).click();
       await expect(page.getByLabel("Discover somewhere new", { exact: true })).toBeInViewport();
       await expect(page.getByRole("button", { name: "Explore", exact: true })).toBeInViewport();
       await expect(page.getByRole("button", { name: "Add as Venue", exact: true })).toHaveCount(0);

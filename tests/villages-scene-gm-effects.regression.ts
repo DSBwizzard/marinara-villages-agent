@@ -1,10 +1,9 @@
-// Test cases: gm-effects/npc, gm-effects/project-chat, gm-effects/project-leave, gm-effects/project-greet, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish
+// Test cases: gm-effects/npc, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
-import { draftRenovationProject } from "../packages/villages/src/server/features/projects/project-drafts.js";
-import { initializeVenueAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { continuityViews, continuityGuidesHolder } from "../packages/villages/src/server/domain/rules/continuity.js";
 import { continuityWishes } from "../packages/villages/src/server/domain/rules/continuity-library.js";
@@ -22,9 +21,6 @@ import { createVenueCommands } from "../packages/villages/src/server/features/ve
 
 const scenarios = [
   "npc",
-  "project-chat",
-  "project-leave",
-  "project-greet",
   "wish",
   "wish-new",
   "relationship",
@@ -68,7 +64,7 @@ await runCase("gm-effects/provider-reply", async () => {
             "[mara]: I'll tell you why I prefer this spot.",
             "[mara]: " + note,
             "[keep]: " + JSON.stringify(keep[0]),
-            '[keep]: {"text":"Private malformed field"',
+            '[keep]: {"class":"experience","for":["mara"],"text":"Private malformed field","source":[{"spoken":999}]}',
           ].join("\n")
         : calls === 2
           ? " ".repeat(149)
@@ -87,10 +83,13 @@ await runCase("gm-effects/provider-reply", async () => {
       payload: {
         sessionId: "browser",
         submissionId,
-        message: "What do you like about the window?",
+        ...sceneChatDraft("What do you like about the window?"),
         mode: "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
+        ...(host.scene().operation?.status === "interrupted"
+          ? { replaceOfOperationId: host.scene().operation!.id, retryOfAttemptId: host.scene().operation!.attemptId }
+          : {}),
       },
     });
   try {
@@ -123,7 +122,11 @@ await runCase("gm-effects/provider-reply", async () => {
 
     const malformed = await send("provider-bad-admission");
     assert.equal(malformed.statusCode, 502, malformed.body);
-    assert.deepEqual(malformed.json().sceneFailure.diagnostic.checks, [{ code: "invalid_format", path: ["localKey"] }]);
+    assert(
+      !fixtureVillageState(host.records.get("villages-village").data, host.records).episodes.records.some(
+        (row) => row.submissionId === "provider-bad-admission",
+      ),
+    );
     assert(!malformed.body.includes("Private Invented Name"));
     assert.equal(calls, 3);
   } finally {
@@ -141,23 +144,19 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     const response = ++calls;
     if (response === 1)
       assert.match(prompt, /"owner":"resident-id","for":\["resident-id","player"\],"class":"desire"/u);
-    if (response === 2) {
-      assert.match(prompt, /The game records the exact requested fact/u);
-      assert.doesNotMatch(prompt, /Following decisions available|\[action N\]|"type":"npc\.admit"/u);
-    }
-    if (response === 3) assert.doesNotMatch(prompt, /game records the exact requested fact/u);
+    assert.doesNotMatch(prompt, /The game records the exact requested fact/u);
     return {
       content:
         response === 1
-          ? `[mara]: ${wish}\n[keep]: ${JSON.stringify({ owner: "mara", class: "desire", text: wish })}`
+          ? `[mara] ${wish}\n[KEEP]\n${JSON.stringify({ owner: "mara", class: "desire", text: wish }, null, 2)}`
           : response === 2
-            ? "[mara] [remember]: I’ll remember where you like to sit."
+            ? '[!mara]: I’ll remember where you like to sit.\n[keep]: {"for":["mara"],"class":"information","text":"I like to sit near the window.","source":[{"input":"I like to sit near the window.","ground":{"kind":"spoken","to":["mara"]}}]}'
             : "[mara]: That sounds pleasant.",
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
   };
-  const send = (submissionId: string, message: string, rememberFor?: string) =>
+  const send = (submissionId: string, message: string) =>
     host.app.inject({
       method: "POST",
       url: "/api/villages/rooms/turn",
@@ -166,25 +165,29 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
         submissionId,
         message,
         mode: "chat",
-        ...(rememberFor ? { rememberFor } : {}),
+        sayLength: message.length,
         expectedSceneRevision: host.scene().sceneRevision,
       },
     });
   try {
     assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
-    for (const [id, message, rememberFor] of [
+    for (const [id, message] of [
       ["wish", '"What would you like to do someday?"'],
-      ["single-listener", "I like to sit near the window.", "mara"],
+      ["single-listener", '"I like to sit near the window."'],
       ["quoted-request", '"Please remember this for next visit: I prefer that we meet by the pond."'],
     ]) {
-      const response = await send(id, message, rememberFor);
-      assert.equal(response.statusCode, 200, response.body);
+      const response = await send(id, message);
+      assert.equal(
+        response.statusCode,
+        200,
+        id + ": " + response.body + " " + JSON.stringify(host.scene().submissions.at(-1)?.acceptance),
+      );
       assert.equal(host.scene().submissions.at(-1)?.acceptance.rejected.length, 0);
     }
     const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
     const resident = views(world, "mara").map(({ version }) => version.text);
     assert(resident.includes(wish));
-    assert(resident.includes("Player said: I like to sit near the window."));
+    assert(resident.includes("I like to sit near the window."));
     assert(!resident.some((text) => text.includes("meet by the pond")));
     assert(!views(world, "player").some(({ version }) => version.text === wish));
     assert.equal(calls, 3);
@@ -194,7 +197,7 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
 });
 
 await runCase("gm-effects/relationship-answer", async () => {
-  for (const variant of ["conclude", "native", "missing-command-beat"]) {
+  for (const variant of ["conclude", "authored-farewell"]) {
     const host = await packagedSceneServer();
     const native = variant !== "conclude";
     const answer = "I enjoy how curious you are when we talk.";
@@ -211,23 +214,11 @@ await runCase("gm-effects/relationship-answer", async () => {
             said(ending ? "See you around." : "It's good to talk."),
             ...(ending && native
               ? [
-                  { id: "exit", kind: "narration", text: "You head out.", requires: ["close"] },
+                  { id: "exit", kind: "narration", text: "You head out." },
                   { id: "last", kind: "narration", text: "Behind you, the light falls across the bench." },
                 ]
               : []),
           ],
-          ...(ending && native
-            ? {
-                commands: [
-                  {
-                    id: "close",
-                    type: "scene.end",
-                    at: variant === "missing-command-beat" ? "invented-segment" : "exit",
-                    source: [{ input: departure, ground: { kind: "visible-action", to: ["mara"] } }],
-                  },
-                ],
-              }
-            : {}),
           keep: [
             {
               for: ["mara"],
@@ -236,7 +227,7 @@ await runCase("gm-effects/relationship-answer", async () => {
               class: "perspective",
               current: true,
               text: ending ? answer : "I feel a little more at ease with the player.",
-              source: ending ? ["self"] : ["said", "self"],
+              source: ending ? ["self"] : [{ spoken: 1 }],
               relationship: ending ? { answer } : { impact: "small-positive", answer },
               independent: true,
             },
@@ -254,7 +245,9 @@ await runCase("gm-effects/relationship-answer", async () => {
         payload: {
           sessionId: "browser",
           submissionId: ending ? "finish-meeting" : "first-meeting",
-          message: ending ? (native ? departure : "") : "I'd like to hear about your work.",
+          ...(conclude
+            ? { message: ending ? (native ? departure : "") : "I'd like to hear about your work." }
+            : sceneChatDraft(ending ? (native ? departure : "") : '"I\'d like to hear about your work."')),
           mode: conclude ? "leave" : "chat",
           targetId: "",
           expectedSceneRevision: host.scene().sceneRevision,
@@ -292,9 +285,8 @@ await runCase("gm-effects/relationship-answer", async () => {
 
 for (const scenario of scenarios)
   await runCase("gm-effects/" + scenario, async () => {
-    const project = scenario.startsWith("project-"),
-      leave = scenario.endsWith("-leave"),
-      held = scenario === "past-appointment";
+    const leave = scenario === "empty-leave",
+      held = scenario === "past-appointment" || scenario === "capacity";
     const host = await packagedSceneServer({
       configure(world, now) {
         if (scenario === "npc")
@@ -318,20 +310,6 @@ for (const scenario of scenarios)
             incarnation: characterId + ":packaged",
             cardSnapshot: { ...world.villagers[0].cardSnapshot, id: characterId, name: characterId },
           }));
-        if (project) {
-          initializeVenueAccess(world.venues[0]);
-          world.venues[0].access!.managerIds = ["mara"];
-          draftRenovationProject(
-            world,
-            "mill",
-            {
-              title: "Larger Common room",
-              detail: "Enlarge the shared room.",
-              form: "A larger building with a shared room.",
-            },
-            "project:common",
-          );
-        }
         const retain = (id: string, text: string, kind: "desire" | "perspective") =>
           retainNativeFact(
             world,
@@ -344,7 +322,12 @@ for (const scenario of scenarios)
               witnesses: ["mara"],
             },
             now,
-            { class: kind, owner: continuityActor(world, "mara")!, current: true },
+            {
+              class: kind,
+              owner: continuityActor(world, "mara")!,
+              current: true,
+              ...(kind === "perspective" ? { about: ["player"] } : {}),
+            },
           );
         if (scenario === "wish") retain("recipe", "I want to share my complete leek-soup recipe.", "desire");
         if (scenario === "relationship") {
@@ -359,7 +342,6 @@ for (const scenario of scenarios)
         }
       },
       configureScene(scene, world) {
-        if (scenario === "project-greet") scene.status = "opening";
         if (scenario === "circumstance") {
           scene.zoneId = admitNarrative(world, world.foundedAt, "fixture-selection")!.targets[0]!.zoneId;
           scene.accompanying![0].zoneId = scene.zoneId;
@@ -426,19 +408,6 @@ for (const scenario of scenarios)
               source: ["leaves"],
             },
           ],
-        };
-      else if (project)
-        raw = {
-          segments: [said("I approve the exact Larger Common room design, and I want to lead its construction.")],
-          commands: ["approval", "builder"].map((decision) => ({
-            id: decision,
-            type: "project.decide",
-            by: "mara",
-            project: "project:common",
-            decision,
-            at: "said",
-            source: ["said"],
-          })),
         };
       else if (scenario === "wish" || scenario === "wish-new") {
         const desire = scenario === "wish" ? supplied(messages).find((row) => row.class === "desire") : undefined;
@@ -544,31 +513,25 @@ for (const scenario of scenarios)
       const payload = {
         sessionId: "browser",
         submissionId: "b1111111-1111-4111-8111-111111111111",
-        message: project
-          ? "Would you approve the Larger Common room design?"
-          : scenario === "wish"
-            ? "Would you share your leek-soup recipe?"
-            : scenario === "relationship"
-              ? "How do you feel around Player?"
-              : leave
-                ? ""
-                : scenario === "npc"
-                  ? "I am waiting for an important letter."
-                  : scenario === "capacity"
-                    ? "Mara and Bryn, come outside now."
-                    : "Hello.",
+        ...(leave
+          ? { message: "" }
+          : sceneChatDraft(
+              scenario === "wish"
+                ? "Would you share your leek-soup recipe?"
+                : scenario === "relationship"
+                  ? "How do you feel around Player?"
+                  : scenario === "npc"
+                    ? '"I am waiting for an important letter."'
+                    : scenario === "capacity"
+                      ? "Mara and Bryn, come outside now."
+                      : "Hello.",
+            )),
         mode: leave ? "leave" : "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
       };
-      const url =
-        scenario === "project-greet"
-          ? "/api/villages/rooms/greet"
-          : leave
-            ? "/api/villages/rooms/leave"
-            : "/api/villages/rooms/turn";
-      const requestPayload = scenario === "project-greet" ? { sessionId: "browser" } : payload;
-      const response = await host.app.inject({ method: "POST", url, payload: requestPayload });
+      const url = leave ? "/api/villages/rooms/leave" : "/api/villages/rooms/turn";
+      const response = await host.app.inject({ method: "POST", url, payload });
       if (held) assert(response.statusCode >= 400, response.body);
       else assert.equal(response.statusCode, 200, scenario + ": " + response.body);
       assert.equal(calls, 1, "one GM purchase for the whole exchange");
@@ -576,8 +539,7 @@ for (const scenario of scenarios)
         scene = host.scene(),
         turn = scene.submissions.at(-1)!;
       if (held) {
-        assert.equal(turn.acceptance.status, "abandoned");
-        assert.equal(turn.narration, undefined, "a failed reply does not retain the provider output");
+        assert.equal(turn.acceptance.status, "held");
         assert.equal(
           scene.lines.filter((line) => line.role === "assistant").length,
           0,
@@ -585,22 +547,14 @@ for (const scenario of scenarios)
         );
         assert.equal(world.episodes.records.filter((episode) => episode.sceneId === "browser").length, 0);
         assert.equal(response.statusCode, 502);
-        assert.match(turn.progressError ?? "", /past|nonexistent/);
+        assert(turn.progressError);
+        if (scenario === "capacity")
+          for (const id of ["mara", "bryn"])
+            assert.equal(scene.accompanying!.find((row) => row.characterId === id)!.zoneId, "common");
       } else {
         assert.equal(turn.acceptance.status, "applied");
         const episode = world.episodes.records.find((row) => row.id === turn.episodeId)!;
         assert(episode, "the public reply has its canonical accepted Episode");
-        if (scenario !== "project-greet") assert.equal(episode.privateInput, payload.message);
-        if (scenario === "capacity") {
-          assert.deepEqual(
-            episode.segments.map(({ content }) => content),
-            ["The crossing didn't go through."],
-          );
-          assert.equal(episode.commandReceipts.length, 0);
-          assert(episode.rejectedEffects?.some(({ reason }) => /overcrowd/u.test(reason)));
-          for (const id of ["mara", "bryn"])
-            assert.equal(scene.accompanying!.find((row) => row.characterId === id)!.zoneId, "common");
-        }
         if (leave) {
           assert.equal(scene.status, "closed");
           const selected = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
@@ -610,7 +564,10 @@ for (const scenario of scenarios)
           const npc = Object.values(world.worldPlaces.npcs).find((row) => row.name === "Nell")!;
           assert(npc);
           const earlier = episode.grounding.find(
-            (source) => source.kind === "speech" && source.actorId === "player" && source.excerpt === payload.message,
+            (source) =>
+              source.kind === "speech" &&
+              source.actorId === "player" &&
+              source.excerpt === "I am waiting for an important letter.",
           );
           assert(earlier, "the original spoken excerpt has actual canonical grounding");
           assert(earlier.perceptions.some((row) => row.actorId === "mara"));
@@ -621,8 +578,7 @@ for (const scenario of scenarios)
           assert(episode.segments.some((line) => line.speakerId === npc.id));
           for (const id of ["mara", "player", npc.id])
             assert.equal(
-              views(world, id).filter((row) => row.version.text === "Nell says she enjoys collecting pressed leaves.")
-                .length,
+              views(world, id).filter((row) => row.version.text === "I enjoy collecting pressed leaves.").length,
               1,
             );
           assert(!views(world, npc.id).some((row) => row.version.text.includes("important letter")));
@@ -630,16 +586,6 @@ for (const scenario of scenarios)
             !JSON.stringify(world.continuity).includes("new:nell"),
             "provisional references never enter canonical knowledge",
           );
-        }
-        if (project) {
-          const saved = world.projects.find((row) => row.id === "project:common")!;
-          assert.equal(saved.status, "planning", "speech does not start construction");
-          assert(saved.lifecycle!.approvals.some((row) => row.residentId === "mara"));
-          assert(saved.lifecycle!.candidates.some((row) => row.residentId === "mara"));
-          assert.equal(episode.commandReceipts.filter((row) => row.kind === "project").length, 2);
-          const proofs = episode.grounding.filter((source) => source.kind === "speech");
-          assert(proofs.length > 0, "Project decisions retain actual spoken proof");
-          assert(proofs.every((source) => episode.segments.some((line) => line.id === source.unitId)));
         }
         if (scenario === "wish" || scenario === "wish-new") {
           const wishes = continuityWishes(world, "mara", true, world.foundedAt);
@@ -665,9 +611,7 @@ for (const scenario of scenarios)
         }
         if (scenario === "relationship") {
           assert(
-            views(world, "mara").some(
-              (row) => row.version.text === "I feel more at ease with Player after being heard.",
-            ),
+            views(world, "mara").some((row) => row.version.text === "Thank you for hearing me. I feel more at ease."),
           );
           for (const text of ["I count Player as a friend.", "I remain concerned about our earlier disagreement."]) {
             assert.equal(
@@ -686,7 +630,7 @@ for (const scenario of scenarios)
       const replay = await host.app.inject({
         method: "POST",
         url,
-        payload: { ...requestPayload, ...(held ? { retryOfAttemptId: scene.operation?.attemptId } : {}) },
+        payload: { ...payload, ...(held ? { retryOfAttemptId: scene.operation?.attemptId } : {}) },
       });
       if (held) assert(replay.statusCode >= 400, replay.body);
       else assert.equal(replay.statusCode, 200, replay.body);
@@ -721,10 +665,13 @@ await runCase("gm-effects/room-appearance", async () => {
     const temporary = "An independent bright patch from a lantern falls on the floor.";
     const secret = "A violet envelope is hidden beneath the bench.";
     let reply: unknown = {
-      segments: [{ id: "change", kind: "narration", text: visible + " " + temporary }],
+      segments: [
+        { id: "change", kind: "narration", text: visible },
+        { id: "lighting", kind: "narration", text: temporary },
+      ],
       keep: [
         { for: "room", replace: prior.id, text: visible, source: [seen("change")] },
-        { for: "room", text: temporary, source: [seen("change")], expiresInMinutes: 60 },
+        { for: "room", text: temporary, source: [seen("lighting")], expiresInMinutes: 60 },
       ],
     };
     host.model.chatComplete = async () => ({
@@ -739,7 +686,7 @@ await runCase("gm-effects/room-appearance", async () => {
         payload: {
           sessionId: "browser",
           submissionId,
-          message,
+          ...sceneChatDraft(message),
           mode: "chat",
           targetId: "",
           expectedSceneRevision: host.scene().sceneRevision,
@@ -771,7 +718,7 @@ await runCase("gm-effects/room-appearance", async () => {
     };
     const observed = await inspect();
     reply = {
-      segments: [{ id: "change", kind: "narration", text: "Something slides quietly beneath the bench." }],
+      segments: [{ id: "change", kind: "narration", text: secret }],
       keep: [{ for: "room", text: secret, visibility: "concealed", source: [seen("change")] }],
     };
     await send("a2222222-2222-4222-8222-222222222222", "I hide the envelope under the bench.");

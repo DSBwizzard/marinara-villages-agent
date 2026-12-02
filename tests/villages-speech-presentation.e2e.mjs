@@ -105,7 +105,7 @@ await withBrowser(browser, async () => {
         await expect(band.locator(`[data-register="${voice === "ordinary" ? "side" : voice}"]`)).toContainText(
           `Floating ${voice} remark.`,
         );
-      await expect(page.getByRole("button", { name: "Next paragraph", exact: true })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Next paragraph", exact: true })).toBeHidden();
       await page.screenshot({ path: resolve(output, `${delivery}-${width}.png`) });
     }
     const prose = "Mara sets her cup on the railing with a clink, then turns back to you.";
@@ -137,13 +137,13 @@ await withBrowser(browser, async () => {
 
     await expect(reading).toContainText(prose);
     await expect(page.getByRole("button", { name: "Previous paragraph", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Next paragraph", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Next paragraph", exact: true })).toBeHidden();
     await page.screenshot({ path: resolve(output, `narrated-sound-${width}.png`) });
     session.lines = lines;
     session.submissions = [{ id: "spoken-reply", replyLineIds: ["reply"] }];
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(reading).toContainText("A good place to stop for a drink.");
-    await expect(page.getByRole("button", { name: "Next paragraph", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Next paragraph", exact: true })).toBeHidden();
     assert.deepEqual(errors, []);
     await page.close();
   }

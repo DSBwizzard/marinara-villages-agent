@@ -4,7 +4,8 @@ import { capturePlaceContext } from "./places.js";
 import { requireSceneZoneId, sceneLayoutVenue } from "./scene-layout.js";
 import { contactNeighbors, contactPosition } from "./venue-contact.js";
 import { venueZones } from "./venue-zones.js";
-import { immutableMemoryValue } from "./memory-integrity.js";
+import { immutableMemoryValue, memoryHash } from "./memory-integrity.js";
+import { continuityActor } from "./continuity-actors.js";
 
 /** Current writer context, never evidence or a public attendance/room disclosure. */
 export function sceneLocationContext(
@@ -12,6 +13,7 @@ export function sceneLocationContext(
   venue: VillageVenue,
   actorIds: readonly string[],
   activities: readonly { actorId: string; doing: string }[] = [],
+  authority?: VillageState,
 ) {
   const current = sceneLayoutVenue(venue, scene);
   const zones = venueZones(current);
@@ -21,15 +23,40 @@ export function sceneLocationContext(
     const zone = zones.find((row) => row.id === id);
     return zone && (id === origin || zone.seen) ? { id: zone.id, name: zone.name, kind: zone.kind } : undefined;
   };
+  const move = scene.navigationReceipts?.findLast((row) => row.originZoneId !== row.destinationZoneId);
+  const lastArrival = scene.lines.findLast((line) => line.id.startsWith("arrival-"));
+  const arrivedFrom =
+    move?.destinationZoneId === origin &&
+    move.originZoneId === scene.enteredFromZoneId &&
+    lastArrival?.zoneId === origin &&
+    lastArrival.at === move.at &&
+    lastArrival.id === "arrival-" + memoryHash([scene.id, move.id]).slice(0, 32)
+      ? knownZone(move.originZoneId)
+      : undefined;
   return {
     venue: scene.placeName,
-    ...(current.constructionStatus === "worksite" ? { construction: "worksite" } : {}),
     player: { zone: knownZone(origin) ?? { id: origin } },
     residents: [...new Set(actorIds)]
       .filter((id) => !scene.departedIds?.includes(id))
       .map((characterId) => {
-        const position = contactPosition(scene, characterId) || (scene.activeIds.includes(characterId) ? origin : "");
+        const physicalZone = contactPosition(scene, characterId);
+        const position = physicalZone || (scene.activeIds.includes(characterId) ? origin : "");
         const doing = activities.find((activity) => activity.actorId === characterId)?.doing;
+        const traveler =
+          arrivedFrom && physicalZone === origin && move?.companions?.includes(characterId) && authority
+            ? continuityActor(authority, characterId)
+            : undefined;
+        const priorIdentity =
+          traveler &&
+          authority?.episodes.records
+            .findLast(
+              (episode) =>
+                episode.sceneId === scene.id &&
+                episode.seed === scene.villageSeed &&
+                episode.acceptedAt <= move!.at &&
+                episode.actors.some((actor) => actor.id === characterId),
+            )
+            ?.actors.find((actor) => actor.id === characterId);
         return {
           characterId,
           name: scene.participants.find((row) => row.characterId === characterId)?.name ?? characterId,
@@ -41,6 +68,9 @@ export function sceneLocationContext(
                 ? "adjacent Zone, apart from player"
                 : "offstage, apart from player",
           ...(knownZone(position) ? { zone: knownZone(position) } : {}),
+          ...(traveler && priorIdentity?.incarnation === traveler.incarnation
+            ? { arrivedWithPlayerFrom: arrivedFrom }
+            : {}),
           ...(doing ? { doing } : {}),
         };
       }),
@@ -68,7 +98,6 @@ export const sceneContinuityFields = [
   "visitors",
   "venues",
   "residences",
-  "projects",
   "residentPlans",
   "opening",
 ] as const satisfies readonly (keyof VillageState)[];

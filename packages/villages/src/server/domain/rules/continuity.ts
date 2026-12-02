@@ -20,6 +20,22 @@ import {
 
 export const CONTINUITY_TEXT_BYTES = 2400;
 export const ROOM_CONTINUITY_TEXT_BYTES = 16000;
+// A factual account can cite up to eight whole evidence units.
+export const OBSERVED_MEMORY_BYTES = 8 * ROOM_CONTINUITY_TEXT_BYTES + 7;
+
+export function observedMemorySources(sources: readonly ContinuityEvidence[]) {
+  return sources.filter((source) => ["speech", "written", "observation", "native"].includes(source.kind));
+}
+
+export function completeObservedMeaning(
+  kind: ContinuityVersion["class"],
+  text: string | undefined,
+  sources: readonly ContinuityEvidence[],
+) {
+  if (!text || (kind !== "information" && kind !== "experience")) return false;
+  const observed = observedMemorySources(sources);
+  return observed.length > 0 && text === observed.map((source) => source.excerpt).join("\n");
+}
 export const RELATIONSHIP_ANSWER_WORD_LIMIT = 15;
 const relationshipSentence = new Intl.Segmenter("en", { granularity: "sentence" });
 const relationshipWords = new Intl.Segmenter("en", { granularity: "word" });
@@ -130,18 +146,6 @@ export function continuityConstraints(collection: ContinuityCollection, holders:
           id: record.id,
           for: holder.kind === "actor" ? holder.id : "room",
           forgotten: protection.forgotten === true,
-          forbidden: [
-            ...new Set(
-              collection.versions
-                .filter((version) => protection.sourceUnits.includes(continuityVersionUnit(version.id)))
-                .map((version) => version.text),
-            ),
-          ],
-          ...(protection.repair &&
-          (holder.kind !== "room" ||
-            record.heads[continuityHolderKey(holder)]?.versionId === protection.repair.versionId)
-            ? { corrected: collection.versions.find((version) => version.id === protection.repair!.versionId)!.text }
-            : {}),
         },
       ];
     }),
@@ -168,6 +172,14 @@ export const continuitySourceUnit = (source: ContinuityEvidence) =>
         source.fingerprint,
         ...(source.range ? [source.range.start, source.range.end] : []),
       ]);
+export function acceptedVersionSources(versions: readonly ContinuityVersion[]) {
+  return Object.fromEntries(
+    versions.map((version) => [
+      "version:" + version.id,
+      [...new Set(version.sources.filter((source) => source.kind !== "self").map(continuitySourceUnit))],
+    ]),
+  );
+}
 const unit = continuitySourceUnit;
 const same = (a: unknown, b: unknown) => memoryHash(a) === memoryHash(b);
 export const continuityRootId = (seed: string, operationId: string) =>
@@ -180,9 +192,27 @@ export function continuityProtectionUnits(
   holder: ContinuityHolder,
   graph: ReadonlyMap<string, ReadonlySet<string>>,
 ) {
-  const key = continuityHolderKey(holder),
-    blocked = new Set(collection.records.flatMap((row) => row.protection[key]?.sourceUnits ?? [])),
-    queue = [...blocked];
+  const key = continuityHolderKey(holder);
+  const blocked = new Set(collection.records.flatMap((row) => row.protection[key]?.sourceUnits ?? []));
+  const ranges = new Map<string, [number, number][]>();
+  for (const value of blocked) {
+    const unit = JSON.parse(value) as [string, string, string, number?, number?];
+    if (unit.length !== 5) continue;
+    const identity = JSON.stringify(unit.slice(0, 3));
+    const intervals = ranges.get(identity) ?? [];
+    intervals.push([unit[3]!, unit[4]!]);
+    ranges.set(identity, intervals);
+  }
+  // Expand the original protected interval only. The enclosing input is a descendant,
+  // so it must not turn a correction of one quote into a correction of unrelated quotes.
+  if (ranges.size)
+    for (const value of graph.keys()) {
+      const unit = JSON.parse(value) as [string, string, string, number?, number?];
+      if (unit.length !== 5) continue;
+      if (ranges.get(JSON.stringify(unit.slice(0, 3)))?.some(([start, end]) => start < unit[4]! && end > unit[3]!))
+        blocked.add(value);
+    }
+  const queue = [...blocked];
   for (let index = 0; index < queue.length; index++)
     for (const child of graph.get(queue[index]) ?? [])
       if (!blocked.has(child)) {
@@ -201,19 +231,43 @@ export function perceivedContinuitySource(source: ContinuityEvidence, actorId: s
   if (source.kind === "context") return false;
   if (source.kind === "self" || source.kind === "private" || source.kind === "knowledge")
     return source.actorId === actorId;
-  if (source.kind === "native") return source.perceptions.some((row) => row.actorId === actorId);
+  if (source.kind === "native" || (source.kind === "observation" && source.unitId !== "input"))
+    return source.perceptions.some((row) => row.actorId === actorId);
   return source.actorId === actorId || source.perceptions.some((row) => row.actorId === actorId);
 }
 export const UNWITNESSED_CONTINUITY_SUPPORT = "unwitnessed continuity support";
 export const ROOM_OUTCOME_UNVERIFIED = "room condition needs an actual outcome";
 export const MISSING_PRIVATE_STATE_EVIDENCE = "private state needs its owner's evidence";
+export const MISSING_RELATIONSHIP_EVENT = "relationship change needs a current experienced event";
+export const INELIGIBLE_RELATIONSHIP_ACTOR = "relationship scores require eligible actors";
+export const INVALID_RELATIONSHIP_RECORD =
+  "relationship change needs a current villager-owned perspective about one person";
+export function witnessedSubject(sources: ContinuityEvidence[], owner: string, subject: string, episodeId: string) {
+  return sources.some(
+    (source) =>
+      source.episodeId === episodeId &&
+      source.actorId === subject &&
+      isRelationshipEvent(source) &&
+      source.perceptions.some((row) => row.actorId === owner && (row.channel === "words" || row.channel === "sight")),
+  );
+}
+export const UNWITNESSED_ROMANTIC_INTERACTION = "romantic interest needs the owner to witness this interaction";
 export function isRelationshipEvent(source: ContinuityEvidence) {
   return ["speech", "written", "observation", "native"].includes(source.kind);
 }
 function heardWords(source: ContinuityEvidence, actorId: string) {
   return (
-    (source.kind === "speech" || source.kind === "written") &&
+    (source.kind === "speech" || source.kind === "written" || playerOfferDecision(source)) &&
     (source.actorId === actorId || source.perceptions.some((row) => row.actorId === actorId && row.channel === "words"))
+  );
+}
+function playerOfferDecision(source: ContinuityEvidence) {
+  return (
+    source.kind === "native" &&
+    source.actorId === "player" &&
+    source.act &&
+    source.act !== "offer" &&
+    source.committedReceiptId?.startsWith("player-offer-" + source.act + "-")
   );
 }
 /** A later reader may learn the same signed letter, never a previously unheard spoken contribution. */
@@ -234,6 +288,12 @@ export function continuityOfferSource(
     )
     .flatMap((row) => row.sources);
   if (heardWords(source, holder.id) && known.some((row) => memoryHash(row) === memoryHash(source))) return source;
+  if (
+    playerOfferDecision(source) &&
+    heardWords(source, holder.id) &&
+    known.some((row) => row.id === source.id && row.fingerprint === source.fingerprint && heardWords(row, holder.id))
+  )
+    return source;
   const read =
     source.kind === "written" &&
     known.find(
@@ -248,7 +308,7 @@ export function continuityOfferSource(
   return read || undefined;
 }
 export function actorContinuityEvidence(source: ContinuityEvidence, actorId: string): ContinuityEvidence {
-  memoryRequire(perceivedContinuitySource(source, actorId), "unwitnessed saved continuity source");
+  memoryRequire(perceivedContinuitySource(source, actorId), UNWITNESSED_CONTINUITY_SUPPORT);
   const perception = source.perceptions.find((row) => row.actorId === actorId),
     acoustic = perception?.channel === "sound-only" && source.actorId !== actorId;
   const excerpt = perception?.text ?? source.excerpt;
@@ -378,6 +438,7 @@ function contribution(
   const result = sources.filter(
     (source) =>
       (source.kind === "speech" ||
+        playerOfferDecision(source) ||
         (source.kind === "written" && source.committedReceiptId?.startsWith("mail-written-"))) &&
       source.actorId === actorId &&
       source.act === act &&
@@ -460,7 +521,8 @@ export function applyContinuityWrite(
     memoryRequire(
       sources.every(
         (source) =>
-          (source.actorId === id || source.perceptions.some((row) => row.actorId === id && row.channel === "sight")) &&
+          ((source.actorId === id && (source.kind !== "observation" || source.unitId === "input")) ||
+            source.perceptions.some((row) => row.actorId === id && row.channel === "sight")) &&
           (source.episodeId === context.episodeId ? context.actors : context.sourceActors?.[source.episodeId])?.some(
             (original) => original.id === id && original.incarnation === actor.incarnation,
           ),
@@ -647,14 +709,13 @@ export function applyContinuityWrite(
     const subject = about[0];
     const active = (actor: ActorIdentity) =>
       context.relationshipActors?.some((row) => row.id === actor.id && row.incarnation === actor.incarnation);
+    memoryRequire((!owner || active(owner)) && (!subject || active(subject)), INELIGIBLE_RELATIONSHIP_ACTOR);
     memoryRequire(
       owner &&
         owner.id !== "player" &&
         ownerBefore &&
-        active(owner) &&
         about.length === 1 &&
         subject.id !== owner.id &&
-        active(subject) &&
         write.class === "perspective" &&
         !write.parentId &&
         !ownerBefore.version?.parentId &&
@@ -663,7 +724,7 @@ export function applyContinuityWrite(
         !write.offer &&
         !record.offer &&
         write.current === true,
-      "relationship change needs a current villager-owned perspective about one person",
+      INVALID_RELATIONSHIP_RECORD,
     );
     const baseline = collection.relationshipBaselines?.[relationshipKey(owner, subject)];
     memoryRequire(
@@ -680,7 +741,7 @@ export function applyContinuityWrite(
           !perception &&
           ownerAnswer &&
           sources.some((source) => source.episodeId === context.episodeId && source.kind === "self")),
-      "relationship change needs a current experienced event",
+      MISSING_RELATIONSHIP_EVENT,
     );
     memoryRequire(impact || romance || perception || write.relationship.answer, "empty relationship update");
     if (write.relationship.answer !== undefined) {
@@ -751,7 +812,7 @@ export function applyContinuityWrite(
                 ((source.kind === "speech" || source.kind === "written") &&
                   source.perceptions.some((row) => row.actorId === owner.id && row.channel === "words"))),
           ),
-        "romantic interest needs the owner to witness this interaction",
+        UNWITNESSED_ROMANTIC_INTERACTION,
       );
       const latest = latestRomanticInterests(collection).get(relationshipKey(owner, subject));
       memoryRequire(
@@ -842,15 +903,40 @@ export function applyContinuityWrite(
     memoryRequire(
       sources.some((source) => source.actorId === owner.id || source.kind === "native") ||
         (write.holders.length === 1 &&
+          write.class === "perspective" &&
+          write.about?.length === 1 &&
+          witnessedSubject(sources, owner.id, write.about[0].id, context.episodeId)) ||
+        (write.holders.length === 1 &&
           (relationshipScore !== undefined || romanticInterest !== undefined || perceptionChanged)),
       MISSING_PRIVATE_STATE_EVIDENCE,
     );
   for (const { key, holder, head, version: prior } of before) {
     const text = write.text ?? prior?.text;
+    const kind = room ? "information" : (write.class ?? prior?.class ?? "experience");
+    // The Episode owns the full audience. Store each factual account with the evidence this holder perceived.
+    const factual =
+      holder.kind === "actor" &&
+      !room &&
+      !owner &&
+      !record.offer &&
+      !write.offer &&
+      (kind === "information" || kind === "experience");
+    const projected = factual
+      ? sources.map((source) =>
+          ["speech", "written", "observation", "native"].includes(source.kind)
+            ? actorContinuityEvidence(source, holder.id)
+            : source,
+        )
+      : sources;
+    const observed = factual && completeObservedMeaning(kind, text, projected);
     const completeNativeMeaning = sources.length === 1 && sources[0].kind === "native" && sources[0].excerpt === text;
     memoryString(
       text,
-      holder.kind === "room" || completeNativeMeaning ? ROOM_CONTINUITY_TEXT_BYTES : CONTINUITY_TEXT_BYTES,
+      holder.kind === "room" || completeNativeMeaning
+        ? ROOM_CONTINUITY_TEXT_BYTES
+        : observed
+          ? OBSERVED_MEMORY_BYTES
+          : CONTINUITY_TEXT_BYTES,
     );
     memoryRequire(!prior?.closed || write.current !== true, "closed continuity cannot be reopened");
     const parentId = write.parentId ?? prior?.parentId;
@@ -860,7 +946,7 @@ export function applyContinuityWrite(
       rootId,
       createdRevision: collection.revision + 1,
       text,
-      class: room ? "information" : (write.class ?? prior?.class ?? "experience"),
+      class: kind,
       ...(write.agenda ? { agenda: structuredClone(write.agenda) } : {}),
       ...(relationshipScore !== undefined && owner && same(holder, owner)
         ? { relationshipScore, relationshipDay, ...(relationshipMilestone ? { relationshipMilestone } : {}) }
@@ -881,7 +967,7 @@ export function applyContinuityWrite(
       about: (write.about ?? prior?.about ?? []).map(({ id, incarnation }) => ({ id, incarnation })),
       ...(parentId ? { parentId } : {}),
       ...(facet ? { facet } : {}),
-      sources: sources.map((source) =>
+      sources: (observed ? projected : sources).map((source) =>
         structuredClone(
           holder.kind === "actor" && source.kind === "native"
             ? { ...source, perceptions: source.perceptions.filter((row) => row.actorId === holder.id) }
@@ -1132,7 +1218,11 @@ export function continuityViews(
             ? ("refused" as const)
             : ("withdrawn" as const)
           : record.offer.participants.every((party) =>
-                events.some((event) => event.by === party.id && (event.act === "offer" || event.act === "accept")),
+                events.some(
+                  (event) =>
+                    event.by === party.id &&
+                    ((event.act === "offer" && party.id !== "player") || event.act === "accept"),
+                ),
               )
             ? ("accepted" as const)
             : ("offered" as const),

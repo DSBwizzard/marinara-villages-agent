@@ -5,7 +5,7 @@ import { asRecord, asTrimmedString } from "./coerce.js";
 import { badRequest } from "./errors.js";
 import { validateStartingVenue } from "./founding-template.js";
 import { isGlobalGalleryRef, MAX_VENUE_IMAGE_URL_LENGTH, MAX_VENUE_NAME_LENGTH } from "./prompt-preset.js";
-import { MAX_PHYSICAL_DESIGN_LENGTH } from "../../../shared/helpers/project-design.js";
+import { MAX_PHYSICAL_DESIGN_LENGTH } from "../../../shared/helpers/venue-design.js";
 import { readPlaceDescription } from "./prompt-preset.js";
 import { initializeVenueAccess, readVenueAccess } from "./venue-access.js";
 import { readPlacePosition } from "./venue-authoring.js";
@@ -179,9 +179,9 @@ export function parsePlaces(
     for (const actor of [...venue.residentIds!, ...(venue.occupancy.playerHome ? ["player"] : [])]) {
       const sleep = venue.zones!.find((zone) => zone.id === venue.destinations?.[actor]?.sleep);
       const home = venue.destinations?.[actor]?.home;
-      if (home && !accessibleVenueRoute({ projects: [] }, venue, actor, home, at, true))
+      if (home && !accessibleVenueRoute({}, venue, actor, home, at, true))
         throw badRequest("Every household member needs an accessible home destination.");
-      if (!sleep || !accessibleVenueRoute({ projects: [] }, venue, actor, sleep.id, at, true))
+      if (!sleep || !accessibleVenueRoute({}, venue, actor, sleep.id, at, true))
         throw badRequest("Every household member needs an accessible sleeping destination and a route from Entrance.");
     }
   }
@@ -191,7 +191,6 @@ export function parsePlaces(
     villagers: [...assigned].map((characterId) => ({
       characterId,
     })) as import("../models/world.js").VillageState["villagers"],
-    projects: [],
   };
   assertWorkSchedules(venues, [...assigned]);
   if (!openingPlayspace(sharedWorld, [...assigned], at).length)

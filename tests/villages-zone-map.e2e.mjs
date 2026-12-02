@@ -510,7 +510,7 @@ installFeature(controller=><SceneScreen controller={controller}/>);
         c.setRoom({ ...c.room, trespassReactionId: "test-reaction" });
       });
       await expect.poll(() => reactions.length).toBe(1);
-      await expect(composer).toHaveValue("My unsent cover story");
+      await expect(composer).toHaveText("My unsent cover story");
       assert.equal(reactions[0].reactionId, "test-reaction");
       await page.evaluate(async () => {
         await window.featureController.loadSnapshot();

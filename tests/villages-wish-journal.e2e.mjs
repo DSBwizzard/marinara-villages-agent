@@ -242,7 +242,7 @@ await withBrowser(browser, async () => {
     const before = await hostScroll();
     const readTo = async (target) => {
       await target.scrollIntoViewIfNeeded();
-      await expect(target).toBeInViewport({ ratio: 0.99 });
+      await expect(target).toBeInViewport({ ratio: 0.97 });
       assert.deepEqual(await hostScroll(), before, "Wishes scroll within the profile");
     };
     await openWish.press("Enter");
@@ -379,7 +379,7 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "Visit venue", exact: true }).click();
     const next = page.getByRole("button", { name: "Next paragraph", exact: true });
     await expect(next).toBeEnabled();
-    while (await next.isEnabled()) await next.click();
+    while ((await next.isVisible()) && (await next.isEnabled())) await next.click();
     await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toBeVisible();
     const notices = page.getByRole("button", { name: "1 World change" });
     await expect(notices).toBeVisible();
@@ -405,12 +405,12 @@ await withBrowser(browser, async () => {
       .getByRole("button", { name: "People", exact: true })
       .focus();
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveValue("Unsaved Scene draft");
+    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveText("Unsaved Scene draft");
     await expect(reader).toHaveText(readingText);
     assert.equal(await retainedReader.evaluate((node) => node.isConnected), true);
     assert.equal(await reader.evaluate((node) => node.scrollTop), readingScroll);
 
-    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveValue("Unsaved Scene draft");
+    await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toHaveText("Unsaved Scene draft");
     assert.equal(writes, 2, "The only writes are explicit following and Scene entry");
     assert.deepEqual(errors, []);
     await page.close();

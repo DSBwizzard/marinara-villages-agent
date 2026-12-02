@@ -6,6 +6,7 @@ export const LORE_ACTIVITY_STYLES = `
 .villages-lore-workarea{flex:1;min-height:0;min-width:0;overflow:hidden}
 .villages-lore-host .${P}-home-full[data-mobile=true] .${P}-home-map-viewport{min-height:max(0px,calc(88px - var(--villages-exploration-inset,0px)))}
 .villages-lore-global{position:absolute;z-index:25;right:1rem;bottom:1rem}
+.villages-lore-host:has(.${P}-desk-workspace[data-phone-navigation])>.villages-lore-global{bottom:calc(var(--menu-bottom-nav-height) + 1rem)}
 .villages-lore-chip-slot{display:contents}
 .villages-founding-lore{position:absolute;z-index:25;top:4.5rem;left:1rem}.villages-founding-lore:empty{display:none}
 .villages-lore-notice{position:relative;font-size:.8125rem}

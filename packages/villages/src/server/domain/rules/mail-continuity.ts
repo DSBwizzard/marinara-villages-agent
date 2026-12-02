@@ -14,18 +14,19 @@ import {
   continuityProtectionFingerprint,
   continuityProtectionUnits,
   continuitySelfSource,
+  acceptedVersionSources,
   continuitySourceUnit,
   continuityVersionId,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
-import { appendEpisode } from "./episodes.js";
+import { appendEpisode, protectedGenerationSources } from "./episodes.js";
 import { mailReceipt, mailEvidence, type MailIdentity } from "./mail-evidence.js";
 import { prepareContinuityKeep } from "./narration-keep.js";
-import { applySceneAppointment, assertFreshAppointmentDecision, cloneAppointmentState } from "./agenda-overview.js";
+import { applySceneAppointment, assertCurrentOfferDecision, cloneAppointmentState } from "./agenda-overview.js";
 import { readContinuityProposal, readNarrationEffectHeader } from "./narration-contract.js";
 import { selectSceneEffects, type SceneEffectResult } from "./scene-acceptance.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
-import { episodeContextActors, episodeContextRooms } from "./episode-sources.js";
+import { episodeContextActors, episodeContextRooms, retainGeneratedVersionContext } from "./episode-sources.js";
 
 export type MailPublication = MailContinuityPlan & {
   mail: MailIdentity;
@@ -59,7 +60,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
       held: false as const,
       episode: prior,
       acceptedIds: [] as string[],
-      rejected: [] as { id: string; reason: string }[],
+      rejected: prior.rejectedEffects ?? [],
       replayed: true,
     };
   }
@@ -184,10 +185,15 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
       ]),
     ).values(),
   ];
+  const inherited = protectedGenerationSources(state.continuity, state.episodes);
+  const inheritedRoom = protectedGenerationSources(state.continuity, state.episodes, "room");
   const blocked = Object.fromEntries(
     contexts.map((actor) => [
       continuityHolderKey(actor),
-      [...continuityProtectionUnits(state.continuity, actor, episodeSourceGraph(state.episodes.records, actor))],
+      [
+        ...(actor.kind === "actor" ? inherited : inheritedRoom),
+        ...continuityProtectionUnits(state.continuity, actor, episodeSourceGraph(state.episodes.records, actor)),
+      ],
     ]),
   );
   for (const actor of contexts.filter(
@@ -239,7 +245,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     }
     const effect: SceneEffectResult = { ...header };
     try {
-      const proposal = readContinuityProposal(raw);
+      const proposal = readContinuityProposal(raw, false, true);
       memoryRequire(!proposal.agenda, "A new Agenda item needs a Scene with its admitted schedule");
       memoryRequire(
         Array.isArray(proposal.for) &&
@@ -264,6 +270,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
           operationId: receipt.id,
           actors,
           subjects: admission.subjects,
+          exactObservedMemory: true,
           bindSource(ref, owner) {
             if (ref === "letter") return mailEvidence(receipt.id, state.seed, receipt, act);
             if (ref === "self") {
@@ -300,7 +307,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     for (const id of selection.acceptedIds) {
       const keep = prepared.get(id)!;
       try {
-        assertFreshAppointmentDecision(scheduledWorld, keep.write, publication.admission.at);
+        assertCurrentOfferDecision(scheduledWorld, keep.write, publication.admission.at);
         const next = applyContinuityWrite(continuity, keep.write, keep.admission);
         if (keep.write.accept || keep.write.closeOffer) {
           const candidate = cloneAppointmentState(scheduledWorld);
@@ -341,10 +348,8 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
         ? { ["mail:" + receipt.mail!.sourceHash]: admission.provenance?.[continuityHolderKey(room)] ?? [] }
         : {}),
     };
+  retainGeneratedVersionContext(holderDependencies, versions, admission.provenance ?? {});
   for (const version of versions) {
-    for (const room of contexts.filter((holder) => holder.kind === "room"))
-      (holderDependencies[continuityHolderKey(room)] ??= {})["version:" + version.id] =
-        admission.provenance?.[continuityHolderKey(room)] ?? [];
     const record = continuity.records.find((row) => row.id === version.rootId)!;
     for (const head of Object.values(record.heads).filter((head) => head.versionId === version.id)) {
       const key = continuityHolderKey(head.holder);
@@ -359,6 +364,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
   for (const [key, units] of Object.entries(holderDependencies))
     if (!Object.keys(units).length) delete holderDependencies[key];
   const episode: AcceptedEpisode = {
+    ...(selection.rejected.length ? { rejectedEffects: selection.rejected } : {}),
     format: 1,
     id: receipt.id,
     seed: state.seed,
@@ -375,7 +381,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
     continuityVersionIds: versions.map((version) => version.id),
     offered: publication.offered,
     commandReceipts: [receipt],
-    dependencies: {},
+    dependencies: acceptedVersionSources(versions),
     holderDependencies,
     ...(roomContext ? { room: roomContext.holder } : {}),
   };
@@ -390,6 +396,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
             phase === "written"
               ? {
                   ...mail,
+                  ...(original?.visitRequest ? { visitRequest: original.visitRequest } : {}),
                   requestId: publication.requestId,
                   text,
                   status: "delivered",

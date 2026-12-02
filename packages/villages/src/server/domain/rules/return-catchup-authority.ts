@@ -6,7 +6,7 @@ import { agendaPersonalPlansPending, ordinaryAgendaBlocksFor } from "./agenda-we
 import { canEnter } from "./social-rules.js";
 import { resolveVenueZone, venueZones } from "./venue-zones.js";
 import { memoryHash } from "./memory-integrity.js";
-import { structuralShape } from "./project-structure.js";
+import { structuralShape } from "./venue-structure.js";
 import { accessibleVenueRoute } from "./venue-path.js";
 
 export const returnCatchupSubject = (batchId: string, opportunityId: string): string =>
@@ -27,7 +27,6 @@ export function sameReturnVenue(
     if (!venue || !zone) return;
     return {
       form: venue.form,
-      constructionStatus: venue.constructionStatus,
       layout: venueZones(venue).map(structuralShape),
       room: [zone.description, zone.roomSpecification, zone.preparation?.status],
       access: actorIds.map((id) => ({

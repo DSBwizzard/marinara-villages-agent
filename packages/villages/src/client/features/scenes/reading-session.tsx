@@ -7,6 +7,7 @@ export type SceneReadingBookmark = {
   replyId?: string;
   lineId: string;
   paragraph: number;
+  run?: number;
   momentIndex: number;
   anchorCursor?: string;
   atEnd: boolean;

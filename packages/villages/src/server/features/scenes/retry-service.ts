@@ -1,4 +1,5 @@
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
+import { sameSceneComposition, sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import { VILLAGES_PACKAGE_ID } from "../../adapters/engine/runtime-host.js";
 import {
   createMemoryPayloadStore,
@@ -24,7 +25,7 @@ import { findLocation } from "../../domain/rules/places.js";
 import { accessExits, projectLiveAttendance, sceneZoneOccupants } from "../../domain/rules/scene-attendance.js";
 import { retryableEpisode, sceneRetryAuthority } from "../../domain/rules/scene-retry.js";
 import { mutableSceneSubmission } from "../../domain/rules/scene-submissions.js";
-import { sceneAccessContext } from "../../domain/rules/venue-contact.js";
+import { contactNeighbors, sceneAccessContext } from "../../domain/rules/venue-contact.js";
 import type { SceneWritingRequest, SceneReply } from "./writing-service.js";
 
 interface RetryPorts {
@@ -131,13 +132,32 @@ export function createSceneRetry(ports: RetryPorts) {
     const visible = new Set([
       "player",
       ...source.scene.activeIds,
+      ...(source.scene.contactGeneration?.remoteIds ?? []),
       ...(source.scene.doorwayContacts ?? []).map((contact) => contact.characterId),
     ]);
+    if (source.scene.contactGeneration?.hearing === "connected") {
+      const origins = new Set(["player", ...(source.scene.contactGeneration.actorIds ?? [])].map((id) => before[id]));
+      const audible = new Set(
+        [...origins].flatMap((zone) => (zone ? [zone, ...contactNeighbors(venue, zone, source.scene)] : [])),
+      );
+      for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        if (audible.has(before[id]) || audible.has(after[id])) visible.add(id);
+      }
+    }
     const local = (value: VenueScene) =>
       sceneZoneOccupants(value, venue, scene.zoneId!)
         .map((person) => person.characterId)
         .sort();
     if (
+      (source.scene.doorwayContacts ?? []).some(
+        (original) =>
+          !live.doorwayContacts.some(
+            (current) =>
+              current.characterId === original.characterId &&
+              current.characterZoneId === original.characterZoneId &&
+              current.playerZoneId === original.playerZoneId,
+          ),
+      ) ||
       Array.from(visible).some((id) => before[id] !== after[id]) ||
       memoryHash(local(projected)) !== memoryHash(local(source.scene)) ||
       memoryHash(live.attendance.layout) !== memoryHash(source.scene.sceneAttendance?.layout) ||
@@ -213,7 +233,8 @@ export function createSceneRetry(ports: RetryPorts) {
         memoryRequire(
           original.readset.source.operationId === admitted.retry.originalOperationId &&
             original.readset.source.scene.id === live.id &&
-            original.readset.source.input === admitted.turn.message,
+            original.readset.source.input === admitted.turn.message &&
+            sameSceneComposition(sceneInputComposition(original.readset.source), sceneInputComposition(admitted.turn)),
           "Scene Retry request ownership changed",
         );
         const starting = admitted.retry.before

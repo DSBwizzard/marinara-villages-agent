@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { agendaOptions, agendaVenues } from "./agenda-codec.js";
+import {
+  MAX_SCENE_PARTS,
+  sameSceneComposition,
+  sceneInputComposition,
+  validSceneComposition,
+  validSceneSayLength,
+} from "../../../shared/helpers/scene-composer.js";
+import { agendaAvailability, agendaOptions, agendaVenues } from "./agenda-codec.js";
 import type { VenueSubmission } from "../models/scene-model.js";
 import { memoryRequire } from "../rules/memory-integrity.js";
 import { sceneEpisodeId } from "../rules/episode-sources.js";
@@ -11,7 +18,7 @@ const id = z.string().min(1).max(200),
 export const sceneNoticeSchema = z
   .object({
     id,
-    kind: z.enum(["memory", "wish", "venue", "request", "project", "relationship-up", "relationship-down"]),
+    kind: z.enum(["memory", "wish", "venue", "request", "relationship-up", "relationship-down"]),
     text: z.string().min(1).max(4000),
     detail: z.string().max(4000).optional(),
     travel: z
@@ -94,6 +101,11 @@ const saved = z
     mode: z.enum(["chat", "contact", "leave"]),
     targetId: z.string().max(200),
     rememberFor: id.optional(),
+    sayLength: z.number().int().nonnegative().optional(),
+    composition: z
+      .array(z.object({ kind: z.enum(["say", "do"]), end: z.number().int().positive() }).strict())
+      .max(MAX_SCENE_PARTS)
+      .optional(),
     requestFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
     at,
     acceptance: z
@@ -128,7 +140,6 @@ const saved = z
             (row.retryEpisodeRevision === undefined ||
               (Number.isSafeInteger(row.retryEpisodeRevision) && row.retryEpisodeRevision >= 0)) &&
             presentation.safeParse(row.presentation).success &&
-            Array.isArray(row.projects) &&
             Array.isArray(row.access) &&
             Array.isArray(row.places) &&
             Array.isArray(row.residence?.homes) &&
@@ -143,6 +154,7 @@ const saved = z
                 (candidate.met === undefined || typeof candidate.met === "boolean"),
             ) &&
             z.array(z.string().min(1).max(160)).max(32).optional().safeParse(row.visitorIds).success &&
+            agendaAvailability.optional().safeParse(row.agendaAvailability).success &&
             agendaOptions.optional().safeParse(row.agendaOptions).success &&
             agendaVenues.optional().safeParse(row.agendaVenues).success &&
             repairs.safeParse(row.repairs).success &&
@@ -206,7 +218,16 @@ export function readNarrationSubmission(value: unknown): VenueSubmission {
   );
   memoryRequire(!row.replyCommit || !row.narration, "Scene reply commit cannot retain a narration purchase");
   memoryRequire(
-    !row.narration || row.narration.readset.source.input === row.message,
+    (row.sayLength === undefined ||
+      (row.mode === "chat" && !row.rememberFor && validSceneSayLength(row.message, row.sayLength))) &&
+      (row.composition === undefined ||
+        (row.mode === "chat" &&
+          !row.rememberFor &&
+          row.sayLength === undefined &&
+          validSceneComposition(row.message, row.composition))) &&
+      (!row.narration ||
+        (row.narration.readset.source.input === row.message &&
+          sameSceneComposition(sceneInputComposition(row.narration.readset.source), sceneInputComposition(row)))),
     "saved private submission changed",
   );
   return structuredClone(row) as VenueSubmission;

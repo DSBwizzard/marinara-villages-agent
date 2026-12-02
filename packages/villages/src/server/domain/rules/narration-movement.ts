@@ -188,7 +188,7 @@ export function applyNarrationMove(
   const decision = evaluateZoneAccess(venue, zone, actor.id, {
     ...sceneAccessContext(scene, accessAt),
     accepting: true,
-    unavailable: zoneClosed(state, venue, zone),
+    unavailable: zoneClosed(zone),
     environment: state.narrative,
   });
   memoryRequire(decision.allowed || trespass, "the native destination does not admit this actor");
@@ -242,7 +242,17 @@ export function applyNarrationMovementDecision(
     "following needs this current local actor",
   );
   const enacted =
-    command.to === undefined &&
+    (readset.namedSpeechActions
+      ? line?.performedBy === command.who &&
+        readset.sceneSpeechActions?.some(
+          (choice) =>
+            choice.kind === "follow" &&
+            choice.actorId === command.who &&
+            choice.agrees === command.agrees &&
+            choice.to === command.to &&
+            !choice.trespass,
+        )
+      : command.to === undefined) &&
     !command.trespass &&
     line?.kind === "narration" &&
     sources.length > 0 &&
@@ -253,6 +263,7 @@ export function applyNarrationMovementDecision(
         source.episodeId === context.episodeId &&
         memoryHash(source.positions) === memoryHash(positions) &&
         source.unitId === line.id &&
+        (!readset.namedSpeechActions || source.actorId === command.who) &&
         source.fingerprint === memoryHash(line) &&
         source.excerpt === line.content &&
         source.moment?.index === segment &&

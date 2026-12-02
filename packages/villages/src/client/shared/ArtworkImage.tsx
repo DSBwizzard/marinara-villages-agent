@@ -7,11 +7,13 @@ export function ArtworkImage({
   alt,
   className,
   tile = false,
+  eager = false,
 }: {
   src: string;
   alt: string;
   className?: string;
   tile?: boolean;
+  eager?: boolean;
 }) {
   const frame = useRef<HTMLImageElement>(null);
   const [small, setSmall] = useState<boolean>();
@@ -32,7 +34,15 @@ export function ArtworkImage({
 
   const url = variant ? (tile || small ? variant : small === false ? src : undefined) : src;
   return (
-    <DecodedArtwork key={url} imageRef={frame} url={url} original={src} alt={alt} className={className} tile={tile} />
+    <DecodedArtwork
+      key={url}
+      imageRef={frame}
+      url={url}
+      original={src}
+      alt={alt}
+      className={className}
+      lazy={tile && !eager}
+    />
   );
 }
 
@@ -42,14 +52,14 @@ function DecodedArtwork({
   original,
   alt,
   className,
-  tile,
+  lazy,
 }: {
   imageRef: React.Ref<HTMLImageElement>;
   url?: string;
   original: string;
   alt: string;
   className?: string;
-  tile: boolean;
+  lazy: boolean;
 }) {
   const [ready, setReady] = useState(false);
   const [fallback, setFallback] = useState(false);
@@ -59,7 +69,7 @@ function DecodedArtwork({
       className={className}
       src={fallback ? original : url}
       alt={alt}
-      loading={tile ? "lazy" : undefined}
+      loading={lazy ? "lazy" : "eager"}
       decoding="async"
       draggable={false}
       style={{ opacity: ready ? undefined : 0 }}

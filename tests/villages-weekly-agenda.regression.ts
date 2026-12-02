@@ -1,7 +1,9 @@
-// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/founding-replies
+// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory, weekly-agenda/founding-replies
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
+import { sceneDraftMessage, type ScenePartEnd } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
@@ -39,6 +41,16 @@ import {
   narrationContinuityContext,
 } from "../packages/villages/src/server/domain/rules/narration-context.js";
 import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
+import {
+  repairSceneLine,
+  sceneLineCorrections,
+} from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
+import {
+  selectActorContinuity,
+  generationActorViews,
+} from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
+import { gmEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
+import { assertContinuityRetention } from "../packages/villages/src/server/domain/rules/continuity-retention.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
@@ -408,7 +420,7 @@ await runCase("weekly-agenda/return-refresh", async () => {
           sessionId: "browser",
           submissionId: randomUUID(),
           mode: "chat",
-          message: "Good morning.",
+          ...sceneChatDraft("Good morning."),
           targetId: "",
           expectedSceneRevision: host.scene().sceneRevision,
         },
@@ -663,7 +675,12 @@ await runCase("weekly-agenda/agreement", () => {
   Object.assign(beforeOfferCheck.keep[0].agenda.time, { startMinute: 600, endMinute: 630 });
   const retained = historical.publish(beforeOfferCheck, "retained-appointment", propose);
   assert.equal(retained.held, false, JSON.stringify(retained.rejected));
-  const retainedOffer = agendaWeek(historical.world, "mara", when, false).pending![0];
+  assert.equal(agendaWeek(historical.world, "mara", when, false).pending, undefined);
+  const available = structuredClone(historical.world);
+  available.villagers[0]!.agenda = agendaFixture({
+    day: [{ startMinute: 540, endMinute: 660, venueId: "mill", activity: "Free time", flexible: true }],
+  });
+  const retainedOffer = agendaWeek(available, "mara", when, false).pending![0];
   assert.throws(
     () => confirmAgendaAppointment(historical.world, "mara", retainedOffer.token, when),
     /already committed/,
@@ -673,6 +690,16 @@ await runCase("weekly-agenda/agreement", () => {
   const pending = agendaWeek(world, "mara", when, false).pending!;
   assert.equal(pending.length, 1);
   assert.equal(world.residentPlans.appointments, undefined);
+  const appointmentStates = (current: typeof world, instant: string) =>
+    narrationContinuityContext(current, scene, current.venues[0]!, "next", "Good afternoon.", instant, true, true)
+      .parts.flatMap(({ block }) =>
+        block.text.startsWith('{"privateContinuity"') ? JSON.parse(block.text).privateContinuity : [],
+      )
+      .filter((row) => row.appointment)
+      .map((row) => row.appointment);
+  const afterMeeting = tomorrow + "T13:01:00Z";
+  assert(appointmentStates(world, tomorrow + "T12:00:00Z").some((entry) => entry.status === "expired"));
+  assert(appointmentStates(world, afterMeeting).some((entry) => entry.status === "expired"));
   assert.throws(() => confirmAgendaAppointment(world, "mara", "stale", when), /changed/);
   assert(confirmAgendaAppointment(world, "mara", pending.at(-1)!.token, when));
   assert(!confirmAgendaAppointment(world, "mara", pending.at(-1)!.token, when), "Replay cannot book twice.");
@@ -734,6 +761,11 @@ await runCase("weekly-agenda/agreement", () => {
     ),
   );
   assert.equal(correctedAgenda.confirmed![0]!.activity, "Read maps together");
+  assert(
+    appointmentStates(repaired, at).some(
+      (entry) => entry.status === "confirmed" && entry.activity === "Read maps together",
+    ),
+  );
   assert.throws(() => cancelAgendaAppointment(repaired, "mara", oldCancellation, when), /changed/);
   assert.throws(() => confirmAgendaAppointment(repaired, "mara", pending[0]!.token, when), /changed/);
   assert(!recall().parts.some(({ block }) => block.evidenceId === offerEvidence));
@@ -772,6 +804,7 @@ await runCase("weekly-agenda/agreement", () => {
 
   const nativeCancellation = coerceVillageState(JSON.parse(JSON.stringify(repaired)));
   cancelAgendaAppointment(nativeCancellation, "mara", correctedAgenda.confirmed![0]!.token, when);
+  assert(appointmentStates(nativeCancellation, at).some((entry) => entry.status === "cancelled"));
   assert.equal(agendaWeek(nativeCancellation, "mara", when, false).pending, undefined);
   assert.equal(agendaWeek(nativeCancellation, "mara", when, false).confirmed, undefined);
   assert(!arrangementRepairRecords(nativeCancellation).some(({ id }) => JSON.parse(id)[2] === booking.id));
@@ -784,6 +817,8 @@ await runCase("weekly-agenda/agreement", () => {
     false,
   );
   assert.equal(repaired.residentPlans.appointments?.length, 0);
+  assert(appointmentStates(repaired, at).some((entry) => entry.status === "removed"));
+  assert(appointmentStates(repaired, afterMeeting).some((entry) => entry.status === "expired"));
 });
 
 await runCase("weekly-agenda/compact-context", () => {
@@ -888,20 +923,22 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       assert(Number.isSafeInteger(destination), "The fitted packet provides the actual visit destination");
       if (calls > 0) {
         assert(packet.agendaOptions.some((slot: { time: { date: string } }) => slot.time.date === tomorrow));
-        const valid = ++calls === 2;
+        calls++;
+        const valid = calls === 2 || calls === 5;
         const compact = { date: schedule.date, startMinute: schedule.startMinute, endMinute: schedule.endMinute };
         return {
           content:
             "[mara] [appointment]: " +
             JSON.stringify({
               activity: "Look through maps",
+              line: offer,
               time: valid
                 ? { ...compact, destination }
                 : calls === 3
                   ? { ...compact, destination: packet.agendaDestinations.length + 1 }
                   : { ...compact, destination, startMinute: 600, endMinute: 630 },
             }) +
-            (valid
+            (calls === 5
               ? "\nNarration: A breeze lifts a page.\n[keep]: " +
                 JSON.stringify({
                   id: "another-time",
@@ -927,51 +964,74 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         };
       }
       calls++;
-      const reply = {
-        segments: [{ kind: "dialogue", speakerId: "mara", text: "I sort maps here from nine until eleven." }],
-        keep: [
-          {
-            for: ["player"],
-            about: ["mara"],
-            class: "information",
-            source: [{ segment: 1 }],
-            agenda: {
-              actorId: "mara",
-              kind: "told",
-              time: { ...schedule, date: "2026-11-10", startMinute: 540, endMinute: 660 },
-            },
-          },
-        ],
+      const slot = packet.agendaOptions.find(
+        (entry: { number: number; activity: string; time: { date: string } }) =>
+          entry.activity === "Sort maps" && entry.time.date === "2026-11-10",
+      )?.number;
+      assert(Number.isSafeInteger(slot));
+      return {
+        content:
+          "[mara] [agenda]: " +
+          JSON.stringify({ slot, line: "I sort maps here from nine until eleven." }) +
+          "\n[mara] [agenda]: " +
+          JSON.stringify({
+            available: { date: tomorrow, startMinute: 720, endMinute: 780 },
+            line: "I have an hour free right after lunch tomorrow.",
+          }),
+        finishReason: "stop",
       };
-      assert(packet.agendaOptions.some((slot: { activity: string }) => slot.activity === "Sort maps"));
-      return { content: JSON.stringify(reply), finishReason: "stop" };
     };
     try {
       assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
-      for (const message of ["How are you today? I am reading a book.", offer]) {
+      for (const message of ["How are you today? I am reading a book.", '"Can you fit me in tomorrow?"']) {
         const result = await host.app.inject({
           method: "POST",
           url: "/api/villages/rooms/turn",
           payload: {
             sessionId: "browser",
             submissionId: randomUUID(),
-            message,
+            ...sceneChatDraft(message),
             mode: "chat",
             targetId: "",
             expectedSceneRevision: host.scene().sceneRevision,
           },
         });
         assert.equal(result.statusCode, 200, result.body);
+        if (calls === 2)
+          assert(result.json().session.lines.some(({ content }: { content: string }) => content === offer));
         const { acceptance } = host.scene().submissions.at(-1)!;
         assert.equal(acceptance.status, "applied");
-        assert.deepEqual(
-          acceptance.rejected.map(({ id }) => id),
-          calls === 2 ? ["another-time"] : [],
-        );
+        assert.deepEqual(acceptance.rejected, []);
       }
       const state = fixtureVillageState(host.records.get("villages-village").data, host.records);
       const returned = agendaWeek(state, "mara", new Date(), false);
       assert.equal(returned.days[1].blocks.length, 0);
+      assert.deepEqual(
+        returned.disclosures?.map(({ id: _id, ...window }) => window),
+        [{ date: tomorrow, startMinute: 720, endMinute: 780, current: [[720, 780]] }],
+      );
+      const repaired = structuredClone(state);
+      const source = repaired.episodes.records.find((episode) =>
+        episode.segments.some(({ content }) => content === "I sort maps here from nine until eleven."),
+      )!;
+      const original = source.segments[0];
+      repairSceneLine(repaired, source.id + ":" + original.id, "Mara sorted maps at home.", "repair-disclosure", later);
+      assert.equal(sceneLineCorrections(repaired, source.sceneId!).get(original.id), "Mara sorted maps at home.");
+      assert.equal(source.segments[0].content, "I sort maps here from nine until eleven.");
+      assert(
+        !gmEpisodeView(
+          source,
+          repaired.continuity,
+          [continuityActor(repaired, "player")!],
+          repaired.episodes,
+        )?.segments.some(({ id }) => id === original.id),
+      );
+      assert(
+        !agendaWeek(repaired, "mara", new Date(), false).days[0].blocks.some(
+          ({ activity }) => activity === "Sort maps",
+        ),
+      );
+      assertContinuityRetention(repaired.continuity, repaired.episodes);
       assert.deepEqual(
         returned.pending?.map(({ time }) => time),
         [{ ...time, zoneId: "common" }],
@@ -982,6 +1042,10 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         payload: { token: returned.pending![0].token },
       });
       assert.equal(confirmation.statusCode, 200, confirmation.body);
+      assert.deepEqual(
+        confirmation.json().disclosures,
+        returned.disclosures?.map((window) => ({ ...window, current: [] })),
+      );
       const [today, next] = confirmation.json().days;
       assert.deepEqual(
         today.blocks.map(({ activity, source }: { activity: string; source: string }) => [activity, source]),
@@ -1000,6 +1064,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       assert.equal(cancelled.statusCode, 200, cancelled.body);
       assert.equal(cancelled.json().confirmed, undefined);
       assert.equal(cancelled.json().pending, undefined);
+      assert.deepEqual(cancelled.json().disclosures, returned.disclosures);
       assert.equal(cancelled.json().days[1].blocks.length, 0);
       for (const payload of [{ token: returned.pending![0].token }, { token: cancelToken, cancel: true }]) {
         const stale = await host.app.inject({
@@ -1009,34 +1074,35 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         });
         assert.equal(stale.statusCode, 409, stale.body);
       }
+      let replaceOfOperationId: string | undefined;
       for (const message of [
         "Could we move tomorrow's meeting elsewhere?",
         "Could we meet here tomorrow from ten until ten thirty?",
+        "Which of the two times did you mean?",
       ]) {
+        const submissionId = randomUUID();
         const unavailable = await host.app.inject({
           method: "POST",
           url: "/api/villages/rooms/turn",
           payload: {
             sessionId: "browser",
-            submissionId: randomUUID(),
-            message,
+            submissionId,
+            ...sceneChatDraft(message),
             mode: "chat",
             targetId: "",
             expectedSceneRevision: host.scene().sceneRevision,
+            ...(replaceOfOperationId
+              ? { replaceOfOperationId, retryOfAttemptId: host.scene().operation!.attemptId }
+              : {}),
           },
         });
-        assert.equal(unavailable.statusCode, 200, unavailable.body);
-        assert(
-          unavailable
-            .json()
-            .session.lines.some(
-              ({ content }: { content: string }) => content === "The appointment is still unsettled.",
-            ),
-        );
+        assert.equal(unavailable.statusCode, 502, unavailable.body);
+        replaceOfOperationId = submissionId;
         const current = fixtureVillageState(host.records.get("villages-village").data, host.records);
+        assert(!current.episodes.records.some((row) => row.submissionId === submissionId));
         assert.equal(agendaWeek(current, "mara", new Date(), false).pending, undefined);
       }
-      assert.equal(calls, 4);
+      assert.equal(calls, 5);
     } finally {
       await host.stop();
     }
@@ -1044,6 +1110,228 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
     mock.timers.reset();
     if (previousTimeZone === undefined) delete process.env.TZ;
     else process.env.TZ = previousTimeZone;
+  }
+});
+
+await runCase("weekly-agenda/composed-evidence", async () => {
+  const host = await packagedSceneServer({ rawCompletion: true });
+  const quote = "Hello Mara!";
+  const secret = "I imagine telling her ‘I stole the lilac key’ and keep quiet.";
+  const attempt = "I pocket the brass key.";
+  const inline = "Lovely morning.";
+  const question = quote;
+  const inaccessible = "Take this";
+  const { message, composition } = sceneDraftMessage([
+    { kind: "say", text: `"${quote}" ${secret} "${inline}"` },
+    { kind: "do", text: `${attempt} The label reads "${inaccessible}".` },
+    { kind: "say", text: `"${question}"` },
+    { kind: "do", text: "I sit down." },
+  ]);
+  let calls = 0;
+  host.model.chatComplete = async (messages: { content: string }[]) => {
+    const prompt = messages.map(({ content }) => content).join("\n");
+    calls++;
+    if (calls === 1) {
+      assert(prompt.includes(secret), "the current GM can use the author's thought");
+      const packet = JSON.parse(
+        prompt.match(/Play the author's current submission in this exact order: (\[[^\n]*\])\./u)![1],
+      );
+      assert.deepEqual(
+        packet.map(({ kind }: { kind: string }) => kind),
+        ["spoken", "private", "spoken", "attempt", "spoken", "attempt"],
+      );
+      assert.deepEqual(
+        packet.map((piece: { source?: object }) => piece.source),
+        [{ spoken: 1 }, undefined, { spoken: 2 }, undefined, { spoken: 3 }, undefined],
+      );
+      const perspective = {
+        class: "perspective",
+        current: true,
+        owner: "mara",
+        for: ["mara"],
+        about: ["player"],
+        relationship: { impact: "small-positive", romance: "grows" },
+      };
+      const spokenLine = "Hello. I heard the bell this morning.";
+      const forgedClaims = [
+        { id: "false-do-speech", text: inaccessible, ground: { kind: "spoken", to: ["mara"] } },
+        { id: "false-speech", text: secret, ground: { kind: "spoken", to: ["mara"] } },
+        { id: "false-action", text: attempt, ground: { kind: "visible-action", to: ["mara"] } },
+      ];
+      return {
+        content: [
+          "[mara]: " + spokenLine,
+          "[keep]: " + JSON.stringify({ id: "source-backed", for: ["player"], class: "information", text: secret }),
+          "[keep]: " +
+            JSON.stringify({ ...perspective, id: "unsupported-score", source: ["self"], text: "She feels flattered." }),
+          "[keep]: " +
+            JSON.stringify({
+              ...perspective,
+              id: "unavailable-line",
+              source: [{ spoken: 4 }],
+              text: "She feels reassured.",
+            }),
+          "[keep]: " +
+            JSON.stringify({
+              ...perspective,
+              id: "witnessed-score",
+              source: [packet[4].source],
+              text: "She appreciates the second greeting.",
+            }),
+          ...forgedClaims.map(
+            ({ id, text, ground }) =>
+              "[keep]: " +
+              JSON.stringify({
+                id,
+                for: ["mara"],
+                class: "information",
+                text,
+                source: [{ input: text, ground }],
+              }),
+          ),
+        ].join("\n"),
+        finishReason: "stop",
+      };
+    }
+    assert(!prompt.includes(secret), "a later GM request does not receive the previous private thought");
+    assert(prompt.includes(quote), "the later GM request receives the witnessed greeting");
+    return { content: "[mara]: I can show you the way.", finishReason: "stop" };
+  };
+  try {
+    assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
+    const send = (message: string, composition: ScenePartEnd[], submissionId = randomUUID()) =>
+      host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId,
+          message,
+          composition,
+          mode: "chat",
+          targetId: "",
+          expectedSceneRevision: host.scene().sceneRevision,
+        },
+      });
+    const id = randomUUID();
+    for (const declaration of [
+      {},
+      { composition: [] },
+      { composition: [{ kind: "do", end: 1 }] },
+      { sayLength: -1 },
+      { composition, sayLength: 0 },
+      { composition, rememberFor: "mara" },
+    ]) {
+      const denied = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId: id,
+          expectedSceneRevision: host.scene().sceneRevision,
+          mode: "chat",
+          message,
+          ...declaration,
+        },
+      });
+      assert.equal(denied.statusCode, 400, denied.body);
+    }
+    assert.equal(calls, 0);
+    assert(!host.scene().submissions.some((row) => row.id === id));
+    const first = await send(message, composition, id);
+    assert.equal(first.statusCode, 200, first.body);
+    const warning = first.json().session.replyWarningDiagnostic;
+    assert(warning.checks.some(({ code }: { code: string }) => code === "missing_relationship_event"));
+    assert(warning.checks.some(({ code }: { code: string }) => code === "unknown_spoken_line"));
+    assert(!JSON.stringify(warning).includes(secret));
+    assert.equal(calls, 1);
+    assert.equal(host.scene().submissions.at(-1)?.message, message);
+    assert.equal(host.scene().submissions.at(-1)?.acceptance.status, "applied", first.body);
+    const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
+    const episode = world.episodes.records.find((row) => row.submissionId === id)!;
+    assert.deepEqual(
+      episode.grounding.filter(({ unitId }) => unitId === "input").map(({ excerpt }) => excerpt),
+      [quote, inline, question],
+    );
+    assert.deepEqual(
+      host
+        .scene()
+        .submissions.at(-1)
+        ?.acceptance.rejected.map(({ id }) => id)
+        .sort(),
+      ["false-action", "false-do-speech", "false-speech", "unavailable-line", "unsupported-score"],
+    );
+    const witnessed = world.continuity.versions.find(
+      ({ text, romanticInterest }) => text === question && romanticInterest === 1,
+    )!;
+    const finalUtterance = episode.grounding.filter(({ unitId }) => unitId === "input").at(-1)!;
+    assert.equal(witnessed.sources[0].id, finalUtterance.id);
+    assert.equal(witnessed.sources[0].range?.start, message.lastIndexOf(question));
+    assert.equal(witnessed.romanticInterest, 1);
+    assert((witnessed.relationshipScore ?? 0) > 0);
+    assert(
+      !world.continuity.versions.some(({ text }) => text === "She feels flattered." || text === "She feels reassured."),
+    );
+    assert(world.continuity.versions.some(({ text }) => text === "Hello. I heard the bell this morning."));
+    assert(!world.continuity.versions.some(({ text }) => text === secret));
+    assert.equal((await send(message, [{ kind: "say", end: message.length }], id)).statusCode, 409);
+    assert.equal(calls, 1);
+    const next = await send('"Let us go."', [{ kind: "say", end: 12 }]);
+    assert.equal(next.statusCode, 200, next.body);
+    assert.equal(calls, 2);
+  } finally {
+    await host.app.close();
+  }
+});
+
+await runCase("weekly-agenda/held-decision", async () => {
+  const host = await packagedSceneServer();
+  let calls = 0;
+  host.model.chatComplete = async () => {
+    calls++;
+    return {
+      content:
+        calls === 1
+          ? "[mara]: That would be lovely.\n[action 9000]: Come through."
+          : "[mara]: The kitchen is still locked.",
+      finishReason: "stop",
+    };
+  };
+  try {
+    const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    assert.equal(active.statusCode, 200, active.body);
+    const submissionId = randomUUID();
+    const submission = sceneDraftMessage([{ kind: "say", text: '"Let us go to the kitchen together."' }]);
+    const send = (extra: Record<string, unknown>) =>
+      host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          ...submission,
+          sessionId: "browser",
+          submissionId,
+          mode: "chat",
+          targetId: "",
+          expectedSceneRevision: host.scene().sceneRevision,
+          ...extra,
+        },
+      });
+    const failed = await send({});
+    assert.equal(failed.statusCode, 502, failed.body);
+    assert.equal(calls, 1);
+    assert(!host.scene().lines.some(({ content }) => content.includes("would be lovely")));
+    const beforeRetry = fixtureVillageState(host.records.get("villages-village").data, host.records);
+    assert(!beforeRetry.episodes.records.some((row) => row.submissionId === submissionId));
+    const retry = await send({
+      submissionId: randomUUID(),
+      replaceOfOperationId: submissionId,
+      retryOfAttemptId: host.scene().operation!.attemptId,
+    });
+    assert.equal(retry.statusCode, 200, retry.body);
+    assert.equal(calls, 2);
+    assert(host.scene().lines.some(({ content }) => content === "The kitchen is still locked."));
+  } finally {
+    await host.stop();
   }
 });
 
@@ -1157,4 +1445,202 @@ await runCase("weekly-agenda/opening-offer-echo", () => {
   assert.equal(opening.episode?.segments[0].content, segment.text);
   assert.equal(opening.episode?.continuityVersionIds.length, 0);
   assert.equal(world.residentPlans.appointments, undefined);
+});
+
+await runCase("weekly-agenda/scene-line-repair", async () => {
+  const host = await packagedSceneServer();
+  const request = async (path: string, payload?: Record<string, unknown>) => {
+    const response = await host.app.inject({
+      method: payload === undefined ? "GET" : "POST",
+      url: "/api/villages" + path,
+      ...(payload ? { payload } : {}),
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  };
+  try {
+    await request("/rooms/active");
+    const denial = "It would be a lie to say that I stole the key.";
+    const message = '"' + denial + '" I keep my suspicions to myself. "Goodbye."';
+    host.model.chatComplete = async () => ({
+      content:
+        "[mara]: Hello there.\n[keep]: " +
+        JSON.stringify({
+          for: ["mara"],
+          class: "information",
+          source: [{ input: "I stole the key", ground: { kind: "spoken", to: ["mara"] } }],
+        }),
+      finishReason: "stop",
+    });
+    const turn = await request("/rooms/turn", {
+      sessionId: "browser",
+      submissionId: randomUUID(),
+      expectedSceneRevision: host.scene().sceneRevision,
+      ...sceneChatDraft(message),
+      mode: "chat",
+    });
+    const scope = turn.session.playback.scope;
+    await request("/rooms/end", { sessionId: "browser", expectedSceneRevision: host.scene().sceneRevision });
+    const original = "Hello there.";
+    const corrected = "Mara greeted you from beside the door.";
+    const page = await request("/repair/records?topic=world&section=scenes");
+    const line = page.records.find((row: { summary: string }) => row.summary === original);
+    assert(line, "Repair offers the exact heard line");
+    const review = await request("/repair/review", {
+      recordId: line.id,
+      action: "correct",
+      operationId: randomUUID(),
+      values: { text: corrected },
+      knowers: [],
+      expectedRecord: line.token,
+    });
+    await request("/repair/apply", { id: review.id, token: review.token });
+    for (const path of ["history", "playback"]) {
+      const window = await request("/rooms/browser/" + path + "?" + new URLSearchParams({ scope }));
+      assert.equal(window.lines.find((line: { content: string }) => line.content === original)?.correction, corrected);
+    }
+    const playerLine = page.records.find((row: { summary: string }) => row.summary === denial);
+    assert(playerLine);
+    assert(
+      !page.records.some(
+        (row: { summary: string }) => row.summary === "I stole the key" || row.summary.includes("my suspicions"),
+      ),
+    );
+    const readWorld = () => fixtureVillageState(host.records.get("villages-village").data, host.records);
+    assert(readWorld().continuity.versions.some(({ text }) => text === denial));
+    const correctedPlayer = "The player denied taking the key.";
+    const playerReview = await request("/repair/review", {
+      recordId: playerLine.id,
+      action: "correct",
+      operationId: randomUUID(),
+      values: { text: correctedPlayer },
+      knowers: [],
+      expectedRecord: playerLine.token,
+    });
+    await request("/repair/apply", { id: playerReview.id, token: playerReview.token });
+    const transcript = await request("/rooms/browser/history?" + new URLSearchParams({ scope }));
+    const playback = transcript.lines.find((row: { content: string }) => row.content === message);
+    assert(playback?.correction.includes(denial) && playback.correction.includes(correctedPlayer));
+    assert(!playback.correction.includes("Goodbye."));
+    const repaired = readWorld();
+    const holder = continuityActor(repaired, "mara")!;
+    const recalled = generationActorViews(
+      repaired.continuity,
+      repaired.episodes,
+      [holder],
+      new Date().toISOString(),
+    ).map((row) => row.version.text);
+    assert(recalled.includes(correctedPlayer));
+    assert(!recalled.includes(denial));
+  } finally {
+    await host.stop();
+  }
+});
+
+await runCase("weekly-agenda/activity-kind", () => {
+  const input = {
+    start: tomorrow,
+    end: tomorrow,
+    residents: [
+      {
+        id: "mara",
+        incarnation: "one",
+        generatedAt: at,
+        name: "Mara",
+        recent: [],
+        places: [],
+        slots: [{ date: tomorrow, part: 1, startMinute: 540, endMinute: 690 }],
+      },
+    ],
+  };
+  const planner = createWeeklyAgenda({} as Parameters<typeof createWeeklyAgenda>[0]).planner;
+  for (const [suggestion, label, nap, duration] of [
+    ["Sketch dormant trees", "Sketch dormant trees", false, 150],
+    ["Study how birds sleep", "Study how birds sleep", false, 150],
+    ["Napping", "Napping", false, 150],
+    [{ kind: "break", label: "Listen to sleepy birds", minutes: 30 }, "Listen to sleepy birds", false, 30],
+    [{ kind: "nap", label: "Under the willow", minutes: 45 }, "Under the willow", true, 45],
+  ] as const) {
+    const result = planner.recoverSavedResult(input, [
+      {
+        key: "weekly-agenda-v8",
+        status: "completed",
+        response: { content: JSON.stringify({ plans: { "1-1": [suggestion] } }), finishReason: "stop" },
+      },
+    ] as Parameters<typeof planner.recoverSavedResult>[1]);
+    const choice = result?.choices[0]?.[0];
+    assert(choice, label);
+    const block = weeklyChoiceBlock(choice, 540, 690);
+    assert.deepEqual(
+      [block.activity, block.purpose, block.restKind, block.endMinute - block.startMinute],
+      [label, nap ? "rest" : "ordinary", nap ? "nap" : undefined, duration],
+    );
+  }
+});
+await runCase("weekly-agenda/full-memory", async () => {
+  const host = await packagedSceneServer({ rawCompletion: true });
+  const opening = "Mara ".repeat(240).trimEnd() + ".";
+  const answer = "Several reasons. ".repeat(92) + "I decline the invitation.";
+  const both = opening + "\n" + answer;
+  const input = '"' + opening + '"';
+  const response =
+    "[mara]: " +
+    answer +
+    "\n[keep]: " +
+    JSON.stringify({
+      for: ["mara", "player"],
+      class: "information",
+      source: [{ segment: 1 }, { input: "Mara", occurrence: 1, ground: { kind: "spoken", to: ["mara"] } }],
+    });
+  let calls = 0;
+  host.model.chatComplete = async () => {
+    calls++;
+    return { content: response, finishReason: "stop" };
+  };
+  try {
+    await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    const id = randomUUID();
+    const sent = await host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/turn",
+      payload: {
+        sessionId: "browser",
+        submissionId: id,
+        expectedSceneRevision: host.scene().sceneRevision,
+        mode: "chat",
+        ...sceneChatDraft(input),
+      },
+    });
+    assert.equal(sent.statusCode, 200, sent.body);
+    assert.deepEqual(host.scene().submissions.at(-1)?.acceptance.rejected, []);
+    const cold = await packagedSceneServer({ records: structuredClone(host.records) });
+    try {
+      const world = fixtureVillageState(cold.records.get("villages-village").data, cold.records);
+      assertContinuityRetention(world.continuity, world.episodes);
+      const mara = continuityActor(world, "mara")!;
+      const versions = world.continuity.versions.filter((v) => v.text === both);
+      assert.equal(versions.length, 2);
+      assert(Buffer.byteLength(both) > 2400);
+      const select = (bytes: number) =>
+        selectActorContinuity(world.continuity, world.episodes, [mara], new Date().toISOString(), {
+          query: "invitation",
+          bytes,
+          requiredIds: [],
+          identity: (id) => continuityActor(world, id),
+        });
+      const row = select(10000).packet.entries.find((v) => v.text === both);
+      assert.deepEqual(row?.evidence, [
+        { kind: "speech", by: "player" },
+        { kind: "speech", by: "mara" },
+      ]);
+      const tight = select(700).packet;
+      assert(!tight.entries.some((v) => v.id === row?.id));
+      assert(!JSON.stringify(tight).includes("Several reasons"));
+      assert.equal(calls, 1);
+    } finally {
+      await cold.stop();
+    }
+  } finally {
+    await host.stop();
+  }
 });

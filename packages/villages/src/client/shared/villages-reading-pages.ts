@@ -97,11 +97,20 @@ export function paginateReading(
     best = Math.max(first, best);
     let chosen = best;
     if (boundaries[best] !== text.length) {
+      let clause: number | undefined;
       for (let index = best; index >= first; index--) {
-        if (/[.!?…]["'”’)]*\s*$/u.test(text.slice(start, boundaries[index]))) {
+        const tail = text.slice(start, boundaries[index]).trimEnd();
+        if (/[.!?…]["'”’)]*$/u.test(tail)) {
           chosen = index;
           break;
         }
+        if (
+          splitOversized &&
+          clause === undefined &&
+          tail.length >= (boundaries[best]! - start) / 2 &&
+          /[,;:—–]["'”’)]*$/u.test(tail)
+        )
+          chosen = clause = index;
       }
     }
     const end = boundaries[chosen]!;

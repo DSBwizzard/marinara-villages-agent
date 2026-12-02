@@ -148,7 +148,7 @@ root.render(window.strict?<StrictMode><Harness/></StrictMode>:<Harness/>);
                         status: "complete",
                         kind: "turn",
                         terminal: true,
-                        recordEvents: [{ id: "terminal-event", kind: "project", text: "Saved" }],
+                        recordEvents: [{ id: "terminal-event", kind: "memory", text: "Saved" }],
                       }
                     : options.recovered
                       ? { id: operationId, status: "complete", kind: "move" }

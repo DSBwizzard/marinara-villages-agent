@@ -1,3 +1,4 @@
+import { validSceneComposition, validSceneSayLength } from "../../../shared/helpers/scene-composer.js";
 import { villagesDebugAgentsEnabled } from "../../adapters/engine/runtime-host.js";
 import {
   fail,
@@ -10,7 +11,7 @@ import {
 } from "../../adapters/http/route-support.js";
 import { operationSummary } from "../../adapters/operations/operation-context.js";
 
-import { badRequest } from "../../domain/rules/errors.js";
+import { badRequest, notFound } from "../../domain/rules/errors.js";
 import { readMovementCompanions } from "../../domain/rules/scene-trespass.js";
 import { publicSceneChanges } from "../../domain/rules/scene-public.js";
 import { readVenueOperation } from "../../jobs/venue-coordinator.js";
@@ -30,13 +31,56 @@ import {
   travelVenue,
 } from "./venue-session.js";
 import { dismissSceneNotice, readSceneChanges, readSceneErrorDetails, replaySceneChanges } from "./changes.js";
-import { activeVenueSession, touchVenueSession } from "./live-session.js";
+import { activeVenueSession, requireLiveVenueSession, touchVenueSession } from "./live-session.js";
+import { readVillageState, mutateVillageState } from "../world/village-store.js";
+import { villageNow } from "../../adapters/time/clock-gate.js";
+import { decideSceneOffer, sceneOfferChoices } from "../../domain/rules/scene-offers.js";
+import { sceneAppointmentChoices } from "../../domain/rules/agenda-overview.js";
 import { readVenueVisit } from "./archive.js";
 import { sceneQueries } from "./services.js";
 import type { FastifyInstance } from "fastify";
 
 export function registerSceneEntryRoutes(engine: FastifyInstance) {
   const app = engine;
+  app.get<{ Params: { id: string } }>("/rooms/:id/offers", async (request, reply) => {
+    try {
+      const scene = await requireLiveVenueSession(readChatId(request.params.id));
+      const world = await readVillageState({ memories: true });
+      const now = villageNow(world.clock?.advanceMs ?? 0);
+      return {
+        offers: sceneOfferChoices(world, scene, now.toISOString()),
+        appointments: sceneAppointmentChoices(world, scene, now),
+      };
+    } catch (error) {
+      return fail(reply, error, "reading Scene offers");
+    }
+  });
+  app.post<{ Params: { id: string }; Body: { token?: unknown; act?: unknown } }>(
+    "/rooms/:id/offers",
+    async (request, reply) => {
+      try {
+        const { token, act } = request.body ?? {};
+        if (
+          typeof token !== "string" ||
+          !/^[a-f0-9]{64}$/u.test(token) ||
+          (act !== "accept" && act !== "refuse" && act !== "withdraw")
+        )
+          throw badRequest("Choose a current offer.");
+        const sceneId = readChatId(request.params.id);
+        return await sceneQueries().withSceneDecision(sceneId, async (scene) => {
+          const world = await mutateVillageState(
+            (world) => {
+              decideSceneOffer(world, scene, token, act, villageNow(world.clock?.advanceMs ?? 0).toISOString());
+            },
+            { memories: true },
+          );
+          return { offers: sceneOfferChoices(world, scene, villageNow(world.clock?.advanceMs ?? 0).toISOString()) };
+        });
+      } catch (error) {
+        return fail(reply, error, "recording the player’s offer decision");
+      }
+    },
+  );
   app.get<{ Params: { id: string }; Querystring: unknown }>("/rooms/:id/playback", async (request, reply) => {
     try {
       return await sceneQueries().readPlaybackPage(readChatId(request.params.id), request.query);
@@ -49,6 +93,14 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
       return await sceneQueries().readHistoryPage(readChatId(request.params.id), request.query);
     } catch (error) {
       return fail(reply, error, "reading Scene history");
+    }
+  });
+  app.get("/progress/debug", async (_request, reply) => {
+    try {
+      if (!villagesDebugAgentsEnabled()) throw notFound("Progress debugging is unavailable.");
+      return { backlog: await sceneQueries().progressBacklog() };
+    } catch (error) {
+      return fail(reply, error, "reading progress diagnostics");
     }
   });
   app.get("/rooms/active", async (_request, reply) => {
@@ -287,18 +339,26 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
       if (mode !== "chat" && mode !== "contact") throw badRequest("Unsupported Scene action.");
       if (mode === "contact" && request.body?.contact?.delivery === "device")
         throw badRequest("Device links are not supported by Contact.");
-      const rememberFor = request.body?.rememberFor;
+      if (request.body?.rememberFor !== undefined) throw badRequest("Use the Scene composer to send this turn.");
+      const message = readMessage(request.body?.message);
+      const sayLength = request.body?.sayLength;
+      const composition = request.body?.composition;
+      if (mode === "chat" && composition === undefined && sayLength === undefined)
+        throw badRequest("Choose Say or Do before sending.");
+      if (sayLength !== undefined && (mode !== "chat" || !validSceneSayLength(message, sayLength)))
+        throw badRequest("The Scene draft has an invalid Say or Do section.");
       if (
-        rememberFor !== undefined &&
-        (mode !== "chat" || typeof rememberFor !== "string" || !rememberFor || rememberFor.length > 200)
+        composition !== undefined &&
+        (mode !== "chat" || sayLength !== undefined || !validSceneComposition(message, composition))
       )
-        throw badRequest("Choose a recipient for the reminder.");
+        throw badRequest("The Scene draft has invalid Say or Do parts.");
       return await sendVenueTurn({
         sessionId: readChatId(request.body?.sessionId),
-        message: readMessage(request.body?.message),
+        message,
         mode,
         targetId: typeof request.body?.targetId === "string" ? request.body.targetId : "",
-        ...(typeof rememberFor === "string" ? { rememberFor } : {}),
+        ...(typeof sayLength === "number" ? { sayLength } : {}),
+        ...(Array.isArray(composition) ? { composition: composition.map(({ kind, end }) => ({ kind, end })) } : {}),
         ...(mode === "contact"
           ? {
               contact: {

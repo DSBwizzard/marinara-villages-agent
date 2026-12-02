@@ -65,7 +65,9 @@ retainAuthoredNote(state, "violin", "Reserved promised to repair Alex’s violin
   current: true,
   owner: continuityActor(state, "reserved")!,
 });
-retainAuthoredNote(state, "talk", "Reserved and the player are discussing the violin.", ["reserved"], at);
+retainAuthoredNote(state, "talk", "Reserved and the player are discussing the violin.", ["reserved"], at, {
+  about: ["player", "reserved"],
+});
 retainAuthoredNote(state, "absent-secret", "ABSENT PERSON SECRET", ["absent"], at);
 const old = "Returned the borrowed camera intact.";
 const oldRoot = retainAuthoredNote(state, "camera", old, ["outgoing"], at);
@@ -175,9 +177,10 @@ assert(
 assert(!notes.some((row) => row.text === old), "Forgotten history cannot reappear as resident knowledge");
 assert(
   scenePromptPacket(prompt, "calendar").protections.some(
-    (row: { for: string; forbidden: string[] }) => row.for === "outgoing" && row.forbidden.includes(old),
+    (row: { for: string; forgotten: boolean }) => row.for === "outgoing" && row.forgotten,
   ),
 );
+assert(!prompt.includes(old), "Protected wording is absent from the entire model request");
 
 const reserved = participants.find((row) => row.characterId === "reserved")!;
 const one = await prepareScenePrompt(state, cards[1], "greet", "", {

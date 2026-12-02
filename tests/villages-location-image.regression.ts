@@ -840,7 +840,7 @@ async function main() {
       description: "A snug home overlooking the square.",
     });
     assert.equal(editedHome.statusCode, 400, "direct physical edits are retired");
-    assert.match(editedHome.json().error, /Project/);
+    assert.match(editedHome.json().error, /gameplay or REPAIR/);
     const movedOccupiedHome = await put("/api/villages/locations/venue/millie-home", {
       presentation: { x: 0.9, y: 0.9 },
     });
@@ -866,7 +866,7 @@ async function main() {
         }),
       ],
     });
-    assert.equal(added.statusCode, 400, "finished buildings must use Projects");
+    assert.equal(added.statusCode, 400, "finished buildings require gameplay or Repair");
     await mutateVillageState((state) => {
       const observedPlaces = placesOf([
         venueFixture({

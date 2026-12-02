@@ -50,6 +50,7 @@ export const mailPlanSchema = z
       .optional(),
   })
   .strict();
+const visitRequest = z.enum(["invite", "space"]).optional();
 const personalInput = z
   .object({
     seed: id,
@@ -65,6 +66,7 @@ const personalInput = z
         from: party,
         to: party,
         text: z.string().min(1).max(4000),
+        visitRequest,
         requestId: z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/),
       })
       .strict(),
@@ -103,6 +105,7 @@ const message = z
       .min(1)
       .max(4000)
       .refine((value) => value.trim().length > 0),
+    visitRequest,
     status: z.enum(["pending", "delivered", "cancelled", "undeliverable"]),
     deliveredAt: at.optional(),
     readAt: at.optional(),
@@ -152,6 +155,7 @@ export function readMailboxState(raw: unknown, seed: string): MailboxState {
       (row.status === "delivered") === Boolean(row.deliveredAt) &&
         (!row.deliveredAt || row.at <= row.deliveredAt) &&
         (!row.readAt || (row.deliveredAt && row.deliveredAt <= row.readAt)) &&
+        (!row.visitRequest || row.from.id === "player") &&
         (!row.admissionFailed || row.status === "pending") &&
         (!row.withheld || (row.status === "delivered" && row.to.id === "player" && row.reading && !row.readAt)),
       "invalid native letter delivery state",

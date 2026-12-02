@@ -30,11 +30,7 @@ export function PersonArrangements({ person, controller }: { person: string; con
       </nav>
     );
   const fallback: VillageVenue =
-    home ??
-    places.find(
-      (row) => row.constructionStatus !== "worksite" && row.zones?.some((zone) => zone.kind !== "exterior"),
-    ) ??
-    places[0]!;
+    home ?? places.find((row) => row.zones?.some((zone) => zone.kind !== "exterior")) ?? places[0]!;
   return (
     <section className="villages-person-arrangements">
       <button type="button" className={P + "-venue-back"} disabled={busy} onClick={back}>

@@ -1,7 +1,7 @@
 import type { VillageState, VillageVenue, VillageVenueZone } from "../models/world.js";
 import { conflict } from "./errors.js";
 import { continuityHolderKey, continuityProtectionFingerprint } from "./continuity.js";
-import { currentRoomViews } from "./continuity-retrieval.js";
+import { generationRoomViews } from "./continuity-retrieval.js";
 import { activeNarrativeConditions } from "./narrative-environment.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { initializePreparedRoomContinuity, retainNativeFact } from "./native-continuity.js";
@@ -55,7 +55,7 @@ export function capturePrivateInterior(state: VillageState, venue: VillageVenue,
       .filter((row) => row.venueId === venue.id && row.zoneId === zone.id)
       .flatMap((row) => row.repairEntries ?? []),
   );
-  const entries = currentRoomViews(state.continuity, state.episodes, room, at).filter(
+  const entries = generationRoomViews(state.continuity, state.episodes, room, at).filter(
     ({ version }) => version.room?.visibility === "observable" && !version.room.expiresAt,
   );
   const owners = [
@@ -101,7 +101,6 @@ export function capturePrivateInterior(state: VillageState, venue: VillageVenue,
     state.worldRules,
     state.selectedLorebookIds,
     state.loreTokenBudget,
-    venue.constructionStatus,
     layout,
     zone.kind,
     zone.ownerId,

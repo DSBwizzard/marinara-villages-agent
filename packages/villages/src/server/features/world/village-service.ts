@@ -23,7 +23,6 @@ import {
   recordReturnVisibility,
   settleLocalReturn,
 } from "../../domain/rules/return-catchup-state.js";
-import type { reconcileProjectLifecycles } from "../../domain/rules/project-lifecycle-rules.js";
 import { deriveVillageMoment } from "../../domain/rules/village-clock.js";
 import {
   continuityMemoryLibrary,
@@ -53,7 +52,6 @@ export interface WorldCoordinationPorts {
   completeVillageResidence: typeof completeVillageResidence;
   queuePendingAgendas: typeof queuePendingAgendas;
   preparePrivateSpaces: typeof preparePrivateSpaces;
-  reconcileProjectLifecycles: typeof reconcileProjectLifecycles;
   rollActiveAgendas: typeof rollActiveAgendas;
   withClockReturn?: (
     work: (scene: import("../../domain/models/scene-model.js").VenueScene | null) => Promise<unknown>,
@@ -77,7 +75,6 @@ export function createWorldCoordination({
   completeVillageResidence,
   queuePendingAgendas,
   preparePrivateSpaces,
-  reconcileProjectLifecycles,
   rollActiveAgendas,
   withClockReturn,
   existingReturnActivities,
@@ -171,19 +168,6 @@ export function createWorldCoordination({
       }
     }
     if (completedMove) recorded = await readVillageState();
-    await mutateVillageState(
-      (state) => {
-        reconcileProjectLifecycles(state, now);
-      },
-      {
-        memories: (world) =>
-          world.projects.some(
-            (project) =>
-              project.status === "working" &&
-              Date.parse(project.lifecycle?.workOrder?.completesAt ?? "") <= now.getTime(),
-          ),
-      },
-    );
     recorded = await readVillageState();
     const moment = deriveVillageMoment({
       foundedAt: recorded.foundedAt,

@@ -12,7 +12,7 @@ export async function verifyVenueMutationLifetimes(browser) {
       resolveDir: process.cwd(),
       contents: `
 import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';import {StrictMode,useState,useCallback} from 'react';
-import {useSaveVenue,useRemoveVenue,useDecideVenueRequest} from './packages/villages/src/client/features/venues/actions.js';
+import {useRemoveVenue} from './packages/villages/src/client/features/venues/actions.js';
 import {useSaveBackgroundPace,useSaveSettings} from './packages/villages/src/client/features/settings/actions.js';
 import {ConfirmationProvider} from './packages/villages/src/client/shared/confirmation.js';
 function Harness(){
@@ -24,9 +24,9 @@ function Harness(){
  setVenuesDraft=useCallback(v=>{window.calls.rows++;rawRows(v)},[]),setRequestEdits=useCallback(v=>{window.calls.edits++;rawEdits(v)},[]),
  openMenu=useCallback(v=>{window.calls.menu++;rawMenu(v)},[]);
  const ports={snapshot,setSnapshot,setBusy,setSettingsError,setVenueEditDraft,setVenuesDraft,requestEdits,setRequestEdits,openMenu};
- const save=useSaveVenue(ports),remove=useRemoveVenue(ports),decide=useDecideVenueRequest(ports),pace=useSaveBackgroundPace(ports),settings=useSaveSettings({...ports,
+ const remove=useRemoveVenue(ports),pace=useSaveBackgroundPace(ports),settings=useSaveSettings({...ports,
  personaDraft:'',lorebookDraft:[],loreTokenBudgetDraft:1600,visualLoreDefault:true,acceptSavedSettings:()=>window.acks++});
- const commands={save:()=>save(venueEditDraft),remove:()=>remove(window.targetId),approve:()=>decide(window.entry,true),deny:()=>decide(window.entry,false),pace:()=>pace('quiet'),settings};
+ const commands={remove:()=>remove(window.targetId),pace:()=>pace('quiet'),settings};
  const launch=fn=>{window.pending.push(fn());return window.pending.length-1},run=kind=>launch(commands[kind]);
  const reset=()=>{rawSnapshot({...window.seed,isFounded:false,settings:{...window.seed.settings,setting:'reset'}});rawBusy(true)};
  window.onConfirm=()=>{if(window.retireOnConfirm)flushSync(reset)};
@@ -167,117 +167,6 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
   // State/ownership harness: responsive presentation is covered by the visual suites.
   for (const width of [1280])
     for (const strict of [false, true]) {
-      // Current Save preserves existing PUT and new Project POST, including no immediate returned Venue.
-      for (const create of [false, true])
-        for (const fail of [false, true]) {
-          const f = await mount(strict, width, { create });
-          await f.run("save");
-          await expect.poll(() => f.requests.length).toBe(1);
-          assert.equal(
-            f.requests[0].path,
-            create ? "/api/villages/projects" : "/api/villages/locations/venue/venue%20%2F%20A",
-          );
-          assert.equal(f.requests[0].method, create ? "POST" : "PUT");
-          assert.deepEqual(f.requests[0].body, {
-            name: f.draft.name,
-            ...(create ? {} : {}),
-            description: f.draft.description,
-          });
-          await f.reply(0, { fail });
-          await f.settle(0);
-          const after = await f.state();
-          assert.equal(after.busy, false);
-          assert.equal(after.editor?.name ?? null, fail ? f.draft.name : null);
-          assert.equal(after.menu, !fail && create ? "projects" : "village");
-          if (fail) assert.match(after.error, /synthetic venue failure/);
-          else assert.equal(after.setting, "Reply 0");
-          assert.equal(f.requests.length, 1);
-          await f.finish();
-        }
-      for (const id of ["venue / A", "another editor"]) {
-        const f = await mount(strict, width);
-        await f.run("save");
-        await expect.poll(() => f.requests.length).toBe(1);
-        await f.page.evaluate((id) => window.h.edit({ id, name: "Newer editor" }), id);
-        await f.reply(0);
-        await f.settle(0);
-        assert.equal((await f.state()).editor.name, "Newer editor");
-        assert.equal((await f.state()).editor.id, id);
-        await f.finish();
-      }
-      {
-        const f = await mount(strict, width, { create: true });
-        await f.run("save");
-        await expect.poll(() => f.requests.length).toBe(1);
-        await f.reply(0, { returned: true, create: true });
-        await f.settle(0);
-        assert.equal(
-          (await f.state()).rows.some((row) => row.id === "returned"),
-          true,
-        );
-        assert.equal((await f.state()).menu, "projects");
-        await f.finish();
-      }
-      // Decide captures its override/fallback, preserves later edits, and merges against current rows.
-      for (const fallback of [false, true])
-        for (const approved of [false, true]) {
-          const f = await mount(strict, width, { fallback });
-          await f.run(approved ? "approve" : "deny");
-          await expect.poll(() => f.requests.length).toBe(1);
-          assert.equal(
-            f.requests[0].path,
-            `/api/villages/venue-requests/request%20%2F%20A/${approved ? "approve" : "deny"}`,
-          );
-          assert.equal(f.requests[0].method, "POST");
-          assert.deepEqual(
-            f.requests[0].body,
-            approved ? (fallback ? f.entry.venueDraft : f.overrides[f.entry.id]) : null,
-          );
-          await f.reply(0, { returned: approved });
-          await f.settle(0);
-          const after = await f.state();
-          assert.equal(after.busy, false);
-          assert.deepEqual(after.edits, { unrelated: f.overrides.unrelated });
-          assert.equal(
-            after.rows.some((row) => row.id === "returned"),
-            approved,
-          );
-          await f.finish();
-        }
-      for (const approved of [false, true])
-        for (const fallback of [false, true]) {
-          const f = await mount(strict, width, { fallback });
-          await f.run(approved ? "approve" : "deny");
-          await expect.poll(() => f.requests.length).toBe(1);
-          await f.page.evaluate(() => {
-            window.h.editRequest();
-            window.h.append();
-          });
-          await f.reply(0, { returned: true });
-          await f.settle(0);
-          const after = await f.state();
-          assert.equal(after.edits[f.entry.id].name, "newer request");
-          assert.deepEqual(
-            after.rows.filter((row) => row.id === "returned"),
-            [{ id: "returned", name: "Concurrent row" }],
-          );
-          await f.finish();
-        }
-      for (const kind of ["approve", "deny"]) {
-        const f = await mount(strict, width);
-        const before = await f.state();
-        await f.run(kind);
-        await expect.poll(() => f.requests.length).toBe(1);
-        await f.reply(0, { fail: true });
-        await f.settle(0);
-        const after = await f.state();
-        assert.equal(after.setting, before.setting);
-        assert.deepEqual(after.edits, before.edits);
-        assert.deepEqual(after.rows, before.rows);
-        assert.match(after.error, /synthetic venue failure/);
-        assert.equal(after.busy, false);
-        await f.finish();
-      }
       // Removal keeps the complete dependency blocker precedence and exact confirmation behavior.
       for (const [dependencies, expected] of [
         [{ roomPresent: true, playerHome: true }, "End the active Scene before deleting this Venue."],
@@ -344,7 +233,7 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
         await f.settle(1);
         await f.finish();
       }
-      for (const kind of ["save", "approve", "deny", "remove"]) {
+      for (const kind of ["remove"]) {
         const f = await mount(strict, width);
         await f.page.evaluate((kind) => {
           window.targetId = "venue / A";
@@ -360,12 +249,9 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
         assert.equal(f.requests.length, kind === "remove" ? 2 : 1);
         await f.finish();
       }
-      // Same-key admission also protects actual Settings commands in either order.
       for (const kinds of [
-        ["save", "pace"],
-        ["pace", "save"],
-        ["approve", "save"],
-        ["save", "approve"],
+        ["pace", "settings"],
+        ["settings", "pace"],
       ]) {
         const f = await mount(strict, width);
         await f.page.evaluate((kinds) => window.h.cross(kinds), kinds);
@@ -375,25 +261,6 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
         assert.equal(f.requests.length, 1);
         await f.finish();
       }
-      for (const kind of ["save", "approve", "deny"])
-        for (const fail of [false, true]) {
-          const f = await mount(strict, width);
-          await f.run(kind);
-          await expect.poll(() => f.requests.length).toBe(1);
-          await resetAndRefound(f);
-          await f.run("settings");
-          await expect.poll(() => f.requests.length).toBe(2);
-          const before = await f.state();
-          await f.reply(0, { fail });
-          await f.settle(0);
-          assert.deepEqual(await f.state(), before);
-          assert.equal(await f.page.evaluate(() => window.acks), 0);
-          await f.reply(1);
-          await f.settle(1);
-          assert.equal((await f.state()).busy, false);
-          assert.equal(await f.page.evaluate(() => window.acks), 1);
-          await f.finish();
-        }
       for (const retireAt of ["dependencies", "delete", "confirm"]) {
         const f = await mount(strict, width);
         await f.page.evaluate((retireAt) => {
@@ -421,7 +288,7 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
         if (retireAt === "dependencies") assert.deepEqual(await f.page.evaluate(() => window.confirms), []);
         await f.finish();
       }
-      for (const kind of ["save", "approve", "deny", "remove"]) {
+      for (const kind of ["remove"]) {
         const f = await mount(strict, width);
         await f.page.evaluate((kind) => {
           window.targetId = "venue / A";
@@ -435,7 +302,7 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
         assert.deepEqual(await f.state(), before);
         await f.finish();
       }
-      for (const kind of ["save", "approve", "remove"]) {
+      for (const kind of ["remove"]) {
         const f = await mount(strict, width, { founded: false });
         await f.page.evaluate(() => (window.targetId = "venue / A"));
         await f.run(kind);
@@ -450,18 +317,7 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
         assert.equal((await f.state()).busy, false);
         await f.finish();
       }
-      {
-        const f = await mount(strict, width, { hydrate: true });
-        await f.run("approve");
-        await expect.poll(() => f.requests.length).toBe(1);
-        await f.page.evaluate(() => window.h.hydrate());
-        await f.reply(0);
-        await f.settle(0);
-        assert.equal((await f.state()).setting, "Reply 0");
-        assert.equal((await f.state()).busy, false);
-        await f.finish();
-      }
-      for (const kind of ["save", "approve", "deny", "remove"])
+      for (const kind of ["remove"])
         for (const fail of [false, true]) {
           const f = await mount(strict, width);
           await f.page.evaluate(() => (window.targetId = "venue / A"));
@@ -478,6 +334,6 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
         }
     }
   console.log(
-    "Venue mutation lifetimes: current Save/Remove/Decide contracts, shared Settings admission, guarded delete continuation, newer drafts, replacement ownership and disposal passed (mounted hooks, synthetic HTTP; single viewport and StrictMode).",
+    "Venue mutation lifetimes: current Remove contract, shared Settings admission, guarded delete continuation, newer drafts, replacement ownership and disposal passed (mounted hooks, synthetic HTTP; single viewport and StrictMode).",
   );
 }

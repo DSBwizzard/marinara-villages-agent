@@ -64,7 +64,7 @@ export function createTownMapReview(ports: TownMapReviewPorts) {
     const name = body.name === undefined ? map.name : mapName(body.name);
     const placements = body.placements === undefined ? null : new Map<string, { x: number | null; y: number | null }>();
     if (body.image !== undefined && !placements)
-      throw badRequest("Review every Venue and Project placement before replacing artwork.");
+      throw badRequest("Review every Venue placement before replacing artwork.");
     if (placements) {
       if (!Array.isArray(body.placements)) throw badRequest("Review this map's Venue placements.");
       for (const value of body.placements) {
@@ -87,14 +87,7 @@ export function createTownMapReview(ports: TownMapReviewPorts) {
       const target = villageMap(state, id);
       assertMapRevision(target, body.expectedRevision);
       const venues = state.venues.filter((venue) => venue.presentation.mapId === id);
-      const projects = state.projects.filter(
-        (project) =>
-          project.kind === "new-venue" &&
-          !["complete", "cancelled"].includes(project.status) &&
-          !project.venueId &&
-          project.venueDraft?.position.mapId === id,
-      );
-      const keys = [...venues.map((venue) => venue.id), ...projects.map((project) => "project:" + project.id)];
+      const keys = venues.map((venue) => venue.id);
       if (placements && (keys.length !== placements.size || keys.some((key) => !placements.has(key))))
         throw conflict("Map placements changed. Reload before saving.");
       if (prepared)
@@ -107,15 +100,6 @@ export function createTownMapReview(ports: TownMapReviewPorts) {
       target.name = name;
       if (body.view !== undefined) target.view = coerceTownMapView(body.view);
       if (placements) for (const venue of venues) Object.assign(venue.presentation, placements.get(venue.id));
-      if (placements)
-        for (const project of projects) {
-          const point = placements.get("project:" + project.id)!;
-          const position = project.venueDraft!.position;
-          if (position.x !== point.x || position.y !== point.y) {
-            Object.assign(position, point);
-            if (project.lifecycle) project.lifecycle.revision++;
-          }
-        }
       target.revision++;
     });
     return buildVillageSnapshot();

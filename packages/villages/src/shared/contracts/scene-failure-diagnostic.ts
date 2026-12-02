@@ -13,16 +13,29 @@ const validationCodes = new Set([
   "unwitnessed_requested_memory",
   "invalid_movement_route",
   "continuity_evidence_not_witnessed",
+  "player_confirmation_required",
+  "invalid_sprite_cue",
+  "action_outcome_not_observed",
+  "private_input_not_evidence",
   "continuity_actor_not_admitted",
   "room_target_in_actor_memory",
   "room_outcome_unverified",
   "missing_continuity_text",
   "missing_private_state_evidence",
+  "missing_relationship_event",
+  "invalid_relationship_record",
+  "ineligible_relationship_actor",
+  "unwitnessed_relationship_interaction",
+  "unknown_spoken_line",
+  "unknown_scene_line",
+  "scene_action_out_of_view",
   "scene_capacity",
   "invalid_scene_speaker",
   "invalid_scene_invitation",
   "no_perceived_scene_lines",
   "past_scene_appointment",
+  "speaker_has_no_agenda",
+  "informal_npc_offer",
 ]);
 const schemaFields = new Set([
   "segment",
@@ -54,7 +67,6 @@ const schemaFields = new Set([
   "actorId",
   "speakerId",
   "place",
-  "project",
   "when",
   "date",
   "minute",
@@ -78,6 +90,7 @@ const schemaFields = new Set([
   "class",
   "owner",
   "about",
+  "relationship",
   "profile",
 ]);
 const schemaTypes = new Set(["string", "number", "int", "boolean", "object", "array", "null"]);
@@ -116,6 +129,7 @@ export const sceneReplyIssues = {
   invalid_dialogue_tag: "a dialogue tag or recipient was invalid",
   invalid_action_option: "a Scene action was unavailable or used an invalid header",
   invalid_private_record: "a private record was malformed",
+  unknown_update_kind: "the GM proposed an unknown kind of Scene update",
   reply_limits: "the reply exceeded parser limits",
 } as const;
 

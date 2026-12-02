@@ -678,9 +678,9 @@ await runCase("relationships/native-access", () => {
   f.cold();
   assert.equal(f.profiles()[0].access[0]?.zoneId, zone.id);
   assert.equal(f.profiles()[0].access[0]?.active, true);
-  venue.constructionStatus = "worksite";
+  zone.preparation = { status: "pending" };
   assert.equal(f.profiles()[0].access[0]?.active, false);
-  venue.constructionStatus = undefined;
+  delete zone.preparation;
   f.state.villagers[0].incarnation = "replacement";
   assert.deepEqual(f.profiles()[0].access, [], "a replacement does not inherit the old issuer's invitation");
 });

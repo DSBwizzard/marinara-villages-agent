@@ -17,6 +17,7 @@ import { MAP_LIGHTING_FILTERS, type VillageLighting } from "../../../shared/help
 import { DESKTOP_PHOTO_SCALE, ELEMENT_TAG } from "../../shared/constants.js";
 import { clamp, round4 } from "../../shared/presentation.js";
 import type { MapFrameShape, MapPin, MapZoomRange, PictureBox } from "../../shared/types.js";
+import { ModalDialog } from "../../shared/ModalDialog.js";
 import { ExplorationMarkers, type ExplorationPin } from "./villages-exploration";
 import {
   focusedPhotoScale,
@@ -65,7 +66,6 @@ export const TOWN_MAP_FITS: readonly { fit: TownMapFit; label: string; help: str
 ];
 
 /** One bundled blueprint serves every unfinished New Venue and Renovation. */
-export const PROJECT_BLUEPRINT_IMAGE = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 440"><rect width="640" height="440" fill="#11285b"/><g stroke="#6c9bd5" opacity=".34" stroke-width="1"><path d="M0 40H640M0 80H640M0 120H640M0 160H640M0 200H640M0 240H640M0 280H640M0 320H640M0 360H640M0 400H640M40 0V440M80 0V440M120 0V440M160 0V440M200 0V440M240 0V440M280 0V440M320 0V440M360 0V440M400 0V440M440 0V440M480 0V440M520 0V440M560 0V440M600 0V440"/></g><g fill="none" stroke="#d7e9ff" stroke-width="5" stroke-linejoin="round"><path d="M110 195 320 88 530 195 320 302Z"/><path d="M110 195v150l210 87 210-87V195M320 302v130"/><path d="M212 153v89l108 46 108-46v-89M257 128v76l63 29 63-29v-76"/><path d="M160 221v72l95 40v-72zM385 334l95-40v-72l-95 40z"/></g><g fill="#d7e9ff" font-family="Arial,sans-serif" letter-spacing="9" text-anchor="middle"><text x="320" y="48" font-size="22">VILLAGE PROJECT</text></g></svg>`)}`;
 
 /**
  * The box a picture is drawn in, in the frame's own pixels.
@@ -257,6 +257,7 @@ export function MapStage({
    */
   children?: ReactNode;
 }) {
+  const [choice, setChoice] = useState<{ src: typeof src; ids: string[] } | null>(null);
   const picking = onPlace !== undefined;
   const framing = onView !== undefined;
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -663,6 +664,29 @@ export function MapStage({
     document.addEventListener("click", consume, true);
     window.setTimeout(() => document.removeEventListener("click", consume, true), 500);
   };
+  const selectPin = (pin: ExplorationPin) => {
+    if (gameplayNavigation && exploration && picture && frame && !onMovePin && !onNudgePin && !placing) {
+      const nearby = pins.filter((other) => {
+        const x = picture.left + other.x * picture.width;
+        const y = picture.top + other.y * picture.height;
+        return (
+          other.kind !== "person" &&
+          other.onSelect &&
+          x >= 0 &&
+          x <= frame.width &&
+          y >= 0 &&
+          y <= frame.height &&
+          Math.abs((other.x - pin.x) * picture.width) < 44 &&
+          Math.abs((other.y - pin.y) * picture.height) < 44
+        );
+      });
+      if (nearby.length > 1) {
+        setChoice({ src, ids: nearby.map((other) => other.id) });
+        return;
+      }
+    }
+    pin.onSelect?.();
+  };
   const mobilePointerEnd = (event: ReactPointerEvent<HTMLDivElement>, cancelled = false) => {
     if ((!mobile && !exploration) || !pointersRef.current.has(event.pointerId)) return;
     const tapped = !cancelled && event.button === 0 && pointersRef.current.size === 1 && !suppressTouchClickRef.current;
@@ -679,7 +703,7 @@ export function MapStage({
       suppressFollowingTouchClick(event.clientX, event.clientY);
       if (exploration)
         event.target.closest<HTMLButtonElement>("." + ELEMENT_TAG + "-pin")?.focus({ preventScroll: true });
-      pin.onSelect();
+      selectPin(pin);
       return;
     }
     if (!event.target.closest(`.${ELEMENT_TAG}-canvas`) || event.target.closest("button")) return;
@@ -803,238 +827,239 @@ export function MapStage({
         suppressPinClick.current = false;
         if (event.detail !== 0) return;
       }
-      pin.onSelect?.();
+      selectPin(pin);
     },
   });
   return (
-    <div
-      ref={stageRef}
-      inert={inert}
-      className={`${ELEMENT_TAG}-stage${compact ? ` ${ELEMENT_TAG}-stage-compact` : ""}`}
-      style={style}
-      data-shaped={shape ? "true" : "false"}
-      data-framing={framing && live.fit === "cover" ? "true" : "false"}
-      data-mobile={mobile ? "true" : "false"}
-      data-exploration={exploration ? "true" : "false"}
-      data-pin-movable={onMovePin ? true : undefined}
-      data-navigation-zoom={exploration ? mobileCurrent.zoom : undefined}
-      data-photo-pins={exploration ? "false" : "true"}
-      data-picture-width={picture?.width}
-      data-picture-height={picture?.height}
-      data-compact-photos={compactPhotos ? "true" : "false"}
-      data-empty={src ? "false" : "true"}
-      data-lighting={lighting}
-      onPointerDownCapture={(event) => {
-        if (mobile || exploration) {
-          mobilePointerDown(event);
-          return;
-        }
-        suppressTouchClickRef.current = false;
-        touchStartRef.current = event.pointerType === "touch" ? { x: event.clientX, y: event.clientY } : null;
-      }}
-      onPointerMoveCapture={(event) => {
-        if (mobile || exploration) {
-          mobilePointerMove(event);
-          return;
-        }
-        const start = touchStartRef.current;
-        if (start && (Math.abs(event.clientX - start.x) > 8 || Math.abs(event.clientY - start.y) > 8)) {
-          suppressTouchClickRef.current = true;
-        }
-      }}
-      onPointerUpCapture={mobile || exploration ? mobilePointerEnd : undefined}
-      onPointerCancelCapture={(event) => {
-        if (mobile || exploration) mobilePointerEnd(event, true);
-        if (touchStartRef.current) suppressTouchClickRef.current = true;
-      }}
-      onClickCapture={(event) => {
-        if (!suppressTouchClickRef.current) return;
-        suppressTouchClickRef.current = false;
-        if (event.detail === 0) return;
-        event.preventDefault();
-        event.stopPropagation();
-      }}
-    >
-      {/* Before the picture, because every one of them is drawn on the picture
+    <>
+      <div
+        ref={stageRef}
+        inert={inert}
+        className={`${ELEMENT_TAG}-stage${compact ? ` ${ELEMENT_TAG}-stage-compact` : ""}`}
+        style={style}
+        data-shaped={shape ? "true" : "false"}
+        data-framing={framing && live.fit === "cover" ? "true" : "false"}
+        data-mobile={mobile ? "true" : "false"}
+        data-exploration={exploration ? "true" : "false"}
+        data-pin-movable={onMovePin ? true : undefined}
+        data-navigation-zoom={exploration ? mobileCurrent.zoom : undefined}
+        data-photo-pins={exploration ? "false" : "true"}
+        data-picture-width={picture?.width}
+        data-picture-height={picture?.height}
+        data-compact-photos={compactPhotos ? "true" : "false"}
+        data-empty={src ? "false" : "true"}
+        data-lighting={lighting}
+        onPointerDownCapture={(event) => {
+          if (mobile || exploration) {
+            mobilePointerDown(event);
+            return;
+          }
+          suppressTouchClickRef.current = false;
+          touchStartRef.current = event.pointerType === "touch" ? { x: event.clientX, y: event.clientY } : null;
+        }}
+        onPointerMoveCapture={(event) => {
+          if (mobile || exploration) {
+            mobilePointerMove(event);
+            return;
+          }
+          const start = touchStartRef.current;
+          if (start && (Math.abs(event.clientX - start.x) > 8 || Math.abs(event.clientY - start.y) > 8)) {
+            suppressTouchClickRef.current = true;
+          }
+        }}
+        onPointerUpCapture={mobile || exploration ? mobilePointerEnd : undefined}
+        onPointerCancelCapture={(event) => {
+          if (mobile || exploration) mobilePointerEnd(event, true);
+          if (touchStartRef.current) suppressTouchClickRef.current = true;
+        }}
+        onClickCapture={(event) => {
+          if (!suppressTouchClickRef.current) return;
+          suppressTouchClickRef.current = false;
+          if (event.detail === 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
+        {/* Before the picture, because every one of them is drawn on the picture
           and the frame is the box they are positioned against. Given to this
           component rather than left in the caller's markup so that the box they
           are measured from is this one and cannot drift. */}
-      {children}
-      <div
-        ref={frameRef}
-        className={`${ELEMENT_TAG}-canvas`}
-        tabIndex={exploration ? 0 : undefined}
-        role={exploration ? "group" : undefined}
-        aria-label={exploration ? "Map navigation" : undefined}
-        onKeyDown={
-          exploration
-            ? (event) => {
-                if (event.target !== event.currentTarget) return;
-                const deltas: Record<string, [number, number]> = {
-                  ArrowLeft: [-0.05, 0],
-                  ArrowRight: [0.05, 0],
-                  ArrowUp: [0, -0.05],
-                  ArrowDown: [0, 0.05],
-                };
-                const delta = deltas[event.key];
-                if (delta) {
-                  event.preventDefault();
-                  if (keyboardPlacementId && onNudgePin) {
-                    onNudgePin(keyboardPlacementId, delta[0] / 5, delta[1] / 5);
-                    return;
+        {children}
+        <div
+          ref={frameRef}
+          className={`${ELEMENT_TAG}-canvas`}
+          tabIndex={exploration ? 0 : undefined}
+          role={exploration ? "group" : undefined}
+          aria-label={exploration ? "Map navigation" : undefined}
+          onKeyDown={
+            exploration
+              ? (event) => {
+                  if (event.target !== event.currentTarget) return;
+                  const deltas: Record<string, [number, number]> = {
+                    ArrowLeft: [-0.05, 0],
+                    ArrowRight: [0.05, 0],
+                    ArrowUp: [0, -0.05],
+                    ArrowDown: [0, 0.05],
+                  };
+                  const delta = deltas[event.key];
+                  if (delta) {
+                    event.preventDefault();
+                    if (keyboardPlacementId && onNudgePin) {
+                      onNudgePin(keyboardPlacementId, delta[0] / 5, delta[1] / 5);
+                      return;
+                    }
+                    updateMobileView({
+                      ...mobileCurrent,
+                      centerX: clamp(mobileCurrent.centerX + delta[0], 0, 1),
+                      centerY: clamp(mobileCurrent.centerY + delta[1], 0, 1),
+                    });
+                  } else if (event.key === "Home") {
+                    event.preventDefault();
+                    resetNavigation();
                   }
-                  updateMobileView({
-                    ...mobileCurrent,
-                    centerX: clamp(mobileCurrent.centerX + delta[0], 0, 1),
-                    centerY: clamp(mobileCurrent.centerY + delta[1], 0, 1),
-                  });
-                } else if (event.key === "Home") {
-                  event.preventDefault();
-                  resetNavigation();
                 }
+              : undefined
+          }
+          data-placing={picking && placing ? "true" : "false"}
+          data-dragging={dragging ? "true" : "false"}
+          onClick={picking && placing ? handleClick : onDismiss ? () => onDismiss() : undefined}
+          onPointerDown={framing ? handlePointerDown : undefined}
+          onPointerMove={framing ? handlePointerMove : undefined}
+          onPointerUp={framing ? endDrag : undefined}
+          onPointerCancel={framing ? endDrag : undefined}
+        >
+          {src ? (
+            <img
+              ref={imageRef}
+              className={`${ELEMENT_TAG}-canvas-img`}
+              style={
+                (mobile || exploration) && picture
+                  ? {
+                      position: "absolute",
+                      left: picture.left,
+                      top: picture.top,
+                      width: picture.width,
+                      height: picture.height,
+                      objectFit: "fill",
+                      filter: MAP_LIGHTING_FILTERS[lighting],
+                      transition: "filter 4s ease",
+                    }
+                  : { ...pictureStyle(live), filter: MAP_LIGHTING_FILTERS[lighting], transition: "filter 4s ease" }
               }
-            : undefined
-        }
-        data-placing={picking && placing ? "true" : "false"}
-        data-dragging={dragging ? "true" : "false"}
-        onClick={picking && placing ? handleClick : onDismiss ? () => onDismiss() : undefined}
-        onPointerDown={framing ? handlePointerDown : undefined}
-        onPointerMove={framing ? handlePointerMove : undefined}
-        onPointerUp={framing ? endDrag : undefined}
-        onPointerCancel={framing ? endDrag : undefined}
-      >
-        {src ? (
-          <img
-            ref={imageRef}
-            className={`${ELEMENT_TAG}-canvas-img`}
-            style={
-              (mobile || exploration) && picture
-                ? {
-                    position: "absolute",
-                    left: picture.left,
-                    top: picture.top,
-                    width: picture.width,
-                    height: picture.height,
-                    objectFit: "fill",
-                    filter: MAP_LIGHTING_FILTERS[lighting],
-                    transition: "filter 4s ease",
-                  }
-                : { ...pictureStyle(live), filter: MAP_LIGHTING_FILTERS[lighting], transition: "filter 4s ease" }
-            }
-            src={src}
-            alt={alt}
-            draggable={false}
-            onLoad={measureImage}
-            onError={() => setFailedSrc(src)}
-          />
-        ) : (
-          <>
-            {mobile && picture ? (
-              <span
-                className={`${ELEMENT_TAG}-mobile-logical`}
-                style={{ left: picture.left, top: picture.top, width: picture.width, height: picture.height }}
-                aria-hidden="true"
-              />
-            ) : null}
-            <span className={`${ELEMENT_TAG}-canvas-empty`}>Logical village map</span>
-          </>
-        )}
-        {src && failedSrc === src ? (
-          <span className={`${ELEMENT_TAG}-canvas-missing`}>
-            The map picture could not be loaded — choose another one in More → World Configuration → Maps.
-          </span>
-        ) : null}
-        {picture && placementCursor && placing ? (
-          <span
-            className={`${ELEMENT_TAG}-placement-cursor`}
-            aria-hidden="true"
-            style={{
-              position: "absolute",
-              left: picture.left + placementCursor.x * picture.width,
-              top: picture.top + placementCursor.y * picture.height,
-              zIndex: 3,
-              pointerEvents: "none",
-              border: "2px solid #d5c6ff",
-              background: "#251a3a99",
-              borderRadius: "50%",
-              width: "1rem",
-              height: "1rem",
-              transform: "translate(-50%,-50%)",
-            }}
-          />
-        ) : null}
-        {exploration && picture && frame ? (
-          <ExplorationMarkers
-            pins={pins}
-            picture={picture}
-            frame={frame}
-            onNudge={onNudgePin}
-            offset={pinOffset}
-            pinInteractions={(pin) => pinInteractions(pin, picture)}
-          />
-        ) : null}
-        {picture && !exploration
-          ? pins.map((pin) => (
-              <span
-                key={pin.id}
-                className={`${ELEMENT_TAG}-pin-holder`}
-                data-selected={pin.selected ? "true" : "false"}
-                style={{
-                  left: `${picture.left + pin.x * picture.width + (pinOffset?.id === pin.id ? pinOffset.x : 0)}px`,
-                  // The step down is part of the fraction rather than a margin, so
-                  // a pin hung under another one still hangs under it at any size.
-                  top: `${picture.top + (pin.y + (mobile && pin.kind !== "person" ? 0 : (pin.dy ?? 0))) * picture.height + (pinOffset?.id === pin.id ? pinOffset.y : 0)}px`,
-                }}
-              >
-                <button
-                  type="button"
-                  className={`${ELEMENT_TAG}-pin`}
-                  data-pin-id={pin.id}
-                  data-tone={pin.tone}
-                  data-kind={pin.kind ?? "place"}
+              src={src}
+              alt={alt}
+              draggable={false}
+              onLoad={measureImage}
+              onError={() => setFailedSrc(src)}
+            />
+          ) : (
+            <>
+              {mobile && picture ? (
+                <span
+                  className={`${ELEMENT_TAG}-mobile-logical`}
+                  style={{ left: picture.left, top: picture.top, width: picture.width, height: picture.height }}
+                  aria-hidden="true"
+                />
+              ) : null}
+              <span className={`${ELEMENT_TAG}-canvas-empty`}>Logical village map</span>
+            </>
+          )}
+          {src && failedSrc === src ? (
+            <span className={`${ELEMENT_TAG}-canvas-missing`}>
+              The map picture could not be loaded — choose another one in More → World Configuration → Maps.
+            </span>
+          ) : null}
+          {picture && placementCursor && placing ? (
+            <span
+              className={`${ELEMENT_TAG}-placement-cursor`}
+              aria-hidden="true"
+              style={{
+                position: "absolute",
+                left: picture.left + placementCursor.x * picture.width,
+                top: picture.top + placementCursor.y * picture.height,
+                zIndex: 3,
+                pointerEvents: "none",
+                border: "2px solid #d5c6ff",
+                background: "#251a3a99",
+                borderRadius: "50%",
+                width: "1rem",
+                height: "1rem",
+                transform: "translate(-50%,-50%)",
+              }}
+            />
+          ) : null}
+          {exploration && picture && frame ? (
+            <ExplorationMarkers
+              pins={pins}
+              picture={picture}
+              frame={frame}
+              onNudge={onNudgePin}
+              offset={pinOffset}
+              pinInteractions={(pin) => pinInteractions(pin, picture)}
+            />
+          ) : null}
+          {picture && !exploration
+            ? pins.map((pin) => (
+                <span
+                  key={pin.id}
+                  className={`${ELEMENT_TAG}-pin-holder`}
                   data-selected={pin.selected ? "true" : "false"}
-                  aria-expanded={pin.doors ? true : undefined}
-                  disabled={pin.onSelect === undefined}
-                  title={pin.label ?? pin.text}
-                  aria-label={pin.label}
-                  {...pinInteractions(pin, picture)}
+                  style={{
+                    left: `${picture.left + pin.x * picture.width + (pinOffset?.id === pin.id ? pinOffset.x : 0)}px`,
+                    // The step down is part of the fraction rather than a margin, so
+                    // a pin hung under another one still hangs under it at any size.
+                    top: `${picture.top + (pin.y + (mobile && pin.kind !== "person" ? 0 : (pin.dy ?? 0))) * picture.height + (pinOffset?.id === pin.id ? pinOffset.y : 0)}px`,
+                  }}
                 >
-                  {pin.kind !== "person" ? (
-                    <VenuePolaroid
-                      image={pin.image}
-                      name={pin.text}
-                      style={{
-                        transform:
-                          "scale(" +
-                          focusedPhotoScale(
-                            compactPhotos
-                              ? 0.36
-                              : mobile
-                                ? mobilePhotoScale(mobileCurrent.zoom, minimumNavigationZoom)
-                                : DESKTOP_PHOTO_SCALE,
-                            pin.selected === true,
-                          ) +
-                          ")",
-                      }}
-                    />
-                  ) : (
-                    <span className={ELEMENT_TAG + "-pin-name"}>{pin.text}</span>
-                  )}
-                </button>
-                {pin.onRemove ? (
                   <button
                     type="button"
-                    className={`${ELEMENT_TAG}-pin-remove`}
-                    aria-label={`Take ${pin.text} off the map`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      pin.onRemove?.();
-                    }}
+                    className={`${ELEMENT_TAG}-pin`}
+                    data-pin-id={pin.id}
+                    data-tone={pin.tone}
+                    data-kind={pin.kind ?? "place"}
+                    data-selected={pin.selected ? "true" : "false"}
+                    aria-expanded={pin.doors ? true : undefined}
+                    disabled={pin.onSelect === undefined}
+                    title={pin.label ?? pin.text}
+                    aria-label={pin.label}
+                    {...pinInteractions(pin, picture)}
                   >
-                    ×
+                    {pin.kind !== "person" ? (
+                      <VenuePolaroid
+                        image={pin.image}
+                        name={pin.text}
+                        style={{
+                          transform:
+                            "scale(" +
+                            focusedPhotoScale(
+                              compactPhotos
+                                ? 0.36
+                                : mobile
+                                  ? mobilePhotoScale(mobileCurrent.zoom, minimumNavigationZoom)
+                                  : DESKTOP_PHOTO_SCALE,
+                              pin.selected === true,
+                            ) +
+                            ")",
+                        }}
+                      />
+                    ) : (
+                      <span className={ELEMENT_TAG + "-pin-name"}>{pin.text}</span>
+                    )}
                   </button>
-                ) : null}
-                {/*
+                  {pin.onRemove ? (
+                    <button
+                      type="button"
+                      className={`${ELEMENT_TAG}-pin-remove`}
+                      aria-label={`Take ${pin.text} off the map`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        pin.onRemove?.();
+                      }}
+                    >
+                      ×
+                    </button>
+                  ) : null}
+                  {/*
                   The way back into a conversation the debug close stepped out
                   of. A second control beside the pin, taking clicks of its own
                   rather than sitting inside the pin's button — a button inside a
@@ -1042,24 +1067,24 @@ export function MapStage({
                   neither the map's placement handler nor the pin's own select,
                   which is what lets it be the one live control on a locked map.
                 */}
-                {pin.onResume ? (
-                  <button
-                    type="button"
-                    className={`${ELEMENT_TAG}-pin-resume`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      pin.onResume?.();
-                    }}
-                  >
-                    DEBUG: Resume Chat
-                  </button>
-                ) : null}
-              </span>
-            ))
-          : null}
-      </div>
+                  {pin.onResume ? (
+                    <button
+                      type="button"
+                      className={`${ELEMENT_TAG}-pin-resume`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        pin.onResume?.();
+                      }}
+                    >
+                      DEBUG: Resume Chat
+                    </button>
+                  ) : null}
+                </span>
+              ))
+            : null}
+        </div>
 
-      {/*
+        {/*
         The doors of whichever pin the player has open, drawn against the same
         picture the pins are placed against.
 
@@ -1070,105 +1095,136 @@ export function MapStage({
         than the pin's, so the offsets are the same two numbers the pin above it is
         placed with and the two cannot drift apart.
       */}
-      {picture && !exploration
-        ? pins
-            .filter((pin) => pin.doors !== undefined && pin.doors.length > 0)
-            .map((pin) => (
-              <div
-                key={`doors:${pin.id}`}
-                className={`${ELEMENT_TAG}-doors`}
-                style={{
-                  left: `${frame ? mobileDoorPoint(picture, frame, pin).left : picture.left + pin.x * picture.width}px`,
-                  top: `${frame ? mobileDoorPoint(picture, frame, pin).top : picture.top + (pin.y + (pin.dy ?? 0)) * picture.height}px`,
-                }}
-              >
-                {pin.doors?.map((door) => (
-                  <button
-                    key={door.label}
-                    type="button"
-                    className={`${ELEMENT_TAG}-door`}
-                    onClick={(event) => {
-                      // The list hangs over the map rather than inside it, so it is
-                      // not a press on the picture and must not read as one.
-                      event.stopPropagation();
-                      door.onSelect();
-                    }}
-                  >
-                    {door.label}
-                  </button>
-                ))}
-              </div>
-            ))
-        : null}
+        {picture && !exploration
+          ? pins
+              .filter((pin) => pin.doors !== undefined && pin.doors.length > 0)
+              .map((pin) => (
+                <div
+                  key={`doors:${pin.id}`}
+                  className={`${ELEMENT_TAG}-doors`}
+                  style={{
+                    left: `${frame ? mobileDoorPoint(picture, frame, pin).left : picture.left + pin.x * picture.width}px`,
+                    top: `${frame ? mobileDoorPoint(picture, frame, pin).top : picture.top + (pin.y + (pin.dy ?? 0)) * picture.height}px`,
+                  }}
+                >
+                  {pin.doors?.map((door) => (
+                    <button
+                      key={door.label}
+                      type="button"
+                      className={`${ELEMENT_TAG}-door`}
+                      onClick={(event) => {
+                        // The list hangs over the map rather than inside it, so it is
+                        // not a press on the picture and must not read as one.
+                        event.stopPropagation();
+                        door.onSelect();
+                      }}
+                    >
+                      {door.label}
+                    </button>
+                  ))}
+                </div>
+              ))
+          : null}
 
-      {exploration && (!placing || navigationControlsWhilePlacing) ? (
-        !mobile &&
-        (gameplayNavigation ? (
-          <input
-            className={`${ELEMENT_TAG}-zoom ${ELEMENT_TAG}-map-zoom-slider`}
-            type="range"
-            autoComplete="off"
-            min={0}
-            max={100}
-            value={sliderValue}
-            style={{ "--map-zoom-position": `${sliderValue}%` } as CSSProperties}
-            aria-label="Map zoom"
-            aria-orientation="vertical"
-            aria-valuetext={sliderValue === 0 ? "Overview" : `${Math.round(mobileCurrent.zoom * 100)}%`}
-            disabled={!mobileImage || !frame}
-            onChange={(event) => {
-              const fraction = event.currentTarget.valueAsNumber / 100;
-              changeNavigationZoom(minimumNavigationZoom + fraction * (maximumNavigationZoom - minimumNavigationZoom));
-            }}
-          />
-        ) : (
-          <div className={`${ELEMENT_TAG}-zoom ${ELEMENT_TAG}-map-camera-controls`} aria-label="Map zoom">
-            <button type="button" aria-label="Zoom out" onClick={() => changeNavigationZoom(mobileCurrent.zoom / 1.25)}>
-              −
-            </button>
-            <button type="button" aria-label="Reset map view" onClick={resetNavigation}>
-              Reset
-            </button>
-            <button type="button" aria-label="Zoom in" onClick={() => changeNavigationZoom(mobileCurrent.zoom * 1.25)}>
+        {exploration && (!placing || navigationControlsWhilePlacing) ? (
+          !mobile &&
+          (gameplayNavigation ? (
+            <input
+              className={`${ELEMENT_TAG}-zoom ${ELEMENT_TAG}-map-zoom-slider`}
+              type="range"
+              autoComplete="off"
+              min={0}
+              max={100}
+              value={sliderValue}
+              style={{ "--map-zoom-position": `${sliderValue}%` } as CSSProperties}
+              aria-label="Map zoom"
+              aria-orientation="vertical"
+              aria-valuetext={sliderValue === 0 ? "Overview" : `${Math.round(mobileCurrent.zoom * 100)}%`}
+              disabled={!mobileImage || !frame}
+              onChange={(event) => {
+                const fraction = event.currentTarget.valueAsNumber / 100;
+                changeNavigationZoom(
+                  minimumNavigationZoom + fraction * (maximumNavigationZoom - minimumNavigationZoom),
+                );
+              }}
+            />
+          ) : (
+            <div className={`${ELEMENT_TAG}-zoom ${ELEMENT_TAG}-map-camera-controls`} aria-label="Map zoom">
+              <button
+                type="button"
+                aria-label="Zoom out"
+                onClick={() => changeNavigationZoom(mobileCurrent.zoom / 1.25)}
+              >
+                −
+              </button>
+              <button type="button" aria-label="Reset map view" onClick={resetNavigation}>
+                Reset
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom in"
+                onClick={() => changeNavigationZoom(mobileCurrent.zoom * 1.25)}
+              >
+                +
+              </button>
+            </div>
+          ))
+        ) : framing && zoom && live.fit === "cover" ? (
+          <div className={`${ELEMENT_TAG}-zoom`}>
+            <button
+              type="button"
+              className={`${ELEMENT_TAG}-zoom-button`}
+              title="Show less of the picture, larger"
+              aria-label="Zoom in"
+              disabled={live.zoom >= zoom.max}
+              onClick={() => applyZoom(live.zoom + zoom.step)}
+            >
               +
             </button>
+            <button
+              type="button"
+              className={`${ELEMENT_TAG}-zoom-button`}
+              title="Show more of the picture, smaller"
+              aria-label="Zoom out"
+              disabled={live.zoom <= zoom.min}
+              onClick={() => applyZoom(live.zoom - zoom.step)}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className={`${ELEMENT_TAG}-zoom-button`}
+              title="Put the middle of the picture back in the middle of the frame"
+              disabled={live.focusX === 50 && live.focusY === 50 && live.zoom === zoom.min}
+              onClick={() => {
+                if (onView) onView({ ...view, focusX: 50, focusY: 50, zoom: zoom.min });
+              }}
+            >
+              Centre
+            </button>
           </div>
-        ))
-      ) : framing && zoom && live.fit === "cover" ? (
-        <div className={`${ELEMENT_TAG}-zoom`}>
-          <button
-            type="button"
-            className={`${ELEMENT_TAG}-zoom-button`}
-            title="Show less of the picture, larger"
-            aria-label="Zoom in"
-            disabled={live.zoom >= zoom.max}
-            onClick={() => applyZoom(live.zoom + zoom.step)}
-          >
-            +
-          </button>
-          <button
-            type="button"
-            className={`${ELEMENT_TAG}-zoom-button`}
-            title="Show more of the picture, smaller"
-            aria-label="Zoom out"
-            disabled={live.zoom <= zoom.min}
-            onClick={() => applyZoom(live.zoom - zoom.step)}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            className={`${ELEMENT_TAG}-zoom-button`}
-            title="Put the middle of the picture back in the middle of the frame"
-            disabled={live.focusX === 50 && live.focusY === 50 && live.zoom === zoom.min}
-            onClick={() => {
-              if (onView) onView({ ...view, focusX: 50, focusY: 50, zoom: zoom.min });
-            }}
-          >
-            Centre
-          </button>
-        </div>
-      ) : null}
-    </div>
+        ) : null}
+      </div>
+      {choice && choice.src === src && !inert && (
+        <ModalDialog title="Choose a location" compact scrollBody onClose={() => setChoice(null)}>
+          <div className={ELEMENT_TAG + "-map-choices"}>
+            {pins
+              .filter((pin) => choice.ids.includes(pin.id) && pin.onSelect)
+              .map((pin) => (
+                <button
+                  type="button"
+                  key={pin.id}
+                  onClick={() => {
+                    setChoice(null);
+                    pin.onSelect?.();
+                  }}
+                >
+                  {pin.text}
+                </button>
+              ))}
+          </div>
+        </ModalDialog>
+      )}
+    </>
   );
 }

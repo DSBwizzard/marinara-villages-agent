@@ -92,6 +92,9 @@ const server = createServer(async (request, response) => {
     return response.end(baselineProblem === "game-error" ? 'data: {"type":"error"}\n\n' : 'data: {"type":"done"}\n\n');
   }
   if (path === "/api/villages/rooms/turn") {
+    assert.deepEqual(input.composition, [
+      { kind: input.submissionId === "explicit-retry" ? "do" : "say", end: input.message.length },
+    ]);
     if (input.submissionId === "explicit-retry") assert.equal(input.retryOfAttemptId, "previous-attempt");
     if (!submissions.has(input.submissionId)) {
       submissions.add(input.submissionId);
@@ -158,7 +161,15 @@ try {
       chatId: "game",
       sessionId: "scene",
       connectionId: "model",
-      pairs: [{ id: "retry", message: "Hello.", submissionId: "explicit-retry", retryOfAttemptId: "previous-attempt" }],
+      pairs: [
+        {
+          id: "retry",
+          message: "I wave.",
+          composition: [{ kind: "do", end: 7 }],
+          submissionId: "explicit-retry",
+          retryOfAttemptId: "previous-attempt",
+        },
+      ],
     },
     resolve(".build-tmp", `scene-cost-live-test-${randomUUID()}.json`),
   );

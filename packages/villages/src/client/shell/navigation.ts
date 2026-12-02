@@ -10,8 +10,7 @@ export const MENU_PAGE_TITLES: Record<MenuPage, string> = {
   index: "General Preferences",
   repair: "REPAIR",
   villagers: "Villagers",
-  venueRequests: "Venue Requests",
-  projects: "Projects",
+  housingRequests: "Housing Requests",
   village: "World Configuration",
   visual: "Visual Settings",
   general: "General Preferences",
@@ -20,12 +19,7 @@ export const MENU_PAGE_TITLES: Record<MenuPage, string> = {
 };
 
 /** An unfinished Scene owns navigation, including opening/closing and failed entry. */
-export function sceneNavigationScreen<T extends string>(
-  requested: T,
-  locked: boolean,
-  placingProject = false,
-): T | "room" {
-  if (requested === "home" && placingProject) return requested;
+export function sceneNavigationScreen<T extends string>(requested: T, locked: boolean): T | "room" {
   if (!locked || ["room", "menu", "venue", "person", "home"].includes(requested)) return requested;
   return "room";
 }

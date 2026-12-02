@@ -8,6 +8,7 @@ import { connectionProblem } from "../../../shared/helpers/zone-contact.js";
 import { badRequest } from "./errors.js";
 import { readVenueAccess, readZonePolicy } from "./venue-access.js";
 import { selectNpcCandidates } from "./npc-index.js";
+import type { RecallPriority } from "./recall-priority.js";
 
 export const NPC_PREFIX = "npc:";
 
@@ -240,8 +241,8 @@ export function npcProfile(npc: NpcIdentity): string {
     npc.associations.length
       ? `Associations: ${npc.associations.map((row) => `${row.placeId}: ${row.role}`).join("; ")}`
       : "",
-    npc.availability ? `Availability: ${npc.availability}` : "",
-    "Supporting NPC; no simulation or relationship scores. Associations grant neither presence nor authority.",
+    npc.availability ? `Usual routine: ${npc.availability}` : "",
+    "Supporting NPC. Keep future plans and favors conversational. They may remember interests, help now or follow when available. Leave their future attendance uncertain, even if a Villager wants them there. They cannot promise a meeting or issue an offer to accept. They have no Agenda or relationship scores. Associations grant neither presence nor authority.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -253,6 +254,7 @@ export function capturePlaceContext(
   actors: readonly string[],
   query = "",
   excludedCandidates: readonly string[] = [],
+  recall?: RecallPriority,
 ): PlaceRegistry {
   const registry = emptyPlaceRegistry(),
     source = placeRegistry(state);
@@ -286,7 +288,7 @@ export function capturePlaceContext(
     ...active,
     ...selectNpcCandidates(
       source,
-      { placeId, mapId: location?.presentation.mapId, query, authorityIds: [...authorityIds] },
+      { placeId, mapId: location?.presentation.mapId, query, authorityIds: [...authorityIds], recall },
       [...actors, ...excludedCandidates],
       Math.max(0, 8 - active.length),
     ),

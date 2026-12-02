@@ -1,4 +1,5 @@
 // Test cases: scene-prefix/current-native-context
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -21,12 +22,10 @@ await runCase("scene-prefix/current-native-context", async () => {
       ["The mist has lifted.", "policy"],
       ["The mist has lifted.", "movement"],
       ["The mist has lifted.", "protected"],
-      ["The mist has lifted.", "project"],
-      ["The mist has lifted.", "project-idle"],
     ]) {
       const host = await packagedSceneServer({
         configure(world, now) {
-          configureSceneCostWorld(world, now, change.startsWith("project") ? "project-discussion" : "ordinary");
+          configureSceneCostWorld(world, now, "ordinary");
           world.setting = "AUTHORED RIVERSIDE SETTING";
           world.worldRules = "AUTHORED WORLD RULE";
           world.playerBackground = "AUTHORED PRIVATE BACKSTORY";
@@ -108,8 +107,7 @@ await runCase("scene-prefix/current-native-context", async () => {
         assert(!stable.includes(summary), "live circumstances cannot invalidate authored identity caching");
         assert(changing.includes(summary));
         assert(!stable.includes("Relevant Projects:"));
-        assert.equal(changing.includes("Relevant Projects:"), change.startsWith("project"));
-        assert.equal(changing.includes("Larger Common room"), change.startsWith("project"));
+        assert(!changing.includes("Relevant Projects:"));
         assert(!changing.includes("AUTHORED PRIVATE BACKSTORY"));
         const activeContinuity = messages
           .flatMap((row) => row.content.split("\n"))
@@ -125,18 +123,11 @@ await runCase("scene-prefix/current-native-context", async () => {
         assert.equal(packet.calendar.date.length, 10);
         assert(Array.isArray(packet.protections));
         assert.equal(packet.protections.length > 0, change === "protected");
-        if (change === "protected")
-          assert(
-            packet.protections.some(
-              (row: any) =>
-                row.forgotten &&
-                row.for === "mara" &&
-                row.forbidden.includes("PRIVATE FORGOTTEN OBSERVATORY GREETING."),
-            ),
-          );
+        if (change === "protected") assert(packet.protections.some((row: any) => row.forgotten && row.for === "mara"));
+        assert(!changing.includes("PRIVATE FORGOTTEN OBSERVATORY GREETING."));
         assert(changing.includes("Scoped native access authority"));
         return {
-          content: JSON.stringify({ segments: [{ kind: "dialogue", speakerId: "mara", text: "Morning." }] }),
+          content: "[mara]: Morning.",
           finishReason: "stop",
         };
       };
@@ -149,7 +140,7 @@ await runCase("scene-prefix/current-native-context", async () => {
           payload: {
             sessionId: "browser",
             submissionId: "f1111111-1111-4111-8111-111111111111",
-            message: change === "project" ? "What do you think of the Larger Common room design?" : "Hello.",
+            ...sceneChatDraft("Hello."),
             mode: "chat",
             targetId: "",
             expectedSceneRevision: host.scene().sceneRevision,
@@ -168,7 +159,6 @@ await runCase("scene-prefix/current-native-context", async () => {
     for (const prefix of prefixes.slice(2)) assert.deepEqual(prefix.slice(0, 2), prefixes[0].slice(0, 2));
     assert.notEqual(frames[3], frames[0], "the current Zone still changes the Scene reference");
     assert.deepEqual(prefixes[4], prefixes[1], "native Forget protection stays outside the cached Scene frame");
-    assert.deepEqual(prefixes[5], prefixes[1], "native Project authority stays outside the cached Scene frame");
 
     const group = await packagedSceneServer({
       configure(world, now) {
@@ -185,7 +175,7 @@ await runCase("scene-prefix/current-native-context", async () => {
           .map(({ role, content }) => ({ role, content })),
       );
       return {
-        content: JSON.stringify({ segments: [{ kind: "dialogue", speakerId: "bryn", text: "Morning." }] }),
+        content: "[bryn]: Morning.",
         finishReason: "stop",
       };
     };
@@ -203,7 +193,7 @@ await runCase("scene-prefix/current-native-context", async () => {
           payload: {
             sessionId: "browser",
             submissionId,
-            message,
+            ...sceneChatDraft(message),
             mode: "chat",
             targetId: "",
             expectedSceneRevision: group.scene().sceneRevision,

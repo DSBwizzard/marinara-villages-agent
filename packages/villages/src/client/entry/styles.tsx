@@ -554,12 +554,12 @@ ${DISCLOSURE_STYLES}
   white-space: pre-wrap; overflow-wrap: break-word;
   color: var(--marinara-chat-chrome-panel-text, var(--foreground));
 }
-.${ELEMENT_TAG}-chat-vn-aside[data-register="whisper"] .${ELEMENT_TAG}-chat-vn-aside-text { font-style: italic; }
 .${ELEMENT_TAG}-chat-vn-text [data-scene-direction="true"],
 .${ELEMENT_TAG}-chat-vn-aside-text [data-scene-direction="true"] {
-  display: block;
+  display: inline;
   color: var(--marinara-chat-chrome-panel-text, var(--foreground));
   -webkit-text-fill-color: currentColor;
+  font-style: normal;
   font-weight: normal;
 }
 .${ELEMENT_TAG}-chat-vn-beat {
@@ -1877,22 +1877,6 @@ ${ELEMENT_TAG} {
 .${ELEMENT_TAG}-stage[data-mobile="true"] .${ELEMENT_TAG}-pin[data-kind="person"] { max-width: 7rem; }
 .${ELEMENT_TAG}-stage[data-mobile="true"][data-mobile-gesturing="true"] .${ELEMENT_TAG}-pin-photo-card { transition: none; }
 .${ELEMENT_TAG}-stage[data-mobile="true"] .${ELEMENT_TAG}-doors { z-index: 8; transform: translateX(-50%); min-width: min(10rem, 70cqw); }
-.${ELEMENT_TAG}-project-head { display: flex; justify-content: space-between; align-items: start; gap: 1rem; padding: .25rem .25rem .5rem; }
-.${ELEMENT_TAG}-project-head h2 { font-size: clamp(1.5rem, 3vw, 2.2rem); margin: .25rem 0; color: #f6f4ff; }
-.${ELEMENT_TAG}-project-head p { margin: 0; color: #adbee8; }
-.${ELEMENT_TAG}-project-slot, .${ELEMENT_TAG}-project-card { border: 1px solid #3f59ab; border-radius: 1rem; background: linear-gradient(145deg, #182b62, #101d44); box-shadow: 0 1rem 2rem #070e2b44; color: #f1f3ff; }
-.${ELEMENT_TAG}-project-slot { display: grid; gap: .6rem; min-height: 11rem; text-align: left; padding: 1.3rem; cursor: pointer; }
-.${ELEMENT_TAG}-project-slot:hover, .${ELEMENT_TAG}-project-slot:focus-visible { border-color: #a78bfa; box-shadow: 0 0 0 2px #8d6cf6; }
-.${ELEMENT_TAG}-project-slot span { color: #aa9eff; font-size: .78rem; font-weight: 800; letter-spacing: .1em; }
-.${ELEMENT_TAG}-project-slot strong { font-size: 1.3rem; }
-.${ELEMENT_TAG}-project-slot small { color: #b8c6eb; }
-.${ELEMENT_TAG}-project-card { display: grid; gap: .85rem; padding: 1.25rem; }
-.${ELEMENT_TAG}-project-card h3, .${ELEMENT_TAG}-project-card h4 { margin: 0; }
-.${ELEMENT_TAG}-project-card p { margin: .1rem 0; line-height: 1.45; color: #c7d4f6; }
-.${ELEMENT_TAG}-project-card label { display: grid; gap: .4rem; font-weight: 650; }
-.${ELEMENT_TAG}-project-card input:not([type="file"]), .${ELEMENT_TAG}-project-card select, .${ELEMENT_TAG}-project-card textarea { width: 100%; box-sizing: border-box; border: 1px solid #5470bf; border-radius: .55rem; background: #172b60; color: #f4f6ff; padding: .7rem; font: inherit; }
-.${ELEMENT_TAG}-project-card textarea { min-height: 7rem; resize: vertical; }
-.${ELEMENT_TAG}-project-card > .${ELEMENT_TAG}-button { background: linear-gradient(100deg, #3656f6, #9448ef); color: white; min-height: 2.75rem; }
 .${ELEMENT_TAG}-mobile-map-preview { display: block; max-width: min(100%, 22rem); max-height: 13rem; object-fit: contain; border: 2px solid var(--border); }
 .${ELEMENT_TAG}-setup-map-viewport:has(> .${ELEMENT_TAG}-stage[data-mobile="true"]) { height: min(55cqh, 30rem); overflow: hidden; }
 .${ELEMENT_TAG}-setup-map-viewport > .${ELEMENT_TAG}-stage[data-mobile="true"] { width: 100% !important; height: 100% !important; aspect-ratio: auto !important; }
@@ -1959,10 +1943,6 @@ ${ELEMENT_TAG} {
 .${ELEMENT_TAG}-room-actions-menu button { border: 0; border-radius: .4rem; padding: .55rem .65rem; background: transparent; color: var(--foreground); text-align: left; font: inherit; font-size: .8125rem; cursor: pointer; }
 .${ELEMENT_TAG}-room-actions-menu button:hover { background: color-mix(in srgb, var(--foreground) 9%, transparent); }
 .${ELEMENT_TAG}-room-actions-menu button:disabled { opacity: .45; cursor: default; }
-.${ELEMENT_TAG}-scene-reminder { flex: 0 0 auto; }
-.${ELEMENT_TAG}-scene-reminder > summary { cursor: pointer; list-style: none; white-space: nowrap; padding: .25rem; }
-.${ELEMENT_TAG}-scene-reminder > summary[aria-disabled="true"] { opacity: .45; cursor: default; }
-.${ELEMENT_TAG}-scene-reminder > .${ELEMENT_TAG}-scene-reminder-targets { top: auto; bottom: calc(100% + .4rem); max-height: min(16rem, 45dvh); overflow-y: auto; }
 .${ELEMENT_TAG}-room-notices { position: absolute; top: 3.2rem; left: .75rem; z-index: 4; }
 .${ELEMENT_TAG}-room-notices-trigger { min-width: 2.5rem; min-height: 2rem; padding: .25rem .55rem; color: #e5b13e; font-size: .75rem; cursor: pointer; }
 .${ELEMENT_TAG}-room-screen .${ELEMENT_TAG}-room-stars, .${ELEMENT_TAG}-room-screen[data-mobile="true"] .${ELEMENT_TAG}-room-stars { position: absolute; top: calc(100% + .35rem); left: 0; width: min(20rem, calc(100vw - 1.5rem)); max-height: 35cqh; overflow-y: auto; }
@@ -2021,7 +2001,7 @@ ${ELEMENT_TAG} {
 .${ELEMENT_TAG}-scene-history-visit time { font-size: .75rem; color: var(--marinara-chat-chrome-muted-text, var(--muted-foreground)); }
 .${ELEMENT_TAG}-scene-visit-current { border: 1px solid var(--border); border-radius: 1rem; padding: .15rem .45rem; font-size: .7rem; }
 .${ELEMENT_TAG}-scene-transcript button:focus-visible, .${ELEMENT_TAG}-scene-transcript-body:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-.${ELEMENT_TAG}-scene-history-event { font-size: .875rem; color: var(--marinara-chat-chrome-muted-text, var(--muted-foreground)); font-style: italic; }
+.${ELEMENT_TAG}-scene-history-event { font-size: .875rem; color: var(--marinara-chat-chrome-muted-text, var(--muted-foreground)); }
 @container ${ELEMENT_TAG} (max-width: 44rem) {
   .${ELEMENT_TAG}-scene-transcript { width: 100%; padding: .75rem; border: 0; }
   .${ELEMENT_TAG}-scene-message { gap: .5rem; }

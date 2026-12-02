@@ -10,12 +10,13 @@ export type SceneSpeechAction =
 export type NarrationReadset = {
   visitorIntroductionFarewell?: true | 2;
   visitorIds?: string[];
+  agendaAvailability?: import("zod").infer<typeof import("../decoding/agenda-codec.js").agendaAvailability>;
   agendaOptions?: {
     actorId: string;
     activity: string;
     time: import("../../../shared/contracts/agenda.js").AgendaTime;
   }[];
-  agendaVenues?: { id: string; zones: string[] }[];
+  agendaVenues?: { id: string; zones: string[]; name?: string; zoneNames?: string[] }[];
   format: 1;
   setupAt: string;
   capturedAt: string;
@@ -23,6 +24,7 @@ export type NarrationReadset = {
   sceneRevision: number;
   continuityRevision: number;
   retryEpisodeRevision?: number;
+  decisionBeats?: true;
   presentation: import("../rules/sprite-expressions.js").SpriteSelectionContext;
   source: Omit<NarrationSourceContext, "lines" | "labels" | "native" | "moves"> & { operationId: string };
   admission: Omit<ContinuityAdmission, "sources" | "blockedSources">;
@@ -30,12 +32,18 @@ export type NarrationReadset = {
   ordinaryDialogue?: true;
   playerNavigation?: "explicit" | "conclude";
   sceneResidentMovement?: true;
+  sceneArrivals?: string[];
   sceneFollowing?: true | 2;
   automaticTrespass?: true;
   sceneVisitOptions?: { actorId: string; venueId: string; zoneId: string; afterHours?: true }[];
   sceneSpeechActions?: SceneSpeechAction[];
+  namedSpeechActions?: true;
   strictSceneReply?: true;
   taggedSceneReply?: true;
+  normalizedSceneHeaders?: true;
+  retainVisibleActions?: true;
+  narrationSpriteTarget?: true;
+  privateRelationshipAudience?: true;
   authoritativeSceneBeats?: true;
   groundedEntrance?: true;
   terminalSceneRepair?: true;
@@ -66,7 +74,6 @@ export type NarrationReadset = {
   npcCandidates: { npc: import("./places.js").NpcIdentity; incarnation: string; offered: string[]; met?: boolean }[];
   circumstance: import("./narrative-model.js").NarrativeAdmission | null;
   repairs: { id: string; revision: number; entries: string[] }[];
-  projects: import("../rules/project-interpretation.js").ProjectSpeechContext[];
   visibleAccessZones?: string[];
   access: import("../rules/narration-access.js").NarrationAccessScope[];
   residence: ReturnType<typeof import("../rules/narration-residence.js").narrationResidenceContext>;

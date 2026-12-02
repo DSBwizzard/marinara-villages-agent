@@ -48,7 +48,7 @@ function isVillageVenue(value: unknown): boolean {
 }
 
 /**
- * Drops malformed venue and request records from API snapshots before render
+ * Drops malformed Venue records from API snapshots before render
  * code can read their required nested objects. Valid records are retained.
  */
 export function normalizeVillageSnapshot<T>(snapshot: T): T {
@@ -56,25 +56,9 @@ export function normalizeVillageSnapshot<T>(snapshot: T): T {
 
   const venues = snapshot.settings.venues;
   const normalizedVenues = venues.filter(isVillageVenue);
-  const requests = Array.isArray(snapshot.venueRequests) ? snapshot.venueRequests : [];
-  const normalizedRequests = requests.filter(
-    (entry) =>
-      isRecord(entry) &&
-      typeof entry.id === "string" &&
-      isRecord(entry.venueDraft) &&
-      typeof entry.venueDraft.name === "string" &&
-      typeof entry.venueDraft.category === "string",
-  );
-  if (
-    normalizedVenues.length === venues.length &&
-    normalizedRequests.length === requests.length &&
-    requests === snapshot.venueRequests
-  )
-    return snapshot;
-
+  if (normalizedVenues.length === venues.length) return snapshot;
   return {
     ...snapshot,
-    venueRequests: normalizedRequests,
     settings: {
       ...snapshot.settings,
       venues: normalizedVenues,

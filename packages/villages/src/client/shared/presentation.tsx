@@ -167,9 +167,9 @@ function drawVillagesStyled(node: VillagesStyledNode, at: string) {
       return <del key={at}>{children}</del>;
     case "scene-direction":
       return (
-        <em key={at} data-scene-direction="true">
+        <span key={at} data-scene-direction="true">
           {children}
-        </em>
+        </span>
       );
     default:
       return (
@@ -214,7 +214,7 @@ function drawVillagesStyled(node: VillagesStyledNode, at: string) {
 
 /** And the other half of the same list: everywhere a villager can be sent. */
 export function destinationPlaces(places: readonly VillageVenue[]): VillageVenue[] {
-  return places.filter((place) => place.constructionStatus !== "worksite");
+  return [...places];
 }
 
 /** Four decimal places is finer than a pixel on any map and keeps stored numbers readable. */
@@ -288,20 +288,48 @@ function useRealClock(village?: VillageSnapshot["village"]): string {
  * nothing else — putting the hook in the view would redraw the whole tab, map
  * included, every time the minute turned over.
  */
-function MobileHudClock({ village }: { village?: VillageSnapshot["village"] }) {
+export function HomeDateWeather({
+  weather,
+  village,
+  compact = false,
+  night = false,
+}: {
+  weather: string;
+  village?: VillageSnapshot["village"];
+  compact?: boolean;
+  night?: boolean;
+}) {
   const [date, time] = useRealClock(village).split(" · ");
-  return (
-    <span className={`${ELEMENT_TAG}-mobile-clock`}>
-      <span>{date}</span>
-      <strong>{time}</strong>
-    </span>
-  );
-}
-
-export function HomeDateWeather({ weather, village }: { weather: string; village?: VillageSnapshot["village"] }) {
+  if (compact) {
+    const glyph = weatherEmoji(weather);
+    return (
+      <details
+        className={ELEMENT_TAG + "-map-weather"}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !event.currentTarget.open) return;
+          event.stopPropagation();
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector("summary")?.focus();
+        }}
+      >
+        <summary>
+          <span className={ELEMENT_TAG + "-sr-only"}>Date and weather, </span>
+          <span aria-hidden="true">{glyph === "🌤️" ? (night ? "🌙" : "☀️") : glyph}</span>
+          <time>{time}</time>
+        </summary>
+        <div>
+          <strong>{date}</strong>
+          <span>{weather || "Weather unavailable"}</span>
+        </div>
+      </details>
+    );
+  }
   return (
     <span className={`${ELEMENT_TAG}-mobile-datetime`}>
-      <MobileHudClock village={village} />
+      <span className={ELEMENT_TAG + "-mobile-clock"}>
+        <span>{date}</span>
+        <strong>{time}</strong>
+      </span>
       <span role="img" aria-label={`Weather: ${weather || "unknown"}`} title={weather || "Weather unavailable"}>
         {weatherEmoji(weather)}
       </span>

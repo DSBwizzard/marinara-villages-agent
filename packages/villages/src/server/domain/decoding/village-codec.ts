@@ -5,7 +5,7 @@ import { readResidenceAgreement } from "../rules/residence-agreement.js";
 import { readLoreUse } from "../../../shared/helpers/lore.js";
 import { emptyPlaceRegistry, findLocation, readPlaceRegistry } from "../rules/places.js";
 import { MAX_IDENTITY_DESCRIPTION_LENGTH } from "../../../shared/contracts/resident-description.js";
-import { MAX_PHYSICAL_DESIGN_LENGTH } from "../../../shared/helpers/project-design.js";
+import { MAX_PHYSICAL_DESIGN_LENGTH } from "../../../shared/helpers/venue-design.js";
 import {
   EMPTY_RESIDENT_ADMISSION,
   readResidentAdmission,
@@ -21,8 +21,6 @@ import type {
   VillageAgenda,
   VillageBackgroundPace,
   VillageCardCharacter,
-  VillagePendingDecision,
-  VillageProject,
   VillageResidence,
   VillageState,
   VillageTownMapView,
@@ -32,26 +30,23 @@ import type {
   VillageVillager,
   VillageVillagerCardSnapshot,
   VillageVisitor,
-  VillageZoneDraft,
 } from "../models/world.js";
 import { bookedAgendaDays, completeAgendaWeek, workingAgendaWeek } from "../rules/agenda-week.js";
-import { projectAgendaReservations, readProjectFocus } from "../rules/project-focus.js";
+import { refreshAgendaReservations } from "../rules/agenda-reservations.js";
 import { decodeVillageClock } from "../rules/clock-state.js";
 import { asFraction, asIsoString, asRecord, asString, asStringArray, asTrimmedString } from "../rules/coerce.js";
 import { coerceFoundingTasks } from "../rules/founding-tasks.js";
 import { coerceLoreTokenBudget, coerceSelectedLorebookIds, DEFAULT_LORE_TOKEN_BUDGET } from "../rules/lore-policy.js";
 import { memoryRequire } from "../rules/memory-integrity.js";
 import { removedEpisodeRoom } from "../rules/episode-sources.js";
-import { projectRoomEditsSchema } from "../rules/project-room-edits.js";
 import { readContinuity } from "./continuity-codec.js";
 import { readEpisodes } from "./episode-codec.js";
 import { emptyContinuity } from "../rules/continuity.js";
 import { emptyEpisodes } from "../rules/episodes.js";
 import { coerceVillageNarrationStyle, defaultVillageNarrationStyle } from "../rules/narration-style.js";
-import { readOpening } from "../rules/opening-project.js";
+import { readOpening } from "../rules/opening-gathering.js";
 import { coerceRoutineProfile, influenceSettings } from "../rules/owned-routine.js";
 import { coercePlayerBackground } from "../rules/player-background.js";
-import { readProjectPlan } from "../rules/project-completion.js";
 import {
   boundText,
   DEFAULT_TOWN_MAP_VIEW,
@@ -60,9 +55,6 @@ import {
   isGlobalGalleryRef,
   isHomeBuildingKind,
   isTownMapFit,
-  MAX_REQUESTER_NAME_LENGTH,
-  MAX_EVENT_TEXT_LENGTH,
-  MAX_PHYSICAL_NARRATION_LENGTH,
   readPlaceDescription,
   MAX_PLACES,
   MAX_PLAYER_PERSONA_ID_LENGTH,
@@ -165,8 +157,6 @@ export function defaultVillageState(): VillageState {
     lastPlanningDate: "",
     planningUsage: { dateKey: "", count: 0 },
     processedActionIds: [],
-    projects: [],
-    pendingDecisions: [],
     villagers: [],
     // Empty rather than the default text: the default lives in `prompt-preset.ts`
     // and is applied at render time, so improving it reaches villages that never
@@ -637,11 +627,6 @@ function coerceVenue(value: unknown): VillageVenue | null {
       useVisualLore: asRecord(raw.imageContext).useVisualLore !== false,
     },
     id: asTrimmedString(raw.id),
-    buildProjectId: asTrimmedString(raw.buildProjectId) || undefined,
-    constructionStatus:
-      raw.constructionStatus === "worksite" || raw.constructionStatus === "complete"
-        ? raw.constructionStatus
-        : undefined,
     name,
     form: boundText(raw.form, MAX_PHYSICAL_DESIGN_LENGTH),
     discovered: raw.discovered === true,
@@ -822,33 +807,6 @@ function coerceVenue(value: unknown): VillageVenue | null {
   synchronizeVenueZones(venue, structuredClone(venue));
   return venue;
 }
-function coerceZoneDrafts(value: unknown): VillageZoneDraft[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.flatMap((entry) => {
-    const row = asRecord(entry),
-      id = asTrimmedString(row.id),
-      name = boundText(row.name, MAX_VENUE_NAME_LENGTH),
-      description = readPlaceDescription(row.description);
-    if (!id || !name || !["public", "personal", "restricted"].includes(String(row.kind))) return [];
-    return [
-      {
-        id,
-        name,
-        description,
-        ...(typeof row.roomSpecification === "string"
-          ? { roomSpecification: readPlaceDescription(row.roomSpecification) }
-          : {}),
-        ...(row.purpose !== undefined ? { purpose: boundText(row.purpose, 240) } : {}),
-        controllerIds: coerceVenueIds(row.controllerIds),
-        ownerId: asTrimmedString(row.ownerId) || undefined,
-        connectedTo: Array.isArray(row.connectedTo)
-          ? row.connectedTo.filter((id): id is string => typeof id === "string")
-          : undefined,
-        kind: row.kind as VillageZoneDraft["kind"],
-      },
-    ];
-  });
-}
 function coerceVenueIds(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return [...new Set(value.filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, 60);
@@ -881,6 +839,7 @@ function coerceVenues(value: unknown): VillageVenue[] {
   const seenOccupants = new Set<string>();
   let sawPlayerHome = false;
   for (const entry of value) {
+    if (asRecord(entry).constructionStatus === "worksite") continue;
     const venue = coerceVenue(entry);
     if (!venue || seenIds.has(venue.id) || venues.length >= MAX_PLACES)
       throw new Error("Saved Venues must have distinct valid identities within the Village limit.");
@@ -970,274 +929,6 @@ function coercePlanningUsage(value: unknown): VillageState["planningUsage"] {
     throw new Error("Invalid saved planning allowance.");
   return { dateKey: usage.dateKey, count: usage.count };
 }
-function coerceProjects(value: unknown): VillageProject[] {
-  if (!Array.isArray(value)) throw new Error("Invalid Project records.");
-  return value.map((value) => {
-    const raw = asRecord(value),
-      flow = asRecord(raw.lifecycle),
-      draft = asRecord(raw.venueDraft);
-    if (
-      !asTrimmedString(raw.id) ||
-      !asTrimmedString(raw.title) ||
-      !["new-venue", "renovation"].includes(String(raw.kind)) ||
-      !["planning", "working", "paused", "complete", "cancelled"].includes(String(raw.status)) ||
-      flow.phase !== raw.status ||
-      !Number.isInteger(flow.revision) ||
-      Number(flow.revision) < 1 ||
-      !Array.isArray(flow.approvals) ||
-      !Array.isArray(flow.candidates) ||
-      !Array.isArray(flow.spokenProofs) ||
-      !Array.isArray(flow.evidenceIds)
-    )
-      throw new Error("Invalid Project record.");
-    if (!!asTrimmedString(raw.requesterCharacterId) !== !!asTrimmedString(raw.requesterIncarnation))
-      throw new Error("Project requester identity is incomplete.");
-    const approvals = flow.approvals;
-    const rows = [...approvals, ...flow.candidates];
-    if (
-      rows.some((value) => {
-        const row = asRecord(value);
-        return (
-          !asTrimmedString(row.residentId) ||
-          !asTrimmedString(row.incarnation) ||
-          !asTrimmedString(row.evidenceId) ||
-          typeof row.scope !== "string" ||
-          !asIsoString(row.at)
-        );
-      }) ||
-      approvals.some((value) => asRecord(value).source !== "conversation") ||
-      flow.spokenProofs.some((value) => {
-        const row = asRecord(value);
-        return (
-          !asTrimmedString(row.lineId) ||
-          !asTrimmedString(row.sessionId) ||
-          !asTrimmedString(row.submissionId) ||
-          !asTrimmedString(row.speakerId) ||
-          !asIsoString(row.at)
-        );
-      })
-    )
-      throw new Error("Invalid Project agreement records.");
-    const order = flow.workOrder === null ? null : asRecord(flow.workOrder);
-    if (
-      order &&
-      (!asIsoString(order.startsAt) ||
-        !asIsoString(order.completesAt) ||
-        !Number.isFinite(order.remainingMs) ||
-        Number(order.remainingMs) < 0)
-    )
-      throw new Error("Invalid Project deadline.");
-    if (["working", "paused"].includes(String(raw.status)) && !order) throw new Error("Missing Project deadline.");
-    const position = asRecord(draft.position);
-    if (raw.kind === "new-venue" && !asTrimmedString(draft.name)) throw new Error("Invalid Project Venue.");
-    const change = asRecord(flow.change),
-      zones = flow.change === null ? undefined : coerceZoneDrafts(change.zones),
-      roomEdits = projectRoomEditsSchema.parse(change.roomEdits === undefined ? [] : change.roomEdits),
-      roomBasis = flow.roomBasis === undefined ? [] : flow.roomBasis;
-    const changedZones = asStringArray(flow.changedZoneIds);
-    const editTargets = roomEdits.flatMap(({ entryId }) => (entryId ? [entryId] : []));
-    if (
-      !Array.isArray(roomBasis) ||
-      roomBasis.length !== roomEdits.length ||
-      roomBasis.some((digest) => typeof digest !== "string" || !/^[a-f0-9]{64}$/u.test(digest)) ||
-      new Set(editTargets).size !== editTargets.length ||
-      roomEdits.some(
-        ({ zoneId, entryId, text }) =>
-          !changedZones.includes(zoneId) ||
-          (zoneId !== "exterior" && !zones?.some((zone) => zone.id === zoneId)) ||
-          (!entryId && text === null),
-      ) ||
-      (roomEdits.length && raw.kind === "new-venue")
-    )
-      throw new Error("Invalid Project Room basis.");
-    if (
-      raw.kind === "renovation" &&
-      ((change.form !== undefined && (typeof change.form !== "string" || change.form.length > 2000)) ||
-        !Array.isArray(change.zones) ||
-        !zones ||
-        zones.length !== change.zones.length ||
-        zones.length > 6 ||
-        new Set(zones.map((zone) => zone.id)).size !== zones.length ||
-        typeof flow.baseDesignHash !== "string" ||
-        !/^[a-f0-9]{64}$/.test(flow.baseDesignHash))
-    )
-      throw new Error("Invalid Renovation design.");
-    const opening = asRecord(raw.opening);
-    const project: VillageProject = {
-      id: String(raw.id),
-      title: String(raw.title),
-      kind: raw.kind as VillageProject["kind"],
-      venueId: asTrimmedString(raw.venueId),
-      participantIds: asStringArray(raw.participantIds),
-      status: raw.status as VillageProject["status"],
-      progress: raw.status === "complete" ? 100 : 0,
-      updatedAt: asIsoString(raw.updatedAt) ?? "",
-      requesterCharacterId: asTrimmedString(raw.requesterCharacterId),
-      ...(raw.requesterIncarnation ? { requesterIncarnation: asTrimmedString(raw.requesterIncarnation) } : {}),
-      ...(raw.kind === "new-venue"
-        ? {
-            venueDraft: {
-              name: String(draft.name),
-              description: asTrimmedString(draft.description),
-              position: {
-                ...(asTrimmedString(asRecord(draft.position).mapId)
-                  ? { mapId: asTrimmedString(asRecord(draft.position).mapId) }
-                  : {}),
-                x: typeof position.x === "number" ? position.x : null,
-                y: typeof position.y === "number" ? position.y : null,
-              },
-            },
-          }
-        : {}),
-      ...(raw.opening
-        ? {
-            opening: {
-              established: opening.established === true,
-              provenance: asTrimmedString(opening.provenance),
-              work: asTrimmedString(opening.work),
-              firstUse: asTrimmedString(opening.firstUse),
-            },
-          }
-        : {}),
-    };
-    project.lifecycle = {
-      ...(flow.repair !== undefined
-        ? {
-            repair: (() => {
-              const repair = asRecord(flow.repair),
-                builder = asRecord(repair.builder);
-              if (
-                !asTrimmedString(repair.operationId) ||
-                !asIsoString(repair.at) ||
-                typeof repair.scope !== "string" ||
-                repair.scope.length > 100000 ||
-                !asTrimmedString(builder.id) ||
-                !asTrimmedString(builder.incarnation)
-              )
-                throw new Error("Invalid administrative Project correction.");
-              return {
-                operationId: asTrimmedString(repair.operationId),
-                at: String(repair.at),
-                scope: repair.scope,
-                builder: { id: String(builder.id), incarnation: String(builder.incarnation) },
-              };
-            })(),
-          }
-        : {}),
-      phase: raw.status as NonNullable<VillageProject["lifecycle"]>["phase"],
-      revision: Number(flow.revision),
-      targetVenueId: asTrimmedString(flow.targetVenueId),
-      change:
-        flow.change === null
-          ? null
-          : {
-              zones,
-              detail: asTrimmedString(asRecord(flow.change).detail),
-              ...(asRecord(flow.change).form !== undefined
-                ? { form: asTrimmedString(asRecord(flow.change).form) }
-                : {}),
-              ...(roomEdits.length ? { roomEdits } : {}),
-            },
-      affectedIds: asStringArray(flow.affectedIds),
-      approvals: structuredClone(approvals) as NonNullable<VillageProject["lifecycle"]>["approvals"],
-      candidates: structuredClone(flow.candidates) as NonNullable<VillageProject["lifecycle"]>["candidates"],
-      baseDesignHash: asTrimmedString(flow.baseDesignHash),
-      ...(roomBasis.length ? { roomBasis } : {}),
-      changedZoneIds: changedZones,
-      builderId: asTrimmedString(flow.builderId),
-      spokenProofs: structuredClone(flow.spokenProofs) as NonNullable<VillageProject["lifecycle"]>["spokenProofs"],
-      evidenceIds: asStringArray(flow.evidenceIds),
-      commandReceipts: Object.fromEntries(
-        Object.entries(asRecord(flow.commandReceipts)).filter(
-          (row): row is [string, string] => typeof row[1] === "string",
-        ),
-      ),
-      workOrder: order
-        ? {
-            startsAt: String(order.startsAt),
-            completesAt: String(order.completesAt),
-            remainingMs: Number(order.remainingMs),
-            pausedAt: asTrimmedString(order.pausedAt),
-            ...(order.focus !== undefined ? { focus: readProjectFocus(order.focus) } : {}),
-          }
-        : null,
-      blockedReason: asTrimmedString(flow.blockedReason),
-      completedAt: asTrimmedString(flow.completedAt),
-    };
-    if (raw.plan) {
-      const plan = asRecord(raw.plan);
-      const interiors = [
-        ...(Array.isArray(plan.spaces) ? plan.spaces : []),
-        ...(Array.isArray(plan.privateSpaces) ? plan.privateSpaces : []),
-      ].map((entry) => {
-        const zone = asRecord(entry);
-        if (typeof zone.id !== "string" || !zone.id || zone.id !== zone.id.trim() || zone.id === "exterior")
-          throw new Error("The saved Project plan needs explicit Zone identities.");
-        return { id: zone.id, connectedTo: zone.connectedTo as string[] };
-      });
-      const problem = connectionProblem([{ id: "exterior", connectedTo: [] }, ...interiors]);
-      if (problem) throw new Error(`The saved Project plan needs explicit connections: ${problem}`);
-      project.plan = readProjectPlan(raw.plan, {} as VillageVenue);
-    }
-    return project;
-  });
-}
-
-function coercePendingDecisions(value: unknown): VillagePendingDecision[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .flatMap((entry) => {
-      const raw = asRecord(entry);
-      const id = asTrimmedString(raw.id);
-      const title = boundText(raw.title, MAX_EVENT_TEXT_LENGTH);
-      const proposedAt = asIsoString(raw.proposedAt);
-      if (!id || !title || !proposedAt) return [];
-      const kinds = ["residence", "project", "venue", "departure", "other"] as const;
-      const draft = asRecord(raw.venueDraft);
-      const requestName = boundText(draft.name, MAX_VENUE_NAME_LENGTH);
-      if (raw.kind === "venue")
-        memoryRequire(
-          asTrimmedString(raw.requesterCharacterId) && asTrimmedString(raw.requesterIncarnation),
-          "Venue request has no original requester identity",
-        );
-      return [
-        {
-          id,
-          kind: kinds.includes(raw.kind as (typeof kinds)[number])
-            ? (raw.kind as VillagePendingDecision["kind"])
-            : "other",
-          title,
-          detail: boundText(raw.detail, MAX_PHYSICAL_NARRATION_LENGTH),
-          proposedAt,
-          sourceOpportunityId: asTrimmedString(raw.sourceOpportunityId),
-          status:
-            raw.status === "approved" || raw.status === "denied" || raw.status === "countered"
-              ? raw.status
-              : ("pending" as const),
-          ...(requestName
-            ? {
-                venueDraft: {
-                  name: requestName,
-                  description: readPlaceDescription(draft.description),
-                  category: "",
-                  position: { x: null, y: null },
-                  occupancy: { playerHome: false, residentCharacterId: null, homeKind: null },
-                  capabilities: [],
-                },
-              }
-            : {}),
-          requesterCharacterId: asTrimmedString(raw.requesterCharacterId),
-          ...(raw.kind === "venue" ? { requesterIncarnation: asTrimmedString(raw.requesterIncarnation) } : {}),
-          venueId: asTrimmedString(raw.venueId),
-          requesterName: boundText(raw.requesterName, MAX_REQUESTER_NAME_LENGTH),
-          requestQuote: boundText(raw.requestQuote, MAX_VENUE_NOTE_LENGTH),
-          source: raw.source === "chat" ? ("chat" as const) : ("background" as const),
-          sourceKey: asTrimmedString(raw.sourceKey),
-        } satisfies VillagePendingDecision,
-      ];
-    })
-    .slice(-MAX_SIMULATION_RECORDS);
-}
 export function decodeReturnCatchup(
   value: unknown,
   holdDamagedDeparture = false,
@@ -1293,7 +984,6 @@ export function decodeReturnCatchup(
               "villagers",
               "venues",
               "residences",
-              "projects",
               "residentPlans",
               "worldPlaces",
               "opening",
@@ -1334,7 +1024,7 @@ export function decodeReturnCatchup(
           "playerPersonaIdentity",
         ].every((key) => typeof world[key] === "string") ||
         typeof world.playerPersonaMissing !== "boolean" ||
-        !["villagers", "venues", "residences", "projects"].every((key) => Array.isArray(world[key])) ||
+        !["villagers", "venues", "residences"].every((key) => Array.isArray(world[key])) ||
         (world.timeZone !== "" && !validTimeZone(world.timeZone)) ||
         !(world.villagers as unknown[]).every((value) => {
           const resident = asRecord(value),
@@ -1555,6 +1245,13 @@ function readZoneObservation(value: unknown): import("../models/world.js").ZoneO
     image = coerceVenueImage(night.image);
   return {
     context: row.context,
+    ...(Array.isArray(row.roomVersions)
+      ? {
+          roomVersions: row.roomVersions.filter(
+            (id): id is string => typeof id === "string" && /^continuity-version-[a-f0-9]{32}$/u.test(id),
+          ),
+        }
+      : {}),
     name: boundText(row.name, 100),
     description: row.description,
     purpose: boundText(row.purpose, 240),
@@ -1574,7 +1271,7 @@ export function coerceVillageState(
   { applySpriteDefaults = true, preserveCapturedAgenda = false, holdDamagedDeparture = false } = {},
 ): VillageState {
   const raw = asRecord(value);
-  if (value != null && raw.version !== 20)
+  if (value != null && (raw.version !== 20 || Object.hasOwn(raw, "projects")))
     throw new VillagesRequestError(
       500,
       "Unsupported Village format. Start a fresh Village.",
@@ -1750,11 +1447,9 @@ export function coerceVillageState(
       .map((id) => id.trim())
       .filter(Boolean)
       .slice(-MAX_SIMULATION_RECORDS),
-    projects: coerceProjects(raw.projects ?? []),
     wishFollowing: Object.fromEntries(
       Object.entries(asRecord(raw.wishFollowing)).filter(([, v]) => typeof v === "boolean"),
     ) as Record<string, boolean>,
-    pendingDecisions: coercePendingDecisions(raw.pendingDecisions),
     ...(raw.formerLetterFonts
       ? {
           formerLetterFonts: Object.fromEntries(
@@ -1871,7 +1566,7 @@ export function coerceVillageState(
     }
   }
 
-  projectAgendaReservations(state);
+  refreshAgendaReservations(state);
   if (!preserveCapturedAgenda) {
     const instant = Date.parse(state.simulatedThrough || state.setupAt || state.foundedAt);
     for (const { agenda } of state.villagers) {

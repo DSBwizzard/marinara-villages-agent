@@ -201,11 +201,23 @@
     },
     {
       "method": "get",
+      "path": "/rooms/:id/offers"
+    },
+    {
+      "method": "post",
+      "path": "/rooms/:id/offers"
+    },
+    {
+      "method": "get",
       "path": "/rooms/:id/playback"
     },
     {
       "method": "get",
       "path": "/rooms/:id/history"
+    },
+    {
+      "method": "get",
+      "path": "/progress/debug"
     },
     {
       "method": "get",
@@ -439,58 +451,6 @@
     },
     {
       "method": "post",
-      "path": "/projects"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/plan"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/place"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/builder"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/start"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/resume"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/cancel"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/debug-complete"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/revise"
-    },
-    {
-      "method": "post",
-      "path": "/projects/:projectId/renew-approvals"
-    },
-    {
-      "method": "get",
-      "path": "/projects/rooms/:placeId/:zoneId"
-    },
-    {
-      "method": "get",
-      "path": "/progress/debug"
-    },
-    {
-      "method": "post",
-      "path": "/projects/renovations/:venueId"
-    },
-    {
-      "method": "post",
       "path": "/places/:id/admit"
     },
     {
@@ -504,14 +464,6 @@
     {
       "method": "get",
       "path": "/places/:id"
-    },
-    {
-      "method": "post",
-      "path": "/venue-requests/:requestId/approve"
-    },
-    {
-      "method": "post",
-      "path": "/venue-requests/:requestId/deny"
     },
     {
       "method": "put",
@@ -528,10 +480,6 @@
     {
       "method": "post",
       "path": "/residences/proposals"
-    },
-    {
-      "method": "post",
-      "path": "/locations/venue/:venueId/proposals"
     },
     {
       "method": "post",

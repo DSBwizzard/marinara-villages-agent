@@ -126,7 +126,7 @@ VILLAGES_ENGINE_ADMIN_SECRET=... \
 npm run bench:scene:live -- private-config.json private-report.json
 ```
 
-The private JSON supplies `sessionId`, `chatId`, `connectionId` and `pairs: [{id, message}]`. Optional `runtimeIdentity` records independently verified installed package/image identities. `pricingProvider` and `rate: {input, cached, output, currency, source, checkedAt}` provide current rates per million tokens. Keep credentials, runtime IDs, copied content, raw prompts and private preview metadata outside Git. Port 8500 is refused. The driver does not initialize/reset a world, change connection settings, or authorize spending by itself.
+The private JSON supplies `sessionId`, `chatId`, `connectionId` and `pairs: [{id, message}]`. Each Villages input defaults to one Say part. Enclose speech in double quotes as in the composer. Supply the ordered `composition` boundaries for Do or mixed turns. Optional `runtimeIdentity` records independently verified installed package/image identities. `pricingProvider` and `rate: {input, cached, output, currency, source, checkedAt}` provide current rates per million tokens. Keep credentials, runtime IDs, copied content, raw prompts and private preview metadata outside Git. Port 8500 is refused. The driver does not initialize/reset a world, change connection settings, or authorize spending by itself.
 
 An explicitly authorized native Retry can supply the original `submissionId` and current `retryOfAttemptId` on its pair. Retain the original failed report and include its cost with the retry; this does not authorize an automatic replacement or resurrect rejected output.
 

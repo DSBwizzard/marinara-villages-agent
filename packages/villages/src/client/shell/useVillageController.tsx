@@ -1,6 +1,6 @@
 import { useConfirmation } from "../shared/confirmation.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { TownMapView, VillageVenue } from "../../shared/contracts/village.js";
+import type { TownMapView } from "../../shared/contracts/village.js";
 import { useResidentsRetryWork } from "../features/background/actions.js";
 import { useProgressDiagnostics } from "../features/background/useProgressDiagnostics.js";
 import {
@@ -71,8 +71,6 @@ import {
   useFoundingStartOver,
 } from "../features/founding/setup-controller.js";
 import { useFoundingState } from "../features/founding/useFoundingState.js";
-import { useProjectsController } from "../features/projects/useProjectsController.js";
-import { useProjectsState } from "../features/projects/useProjectsState.js";
 import { useRepairController } from "../features/repair/useRepairController.js";
 import {
   useApplyVillagerRefresh,
@@ -130,15 +128,9 @@ import { useSettingsDraftSession } from "../features/settings/draft-session.js";
 import { useSpriteVisualSettings } from "../features/settings/SpriteVisualSettings.js";
 import { useSettingsState } from "../features/settings/useSettingsState.js";
 import { useVillageWriting } from "../features/settings/WritingSettings.js";
-import {
-  useDecideVenueRequest,
-  useLeaveVenue,
-  useOpenVenue,
-  useRemoveVenue,
-  useSaveVenue,
-} from "../features/venues/actions.js";
-import { useVenueRequestFocus } from "../features/venues/controller-hooks.js";
-import { useVenueRequestCommands } from "../features/venues/request-commands.js";
+import { useLeaveVenue, useOpenVenue, useRemoveVenue } from "../features/venues/actions.js";
+import { useHousingRequestFocus } from "../features/venues/controller-hooks.js";
+import { useHousingRequestCommands } from "../features/venues/request-commands.js";
 import { useVenueScreenCommands } from "../features/venues/screen-commands.js";
 import { useVenuesState } from "../features/venues/useVenuesState.js";
 import { useVenueZoneSelection } from "../features/venues/zone-selection.js";
@@ -236,34 +228,16 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     "home",
   );
 
-  const {
-    focusedProjectId,
-    projectFocusRequest,
-    setFocusedProjectId,
-    focusedRequestId,
-    setFocusedRequestId,
-    placingProjectId,
-    setPlacingProjectId,
-    siteProjectId,
-    setSiteProjectId,
-  } = useProjectsState();
+  const [focusedRequestId, setFocusedRequestId] = useState("");
   const foundingBlocked = snapshot?.foundingPreparation?.canPlay === false;
   const screen = foundingBlocked
     ? "preparing"
-    : sceneNavigationScreen(requestedScreen, !!room && room.status !== "closed", !!placingProjectId);
+    : sceneNavigationScreen(requestedScreen, !!room && room.status !== "closed");
   useLayoutEffect(() => {
-    // Ordinary exploration requests must not wait behind the Scene; Project placement is an editor.
     if (requestedScreen !== screen) setScreen(screen);
   }, [requestedScreen, screen]);
 
   useSceneViewport(element, screen === "room");
-  const projectsController = useProjectsController({
-    snapshot,
-    onSnapshot: setSnapshot,
-    focusProjectId: focusedProjectId,
-    focusProjectRequest: projectFocusRequest,
-  });
-
   const {
     venueId,
     venueSection,
@@ -279,8 +253,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setVenueZoneKey,
     venueEditDraft,
     setVenueEditDraft,
-    venueProposalDraft,
-    setVenueProposalDraft,
     venueEditBusy,
     setVenueEditBusy,
     venueEditError,
@@ -350,7 +322,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   const generalOpen = screen === "menu" && (menuPage === "index" || menuPage === "general");
   const connections = useAgentConnections(snapshot?.isFounded === true || generalOpen, generalOpen);
 
-  useVenueRequestFocus({ element, focusedRequestId, menuPage, screen });
+  useHousingRequestFocus({ element, focusedRequestId, menuPage, screen });
 
   const menuSection = menuCategory(menuPage);
 
@@ -367,8 +339,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   const {
     resetArmed,
     setResetArmed,
-    requestEdits,
-    setRequestEdits,
     personaDraft,
     setPersonaDraft,
     lorebookDraft,
@@ -662,7 +632,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setMenuPage,
     setScreen,
     setSettingsError,
-    setSiteProjectId,
     openSettings,
   });
 
@@ -754,7 +723,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setVenueEditDraft,
     setVenueId,
     setVenuePage,
-    setVenueProposalDraft,
     setVenueZoneKey,
   });
 
@@ -869,7 +837,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setVenueEditDraft,
     setVenueId,
     setVenuePage,
-    setVenueProposalDraft,
     setVenueZoneKey,
   });
 
@@ -1122,40 +1089,13 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   // are edited in different places for good reasons: a house is a spot on a map
   // and a destination has a name and Class. Each row saves by its
   // own id, so an older panel cannot replace a newly approved destination.
-  const addVenue = () => {
-    projectsController.setSelectedId("");
-    projectsController.setDraftType("new-venue");
-    openMenu("projects");
-  };
-
-  const saveVenue = useSaveVenue({
-    openMenu,
-    setBusy,
-    setSettingsError,
-    setSnapshot,
-    setVenueEditDraft,
-    setVenuesDraft,
-    snapshot,
-  });
-
   const removeVenue = useRemoveVenue({ setBusy, setSettingsError, setSnapshot, setVenuesDraft, snapshot });
 
-  const decideVenueRequest = useDecideVenueRequest({
-    snapshot,
-    requestEdits,
-    setBusy,
-    setRequestEdits,
-    setSettingsError,
-    setSnapshot,
-    setVenuesDraft,
-  });
-
-  const { generateRequestDescription, completeResidenceMove, decideResidenceMove } = useVenueRequestCommands({
+  const { completeResidenceMove, decideResidenceMove } = useHousingRequestCommands({
     snapshot,
     setBusy,
     setSettingsError,
     setSnapshot,
-    setRequestEdits,
   });
 
   const venueScreenCommands = useVenueScreenCommands({
@@ -1171,7 +1111,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setVenueEditError,
     setVenueEditNotice,
     setVenueEditDraft,
-    setVenueProposalDraft,
     setPlaceProblem,
   });
 
@@ -1307,7 +1246,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     element,
     visible,
     returnCheck,
-    addVenue,
     agendas,
     applyVillagerRefresh,
 
@@ -1321,8 +1259,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     connectionSetupProblem: founding.connectionSetupProblem,
     continueRoomWithoutGreeting,
     debugDiscardEnabled: scenes.debugDiscardEnabled,
-    decideVenueRequest,
-    generateRequestDescription,
     completeResidenceMove,
     decideResidenceMove,
     dismissRoomNotice,
@@ -1336,8 +1272,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     explorationReturnTab,
     explorationSearch,
     exploreSheet,
-    focusedProjectId,
-    projectsController,
     forgetMemory,
     foundVillage,
     generateSetupImage,
@@ -1395,7 +1329,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     placeCount,
     placeProblem,
     placeSetupPin,
-    placingProjectId,
     playerMovePrivateZoneId,
     portraits,
     preparationProblem: founding.preparationProblem,
@@ -1405,7 +1338,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     refreshBusyId,
     refreshPreviews,
     removeVenue,
-    requestEdits,
     resetArmed,
     retryPreparation,
     retrySavedScene,
@@ -1416,6 +1348,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     roomBusy: scenes.roomBusy,
     roomContactBoundary: scenes.roomContactBoundary,
     roomDraft: scenes.roomDraft,
+    roomDraftParts: scenes.roomDraftParts,
     roomEnded: scenes.roomEnded,
     roomError: scenes.roomError,
     roomErrorTrace: scenes.roomErrorTrace,
@@ -1437,7 +1370,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     saveSpontaneousEvents,
     saveSettings,
     saveBackgroundPace,
-    saveVenue,
     savedPins,
     savedSetupDraft: founding.savedSetupDraft,
     savedTownMapShape,
@@ -1455,7 +1387,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setError,
     setExplorationSearch,
     setExploreSheet,
-    setFocusedProjectId,
     setFocusedRequestId,
     setLoreTokenBudgetDraft,
     setLorebookDraft,
@@ -1472,11 +1403,9 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setPersonalizeHomes: founding.setPersonalizeHomes,
     setPickerOpen,
     setPlaceProblem,
-    setPlacingProjectId,
     setPlayerMovePrivateZoneId,
     setProfileInspection,
     loadProgressDebug,
-    setRequestEdits,
     setResetArmed,
     setRoom,
     setRoomBusy: scenes.setRoomBusy,
@@ -1517,7 +1446,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setSetupVenues: founding.setSetupVenues,
     setSetupWorkspace: founding.setSetupWorkspace,
     setSetupContext: founding.setSetupContext,
-    setSiteProjectId,
     setSnapshot,
     setSpriteManagerId,
     setVenueEditBusy,
@@ -1526,7 +1454,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setVenueEditNotice,
     setVenueId,
     setVenuePage,
-    setVenueProposalDraft,
     setVenueSearch,
     setVenueZoneKey,
     settingsError,
@@ -1573,7 +1500,6 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     setupVenues: founding.setupVenues,
     setupWorkspace: founding.setupWorkspace,
     setupContext: founding.setupContext,
-    siteProjectId,
     snapshot,
     snapshotFailure,
     spriteLeaveGuard,
@@ -1593,21 +1519,13 @@ export function useVillageController({ element }: { element: HTMLElement }) {
     venueId,
     venueSection,
     setVenueSection,
-    planVenueRenovation: (place: VillageVenue, draft?: import("../shared/zone-renovation.js").ZoneRenovationDraft) => {
-      if (projectsController.startRenovation(place, draft)) openMenu("projects");
-    },
-    openVenueProject: (id: string) => {
-      openMenu("projects");
-      setFocusedProjectId(id);
-    },
     housingVenueId,
     setHousingVenueId,
-    openVenueRequests: (venueId: string) => {
+    openHousingRequests: (venueId: string) => {
       setHousingVenueId(venueId);
-      openMenu("venueRequests");
+      openMenu("housingRequests");
     },
     venuePage,
-    venueProposalDraft,
     venueSearch,
     venueZoneKey,
     venuesDraft,

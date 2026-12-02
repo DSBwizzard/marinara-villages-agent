@@ -2,7 +2,6 @@ import { defaultVillageFixture, sharedVenuesFixture } from "../helpers/venues.fi
 import { worldRepairRecords } from "../../packages/villages/src/server/domain/rules/repair-records.js";
 import { addRepairMemory } from "../../packages/villages/src/server/domain/rules/repair-memory.js";
 import { snapshotScheduleRecord } from "../../packages/villages/src/server/domain/rules/snapshot-schedule.js";
-import { draftRenovationProject } from "../../packages/villages/src/server/features/projects/project-drafts.js";
 import { emptyContinuity } from "../../packages/villages/src/server/domain/rules/continuity.js";
 
 const state = defaultVillageFixture(),
@@ -65,18 +64,10 @@ const memory = addRepairMemory(
   undefined,
   { class: "information", subjects: ["guest"], current: true },
 );
-const venue = state.venues[0]!;
-draftRenovationProject(
-  state,
-  venue.id,
-  { title: "Repair the workshop", form: "A timber workshop", detail: "Repair the exterior" },
-  "browser-project",
-);
 const all = worldRepairRecords(state, true, "nora", at);
 const kinds = [
   "home",
   "visitor",
-  "project",
   "access-extra",
   "new-grant",
   "hours-period",

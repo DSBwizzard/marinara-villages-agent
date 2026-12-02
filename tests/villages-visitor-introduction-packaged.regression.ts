@@ -1,3 +1,4 @@
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { fixtureSceneState, fixtureVillageState } from "./helpers/village-storage.fixture.js";
@@ -200,7 +201,7 @@ try {
       submissionId: "intro-message",
       mode: "chat",
       targetId: "",
-      message: "Hello",
+      ...sceneChatDraft("Hello"),
       expectedSceneRevision: active.session.sceneRevision,
     },
   });
@@ -246,7 +247,7 @@ try {
     submissionId: "mari-day-stay-chat",
     mode: "chat",
     targetId: "__professor_mari__",
-    message: "What do you think of the garden?",
+    ...sceneChatDraft("What do you think of the garden?"),
     expectedSceneRevision: normal.sceneRevision,
   });
   assert(conversation.session.lines.some((line: any) => line.content === "A lovely spot for a proper conversation."));

@@ -1,4 +1,4 @@
-// Test cases: narration-access/doorway-after-hours, narration-access/work-consent, narration-access/away-home, narration-access/stale-authority, narration-access/communication, narration-access/standing-withdrawal, narration-access/native-management, narration-access/empty-withdrawal, narration-access/current-outside-hours, narration-native/atomic, narration-native/held-rollback, narration-native/independent-subset, narration-native/replay, narration-native/disjoint-scopes, narration-native/decision-order, narration-native/closed-project, narration-native/provisional-authority, narration-access/book-without-keep, narration-access/overnight-agreement
+// Test cases: narration-access/doorway-after-hours, narration-access/work-consent, narration-access/away-home, narration-access/stale-authority, narration-access/communication, narration-access/standing-withdrawal, narration-access/native-management, narration-access/empty-withdrawal, narration-access/current-outside-hours, narration-native/atomic, narration-native/held-rollback, narration-native/independent-subset, narration-native/replay, narration-native/disjoint-scopes, narration-native/decision-order, narration-native/provisional-authority, narration-access/book-without-keep, narration-access/overnight-agreement
 import assert from "node:assert/strict";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { socialWorldFixture } from "./fixtures/social-world.fixture.js";
@@ -35,7 +35,6 @@ import {
   encodeContinuityPages,
   decodeContinuityPagesSync,
 } from "../packages/villages/src/server/adapters/storage/continuity-pages.js";
-import { draftRenovationProject } from "../packages/villages/src/server/features/projects/project-drafts.js";
 import {
   applyNarrationAccess,
   narrationAccessScopes,
@@ -54,7 +53,7 @@ await runCase("narration-access/doorway-after-hours", () => {
   scene.participants = [];
   scene.sceneAttendance!.layout = captureSceneLayout(venue);
   const input = "I knock and wait at the entrance.";
-  assert.deepEqual(zoneEventScene(scene, venue).contactGeneration?.actorIds, []);
+  assert.deepEqual(zoneEventScene(scene, venue).contactGeneration?.actorIds, [f.actorId]);
   assert.equal(zoneEventScene(scene, venue).contactGeneration?.doorwayVoiceIds, undefined);
   const admitted = zoneEventScene(scene, venue, {
     contactKind: "knock",
@@ -91,13 +90,14 @@ await runCase("narration-access/doorway-after-hours", () => {
   );
   const quiet = structuredClone(raw);
   delete (quiet.segments[0] as { targetId?: string }).targetId;
-  const unheard = acceptNarration(
+  const ordinary = acceptNarration(
     structuredClone(f.state),
     { readset, raw: quiet, responseDigest: memoryHash(quiet) },
     "doorway",
     at,
   );
-  assert(unheard.held);
+  assert.equal(ordinary.held, false);
+  assert(ordinary.episode!.segments[0].heardBy.includes("player"));
   const accepted = acceptNarration(f.state, { readset, raw, responseDigest: memoryHash(raw) }, "doorway", at);
   assert.equal(accepted.held, false, JSON.stringify(accepted.rejected));
   assert(accepted.episode!.segments[0].heardBy.includes("player"));
@@ -555,18 +555,6 @@ await runCase("narration-native/decision-order", () => {
   }
 });
 
-await runCase("narration-native/closed-project", () => {
-  const f = fixture();
-  f.state.venues.push(f.home.location);
-  const project = draftRenovationProject(f.state, f.home.id, { detail: "A reading room" }, "club");
-  project.status = project.lifecycle!.phase = "complete";
-  f.home.location.zones = f.home.location.zones!.filter((zone) => zone.id !== "library");
-  const publication = f.publication([]);
-  publication.raw.segments[0].text = "Good morning.";
-  const result = acceptNarration(f.state, publication, "submission", at);
-  assert.equal(result.held, false, "a closed historical Project cannot block an unrelated ordinary exchange");
-});
-
 await runCase("narration-native/provisional-authority", () => {
   for (const sameMoment of [false, true]) {
     for (const downstreamIndependent of [false, true]) {
@@ -751,6 +739,7 @@ await runCase("narration-access/work-consent", () => {
       access: narrationAccessScopes(state, ["player", actorId]),
       taggedSceneReply: true as const,
       explicitSceneEvidence: true as const,
+      decisionBeats: true as const,
     };
     const worker = playerWork ? "player" : workerId;
     const reply =
@@ -763,8 +752,15 @@ await runCase("narration-access/work-consent", () => {
         days: ["Monday"],
         startMinute: 540,
         endMinute: 1020,
+        line: "Would the Monday library shift from nine to five work for you?",
       });
-    const raw = decodeTaggedSceneReply(reply, captured).value!;
+    const decoded = decodeTaggedSceneReply(reply, captured);
+    if (playerWork) {
+      assert.equal(decoded.value, null);
+      assert.equal(state.venues.find((venue) => venue.id === cafe.id)!.access!.workOffers?.length ?? 0, 0);
+      continue;
+    }
+    const raw = decoded.value!;
     const result = acceptNarration(
       state,
       { raw, readset: captured, responseDigest: memoryHash(reply) },
@@ -775,15 +771,10 @@ await runCase("narration-access/work-consent", () => {
     const offers = state.venues.find((venue) => venue.id === cafe.id)!.access!.workOffers ?? [];
     assert.deepEqual(
       offers.map((offer) => offer.characterId),
-      playerWork ? [] : [workerId],
+      [workerId],
       JSON.stringify(result.rejected),
     );
-    assert.equal(
-      result.episode!.segments[0].content,
-      playerWork
-        ? "The work offer is still unsettled."
-        : "The proposed shift is Keep the library, Monday, 09:00 to 17:00.",
-    );
+    assert.equal(result.episode!.segments[0].content, "Would the Monday library shift from nine to five work for you?");
   }
   const unadmitted = fixture(true);
   const negative = unadmitted.publication(

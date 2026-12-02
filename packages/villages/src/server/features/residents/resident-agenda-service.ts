@@ -1,7 +1,7 @@
 import { playSources, relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { readPlayerIdentity } from "../../domain/rules/player-identity.js";
 import { venueResidentIds } from "../../domain/rules/venue-model.js";
-import { continuityPreparationContext, continuityContextRevision } from "../../domain/rules/continuity-library.js";
+import { continuityContextRevision, continuityPreparationContext } from "../../domain/rules/continuity-library.js";
 import { admissionLoreContext } from "../../../shared/helpers/resident-admission.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { readEffectiveVillagerCard } from "../../adapters/engine/catalog.js";
@@ -39,7 +39,7 @@ import {
 
 import { routineVenues } from "../../domain/rules/prompt-preset.js";
 import { activateVillagerDay, planRoutineDays } from "../../domain/rules/resident-agenda.js";
-import { projectAgendaReservations } from "../../domain/rules/project-focus.js";
+import { refreshAgendaReservations } from "../../domain/rules/agenda-reservations.js";
 import { applyInitialIdentityDescription } from "../../domain/rules/resident-description.js";
 import { randomVillageSeed, VILLAGE_WEEKDAYS } from "../../domain/rules/village-clock.js";
 import type { backgroundJobSnapshot, backgroundWorkSummaries, queueBackgroundJob } from "../../jobs/background-work.js";
@@ -662,7 +662,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
             ],
           };
       }
-      projectAgendaReservations(state);
+      refreshAgendaReservations(state);
       refreshWorkReservations(state, now);
       const placed = new Set<string>();
       applyWeeklyAgenda(state, villager, now, starter.slots, starter.choices, {
@@ -687,7 +687,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     planRoutineDays(state, now);
     if (!starter) {
       if (dayHasRolled) activateVillagerDay(villager, now, state);
-      projectAgendaReservations(state);
+      refreshAgendaReservations(state);
     }
   }
 

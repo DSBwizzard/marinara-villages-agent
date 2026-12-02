@@ -56,7 +56,7 @@ export function readPlaceDescription(value: unknown): string {
 export const MAX_PLACES = 48;
 /** Existing Zones and access policies decide which activities a place supports. */
 export function routineVenues(venues: readonly VillageVenue[]): VillageVenue[] {
-  return venues.filter((venue) => venue.constructionStatus !== "worksite");
+  return [...venues];
 }
 export function isHousePlace(place: Pick<VillageVenue, "occupancy" | "residentIds">): boolean {
   return place.occupancy.playerHome || !!place.residentIds?.length;

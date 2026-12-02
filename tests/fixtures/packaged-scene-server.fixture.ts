@@ -20,7 +20,9 @@ export async function packagedSceneServer(
     configure?: (world: ReturnType<typeof defaultVillageState>, now: string) => void;
     configureScene?: (scene: VenueScene, world: ReturnType<typeof defaultVillageState>) => void;
     bundle?: string;
+    rawCompletion?: boolean;
     records?: Map<string, any>;
+    embeddings?: import("@marinara-engine/shared").CapabilityRuntimeHost["embeddings"];
   } = {},
 ) {
   const now = new Date().toISOString();
@@ -200,12 +202,16 @@ export async function packagedSceneServer(
   };
   const resolveModel = async () => ({
     ...model,
-    async chatComplete(messages: any[], options?: unknown) {
-      const response = await model.chatComplete(messages, options);
-      return { ...response, content: sceneFixtureText(messages, response.content) };
+    async chatComplete(messages: any[], requestOptions?: unknown) {
+      const response = await model.chatComplete(messages, requestOptions);
+      return {
+        ...response,
+        content: options.rawCompletion ? response.content : sceneFixtureText(messages, response.content),
+      };
     },
   });
   const runtime = {
+    embeddings: options.embeddings,
     persistence: { documents },
     resources: {
       listCharacters: async () => [

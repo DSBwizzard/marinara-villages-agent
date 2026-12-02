@@ -1,4 +1,5 @@
 import handwriting from "./art/kalam.js";
+import { STORYBOOK_VILLAGER_CARD } from "../../shared/storybook-colors.js";
 
 const P = "marinara-capability-villages";
 
@@ -136,9 +137,9 @@ export const DOSSIER_STYLES = `
 .${P}-directory-root .${P}-directory-search input[type="search"]:focus-visible{outline-offset:-3px}
 .${P}-directory-reading{min-height:0;overflow:hidden;flex:1;container-type:size}
 .${P}-directory-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:16px;height:100%;max-height:calc(100cqw + 98px);padding:3px}
-.${P}-directory-root .${P}-directory-card{--name-height:50px;--name-gap:4px;position:relative;display:grid;grid-template-rows:minmax(0,1fr) var(--name-height);align-items:center;gap:var(--name-gap);min-width:0;min-height:0;width:100%;padding:10px 10px 5px;border:1px solid var(--menu-card-line,#a39b8470);border-radius:12px;background:var(--menu-card,#969b7eb0);box-shadow:none;text-align:left;color:var(--dossier-ink,#f0dfbc);container-type:size}
+.${P}-directory-root .${P}-directory-card{--name-height:50px;--name-gap:4px;position:relative;display:grid;grid-template-rows:minmax(0,1fr) var(--name-height);align-items:center;gap:var(--name-gap);min-width:0;min-height:0;width:100%;padding:10px 10px 5px;border:1px solid var(--menu-card-line,#a39b8470);border-radius:12px;background:${STORYBOOK_VILLAGER_CARD};box-shadow:none;text-align:left;color:var(--dossier-ink,#f0dfbc);container-type:size}
 .${P}-directory-root .${P}-directory-card[aria-pressed="true"]{background:var(--menu-card-selected,#b97980bf);border-color:var(--menu-tab-line,#e5a49e)}
-.${P}-directory-card .${P}-avatar{--portrait-size:min(100cqw,calc(100cqh - var(--name-height) - var(--name-gap)));width:var(--portrait-size);height:var(--portrait-size);justify-self:center;max-width:none;border:0;border-radius:5px;background:var(--menu-avatar,#514157);color:var(--menu-avatar-ink,inherit);font-size:44px;overflow:hidden}
+.${P}-directory-card .${P}-avatar{--portrait-size:min(var(--portrait-max,100cqw),100cqw,calc(100cqh - var(--name-height) - var(--name-gap)));width:var(--portrait-size);height:var(--portrait-size);justify-self:center;max-width:none;border:0;border-radius:5px;background:var(--menu-avatar,#514157);color:var(--menu-avatar-ink,inherit);font-size:44px;overflow:hidden}
 .${P}-directory-card .${P}-avatar img{width:100%;height:100%;object-fit:cover}
 .${P}-directory-text{min-width:0;text-align:center}.${P}-directory-card strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font:400 20px/1.25 var(--notebook-hand);overflow-wrap:anywhere}
 .${P}-directory-card small{display:block;font-size:12px}
@@ -211,16 +212,13 @@ dialog.villages-founding-dialog.${P}-visitor-picker{position:relative;inset:auto
  .${P}-people-layout{display:block}
  .${P}-people-layout[data-profile="true"]{display:block}.${P}-people-layout[data-profile="true"] .${P}-people-index{display:none}
  .${P}-dossier-root,.${P}-directory-root{font-size:17px}
- .${P}-dossier-root{display:block;overflow:auto;container-type:inline-size}
- .${P}-dossier-root>.${P}-dossier-desk{height:auto;min-height:100%}
- .${P}-dossier-book{overflow:visible;container-type:normal}
- .${P}-dossier-character{position:absolute;right:0;top:0;width:150px;height:230px;padding:0}
- .${P}-dossier-identity{padding-top:0}
- .${P}-dossier-root .${P}-dossier-back{display:inline-flex;max-width:calc(100% - 164px);font-size:17px}
- .${P}-dossier-identity:has(.${P}-dossier-back) .${P}-dossier-journal h1{min-height:175px;padding-top:12px}
- .${P}-dossier-journal{flex-wrap:wrap;gap:12px}
- .${P}-dossier-journal-content{display:block;flex-basis:100%}
- .${P}-dossier-journal h1{font-size:32px;min-height:235px;padding:32px 164px 0 0}
+ .${P}-dossier-root{display:grid;grid-template-columns:minmax(0,1fr) clamp(76px,25%,112px);grid-template-rows:auto auto auto auto;gap:0 12px;align-content:start;overflow:auto;container-type:inline-size}
+ .${P}-dossier-root>.${P}-dossier-desk,.${P}-dossier-root :is(.${P}-dossier-book,.${P}-dossier-identity,.${P}-dossier-journal,.${P}-dossier-journal-content){display:contents}
+ .${P}-dossier-character{grid-column:2;grid-row:1 / span 2;position:static;align-self:center;width:100%;height:104px;padding:0}
+ .${P}-dossier-root .${P}-dossier-back{display:inline-flex;grid-column:1;grid-row:1;justify-self:start;margin:0;font-size:17px}
+ .${P}-dossier-journal h1{grid-column:1;grid-row:2;align-self:center;font-size:32px;margin:0;padding:5px 0 8px}
+ .${P}-dossier-biography{grid-column:1 / -1;grid-row:3;margin-block:8px 14px}
+ .${P}-dossier-workspace{grid-column:1 / -1;grid-row:4}
  .${P}-dossier-biography p{font-size:18px}
  .${P}-signature{max-width:240px}
  .${P}-dossier-workspace{min-height:0;flex:none}
@@ -239,8 +237,8 @@ dialog.villages-founding-dialog.${P}-visitor-picker{position:relative;inset:auto
  .${P}-directory-search{margin-bottom:22px}
  .${P}-directory-root .${P}-directory-search input{font-size:18px;min-height:50px;padding-left:46px}
  .${P}-directory-search svg{left:14px;width:22px;height:22px}
- .${P}-directory-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
- .${P}-directory-root .${P}-directory-card{padding:8px 8px 5px}
+ .${P}-directory-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:318px}
+ .${P}-directory-root .${P}-directory-card{--portrait-max:74px;padding:8px 8px 5px}
  .${P}-directory-card strong{font-size:19px}
 }
 @media(max-height:700px){

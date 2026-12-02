@@ -15,7 +15,7 @@ import {
   foundingSlot,
   foundingTaskRevision,
 } from "../packages/villages/src/server/domain/rules/founding-tasks.js";
-import { initialOpening } from "../packages/villages/src/server/domain/rules/opening-project.js";
+import { initialOpening } from "../packages/villages/src/server/domain/rules/opening-gathering.js";
 import { routineVenues } from "../packages/villages/src/server/domain/rules/prompt-preset.js";
 import {
   createFoundingPreparation,
@@ -363,7 +363,7 @@ async function interactiveOpeningNeedsNoIdeas() {
   await createFoundingPreparation(f.ports).prepareFoundedVillage();
   assert.equal(calls, 0);
   assert.equal(f.state().foundingPreparation!.status, "ready");
-  assert.equal(f.state().projects.length, 0);
+  assert.equal("projects" in f.state(), false);
 }
 async function foundingDoesNotPopulateNpcs() {
   const f = fixture("no-npc-population");

@@ -7,7 +7,6 @@ export const supportProblems = {
   TIMEOUT: { stage: "Wait for the server response", reason: "The request timed out." },
   INVALID_RESPONSE: { stage: "Read the server response", reason: "The response was empty or invalid JSON." },
   AI_CONNECTION_NOT_CONFIGURED: { stage: "Check AI connection", reason: "Set up the required AI connection." },
-  PROJECT_DESIGN_CHANGED: { stage: "Check saved design", reason: "The saved Project design changed." },
   VILLAGE_FORMAT_UNSUPPORTED: { stage: "Check save format", reason: "This build can’t read the saved Village format." },
   SCENE_FORMAT_UNSUPPORTED: { stage: "Check save format", reason: "This build can’t read the saved Scene format." },
   STORAGE_SETTLING: { stage: "Check saved work", reason: "Earlier Village work is still settling." },

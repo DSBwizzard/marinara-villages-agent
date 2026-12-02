@@ -226,7 +226,7 @@ async function main() {
   await assert.rejects(() =>
     commands.renameVillageZone("venue", "restricted", { name: "Studio", description: "replacement" }),
   );
-  await assert.rejects(() => commands.updateVillageVenue("venue", { description: "replacement" }), /Project/);
+  await assert.rejects(() => commands.updateVillageVenue("venue", { description: "replacement" }), /REPAIR/);
   editVenue.zones.push({ ...structuredClone(beforeRename), id: "exterior", kind: "exterior", name: "Exterior" });
   await commands.renameVillageZone("venue", "exterior", { name: "Front door" });
   assert.equal(

@@ -6,10 +6,18 @@ import type {
   ContinuityWrite,
 } from "../models/continuity-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
-import { continuityHolderKey, ownedContinuityClass } from "./continuity.js";
+import {
+  actorContinuityEvidence,
+  observedMemorySources,
+  continuityHolderKey,
+  ownedContinuityClass,
+  witnessedSubject,
+  MISSING_RELATIONSHIP_EVENT,
+} from "./continuity.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
 import { readContinuityProposal, readNarrationEffectHeader } from "./narration-contract.js";
+import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import {
   assertNarrationSourceOrder,
   bindNarrationSource,
@@ -62,9 +70,14 @@ export function prepareContinuityKeep(
     ordinaryDialogue?: true;
     ordinaryReplyRecovery?: true;
     explicitSceneEvidence?: true;
+    exactObservedMemory?: boolean;
   },
 ) {
-  const proposal = readContinuityProposal(raw, sourceContext.ordinaryReplyRecovery || sourceContext.ordinaryDialogue),
+  const proposal = readContinuityProposal(
+      raw,
+      sourceContext.ordinaryReplyRecovery || sourceContext.ordinaryDialogue,
+      sourceContext.exactObservedMemory,
+    ),
     header = readNarrationEffectHeader(raw, "keep-" + ordinal);
   for (const field of ["replace", "parent"] as const)
     if (proposal[field] && sourceContext.resolveTarget) proposal[field] = sourceContext.resolveTarget(proposal[field]);
@@ -194,8 +207,88 @@ export function prepareContinuityKeep(
     text,
     class: proposal.class ?? prior?.class ?? (learning ? description?.class : undefined) ?? ("experience" as const),
   };
-  const sources = citedSources(proposal.source.map((ref) => sourceContext.bindSource(ref, sourceOwner)));
+  let sources = citedSources(proposal.source.map((ref) => sourceContext.bindSource(ref, sourceOwner)));
   assertNarrationSourceOrder(sources);
+  const otherSubject = (about ?? prior?.about ?? []).some((subject) => subject.id !== owner?.id);
+  const shared =
+    holders.length > 1 || (owner && !holders.every((holder) => holder.kind === "actor" && holder.id === owner.id));
+  const observed = observedMemorySources(sources);
+  const roomOutcome = proposal.for === "room" ? observed[0] : undefined;
+  memoryRequire(
+    proposal.accept !== "player" &&
+      proposal.closeOffer?.by !== "player" &&
+      !sources.some((source) => source.actorId === "player" && source.act && source.act !== "offer"),
+    "a player offer decision requires player confirmation",
+  );
+  if (sourceContext.exactObservedMemory) {
+    const answerOnly =
+      proposal.relationship?.answer &&
+      !proposal.relationship.impact &&
+      !proposal.relationship.romance &&
+      !proposal.relationship.perception;
+    if (proposal.relationship && !answerOnly) memoryRequire(observed.length, MISSING_RELATIONSHIP_EVENT);
+    if (
+      otherSubject &&
+      owner &&
+      !answerOnly &&
+      sourceOwner.class === "perspective" &&
+      (!proposal.replace || proposal.text || proposal.relationship)
+    )
+      memoryRequire(
+        (about ?? prior?.about ?? []).some((subject) =>
+          witnessedSubject(observed, owner.id, subject.id, sourceContext.episodeId),
+        ) ||
+          (!proposal.relationship &&
+            observed.some(
+              (source) => source.actorId === owner.id && (source.kind === "speech" || source.kind === "written"),
+            )),
+        "a perspective about another person needs their witnessed contribution",
+      );
+  }
+  const exactObservedMemory =
+    sourceContext.exactObservedMemory &&
+    !proposal.agenda &&
+    !record?.offer &&
+    !proposal.accept &&
+    !proposal.closeOffer &&
+    (learning ||
+      (proposal.for === "room" &&
+        proposal.text === undefined &&
+        proposal.retire === undefined &&
+        !proposal.visibility &&
+        !proposal.knownBy &&
+        proposal.expiresInMinutes === undefined) ||
+      ((!owner || shared || (otherSubject && observed.length > 0)) &&
+        (typeof proposal.text === "string" || !proposal.replace)) ||
+      (["information", "experience"].includes(sourceOwner.class) &&
+        (!proposal.replace ||
+          typeof proposal.text === "string" ||
+          (proposal.retire === undefined && proposal.text !== null && proposal.current === undefined))));
+  // Within each witnessed exchange, preserve the order of the actual speech and actions.
+  if (exactObservedMemory && sources.every((source) => source.episodeId === sources[0].episodeId && source.moment)) {
+    const position = (source: ContinuityEvidence) => source.moment!.index * 2 + Number(source.moment!.side === "after");
+    sources.sort((a, b) => position(a) - position(b) || (a.range?.start ?? 0) - (b.range?.start ?? 0));
+  }
+  const observedText = exactObservedMemory
+    ? (roomOutcome ? [roomOutcome] : observedMemorySources(sources))
+        .map((source) => {
+          if (proposal.offer && (source.act !== "offer" || source.actorId !== proposal.offer.proposer)) return "";
+          const views = holders.map((holder) =>
+            holder.kind === "actor" ? actorContinuityEvidence(source, holder.id).excerpt : source.excerpt,
+          );
+          memoryRequire(
+            views[0]?.trim() && views.every((entry) => entry === views[0]),
+            "a Memory needs shared observed evidence",
+          );
+          return views[0];
+        })
+        .filter(Boolean)
+        .join("\n")
+    : undefined;
+  if (exactObservedMemory) memoryRequire(observedText, "a Memory needs exact observed evidence");
+  if (exactObservedMemory && sources.some((source) => source.kind === "self")) {
+    sources = sources.filter((source) => source.kind !== "self");
+  }
   const speaker = holders[0];
   const dialogueOwner =
     sourceContext.ordinaryDialogue &&
@@ -265,7 +358,13 @@ export function prepareContinuityKeep(
     sourceIds: sources.map((source) => source.id),
     ...(relationship ? { relationship } : {}),
     ...(target ? { target } : {}),
-    ...(typeof proposal.text === "string" ? { text: proposal.text } : learning ? { text } : {}),
+    ...(observedText !== undefined
+      ? { text: observedText }
+      : typeof proposal.text === "string"
+        ? { text: proposal.text }
+        : learning
+          ? { text }
+          : {}),
     ...(proposal.class ? { class: proposal.class } : learning ? { class: description!.class } : {}),
     ...(proposal.current !== undefined
       ? { current: proposal.current }
@@ -313,6 +412,7 @@ export function prepareContinuityKeep(
       supplied: target ? admission.supplied.map((row) => (row.id === target.id ? target : row)) : admission.supplied,
     },
     sources,
+    roomOutcome,
     agenda: proposal.agenda,
   };
 }
@@ -327,16 +427,22 @@ export function prepareNarrationKeep(
   ordinaryReplyRecovery?: true,
   recognizeDirectOfferSpeech?: NarrationReadset["recognizeDirectOfferSpeech"],
   explicitSceneEvidence?: true,
+  decisionBeats?: true,
 ) {
-  if (ordinaryReplyRecovery) {
+  const exactObservedMemory = decisionBeats || sceneInputComposition(sourceContext) !== undefined;
+  if (ordinaryReplyRecovery || decisionBeats) {
     const row = asRecord(raw);
     const { proposer, participants, ...fields } = row;
-    const flattenedOffer =
+    if (
       row.class === "offer" &&
       !Object.hasOwn(row, "offer") &&
       typeof proposer === "string" &&
-      Array.isArray(participants);
-    const canonical = flattenedOffer ? { ...fields, class: "commitment", offer: { proposer, participants } } : row;
+      Array.isArray(participants)
+    )
+      raw = { ...fields, class: "commitment", offer: { proposer, participants } };
+  }
+  if (ordinaryReplyRecovery) {
+    const canonical = asRecord(raw);
     const keep =
       typeof canonical.for === "string" &&
       canonical.for !== "room" &&
@@ -344,7 +450,7 @@ export function prepareNarrationKeep(
         ? { ...canonical, for: [canonical.for] }
         : canonical;
     raw = keep;
-    const proposal = readContinuityProposal(keep, true);
+    const proposal = readContinuityProposal(keep, true, exactObservedMemory);
     const ref = proposal.source[0];
     const segment =
       typeof ref === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,47}$/u.test(ref) && ref !== "self"
@@ -407,6 +513,7 @@ export function prepareNarrationKeep(
     ordinaryDialogue,
     ordinaryReplyRecovery,
     explicitSceneEvidence,
+    exactObservedMemory,
     bindSource: (ref, owner) => bindNarrationSource(ref, sourceContext, owner),
     resolveTarget: (id) => {
       if (!id.startsWith("h:")) return id;

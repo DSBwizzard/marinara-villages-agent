@@ -6,12 +6,21 @@ import { hasPublishedRoomSubmission } from "./villages-room-reading.js";
 import { request } from "../../shared/api.js";
 import type { RoomOperation } from "../../../shared/contracts/village.js";
 import type { SceneFailure } from "./scene-error-report.js";
+import {
+  sameSceneComposition,
+  sceneInputComposition,
+  validSceneComposition,
+  validSceneSayLength,
+  type SceneComposition,
+} from "../../../shared/helpers/scene-composer.js";
+import type { ScenesState } from "./useScenesState.js";
 
 type Pending = {
   sceneId: string;
   submissionId: string;
   text: string;
   rememberFor?: string;
+  composition?: SceneComposition;
   started: number;
   editVersion: number;
   changed?: boolean;
@@ -24,6 +33,13 @@ export function sceneSubmissionText(operation: RoomOperation | null, submissionI
 }
 export function sceneSubmissionReminder(operation: RoomOperation | null, submissionId: string): string | undefined {
   if (operation?.id === submissionId) return operation.submittedRememberFor ?? operation.input?.rememberFor;
+}
+export function sceneSubmissionComposition(
+  operation: RoomOperation | null,
+  submissionId: string,
+): SceneComposition | undefined {
+  if (operation?.id === submissionId)
+    return operation.submittedComposition ?? operation.submittedSayLength ?? sceneInputComposition(operation.input);
 }
 function writeSession(key: string, text: string) {
   if (!key) return;
@@ -41,10 +57,18 @@ function readSession(key: string) {
     return null;
   }
 }
-function readSceneDraft(key: string): { text: string; editVersion: number } | null {
+function readDraftComposition(text: string, value: unknown): SceneComposition | undefined {
+  if (validSceneComposition(text, value) || validSceneSayLength(text, value)) return value;
+}
+function readSceneDraft(key: string): { text: string; editVersion: number; composition?: SceneComposition } | null {
   try {
     const saved = JSON.parse(readSession(key) ?? "null");
-    return typeof saved?.text === "string" && Number.isSafeInteger(saved.editVersion) ? saved : null;
+    if (typeof saved?.text !== "string" || !Number.isSafeInteger(saved.editVersion)) return null;
+    return {
+      text: saved.text,
+      editVersion: saved.editVersion,
+      composition: readDraftComposition(saved.text, saved.composition ?? saved.sayLength),
+    };
   } catch {
     return null;
   }
@@ -54,6 +78,7 @@ export function useTurnRecovery(ports: {
   visible?: boolean;
   worldScope?: string;
   draft?: string;
+  draftParts: ScenesState["roomDraftParts"];
   room: SceneView;
   setRoom: React.Dispatch<React.SetStateAction<SceneView>>;
   setRoomEnded: React.Dispatch<React.SetStateAction<boolean>>;
@@ -65,7 +90,7 @@ export function useTurnRecovery(ports: {
   receiveRoomRecordEvents?: (events: readonly import("../../../shared/contracts/village.js").RoomRecordEvent[]) => void;
   refreshSnapshot?: () => void;
 }) {
-  const { completion, editVersion, setRoomDraft } = ports;
+  const { completion, editVersion, setRoomDraft, draftParts } = ports;
   const sceneId = ports.room?.id;
   const [pending, setPending] = useState<Pending | null>(null);
   const [status, setStatus] = useState("");
@@ -98,7 +123,7 @@ export function useTurnRecovery(ports: {
   useLayoutEffect(() => {
     owner.current = null;
     const draft = readSceneDraft(key);
-    let saved: Pending | null = null;
+    let saved: (Pending & { sayLength?: number }) | null = null;
     try {
       saved = JSON.parse(readSession(attemptKey) ?? "null");
     } catch {
@@ -106,9 +131,18 @@ export function useTurnRecovery(ports: {
     }
     if (saved?.sceneId !== sceneId || typeof saved?.text !== "string" || typeof saved.submissionId !== "string")
       saved = null;
+    if (saved) saved.composition = readDraftComposition(saved.text, saved.composition ?? saved.sayLength);
     if (editVersion) editVersion.current = draft?.editVersion ?? saved?.editVersion ?? 0;
-    if (draft) {
-      setRoomDraft(saved?.editVersion === draft.editVersion && saved.text === draft.text ? "" : draft.text);
+    if (draft && sceneId) {
+      draftParts.current =
+        draft.composition === undefined ? null : { sceneId, text: draft.text, composition: draft.composition };
+      setRoomDraft(
+        saved?.editVersion === draft.editVersion &&
+          saved.text === draft.text &&
+          sameSceneComposition(saved.composition, draft.composition)
+          ? ""
+          : draft.text,
+      );
     }
     owner.current = saved;
     if (saved) holdCompletion(saved);
@@ -118,15 +152,18 @@ export function useTurnRecovery(ports: {
       owner.current = null;
       releaseCompletion();
     };
-  }, [sceneId, key, attemptKey, setRoomDraft, editVersion, holdCompletion, releaseCompletion]);
+  }, [sceneId, key, attemptKey, setRoomDraft, editVersion, holdCompletion, releaseCompletion, draftParts]);
   useLayoutEffect(() => {
     if (draftKey.current !== key) {
       draftKey.current = key;
       return;
     }
-    if (ports.draft !== undefined)
-      writeSession(key, JSON.stringify({ text: ports.draft, editVersion: ports.editVersion?.current ?? 0 }));
-  }, [key, ports.draft, ports.editVersion]);
+    if (ports.draft !== undefined) {
+      const parts = draftParts.current;
+      const composition = parts?.sceneId === sceneId && parts?.text === ports.draft ? parts.composition : undefined;
+      writeSession(key, JSON.stringify({ text: ports.draft, editVersion: editVersion?.current ?? 0, composition }));
+    }
+  }, [key, ports.draft, editVersion, draftParts, sceneId]);
   const finish = useCallback(() => {
     owner.current = null;
     writeSession(attemptKey, "");
@@ -143,6 +180,7 @@ export function useTurnRecovery(ports: {
       changed?: boolean,
       trace?: SceneFailure["trace"],
       rememberFor?: string,
+      composition?: SceneComposition,
     ) => {
       recordTurnTiming(latest.current.room.id, submissionId, "recoveryStarted");
       const attempt = {
@@ -155,6 +193,7 @@ export function useTurnRecovery(ports: {
         changed,
         trace,
         rememberFor,
+        composition,
       };
       track({ ...attempt, failure: undefined });
       owner.current = attempt;
@@ -171,8 +210,18 @@ export function useTurnRecovery(ports: {
       const finishDraft = (restore: boolean) => {
         if (!latest.current.editVersion || latest.current.editVersion.current === pending.editVersion)
           latest.current.setRoomDraft((current) => {
-            if (restore) return current || pending.text;
-            return current === pending.text ? "" : current;
+            if (restore) {
+              if (current) return current;
+              latest.current.draftParts.current =
+                pending.composition === undefined
+                  ? null
+                  : { sceneId: pending.sceneId, text: pending.text, composition: pending.composition };
+              return pending.text;
+            }
+            const parts = latest.current.draftParts.current;
+            const composition =
+              parts?.sceneId === pending.sceneId && parts.text === current ? parts.composition : undefined;
+            return current === pending.text && sameSceneComposition(composition, pending.composition) ? "" : current;
           });
       };
       const reportFailure = (message: string) =>
@@ -246,7 +295,8 @@ export function useTurnRecovery(ports: {
         if (
           pending.changed &&
           (acceptedText !== pending.text ||
-            sceneSubmissionReminder(operation, pending.submissionId) !== pending.rememberFor)
+            sceneSubmissionReminder(operation, pending.submissionId) !== pending.rememberFor ||
+            !sameSceneComposition(sceneSubmissionComposition(operation, pending.submissionId), pending.composition))
         ) {
           finishDraft(true);
           reportFailure("An earlier version of this message went through.");

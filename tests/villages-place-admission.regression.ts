@@ -131,7 +131,7 @@ try {
     ),
     false,
   );
-  assert.equal(world().projects.length, 0);
+  assert.equal("projects" in world(), false);
   assert.equal(world().worldPlaces.places.boathouse, undefined);
   assert.equal(
     world()

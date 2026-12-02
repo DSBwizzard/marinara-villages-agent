@@ -1,0 +1,146 @@
+import type { AcceptedEpisode } from "../models/episode-model.js";
+import type { VillageState } from "../models/world.js";
+import { continuityActor } from "./continuity-actors.js";
+import { continuityHolderKey, continuitySourceUnit, protectContinuity } from "./continuity.js";
+import { sceneInputLineId } from "./scene-input.js";
+import { episodeSpeechEvidence } from "./episode-sources.js";
+import { badRequest, notFound } from "./errors.js";
+import { memoryHash } from "./memory-integrity.js";
+import { addRepairMemory } from "./repair-memory.js";
+
+function playerUtterances(episode: AcceptedEpisode) {
+  const seen = new Set<string>();
+  return episode.grounding.filter((source) => {
+    if (
+      source.unitId !== "input" ||
+      source.actorId !== "player" ||
+      source.kind !== "speech" ||
+      !source.range ||
+      !source.perceptions.some((p) => p.actorId === "player" && p.channel === "words")
+    )
+      return false;
+    const unit = continuitySourceUnit(source);
+    if (seen.has(unit)) return false;
+    seen.add(unit);
+    return true;
+  });
+}
+
+function witnessedLines(episode: AcceptedEpisode) {
+  return [
+    ...episode.segments.flatMap((line) => {
+      const { id, name, content } = line;
+      const speech = episodeSpeechEvidence(episode, id);
+      const sources = speech
+        ? [speech]
+        : line.kind === "narration" && line.performedBy && !line.contactHidden
+          ? episode.grounding.filter(
+              (row) => row.kind === "observation" && row.unitId === id && row.fingerprint === memoryHash(line),
+            )
+          : [];
+      const witnesses = sources.flatMap((row) =>
+        row.perceptions
+          .filter((p) => p.channel === (speech ? "words" : "sight") && p.text === content)
+          .map((p) => p.actorId),
+      );
+      return witnesses.includes("player") ? [{ id, name, content, source: sources[0], witnesses }] : [];
+    }),
+    ...playerUtterances(episode).map((source) => ({
+      id: source.id,
+      name: "You",
+      content: source.excerpt,
+      source,
+      witnesses: source.perceptions.filter((p) => p.channel === "words").map((p) => p.actorId),
+    })),
+  ];
+}
+
+function repairIdentity(episode: AcceptedEpisode, lineId: string, actor: { id: string; incarnation: string }) {
+  return "scene-correction-" + memoryHash([episode.id, lineId, actor.id, actor.incarnation]).slice(0, 32);
+}
+
+export function sceneLineCorrections(state: VillageState, sceneId: string, episodes = state.episodes.records) {
+  const result = new Map<string, string>();
+  const player = continuityActor(state, "player");
+  if (!player) return result;
+  const holderKey = continuityHolderKey(player);
+  for (const episode of episodes) {
+    if (
+      episode.sceneId !== sceneId ||
+      !episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
+    )
+      continue;
+    for (const line of witnessedLines(episode)) {
+      const identity = repairIdentity(episode, line.id, player);
+      const rootId = state.continuity.receipts[identity]?.roots[0];
+      if (!rootId) continue;
+      const versionId = state.continuity.records.find((row) => row.id === rootId)?.protection[holderKey]?.repair
+        ?.versionId;
+      const version = state.continuity.versions.find((row) => row.id === versionId);
+      if (version) {
+        result.set(line.id, version.text);
+        if (episode.sceneId && line.source.unitId === "input") {
+          const key = sceneInputLineId(episode.sceneId, episode.submissionId);
+          const note = "“" + line.content + "” — " + version.text;
+          result.set(key, [result.get(key), note].filter(Boolean).join("\n"));
+        }
+      }
+    }
+  }
+  return result;
+}
+
+export function repairableSceneLines(state: VillageState, sceneId: string, episodes: AcceptedEpisode[]) {
+  const player = continuityActor(state, "player");
+  if (!player) return [];
+  const corrections = sceneLineCorrections(state, sceneId, episodes);
+  return episodes.flatMap((episode) =>
+    episode.sceneId === sceneId &&
+    episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
+      ? witnessedLines(episode).map(({ id, name, content }) => ({
+          episode,
+          line: { id, name, content },
+          correction: corrections.get(id) ?? "",
+        }))
+      : [],
+  );
+}
+
+export function repairSceneLine(state: VillageState, target: string, text: string, operationId: string, at: string) {
+  const [episodeId, ...lineParts] = target.split(":");
+  const lineId = lineParts.join(":");
+  const episode = state.episodes.records.find((row) => row.id === episodeId && row.sceneId);
+  const player = continuityActor(state, "player");
+  const line = episode && witnessedLines(episode).find((row) => row.id === lineId);
+  if (
+    !episode ||
+    !line ||
+    !player ||
+    !episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
+  )
+    throw notFound("That Scene line is unavailable.");
+  if (!text.trim()) throw badRequest("Enter a short historical correction.");
+  const correction = text.trim();
+  const evidence = continuitySourceUnit(line.source);
+  for (const actor of episode.actors) {
+    const holder = continuityActor(state, actor.id);
+    if (holder?.incarnation !== actor.incarnation || !line.witnesses.includes(actor.id)) continue;
+    const identity = repairIdentity(episode, lineId, actor);
+    const key = continuityHolderKey(holder);
+    const rootId = state.continuity.receipts[identity]?.roots[0];
+    if (!rootId) {
+      const created = addRepairMemory(state, identity, actor.id, correction, at);
+      state.continuity.records.find((row) => row.id === created)!.protection[key].sourceUnits.push(evidence);
+      continue;
+    }
+    const record = state.continuity.records.find((row) => row.id === rootId)!;
+    state.continuity = protectContinuity(
+      state.continuity,
+      { id: rootId, recordRevision: record.revision, heads: { [key]: record.heads[key].revision } },
+      [holder],
+      "scene-correction-revision-" + memoryHash([operationId, identity]).slice(0, 32),
+      at,
+      { text: correction },
+    );
+  }
+}

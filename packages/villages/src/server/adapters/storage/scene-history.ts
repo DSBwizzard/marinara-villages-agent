@@ -8,7 +8,6 @@ import {
 } from "./operation-evidence.js";
 import { coerceSession } from "../../domain/decoding/scene-codec.js";
 import { memoryObject, memoryRequire } from "../../domain/rules/memory-integrity.js";
-import { sceneContinuityFields } from "../../domain/rules/scene-continuity.js";
 import {
   sceneTranscriptStore,
   readSceneTranscriptHead,
@@ -89,7 +88,8 @@ export async function readActiveSceneOwner(documents: Pick<CapabilityDocumentSto
 function storedContinuity(raw: unknown, scene: Record<string, any>) {
   if (raw === undefined) return undefined;
   memoryObject(raw, ["version", "seed", "setupAt", "capturedAt", "facts"]);
-  memoryObject(raw.facts, [...sceneContinuityFields, "worldPlaces"]);
+  // This index reads the capture identity. The Scene decoder separately selects and validates the captured fields.
+  memoryObject(raw.facts);
   memoryRequire(
     raw.version === 4 &&
       typeof raw.seed === "string" &&

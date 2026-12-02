@@ -16,12 +16,7 @@ export type VenueScreenController = {
   readonly openPlace: (place: VillageVenue) => void;
   readonly venueSection: VenuesState["venueSection"];
   readonly setVenueSection: VenuesState["setVenueSection"];
-  readonly planVenueRenovation: (
-    place: VillageVenue,
-    draft?: import("../../shared/zone-renovation.js").ZoneRenovationDraft,
-  ) => void;
-  readonly openVenueProject: (id: string) => void;
-  readonly openVenueRequests: (venueId: string) => void;
+  readonly openHousingRequests: (venueId: string) => void;
   readonly busy: boolean;
   readonly drawPlaceImage: (venueId: string, zoneId: string) => Promise<void>;
   readonly dropPlaceImage: (venueId: string, zoneId: string) => Promise<void>;
@@ -50,7 +45,6 @@ export type VenueScreenController = {
   readonly setVenueEditError: VenuesState["setVenueEditError"];
   readonly setVenueEditNotice: VenuesState["setVenueEditNotice"];
   readonly setVenuePage: VenuesState["setVenuePage"];
-  readonly setVenueProposalDraft: VenuesState["setVenueProposalDraft"];
   readonly setVenueZoneKey: VenuesState["setVenueZoneKey"];
   readonly snapshot: import("../../../shared/contracts/village").VillageSnapshot;
   readonly standingAt: (placeId: string) => VillageVillagerView[];
@@ -60,6 +54,5 @@ export type VenueScreenController = {
   readonly venueEditNotice: VenuesState["venueEditNotice"];
   readonly venueId: VenuesState["venueId"];
   readonly venuePage: VenuesState["venuePage"];
-  readonly venueProposalDraft: VenuesState["venueProposalDraft"];
   readonly venueZoneKey: VenuesState["venueZoneKey"];
 } & ReturnType<typeof useVenueScreenCommands>;

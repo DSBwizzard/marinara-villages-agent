@@ -1,6 +1,7 @@
 import type { SpeechDelivery, SpeechPresentation } from "../helpers/scene-speech.js";
 import type { StagingCue } from "../helpers/scene-staging.js";
 import type { PlayerBackground } from "./player-background.js";
+import type { ScenePartEnd } from "../helpers/scene-composer.js";
 
 /** Client-visible wire data. Private saved-world and Scene records stay on the server. */
 
@@ -206,8 +207,6 @@ export type VillageSnapshot = {
     dayIndex: number;
     nextTransitionAt: string;
   };
-  venueRequests: VenueRequest[];
-  projects: BuildProject[];
   residences: {
     agreement?: ResidenceAgreement;
     holdReason?: string;
@@ -255,84 +254,8 @@ export type VillageSnapshot = {
   settings: VillageSettings;
 };
 
-export type VenueRequest = {
-  id: string;
-  requesterCharacterId?: string;
-  requesterName?: string;
-  requestQuote?: string;
-  source?: "chat" | "background";
-  proposedAt: string;
-  venueDraft?: { name: string; description: string };
-};
-
-export type ProjectRoomEdit = { zoneId: string; entryId?: string; text: string | null };
-export type ProjectRoomEntry = { id: string; version: string; text: string };
-
-export type BuildProject = {
-  actorNames?: Record<string, string>;
-  id: string;
-  kind: "new-venue" | "renovation";
-  place?: VillageVenue;
-  title: string;
-  venueId: string;
-  updatedAt: string;
-  requesterCharacterId?: string;
-  participantIds?: string[];
-  status: "planning" | "working" | "paused" | "complete" | "cancelled";
-  progress: number;
-  venueDraft?: {
-    name: string;
-    description: string;
-    position?: { mapId?: string; x: number | null; y: number | null };
-  };
-  plan?: {
-    form: string;
-    venueType: string;
-    exteriorDescription: string;
-    imageContext?: { useAssignedVillagerContext: boolean; useVisualLore: boolean };
-    layoutVersion: 1;
-    layout: "exterior" | "common" | "private" | "both";
-    spaces: NonNullable<VillageVenue["zones"]>;
-    privateSpaces: NonNullable<VillageVenue["zones"]>;
-    exteriorImage: VillageVenueImage | null;
-  };
-  opening?: { established: boolean; provenance: string; work: string; firstUse: string };
-  lifecycle?: {
-    phase: BuildProject["status"];
-    revision: number;
-    targetVenueId: string;
-    change: {
-      form?: string;
-      roomEdits?: ProjectRoomEdit[];
-
-      zones?: VillageZoneDraft[];
-      detail: string;
-    } | null;
-    affectedIds: string[];
-    approvals: { residentId: string; source: "conversation" }[];
-    candidates: { residentId: string }[];
-    builderId: string;
-    workOrder: {
-      startsAt: string;
-      completesAt: string;
-      pausedAt: string;
-      remainingMs: number;
-      focus?: { minutes: number; nextPeriod: { startsAt: string; endsAt: string } | null };
-    } | null;
-    blockedReason: string;
-    completedAt: string;
-  };
-};
-
 export type ProgressDebugView = {
   backlog: Array<{ sessionId: string; submissionId: string; at: string; error: string }>;
-  speechProofs?: Array<{
-    projectId: string;
-    lineId: string;
-    quote: string;
-    grade?: string;
-    citations?: { lineId: string; quote: string }[];
-  }>;
 };
 
 /** What a home can be, and the class it belongs to, as the village's own catalogue states it. */
@@ -396,8 +319,6 @@ export type VillageVenue = {
   layout?: "exterior" | "common" | "private" | "both";
   imageContext?: { useAssignedVillagerContext: boolean; useVisualLore: boolean };
   id: string;
-  constructionStatus?: "worksite" | "complete";
-  buildProjectId?: string;
   name: string;
   form?: string;
   zones?: Array<
@@ -694,6 +615,10 @@ type VillagePlaceView = {
  * villager is gone from the village.
  */
 export type RoomLine = {
+  /** Live reading hint for a visible action immediately following the performer's speech. */
+  continuesSpeechId?: string;
+  agendaDetail?: string;
+  correction?: string;
   inputOf?: string;
   /** A character id, or `""` for the player's own line — the same rule `asTranscriptMessage` writes by. */
   speakerId: string;
@@ -735,6 +660,8 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
   /** Player input from an exact, published turn whose operation has since changed. */
   submittedMessage?: string;
   submittedRememberFor?: string;
+  submittedSayLength?: number;
+  submittedComposition?: ScenePartEnd[];
   id: string;
   kind: string;
   attemptId: string;
@@ -751,6 +678,8 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
     mode?: string;
     targetId?: string;
     rememberFor?: string;
+    sayLength?: number;
+    composition?: ScenePartEnd[];
     contact?: { kind?: string; boundaryZoneId?: string };
   };
 };
@@ -815,7 +744,7 @@ export type SceneView = {
 export type RoomRecordEvent = {
   wishUpdate?: { actorId?: string; wishId: string; state: "revealed" | "progress" | "fulfilled" };
   id: string;
-  kind: "memory" | "wish" | "venue" | "request" | "project" | "relationship-up" | "relationship-down";
+  kind: "memory" | "wish" | "venue" | "request" | "relationship-up" | "relationship-down";
   text: string;
   detail?: string;
 };

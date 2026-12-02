@@ -12,7 +12,7 @@ import {
 import { collectRetainedStorage } from "../packages/villages/src/server/features/repair/retained-storage-cleanup.js";
 import { createSceneTerminalStore } from "../packages/villages/src/server/features/scenes/scene-terminal.js";
 import { captureSceneContinuity } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
-import { initialOpening } from "../packages/villages/src/server/domain/rules/opening-project.js";
+import { initialOpening } from "../packages/villages/src/server/domain/rules/opening-gathering.js";
 import {
   createRepairStorage,
   repairStorageId,

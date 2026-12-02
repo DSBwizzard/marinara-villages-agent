@@ -1,5 +1,5 @@
-import { captureZoneObservation } from "../../domain/rules/zone-observation.js";
-import { observableRoomDescription, zonePictureContext } from "../../domain/rules/zone-picture.js";
+import { captureRoomObservation, zoneObservationKey } from "../../domain/rules/zone-observation.js";
+import { zonePictureContext } from "../../domain/rules/zone-picture.js";
 import { findLocation, hasAssociatedNpc } from "../../domain/rules/places.js";
 import { randomUUID } from "node:crypto";
 import { observeVillageClock, villageNow } from "../../adapters/time/clock-gate.js";
@@ -10,7 +10,7 @@ import { managerResidentSprite } from "../../domain/rules/sprite-manager-model.j
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { cardCharacters } from "../../domain/rules/visitors.js";
 import { conflict } from "../../domain/rules/errors.js";
-import { completeOpeningGathering } from "../../domain/rules/opening-project.js";
+import { completeOpeningGathering } from "../../domain/rules/opening-gathering.js";
 import { recordClosedRelationshipScene } from "../../domain/rules/continuity-library.js";
 import { recordSceneFollowup } from "../../domain/rules/activity-followup.js";
 import { completeVisitorIntroduction, PROFESSOR_MARI_ID } from "../../domain/rules/visitor-introduction.js";
@@ -101,7 +101,7 @@ export function createLiveScenes({
       (scene.continuity && scene.continuity.setupAt !== state.setupAt) ||
       narrationBlocker(scene) ||
       (scene.operation && (scene.operation.status !== "complete" || scene.operation.error)) ||
-      zoneClosed(state, venue, zone) ||
+      zoneClosed(zone) ||
       zone.observed?.context !== zonePictureContext(state, venue, zone, at)
     )
       return false;
@@ -111,7 +111,7 @@ export function createLiveScenes({
     if (
       !evaluateZoneAccess(venue, zone, "player", {
         ...sceneAccessContext(scene, undefined, state.timeZone),
-        unavailable: zoneClosed(state, venue, zone),
+        unavailable: zoneClosed(zone),
         environment: state.narrative,
       }).allowed
     )
@@ -156,7 +156,8 @@ export function createLiveScenes({
       return null;
     }
     if (hasVenueOperation(session.id) && !session.pendingAccessClaim) return session;
-    return refreshZoneParticipants(session);
+    const refreshed = await refreshZoneParticipants(session);
+    return refreshed.status === "closed" ? null : refreshed;
   }
 
   async function recordClosure(session: VenueScene) {
@@ -180,7 +181,9 @@ export function createLiveScenes({
     if (session.status === "closed") throw conflict("That Scene has already ended.");
     if ((await readActive()).sessionId !== id) throw conflict("That Scene is not active.");
     if (session.arrival && !session.arrival.settled) throw conflict("Travel is settling. Refresh the Scene.");
-    return refreshZoneParticipants(session);
+    const refreshed = await refreshZoneParticipants(session);
+    if (refreshed.status === "closed") throw conflict("That Scene has already ended.");
+    return refreshed;
   }
 
   /** Only a deliberate client action updates this server-owned clock. */
@@ -215,6 +218,20 @@ export function createLiveScenes({
         await mutateVillageState((current) => completeVisitorIntroduction(current, session));
       return session;
     }
+    if (!findLocation(await readVillageState(), session.placeId)) {
+      if (hasVenueOperation(session.id)) return session;
+      let ended = session;
+      await withIdleSceneWork(session.id, async () => {
+        ended = await changeSession(session.id, (saved) => {
+          if (saved.placeId !== session.placeId || saved.status === "closed") return;
+          saved.status = "closed";
+          saved.endedAt = villageNow().toISOString();
+          saved.endReason = "inactivity";
+        });
+        if (ended.status === "closed") await clearActivePointer(ended.id, true);
+      });
+      return ended;
+    }
     if (session.pendingAccessClaim) {
       const settled = await withSceneWork(session.id, () => settleEntryInvitation(session));
       return refreshZoneParticipants(settled, completing, true);
@@ -233,8 +250,8 @@ export function createLiveScenes({
     }
     const village = sceneContinuityView(await readVillageState(), session),
       venue = findLocation(village, session.placeId);
-    if (!venue || session.status === "closed") return session;
-    if (!venue.access) throw conflict("That Place has no native access record.");
+    if (session.status === "closed") return session;
+    if (!venue?.access) throw conflict("That Place has no native access record.");
     if (session.sceneAttendance && !session.sceneAttendance.layout) {
       const captured = await changeSession(session.id, (state) => {
         if (state.sceneAttendance && !state.sceneAttendance.layout)
@@ -248,7 +265,7 @@ export function createLiveScenes({
       trespassZone &&
       evaluateZoneAccess(venue, trespassZone, "player", {
         ...sceneAccessContext(session, undefined, village.timeZone),
-        unavailable: zoneClosed(village, venue, trespassZone),
+        unavailable: zoneClosed(trespassZone),
         environment: village.narrative,
       }).allowed
     ) {
@@ -407,7 +424,7 @@ export function createLiveScenes({
         ...sceneAccessContext(scene, undefined, state.timeZone),
         accepting: true,
         permissionId,
-        unavailable: zoneClosed(state, venue, target),
+        unavailable: zoneClosed(target),
         environment: state.narrative,
       });
       const stillReachable =
@@ -469,14 +486,14 @@ export function createLiveScenes({
       (latest.operation && (latest.operation.status !== "complete" || latest.operation.error))
     )
       return;
-    const village = await readVillageState(),
+    const village = await readVillageState({ memories: true }),
       venue = findLocation(village, session.placeId);
     const zone = venue && resolveVenueZone(venue, source.id);
     const at = villageNow();
     const access = (state: typeof village, location: NonNullable<typeof venue>, area: NonNullable<typeof zone>) =>
       evaluateZoneAccess(location, area, "player", {
         ...sceneAccessContext(latest, new ZonedDate(at, state.timeZone || "UTC")),
-        unavailable: zoneClosed(state, location, area),
+        unavailable: zoneClosed(area),
         environment: state.narrative,
       }).allowed;
     if (
@@ -489,35 +506,36 @@ export function createLiveScenes({
     )
       return;
     const instant = at.toISOString();
-    const observed = captureZoneObservation(
-      venue,
-      zone,
-      observableRoomDescription(village, venue.id, zone.id, instant),
-    );
+    const observed = captureRoomObservation(village, venue, zone, instant);
     const place = village.worldPlaces.places[session.placeId];
     if (zone.seen && JSON.stringify(zone.observed) === JSON.stringify(observed) && (!place || place.visited)) return;
-    await mutateVillageState((state) => {
-      const current = findLocation(state, session.placeId),
-        target = current && resolveVenueZone(current, source.id);
-      if (
-        state.seed === session.villageSeed &&
-        state.setupAt === village.setupAt &&
-        current &&
-        target &&
-        access(state, current, target) &&
-        zonePictureContext(state, current, target, instant) === observed.context
-      ) {
-        target.seen = true;
-        target.observed = captureZoneObservation(current, target, observed.description);
-        const place = state.worldPlaces.places[session.placeId];
-        if (place && !place.visited) {
-          place.visited = true;
-          place.report = false;
-          place.revision++;
-          state.worldPlaces.revision++;
+    await mutateVillageState(
+      (state) => {
+        const current = findLocation(state, session.placeId),
+          target = current && resolveVenueZone(current, source.id);
+        const currentObservation = current && target && captureRoomObservation(state, current, target, instant);
+        if (
+          state.seed === session.villageSeed &&
+          state.setupAt === village.setupAt &&
+          current &&
+          target &&
+          currentObservation &&
+          access(state, current, target) &&
+          zoneObservationKey(currentObservation) === zoneObservationKey(observed)
+        ) {
+          target.seen = true;
+          target.observed = currentObservation;
+          const place = state.worldPlaces.places[session.placeId];
+          if (place && !place.visited) {
+            place.visited = true;
+            place.report = false;
+            place.revision++;
+            state.worldPlaces.revision++;
+          }
         }
-      }
-    });
+      },
+      { memories: true },
+    );
   }
 
   async function refreshLiveScene(session: VenueScene, firstAdmission: boolean): Promise<VenueScene> {
@@ -550,7 +568,12 @@ export function createLiveScenes({
     const currentMoment = moment(now);
     const previousAt = session.sceneAttendance?.capturedAt ?? session.startedAt;
     const previousMoment = moment(new Date(previousAt));
-    const { attendance, accompanying, departedIds, sameRoutine } = projectLiveAttendance(village, session, venue, now);
+    const { attendance, accompanying, departedIds, sameRoutine, doorwayContacts } = projectLiveAttendance(
+      village,
+      session,
+      venue,
+      now,
+    );
     const untouched = cardCharacters(village).filter(
       (person) =>
         !person.spriteManager &&
@@ -587,7 +610,8 @@ export function createLiveScenes({
       session.continuity &&
       Math.floor(Date.parse(session.continuity.capturedAt) / 60_000) === Math.floor(now.getTime() / 60_000) &&
       JSON.stringify(session.continuity.facts) === JSON.stringify(continuity.facts) &&
-      JSON.stringify(session.sceneAttendance?.occupants) === JSON.stringify(attendance.occupants)
+      JSON.stringify(session.sceneAttendance?.occupants) === JSON.stringify(attendance.occupants) &&
+      JSON.stringify(session.doorwayContacts ?? []) === JSON.stringify(doorwayContacts)
     )
       return session;
     return changeSession(session.id, (state) => {
@@ -611,7 +635,7 @@ export function createLiveScenes({
       state.departureDestinations = Object.fromEntries(
         Object.entries(state.departureDestinations ?? {}).filter(([id]) => departedIds.includes(id)),
       );
-      state.doorwayContacts = (state.doorwayContacts ?? []).filter((row) => sameRoutine(row.characterId));
+      state.doorwayContacts = doorwayContacts;
       // Let the access-exit path move the player before publishing any new occupancy.
       if (accessExits(state, village, venue).some((exit) => exit.actor === "player")) return;
       const people = sceneZoneOccupants(state, venue, requireSceneZoneId(state));

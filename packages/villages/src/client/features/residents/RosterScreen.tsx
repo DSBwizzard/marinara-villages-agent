@@ -17,10 +17,12 @@ export function RosterScreen({
   controller,
   selectedId,
   onDirectory,
+  warmPortraits,
 }: {
   controller: RosterScreenController;
   selectedId?: string;
   onDirectory?: () => Promise<boolean>;
+  warmPortraits?: boolean;
 }) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -151,6 +153,7 @@ export function RosterScreen({
                       key={person.characterId}
                       name={person.name}
                       portrait={portraits[person.characterId]}
+                      warmPortrait={warmPortraits}
                       selected={selectedId === person.characterId}
                       label={`Open ${person.name} profile`}
                       onOpen={() => openPerson({ actorId: person.characterId, returnTo: "menu" })}

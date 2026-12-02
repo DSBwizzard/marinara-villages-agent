@@ -213,15 +213,17 @@ await withBrowser(browser, async () => {
       .getByRole("button", { name: "Locations", exact: true })
       .click();
     const locations = page.locator('[data-desk="places"]');
+    const mobile = width <= 704;
     await expect(locations).toHaveAttribute("data-phase", "open");
     const locationSearch = locations.getByRole("searchbox", { name: "Search locations" });
-    await locationSearch.fill("Market");
-    await expect(locations.getByRole("button", { name: /^The Market/ })).toBeVisible();
+    if (!mobile) await locationSearch.fill("Market");
+    const market = locations.getByRole("button", { name: /^The Market/ });
+    await expect(market).toBeVisible();
     const toggleAgenda = () => (width < 600 ? chip.tap() : chip.click());
     await toggleAgenda();
     const agendaDetails = page.getByRole("region", { name: "Agenda preparation" });
     await expect(agendaDetails).toContainText("1 of 2 ready");
-    await expect(locationSearch).toBeVisible();
+    await expect(market).toBeVisible();
     await page.screenshot({ path: resolve(`.build-tmp/agenda-chip-locations-${width}.png`) });
     await toggleAgenda();
     await expect(agendaDetails).toBeHidden();
@@ -229,15 +231,28 @@ await withBrowser(browser, async () => {
     await expect(agendaDetails).toBeVisible();
     await chip.press("Escape");
     await expect(agendaDetails).toBeHidden();
-    await expect(locationSearch).toBeVisible();
-    await expect(locationSearch).toHaveValue("Market");
-    await locations.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
+    await expect(market).toBeVisible();
+    if (mobile) {
+      await locations
+        .getByRole("navigation", { name: "Village exploration" })
+        .getByRole("button", { name: "Map", exact: true })
+        .click();
+    } else {
+      await expect(locationSearch).toHaveValue("Market");
+      await locations.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
+    }
     await expect(locations).toHaveCount(0);
     const people = page.getByRole("button", { name: "People", exact: true });
     if (!(await people.isVisible())) await page.getByRole("button", { name: "More", exact: true }).click();
     await people.click();
     await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
-    const returnButton = page.getByRole("button", { name: /Return to village|← Village/, exact: true });
+    const menuNavigation = page.getByRole("navigation", {
+      name: mobile ? "Village exploration" : "Village navigation",
+      exact: true,
+    });
+    const returnButton = mobile
+      ? menuNavigation.getByRole("button", { name: "Map", exact: true })
+      : page.getByRole("button", { name: /Return to village|← Village/, exact: true });
     await expect(returnButton).toBeVisible();
     const menuChip = await chip.boundingBox();
     assert.ok(mapChip.x < 20, "the chip stays on the left on the Map");
@@ -246,8 +261,7 @@ await withBrowser(browser, async () => {
     await expect(page.getByText("1 of 2 ready", { exact: true })).toBeVisible();
     await returnButton.click({ trial: true });
     await page.screenshot({ path: resolve(`.build-tmp/agenda-chip-menu-${width}.png`) });
-    const menuNavigation = page.getByRole("navigation", { name: "Village navigation", exact: true });
-    await menuNavigation.getByRole("button", { name: "Projects", exact: true }).click({ trial: true });
+    await menuNavigation.getByRole("button", { name: "People", exact: true }).click({ trial: true });
     await page.keyboard.press("Escape");
     await expect(chip).toHaveAttribute("aria-expanded", "false");
     await expect(chip).toBeFocused();
@@ -264,8 +278,8 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "Agenda preparation needs attention" }).click({ timeout: 8000 });
     await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await returnButton.click({ trial: true });
-    await menuNavigation.getByRole("button", { name: "Projects", exact: true }).click({ trial: true });
-    await menuNavigation.getByRole("button", { name: "Settings", exact: true }).click();
+    await menuNavigation.getByRole("button", { name: "People", exact: true }).click({ trial: true });
+    await menuNavigation.getByRole("button", { name: mobile ? "More" : "Settings", exact: true }).click();
     delete agenda.failure;
     const sections = page.getByRole("combobox", { name: "Section", exact: true });
     if (width <= 700) await sections.selectOption("repair");
@@ -281,7 +295,9 @@ await withBrowser(browser, async () => {
     agenda.expired = true;
     const agendaWait = page.getByRole("dialog", { name: "Catching up..." });
     await expect(agendaWait).toContainText("Preparing today’s Agendas", { timeout: 8000 });
-    assert.ok(await page.locator('[inert] [aria-label="Village navigation"]').count());
+    assert.ok(
+      await page.locator(`[inert] [aria-label="${mobile ? "Village exploration" : "Village navigation"}"]`).count(),
+    );
     await page.keyboard.press("Escape");
     await expect(agendaWait).toBeVisible();
     await page.reload();

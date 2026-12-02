@@ -186,7 +186,7 @@ const target = z
           id: roomId,
           for: z.literal("room"),
           forgotten: z.boolean(),
-          forbidden: z.array(z.string().max(16000)),
+          forbidden: z.array(z.string().max(16000)).optional(),
           corrected: z.string().max(16000).optional(),
         })
         .strict(),

@@ -37,12 +37,13 @@ function readSceneContinuity(value: unknown): SceneContinuity | undefined {
     facts.seed !== raw.seed ||
     typeof raw.capturedAt !== "string" ||
     !Number.isFinite(Date.parse(raw.capturedAt)) ||
-    ["villagers", "venues", "residences", "projects"].some((key) => !Array.isArray(facts[key]))
+    ["villagers", "venues", "residences"].some((key) => !Array.isArray(facts[key]))
   )
     throw conflict("This saved Scene has an unsupported or invalid captured context. Its history is preserved.");
   const decoded = coerceVillageState(
     {
-      ...facts,
+      ...Object.fromEntries(sceneContinuityFields.map((key) => [key, facts[key]])),
+      worldPlaces: facts.worldPlaces,
       version: 20,
       setupAt: raw.setupAt,
       simulatedThrough: raw.capturedAt,
@@ -190,9 +191,6 @@ export function coerceSession(value: unknown): VenueScene {
       : {}),
     pendingRoomQuestions: Array.isArray(raw.pendingRoomQuestions)
       ? raw.pendingRoomQuestions.filter((value): value is string => typeof value === "string").slice(0, 8)
-      : [],
-    pendingProjectQuestions: Array.isArray(raw.pendingProjectQuestions)
-      ? raw.pendingProjectQuestions.filter((value): value is string => typeof value === "string").slice(0, 8)
       : [],
     pendingAccessClaim: asTrimmedString(raw.pendingAccessClaim) || undefined,
     accessPreviousZones: Object.fromEntries(

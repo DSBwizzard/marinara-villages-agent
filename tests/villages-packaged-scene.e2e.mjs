@@ -72,7 +72,7 @@ await withBrowser({ close: server.stop }, async () => {
       if (rejected === "json")
         return {
           finishReason: "stop",
-          content: '[unadmitted]: Private parser text.\n[keep]: {"text":"Private replacement"',
+          content: '[mara]: Private parser text.\n[keep]: {"text":"Private replacement"',
         };
       if (rejected === "format")
         return {
@@ -153,7 +153,7 @@ await withBrowser({ close: server.stop }, async () => {
         if (dropFailedResponse) {
           dropFailedResponse = false;
           assert.equal(response.statusCode, 502, response.body);
-          assert.equal(server.scene().submissions.at(-1)?.acceptance.status, "abandoned");
+          assert.equal(server.scene().submissions.at(-1)?.acceptance.status, "held");
           return abort(route);
         }
       }
@@ -182,9 +182,52 @@ await withBrowser({ close: server.stop }, async () => {
       assert(asideBox && mainBox && asideBox.y + asideBox.height <= mainBox.y);
     }
     await expect(composer).toBeVisible();
-    await composer.fill("Hello from browser");
+    const sayMode = page.getByRole("button", { name: "Say", exact: true });
+    const doMode = page.getByRole("button", { name: "Do", exact: true });
+    const modeLabels = composer.locator("[data-scene-mode]");
+    for (const toggle of [doMode, sayMode, doMode]) {
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      await expect(composer).toBeFocused();
+      await expect(modeLabels).toHaveCount(0);
+      assert.equal(
+        await composer.evaluate((el) => getComputedStyle(el, "::before").content),
+        `"${await toggle.textContent()}"`,
+      );
+      await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+    }
+    await page.keyboard.insertText("I put my bag down.");
+    await expect(modeLabels).toHaveCount(1);
+    await expect(modeLabels).toHaveAttribute("data-scene-mode", "do");
+    await composer.press("ControlOrMeta+A");
+    await composer.press("Backspace");
+    await sayMode.click();
+    await expect(modeLabels).toHaveCount(0);
+    await expect(composer).toBeFocused();
+    assert.equal(turns.length, 0);
+    const say = '"Hello from browser!" I hope she did not see the key.';
+    const attempt = 'I look at the "side door".';
+    const question = '"How are you doing?"';
+    const last = "I flop onto the couch.";
+    await composer.fill(say);
+    await expect(page.getByText("Spoken “Hello from browser!”", { exact: true })).toBeVisible();
+    await doMode.click();
+    await expect(composer).toBeFocused();
+    await page.keyboard.insertText(attempt);
+    await sayMode.click();
+    await page.keyboard.insertText(question);
+    await doMode.click();
+    await page.keyboard.insertText(last);
+    await expect(page.getByText("Spoken “Hello from browser!” “How are you doing?”", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => turns.length).toBe(1);
+    assert.equal(turns[0].input.message, [say, attempt, question, last].join("\n\n"));
+    assert.deepEqual(turns[0].input.composition, [
+      { kind: "say", end: say.length },
+      { kind: "do", end: say.length + attempt.length + 2 },
+      { kind: "say", end: say.length + attempt.length + question.length + 4 },
+      { kind: "do", end: turns[0].input.message.length },
+    ]);
     assert.equal(server.calls(), 1, "one combined GM response");
     const main = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === mainText);
     const aside = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === asideText);
@@ -239,24 +282,30 @@ await withBrowser({ close: server.stop }, async () => {
       const failedTurn = () => server.scene().submissions.find((row) => row.id === failed);
       assert.equal(turns.at(-1).response.statusCode, 502);
       assert.notEqual(failedTurn()?.acceptance.status, "applied");
-      assert.equal(failedTurn()?.narration, undefined);
-      await expect(composer).toHaveValue(original);
+      if (failedTurn()) {
+        assert.equal(failedTurn().acceptance.status, "held");
+        assert.ok(
+          failedTurn().narration?.responseDigest,
+          "a held reply retains the exact response in private recovery",
+        );
+      }
+      await expect(composer).toHaveText(original);
       const chip = page.getByRole("button", { name: /^\d+ Scene errors?$/ });
       await expect(chip).toHaveCount(1);
       await expect(chip).toHaveAccessibleName("1 Scene error");
       if (edit) {
         await chip.click();
         await expect(page.getByRole("button", { name: "Replay", exact: true })).toHaveCount(0);
-        await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
         await page.getByRole("button", { name: "Copy error report", exact: true }).click();
         await expect(page.getByText("Error report copied.")).toBeVisible();
         const report = await page.evaluate(() => window.sceneReport);
         assert.match(report, /Server build: [a-f0-9]{16}/);
         assert.match(report, /Result: HTTP 502/);
-        assert.match(report, /Cause: invalid_reply\nPhase: reply validation/);
+        assert.match(report, /Phase: reply validation/);
         assert.match(report, /Validator: invalid_type at source \(expected array\)/);
         assert.match(report, /parse complete.*finish stop.*token output limit/);
-        assert.doesNotMatch(report, /reply held|writing-completion/);
+        assert.match(report, /Saved request: reply held, last checkpoint writing-completion/);
         assert(!report.includes(failed));
         assert.doesNotMatch(
           report,
@@ -279,7 +328,7 @@ await withBrowser({ close: server.stop }, async () => {
           return composer.isVisible();
         })
         .toBe(true);
-      await expect(composer).toHaveValue("");
+      await expect(composer).toHaveText("");
     }
     assert.equal(server.calls(), 3, "each deliberate replacement makes one request");
     const receipt = await server.app.inject({
@@ -305,25 +354,25 @@ await withBrowser({ close: server.stop }, async () => {
     assert.match(report, /Cause: A line can be at most 4000 characters\./);
     assert.match(report, /Stage: input validation, before model dispatch/);
     assert.doesNotMatch(report, /Private story text|The Mill|Mara|Original error|Scene ID/);
-    await expect(composer).toHaveValue(oversized);
+    await expect(composer).toHaveText(oversized);
     assert.equal(server.calls(), 3, "the repeatable error occurs before buying another reply");
     await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
     await composer.fill("I knock the cup to the floor.");
     rejectFirstReply = "continuity";
     dropFailedResponse = true;
     await send.click();
-    await expect(composer).toHaveValue("I knock the cup to the floor.");
+    await expect(composer).toHaveText("I knock the cup to the floor.");
     await expect(send).toBeEnabled();
     const chip = page.getByRole("button", { name: /^\d+ Scene errors?$/ });
     await expect(chip).toHaveAccessibleName("1 Scene error");
     await chip.click();
-    await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Copy error report", exact: true }).click();
     await expect(page.getByText("Error report copied.")).toBeVisible();
     const droppedReport = await page.evaluate(() => window.sceneReport);
     assert.match(droppedReport, /Result: No HTTP response, NETWORK_ERROR/);
     assert.match(droppedReport, /Validator: room_target_in_actor_memory at for/);
-    assert.doesNotMatch(droppedReport, /reply held|writing-completion/);
+    assert.match(droppedReport, /Saved request: reply held/);
     assert(!droppedReport.includes(turns.at(-1).input.submissionId));
     assert.doesNotMatch(droppedReport, /Private |private-attitude-id|knock the cup|Mara|The Mill/i);
     await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
@@ -337,14 +386,14 @@ await withBrowser({ close: server.stop }, async () => {
     assert.equal(malformed.response.statusCode, 502);
     assert.equal(malformed.response.json().sceneFailure.failureCause, "invalid_reply");
     assert.equal(server.scene().operation.failure.responseDiagnostics.parseStatus, "invalid");
-    assert.doesNotMatch(JSON.stringify(server.scene().operation), /Private parser text|Private replacement/);
-    await expect(composer).toHaveValue(draft);
+    assert.doesNotMatch(malformed.response.body, /Private parser text|Private replacement/);
+    await expect(composer).toHaveText(draft);
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
-    await expect(composer).toHaveValue(draft);
+    await expect(composer).toHaveText(draft);
     await expect(chip).toHaveAccessibleName("1 Scene error");
     await chip.click();
-    await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Copy error report", exact: true }).click();
     await expect(page.getByText("Error report copied.")).toBeVisible();
     const parserReport = await page.evaluate(() => window.sceneReport);
@@ -378,23 +427,15 @@ await withBrowser({ close: server.stop }, async () => {
     await expect(page.getByText("Couldn’t show the expression.", { exact: true })).toBeInViewport();
     assert.equal(turns.length, beforeReload, "Reload never purchases an optional effect again");
     await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
-    await composer.fill("The bay opens at sunrise.");
+    await expect(page.getByLabel("Whisper a reminder", { exact: true })).toHaveCount(0);
+    await composer.fill('"The bay opens at sunrise."');
     rejectFirstReply = "json";
-    await page.getByLabel("Whisper a reminder", { exact: true }).click();
-    await page.getByRole("button", { name: "Remind Mara", exact: true }).click();
-    await expect.poll(() => turns.at(-1).input.rememberFor).toBe("mara");
-    await expect(composer).toHaveValue("The bay opens at sunrise.");
+    await send.click();
+    await expect(composer).toHaveText('"The bay opens at sunrise."');
     await composer.fill("Good morning again.");
     await send.click();
     await expect.poll(() => turns.at(-1).input.message).toBe("Good morning again.");
-    assert.equal(turns.at(-1).input.rememberFor, undefined, "An edited draft can be sent as ordinary dialogue");
-    await expect(composer).toHaveValue("");
-    await composer.fill("Winter tea is at noon.");
-    await page.getByLabel("Whisper a reminder", { exact: true }).click();
-    await page.getByRole("button", { name: "Remind Mara", exact: true }).click();
-    await expect.poll(() => server.scene().submissions.at(-1)?.rememberFor).toBe("mara");
-    await expect.poll(() => server.scene().submissions.at(-1)?.acceptance.status).toBe("applied");
-    assert.equal(server.scene().lines.at(-1)?.kind, "whisper");
+    await expect(composer).toHaveText("");
     await composer.fill("A private fixture line.");
     const beforeWarning = completionRequests;
     rejectFirstReply = "optional-continuity";

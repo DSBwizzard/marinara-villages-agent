@@ -1,5 +1,7 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArtworkImage } from "../../shared/ArtworkImage.js";
+import { VillageIcon } from "../../shared/VillageIcon.js";
 import type {
   PlaceDetail,
   PlaceDirectory,
@@ -22,14 +24,17 @@ const kinds = [
   ["venues", "Venues"],
   ["other", "Other locations"],
 ] as const;
+const venuesPerPage = 4;
 
 export function PlacesDirectory({
   snapshot,
   mapId,
   search,
   onSearch,
-  focusSearch,
+  mobile = false,
+  night = false,
   inScene,
+  onReturnToScene,
   onMap,
   onLocation,
 }: {
@@ -37,8 +42,10 @@ export function PlacesDirectory({
   mapId: string;
   search: string;
   onSearch(value: string): void;
-  focusSearch: boolean;
+  mobile?: boolean;
+  night?: boolean;
   inScene: boolean;
+  onReturnToScene?(): void;
   onMap(mapId: string): void;
   onLocation(place: VillageVenue): void;
 }) {
@@ -48,19 +55,56 @@ export function PlacesDirectory({
   const owner = lifetime.current;
   const [kind, setKind] = useState<PlaceKind>("all");
   const [filterMap, setFilterMap] = useState("");
-  const [cursor, setCursor] = useState("");
+  const [paging, setPaging] = useState({ view: "", scope: "", cursor: "" });
   const [result, setResult] = useState<{ key: string; page: PlaceDirectory } | null>(null);
   const [error, setError] = useState("");
   const [exploreError, setExploreError] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
   const [intent, setIntent] = useState("");
   const [noNewPlace, setNoNewPlace] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const key = JSON.stringify([snapshot.worldScope, search, filterMap, kind, cursor]);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [phoneView, setPhoneView] = useState<"venues" | "other" | "explore">("venues");
+  const browsePosition = useRef<{ mapId: string; cursor: string; top: number } | null>(null);
+  const view = mobile ? phoneView : "desktop";
+  const query = view === "desktop" ? search : "";
+  const scope = view === "desktop" ? filterMap : view === "venues" ? mapId : "";
+  const category = view === "other" ? "other" : kind;
+  const cursor = paging.view === view && paging.scope === scope ? paging.cursor : "";
+  const mapName = snapshot.settings.maps.find((map) => map.id === mapId)?.name;
+  const key = JSON.stringify([snapshot.worldScope, view, query, scope, category, cursor]);
   const page = result?.key === key ? result.page : null;
+  const venues = useMemo(
+    () =>
+      mobile
+        ? snapshot.settings.venues
+            .filter((venue) => !mapId || venue.presentation.mapId === mapId)
+            .sort(
+              (a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.id.localeCompare(b.id, "en"),
+            )
+        : [],
+    [mobile, snapshot.settings.venues, mapId],
+  );
+  const venueCursor =
+    view === "venues" ? cursor : browsePosition.current?.mapId === mapId ? browsePosition.current.cursor : "";
+  const venueOffset = Math.min(
+    Number(venueCursor),
+    Math.max(0, Math.ceil(venues.length / venuesPerPage) - 1) * venuesPerPage,
+  );
+  const pagination =
+    view === "venues"
+      ? {
+          total: venues.length,
+          offset: venueOffset,
+          count: Math.min(venuesPerPage, venues.length - venueOffset),
+          previousCursor: venueOffset > 0 ? String(venueOffset - venuesPerPage) : null,
+          nextCursor: venueOffset + venuesPerPage < venues.length ? String(venueOffset + venuesPerPage) : null,
+        }
+      : page && { ...page, count: page.items.length };
   useEffect(() => {
     owner.mounted = true;
     return () => {
@@ -71,19 +115,19 @@ export function PlacesDirectory({
   useEffect(() => {
     owner.navigation++;
   }, [active, key, owner]);
+  useLayoutEffect(() => {
+    if (view !== "venues" || !browsePosition.current) return;
+    if (browsePosition.current.mapId === mapId) scroll.current?.scrollTo({ top: browsePosition.current.top });
+    browsePosition.current = null;
+  }, [view, mapId]);
   useEffect(() => {
-    if (!active || !focusSearch) return;
-    const frame = requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }));
-    return () => cancelAnimationFrame(frame);
-  }, [active, focusSearch]);
-  useEffect(() => {
-    if (!active) return;
+    if (!active || view === "explore" || view === "venues") return;
     let current = true;
     const abort = new AbortController();
     setLoading(true);
     const timer = setTimeout(() => {
       void request<PlaceDirectory>(
-        "/places?" + new URLSearchParams({ query: search, mapId: filterMap, kind, cursor, limit: "50" }),
+        "/places?" + new URLSearchParams({ query, mapId: scope, kind: category, cursor, limit: "50" }),
         { signal: abort.signal },
       )
         .then((value) => {
@@ -104,14 +148,24 @@ export function PlacesDirectory({
       clearTimeout(timer);
       abort.abort();
     };
-  }, [active, search, filterMap, kind, cursor, key, refresh]);
+  }, [active, view, query, scope, category, cursor, key, refresh]);
   const firstPage = () => {
-    setCursor("");
+    setPaging({ view, scope, cursor: "" });
     if (scroll.current) scroll.current.scrollTop = 0;
+  };
+  const enterPhoneView = (next: typeof phoneView) => {
+    if (view === "venues") browsePosition.current = { mapId, cursor, top: scroll.current?.scrollTop ?? 0 };
+    setPhoneView(next);
+    setError("");
+    setExploreError("");
+    const restore = next === "venues" && browsePosition.current?.mapId === mapId ? browsePosition.current : null;
+    setPaging({ view: next, scope: next === "venues" ? mapId : "", cursor: restore?.cursor ?? "" });
+    scroll.current?.scrollTo({ top: 0 });
+    requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
   };
   const turnPage = (value: string | null) => {
     if (value === null) return;
-    setCursor(value);
+    setPaging({ view, scope, cursor: value });
     if (scroll.current) scroll.current.scrollTop = 0;
   };
   const select = async (place: PlaceSummary) => {
@@ -152,7 +206,7 @@ export function PlacesDirectory({
         body: JSON.stringify({
           worldScope: snapshot.worldScope,
           requestId: createVillagesClientId(),
-          mapId: filterMap || mapId,
+          mapId: scope || mapId,
           intent,
         }),
       });
@@ -194,161 +248,309 @@ export function PlacesDirectory({
       if (owner.mounted) setBusy(false);
     }
   };
+  const searchInput = (
+    <label className={P + "-locations-search"}>
+      <span className={P + "-sr-only"}>Search locations</span>
+      <StorybookSearchIcon />
+      <input
+        autoComplete="off"
+        type="search"
+        data-skip-focus-restore
+        maxLength={200}
+        value={search}
+        onChange={(event) => {
+          onSearch(event.target.value);
+          firstPage();
+        }}
+        placeholder="Search known locations"
+      />
+    </label>
+  );
+  const discoverForm = (
+    <form
+      className={P + "-locations-discover"}
+      autoComplete="off"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void explore();
+      }}
+    >
+      <label htmlFor={P + "-location-intent"}>{mobile ? "New location" : "Discover somewhere new"}</label>
+      <div>
+        <input
+          id={P + "-location-intent"}
+          autoComplete="off"
+          value={intent}
+          maxLength={1000}
+          onChange={(event) => setIntent(event.target.value)}
+          placeholder="New location (optional)"
+        />
+        <button disabled={busy}>Explore</button>
+      </div>
+    </form>
+  );
+  const pageControls = pagination && (pagination.previousCursor || pagination.nextCursor) && (
+    <>
+      <span>{`${pagination.offset + 1}–${pagination.offset + pagination.count} of ${pagination.total}`}</span>
+      <div>
+        <button
+          type="button"
+          disabled={(view !== "venues" && loading) || !pagination.previousCursor}
+          onClick={() => turnPage(pagination.previousCursor)}
+        >
+          Previous
+        </button>
+        <button
+          type="button"
+          disabled={(view !== "venues" && loading) || !pagination.nextCursor}
+          onClick={() => turnPage(pagination.nextCursor)}
+        >
+          Next <span aria-hidden="true">→</span>
+        </button>
+      </div>
+    </>
+  );
+  const returnFromPhoneView = () => enterPhoneView("venues");
   return (
     <section
       className={P + "-locations-directory"}
+      data-view={view}
       aria-label="Locations directory"
       onKeyDown={(event) => {
-        if (!inScene && event.key === "Escape") {
+        if (event.key !== "Escape") return;
+        if (mobile && view !== "venues") {
+          event.preventDefault();
           event.stopPropagation();
-          onMap(filterMap);
+          returnFromPhoneView();
+        } else if (mobile && inScene) {
+          event.stopPropagation();
+          onReturnToScene?.();
+        } else if (!inScene) {
+          event.stopPropagation();
+          if (discoverOpen) setDiscoverOpen(false);
+          else if (filtersOpen) setFiltersOpen(false);
+          else onMap(scope);
         }
       }}
     >
       <style>{LOCATIONS_DIRECTORY_STYLES}</style>
-      <div ref={scroll} className={P + "-locations-scroll"}>
-        <header className={P + "-locations-header"}>
-          <StorybookHeading>Locations</StorybookHeading>
-          <button type="button" className={P + "-locations-map"} onClick={() => onMap(filterMap)}>
-            <MapIcon name="map" />
-            Map
-          </button>
+      {mobile && (
+        <header className={P + "-locations-phone-header"}>
+          {view === "venues" ? (
+            <StorybookHeading ref={heading} tabIndex={-1}>
+              Locations
+            </StorybookHeading>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={P + "-locations-back"}
+                aria-label="Back to Locations"
+                onClick={returnFromPhoneView}
+              >
+                ←
+              </button>
+              <h1 ref={heading} tabIndex={-1}>
+                {view === "explore" ? "Explore somewhere new" : "Other locations"}
+              </h1>
+            </>
+          )}
         </header>
-        <label className={P + "-locations-map-filter"}>
-          <span className={P + "-sr-only"}>Filter by map</span>
-          <select
-            value={filterMap}
-            onChange={(event) => {
-              setFilterMap(event.target.value);
-              firstPage();
-            }}
-          >
-            <option value="">All maps</option>
-            {snapshot.settings.maps.map((map) => (
-              <option key={map.id} value={map.id}>
-                {map.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={P + "-locations-search"}>
-          <span className={P + "-sr-only"}>Search locations</span>
-          <StorybookSearchIcon />
-          <input
-            ref={searchRef}
-            autoComplete="off"
-            type="search"
-            maxLength={200}
-            value={search}
-            onChange={(event) => {
-              onSearch(event.target.value);
-              firstPage();
-            }}
-            placeholder="Search known locations"
-          />
-        </label>
-        <nav className={P + "-locations-filters"} aria-label="Location categories">
-          {kinds.map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={kind === value}
-              onClick={() => {
-                setKind(value);
-                firstPage();
-              }}
-            >
-              <span>{label}</span>
-              {value !== "all" ? <small>{page?.counts[value] ?? "…"}</small> : null}
-            </button>
-          ))}
-        </nav>
-        <form
-          className={P + "-locations-discover"}
-          autoComplete="off"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void explore();
-          }}
-        >
-          <label htmlFor={P + "-location-intent"}>Discover somewhere new</label>
-          <div>
-            <input
-              id={P + "-location-intent"}
-              autoComplete="off"
-              value={intent}
-              maxLength={1000}
-              onChange={(event) => setIntent(event.target.value)}
-              placeholder="New location (optional)"
-            />
-            <button disabled={busy}>Explore</button>
-          </div>
-        </form>
+      )}
+      <div ref={scroll} className={P + "-locations-scroll"}>
+        {!mobile && (
+          <>
+            <header className={P + "-locations-header"}>
+              <StorybookHeading>Locations</StorybookHeading>
+              <button type="button" className={P + "-locations-map"} onClick={() => onMap(filterMap)}>
+                <MapIcon name="map" />
+                Map
+              </button>
+            </header>
+            <div className={P + "-locations-toolbar"}>
+              {searchInput}
+              <button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>
+                Filters{(filterMap || kind !== "all") && " (" + (Number(!!filterMap) + Number(kind !== "all")) + ")"}
+              </button>
+            </div>
+            {filtersOpen && (
+              <>
+                <label className={P + "-locations-map-filter"}>
+                  <span className={P + "-sr-only"}>Filter by map</span>
+                  <select
+                    value={filterMap}
+                    onChange={(event) => {
+                      setFilterMap(event.target.value);
+                      firstPage();
+                    }}
+                  >
+                    <option value="">All maps</option>
+                    {snapshot.settings.maps.map((map) => (
+                      <option key={map.id} value={map.id}>
+                        {map.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <nav className={P + "-locations-filters"} aria-label="Location categories">
+                  {kinds.map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={kind === value}
+                      onClick={() => {
+                        setKind(value);
+                        firstPage();
+                      }}
+                    >
+                      <span>{label}</span>
+                      {value !== "all" ? <small>{page?.counts[value] ?? "…"}</small> : null}
+                    </button>
+                  ))}
+                </nav>
+              </>
+            )}
+          </>
+        )}
+        {view === "explore" || (!mobile && discoverOpen) ? discoverForm : null}
         {busy ? <p role="status">Exploring…</p> : null}
         {noNewPlace ? <p role="status">No new location found.</p> : null}
         {exploreError || error ? <ErrorNotice action="navigate" message={exploreError || error} /> : null}
-        {!page && loading ? <p role="status">Loading…</p> : null}
-        {page && page.total === 0 ? (
-          <p role="status">{search || filterMap || kind !== "all" ? "No matching locations." : "No locations yet."}</p>
+        {view !== "venues" && !page && loading ? <p role="status">Loading…</p> : null}
+        {page && page.total === 0 && view !== "venues" ? (
+          <p role="status">
+            {query || scope || (view === "desktop" && kind !== "all") ? "No matching locations." : "No locations yet."}
+          </p>
         ) : null}
-        {([true, false] as const).map((venue) => {
-          const items = page?.items.filter((place) => place.venue === venue) ?? [];
-          if (!items.length) return null;
-          return (
-            <section
-              className={P + "-locations-group"}
-              key={String(venue)}
-              aria-label={venue ? "Village Venues" : "Other locations"}
-            >
-              <header>
-                <h2>{venue ? "Village Venues" : "Other locations"}</h2>
-                <small>A–Z</small>
-              </header>
-              <ul>
-                {items.map((place) => (
-                  <li key={place.id}>
-                    <LocationDirectoryRow
-                      id={place.id}
-                      name={place.name}
-                      mapName={snapshot.settings.maps.find((map) => map.id === place.mapId)?.name}
-                      venue={place.venue}
-                      report={place.report}
-                      visited={place.visited}
-                      disabled={busy}
-                      onOpen={() => void select(place)}
-                    />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          );
-        })}
+
+        {mobile && (
+          <section
+            className={P + "-locations-group"}
+            aria-label={mapName || "Venues"}
+            data-tiles
+            hidden={view !== "venues"}
+          >
+            <header>
+              <h2>{mapName || "Venues"}</h2>
+            </header>
+            {venues.length === 0 && <p role="status">No Venues here yet.</p>}
+            {[venueOffset, venueOffset + venuesPerPage, venueOffset - venuesPerPage]
+              .filter((offset) => offset >= 0 && offset < venues.length)
+              .map((offset) => (
+                <ul key={offset} hidden={offset !== venueOffset}>
+                  {venues.slice(offset, offset + venuesPerPage).map((venue) => (
+                    <li key={venue.id}>
+                      <VenueTile
+                        venue={venue}
+                        night={night}
+                        eager={active && view === "venues"}
+                        disabled={busy}
+                        onOpen={() => onLocation(venue)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              ))}
+          </section>
+        )}
+        {view !== "venues" &&
+          ([true, false] as const).map((venue) => {
+            const items = page?.items.filter((place) => place.venue === venue) ?? [];
+            if (!items.length) return null;
+            const label = venue ? "Village Venues" : "Other locations";
+            return (
+              <section className={P + "-locations-group"} key={String(venue)} aria-label={label}>
+                {view === "desktop" && (
+                  <header>
+                    <h2>{label}</h2>
+                    <small>A–Z</small>
+                  </header>
+                )}
+                <ul>
+                  {items.map((place) => (
+                    <li key={place.id}>
+                      <LocationDirectoryRow
+                        id={place.id}
+                        name={place.name}
+                        mapName={
+                          !scope && snapshot.settings.maps.length > 1
+                            ? snapshot.settings.maps.find((map) => map.id === place.mapId)?.name
+                            : undefined
+                        }
+                        venue={place.venue}
+                        report={place.report}
+                        visited={place.visited}
+                        disabled={busy}
+                        onOpen={() => void select(place)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
+
+        {mobile && pageControls && <footer className={P + "-locations-pagination"}>{pageControls}</footer>}
+        {view === "venues" && (
+          <div className={P + "-locations-links"}>
+            <button type="button" onClick={() => enterPhoneView("other")}>
+              Other locations <span aria-hidden="true">›</span>
+            </button>
+            <button type="button" onClick={() => enterPhoneView("explore")}>
+              Explore somewhere new <span aria-hidden="true">›</span>
+            </button>
+          </div>
+        )}
       </div>
-      <footer className={P + "-locations-pagination"} aria-label="Location pages">
-        <span>
-          {page
-            ? page.total
-              ? `${page.offset + 1}–${page.offset + page.items.length} of ${page.total}`
-              : "0 results"
-            : "Loading…"}
-        </span>
-        <div>
+      {mobile && inScene && (
+        <button type="button" className={P + "-locations-scene-return"} onClick={onReturnToScene}>
+          Return to Scene
+        </button>
+      )}
+      {!mobile && (
+        <footer className={P + "-locations-pagination"}>
           <button
             type="button"
-            disabled={loading || !page?.previousCursor}
-            onClick={() => turnPage(page?.previousCursor ?? null)}
+            aria-expanded={discoverOpen}
+            onClick={() => {
+              setDiscoverOpen(!discoverOpen);
+              if (!discoverOpen) scroll.current?.scrollTo({ top: 0 });
+            }}
           >
-            Previous
+            Explore somewhere new
           </button>
-          <button
-            type="button"
-            disabled={loading || !page?.nextCursor}
-            onClick={() => turnPage(page?.nextCursor ?? null)}
-          >
-            Next <span aria-hidden="true">→</span>
-          </button>
-        </div>
-      </footer>
+          {pageControls}
+        </footer>
+      )}
     </section>
+  );
+}
+
+function VenueTile({
+  venue,
+  night,
+  eager,
+  disabled,
+  onOpen,
+}: {
+  venue: VillageVenue;
+  night: boolean;
+  eager: boolean;
+  disabled: boolean;
+  onOpen(): void;
+}) {
+  const { id, name } = venue;
+  const entrance = venue.zones?.find((zone) => zone.kind === "exterior");
+  const image =
+    (night && entrance?.dayNight ? entrance.nightImage : undefined) ??
+    (entrance?.image === undefined ? venue.presentation.image : entrance.image);
+  return (
+    <button type="button" data-exploration-row={id} aria-label={name + ", Venue"} disabled={disabled} onClick={onOpen}>
+      <span className={P + "-locations-tile-art"} aria-hidden="true">
+        <VillageIcon name="places" />
+        {image?.url && <ArtworkImage src={image.url} alt="" tile eager={eager} />}
+      </span>
+      <strong>{name}</strong>
+    </button>
   );
 }

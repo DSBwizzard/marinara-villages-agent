@@ -106,7 +106,7 @@ export function returnCatchupOpportunities(
           continue;
         }
         const venue = captured.venues.find((row) => row.id === block.venueId);
-        if (!venue || venue.constructionStatus === "worksite") {
+        if (!venue) {
           omissions.add("Some scheduled Venues were unavailable.");
           continue;
         }

@@ -13,7 +13,6 @@ export function useScenesOpenMenu(ports: {
     React.SetStateAction<"home" | "menu" | "setup" | "preparing" | "venue" | "room" | "person">
   >;
   setSettingsError: React.Dispatch<React.SetStateAction<string>>;
-  setSiteProjectId: React.Dispatch<React.SetStateAction<string>>;
   openSettings: () => void;
 }) {
   const {
@@ -26,13 +25,11 @@ export function useScenesOpenMenu(ports: {
     setMenuPage,
     setScreen,
     setSettingsError,
-    setSiteProjectId,
     openSettings,
   } = ports;
   return useCallback(
     (tab: MenuPage) => {
       setFocusedRequestId("");
-      if (tab === "projects") setSiteProjectId("");
       setSettingsError("");
       if (tab === "village") void loadLorebooks();
       if (tab === "progress" && debugDiscardEnabled) void loadProgressDebug();
@@ -44,7 +41,6 @@ export function useScenesOpenMenu(ports: {
     },
     [
       setFocusedRequestId,
-      setSiteProjectId,
       setSettingsError,
       loadLorebooks,
       loadProgressDebug,

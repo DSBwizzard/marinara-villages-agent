@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
-import { fixture as projectFixture } from "./fixtures/villages-projects.fixture.js";
+import { fixture as residentWorldFixture } from "./fixtures/villages-resident-world.fixture.js";
 import { sceneHistoryFixture } from "./helpers/scene-history-store.fixture.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { createVillageStateService } from "../packages/villages/src/server/features/world/village-state-service.js";
@@ -17,7 +17,7 @@ import { villageWorldScope } from "../packages/villages/src/server/domain/rules/
 import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
 
 function configure(world: VillageState, now: string) {
-  world.maps = structuredClone(projectFixture().state().maps);
+  world.maps = structuredClone(residentWorldFixture().state().maps);
   world.venues[0].presentation.mapId = world.maps[0].id;
   world.venues[0].access!.managerIds = ["player"];
   const place = establishPlace(

@@ -27,7 +27,7 @@ const areas = [
   ["people", "People", "people"],
   ["places", "Locations", "places"],
   ["world", "World", "world"],
-  ["progress", "Recover work", "projects"],
+  ["progress", "Recover work", "settings"],
   ["history", "Repair history", "details"],
 ] as const satisfies readonly (readonly [string, string, VillageIconName])[];
 const personSections: [RepairPersonSection, string][] = [
@@ -407,14 +407,14 @@ export function RepairPage({
         ["access", "Access & hours", "access"],
         ["connections", "Connections", "compass"],
         ["artwork", "Artwork", "artwork"],
-        ["conditions", "Conditions", "projects"],
+        ["conditions", "Conditions", "settings"],
       ]
     : [
         ["details", "Details", "details"],
         ...(location?.icon === "venue" ? ([["people", "People & roles", "people"]] as typeof placeSections) : []),
         ["zones", "Zones", "zone"],
         ["access", "Access & hours", "access"],
-        ["conditions", "Conditions", "projects"],
+        ["conditions", "Conditions", "settings"],
         ["artwork", "Artwork", "artwork"],
       ];
   const placeNotebook = !!targetPlace && c.view !== "review";

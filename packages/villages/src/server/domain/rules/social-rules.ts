@@ -12,7 +12,7 @@ import { agendaBlocksFor, agendaDateKey } from "./agenda-week.js";
 import { evaluateZoneAccess } from "./venue-access.js";
 import { resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { routineRevision, routineRevisionMatches } from "./wish-policy.js";
-import { projectAgendaReservations } from "./project-focus.js";
+import { refreshAgendaReservations } from "./agenda-reservations.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { latestRelationshipScores, relationshipKey } from "./continuity.js";
 import { retainNativeFact } from "./native-continuity.js";
@@ -46,7 +46,7 @@ export function canEnter(
     !!zone &&
     evaluateZoneAccess(venue, zone, actorId, {
       at,
-      unavailable: zoneClosed(village, venue, zone),
+      unavailable: zoneClosed(zone),
       environment: village.narrative,
     }).allowed
   );
@@ -100,7 +100,7 @@ export function socialPlanValid(
       agenda: resident.agenda ? { ...resident.agenda } : null,
     })),
   };
-  projectAgendaReservations(projected);
+  refreshAgendaReservations(projected);
   return (
     zoneActivityFits(
       projected,
@@ -154,7 +154,7 @@ export function socialPlanCandidates(
       agenda: resident.agenda ? { ...resident.agenda } : null,
     })),
   };
-  projectAgendaReservations(projected);
+  refreshAgendaReservations(projected);
   const minute = now.getHours() * 60 + now.getMinutes(),
     result: SocialPlan[] = [];
   const residents = projected.villagers.filter(
@@ -314,7 +314,7 @@ export function acceptSocialPlan(
     { ...structuredClone(plan), ...(wishId ? { wishId } : {}) },
   ];
   village.residentPlans.selectedDate = plan.dateKey;
-  projectAgendaReservations(village);
+  refreshAgendaReservations(village);
 }
 
 /** The schedule can establish attendance, never a conversation or fulfillment. */
@@ -384,7 +384,7 @@ export function settleElapsedMeetups(
       continue;
     }
     const source = { ...state, ...structuredClone(departure.world) };
-    projectAgendaReservations(source);
+    refreshAgendaReservations(source);
     const positions = villagePresence(source, at.getHours() * 60 + at.getMinutes(), at);
     if (
       socialContinuationValid(source, plan.id, saved, at) &&
@@ -416,5 +416,5 @@ export function completeSocialPlan(
     "accepted encounter changed its required free-time plan",
   );
   plan.status = "completed";
-  projectAgendaReservations(village);
+  refreshAgendaReservations(village);
 }

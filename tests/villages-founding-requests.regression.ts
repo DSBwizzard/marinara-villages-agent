@@ -93,7 +93,10 @@ assert.deepEqual(restIntent[1], starter[1]);
 for (const task of ["routine", "wish"] as const) {
   const content = String(foundingRequestMessages(scoped, task)[1].content),
     data = JSON.parse(content);
-  assert.deepEqual(data.circumstances, { worldFacts: ["The river is rising."], worldRules: "No overnight ferries." });
+  assert.deepEqual(data.circumstances, {
+    worldFacts: task === "wish" ? ["The river is rising."] : [],
+    worldRules: "No overnight ferries.",
+  });
   assert.equal(data.places[0].form, "Station building");
   assert.doesNotMatch(content, /retired.*prose/);
 }
@@ -280,4 +283,4 @@ assert.equal(
 
 const freshOpening = foundingRequestMessages({ ...context }, "routine");
 assert.doesNotMatch(freshOpening[0].content as string, /oversees major changes/);
-assert.match(freshOpening[0].content as string, /explicit choice/);
+assert.match(freshOpening[0].content as string, /never invent player words, decisions/i);

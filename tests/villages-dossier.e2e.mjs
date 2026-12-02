@@ -45,7 +45,8 @@ await withBrowser(browser, async () => {
     const closePeople = async () => {
       await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
       await page
-        .getByRole("navigation", { name: "Village navigation", exact: true })
+        .getByRole("dialog", { name: "People", exact: true })
+        .getByRole("navigation", { name: /^(?:Village navigation|Village exploration)$/ })
         .getByRole("button", { name: "People", exact: true })
         .focus();
       await page.keyboard.press("Escape");
@@ -701,7 +702,7 @@ await withBrowser(browser, async () => {
       await visitorProfile.getByRole("button", { name: "Write a letter", exact: true }).click();
       const visitorMail = page.getByRole("dialog", { name: "Mailbox", exact: true });
       await expect(visitorMail.getByRole("combobox", { name: "Recipient", exact: true })).toHaveValue("river-visitor");
-      const backToLetters = visitorMail.getByRole("button", { name: /Back to letters/ });
+      const backToLetters = visitorMail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ });
       if (await backToLetters.isVisible()) await backToLetters.click();
       else await visitorMail.getByRole("button", { name: "Inbox", exact: true }).click();
       await visitorMail.getByRole("button", { name: "Close Mailbox", exact: true }).click();
@@ -729,11 +730,14 @@ await withBrowser(browser, async () => {
     await expect(selector.getByRole("button", { name: /^Open .* profile$/ })).toHaveCount(1);
     await search.fill("");
     await selector.getByRole("button", { name: "Open Mara profile" }).click();
-    assert.deepEqual(
-      await page.locator(`.${P}-people-layout`).boundingBox(),
-      bookBox,
-      "Opening a profile keeps the People workspace in place",
-    );
+    const profileBox = await page.locator(`.${P}-people-layout`).boundingBox();
+    if (width > 704) {
+      assert.deepEqual(profileBox, bookBox, "Opening a profile keeps the desktop People workspace in place");
+    } else {
+      assert.equal(profileBox.x, bookBox.x);
+      assert.equal(profileBox.width, bookBox.width);
+      assert.ok(profileBox.y + profileBox.height <= height, "The phone profile fits below its navigation");
+    }
     await page
       .getByRole("navigation", { name: "Village navigation", exact: true })
       .getByRole("button", { name: "People", exact: true })
@@ -1061,14 +1065,14 @@ await withBrowser(browser, async () => {
     await expect(profile.getByRole("heading", { name: "The Harbour", exact: true })).toBeVisible();
     await expect(profile.getByText("Mara's workshop", { exact: true })).toHaveCount(0);
     await expect(profile.getByText("Unseen private place", { exact: true })).toHaveCount(0);
-    await expect(profile.getByRole("button", { name: /Projects Open Projects/ })).toBeVisible();
-    await expect(profile.getByRole("button", { name: /Venue Requests Open Venue Requests/ })).toBeVisible();
+    await expect(profile.getByRole("button", { name: /Projects Open Projects/ })).toHaveCount(0);
+    await expect(profile.getByRole("button", { name: /Housing Requests Open Housing Requests/ })).toBeVisible();
     await clickCharacterTool(page, "Inspect");
-    await expect(profile.getByText("Mara's workshop", { exact: true })).toBeVisible();
+    await expect(profile.getByText("Mara's workshop", { exact: true })).toHaveCount(0);
     await expect(profile.getByRole("heading", { name: "Unseen private place", exact: true })).toBeVisible();
     await expect(profile.getByText("Other person's request", { exact: true })).toHaveCount(0);
-    await profile.getByRole("button", { name: /Mara's workshop/ }).click();
-    await expect(page.locator('[data-villager-request="request:mara-request"]')).toBeFocused();
+    await profile.getByRole("button", { name: /Housing Requests Open Housing Requests/ }).click();
+    await expect(page.getByRole("heading", { name: "Housing Requests", exact: true })).toBeVisible();
     await page.getByRole("navigation", { name: "Village navigation" }).getByRole("button", { name: "People" }).click();
     await directory.getByRole("button", { name: "Open Mara profile" }).click();
     assert.deepEqual(
@@ -1394,10 +1398,12 @@ await withBrowser(browser, async () => {
     await expect(mail).toBeVisible();
     await expect(page.locator(`.${P}-desk-workspace`)).toHaveAttribute("data-phase", "open");
     const reopenLetter = async (folder) => {
+      const folderBack = mail.getByRole("button", { name: /← Inbox|← Sent/ });
+      if (await folderBack.isVisible()) await folderBack.click();
       await mail.getByRole("button", { name: "Close Mailbox", exact: true }).click();
       await mailboxTab.click();
       await expect(mail).toBeVisible();
-      const back = mail.getByRole("button", { name: "Back to letters" });
+      const back = mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ });
       if (await back.isVisible()) await back.click();
       await mail.getByRole("button", { name: folder, exact: true }).click();
       await mail.getByRole("navigation", { name: "Letters" }).getByRole("button", { name: /Mara/ }).first().click();
@@ -1441,6 +1447,14 @@ await withBrowser(browser, async () => {
     await expect(page.locator("#engine-control")).toHaveAttribute("data-clicked", "true");
     await mail.getByRole("button", { name: "Write a letter", exact: true }).click();
     await mail.getByLabel("Recipient").selectOption("mara");
+    if (exerciseActions) {
+      await mail.getByLabel("Recipient").selectOption("river-visitor");
+      const preference = mail.getByLabel("Visit preference");
+      await expect(preference).toHaveValue("");
+      await preference.selectOption("space");
+      await mail.getByLabel("Recipient").selectOption("mara");
+      await expect(preference).toHaveCount(0);
+    }
     const draft = mail.getByRole("textbox", { name: "Personal message" });
     const exactMessage = "Let's talk later.\n  Exact text";
     await draft.fill(exactMessage);
@@ -1460,7 +1474,7 @@ await withBrowser(browser, async () => {
     );
     if (width <= 704) {
       await expect(mail.getByRole("navigation", { name: "Letters" })).toBeHidden();
-      await expect(mail.getByRole("button", { name: "Back to letters" })).toBeVisible();
+      await expect(mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ })).toBeVisible();
     }
     await page.screenshot({ path: resolve(output, `mailbox-${width}-${height}.png`) });
     await expect(mail.getByRole("button", { name: /Cancel letter|Retry/ })).toHaveCount(0);
@@ -1476,7 +1490,7 @@ await withBrowser(browser, async () => {
       assert.equal(outgoing.text, exactMessage, "Recovery retains the sent letter");
     }
     const firstMailId = writes.findLast((row) => row.path.endsWith("/mailbox/threads")).body.requestId;
-    if (width <= 704) await mail.getByRole("button", { name: "Back to letters" }).click();
+    if (width <= 704) await mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ }).click();
     await mail.getByRole("button", { name: "Write a letter", exact: true }).click();
     await mail.getByLabel("Recipient").selectOption("mara");
     await draft.fill(exactMessage);
@@ -1488,7 +1502,8 @@ await withBrowser(browser, async () => {
       firstMailId,
       "A distinct acknowledged send can repeat the same words",
     );
-    if (width <= 704) await mail.getByRole("button", { name: "Back to letters" }).click();
+    await expect(mail.getByLabel("Personal mail").getByText(exactMessage, { exact: true })).toBeVisible();
+    if (width <= 704) await mail.getByRole("button", { name: "← Sent", exact: true }).click();
     await mail.getByRole("button", { name: "Inbox", exact: true }).click();
     const letterRows = mail.getByRole("navigation", { name: "Letters" }).getByRole("button", { name: /Mara/ });
     await expect(letterRows).toHaveCount(2);
@@ -1733,7 +1748,7 @@ await withBrowser(browser, async () => {
       }
     }
     if (width === 390) {
-      await mail.getByRole("button", { name: "Back to letters" }).click();
+      await mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ }).click();
       await mail.getByRole("button", { name: "Write a letter", exact: true }).click();
       await mail.getByLabel("Recipient").selectOption("mara");
       await draft.fill("A letter with a lost response.");
@@ -1744,8 +1759,10 @@ await withBrowser(browser, async () => {
       await mail.getByLabel("Recipient").selectOption("eli");
       await draft.fill("A note for Eli.");
       await mail.getByRole("button", { name: "Send letter" }).click();
-      await expect(mail.getByLabel("Personal mail").getByText("A note for Eli.")).toBeVisible();
-      await mail.getByRole("button", { name: "Back to letters" }).click();
+      await expect(
+        mail.locator(".villages-letter-paper[data-reading=true]").getByText("A note for Eli."),
+      ).toBeVisible();
+      await mail.getByRole("button", { name: "← Sent", exact: true }).click();
       await mail.getByRole("button", { name: "Write a letter", exact: true }).click();
       await mail.getByLabel("Recipient").selectOption("mara");
       await expect(draft).toHaveValue("A letter with a lost response.");
@@ -1811,7 +1828,7 @@ await withBrowser(browser, async () => {
       const mapButton = page.getByRole("button", { name: /Return to village|← Village/, exact: true });
       if (await mapButton.isVisible()) await mapButton.click();
       await expect(page.locator(`[data-desk]`)).toHaveAttribute("data-desk", "none");
-      await page.getByRole("button", { name: /^Mailbox(?: · Unread mail)?$/, exact: true }).click();
+      await page.getByRole("button", { name: /^Mailbox(?:, unread mail)?$/, exact: true }).click();
       await expect(paperPages.locator("span")).toHaveText(position);
       reopenProfileAfterMail = true;
 
@@ -1839,6 +1856,12 @@ await withBrowser(browser, async () => {
       );
     }
 
+    if (width === 390) {
+      await mail.getByRole("button", { name: "← Sent", exact: true }).click();
+    } else if (width <= 704) {
+      const folderBack = mail.getByRole("button", { name: /← Inbox|← Sent/ });
+      if (await folderBack.isVisible()) await folderBack.click();
+    }
     await mail.getByRole("button", { name: "Close Mailbox" }).click();
     if (reopenProfileAfterMail) {
       await people.click();

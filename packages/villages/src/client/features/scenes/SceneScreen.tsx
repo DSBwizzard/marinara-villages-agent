@@ -16,6 +16,7 @@ import { groupSceneMoments } from "../../../shared/helpers/scene-speech.js";
 import { zoneAccessLabel } from "../../shared/zone-access.js";
 import type { PlaceDetail } from "../../../shared/contracts/places.js";
 import { useVillageLighting } from "../../shared/useVillageLighting.js";
+import type { SceneComposition } from "../../../shared/helpers/scene-composer.js";
 
 const requestErrorIds = new Set(["room", "operation", "greeting"]);
 
@@ -72,6 +73,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
     room,
     roomBusy,
     roomDraft,
+    roomDraftParts,
     roomEnded,
     roomError,
     roomErrorTrace,
@@ -92,6 +94,11 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
     openVenue,
     snapshot,
   } = controller;
+  const currentDraftComposition = () => {
+    const parts = roomDraftParts.current;
+    return parts?.sceneId === sceneId && parts?.text === roomDraft ? parts.composition : roomDraft.length;
+  };
+  const composition = currentDraftComposition();
   const sameFailedTurn =
     room?.operation?.kind === "turn" &&
     roomErrorTrace?.submissionId === room.operation.id &&
@@ -203,7 +210,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
                   room.operation?.status !== "running" &&
                   room.operation &&
                   (room.operation.status === "interrupted" || !!room.operation.error) &&
-                  room.operation.kind !== "turn" &&
+                  (room.operation.kind !== "turn" || !contactRecovery) &&
                   room.status !== "opening" &&
                   room.operation.kind !== "retry" ? (
                     <button
@@ -256,6 +263,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           }
           picture={venuePictureOf(room.status === "closed" ? sceneVenues : (snapshot?.settings.venues ?? []), room)}
           draft={roomDraft}
+          draftComposition={composition}
           contactRecovery={contactRecovery?.sceneId === room.id ? contactRecovery : null}
           recoveryDestination={(() => {
             const input = contactRecovery?.sceneId === room.id ? contactRecovery.operation.input : undefined;
@@ -272,7 +280,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
             if (contactRecovery?.sceneId === room.id) void retrySavedScene(contactRecovery);
           }}
           onReplaceContact={() => {
-            if (contactRecovery?.sceneId === room.id) void sendRoom(contactRecovery);
+            if (contactRecovery?.sceneId === room.id) void sendRoom(contactRecovery, currentDraftComposition());
           }}
           onReviewContact={() => {
             if (contactReviewPending.current || roomBusy || !contactRecovery) return;
@@ -410,14 +418,14 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           playerPortrait={personaPortrait ?? undefined}
           portraits={portraits}
           sprites={Object.fromEntries(cardCharacters.map((villager) => [villager.characterId, villager.sprite]))}
-          onDraft={(value) => {
+          onDraft={(value, next: SceneComposition) => {
             composerEditVersionRef.current++;
             roomSubmissionIdRef.current = null;
+            roomDraftParts.current = { sceneId: room.id, text: value, composition: next };
             setRoomDraft(value);
           }}
           sendOnEnter={snapshot?.settings.sendOnEnter === true}
-          onSend={() => void sendRoom()}
-          onRemember={(recipient) => void sendRoom(undefined, recipient)}
+          onSend={() => void sendRoom(undefined, currentDraftComposition())}
           onRetryReply={() => void changeReply()}
           retryPending={retryPending}
           onViewVenue={() => {
@@ -470,8 +478,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           onConnections={() => openMenu("general")}
           onUseMailbox={() => setMailboxOpen(true)}
           onMap={goHome}
-          onProjects={() => openMenu("projects")}
-          onProposals={() => openMenu("venueRequests")}
+          onProposals={() => openMenu("housingRequests")}
           onSettings={() => openMenu("general")}
           spriteCardFlipEnabled={snapshot?.settings.spriteCardFlipEnabled !== false}
         />

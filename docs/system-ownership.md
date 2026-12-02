@@ -8,7 +8,7 @@ An ordinary Scene exchange, greeting or generated Conclude response uses one GM 
 
 The GM interprets meaning; code owns source identity, legal routes, attendance, witnesses, access, consent bindings, capacity, revisions and durable receipts. Generated claims of permission, verification or completion grant no authority. A valid model response is distinct from a committed effect and a published Scene.
 
-Opening Project proposals bind the current prepared idea through a server-created fingerprint, exact witnessed speech, Scene eligibility and once-only reveal guards. The fingerprint remains private. Move follows native access commands and saved receipts; it does not infer invitations from dialogue keywords.
+Move follows native access commands and saved receipts; it does not infer invitations from dialogue keywords.
 
 | Family                         | Model responsibility                                                 | Code authority                                                                                         |
 | ------------------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -16,7 +16,6 @@ Opening Project proposals bind the current prepared idea through a server-create
 | Physical actions               | Feasibility, capability and completed deeds                          | Witnessed narration, affected room entries, revisions and native structural authority                  |
 | Access                         | Visit/standing scope, conditions, timing, refusals and accompaniment | Native commands, issuer authority, witnesses, hours, revisions and replay receipts                     |
 | Common continuity              | Experiences, perspectives, desires, boundaries, agreements and terms | Exact evidence, individual knowledge, holder revisions, consent, correction and Forget protections     |
-| Projects and resident requests | Consent, willingness, withdrawal and requests                        | Current design, required actors, explicit Start, elapsed time, capacity and atomic completion          |
 | Presentation                   | Optional expression IDs and attention                                | Frozen catalog, ownership, local visibility, concrete variant persistence and captured playback frames |
 
 Starting ties, Agenda generation, Initial Wishes and planning remain separate bounded tasks. Resident encounters, correspondence replies and world developments return their own content and effects together. Each keeps its own source, spending and recovery boundaries. See [model responsibilities](model-responsibilities.md).

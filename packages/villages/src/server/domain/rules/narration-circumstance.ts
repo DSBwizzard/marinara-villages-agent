@@ -130,7 +130,7 @@ export function applyNarrationRepair(
         sceneId: context.scene.id,
         positions,
         at: new ZonedDate(readset.calendar.instant, readset.calendar.timeZone),
-        unavailable: zoneClosed(state, venue, zone),
+        unavailable: zoneClosed(zone),
         environment: state.narrative,
       }).allowed,
     "the repair needs live local corrective access",

@@ -126,10 +126,10 @@ export function agendaRepairRecords(state: VillageState, resident: VillageVillag
   const agenda = structuredClone(resident.agenda);
   refreshWorkReservations({ ...state, villagers: [{ ...resident, agenda }] }, villageCalendar(state, at));
   const today = villageCalendar(state, at);
-  const availableVenues = state.venues.filter((venue) => venue.constructionStatus !== "worksite");
+  const availableVenues = state.venues;
   const venues = locationLabels(availableVenues).map((option, index) => {
     const venue = availableVenues[index]!;
-    return { ...option, zones: locationLabels(venueZones(venue).filter((zone) => !zoneClosed(state, venue, zone))) };
+    return { ...option, zones: locationLabels(venueZones(venue).filter((zone) => !zoneClosed(zone))) };
   });
   const locationFields = (index: number | "new", block?: VillageAgendaBlock): RepairField[] => [
     { key: `venue:${index}`, label: "Venue", type: "choice", value: block?.venueId ?? "", group: "Location" },
@@ -230,11 +230,7 @@ export function agendaRepairRecords(state: VillageState, resident: VillageVillag
           .join(", "),
         ...(restingAgendaBlock(block) ? { resting: true as const } : {}),
         ...(booking?.source === "appointment" ? { source: "agreed" as const } : {}),
-        ...(booking?.source === "project"
-          ? { note: "Project reservation" }
-          : block.commitmentId && !booking
-            ? { note: "Commitment" }
-            : {}),
+        ...(block.commitmentId && !booking ? { note: "Commitment" } : {}),
         ...(index >= 0 ? { repairIndex: index } : {}),
         ...(booking?.source === "appointment"
           ? { repairRecordId: JSON.stringify(["appointment", resident.characterId, booking.id]) }
@@ -242,7 +238,6 @@ export function agendaRepairRecords(state: VillageState, resident: VillageVillag
         ...(booking?.source === "work"
           ? { repairRecordId: JSON.stringify(["work", resident.characterId, booking.venueId]) }
           : {}),
-        ...(booking?.source === "project" ? { repairRecordId: JSON.stringify(["project", booking.id]) } : {}),
         ...(booking?.source === "social" ? { repairRecordId: JSON.stringify(["social-plan", booking.id]) } : {}),
       };
     });

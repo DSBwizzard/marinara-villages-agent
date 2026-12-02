@@ -10,6 +10,8 @@ export function sceneTranscriptDependencies(value: unknown): string[] {
   const ids = (Array.isArray(line.physicalIdsAfter) ? line.physicalIdsAfter : []).filter(
     (id): id is string => typeof id === "string",
   );
+  if (line.kind === "narration" && typeof line.performedBy === "string" && line.performedBy !== "player")
+    ids.push(line.performedBy);
   for (const value of Array.isArray(line.staging) ? line.staging : []) {
     const cue = asRecord(value),
       look = asRecord(cue.look);
@@ -84,6 +86,9 @@ export function readSceneLines(value: unknown, participantIds: ReadonlySet<strin
             content: asString(row.content),
             at: asString(row.at),
             zoneId: asTrimmedString(row.zoneId) || undefined,
+            ...(typeof row.agendaDetail === "string" && row.agendaDetail.length <= 700
+              ? { agendaDetail: row.agendaDetail }
+              : {}),
             ...(row.viaDoorway === true ? { viaDoorway: true } : {}),
             ...(Array.isArray(row.physicalIdsAfter)
               ? {
@@ -95,6 +100,11 @@ export function readSceneLines(value: unknown, participantIds: ReadonlySet<strin
                     ),
                   ],
                 }
+              : {}),
+            ...(row.kind === "narration" &&
+            typeof row.performedBy === "string" &&
+            (row.performedBy === "player" || participantIds.has(row.performedBy))
+              ? { performedBy: row.performedBy }
               : {}),
             ...(row.contactHidden === true ? { contactHidden: true } : {}),
             ...(row.presenceChange === true ? { presenceChange: true as const } : {}),

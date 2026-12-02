@@ -5,6 +5,7 @@ import type { DoorwayContact } from "../rules/venue-contact.js";
 import type { VenueOperation, VenueRequestMetrics } from "./operation-model.js";
 
 export type VenueLine = {
+  agendaDetail?: string;
   id: string;
   inputOf?: string;
   speakerId: string;
@@ -13,6 +14,8 @@ export type VenueLine = {
   content: string;
   at: string;
   heardBy: string[];
+  /** Sole identified performer of a witnessed narration beat. */
+  performedBy?: string;
   /** Server-routed acoustic view without the accompanying visuals or private speech. */
   soundOnly?: { characterIds: string[]; player: boolean; text: string };
   zoneId?: string;
@@ -43,6 +46,8 @@ export type VenueSubmission = {
   mode: "chat" | "contact" | "leave";
   targetId: string;
   rememberFor?: string;
+  sayLength?: number;
+  composition?: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
   at: string;
   requestFingerprint: string;
   /** The existing Scene outbox owns the purchased fit until its episode is published. */
@@ -66,7 +71,7 @@ export type VenueSubmission = {
 };
 export type VenueRecordEvent = {
   id: string;
-  kind: "memory" | "wish" | "venue" | "request" | "project" | "relationship-up" | "relationship-down";
+  kind: "memory" | "wish" | "venue" | "request" | "relationship-up" | "relationship-down";
   text: string;
   wishUpdate?: { actorId?: string; wishId: string; state: "revealed" | "progress" | "fulfilled" };
   /** Player-visible saved details; formatting never makes a model request. */
@@ -121,14 +126,13 @@ export type VenueScene = {
   accessPreviousZones?: Record<string, string>;
   pendingAccessClaim?: string;
   pendingRoomQuestions?: string[];
-  pendingProjectQuestions?: string[];
   accompanying?: { characterId: string; zoneId: string }[];
   doorwayContacts?: DoorwayContact[];
   /** Ephemeral prompt context; never stored or disclosed. */
   contactGeneration?: {
     zoneEvents?: boolean;
     /** Captured on new requests so retained older replies keep their original routing. */
-    hearing?: "direct";
+    hearing?: "direct" | "connected";
     venue?: import("./world.js").VillageVenue;
     instruction: string;
     contactKind?: "call" | "knock";
@@ -161,6 +165,7 @@ export type VenueSession = VenueScene;
 export type ActiveVenue = { sessionId: string; placeId: string; playbackSceneId?: string; settlingSourceId?: string };
 export type GreetingTrace = (stage: string, elapsedMs: number, detail?: string) => void;
 export type VenueReplyLine = {
+  performedBy?: string;
   zoneId?: string;
   soundOnly?: VenueLine["soundOnly"];
   attentionEvidence?: boolean;

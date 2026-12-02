@@ -1,4 +1,5 @@
 import { defaultVillageConnectionSettings } from "../packages/villages/src/server/domain/rules/connection-rules.js";
+import { SESSION_KIND, SESSION_PREFIX } from "../packages/villages/src/server/adapters/storage/scene-slots.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 // Villages — proof for the three connections the village spends model calls on.
 //
@@ -746,6 +747,23 @@ async function main() {
     // concurrent save was written against.
     const versionBefore = documentsByKey.get(`villages::${CONNECTIONS_DOC_ID}`).revision;
     assert.equal((await post("/api/villages/setup/reset")).statusCode, 200, "the village itself does start over");
+
+    const villageKey = keyOf("villages", "villages-village");
+    const village = documentsByKey.get(villageKey);
+    documentsByKey.set(villageKey, { ...village, data: { ...village.data, projects: [] } });
+    const archivedScene = await documents.create({
+      packageId: "villages",
+      id: SESSION_PREFIX + "legacy-scene",
+      kind: SESSION_KIND,
+      data: { status: "closed" },
+    });
+    const legacyDocuments = structuredClone(documentsByKey);
+    const unsupported = await post("/api/villages/setup/reset");
+    assert.equal(unsupported.statusCode, 500);
+    assert.match(unsupported.body, /Unsupported Village format/);
+    assert.deepEqual(documentsByKey, legacyDocuments);
+    documentsByKey.set(villageKey, village);
+    documentsByKey.delete(keyOf("villages", archivedScene.id));
 
     const versionAfter = documentsByKey.get(`villages::${CONNECTIONS_DOC_ID}`).revision;
     assert.equal(versionAfter, versionBefore, "starting the village over does not touch the connection document");

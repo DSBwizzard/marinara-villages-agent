@@ -657,7 +657,7 @@ await runCase("starting-history/played-status", async () => {
   let sceneCalls = 0;
   const prepare = async (state: Awaited<ReturnType<typeof f.cold>>, respond: (prompt: string) => string) => {
     const card = readEffectiveVillagerCard(state.villagers[0]);
-    return prepareScenePrompt(state, card, "chat", "…", { startedAt: at }, undefined, {
+    return prepareScenePrompt(state, card, "chat", "…", { startedAt: at }, undefined, undefined, {
       reply(prompt) {
         sceneCalls++;
         return respond(prompt);
@@ -698,7 +698,7 @@ await runCase("starting-history/played-status", async () => {
       const [entry] = entries;
       assert.deepEqual(entry.holders.map((holder: { for: string }) => holder.for).sort(), ["mara", "player"]);
       return (
-        "[!mara]: We signed the decree. Our divorce is final.\n[keep]: " +
+        `[!mara]: ${changed}\n[keep]: ` +
         JSON.stringify({ for: ["mara", "player"], replace: entry.id, text: changed, class: "information" })
       );
     });
@@ -706,19 +706,21 @@ await runCase("starting-history/played-status", async () => {
     assert(!first.prompt.includes(marriage) && !first.prompt.includes("est mariée"));
     assert(first.prompt.includes("Le registre est bleu."));
     const publication = await first.generate();
+    const playedAt = publication.readset.capturedAt;
     await mutate((state) => {
-      const applied = acceptNarration(state, publication, "completed-divorce", publication.readset.capturedAt);
+      const applied = acceptNarration(state, publication, "completed-divorce", playedAt);
       assert(!applied.held && !applied.rejected.length, JSON.stringify(applied.rejected));
+      assert.equal(applied.acceptedIds.length, 1);
     });
     const check = async () => {
       const state = await f.cold();
       for (const id of ["mara", "player"]) {
-        const views = continuityViews(state.continuity, continuityActor(state, id)!, at, new Set());
+        const views = continuityViews(state.continuity, continuityActor(state, id)!, playedAt, new Set());
         assert(views.some((row) => row.version.text === changed));
         assert(!views.some((row) => row.version.text === oldStatus));
       }
       assert(
-        continuityViews(state.continuity, continuityActor(state, "leo")!, at, new Set()).some(
+        continuityViews(state.continuity, continuityActor(state, "leo")!, playedAt, new Set()).some(
           (row) => row.version.text === friends,
         ),
       );
@@ -745,7 +747,7 @@ await runCase("starting-history/played-status", async () => {
     assert.equal(latest.visitors![0].cardSnapshot.scenario, visitorBelief);
     assert.equal(relationshipPlayView(latest).visitors![0].cardSnapshot.scenario, "");
     assert(
-      continuityViews(latest.continuity, continuityActor(latest, "guest")!, at, new Set()).some(
+      continuityViews(latest.continuity, continuityActor(latest, "guest")!, playedAt, new Set()).some(
         (row) => row.version.class === "experience" && row.version.text.includes(oldStatus),
       ),
     );

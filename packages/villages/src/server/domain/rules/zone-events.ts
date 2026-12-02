@@ -78,7 +78,7 @@ export function zoneEventScene(
         contact.characterZoneId === contactPosition(scene, person.characterId),
     ),
   );
-  // Only native Contact actions and established contacts open a doorway voice path.
+  // Contact targets influence casting and invitations. The audience comes from positions.
   const publicDoorway = new Set(
     scene.zoneId === "exterior" || scene.area === "outside" || intent.zoneId
       ? layout
@@ -104,7 +104,12 @@ export function zoneEventScene(
   );
   const selectedRemote = eligible.filter((person) => person.characterId === intent.targetId);
   const doorwayVoice = [...new Set([...established, ...opening].map(({ characterId }) => characterId))];
-  const candidates = [...selectedRemote, ...opening, ...established, ...eligible];
+  const publicNeighbors = near.filter((person) =>
+    layout.some(
+      (zone) => zone.id === contactPosition(scene, person.characterId) && zone.kind === "public" && !zone.closed,
+    ),
+  );
+  const candidates = [...selectedRemote, ...opening, ...established, ...eligible, ...publicNeighbors];
   const offered = [...new Map(candidates.map((person) => [person.characterId, person])).values()].slice(0, 4);
   const priority = [
     ...[...(intent.priorityIds ?? []), ...(intent.targetId ? [intent.targetId] : [])].filter(
@@ -136,7 +141,7 @@ export function zoneEventScene(
     participants: cast,
     contactGeneration: {
       zoneEvents: true,
-      hearing: "direct",
+      hearing: "connected",
       venue,
       instruction: "",
       ...(intent.contactKind ? { contactKind: intent.contactKind } : {}),
@@ -174,11 +179,13 @@ export function routeZoneEvents(
   lines: VenueReplyLine[],
   moves: Pick<ContactMove, "characterId" | "zoneId" | "segment">[],
   playerMoves: readonly { zoneId: string; segment: number }[] = [],
-  fixDoorwayPositions = false,
+  explicitSceneEvidence = false,
 ) {
   const venue = scene.contactGeneration?.venue;
-  if (!venue) return;
-  const legacySound = scene.contactGeneration?.hearing !== "direct";
+  if (!venue) return false;
+  let withheldAdjacentPassage = false;
+  const legacySound = !scene.contactGeneration?.hearing;
+  const connectedSpeech = scene.contactGeneration?.hearing === "connected";
   const ids = [
     ...new Set([...(scene.sceneAttendance?.occupants ?? []).map((person) => person.characterId), ...scene.activeIds]),
   ].filter((id) => !scene.departedIds?.includes(id));
@@ -203,7 +210,19 @@ export function routeZoneEvents(
       line.physicalIdsAfter = inZones([playerZone], index);
     const row = asRecord(segments[index]);
     const actor = line.speakerId;
-    const origin = line.kind !== "narration" ? position(actor, index) : playerZone;
+    const priorSpeech = row.afterSpeech === undefined ? undefined : lines[index - 1];
+    if (
+      row.afterSpeech !== undefined &&
+      (line.kind !== "narration" ||
+        !priorSpeech?.zoneId ||
+        priorSpeech.kind === "narration" ||
+        asRecord(segments[index - 1]).id !== row.afterSpeech ||
+        row.actors !== undefined ||
+        row.sound !== undefined ||
+        (row.staging !== undefined && !(Array.isArray(row.staging) && row.staging.length === 0)))
+    )
+      throw badGateway("A visual Scene beat needs its preceding speech location. Your draft is preserved.");
+    const origin = line.kind === "narration" ? (priorSpeech?.zoneId ?? playerZone) : position(actor, index);
     const sources = scene.contactGeneration?.actorIds ?? [
       ...(scene.contactGeneration?.localIds ?? scene.activeIds),
       ...(scene.contactGeneration?.remoteIds ?? []),
@@ -212,11 +231,27 @@ export function routeZoneEvents(
       throw badGateway("The reply used an unknown sound source. Your draft is preserved.");
     line.zoneId = origin;
     const local = inZones([origin], index);
+    if (explicitSceneEvidence && line.kind === "narration" && Array.isArray(row.actors)) {
+      // Either end of an actual crossing can be visible on its own beat.
+      const visible = (id: string) =>
+        id === "player" ||
+        local.includes(id) ||
+        (orderedMoves.some((move) => move.characterId === id && move.segment === index) &&
+          position(id, index - 1) === playerZoneAt(index - 1));
+      if (!row.actors.every(visible))
+        throw badGateway("The Scene describes an action outside the player's view. Your draft is preserved.");
+    }
+    if (line.kind === "narration" && Array.isArray(row.actors) && row.actors.length === 1) {
+      const performer = row.actors[0];
+      if (performer === "player" || local.includes(performer)) line.performedBy = performer;
+    }
     const near = [origin, ...contactNeighbors(venue, origin, scene)];
     const spoken = line.kind === "dialogue" || line.kind === "side";
     const loud = speechDelivery(line) === "shout" && spoken;
     const playerNear = near.includes(playerZone);
-    line.heardBy = spoken && loud ? inZones(near, index) : local;
+    const localPassage = row.localPassage === true;
+    const carriesAcross = spoken && (loud || connectedSpeech);
+    line.heardBy = carriesAcross ? inZones(near, index) : local;
     if (speechDelivery(line) === "whisper") {
       if (
         !line.targetId ||
@@ -232,17 +267,16 @@ export function routeZoneEvents(
       origin !== playerZone &&
       line.targetId === "player" &&
       !!scene.contactGeneration?.doorwayVoiceIds?.includes(actor) &&
-      (!fixDoorwayPositions || (playerZone === scene.zoneId && origin === contactPosition(scene, actor)));
+      (!explicitSceneEvidence || (playerZone === scene.zoneId && origin === contactPosition(scene, actor)));
     const playerWords =
       speechDelivery(line) === "whisper"
         ? line.targetId === "player"
-        : doorwayVoice || (loud ? near : [origin]).includes(playerZone);
-    if (line.kind === "narration" || playerWords) line.heardBy.push("player");
+        : doorwayVoice || (carriesAcross ? near : [origin]).includes(playerZone);
+    if (line.kind === "narration" ? origin === playerZone : playerWords) line.heardBy.push("player");
+    if (priorSpeech && origin !== playerZone) line.contactHidden = true;
     if (line.kind !== "narration") {
       line.viaDoorway = origin !== playerZone;
-      line.contactHidden =
-        (!loud && spoken ? origin !== playerZone && !doorwayVoice : !playerNear) ||
-        (speechDelivery(line) === "whisper" && line.targetId !== "player");
+      line.contactHidden = !playerWords;
     }
     if (row.sound !== undefined) {
       if (!legacySound) throw new InvalidNarratedSound();
@@ -279,7 +313,7 @@ export function routeZoneEvents(
         };
       }
     }
-    if (legacySound && spoken) {
+    if (legacySound && spoken && !localPassage) {
       const wordZones = loud ? near : [origin];
       const loudZones = loud ? zoneSoundRange(scene, venue, origin) : near;
       const audibleIds = inZones(loudZones, index);
@@ -294,6 +328,20 @@ export function routeZoneEvents(
             : "Indistinct voices carry from a connected Zone; the words are unclear.",
         };
     }
+    if (localPassage) {
+      // The captured speaker location and whisper audience govern delivery.
+      // Store the intact passage as local narration, without a verbatim speaker
+      // or an attributed performer that a later decision could cite.
+      if (playerWords && origin !== playerZone) withheldAdjacentPassage = true;
+      line.heardBy = line.heardBy.filter((id) => position(id, index) === origin);
+      line.contactHidden = !line.heardBy.includes("player");
+      line.kind = "narration";
+      line.speakerId = "__venue_scene__";
+      delete line.delivery;
+      delete line.targetId;
+      delete line.presentation;
+      delete line.viaDoorway;
+    }
     // Visual staging cannot disclose offstage residents, even on an audible line.
     line.staging = readStagingCues(
       line.staging,
@@ -305,7 +353,7 @@ export function routeZoneEvents(
     .map((line, index) => ({ line, index }))
     .filter(({ line }) => !line.contactHidden || line.soundOnly?.player);
   const first = visible.find(({ line }) => !isSceneAside(line)) ?? visible[0];
-  if (!first) return;
+  if (!first) return withheldAdjacentPassage;
   if (isSceneAside(first.line)) first.line.presentation = "main";
   let anchor = first.index;
   const asideCounts = new Map<number, number>();
@@ -320,4 +368,5 @@ export function routeZoneEvents(
       anchor = index;
     }
   }
+  return withheldAdjacentPassage;
 }

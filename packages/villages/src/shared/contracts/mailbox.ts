@@ -13,6 +13,7 @@ export type PersonalMailSummary = {
   id: string;
   fromId: string;
   preview: string;
+  visitRequest?: "invite" | "space";
   at: string;
   status: "pending" | "applying" | "delivered" | "cancelled" | "undeliverable";
   read: boolean;

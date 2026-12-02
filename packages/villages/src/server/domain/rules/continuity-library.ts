@@ -43,32 +43,47 @@ import type {
 import { evaluateZoneAccess, mayInvite } from "./venue-access.js";
 import { zoneClosed } from "./venue-zones.js";
 import { capturedSceneCalendar } from "./scene-calendar.js";
+import { protectedGenerationSources } from "./episodes.js";
+import { generationActorViews } from "./continuity-retrieval.js";
 
 export function continuityContextRevision(state: VillageState, actorId: string) {
   const holder = continuityActor(state, actorId),
-    key = holder && continuityHolderKey(holder);
+    key = holder && continuityHolderKey(holder),
+    protectedSources = protectedGenerationSources(state.continuity, state.episodes);
   return memoryHash([
     state.seed,
     holder,
     Object.values(state.continuity.relationshipBaselines ?? {}).filter((row) => row.owner.id === actorId),
     state.continuity.records.flatMap((record) =>
-      key && record.heads[key] ? [[record.id, record.heads[key], record.protection[key] ?? null]] : [],
+      key && record.heads[key]
+        ? [
+            [
+              record.id,
+              record.heads[key],
+              record.protection[key] ?? null,
+              ...(protectedSources.has(continuityVersionUnit(record.heads[key].versionId)) ? [true] : []),
+            ],
+          ]
+        : [],
     ),
   ]);
 }
 
 export function continuityPreparationContext(state: VillageState, actorId: string, at: string) {
   const holder = continuityActor(state, actorId);
-  const wishes = continuityWishes(state, actorId, true, at),
-    circumstances = continuityCircumstances(state, actorId, at);
-  const rows = holder ? projections(state, holder, false, at) : [];
+  const rows = holder ? generationActorViews(state.continuity, state.episodes, [holder], at) : [];
+  const wishes = rows.filter(
+    (row) => row.owner?.id === actorId && row.version.class === "desire" && !row.version.parentId,
+  );
+  const circumstanceRoots = nativeCircumstanceRoots(state, at, rows);
+  const circumstances = rows.filter((row) => circumstanceRoots.has(row.id));
   const authored = authoredClaims(state.continuity, state.episodes).claims;
   let remainingBytes = 1600;
   const relationships = rows
     .toSorted((a, b) => b.version.createdRevision - a.version.createdRevision)
     .filter((row) => {
       if (
-        authored.get(row.record.id)?.class !== "information" ||
+        authored.get(row.id)?.class !== "information" ||
         row.version.about.some((a) => continuityActor(state, a.id)?.incarnation !== a.incarnation)
       )
         return false;
@@ -77,24 +92,14 @@ export function continuityPreparationContext(state: VillageState, actorId: strin
       remainingBytes -= bytes;
       return true;
     });
-  const wishRoots = new Set(wishes.map((wish) => wish.wishId)),
-    circumstanceRoots = nativeCircumstanceRoots(
-      state,
-      at,
-      rows.map((row) => ({ id: row.record.id, holder: holder!, version: row.version })),
-    );
   return {
     fingerprint: continuityContextRevision(state, actorId),
     protectionFingerprint: continuityProtectionFingerprint(state.continuity, holder ? [holder] : []),
     protections: continuityConstraints(state.continuity, holder ? [holder] : []),
-    sources: rows
-      .filter(
-        (row) => wishRoots.has(row.record.id) || circumstanceRoots.has(row.record.id) || relationships.includes(row),
-      )
-      .map((row) => row.version.id),
-    wishes: wishes.map((wish) => wish.text),
+    sources: [...new Set([...wishes, ...circumstances, ...relationships].map((row) => row.version.id))],
+    wishes: wishes.map((row) => row.version.text),
     relationships: relationships.map((row) => (row.version.closed ? `Ended: ${row.version.text}` : row.version.text)),
-    circumstances,
+    circumstances: circumstances.map((row) => row.version.text),
   };
 }
 
@@ -247,10 +252,17 @@ function sourceSpeaker(state: VillageState, source: ContinuityEvidence) {
     : { id: source.actorId!, name: "Former resident" };
 }
 
-function relationshipAnswers(state: VillageState, residentIds?: readonly string[], includePending = false) {
+function relationshipAnswers(
+  state: VillageState,
+  residentIds?: readonly string[],
+  includePending = false,
+  generation?: Set<string>,
+) {
   const answers = new Map<
     string,
-    Pick<ContinuityVersion, "createdRevision" | "relationshipAnswer" | "relationshipAnswerScore" | "at">
+    Pick<ContinuityVersion, "createdRevision" | "relationshipAnswer" | "relationshipAnswerScore" | "at"> & {
+      id?: string;
+    }
   >();
   const roots = new Map(state.continuity.records.map((record) => [record.id, record]));
   const player = continuityActor(state, "player")!;
@@ -279,6 +291,7 @@ function relationshipAnswers(state: VillageState, residentIds?: readonly string[
     }
     if (
       blocked.has(continuityVersionUnit(version.id)) ||
+      generation?.has(continuityVersionUnit(version.id)) ||
       version.sources.some((source) => blocked.has(continuitySourceUnit(source)))
     )
       continue;
@@ -365,7 +378,12 @@ export function perceptionBasis(resident: VillageCardCharacter, hasAnswer: boole
 }
 
 export function perceptionPrompt(state: VillageState, residentIds: readonly string[]) {
-  const answers = relationshipAnswers(state, residentIds);
+  const answers = relationshipAnswers(
+    state,
+    residentIds,
+    false,
+    protectedGenerationSources(state.continuity, state.episodes),
+  );
   const scores = latestRelationshipScores(state.continuity);
   const romance = latestRomanticInterests(state.continuity);
   const player = continuityActor(state, "player")!;
@@ -373,8 +391,8 @@ export function perceptionPrompt(state: VillageState, residentIds: readonly stri
     if (!residentIds.includes(resident.characterId)) return [];
     const actor = { id: resident.characterId, incarnation: resident.incarnation };
     const key = relationshipKey(actor, player);
-    const answer = answers.get(key)?.relationshipAnswer;
-    const basis = perceptionBasis(resident, !!answer);
+    const answer = answers.get(key);
+    const basis = perceptionBasis(resident, !!answer?.relationshipAnswer);
     return basis
       ? [
           {
@@ -383,7 +401,9 @@ export function perceptionPrompt(state: VillageState, residentIds: readonly stri
             fingerprint: continuityContextRevision(state, actor.id),
             warmth: scores.get(key)?.relationshipScore ?? 0,
             romance: romance.get(key)?.romanticInterest ?? 0,
-            ...(answer ? { previous: answer } : {}),
+            ...(answer?.relationshipAnswer
+              ? { previous: answer.relationshipAnswer, ...(answer.id ? { previousVersionId: answer.id } : {}) }
+              : {}),
           },
         ]
       : [];
@@ -564,7 +584,7 @@ export function continuityRelationships(state: VillageState, at: string): Relati
               active: evaluateZoneAccess(venue, zone, "player", {
                 at: new ZonedDate(at, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
                 environment: state.narrative,
-                unavailable: zoneClosed(state, venue, zone),
+                unavailable: zoneClosed(zone),
               }).allowed,
             },
           ];

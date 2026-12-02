@@ -28,6 +28,7 @@ export async function prepareScenePrompt(
   message = "What do you think?",
   overrides: Partial<VenueScene> = {},
   fitContext?: Model["fitContext"],
+  rankRecall?: SceneWritingPorts["rankRecall"],
   gameplay?: { reply: (prompt: string) => string; lore?: SceneWritingPorts["readVillageLore"] },
 ) {
   const at = overrides.startedAt ?? "2026-10-07T12:00:00.000Z";
@@ -126,6 +127,7 @@ export async function prepareScenePrompt(
       })),
   };
   const ports: SceneWritingPorts = {
+    rankRecall,
     readVillageState: async () => world,
     villagesConnectionIdFor: async (purpose) => {
       assert.equal(purpose, "narration");

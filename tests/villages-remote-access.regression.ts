@@ -121,7 +121,7 @@ try {
     response = Response.json(snapshot);
     assert.deepEqual(
       await call(),
-      send === request ? { settings: { venues: [] }, venueRequests: [] } : snapshot,
+      send === request ? { settings: { venues: [] } } : snapshot,
       "Villages snapshots cross the normalization boundary; Engine payloads keep their own shape.",
     );
   }

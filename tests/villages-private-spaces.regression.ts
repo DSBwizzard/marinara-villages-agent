@@ -182,7 +182,7 @@ assert.equal(
   0,
 );
 const staff = resolveVenueZone(authored.venues[2]!, "restricted")!;
-assert.equal(zoneClosed(authored, authored.venues[2]!, staff), true);
+assert.equal(zoneClosed(staff), true);
 assert.deepEqual(zoneControllerIds(authored.venues[2]!, staff), ["a", "b"]);
 assert.equal(canOccupyZone(authored.venues[2]!, staff, "a"), true);
 assert.equal(canOccupyZone(authored.venues[2]!, staff, "player"), false);

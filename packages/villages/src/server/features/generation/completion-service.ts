@@ -126,12 +126,7 @@ export function createModelCompletions(ports: ModelCompletionPorts) {
                     : (operationSignal ?? options.signal),
               })
               .catch((error) => {
-                if (
-                  (!options.responseFormat && !options.freshSceneReply) ||
-                  operationSignal?.aborted ||
-                  options.signal?.aborted
-                )
-                  throw error;
+                if (!options.responseFormat || operationSignal?.aborted || options.signal?.aborted) throw error;
                 const message = safeFailureMessage(error);
                 const unsupported =
                   !!options.responseFormat &&
@@ -154,7 +149,6 @@ export function createModelCompletions(ports: ModelCompletionPorts) {
           ),
         ),
         options.beforeSceneDispatch,
-        options.freshSceneReply,
       ).catch((error) => {
         try {
           villagesLogger().warn(
