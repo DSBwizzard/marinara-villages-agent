@@ -263,6 +263,34 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
   }
 
   const agendaBackgroundHandler: Handler = {
+    canReuseSavedReply(previous, next) {
+      if (
+        previous?.foundingContract !== 1 ||
+        next?.foundingContract !== 1 ||
+        !previous.weekPlan ||
+        !next.weekPlan ||
+        !previous.context?.continuity?.protectionFingerprint ||
+        !next.context?.continuity?.protectionFingerprint
+      )
+        return false;
+      // An Initial Wish can change the world revision without changing any evidence used to write this Agenda.
+      const evidence = (input: typeof previous) => [
+        input.seed,
+        input.characterId,
+        input.weekPlan,
+        input.context?.identityDescriptionRevision,
+        input.context?.continuity?.protectionFingerprint,
+        input.context?.circumstances,
+        input.context?.playerBackground,
+        input.context?.playerPersonaName,
+        input.context?.card,
+        input.context?.home,
+        input.context?.setting,
+        input.context?.venues,
+        input.context?.loreUse?.map(({ bookId, id }: { bookId: string; id: string }) => [bookId, id]),
+      ];
+      return backgroundRevision(evidence(previous)) === backgroundRevision(evidence(next));
+    },
     async refreshRetryInput(input, readState) {
       if (typeof input.weekActionId === "string") return weeklyAgenda.handler.refreshRetryInput!(input, readState);
     },
@@ -285,7 +313,12 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       };
       const saved = input.weekPlan ? undefined : readSavedBackgroundCheckpoint("founding-routine-v2");
       const result = input.weekPlan
-        ? (await weeklyAgenda.planner.generate(input.weekPlan, onModel)).starter
+        ? (
+            await weeklyAgenda.planner.generate(
+              { ...input.weekPlan, atFounding: input.foundingContract === 1 },
+              onModel,
+            )
+          ).starter
         : saved
           ? parseCompactFoundingCompletion(saved, input.context)
           : await proposeCompactFounding(input.context, onModel);

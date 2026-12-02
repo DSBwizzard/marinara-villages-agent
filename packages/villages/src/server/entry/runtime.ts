@@ -360,7 +360,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
   );
   const releaseUsagePreview = configureUsagePreview(
     createUsagePreview({
-      readVillageAuthority: () => villageRepository.readAuthority(),
+      readVillageAuthority: (options) => villageRepository.readAuthority(options),
       villagesLanguageModels,
       quoteUsageRate,
       previewBackgroundJobs,

@@ -449,6 +449,20 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
   }
   function fresh(work: BackgroundInput, previous?: Job | null): Job {
     const instanceId = randomUUID();
+    const saved =
+      work.retryActionId &&
+      !work.initialError &&
+      previous?.seed === work.seed &&
+      previous.kind === work.kind &&
+      previous.subjectId === work.subjectId &&
+      ["failed", "interrupted", "paused"].includes(previous.status) &&
+      !previous.partialResult &&
+      !uncertainAttempt(previous) &&
+      handlers.get(work.kind)?.canReuseSavedReply?.(previous.input, work.input)
+        ? previous.hasResult
+          ? { result: previous.result }
+          : recoverSavedResult(previous)
+        : undefined;
     return {
       ...copyBackgroundWork(work),
       id: jobId(work),
@@ -460,7 +474,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       completedCount: 0,
       usageComplete: true,
       steps: [],
-      hasResult: false,
+      hasResult: !!saved,
+      ...(saved ? { result: saved.result } : {}),
       requests: 0,
       tokens: null,
       error: work.initialError ?? "",

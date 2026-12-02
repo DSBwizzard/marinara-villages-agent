@@ -270,7 +270,7 @@ await runCase("weekly-agenda/return-refresh", async () => {
           plans: Object.fromEntries(
             resident.days.map(([id, date, count]: [string, string, number]) => [
               id,
-              Array.from({ length: count }, (_, slot) => `Prepare tray ${date} ${slot}`),
+              { activities: Array.from({ length: count }, (_, slot) => `Prepare tray ${date} ${slot}`) },
             ]),
           ),
         }),

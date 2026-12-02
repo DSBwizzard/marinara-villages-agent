@@ -642,6 +642,53 @@ await runCase("starting-history/save-recovery", async () => {
   }
 });
 await runCase("starting-history/source-validation", async () => {
+  const capped = await fixture();
+  try {
+    await capped.repository.mutateAuthority(
+      (state) => {
+        state.foundingPreparation = { status: "pending", currentId: "", completedIds: [], error: "" };
+        state.opening = {
+          version: 3,
+          id: "opening",
+          stage: "gathering",
+          openingVenueId: "home",
+          gatheringSceneId: "",
+          residentIds: ["mara", "leo"],
+        };
+      },
+      { memories: true },
+    );
+    let charges = 0;
+    capped.model.chatComplete = async (_messages: unknown, options: { reasoningEffort?: string }) => {
+      charges++;
+      assert.equal(options.reasoningEffort, "none");
+      return { content: "", finishReason: "max_tokens", usage: { totalTokens: 8192 } };
+    };
+    await capped.feature.prepare();
+    const job = capped.job().data;
+    assert.equal(job.status, "failed");
+    assert.match(job.error, /before returning any starting history/);
+    await capped.feature.prepare();
+    assert.equal(charges, 1);
+    const response = {
+      content: JSON.stringify({
+        notes: [{ ...result().notes[1], citations: [1] }],
+        conflicts: [],
+        retain: { mara: [1], leo: [] },
+      }),
+      finishReason: "stop",
+    };
+    const step = { ...job.steps[0], response };
+    const recovered = capped.feature.handler.recoverSavedResult!(job.input, [step]) as ReturnType<typeof result>;
+    assert.equal(recovered.notes[0]!.citations[0]!.sourceId, "card:mara:backstory");
+    assert.throws(() =>
+      capped.feature.handler.recoverSavedResult!(job.input, [
+        { ...step, key: "starting-ties:" + job.input.sourceHash },
+      ]),
+    );
+  } finally {
+    capped.close();
+  }
   for (const invalid of [
     "source",
     "quote",

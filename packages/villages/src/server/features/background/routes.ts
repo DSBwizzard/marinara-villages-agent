@@ -9,6 +9,7 @@ import { badRequest } from "../../domain/rules/errors.js";
 import { asRecord } from "../../domain/rules/coerce.js";
 import { agendaDateKey } from "../../domain/rules/agenda-week.js";
 import { backgroundSlotId } from "../../domain/rules/background-revision.js";
+import { FOUNDING_AGENDA_SLOT } from "../../domain/rules/founding-tasks.js";
 import { AGENDA_WEEK_DAYS, agendaCoverage, shiftAgendaDate } from "../../domain/rules/weekly-agenda.js";
 import {
   backgroundJobSnapshot,
@@ -312,6 +313,17 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
           throw badRequest("Choose a background job to retry.");
         const job = (await backgroundWorkSummaries()).find((row) => row.id === request.body!.id);
         if (job?.kind === "personal-mail") throw badRequest("Retry letter processing from the Mailbox.");
+        if (job && (job.kind === "agenda" || job.kind === "wish" || job.id === FOUNDING_AGENDA_SLOT)) {
+          const marker = (await readVillageSnapshot()).foundingPreparation;
+          const kind = job.kind === "wish" ? "wish" : "routine";
+          if (
+            marker?.status !== "ready" &&
+            Object.values(marker?.tasks ?? {}).some(
+              (tasks) => tasks[kind]?.jobId === job.id && tasks[kind]?.status !== "completed",
+            )
+          )
+            throw badRequest(`Retry the ${kind === "wish" ? "Initial Wish" : "Agenda"} in Founding preparation.`);
+        }
         await retryBackgroundJob(
           request.body.id,
           request.body.expectedAttempt as number,

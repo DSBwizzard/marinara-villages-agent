@@ -7,7 +7,11 @@ import { asRecord } from "../../domain/rules/coerce.js";
 import { badRequest } from "../../domain/rules/errors.js";
 import { agendaRequestCount, remainingRequests } from "../../domain/rules/generation-budgets.js";
 import { routineVenues } from "../../domain/rules/prompt-preset.js";
-import { FOUNDING_AGENDA_SLOT, FOUNDING_AGENDA_SUBJECT } from "../../domain/rules/founding-tasks.js";
+import {
+  FOUNDING_AGENDA_SLOT,
+  FOUNDING_AGENDA_SUBJECT,
+  foundingTaskRevision,
+} from "../../domain/rules/founding-tasks.js";
 import { VILLAGE_WEEKDAYS } from "../../domain/rules/village-clock.js";
 import type { previewBackgroundJobs } from "../../jobs/background-work.js";
 import { privatePreparationRooms } from "../../jobs/private-space-preparation.js";
@@ -24,7 +28,7 @@ export type BurstPreviewResult = {
 };
 
 export interface UsagePreviewPorts {
-  readVillageAuthority(): Promise<VillageState>;
+  readVillageAuthority(options?: { memories?: boolean }): Promise<VillageState>;
   villagesLanguageModels(): Pick<ReturnType<typeof villagesLanguageModels>, "resolveForRequest">;
   quoteUsageRate: typeof quoteUsageRate;
   previewBackgroundJobs: typeof previewBackgroundJobs;
@@ -47,8 +51,8 @@ export function createUsagePreview({
       action = String(args.action);
     if (!["agenda", "change", "images", "retry", "founding"].includes(action))
       throw badRequest("Choose a supported generation preview.");
-    // This inert estimator uses mechanical settings, never conversational history.
-    const snapshot = await readVillageAuthority();
+    // Founding revisions include continuity. Reading them never dispatches generation.
+    const snapshot = await readVillageAuthority(action === "founding" ? { memories: true } : undefined);
     const original = coerceVillageState({
       ...defaultVillageState(),
       ...snapshot,
@@ -98,6 +102,7 @@ export function createUsagePreview({
           !["completed", "obsolete"].includes(j.status),
       );
     let foundingBatchCounted = false;
+    let changedFoundingEvidence = false;
     for (const resident of proposed.villagers) {
       if (action === "images" || action === "retry" || (target && resident.characterId !== target)) continue;
       if (!target && action === "agenda") continue;
@@ -117,7 +122,13 @@ export function createUsagePreview({
         if (tasks?.routine?.status !== "completed") {
           if (tasks?.routine?.jobId !== FOUNDING_AGENDA_SLOT) {
             const individual = active("agenda", resident.characterId);
-            requests += individual?.remainingRequests ?? remainingRequests(1, individual?.completedSteps ?? 0);
+            if (
+              individual?.remainingRequests === 0 &&
+              asRecord(individual.input).revision !== foundingTaskRevision(snapshot, resident.characterId, "routine")
+            ) {
+              requests++;
+              changedFoundingEvidence = true;
+            } else requests += individual?.remainingRequests ?? remainingRequests(1, individual?.completedSteps ?? 0);
           } else if (!foundingBatchCounted) {
             const saved = active("weekly-agenda", FOUNDING_AGENDA_SUBJECT);
             languageRequests += saved?.remainingRequests ?? remainingRequests(1, saved?.completedSteps ?? 0);
@@ -222,9 +233,11 @@ export function createUsagePreview({
             ? { min, max }
             : null,
       unknownCosts,
-      note: languageRequests
-        ? "Base estimate excludes automatic retries; eligible background tasks can use one extra response. Saved responses are reused. Costs may be unknown."
-        : "Saved responses are reused. Costs may be unknown.",
+      note: changedFoundingEvidence
+        ? "The estimate includes a replacement for each changed Agenda. A matching saved reply can lower the count. Automatic retries can add a request."
+        : languageRequests
+          ? "Base estimate excludes automatic retries; eligible background tasks can use one extra response. Saved responses are reused. Costs may be unknown."
+          : "Saved responses are reused. Costs may be unknown.",
     };
   }
 

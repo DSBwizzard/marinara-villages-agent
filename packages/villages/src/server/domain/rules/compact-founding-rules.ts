@@ -59,6 +59,7 @@ export type CompactFoundingContext = {
   activityLabelFormat?: 1 | 2;
   starterWeekStart?: string;
   starterRestFormat?: 1;
+  compactWishContext?: true;
 };
 
 export type CompactFoundingResult = {
