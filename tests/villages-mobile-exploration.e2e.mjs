@@ -677,6 +677,7 @@ await withBrowser(browser, async () => {
         (await tile.locator("." + P + "-avatar").boundingBox()).width <= 74,
         "The portrait fits the compact card",
       );
+      await expect(eli).toHaveAttribute("loading", "eager");
       await expect(nav.getByRole("button")).toHaveText(["Map", "Locations", "People", "More"]);
       await expect(nav.getByRole("button", { name: "People", exact: true })).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByRole("navigation", { name: "Village navigation", exact: true })).toHaveCount(0);

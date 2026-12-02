@@ -171,6 +171,7 @@ export function AvatarFace({
   name,
   className,
   fullResolution = false,
+  eager = false,
   glyph = "initial",
 }: {
   portrait: Portrait | undefined;
@@ -178,6 +179,7 @@ export function AvatarFace({
   /** The frame this face is drawn in: the list's circle, or the drawer's own box. */
   className: string;
   fullResolution?: boolean;
+  eager?: boolean;
   /**
    * What to draw when there is no picture to draw.
    *
@@ -205,7 +207,7 @@ export function AvatarFace({
         <img
           src={imageUrl}
           alt=""
-          loading="lazy"
+          loading={eager ? "eager" : "lazy"}
           decoding="async"
           style={avatarCropStyle(portrait.crop)}
           onError={() => setFailedUrl(portrait.url)}

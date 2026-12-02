@@ -541,6 +541,10 @@ function PeoplePages({
             controller={{ ...controller, screen: "menu", menuPage: "villagers" }}
             selectedId={controller.screen === "person" ? person?.actorId : undefined}
             onDirectory={onDirectory}
+            warmPortraits={
+              controller.mobile &&
+              (active || (controller.screen === "home" && controller.exploreSheet?.tab === "places"))
+            }
           />
         </RetainedView>
       </div>
