@@ -38,13 +38,14 @@ npm run audit:dependencies # dependency changes; fail on low-or-higher advisorie
 npm run check             # format, lint, types, Engine declarations, architecture
 npm run check:changed     # affected static checks; optional --base=<ref> or --file=<path>
 npm test -- --filter=name # explicit regression feedback
-npm run test:browser      # provider-free browser tests
+npm run test:browser -- --case=settings/package # focused provider-free browser test
 npm run test:windows      # fixed path, process, declaration and packaged-runtime smoke
 npm run test:inventory    # all suites and available cases
-npm run validate          # full local diagnostic for an unresolved cross-feature question
 ```
 
-The normal local loop is `check:changed` plus explicit affected tests. Build and verify the package when its inputs change or a package is needed. Use a full local run, including unfiltered `npm test`, `test:browser` or `validate`, only to investigate a named unresolved failure or cross-feature question that focused checks and available CI evidence do not resolve. Do not duplicate an in-flight or unchanged passing CI inventory for reassurance.
+The normal local loop is `check:changed` plus explicit affected tests. Select by file (`--test=PATH`), filename substring (`--filter=NAME`), or named case (`--case=NAME`). Build and verify the package when its inputs change or a package is needed. CI runs the full inventory automatically.
+
+For a full local diagnostic, pass `--full-reason` with the question focused checks and available CI evidence cannot answer. For example, `npm test -- "--full-reason=Which other suites contend for the checkout lock on this Windows host after the focused pair passed?"`. The runner saves the reason in its run report. The same option works with `npm run test:browser` and `npm run validate`. Without a selection or reason, the runner exits before loading the inventory or starting validation. Listing available tests is always allowed. Do not duplicate an in-flight or unchanged passing CI inventory for reassurance.
 
 Install the locked Chromium runtime locally with `npx playwright install chromium`. CI runs full static and regression validation on Linux, plus the complete browser inventory in two fixed Linux partitions (`--shard=1/2`, `--shard=2/2`). Linux browser jobs use the official Playwright Noble image pinned by version and digest, with its preinstalled browsers at `/ms-playwright`; update that pin together with the locked Playwright dependency. Windows builds and verifies the package and runs `test:windows`: path/glob resolution, child-process checkout locks, public declaration generation and actual packaged-server behavior. Windows does not repeat the full static, regression or Chromium inventory. Add to that short fixed smoke only for a demonstrated platform-specific failure.
 

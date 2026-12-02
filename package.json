@@ -49,7 +49,7 @@
     "test:windows": "node scripts/run-tests.mjs regression --test=tests/lint-project-glob.regression.mjs --test=tests/villages-checkout-operation.regression.mjs --test=tests/villages-engine-public.regression.mjs --test=tests/villages-clock-packaged.regression.ts",
     "test:engine": "node scripts/run-tests.mjs engine",
     "test:inventory": "node scripts/run-tests.mjs --list",
-    "validate": "npm run check && npm run build && npm run verify:package && npm run test:review",
+    "validate": "node scripts/run-tests.mjs validate",
     "format": "prettier --write \"packages/**/src/**/*.{js,mjs,ts,tsx}\" \"scripts/**/*.{js,mjs}\" \"tests/**/*.{js,mjs,ts,tsx}\" eslint.config.mjs \"packages/villages/*.mjs\" \"sources/package-shared.ts\" tsconfig.package.json",
     "format:check": "prettier --check \"packages/**/src/**/*.{js,mjs,ts,tsx}\" \"scripts/**/*.{js,mjs}\" \"tests/**/*.{js,mjs,ts,tsx}\" eslint.config.mjs \"packages/villages/*.mjs\" \"sources/package-shared.ts\" tsconfig.package.json",
     "lint": "eslint --max-warnings=0 \"packages/**/src/**/*.{js,mjs,ts,tsx}\" \"scripts/**/*.{js,mjs}\" \"tests/**/*.{js,mjs,ts,tsx}\" eslint.config.mjs \"packages/villages/*.mjs\" \"sources/package-shared.ts\"",
