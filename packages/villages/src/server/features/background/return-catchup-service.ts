@@ -209,7 +209,10 @@ export function createReturnCatchup(ports: Ports) {
         if (!capture || tracking?.deferredCaptureDamaged) return;
         if (!(await settleScene())) return;
         const scene = (await ports.readScene?.()) ?? null;
-        if (!scene && state.foundingPreparation?.status === "ready") {
+        if (
+          !scene &&
+          (state.foundingPreparation?.status === "ready" || (!state.foundingPreparation && foundingHistoryReady(state)))
+        ) {
           if (!foundingHistoryReady(state)) return;
           const pending = new Set(
             state.villagers

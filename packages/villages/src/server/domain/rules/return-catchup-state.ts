@@ -53,11 +53,17 @@ export function recordReturnVisibility(state: VillageState, now: Date): void {
 }
 
 function dueOnReturn(state: VillageState, at: string) {
+  const foundersReady = foundingHistoryReady(state);
   return dueRelationshipAnswers(
     state,
     capturedSceneCalendar({ startedAt: at }, state.timeZone),
     state.villagers
-      .filter((resident) => resident.relationshipScene && resident.relationshipScene.endedAt <= at)
+      .filter(
+        (resident) =>
+          resident.relationshipScene &&
+          resident.relationshipScene.endedAt <= at &&
+          (!foundersReady || historyReviewed(state.startingHistory, resident)),
+      )
       .map((resident) => resident.characterId),
   ).owners.slice(0, 4);
 }

@@ -77,7 +77,7 @@ export async function villagesRoutes(engine: FastifyInstance) {
     if (state.returnCatchup?.batch && settingsFields?.length === 1 && settingsFields[0] === "backgroundPace")
       return null;
     if (
-      state.foundingPreparation?.status === "ready" &&
+      (!state.foundingPreparation || state.foundingPreparation.status === "ready") &&
       !startingHistoryReady(state) &&
       (path === "/relationships/starting-lore" ||
         path === "/relationships/clarifications" ||
