@@ -187,7 +187,6 @@ export function sceneErrorDetails(scene: VenueScene) {
       status: operation.status,
       startedAt: operation.startedAt,
       sceneRevision: operation.sceneRevision,
-      error: operation.error,
       cause: operation.failure?.cause,
       failureStage: operation.failure?.stage,
       diagnostic: sceneFailureMetadata(operation.failure)?.diagnostic,
@@ -202,7 +201,7 @@ export function sceneErrorDetails(scene: VenueScene) {
         submissionId: turn.id,
         at: turn.at,
         status: turn.acceptance.status,
-        rejected: turn.acceptance.rejected,
+        diagnostic: describeSceneReplyValidation(turn),
         episodeId: turn.episodeId,
         responseDigest: turn.narration?.responseDigest,
       })

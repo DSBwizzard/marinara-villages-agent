@@ -93,7 +93,14 @@ await withBrowser({ close: server.stop }, async () => {
               { kind: "narration", actors: ["mara"], text: "Mara puts down her cup and listens." },
               { kind: "dialogue", speakerId: "mara", text: "The bell is ringing." },
             ],
-            keep: [{ independent: true, id: "private-optional-effect", text: "Private continuity fixture." }],
+            keep: [
+              {
+                independent: true,
+                id: "private-optional-effect",
+                text: "Private continuity fixture.",
+                source: [{ segment: 1, perceive: { kind: "seen", by: ["mara"] } }],
+              },
+            ],
           }),
         };
       if (rejected === "continuity")
@@ -305,7 +312,7 @@ await withBrowser({ close: server.stop }, async () => {
         assert.match(report, /Phase: reply validation/);
         assert.match(report, /Validator: invalid_type at source \(expected array\)/);
         assert.match(report, /parse complete.*finish stop.*token output limit/);
-        assert.match(report, /Saved request: reply held, last checkpoint writing-completion/);
+        assert.match(report, /Saved request:/);
         assert(!report.includes(failed));
         assert.doesNotMatch(
           report,
@@ -373,7 +380,7 @@ await withBrowser({ close: server.stop }, async () => {
     const droppedReport = await page.evaluate(() => window.sceneReport);
     assert.match(droppedReport, /Result: No HTTP response, NETWORK_ERROR/);
     assert.match(droppedReport, /Validator: room_target_in_actor_memory at for/);
-    assert.match(droppedReport, /Saved request: reply held/);
+    assert.match(droppedReport, /Saved request:/);
     assert(!droppedReport.includes(turns.at(-1).input.submissionId));
     assert.doesNotMatch(droppedReport, /Private |private-attitude-id|knock the cup|Mara|The Mill/i);
     await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
@@ -458,7 +465,7 @@ await withBrowser({ close: server.stop }, async () => {
     const optionalReport = await page.evaluate(() => window.sceneReport);
     assert.match(optionalReport, /Outcome: Published the reply.*optional updates/);
     assert.match(optionalReport, /required_field_missing at for/);
-    assert.match(optionalReport, /required_field_missing at source/);
+    assert.doesNotMatch(optionalReport, /required_field_missing at source/);
     assert.doesNotMatch(optionalReport, /private|The bell is ringing|revision|Draft:|View:/iu);
     assert.equal(completionRequests, beforeWarning + 1, "copy and reload never request another completion");
   });

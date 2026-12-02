@@ -479,7 +479,7 @@ await withBrowser(browser, async () => {
     const copied = await page.evaluate(() => window.copiedSceneError);
     assert.match(copied, /Send message\nRequest: POST \/api\/villages\/rooms\/turn\nResult: HTTP 400/u);
     assert.match(copied, /Cause: missing_result/u);
-    assert.match(copied, /Saved request: interrupted, stage turn-reply/u);
+    assert.match(copied, /Saved request: unpublished, draft restored/u);
     assert(!copied.includes(turns[0].submissionId));
     assert.doesNotMatch(copied, /send-recovery|failed-attempt|The Mill|Original draft|Original error/u);
     await page.screenshot({ path: `.build-tmp/scene-status/friendly-error-${mobile ? "mobile" : "desktop"}.png` });
@@ -519,7 +519,7 @@ await withBrowser(browser, async () => {
     await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
     assert.equal(turns[3].message, "Same draft");
-    assert.equal(turns[3].submissionId, turns[2].submissionId);
+    assert.notEqual(turns[3].submissionId, turns[2].submissionId);
     assert.equal(turns[3].retryOfAttemptId, undefined);
 
     // Reload restores the failed input, but later edits remain in the box.

@@ -280,7 +280,13 @@ export function anonymousSceneErrorReport(items: SceneErrorReportItem[]) {
     }
     const stage = typeof operation?.stage === "string" ? operation.stage.split(":")[0] : undefined;
     const saved = [
-      item.held ? "reply held" : operation?.status && resultStates.has(operation.status) ? operation.status : "",
+      stage === "draft"
+        ? "unpublished, draft restored"
+        : item.held
+          ? "reply held"
+          : operation?.status && resultStates.has(operation.status)
+            ? operation.status
+            : "",
       stage && stages.has(stage) ? `${item.held && diagnostic ? "last checkpoint" : "stage"} ${stage}` : "",
     ].filter(Boolean);
     if (saved.length) lines.push(`Saved request: ${saved.join(", ")}`);

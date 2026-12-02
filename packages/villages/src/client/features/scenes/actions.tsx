@@ -521,11 +521,31 @@ export function useSendRoom(ports: {
       const before = room;
       recordTurnTiming(room.id, submissionId, "send");
       try {
-        const { operation } = await request<{ operation: RoomOperation | null }>(
+        let { operation } = await request<{ operation: RoomOperation | null }>(
           `/rooms/${encodeURIComponent(room.id)}/operation`,
           { signal: AbortSignal.timeout(5_000) },
         );
         if (!owns()) return;
+        if (
+          operation?.kind === "turn" &&
+          operation.input?.mode === "chat" &&
+          operation.status !== "running" &&
+          operation.error &&
+          !operation.recoverable &&
+          !replacement
+        ) {
+          const current = await refreshSceneAfterFailure(room.id, operation.id, owns);
+          if (!owns()) return;
+          if (!current) throw new Error("The Scene could not be checked. Your draft is preserved.");
+          setRoom(current);
+          if (
+            current.status !== "active" ||
+            current.sceneRevision !== room.sceneRevision ||
+            current.operation?.id !== operation.id
+          )
+            throw new Error("The Scene changed. Review who is here before sending your draft.");
+          if (current.operation.stage === "draft") operation = { ...operation, ...current.operation };
+        }
         if (operation?.status === "running")
           setRoom((current) =>
             current?.id === room.id &&
