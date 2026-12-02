@@ -52,6 +52,8 @@ export function PlacesDirectory({
   const [result, setResult] = useState<{ key: string; page: PlaceDirectory } | null>(null);
   const [error, setError] = useState("");
   const [exploreError, setExploreError] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
   const [intent, setIntent] = useState("");
   const [noNewPlace, setNoNewPlace] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -201,7 +203,9 @@ export function PlacesDirectory({
       onKeyDown={(event) => {
         if (!inScene && event.key === "Escape") {
           event.stopPropagation();
-          onMap(filterMap);
+          if (discoverOpen) setDiscoverOpen(false);
+          else if (filtersOpen) setFiltersOpen(false);
+          else onMap(filterMap);
         }
       }}
     >
@@ -214,76 +218,87 @@ export function PlacesDirectory({
             Map
           </button>
         </header>
-        <label className={P + "-locations-map-filter"}>
-          <span className={P + "-sr-only"}>Filter by map</span>
-          <select
-            value={filterMap}
-            onChange={(event) => {
-              setFilterMap(event.target.value);
-              firstPage();
-            }}
-          >
-            <option value="">All maps</option>
-            {snapshot.settings.maps.map((map) => (
-              <option key={map.id} value={map.id}>
-                {map.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={P + "-locations-search"}>
-          <span className={P + "-sr-only"}>Search locations</span>
-          <StorybookSearchIcon />
-          <input
-            ref={searchRef}
-            autoComplete="off"
-            type="search"
-            maxLength={200}
-            value={search}
-            onChange={(event) => {
-              onSearch(event.target.value);
-              firstPage();
-            }}
-            placeholder="Search known locations"
-          />
-        </label>
-        <nav className={P + "-locations-filters"} aria-label="Location categories">
-          {kinds.map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={kind === value}
-              onClick={() => {
-                setKind(value);
+        <div className={P + "-locations-toolbar"}>
+          <label className={P + "-locations-search"}>
+            <span className={P + "-sr-only"}>Search locations</span>
+            <StorybookSearchIcon />
+            <input
+              ref={searchRef}
+              autoComplete="off"
+              type="search"
+              maxLength={200}
+              value={search}
+              onChange={(event) => {
+                onSearch(event.target.value);
                 firstPage();
               }}
-            >
-              <span>{label}</span>
-              {value !== "all" ? <small>{page?.counts[value] ?? "…"}</small> : null}
-            </button>
-          ))}
-        </nav>
-        <form
-          className={P + "-locations-discover"}
-          autoComplete="off"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void explore();
-          }}
-        >
-          <label htmlFor={P + "-location-intent"}>Discover somewhere new</label>
-          <div>
-            <input
-              id={P + "-location-intent"}
-              autoComplete="off"
-              value={intent}
-              maxLength={1000}
-              onChange={(event) => setIntent(event.target.value)}
-              placeholder="New location (optional)"
+              placeholder="Search known locations"
             />
-            <button disabled={busy}>Explore</button>
-          </div>
-        </form>
+          </label>
+          <button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>
+            Filters{(filterMap || kind !== "all") && " (" + (Number(!!filterMap) + Number(kind !== "all")) + ")"}
+          </button>
+        </div>
+        {filtersOpen && (
+          <>
+            <label className={P + "-locations-map-filter"}>
+              <span className={P + "-sr-only"}>Filter by map</span>
+              <select
+                value={filterMap}
+                onChange={(event) => {
+                  setFilterMap(event.target.value);
+                  firstPage();
+                }}
+              >
+                <option value="">All maps</option>
+                {snapshot.settings.maps.map((map) => (
+                  <option key={map.id} value={map.id}>
+                    {map.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <nav className={P + "-locations-filters"} aria-label="Location categories">
+              {kinds.map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={kind === value}
+                  onClick={() => {
+                    setKind(value);
+                    firstPage();
+                  }}
+                >
+                  <span>{label}</span>
+                  {value !== "all" ? <small>{page?.counts[value] ?? "…"}</small> : null}
+                </button>
+              ))}
+            </nav>
+          </>
+        )}
+        {discoverOpen && (
+          <form
+            className={P + "-locations-discover"}
+            autoComplete="off"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void explore();
+            }}
+          >
+            <label htmlFor={P + "-location-intent"}>Discover somewhere new</label>
+            <div>
+              <input
+                id={P + "-location-intent"}
+                autoComplete="off"
+                value={intent}
+                maxLength={1000}
+                onChange={(event) => setIntent(event.target.value)}
+                placeholder="New location (optional)"
+              />
+              <button disabled={busy}>Explore</button>
+            </div>
+          </form>
+        )}
         {busy ? <p role="status">Exploring…</p> : null}
         {noNewPlace ? <p role="status">No new location found.</p> : null}
         {exploreError || error ? <ErrorNotice action="navigate" message={exploreError || error} /> : null}
@@ -310,7 +325,11 @@ export function PlacesDirectory({
                     <LocationDirectoryRow
                       id={place.id}
                       name={place.name}
-                      mapName={snapshot.settings.maps.find((map) => map.id === place.mapId)?.name}
+                      mapName={
+                        !filterMap && snapshot.settings.maps.length > 1
+                          ? snapshot.settings.maps.find((map) => map.id === place.mapId)?.name
+                          : undefined
+                      }
                       venue={place.venue}
                       report={place.report}
                       visited={place.visited}
@@ -324,30 +343,44 @@ export function PlacesDirectory({
           );
         })}
       </div>
-      <footer className={P + "-locations-pagination"} aria-label="Location pages">
-        <span>
-          {page
-            ? page.total
-              ? `${page.offset + 1}–${page.offset + page.items.length} of ${page.total}`
-              : "0 results"
-            : "Loading…"}
-        </span>
-        <div>
-          <button
-            type="button"
-            disabled={loading || !page?.previousCursor}
-            onClick={() => turnPage(page?.previousCursor ?? null)}
-          >
-            Previous
-          </button>
-          <button
-            type="button"
-            disabled={loading || !page?.nextCursor}
-            onClick={() => turnPage(page?.nextCursor ?? null)}
-          >
-            Next <span aria-hidden="true">→</span>
-          </button>
-        </div>
+      <footer className={P + "-locations-pagination"}>
+        <button
+          type="button"
+          aria-expanded={discoverOpen}
+          onClick={() => {
+            setDiscoverOpen(!discoverOpen);
+            if (!discoverOpen) scroll.current?.scrollTo({ top: 0 });
+          }}
+        >
+          Explore somewhere new
+        </button>
+        {(page?.previousCursor || page?.nextCursor) && (
+          <>
+            <span>
+              {page
+                ? page.total
+                  ? `${page.offset + 1}–${page.offset + page.items.length} of ${page.total}`
+                  : "0 results"
+                : "Loading…"}
+            </span>
+            <div>
+              <button
+                type="button"
+                disabled={loading || !page?.previousCursor}
+                onClick={() => turnPage(page?.previousCursor ?? null)}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={loading || !page?.nextCursor}
+                onClick={() => turnPage(page?.nextCursor ?? null)}
+              >
+                Next <span aria-hidden="true">→</span>
+              </button>
+            </div>
+          </>
+        )}
       </footer>
     </section>
   );

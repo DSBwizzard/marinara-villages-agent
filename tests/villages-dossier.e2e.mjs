@@ -701,7 +701,7 @@ await withBrowser(browser, async () => {
       await visitorProfile.getByRole("button", { name: "Write a letter", exact: true }).click();
       const visitorMail = page.getByRole("dialog", { name: "Mailbox", exact: true });
       await expect(visitorMail.getByRole("combobox", { name: "Recipient", exact: true })).toHaveValue("river-visitor");
-      const backToLetters = visitorMail.getByRole("button", { name: /Back to letters/ });
+      const backToLetters = visitorMail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ });
       if (await backToLetters.isVisible()) await backToLetters.click();
       else await visitorMail.getByRole("button", { name: "Inbox", exact: true }).click();
       await visitorMail.getByRole("button", { name: "Close Mailbox", exact: true }).click();
@@ -1394,10 +1394,12 @@ await withBrowser(browser, async () => {
     await expect(mail).toBeVisible();
     await expect(page.locator(`.${P}-desk-workspace`)).toHaveAttribute("data-phase", "open");
     const reopenLetter = async (folder) => {
+      const folderBack = mail.getByRole("button", { name: /← Inbox|← Sent/ });
+      if (await folderBack.isVisible()) await folderBack.click();
       await mail.getByRole("button", { name: "Close Mailbox", exact: true }).click();
       await mailboxTab.click();
       await expect(mail).toBeVisible();
-      const back = mail.getByRole("button", { name: "Back to letters" });
+      const back = mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ });
       if (await back.isVisible()) await back.click();
       await mail.getByRole("button", { name: folder, exact: true }).click();
       await mail.getByRole("navigation", { name: "Letters" }).getByRole("button", { name: /Mara/ }).first().click();
@@ -1468,7 +1470,7 @@ await withBrowser(browser, async () => {
     );
     if (width <= 704) {
       await expect(mail.getByRole("navigation", { name: "Letters" })).toBeHidden();
-      await expect(mail.getByRole("button", { name: "Back to letters" })).toBeVisible();
+      await expect(mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ })).toBeVisible();
     }
     await page.screenshot({ path: resolve(output, `mailbox-${width}-${height}.png`) });
     await expect(mail.getByRole("button", { name: /Cancel letter|Retry/ })).toHaveCount(0);
@@ -1484,7 +1486,7 @@ await withBrowser(browser, async () => {
       assert.equal(outgoing.text, exactMessage, "Recovery retains the sent letter");
     }
     const firstMailId = writes.findLast((row) => row.path.endsWith("/mailbox/threads")).body.requestId;
-    if (width <= 704) await mail.getByRole("button", { name: "Back to letters" }).click();
+    if (width <= 704) await mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ }).click();
     await mail.getByRole("button", { name: "Write a letter", exact: true }).click();
     await mail.getByLabel("Recipient").selectOption("mara");
     await draft.fill(exactMessage);
@@ -1496,7 +1498,7 @@ await withBrowser(browser, async () => {
       firstMailId,
       "A distinct acknowledged send can repeat the same words",
     );
-    if (width <= 704) await mail.getByRole("button", { name: "Back to letters" }).click();
+    if (width <= 704) await mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ }).click();
     await mail.getByRole("button", { name: "Inbox", exact: true }).click();
     const letterRows = mail.getByRole("navigation", { name: "Letters" }).getByRole("button", { name: /Mara/ });
     await expect(letterRows).toHaveCount(2);
@@ -1741,7 +1743,7 @@ await withBrowser(browser, async () => {
       }
     }
     if (width === 390) {
-      await mail.getByRole("button", { name: "Back to letters" }).click();
+      await mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ }).click();
       await mail.getByRole("button", { name: "Write a letter", exact: true }).click();
       await mail.getByLabel("Recipient").selectOption("mara");
       await draft.fill("A letter with a lost response.");
@@ -1753,7 +1755,7 @@ await withBrowser(browser, async () => {
       await draft.fill("A note for Eli.");
       await mail.getByRole("button", { name: "Send letter" }).click();
       await expect(mail.getByLabel("Personal mail").getByText("A note for Eli.")).toBeVisible();
-      await mail.getByRole("button", { name: "Back to letters" }).click();
+      await mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ }).click();
       await mail.getByRole("button", { name: "Write a letter", exact: true }).click();
       await mail.getByLabel("Recipient").selectOption("mara");
       await expect(draft).toHaveValue("A letter with a lost response.");

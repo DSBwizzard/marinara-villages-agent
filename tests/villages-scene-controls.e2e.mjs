@@ -187,7 +187,10 @@ await withBrowser(browser, async () => {
       const images = page.locator(`.${tag}-chat-cast-person > img`);
       const appointment = page.getByRole("region", { name: "Appointment", exact: true });
       if (count === 2) await expect(appointment).toHaveCount(0);
-      while (await page.getByRole("button", { name: "Next paragraph", exact: true }).isEnabled())
+      while (
+        (await page.getByRole("button", { name: "Next paragraph", exact: true }).isVisible()) &&
+        (await page.getByRole("button", { name: "Next paragraph", exact: true }).isEnabled())
+      )
         await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
       await expect(composer).toBeVisible();
       if (count === 2) {
@@ -457,7 +460,10 @@ await withBrowser(browser, async () => {
       await expect.poll(() => turns).toBe(1);
       await expect(page.getByRole("region", { name: "Current paragraph" })).toBeVisible();
 
-      while (await page.getByRole("button", { name: "Next paragraph", exact: true }).isEnabled())
+      while (
+        (await page.getByRole("button", { name: "Next paragraph", exact: true }).isVisible()) &&
+        (await page.getByRole("button", { name: "Next paragraph", exact: true }).isEnabled())
+      )
         await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
       await expect(composer).toHaveText("");
       assert.equal(turns, 1);

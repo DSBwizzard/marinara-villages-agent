@@ -140,6 +140,7 @@ export function ExplorationMarkers({
   offset?: { id: string; x: number; y: number } | null;
   pinInteractions?(pin: ExplorationPin): DOMAttributes<HTMLButtonElement>;
 }) {
+  const labels: { left: number; right: number; top: number }[] = [];
   return (
     <>
       {pins
@@ -149,6 +150,14 @@ export function ExplorationMarkers({
           const top = picture.top + pin.y * picture.height;
           if (left < 0 || top < 0 || left > frame.width || top > frame.height) return null;
           const pinLeft = left + (offset?.id === pin.id ? offset.x : 0);
+          const halfWidth = Math.min(frame.width <= 700 ? 70 : 90, pin.text.length * 3.8 + 7);
+          const label = { left: pinLeft - halfWidth, right: pinLeft + halfWidth, top };
+          const crowded =
+            !onNudge &&
+            labels.some(
+              (other) => Math.abs(top - other.top) < 26 && label.left < other.right + 4 && label.right > other.left - 4,
+            );
+          if (!crowded) labels.push(label);
           return (
             <span
               key={pin.id}
@@ -166,6 +175,7 @@ export function ExplorationMarkers({
                 type="button"
                 className={P + "-pin " + P + "-explore-marker"}
                 data-selected={pin.selected ? "true" : "false"}
+                data-crowded={crowded || undefined}
                 data-pin-id={pin.id}
                 data-kind="place"
                 aria-label={pin.text}

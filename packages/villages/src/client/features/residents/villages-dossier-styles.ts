@@ -211,16 +211,13 @@ dialog.villages-founding-dialog.${P}-visitor-picker{position:relative;inset:auto
  .${P}-people-layout{display:block}
  .${P}-people-layout[data-profile="true"]{display:block}.${P}-people-layout[data-profile="true"] .${P}-people-index{display:none}
  .${P}-dossier-root,.${P}-directory-root{font-size:17px}
- .${P}-dossier-root{display:block;overflow:auto;container-type:inline-size}
- .${P}-dossier-root>.${P}-dossier-desk{height:auto;min-height:100%}
- .${P}-dossier-book{overflow:visible;container-type:normal}
- .${P}-dossier-character{position:absolute;right:0;top:0;width:150px;height:230px;padding:0}
- .${P}-dossier-identity{padding-top:0}
- .${P}-dossier-root .${P}-dossier-back{display:inline-flex;max-width:calc(100% - 164px);font-size:17px}
- .${P}-dossier-identity:has(.${P}-dossier-back) .${P}-dossier-journal h1{min-height:175px;padding-top:12px}
- .${P}-dossier-journal{flex-wrap:wrap;gap:12px}
- .${P}-dossier-journal-content{display:block;flex-basis:100%}
- .${P}-dossier-journal h1{font-size:32px;min-height:235px;padding:32px 164px 0 0}
+ .${P}-dossier-root{display:grid;grid-template-columns:minmax(0,1fr) clamp(76px,25%,112px);grid-template-rows:auto auto auto auto;gap:0 12px;align-content:start;overflow:auto;container-type:inline-size}
+ .${P}-dossier-root>.${P}-dossier-desk,.${P}-dossier-root :is(.${P}-dossier-book,.${P}-dossier-identity,.${P}-dossier-journal,.${P}-dossier-journal-content){display:contents}
+ .${P}-dossier-character{grid-column:2;grid-row:1 / span 2;position:static;align-self:center;width:100%;height:104px;padding:0}
+ .${P}-dossier-root .${P}-dossier-back{display:inline-flex;grid-column:1;grid-row:1;justify-self:start;margin:0;font-size:17px}
+ .${P}-dossier-journal h1{grid-column:1;grid-row:2;align-self:center;font-size:32px;margin:0;padding:5px 0 8px}
+ .${P}-dossier-biography{grid-column:1 / -1;grid-row:3;margin-block:8px 14px}
+ .${P}-dossier-workspace{grid-column:1 / -1;grid-row:4}
  .${P}-dossier-biography p{font-size:18px}
  .${P}-signature{max-width:240px}
  .${P}-dossier-workspace{min-height:0;flex:none}

@@ -220,9 +220,10 @@ await withBrowser(browser, async () => {
       pageCount++;
       assert(await text.locator(atomic ? "code,a" : "strong").count(), "formatted text survives each chunk");
       assert(await reading.evaluate((n) => n.scrollHeight <= n.clientHeight + 2), "every chunk fits without scrolling");
-      if (await next.isDisabled()) break;
+      if (!(await next.isVisible()) || (await next.isDisabled())) break;
       await expect(draft).toBeHidden();
-      await next.click();
+      await next.press("Enter");
+      if (await next.isVisible()) await expect(next).toBeFocused();
     } while (pageCount < 100);
     assert(pageCount > 1 && pageCount < 100, "long replies advance in small chunks on desktop and phones");
     assert.equal(combined, expected, "every character appears exactly once");

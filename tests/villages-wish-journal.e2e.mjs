@@ -379,7 +379,7 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "Visit venue", exact: true }).click();
     const next = page.getByRole("button", { name: "Next paragraph", exact: true });
     await expect(next).toBeEnabled();
-    while (await next.isEnabled()) await next.click();
+    while ((await next.isVisible()) && (await next.isEnabled())) await next.click();
     await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toBeVisible();
     const notices = page.getByRole("button", { name: "1 World change" });
     await expect(notices).toBeVisible();

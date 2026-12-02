@@ -204,7 +204,7 @@ await withBrowser(browser, async () => {
     const next = page.getByRole("button", { name: "Next paragraph", exact: true });
     await next.click();
     await expect(page.getByRole("region", { name: "Current paragraph" })).toContainText("quiet doorway");
-    while (await next.isEnabled()) {
+    while ((await next.isVisible()) && (await next.isEnabled())) {
       await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
       await expect(composer).toBeHidden();
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeHidden();

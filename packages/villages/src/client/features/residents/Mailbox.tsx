@@ -553,9 +553,19 @@ export function Mailbox({
         }
       }}
     >
-      <div className="villages-founding-dialog villages-mailbox-dialog" role="dialog" aria-label="Mailbox">
+      <div
+        className="villages-founding-dialog villages-mailbox-dialog"
+        role="dialog"
+        aria-label="Mailbox"
+        data-reading={!!selected && !composing}
+      >
         <header>
           <div className="villages-mailbox-title">
+            {selected && !composing && (
+              <button type="button" className="villages-letter-folder-back" onClick={() => choose(null)}>
+                ← {folder === "inbox" ? "Inbox" : "Sent"}
+              </button>
+            )}
             <StorybookHeading>Mailbox</StorybookHeading>
             {selected && !composing ? (
               <button
@@ -584,6 +594,13 @@ export function Mailbox({
         .villages-mailbox-overlay{position:absolute;inset:0;z-index:1000;display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);place-items:center;overflow:hidden;background:#0009;padding:1rem;box-sizing:border-box}
         .villages-founding-dialog:has(.villages-letter-layout){position:relative;width:min(76rem,100%);max-width:100%;height:min(46rem,100%);max-height:100%;margin:0;padding:0;background:transparent;color:var(--menu-dossier-ink,#f0dfbc);border:1px solid #a39b84;box-shadow:0 14px 50px #0009;font-family:var(--menu-font,Georgia,serif)}
         .villages-founding-dialog:has(.villages-letter-layout)>header{display:flex;align-items:center;justify-content:space-between;background:transparent;color:var(--menu-dossier-ink,#f0dfbc);border:0;padding:1.25rem 1.8rem .7rem}
+        .villages-letter-folder-back{display:none}
+        @container village-desk (max-width:700px){
+          .villages-mailbox-dialog[data-reading=true]>header>button,.villages-mailbox-dialog[data-reading=true] .villages-mailbox-title>.marinara-capability-villages-storybook-heading{display:none}
+          .villages-mailbox-dialog[data-reading=true] .villages-mailbox-title{width:100%;justify-content:space-between}
+          .villages-mailbox-dialog .villages-mailbox-title .villages-letter-folder-back{display:block;border:0;background:transparent;color:inherit;padding-inline:0}
+          .villages-mailbox-dialog[data-reading=true] .villages-letter-paper button.villages-letter-back{display:none}
+        }
         .villages-mailbox-title{display:flex;align-items:center;gap:.8rem;min-width:0}
         .villages-founding-dialog .villages-mailbox-title .villages-letter-reading{min-height:44px;border:1px solid #a39b84;background:var(--menu-panel-primary,#969b7e);color:var(--menu-selected-ink,#292938);border-radius:.35rem;padding:.45rem .7rem;font:1rem var(--menu-font,Georgia,serif);white-space:nowrap}
         .villages-founding-dialog .villages-mailbox-title .villages-letter-reading[aria-pressed=true]{background:var(--menu-selection-fill,#b97980);color:var(--menu-selected-ink,#fff);border-color:var(--menu-selected-border,#d39a9f);box-shadow:inset 0 0 0 1px #fff8}

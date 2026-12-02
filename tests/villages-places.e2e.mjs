@@ -184,6 +184,7 @@ await withBrowser(browser, async () => {
       await page.evaluate(() => window.poll());
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.equal(detailReads(), hiddenReads, "A hidden retained location does not refresh");
+      await page.getByRole("button", { name: "Explore somewhere new" }).click();
       await expect(page.getByLabel("Discover somewhere new", { exact: true })).toBeInViewport();
       await expect(page.getByRole("button", { name: "Explore", exact: true })).toBeInViewport();
       await expect(page.getByRole("button", { name: "Add as Venue", exact: true })).toHaveCount(0);

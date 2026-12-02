@@ -278,7 +278,7 @@ await withBrowser(browser, async () => {
         await expect(counter).toHaveCount(0);
         assert.deepEqual(await boxes(), baseline, "speaker changes do not rearrange the cast");
       }
-      while (await next.isEnabled()) await next.click();
+      while ((await next.isVisible()) && (await next.isEnabled())) await next.click();
       await expect(composer).toBeVisible();
       const inputAtBottom = await input.boundingBox();
       assert.ok(
@@ -357,7 +357,7 @@ await withBrowser(browser, async () => {
       }
       await screenshot();
       if (count === 4 && mode === "sprites") {
-        while (await next.isEnabled()) await next.click();
+        while ((await next.isVisible()) && (await next.isEnabled())) await next.click();
         await composer.fill("Move to center");
         await page.getByRole("button", { name: "Send", exact: true }).click();
         await expect(counter).toHaveCount(0);

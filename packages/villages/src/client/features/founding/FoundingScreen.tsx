@@ -215,6 +215,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [phone, setPhone] = useState(() => window.matchMedia(PHONE_LAYOUT).matches);
   const [reviewStage, setReviewStage] = useState<ReviewStage>("people");
+  const [revisiting, setRevisiting] = useState(false);
   const reviewingMap = setupStep === FOUNDING_STEP.Review && reviewStage === "map";
   const reviewScene = setupStep === FOUNDING_STEP.Review && reviewStage === "confirm";
   useEffect(() => {
@@ -540,7 +541,10 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
     const changeStep = (step: number, openMenu = false) => {
       rememberMariPosition();
       setSetupFocusIssue(null);
-      if (step === FOUNDING_STEP.Review && setupStep !== FOUNDING_STEP.Review) setReviewStage("people");
+      if (step === FOUNDING_STEP.Review && setupStep !== FOUNDING_STEP.Review) {
+        setReviewStage("people");
+        setRevisiting(false);
+      }
       setVenueIntroIndex(step === FOUNDING_STEP.Venues && setupStep === FOUNDING_STEP.Maps && !openMenu ? 0 : null);
       if (openMenu && step === FOUNDING_STEP.Setting) setSettingEditorOpen(true);
       if (phone && openMenu) {
@@ -746,7 +750,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
             return;
           }
           setSetupProblem("");
-          setReviewStage("setting");
+          setReviewStage(revisiting ? (controller.setupMapReviewed ? "confirm" : "map") : "setting");
         } else if (reviewStage === "setting") {
           const problem = !setupName.trim()
             ? PLACE_ERRORS.name
@@ -764,7 +768,7 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
             return;
           }
           setSetupProblem("");
-          setReviewStage("map");
+          setReviewStage(revisiting && controller.setupMapReviewed ? "confirm" : "map");
         } else if (reviewStage === "map") {
           setSetupMapReviewed(true);
           setReviewStage("confirm");
@@ -784,7 +788,9 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
           ? "Saving village…"
           : setupStep === FOUNDING_STEP.Review && reviewStage === "confirm"
             ? "Found village"
-            : "Next"}
+            : setupStep === FOUNDING_STEP.Review && revisiting
+              ? "Done"
+              : "Next"}
       </button>
     );
     const villageNameField = (
@@ -1260,9 +1266,35 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
             Retry saving draft
           </button>
         ) : null}
-        <button type="button" data-reader-direction="back" disabled={chapterDisabled} onClick={reviewBack}>
-          Back
-        </button>
+        {reviewScene ? (
+          <select
+            aria-label="Review details"
+            value=""
+            disabled={chapterDisabled}
+            onChange={(event) => {
+              const section = event.target.value;
+              if (section !== "people" && section !== "setting" && section !== "map") return;
+              rememberMariPosition();
+              setRevisiting(true);
+              setSetupWorkspace((workspace) => ({ ...workspace, mobileMenu: chapterMenu }));
+              setSetupProblem("");
+              setReviewStage(section);
+            }}
+          >
+            <option value="" disabled>
+              Review details
+            </option>
+            <option value="people">People ({wizardVillagers.length})</option>
+            <option value="setting">Setting</option>
+            <option value="map">Map ({setupVenues.length} Venues)</option>
+          </select>
+        ) : (
+          !revisiting && (
+            <button type="button" data-reader-direction="back" disabled={chapterDisabled} onClick={reviewBack}>
+              Back
+            </button>
+          )
+        )}
         {nextReply}
       </>
     );
@@ -1319,7 +1351,14 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
             ? VENUE_INTRO[venueIntroPage]!
             : setupStep === FOUNDING_STEP.Review
               ? reviewScene
-                ? "Ready to found " + setupName + "?"
+                ? "Ready to found " +
+                  setupName +
+                  "? " +
+                  wizardVillagers.length +
+                  (wizardVillagers.length === 1 ? " villager" : " villagers") +
+                  ", " +
+                  setupVenues.length +
+                  (setupVenues.length === 1 ? " Venue." : " Venues.")
                 : reviewingMap
                   ? "Check your Map and everyone's home."
                   : "One last look at your people, setting, and Map."

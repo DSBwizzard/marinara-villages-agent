@@ -374,6 +374,7 @@ await withBrowser(browser, async () => {
       .getByRole("navigation", { name: "Village exploration" })
       .getByRole("button", { name: "Locations" })
       .click();
+    await places.getByRole("button", { name: "Filters", exact: true }).click();
     await places.getByRole("combobox", { name: "Filter by map" }).selectOption("map-street");
     await places.getByRole("button", { name: "Map", exact: true }).click();
     await expect(mapImage("Maple Street")).toBeVisible();
@@ -435,6 +436,15 @@ await withBrowser(browser, async () => {
     if (process.env.VILLAGES_MENU_SCREENSHOTS)
       await page.screenshot({ path: resolve(process.env.VILLAGES_MENU_SCREENSHOTS, `scene-return-${width}.png`) });
     assert.equal(writes.length, beforeBrowsing, "map browsing preserves the active Scene without world commands");
+    session = null;
+    state.settings.venues[1].presentation = { ...state.settings.venues[0].presentation };
+    await mount();
+    const sharedPin = page.locator('[data-pin-id="' + state.settings.venues[0].id + '"]');
+    await sharedPin.press("Enter");
+    const chooser = page.getByRole("dialog", { name: "Choose a location" });
+    await expect(chooser.getByRole("button", { name: "Lobby", exact: true })).toBeVisible();
+    await chooser.getByRole("button", { name: "Corner Café", exact: true }).click();
+    await expect(arrival.getByRole("heading", { name: "Corner Café", exact: true })).toBeVisible();
     await page.close();
   }
 });

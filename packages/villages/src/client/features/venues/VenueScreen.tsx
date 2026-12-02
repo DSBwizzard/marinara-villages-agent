@@ -546,6 +546,17 @@ export function VenueScreen({
             aria-label={venue ? "About this venue" : "About this location"}
           >
             <div className={`${ELEMENT_TAG}-venue-summary`}>
+              {!activeScene || room.placeId !== place.id ? (
+                <button
+                  type="button"
+                  className={`${ELEMENT_TAG}-venue-primary`}
+                  aria-label={roomBusy ? undefined : venue ? "Visit venue" : "Visit location"}
+                  disabled={roomBusy || agendaWaiting || activeScene}
+                  onClick={() => void openRoom(place, exterior?.id)}
+                >
+                  {roomBusy ? "Opening Scene…" : "Visit"}
+                </button>
+              ) : null}
               {description ? <p>{description}</p> : null}
               {venue ? (
                 <section className="villages-manage">
@@ -572,17 +583,6 @@ export function VenueScreen({
                     </div>
                   ) : null}
                 </section>
-              ) : null}
-              {!activeScene || room.placeId !== place.id ? (
-                <button
-                  type="button"
-                  className={`${ELEMENT_TAG}-venue-primary`}
-                  aria-label={roomBusy ? undefined : venue ? "Visit venue" : "Visit location"}
-                  disabled={roomBusy || agendaWaiting || activeScene}
-                  onClick={() => void openRoom(place, exterior?.id)}
-                >
-                  {roomBusy ? "Opening Scene…" : "Visit"}
-                </button>
               ) : null}
               {!venue && detail?.visited && detail.prepared ? (
                 <button

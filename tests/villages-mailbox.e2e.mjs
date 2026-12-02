@@ -182,13 +182,13 @@ await withBrowser(browser, async () => {
       assert.equal(readCommands, 2, "an already read former author's letter needs no further publication");
       await page.screenshot({ path: resolve(output, name + "-former.png") });
       await expect(mail.getByText(/The café garden · Former resident/)).toBeVisible();
-      if (name === "phone") await mail.getByRole("button", { name: /Back to letters/ }).click();
+      if (name === "phone") await mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ }).click();
       await mail.getByRole("button", { name: "Keepsakes", exact: true }).click();
       await expect(mail.getByRole("heading", { name: "Keepsakes Journal" })).toBeVisible();
       await mail.getByRole("button", { name: "The café garden", exact: true }).click();
       await expect(mail.getByRole("button", { name: "Generate illustration" })).toBeVisible();
       if (name === "phone") {
-        await mail.getByRole("button", { name: /Back to letters/ }).click();
+        await mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ }).click();
         await expect(mail.getByRole("button", { name: "Inbox", exact: true })).toBeVisible();
       }
       await page.close();

@@ -126,7 +126,7 @@ await withBrowser(browser, async () => {
       await page.goto("http://asides.test/");
       await page.addScriptTag({ path: resolve("packages/villages/client.js") });
       const next = page.getByRole("button", { name: "Next paragraph", exact: true });
-      while (await next.isEnabled()) await next.click();
+      while ((await next.isVisible()) && (await next.isEnabled())) await next.click();
       await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toBeVisible();
     }
     await load();
@@ -359,7 +359,7 @@ await withBrowser(browser, async () => {
     await expect(reading.locator("em")).toHaveCount(0);
     await nextStep.click();
     await expect(reading).toHaveText("I hate this tea.");
-    await expect(nextStep).toBeDisabled();
+    await expect(nextStep).toBeHidden();
     assert.deepEqual(errors, []);
     await page.close();
   }

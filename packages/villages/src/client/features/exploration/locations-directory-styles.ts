@@ -13,7 +13,11 @@ export const LOCATIONS_DIRECTORY_STYLES = `
 .${P}-locations-map svg{width:22px;height:22px}
 .${P}-locations-map-filter{display:block;margin:0 0 20px;max-width:100%}
 .${P}-locations-map-filter select{max-width:min(100%,30rem)}
-.${P}-locations-search{display:block;position:relative;margin-bottom:16px}
+.${P}-locations-toolbar{display:flex;align-items:center;gap:8px;margin:0 0 14px}
+.${P}-locations-toolbar>button,.${P}-locations-pagination>button{background:transparent;border:1px solid var(--menu-field-border,var(--border));border-radius:7px;padding:6px 10px}
+.${P}-locations-search{display:block;position:relative;flex:1;min-width:0}
+.${P}-locations-pagination{flex-wrap:wrap}
+.${P}-locations-pagination>div{margin-left:auto}
 .${P}-locations-search input{width:100%;padding-left:46px}
 .${P}-locations-search svg{position:absolute;left:14px;top:50%;transform:translateY(-50%);width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;pointer-events:none}
 .${P}-locations-filters{display:flex;border-bottom:1px solid var(--border);margin:0 0 20px;gap:12px}
@@ -38,7 +42,6 @@ export const LOCATIONS_DIRECTORY_STYLES = `
 .${P}-location-caption strong{font-weight:600;font-size:20px}
 .${P}-location-caption>small{font-size:15px;color:var(--muted-foreground)}
 .${P}-location-status{display:flex;align-items:center;gap:8px;color:var(--muted-foreground);font-size:15px}
-.${P}-venue-badge{display:inline-block;border:1px solid var(--menu-field-border,var(--border));background:var(--menu-selected,var(--secondary));border-radius:12px;padding:1px 12px;font-weight:600;color:var(--foreground)}
 .${P}-location-chevron{font-size:28px;line-height:1}
 .${P}-locations-pagination{display:flex;flex:none;align-items:center;justify-content:space-between;gap:10px;padding:10px 8px 8px 0;border-top:1px solid var(--border);font-size:16px}
 .${P}-locations-pagination>div{display:flex;gap:8px}
@@ -55,7 +58,7 @@ export const LOCATIONS_DIRECTORY_STYLES = `
  .${P}-locations-group h2{font-size:23px}
  .${P}-locations-group li>button{grid-template-columns:25px minmax(0,1fr) auto 12px;gap:9px;padding:10px 4px}
  .${P}-location-caption{display:block}.${P}-location-caption strong{display:block;font-size:17px;line-height:1.3}.${P}-location-caption>small{display:block;font-size:13px;margin-top:3px}
- .${P}-location-status{font-size:12px;max-width:6rem;overflow-wrap:anywhere}.${P}-venue-badge{padding-inline:7px}
+ .${P}-location-status{font-size:12px;max-width:6rem;overflow-wrap:anywhere}
  .${P}-locations-pagination{font-size:13px;gap:5px;padding-top:8px}.${P}-locations-pagination>div{gap:5px}.${P}-locations-pagination button{padding-inline:10px;font-size:14px}
 }
 `;

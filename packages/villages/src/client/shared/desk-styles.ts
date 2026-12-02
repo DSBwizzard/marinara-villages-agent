@@ -213,6 +213,7 @@ export const DESK_STYLES = `
 @container village-desk (max-width:700px){
  .${P}-desk-workspace[data-desk]:not([data-desk="none"]){--menu-heading-size:38px;display:flex;font-size:17px;background-size:auto 100%;background-position:right bottom}
  .${P}-desk-workspace::before,.${P}-desk-workspace::after{display:none}
+ .${P}-desk-workspace[data-desk="mailbox"]:has(.villages-mailbox-dialog[data-reading=true])>.${P}-desk-header{display:none}
  .${P}-desk-header{flex:none;display:grid;grid-template-columns:1fr auto;height:auto;align-self:stretch;gap:8px;padding:8px 8px 6px;background:var(--menu-mobile-rail,#4e3044b0);overflow:visible}
  .${P}-menu-brand{font-size:24px;align-self:center;text-align:left;margin:0;padding-left:8px}.${P}-menu-brand>svg{display:none}
  .${P}-desk-nav{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;order:3}
@@ -256,6 +257,11 @@ export const DESK_STYLES = `
  .${P}-venue-profile .${P}-venue-photo{bottom:auto;height:100cqh}
  .${P}-venue-profile .${P}-venue-navigation{margin-bottom:4px}
  .${P}-venue-profile :is(.${P}-workspace-venue-header,.${P}-venue-sections,.${P}-venue-profile-body){width:min(100%,30rem)}
+ .${P}-venue-profile:has(.${P}-workspace-about) .${P}-venue-photo{position:relative;inset:auto;z-index:0;order:1;height:clamp(90px,20cqh,165px);flex:none;margin-block:8px 0;overflow:hidden;border-radius:6px}
+ .${P}-venue-profile:has(.${P}-workspace-about) .${P}-venue-photo:empty{display:none}
+ .${P}-venue-profile:has(.${P}-workspace-about) .${P}-venue-photo img{object-position:50% 55%}
+ .${P}-venue-profile:has(.${P}-workspace-about) .${P}-venue-profile-body{order:2}
+ .${P}-venue-profile:has(.${P}-workspace-about) .${P}-venue-primary{margin-top:0}
  .${P}-venue-profile:has(.${P}-venue-zone-picker:not([inert])){padding-block-end:4px}
  .${P}-venue-zone-picker{max-width:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
  .${P}-venue-zone-picker button{display:grid;grid-template-columns:clamp(38px,12cqw,56px) minmax(0,1fr);gap:6px;min-height:50px;padding:4px 14px 4px 5px;border:1px solid #c2a6a550;border-inline-start:3px solid transparent;border-radius:6px;background:#32273b88}

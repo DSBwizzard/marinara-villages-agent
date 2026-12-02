@@ -130,13 +130,16 @@ await withBrowser(browser, async () => {
         previous = directory.getByRole("button", { name: "Previous", exact: true });
       const scroll = directory.locator(`.${P}-locations-scroll`);
       await expect(directory.getByText("1–50 of 67", { exact: true })).toBeVisible();
-      await expect(directory.locator(`.${P}-venue-badge`)).toHaveCount(2);
+      await expect(directory.locator("[data-exploration-row]").nth(1)).toBeInViewport();
+      await expect(categories).toBeHidden();
+      await expect(directory.getByLabel("Discover somewhere new", { exact: true })).toBeHidden();
+      await directory.getByRole("button", { name: "Filters", exact: true }).click();
       await expect(directory.getByText("Location", { exact: true })).toHaveCount(0);
       await expect(categories.getByRole("button", { name: /^Venues/ })).toHaveText("Venues2");
       await expect(categories.getByRole("button", { name: /^Other locations/ })).toHaveText("Other locations65");
       await expect(directory.locator("[data-exploration-row]")).toHaveCount(50);
       await expect(directory.getByRole("button", { name: "Map", exact: true })).toBeInViewport();
-      await expect(directory.getByRole("button", { name: "Explore", exact: true })).toHaveCount(1);
+      await expect(directory.getByRole("button", { name: "Explore somewhere new", exact: true })).toBeVisible();
       await expect(next).toBeInViewport({ ratio: 1 });
       await expect(previous).toBeDisabled();
       await page.screenshot({ path: ".build-tmp/location-directory/" + name + "-all.png", fullPage: true });
@@ -165,7 +168,7 @@ await withBrowser(browser, async () => {
       await previous.click();
       await expect(directory.getByText("1–50 of 65", { exact: true })).toBeVisible();
       await directory.getByRole("combobox", { name: "Filter by map", exact: true }).selectOption("ice");
-      await expect(directory.getByText("1–32 of 32", { exact: true })).toBeVisible();
+      await expect(directory.locator("[data-exploration-row]")).toHaveCount(32);
       await expect(directory.getByRole("button", { name: "Archive 00", exact: true })).toHaveCount(0);
       await search.fill("Archive 64");
       await expect(directory.getByRole("status")).toHaveText("No matching locations.");
@@ -186,6 +189,8 @@ await withBrowser(browser, async () => {
         "aria-pressed",
         "true",
       );
+      await directory.getByRole("button", { name: "Explore somewhere new" }).click();
+      assert.equal(explorations.length, 0);
       heldExplore = true;
       await directory.getByLabel("Discover somewhere new", { exact: true }).fill("A quiet archive");
       await directory.locator("form").evaluate((form) => {

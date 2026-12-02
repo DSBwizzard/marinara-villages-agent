@@ -87,7 +87,7 @@ export async function checkReadingSessionLifecycle(browser) {
     await expect(reply).toHaveText("Welcome to the Workshop.");
     await next.click();
     await expect(reply).toHaveText("The workbench is covered in tools.");
-    await expect(next).toBeDisabled();
+    await expect(next).toBeHidden();
     await expect(reply).not.toContainText("Old Entrance");
     const cast = page.locator('[class$="-chat-cast-person"]');
     await expect(cast).toHaveCount(2);
@@ -118,7 +118,7 @@ export async function checkReadingSessionLifecycle(browser) {
     await expect(reply).toContainText("You arrive back at Workshop.");
     await expect(reply).not.toContainText("Welcome to the Workshop.");
     await expect(previous).toHaveCount(0);
-    await expect(next).toBeDisabled();
+    await expect(next).toBeHidden();
     const long = Array.from(
       { length: 12 },
       (_, i) => "Sentence " + i + " stays complete while the paragraph is fitted to the phone. ",
@@ -144,7 +144,7 @@ export async function checkReadingSessionLifecycle(browser) {
     }
     assert.equal(parts.join(""), long, "all pages preserve the paragraph exactly");
     await expect(reply).toHaveText("Final reply paragraph.");
-    await expect(next).toBeDisabled();
+    await expect(next).toBeHidden();
     const composer = await page.getByRole("textbox", { name: "Message at The Mill" }).boundingBox();
     assert(composer.y + composer.height <= 901);
     assert.deepEqual(writes, []);

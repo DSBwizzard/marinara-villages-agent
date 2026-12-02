@@ -1295,25 +1295,33 @@ export function RoomPanel({
           >
             <SceneActionIcon name="transcript" />
           </button>
-          <button
-            ref={moveTriggerRef}
-            type="button"
-            className={`${ELEMENT_TAG}-scene-move-trigger`}
-            disabled={!canSend || !movementZones.length}
-            onClick={() => setActionsView("move")}
-          >
-            <SceneActionIcon name="move" />
-            Move
-          </button>
-          {!ended || canReadNext ? (
+          {!waitingToCompose && !ended && !introductionActive && (
+            <button
+              ref={moveTriggerRef}
+              type="button"
+              className={`${ELEMENT_TAG}-scene-move-trigger`}
+              disabled={!canSend || !movementZones.length}
+              onClick={() => setActionsView("move")}
+            >
+              <SceneActionIcon name="move" />
+              Move
+            </button>
+          )}
+          {canReadNext || introductionActive ? (
             <button
               type="button"
               className={`${ELEMENT_TAG}-chat-vn-button`}
-              onClick={() => {
+              onClick={(event) => {
                 if (introductionActive && !canReadNext) {
                   onEnd();
                   return;
                 }
+                const next = event.currentTarget;
+                if (document.activeElement === next)
+                  requestAnimationFrame(() => {
+                    if (!next.isConnected && document.activeElement === document.body)
+                      readingRef.current?.focus({ preventScroll: true });
+                  });
                 if (readingPages.revealing) {
                   readingPages.finishReveal();
                   return;
@@ -1322,7 +1330,7 @@ export function RoomPanel({
                   if (at < steps.length - 1) setSelection({ key: replyKey, index: at + 1 });
                 }
               }}
-              disabled={(!canReadNext && !introductionActive) || retrying || (!!room.visitorIntroduction && busy)}
+              disabled={retrying || (!!room.visitorIntroduction && busy)}
               aria-label={introductionActive && !canReadNext ? "Continue" : "Next paragraph"}
             >
               {introductionActive && !canReadNext ? "Continue" : "Next"}
