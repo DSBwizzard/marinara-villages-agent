@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -13,7 +13,17 @@ try {
   await mkdir(join(root, "scripts"));
   await mkdir(join(root, "tests"));
   await copyFile(new URL("../tsconfig.engine-tests.json", import.meta.url), join(root, "tsconfig.engine-tests.json"));
-  await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }));
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({
+      type: "module",
+      scripts: {
+        check: "echo fixture-check",
+        build: "echo fixture-build",
+        "verify:package": "echo fixture-verify",
+      },
+    }),
+  );
   for (const name of [
     "checkout-operation",
     "test-inventory",
@@ -36,15 +46,44 @@ try {
   await writeFile(join(root, "scripts/run-tests.mjs"), runner);
   const env = { ...process.env, CI: "true" };
   delete env.VILLAGES_CHECKOUT_OPERATION;
-  const probe = async (source, args = []) => {
-    await writeFile(join(root, "tests/probe.regression.mjs"), source);
-    return spawnSync(process.execPath, ["scripts/run-tests.mjs", "regression", ...args], {
+  const run = (args, environment = env) =>
+    spawnSync(process.execPath, ["scripts/run-tests.mjs", ...args], {
       cwd: root,
-      env,
+      env: environment,
       encoding: "utf8",
       windowsHide: true,
     });
+  const probe = async (source, args = []) => {
+    await writeFile(join(root, "tests/probe.regression.mjs"), source);
+    return run(["regression", ...args]);
   };
+  const local = { ...env, CI: "false" };
+  for (const args of [[], ["regression", "--keep-going"], ["browser", "--shard=1/2"], ["validate"]]) {
+    const refused = run(args, local);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /--test=PATH.*--filter=NAME.*--case=NAME/s);
+    assert.match(refused.stderr, /--full-reason/);
+  }
+  assert.notEqual(run(["regression", "--full-reason=  "], local).status, 0);
+  const probePath = "tests/probe.regression.mjs";
+  await writeFile(join(root, probePath), "");
+  const listed = run(["validate", "--list"], local);
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.deepEqual(
+    JSON.parse(listed.stdout).map((test) => test.path),
+    [probePath],
+  );
+  await assert.rejects(access(join(root, ".build-tmp")), { code: "ENOENT" });
+  const why = "Does the unfiltered local run retain the same coverage as CI?";
+  const diagnostic = run(["validate", "--full-reason=" + why], local);
+  assert.equal(diagnostic.status, 0, diagnostic.stderr);
+  assert.match(diagnostic.stdout, /fixture-check[\s\S]*fixture-build[\s\S]*fixture-verify[\s\S]*PASS tests\/probe/);
+  const { report } = JSON.parse(await readFile(join(root, ".build-tmp/test-results/review-latest.json"), "utf8"));
+  const result = JSON.parse(await readFile(join(root, report), "utf8"));
+  assert.equal(result.fullReason, why);
+  assert.equal(result.completeInventory, true);
+  const specific = run(["regression", "--test=" + probePath], local);
+  assert.equal(specific.status, 0, specific.stderr);
   for (const diagnostic of [
     'console.warn("unexpected warning")',
     'console.error("unexpected error")',
