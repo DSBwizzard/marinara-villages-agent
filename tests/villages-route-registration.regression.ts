@@ -8,7 +8,10 @@ import { configureVillagesRuntime } from "../packages/villages/src/server/entry/
 import type { ResidentAgendas } from "../packages/villages/src/server/features/residents/resident-agenda-service.js";
 import { configureResidentAgendas } from "../packages/villages/src/server/features/residents/resident-agendas.js";
 import { registerAgendaRoutes } from "../packages/villages/src/server/features/residents/routes.js";
-import { mutateVillageState } from "../packages/villages/src/server/features/world/village-store.js";
+import {
+  mutateVillageState,
+  peekVillageAuthority,
+} from "../packages/villages/src/server/features/world/village-store.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 
 async function agendaHttpAdmission() {
@@ -227,6 +230,27 @@ async function currentSceneAndWritingHttp() {
       assert.equal(accesses.includes(obsolete.id), false, "current writing never reads or writes the retired document");
       if (reload) {
         const at = "2026-11-12T08:17:00.000Z";
+        const lastSeen = Date.now() - 2 * 60 * 60_000;
+        await mutateVillageState((state) => {
+          state.returnCatchup = { lastPresenceWallTime: lastSeen };
+        });
+        const review = (payload: Record<string, unknown>) =>
+          app.inject({ method: "POST", url: "/background/review-starting-history", payload });
+        assert.equal((await review({})).statusCode, 400);
+        assert.equal(
+          (await peekVillageAuthority()).returnCatchup?.lastPresenceWallTime,
+          lastSeen,
+          "validating a saved review must not start return catch-up",
+        );
+        const staleReview = await review({
+          id: "villages-background-" + "a".repeat(64),
+          expectedAttempt: 1,
+          expectedInstanceId: "11111111-1111-4111-8111-111111111111",
+          actionId: "stale-review",
+          startingHistoryReview: { citedNotesFrom: "b".repeat(64) },
+        });
+        assert.equal(staleReview.statusCode, 409, staleReview.body);
+        assert.deepEqual((await peekVillageAuthority()).returnCatchup, { lastPresenceWallTime: lastSeen });
         await mutateVillageState((state) => {
           state.returnCatchup = {
             batch: {

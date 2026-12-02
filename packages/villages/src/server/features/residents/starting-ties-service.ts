@@ -219,13 +219,6 @@ const resultSchema = z
   .strict();
 type Prepared = z.infer<typeof resultSchema>;
 
-function isFoundingHistory(state: VillageState, pending: string[]) {
-  const preparation = state.foundingPreparation;
-  if (!preparation || (preparation.status === "ready" && state.opening?.stage !== "gathering")) return false;
-  const founders = state.opening?.residentIds ?? Object.keys(preparation.tasks ?? {});
-  return pending.length > 0 && pending.every((id) => founders.includes(id));
-}
-
 // Numbers are local to this immutable evidence packet. Persist only canonical source IDs.
 function roster(snapshot: ReturnType<typeof source>) {
   const people = [
@@ -263,11 +256,11 @@ function expandCitations(
     return numbered.map((key) => slots[key]);
   }
   function expand(value: unknown, retain = false) {
-    const row = typeof value === "number" ? { sourceId: value, ...(retain ? { whole: true } : {}) } : asRecord(value);
+    const row = typeof value === "number" ? { sourceId: value } : asRecord(value);
     if (typeof row.sourceId !== "number") return value;
     const source = Number.isSafeInteger(row.sourceId) && sources[row.sourceId - 1];
     memoryRequire(source, "starting history contains an unknown source number");
-    return { ...row, sourceId: source.id };
+    return { ...row, sourceId: source.id, ...(retain && Object.keys(row).length === 1 ? { whole: true } : {}) };
   }
   function withCitations(items: unknown) {
     return Array.isArray(items)
@@ -311,9 +304,13 @@ function expandCitations(
 
 /** The existing background response owner publishes initial knowledge and readiness in one Village CAS. */
 export function createStartingTies(ports: StartingTiesPorts) {
-  function cardSelections(input: any, result: Prepared) {
+  function cardSelections(
+    input: any,
+    result: Prepared,
+    cachedLore?: NonNullable<VillageState["startingHistory"]["lorePassages"]>,
+  ) {
     if (!input.indexCards) return;
-    return selectedCardPassages(input.indexCards, input.sources, result.retain ?? {});
+    return selectedCardPassages(input.indexCards, input.sources, result.retain ?? {}, cachedLore);
   }
   function validateResult(input: any, parsed: Prepared): Prepared {
     const known = new Set(["player", ...input.source.actors.map((actor: { id: string }) => actor.id)]);
@@ -484,7 +481,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
               "For a supported current stance, put attitude on one perspective about exactly one other person. Score the axes independently using signed integer bands. Zero means neutral or unspecified. Positive Warmth 1/2/3/4: open, friendly, close (best friends), devoted even at a cost. Negative: guarded, distant, actively avoidant, hostile even at a cost. Positive Romance 1/2/3/4: curiosity, attraction, wanting to date, wanting partnership. Negative: mild reluctance, avoiding advances, seeking romantic distance, lasting aversion. Friendship, kinship or marriage alone says nothing about attraction; platonic affection alone says nothing about aversion. Distinguish present feelings from past, hypothetical and illustrative dialogue. Omit attitude on history alone. " +
               "Keep notes concise and limited to interpersonal history. For a shared fact put its actual knowers together in one note. When close friendship supports Warmth, also give each supported direction its own scored perspective. Cite only a brief exact clause, keeping punctuation and spelling. Ask a question with both citations only for incompatible social facts affecting relationships or knowledge. Respect clarifications. " +
               (!reuseReading && input.indexCards && input.sources.some((row: AuthoredSource) => row.cardId)
-                ? 'In "retain", give each readCards ID a list of citations from its readForLater sources, or []. Keep excerpts up to 600 characters for future arrivals: identities, aliases, roles, ties, history, knowledge and boundaries, including absent people. Keep direction and qualifiers. Use a source number alone to keep a whole relevant field. '
+                ? 'In "retain", give each readCards ID a list of citations from its readForLater sources, or []. Use only sources marked readForLater for that card. Keep excerpts up to 600 characters for future arrivals: identities, aliases, roles, ties, history, knowledge and boundaries, including absent people. Keep direction and qualifiers. Use a source number alone only when the whole field is useful for a future arrival. Prefer a short excerpt in a mixed field. '
                 : "") +
               (!reuseReading && input.sources.some((row: AuthoredSource) => row.readLore)
                 ? 'For the sources marked readLore, return "retainLore" with exactly one slot per marked source in order. Use null for no useful passages, true to retain the whole entry, or an array of {quote,occurrence?} for brief exact excerpts. Select brief exact passages useful when a different person arrives: identity, aliases, places or roles identifying people, relationships, shared history, who knows what and boundaries. Include absent or unnamed people and keep qualifiers, direction and secrets intact. Omit unrelated material. Use true only when the whole entry is needed. Each excerpt can contain up to 600 UTF-16 units. '
@@ -531,7 +528,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
   }
   const handler: Handler = {
     valid,
-    async refreshRetryInput(input, _readState, steps = []) {
+    async refreshRetryInput(input, readState, steps = []) {
       if (input.loreBatch || input.savedReading || !input.indexCards) return;
       const saved = steps.find(
         (step) => step.status === "completed" && step.key === "starting-ties-v2:" + input.sourceHash,
@@ -545,7 +542,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
           roster(input.source),
         );
         const parsed = resultSchema.parse({ ...reading, notes: [], conflicts: [] });
-        cardSelections(input, parsed);
+        cardSelections(input, parsed, (await readState()).startingHistory.lorePassages ?? {});
         selectLorePassages(input.sources, parsed.retainLore);
         return { ...input, savedReading: { retain: parsed.retain, retainLore: parsed.retainLore } };
       } catch {
@@ -591,10 +588,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
         responseFormat: { type: "json_object" },
         debugMode: false,
         temperature: 0.1,
-        reasoningEffort:
-          (input.atFounding ?? isFoundingHistory(await ports.readVillageState(), input.source.pending))
-            ? "none"
-            : "low",
+        reasoningEffort: "none",
         usagePurpose: "checks",
         checkpointId,
       });
@@ -603,7 +597,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
     apply: (state, input, raw) => {
       memoryRequire(valid(state, input), "starting history source changed");
       const result = validateResult(input, resultSchema.parse(raw));
-      const selections = cardSelections(input, result);
+      const selections = cardSelections(input, result, state.startingHistory.lorePassages ?? {});
       const loreSelections = selectLorePassages(input.sources, result.retainLore);
       delete state.startingHistory.loreReview;
       if (input.loreBatch) {
@@ -791,7 +785,6 @@ export function createStartingTies(ports: StartingTiesPorts) {
       loreUse: [] as import("../../../shared/contracts/lore.js").LoreUse[],
       sourceHash,
       stateHash: memoryHash(snapshot),
-      atFounding: isFoundingHistory(state, snapshot.pending),
       admittedAt: villageNow().toISOString(),
     };
     if (over && decision) await fitRequest(input);

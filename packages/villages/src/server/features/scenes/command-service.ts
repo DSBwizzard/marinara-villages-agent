@@ -22,7 +22,7 @@ import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { GreetingTrace, VenueScene } from "../../domain/models/scene-model.js";
 import type { VillageState } from "../../domain/models/world.js";
 import { badGateway, badRequest, conflict, notFound, VillagesRequestError } from "../../domain/rules/errors.js";
-import { startingHistoryReady } from "../../domain/rules/starting-history.js";
+import { foundingHistoryReady, startingHistoryReady } from "../../domain/rules/starting-history.js";
 import {
   completeOpeningGathering,
   gatheringCast,
@@ -734,7 +734,7 @@ export function createSceneCommands({
     const world = await readVillageState({ memories: true });
     const discovery = world.worldPlaces.places[placeId];
     if (!discovery || discovery.prepared) return;
-    if (!startingHistoryReady(world)) throw conflict("Finish starting history before opening a Scene.");
+    if (!foundingHistoryReady(world)) throw conflict("Finish starting history before opening a Scene.");
     await withFreshSceneAdmission(async () => {});
     const result = await preparePlace(
       {
@@ -779,7 +779,7 @@ export function createSceneCommands({
     const discovery = live.worldPlaces.places[placeId];
     if (discovery && (!discovery.knownBy.includes("player") || !discovery.prepared))
       throw conflict("Prepare this known Place before visiting.");
-    if (!existing && !startingHistoryReady(village))
+    if (!existing && !foundingHistoryReady(village))
       throw conflict(
         "Starting relationship history is not ready. Open Inspect → Relationships to check preparation, retry failed work, or clarify history before opening a Scene.",
       );
@@ -938,14 +938,7 @@ export function createSceneCommands({
       if (introduction) id = visitorIntroductionId(village);
     }
     if (gathering) sceneAttendance.occupants = gatheringCast(village, zone.id);
-    if (
-      !startingHistoryReady({
-        villagers: village.villagers.filter((resident) =>
-          sceneAttendance.occupants.some((person) => person.characterId === resident.characterId),
-        ),
-        startingHistory: village.startingHistory,
-      })
-    )
+    if (!startingHistoryReady(village, new Set(sceneAttendance.occupants.map((person) => person.characterId))))
       throw conflict("Starting relationship history needs preparation or clarification before a Scene can begin.");
     const entryAccessContext = {
       sceneId: id,

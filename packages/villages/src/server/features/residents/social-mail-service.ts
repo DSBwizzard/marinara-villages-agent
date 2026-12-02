@@ -242,7 +242,8 @@ export function createSocialMail(ports: SocialMailPorts) {
             throw conflict("This request ID already belongs to a different letter.");
           return;
         }
-        if (!startingHistoryReady(state)) throw conflict("Starting history needs preparation before correspondence.");
+        if (!startingHistoryReady(state, new Set([input.residentId])))
+          throw conflict("Starting history needs preparation before correspondence.");
         const from = continuityActor(state, "player"),
           to = continuityActor(state, input.residentId);
         if (!from || !to || !knownCardCharacters(state).some((person) => person.characterId === input.residentId))

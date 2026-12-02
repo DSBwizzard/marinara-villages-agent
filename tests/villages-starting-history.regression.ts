@@ -14,6 +14,11 @@ import { runCase } from "../scripts/test-cases.mjs";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { createBackgroundContext } from "../packages/villages/src/server/adapters/operations/background-context-service.js";
 import { createBackgroundWork } from "../packages/villages/src/server/jobs/background-service.js";
+import { selectedCardPassages } from "../packages/villages/src/server/features/residents/starting-card-passages.js";
+import {
+  selectLorePassages,
+  startingLorePlan,
+} from "../packages/villages/src/server/features/residents/starting-lore.js";
 import { createStartingTies } from "../packages/villages/src/server/features/residents/starting-ties-service.js";
 import { createResidentRoster } from "../packages/villages/src/server/features/residents/resident-roster-service.js";
 import { readVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
@@ -118,7 +123,12 @@ async function fixture(answer: (packet: HistoryPacket, promptBytes: number) => o
     maxContext: 32000,
     maxOutputTokens: 8192,
     fitContext: (messages: any, options: any) => ({ messages, maxTokens: options.maxTokens }),
-    chatComplete: async (messages: { content: string }[]) => {
+    chatComplete: async (messages: { content: string }[], options: { reasoningEffort?: string }) => {
+      assert.equal(
+        options.reasoningEffort,
+        "none",
+        "Starting history reserves output for the answer at Founding and on arrivals.",
+      );
       calls++;
       await beforeModel?.();
       const packet: HistoryPacket = JSON.parse(messages[1].content);
@@ -1290,6 +1300,7 @@ await runCase("starting-history/established-perspective", async () => {
 
 await runCase("starting-history/lore-admission", async () => {
   const tie = "Elle a gardé la lettre du futur visiteur.";
+  const backstory = "L’histoire de la visiteuse. ".repeat(32).trim();
   const library = Array.from(
     { length: 30 },
     (_, i) => "Village entry " + i + " " + "blue mist ".repeat(8) + (i === 27 ? tie : ""),
@@ -1300,6 +1311,15 @@ await runCase("starting-history/lore-admission", async () => {
     return {
       notes: [],
       conflicts: [],
+      ...(packets.length === 2
+        ? {
+            retain: {
+              visitor: [backstory, tie].map((content) => ({
+                sourceId: packet.sources.find((row) => row.content === content)!.id,
+              })),
+            },
+          }
+        : {}),
       retainLore: packet.sources
         .filter((row) => row.readLore)
         .map((row) => (row.content.includes(tie) ? [{ quote: tie }] : null)),
@@ -1320,7 +1340,7 @@ await runCase("starting-history/lore-admission", async () => {
             letterFontId: person.letterFontId,
             incarnation: "first",
             addedAt: at,
-            cardSnapshot: { ...person.cardSnapshot, id: "visitor", name: "Visitor" },
+            cardSnapshot: { ...person.cardSnapshot, id: "visitor", name: "Visitor", backstory },
             visitsEnabled: true,
             visitsRevision: "first",
           },
@@ -1334,12 +1354,31 @@ await runCase("starting-history/lore-admission", async () => {
     assert.equal(sent.filter((row) => row.readLore).length, 2);
     assert(sent.some((row) => row.content === tie));
     assert(!sent.some((row) => row.content.includes("blue mist")));
-    assert(startingHistoryReady(await f.cold()));
+    const ready = await f.cold();
+    assert(startingHistoryReady(ready));
+    assert.deepEqual(ready.startingHistory.cardPassages!.visitor.passages, [
+      { sourceId: "card:visitor:backstory", start: 0, end: backstory.length },
+    ]);
     await f.feature.prepare();
     assert.equal(f.calls(), 2);
   } finally {
     f.close();
   }
+  // A split entry keeps its own cache coordinates, while notes cite the original book.
+  const entry = { id: "large", bookId: "book", name: "History", content: "灯".repeat(20000) };
+  const fields = startingLorePlan([entry]).all[0].sources;
+  const chunk = fields[1];
+  assert(chunk.original!.start > 0);
+  const cache = selectLorePassages([chunk], [true]);
+  const cached = startingLorePlan([entry], cache).all[0].sources.find((row) => row.id === chunk.id)!;
+  const own = { id: "card:new:backstory", cardId: "new", content: "hello", hash: memoryHash("hello") };
+  const selection = { new: [{ sourceId: cached.id, whole: true as const }] };
+  const select = (lore: typeof cached, saved: typeof cache) =>
+    selectedCardPassages({ new: "fingerprint" }, [own, lore], selection, saved);
+  assert.deepEqual(select(cached, cache).new.passages, []);
+  assert.throws(() => select(cached, {}), /saved range/);
+  assert.throws(() => select(cached, { [chunk.id]: { ...cache[chunk.id], passages: [] } }), /saved range/);
+  assert.throws(() => select(chunk, cache), /newly read card/);
   const incomplete = await fixture(() => ({ notes: [], conflicts: [], retainLore: [null] }), ["first", "second"]);
   try {
     await incomplete.feature.prepare();

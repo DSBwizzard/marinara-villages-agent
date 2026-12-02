@@ -1,6 +1,6 @@
 import { foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
 import { assertTodayAgendas, todayAgendasPending } from "../../domain/rules/weekly-agenda.js";
-import { startingHistoryReady } from "../../domain/rules/starting-history.js";
+import { foundingHistoryReady } from "../../domain/rules/starting-history.js";
 import type { VillageTimeAdvance } from "../../../shared/contracts/clock.js";
 import type {
   MemoryCorrectRequest,
@@ -132,7 +132,7 @@ export function createWorldCoordination({
         advanceVillageClock(request, (state, from, until) => {
           if (
             !foundingReadyForPlay(state) ||
-            (state.opening?.stage === "gathering" && !state.opening.gatheringSceneId && !startingHistoryReady(state))
+            (state.opening?.stage === "gathering" && !state.opening.gatheringSceneId && !foundingHistoryReady(state))
           )
             throw conflict("Finish Founding preparation before advancing time.");
           assertTodayAgendas(state, from);

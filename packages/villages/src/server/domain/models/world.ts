@@ -998,6 +998,10 @@ export type VillageSnapshot = ClientVisibleSnapshot<{
   clock?: import("../../../shared/contracts/clock.js").VillageClockView;
   backgroundWork: import("./background-model.js").BackgroundSummary[];
   status: "ready";
+  arrivalHistory?: {
+    people: string[];
+    loreReview?: import("../../../shared/contracts/relationships.js").StartingLoreReview;
+  };
   foundingPreparation:
     | (NonNullable<VillageState["foundingPreparation"]> & {
         canPlay: boolean;

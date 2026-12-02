@@ -4,6 +4,7 @@ import { RETURN_CATCHUP_HISTORY_LIMIT, type ReturnCatchupBatch, type VillageStat
 import { placeRegistry } from "./places.js";
 import { calendarReplay } from "./clock-state.js";
 import { dueRelationshipAnswers } from "./continuity-library.js";
+import { foundingHistoryReady, historyReviewed } from "./starting-history.js";
 import { captureReturnContext, departureContinuityAvailable } from "./return-catchup-capture.js";
 import { returnCatchupOpportunities } from "./return-catchup-opportunities.js";
 import { localDateKey, planningAllowance } from "./resident-planning.js";
@@ -52,11 +53,17 @@ export function recordReturnVisibility(state: VillageState, now: Date): void {
 }
 
 function dueOnReturn(state: VillageState, at: string) {
+  const foundersReady = foundingHistoryReady(state);
   return dueRelationshipAnswers(
     state,
     capturedSceneCalendar({ startedAt: at }, state.timeZone),
     state.villagers
-      .filter((resident) => resident.relationshipScene && resident.relationshipScene.endedAt <= at)
+      .filter(
+        (resident) =>
+          resident.relationshipScene &&
+          resident.relationshipScene.endedAt <= at &&
+          (!foundersReady || historyReviewed(state.startingHistory, resident)),
+      )
       .map((resident) => resident.characterId),
   ).owners.slice(0, 4);
 }
@@ -123,9 +130,17 @@ export function discoverReturnBatch(
       state.villagers.some((resident) => resident.relationshipScene && resident.relationshipScene.endedAt <= at);
     reservedBlurb = relationshipRefresh && dueOnReturn(state, at).length > 0;
     const residentEligible = departureContinuityAvailable(capture, state);
+    const pending = new Set(
+      foundingHistoryReady(state)
+        ? state.villagers
+            .filter((person) => !historyReviewed(state.startingHistory, person))
+            .map((person) => person.incarnation)
+        : [],
+    );
     const historical = {
       ...defaultVillageState(),
       ...capture.world,
+      villagers: capture.world.villagers.filter((person) => !pending.has(person.incarnation)),
       ...(residentEligible ? { continuity: state.continuity, episodes: state.episodes } : {}),
     };
     const selected = returnCatchupOpportunities(
@@ -144,6 +159,9 @@ export function discoverReturnBatch(
           const live = state.residentPlans.activities?.[saved.id];
           const ended = Date.parse(saved.endedAt);
           return (
+            historical.villagers.some(
+              (person) => person.characterId === saved.resident.id && person.incarnation === saved.resident.incarnation,
+            ) &&
             !alreadyQueued.has(saved.id) &&
             live?.outcome === "pending" &&
             saved.outcome === "pending" &&
