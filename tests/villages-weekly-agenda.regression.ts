@@ -1,4 +1,4 @@
-// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh
+// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/founding-replies
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
@@ -7,6 +7,7 @@ import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
+import { createWeeklyAgenda } from "../packages/villages/src/server/features/residents/weekly-agenda-service.js";
 import {
   defaultVillageState,
   coerceVillageState,
@@ -47,6 +48,7 @@ import {
   agendaCoverage,
   applyWeeklyAgenda,
   assertTodayAgendas,
+  weeklyChoiceBlock,
 } from "../packages/villages/src/server/domain/rules/weekly-agenda.js";
 
 const at = "2026-11-10T08:00:00.000Z";
@@ -154,6 +156,114 @@ await runCase("weekly-agenda/coverage", () => {
   resident.agenda.weeklyThrough = "2026-11-17";
   const restored = coerceVillageState(world);
   assert.doesNotThrow(() => assertTodayAgendas(restored, after));
+});
+
+await runCase("weekly-agenda/founding-replies", () => {
+  const { planner } = createWeeklyAgenda(
+    new Proxy({} as Parameters<typeof createWeeklyAgenda>[0], {
+      get() {
+        throw new Error("Saved reply recovery must use only the captured request.");
+      },
+    }),
+  );
+  const dates = Array.from({ length: 7 }, (_, i) => `2026-11-${11 + i}`);
+  const slots = dates.map((date) => ({ date, startMinute: 0, endMinute: 240, part: 0 }));
+  const input = {
+    atFounding: true as const,
+    start: dates[0]!,
+    end: dates[6]!,
+    bootstrap: { describe: false },
+    residents: [
+      {
+        id: "a",
+        name: "A",
+        incarnation: "one",
+        generatedAt: at,
+        recent: [],
+        slots,
+        places: [
+          { name: "Mill", id: "mill" },
+          { name: "Mill", id: "other-mill" },
+        ],
+      },
+    ],
+  };
+  const setup = { routine: "Quiet days", rest: [{ kind: "sleep", startMinute: 0, endMinute: 360 }] };
+  const days = dates.map((date): unknown[] => [
+    { kind: "work", label: "Study sleep patterns " + date, minutes: 120 },
+    { kind: "outing", label: "Llevar papel " + date, place: 2 },
+    { kind: "nap", label: "Siesta", minutes: 45 },
+    { kind: "break", label: "Tomar té " + date, minutes: 30, place: 1 },
+    { label: "Sell ink " + date, place: 2 },
+    date === dates[0] ? "Napping" : "Mend a pen " + date,
+  ]);
+  const read = (plans: unknown, key = "first-week-agenda-v1") =>
+    planner.recoverSavedResult(input, [
+      {
+        key,
+        status: "completed",
+        fingerprint: "saved",
+        response: { content: JSON.stringify({ setup, plans }), finishReason: "stop" },
+      },
+    ])!.starter!.starterWeek!;
+  const week = read(days);
+  assert.deepEqual(
+    week,
+    read(
+      days.map((activities) => ({ activities })),
+      "first-week-agenda-v2",
+    ),
+  );
+  assert.equal(new Set(week.slots.map(({ date }) => date)).size, 7);
+  for (const [index, date] of dates.entries()) {
+    const blocks = week.choices.flatMap((choice, i) =>
+      choice && week.slots[i]!.date === date ? [weeklyChoiceBlock(choice, 0, 240)] : [],
+    );
+    assert.equal(blocks[0]!.purpose, "ordinary");
+    assert.equal(blocks[0]!.activity, "Study sleep patterns " + date);
+    assert.equal(blocks[0]!.endMinute, 120);
+    assert.equal(blocks[1]!.venueId, "other-mill");
+    assert.equal(blocks[2]!.restKind, "nap");
+    assert.equal(blocks[2]!.endMinute, 45);
+    assert.equal(blocks[3]!.venueId, "mill");
+    assert.equal(blocks[3]!.endMinute, 30);
+    assert.equal(blocks[4]!.venueId, "other-mill");
+    assert.equal(blocks[5]!.purpose, "ordinary");
+    if (!index) assert.equal(blocks[5]!.activity, "Napping");
+  }
+  const wrapped = Object.fromEntries(
+    dates.map((date, i) => [
+      `1-${i + 1}`,
+      {
+        activities: [
+          "Study sleep patterns " + date,
+          { kind: "break", label: "Tea " + date, minutes: 30, place: 2 },
+          ...Array.from({ length: 6 }, (_, n) => (n % 2 ? ["Walk " + date + n, 2] : "Write " + date + n)),
+        ],
+      },
+    ]),
+  );
+  const recovered = read(wrapped, "weekly-agenda-v8").choices.filter(Boolean);
+  assert.equal(recovered.length, 42);
+  assert.equal(recovered[0]!.activity, "Study sleep patterns " + dates[0]);
+  assert.equal(recovered[1]!.venueId, "other-mill");
+  for (const invalid of [
+    { kind: "outing", label: "Errand" },
+    { label: "Errand", place: "2" },
+    { label: "Errand", place: 3 },
+    { kind: "work", label: "Task", minutes: -1 },
+    { kind: "nap", label: "Rest", minutes: 90 },
+    { kind: "home", label: "Walk", place: 1 },
+    { kind: "appointment", label: "Meet" },
+    { label: "Errand", place: 1, venueId: "other-mill" },
+  ]) {
+    const malformed = structuredClone(days);
+    malformed[2]!.push(invalid);
+    assert.throws(() => read(malformed), /day 3 contains an invalid activity/);
+  }
+  assert.throws(() => read(days.slice(1)));
+  assert.throws(() => read(days.map(() => days[0])), /variety/);
+  assert.throws(() => read(days.map((activities) => ({ activities, date: dates[0] }))), /own activity list/);
 });
 
 await runCase("weekly-agenda/pending-dates", () => {
