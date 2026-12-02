@@ -250,6 +250,12 @@ export function acceptNarrationContinuity(
   };
   if (
     readset.taggedSceneReply &&
+    !(
+      routed.withheldAdjacentPassage &&
+      reply.segments.every((row) => row.kind === "dialogue" && row.localPassage) &&
+      !reply.commands.length &&
+      !reply.assertedDependencies.length
+    ) &&
     !source.lines.some((line) => (!line.contactHidden && line.heardBy?.includes("player")) || line.soundOnly?.player)
   )
     return {

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.ts";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.ts";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.ts";
+import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.ts";
+import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.ts";
 import { runCase } from "../scripts/test-cases.mjs";
 
 const spoken = "[mara]: The kettle is blue.";
@@ -12,8 +14,8 @@ const note = (value) => "[keep]: " + JSON.stringify(value);
 const fact = { class: "experience", for: ["mara"] };
 const perspective = { owner: "mara", for: ["mara"], class: "perspective", current: true, about: ["player"] };
 
-async function exchange(lines, check, follow) {
-  const h = await packagedSceneServer({ rawCompletion: true });
+async function exchange(lines, check, follow, options = {}) {
+  const h = await packagedSceneServer({ ...options, rawCompletion: true });
   try {
     const api = (method, path, payload) => h.app.inject({ method, url: "/api/villages" + path, payload });
     assert.equal((await api("GET", "/rooms/active")).statusCode, 200);
@@ -42,7 +44,14 @@ async function exchange(lines, check, follow) {
     const episode = current.episodes.records.find((e) => e.submissionId === "first");
     assert.ok(episode);
     const versions = current.continuity.versions.filter((v) => !before.has(v.id));
-    await check({ versions, episode, session: first.json().session, api, continuity: current.continuity });
+    await check({
+      versions,
+      episode,
+      session: first.json().session,
+      api,
+      continuity: current.continuity,
+      world: current,
+    });
     if (follow) {
       const reply = await turn("next", '"What now?"');
       assert.equal(reply.statusCode, 200, reply.body);
@@ -56,6 +65,42 @@ async function exchange(lines, check, follow) {
 }
 
 await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
+  const passage = '"Wait." That was his exact warning.';
+  for (const adjacent of [false, true]) {
+    await exchange(
+      ["[mara]: " + passage],
+      async ({ episode, session, versions, api, world }) => {
+        assert.equal(episode.segments.length, 1);
+        const [line] = episode.segments;
+        assert.equal(line.kind, "narration");
+        assert.equal(line.content, passage);
+        assert.equal(line.heardBy.includes("player"), !adjacent);
+        assert.ok(line.heardBy.includes("mara"));
+        assert.equal(
+          session.lines.some((row) => row.content.includes(passage)),
+          !adjacent,
+        );
+        assert.deepEqual(versions, []);
+        const history = await api("GET", "/rooms/" + session.id + "/history?scope=" + session.playback.scope);
+        assert.equal(history.statusCode, 200, history.body);
+        assert.equal(JSON.stringify(history.json()).includes("exact warning"), !adjacent);
+        const view = actorEpisodeView(episode, world.continuity, continuityActor(world, "player"), world.episodes);
+        assert.ok(view);
+        assert.ok(!view.segments.some((row) => row.channel === "words" && row.text.includes("exact warning")));
+        if (adjacent) assert.ok(!JSON.stringify(view).includes("exact warning"));
+      },
+      undefined,
+      adjacent
+        ? {
+            configureScene(scene) {
+              scene.zoneId = "exterior";
+              scene.area = "outside";
+              scene.activeIds = [];
+            },
+          }
+        : {},
+    );
+  }
   await exchange(
     ['[mara]: "Evening." A sleeve catches on the latch. "Sit down."', '[mara]: I call it "my place".'],
     ({ episode, session }) => {

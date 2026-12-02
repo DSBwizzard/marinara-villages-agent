@@ -130,7 +130,20 @@ await runCase("scene-text/inline-aside", () => {
   }
   const mixed = '[reserved]: "Good evening." The latch clicks. "Come in."';
   for (const text of ['"Wait." She folds her arms.', "The latch clicks. “Wait.”"]) {
-    assert.equal(current("[reserved]: " + text).issue, "invalid_dialogue_tag");
+    const chatter = current("[reserved]: " + text).value!.segments as { localPassage?: boolean; text: string }[];
+    assert.deepEqual(
+      chatter.map((row) => [row.localPassage, row.text]),
+      [[true, text]],
+    );
+    assert.equal(current("[!reserved]: " + text).issue, "invalid_dialogue_tag");
+    assert.equal(
+      current(
+        "[reserved]: " +
+          text +
+          '\n[keep]: {"class":"commitment","offer":{"proposer":"reserved","participants":["reserved","player"]},"source":[{"segment":1}]}',
+      ).issue,
+      "invalid_dialogue_tag",
+    );
   }
   const nearLimit = [privateLine, ...Array<string>(20).fill("[reserved]: Another question."), mixed];
   const full = current(nearLimit.join("\n")).value!.segments as { kind: string; text: string }[];
@@ -302,6 +315,8 @@ await runCase("scene-text/header-format", () => {
     ],
   } as NarrationReadset;
   const parse = (value: string) => decodeTaggedSceneReply(value, captured);
+  assert.ok(parse("[grant-entry 2]: Step inside when you are ready.").value);
+  assert.equal(parse('[grant-entry 2]: "Come in." That was his exact warning.').issue, "invalid_dialogue_tag");
   const cue = '\n[cue]: {"expression":"smile","look":{"target":"player"}}\n[reserved]: Hello.';
   for (const [header, target] of [
     ["Narration [actors reserved]", "reserved"],

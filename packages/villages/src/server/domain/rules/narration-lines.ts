@@ -58,7 +58,14 @@ export function narrationLines(
           ...(row.targetId ? { targetId: row.targetId } : {}),
         },
   );
-  routeZoneEvents(reply.segments, scene, lines, moves, playerMoves, nameFormat.explicitSceneEvidence);
+  const withheldAdjacentPassage = routeZoneEvents(
+    reply.segments,
+    scene,
+    lines,
+    moves,
+    playerMoves,
+    nameFormat.explicitSceneEvidence,
+  );
   if (scene.pendingNpcAdmissions?.length) fenceIntroductionWitnesses(lines, scene.pendingNpcAdmissions);
   if (settleSceneSpriteCues(lines, presentation, episodeId)) onExpressionRejected?.();
   const cast = [
@@ -148,6 +155,7 @@ export function narrationLines(
   memoryRequire(canonical.length === reply.segments.length, "canonical narration lost a generated segment");
   return {
     lines: canonical,
+    withheldAdjacentPassage,
     labels: Object.fromEntries(reply.segments.map((row, index) => [row.id, ids[index]])),
     nameReveals,
   };

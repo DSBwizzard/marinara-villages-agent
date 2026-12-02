@@ -182,7 +182,8 @@ export function routeZoneEvents(
   explicitSceneEvidence = false,
 ) {
   const venue = scene.contactGeneration?.venue;
-  if (!venue) return;
+  if (!venue) return false;
+  let withheldAdjacentPassage = false;
   const legacySound = !scene.contactGeneration?.hearing;
   const connectedSpeech = scene.contactGeneration?.hearing === "connected";
   const ids = [
@@ -248,6 +249,7 @@ export function routeZoneEvents(
     const spoken = line.kind === "dialogue" || line.kind === "side";
     const loud = speechDelivery(line) === "shout" && spoken;
     const playerNear = near.includes(playerZone);
+    const localPassage = row.localPassage === true;
     const carriesAcross = spoken && (loud || connectedSpeech);
     line.heardBy = carriesAcross ? inZones(near, index) : local;
     if (speechDelivery(line) === "whisper") {
@@ -311,7 +313,7 @@ export function routeZoneEvents(
         };
       }
     }
-    if (legacySound && spoken) {
+    if (legacySound && spoken && !localPassage) {
       const wordZones = loud ? near : [origin];
       const loudZones = loud ? zoneSoundRange(scene, venue, origin) : near;
       const audibleIds = inZones(loudZones, index);
@@ -326,6 +328,20 @@ export function routeZoneEvents(
             : "Indistinct voices carry from a connected Zone; the words are unclear.",
         };
     }
+    if (localPassage) {
+      // The captured speaker location and whisper audience govern delivery.
+      // Store the intact passage as local narration, without a verbatim speaker
+      // or an attributed performer that a later decision could cite.
+      if (playerWords && origin !== playerZone) withheldAdjacentPassage = true;
+      line.heardBy = line.heardBy.filter((id) => position(id, index) === origin);
+      line.contactHidden = !line.heardBy.includes("player");
+      line.kind = "narration";
+      line.speakerId = "__venue_scene__";
+      delete line.delivery;
+      delete line.targetId;
+      delete line.presentation;
+      delete line.viaDoorway;
+    }
     // Visual staging cannot disclose offstage residents, even on an audible line.
     line.staging = readStagingCues(
       line.staging,
@@ -337,7 +353,7 @@ export function routeZoneEvents(
     .map((line, index) => ({ line, index }))
     .filter(({ line }) => !line.contactHidden || line.soundOnly?.player);
   const first = visible.find(({ line }) => !isSceneAside(line)) ?? visible[0];
-  if (!first) return;
+  if (!first) return withheldAdjacentPassage;
   if (isSceneAside(first.line)) first.line.presentation = "main";
   let anchor = first.index;
   const asideCounts = new Map<number, number>();
@@ -352,4 +368,5 @@ export function routeZoneEvents(
       anchor = index;
     }
   }
+  return withheldAdjacentPassage;
 }

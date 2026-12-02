@@ -1019,16 +1019,15 @@ export function decodeTaggedSceneReply(
   );
   // Keep command and citation anchors tied to their exact original words and positions.
   let available = MAX_NARRATION_SEGMENTS - playable.length;
-  const mixed = new Map<Beat, NonNullable<ReturnType<typeof quotedPassages>>>();
+  const mixed = new Map<Beat, Exclude<ReturnType<typeof quotedPassages>, undefined>>();
   if (readset.normalizedSceneHeaders) {
     for (const beat of playable) {
       if (beat.kind !== "dialogue") continue;
       const parts = quotedPassages(beat.text);
-      if (parts === null) return { value: null, issue: "invalid_dialogue_tag" };
-      if (parts) mixed.set(beat, parts);
+      if (parts !== undefined) mixed.set(beat, parts);
     }
   }
-  for (const parts of mixed.values()) available -= parts.length - 1;
+  for (const parts of mixed.values()) if (parts) available -= parts.length - 1;
   if (available < 0) return { value: null, issue: "reply_limits" };
   const recoverAsides = available > 0 && !commands.length && !visit;
   if (!recoverAsides && !mixed.size) return { value: { ...raw, segments: playable } };
@@ -1036,10 +1035,18 @@ export function decodeTaggedSceneReply(
   const required = new Set<unknown>();
   const nativeCommands = raw.commands as Record<string, unknown>[];
   const proposals = [...(raw.keep as Record<string, unknown>[]), ...nativeCommands];
-  const splitIds = new Set([...mixed].flatMap(([beat, parts]) => parts.map((_, index) => beat.id + "-part-" + index)));
+  const splitIds = new Set(
+    [...mixed].flatMap(([beat, parts]) => (parts ?? [null]).map((_, index) => beat.id + "-part-" + index)),
+  );
+  const dependencies = new Set(playable.flatMap((beat) => beat.requires));
   if (visit) required.add(visit.segment);
   for (const proposal of proposals) {
-    const anchors = nativeCommands.includes(proposal) ? required : cited;
+    const decision =
+      nativeCommands.includes(proposal) ||
+      dependencies.has(String(proposal.id)) ||
+      proposal.class === "commitment" ||
+      ["agenda", "offer", "accept", "closeOffer", "retire"].some((key) => Object.hasOwn(proposal, key));
+    const anchors = decision ? required : cited;
     anchors.add(proposal.at);
     if (!Array.isArray(proposal.source)) continue;
     for (const [index, reference] of proposal.source.entries()) {
@@ -1065,7 +1072,7 @@ export function decodeTaggedSceneReply(
   const recovered: Beat[] = [];
   for (const beat of playable) {
     const parts = mixed.get(beat);
-    if (parts) {
+    if (parts !== undefined) {
       if (
         required.has(beat.id) ||
         beat.introduceName ||
@@ -1077,6 +1084,12 @@ export function decodeTaggedSceneReply(
         beat.requires.some((id) => !commands.some((command) => command.id === id && command.type === "npc.admit"))
       )
         return { value: null, issue: "invalid_dialogue_tag" };
+      if (parts === null) {
+        // Keep indeterminate chatter together for people at its source. A
+        // citation of the whole passage cannot establish exact words or action.
+        recovered.push({ ...beat, id: cited.has(beat.id) ? beat.id + "-part-0" : beat.id, localPassage: true });
+        continue;
+      }
       let lastSpeech = beat.id;
       for (const [index, part] of parts.entries()) {
         // A reference to the whole mixed line cannot become proof from its first

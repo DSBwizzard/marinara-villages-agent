@@ -55,6 +55,25 @@ const base = coerceSession({
   submissions: [],
 });
 const direct = zoneEventScene(base, venue);
+for (const speakerId of ["local", "near"]) {
+  const lines = routed(
+    [
+      { kind: "dialogue", speakerId, localPassage: true, text: '"Wait." That was his exact warning.' },
+      { kind: "dialogue", speakerId, text: "Hello there." },
+    ],
+    direct,
+  ).lines;
+  assert.equal(lines[0].kind, "narration");
+  assert.equal(lines[0].speakerId, "__venue_scene__");
+  assert.deepEqual(lines[0].heardBy, speakerId === "local" ? ["local", "player"] : ["near"]);
+  assert.equal(lines[0].performedBy, undefined);
+  assert.equal(lines[0].soundOnly, undefined);
+  assert.equal(
+    publicSceneResponse(lines).some((line) => line.content.includes("warning")),
+    speakerId === "local",
+  );
+  assert.ok(lines[1].heardBy.includes("player") && lines[1].heardBy.includes("near"));
+}
 const scene = zoneEventScene(base, venue, { targetId: "near", contactKind: "call" });
 scene.contactGeneration!.hearing = undefined;
 scene.contactGeneration!.actorIds!.push("far");
