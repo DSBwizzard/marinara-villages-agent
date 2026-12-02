@@ -1852,6 +1852,12 @@ await withBrowser(browser, async () => {
       );
     }
 
+    if (width === 390) {
+      await mail.getByRole("button", { name: "← Sent", exact: true }).click();
+    } else if (width <= 704) {
+      const folderBack = mail.getByRole("button", { name: /← Inbox|← Sent/ });
+      if (await folderBack.isVisible()) await folderBack.click();
+    }
     await mail.getByRole("button", { name: "Close Mailbox" }).click();
     if (reopenProfileAfterMail) {
       await people.click();

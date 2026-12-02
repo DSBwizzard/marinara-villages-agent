@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
-import { coerceVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
+import {
+  coerceVillageState,
+  decodeReturnCatchup,
+} from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { continuityMemoryLibrary } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import {
   captureReturnContext,
@@ -204,6 +207,21 @@ await runCase("departure-history/publication", async () => {
     const decoded = coerceVillageState(legacy).returnCatchup!.capture!;
     assert.deepEqual(decoded, historical);
     assert.equal(returnCaptureRevision(decoded), returnCaptureRevision(historical));
+    for (const status of ["completed", "running"]) {
+      const tracking = {
+        capture: historical,
+        batch: {
+          id: "existing-absence",
+          status,
+          from: historical.at,
+          budgetDate: at.slice(0, 10),
+          opportunityLimit: 0,
+        },
+        deferredCapture: historical,
+        deferredCaptureRevision: returnCaptureRevision(historical),
+      };
+      assert.deepEqual(decodeReturnCatchup(tracking, true), tracking);
+    }
     Object.assign(historical.world, { projects: [{}] });
     assert.throws(() => coerceVillageState(legacy), /departure capture/);
     const invalid = structuredClone(cold);
