@@ -51,7 +51,7 @@ import { nativeCircumstanceRoots } from "./native-continuity.js";
 import { sceneRepairOffers } from "./narration-circumstance.js";
 import { sceneSpriteSelection } from "./sprite-expressions.js";
 import { contactPosition } from "./venue-contact.js";
-import { recalledAppointment } from "./agenda-overview.js";
+import { recalledAppointment, sceneConfirmedAppointments } from "./agenda-overview.js";
 
 type Part = {
   block: VenueWritingBlock;
@@ -365,6 +365,9 @@ export function narrationContinuityContext(
   const elapsedMinutes =
     previousExchange && Math.floor((Date.parse(calendar.instant) - Date.parse(previousExchange.capturedAt)) / 60_000);
   const local = new ZonedDate(at, calendar.timeZone);
+  const confirmedAppointments = sceneConfirmedAppointments(state, writerIds, views, local);
+  if (confirmedAppointments.length)
+    parts.push({ ...emptyPart(), block: { text: JSON.stringify({ confirmedAppointments }) } });
   const instant = local.getTime();
   const bookedEpisodes = new Set<string>();
   for (const booking of state.residentPlans.appointments ?? []) {

@@ -294,6 +294,27 @@ export function recalledAppointment(world: VillageState, view: ContinuityView, n
   return { status: past ? "past" : "confirmed", activity: booking.activity, time: booking.time };
 }
 
+export function sceneConfirmedAppointments(
+  world: VillageState,
+  writerIds: readonly string[],
+  views: readonly ContinuityView[],
+  now: ZonedDate,
+) {
+  return currentAppointments(world, now).flatMap((booking) => {
+    if (booking.cancelled || !writerIds.includes(booking.resident.id)) return [];
+    const knownBy = views.flatMap((view) =>
+      view.id === booking.id &&
+      view.holder.kind === "actor" &&
+      recalledAppointment(world, view, now)?.status === "confirmed"
+        ? [view.holder.id]
+        : [],
+    );
+    return knownBy.length
+      ? [{ resident: booking.resident.id, with: "player", activity: booking.activity, time: booking.time, knownBy }]
+      : [];
+  });
+}
+
 export function agendaWeek(world: VillageState, actorId: string, now: Date, inspect: boolean): AgendaWeek {
   const { resident, actor, player, known, pending, disclosures } = knownAgenda(world, actorId, now, true);
   const shared =

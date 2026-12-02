@@ -315,6 +315,10 @@ await runCase("scene-text/header-format", () => {
     ],
   } as NarrationReadset;
   const parse = (value: string) => decodeTaggedSceneReply(value, captured);
+  for (const invalid of ["player", "1", "speaker-id"]) {
+    assert.equal(parse(`[reserved]: Here you go.\n[${invalid}]: A copper well spent.`).issue, "unknown_speaker");
+  }
+  assert.equal(parse('[appointment]: {"activity":"Meet again"}').issue, "unknown_update_kind");
   assert.ok(parse("[grant-entry 2]: Step inside when you are ready.").value);
   assert.equal(parse('[grant-entry 2]: "Come in." That was his exact warning.').issue, "invalid_dialogue_tag");
   for (const header of ["follow 1", "grant-entry 2"]) {
@@ -395,6 +399,7 @@ await runCase("scene-text/header-format", () => {
     ["[reserved] [agenda]", '{"slot":1,"line":"I work then."}'],
     ["[keep]", '{"owner":"reserved","class":"desire","text":"I want it."}', "[reserved]: I want it.\n"],
     ["[command]", '{"type":"move","who":"neighbor","to":"common"}', "Narration!: A boot crosses the threshold.\n"],
+    ["[command]", '{"type":"move","who":"neighbor","to":"common","line":"A boot crosses the threshold."}'],
     ["[cue]", '{"expression":"smile"}', "[reserved]: Right here.\n"],
   ]) {
     const baseline = before + header + ": " + body + "\n[outgoing]: See you.";
@@ -414,6 +419,22 @@ await runCase("scene-text/header-format", () => {
     assert.deepEqual(parse("```text\n" + baseline + "\n```"), expected);
   }
   const pair = "[!reserved]: I will walk with you.\n[follow 1]";
+  for (const decision of [
+    { type: "move", who: "neighbor", to: "common" },
+    { type: "depart", who: "reserved" },
+    {
+      type: "npc.admit",
+      localKey: "new:seller",
+      name: "Tess",
+      label: "Seller",
+      characterization: "A watchful seller.",
+    },
+  ]) {
+    const line = "Boots scuff the threshold.";
+    const expected = parse("Narration!: " + line + "\n[command]: " + JSON.stringify(decision));
+    assert.ok(expected.value);
+    assert.deepEqual(parse("[command]: " + JSON.stringify({ ...decision, line })), expected);
+  }
   assert.deepEqual(parse(pair + ":"), parse(pair));
   for (const bad of [
     "[ follow 99 ] No such option.",
@@ -424,6 +445,12 @@ await runCase("scene-text/header-format", () => {
     "**[grant-entry 2] Unclosed decoration.",
     "```text\n[grant-entry 2]: An example.\n```",
     '[command] {\n  "type":"move",\n  "type":"depart"\n}',
+    '[command]: {"type":"move","who":"neighbor","to":"common","line":"[player]: Yes."}',
+    ...["\\u2028", "\\u2029"].map(
+      (separator) => `[command]: {"type":"depart","who":"neighbor","line":"They turn.${separator}They leave."}`,
+    ),
+    '[command]: {"type":"depart","who":"neighbor","line":"", "at":"beat-1"}',
+    '[command]: {"type":"move.decide","agrees":true,"who":"reserved","line":"A boot scuffs."}',
   ])
     assert.equal(parse("[reserved]: Hello.\n" + bad).value, null, bad);
   for (const sep of ["\n", "\r\n", "\r", "\u2028", "\u2029"]) {

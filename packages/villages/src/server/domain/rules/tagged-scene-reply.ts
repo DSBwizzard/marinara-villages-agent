@@ -22,10 +22,10 @@ import { contactPosition } from "./venue-contact.js";
 import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
 
 export const TAGGED_SCENE_FORMAT = [
-  "Use the turn's narration format when supplied. Otherwise, for a narration-only reply write plain prose, and when mixing narration, dialogue or effects use Narration: text or [speaker-id]: spoken text. Use one Scene beat per line. A unique displayed speaker name also works in brackets. Omit code fences.",
-  "Use separate lines for speech, action, and resumed speech. Use single quotes when quoting someone inside dialogue. The first action can share the speaker’s reading step. Write narration in ordinary type, with italics for emphasis. Use the actual actor ID in each header:\n[speaker-id]: spoken words\nNarration [actors speaker-id]: visible action\n[speaker-id]: further spoken words",
-  "[speaker-id] [whisper recipient-id]: text and [speaker-id] [shout]: text are optional. Put an aside on its own speaker line immediately after its main line. Use this two-line form.\n[speaker-id]: I'll be there.\n[speaker-id] [aside]: If I can find my boots.",
-  "Use a decision's dedicated speech header when supplied. That single line speaks and records the decision. For other lasting proposals, use [keep]: {…} or [command]: {…}. These lines are private. Put prose that depends on such a proposal on [!speaker-id]: text or Narration!: text immediately before it.",
+  "Use the turn's supplied narration and speech headers. Otherwise use plain prose for standalone narration or Narration: when mixing beats. A unique displayed speaker name also works in brackets. Omit code fences.",
+  "Give speech, visible action, and resumed speech separate lines. Each utterance starts with its resident's header. Use single quotes when quoting someone inside dialogue. The first action can share the speaker’s reading step. Write narration in ordinary type, with italics for emphasis.",
+  "For a whisper add [whisper recipient-id] before the colon, substituting the actual recipient. Use [shout] for a shout. Put an aside immediately after its main utterance, repeating the same speaker's header with [aside] before the colon.",
+  "Use a decision's dedicated speech header when supplied. That single line speaks and records the decision. For other lasting proposals use [keep]: {…} or [command]: {…}. These lines are private. Mark dependent speech with ! immediately inside its opening bracket, or use Narration!: for dependent narration, directly before the proposal.",
   "The preceding beat anchors a proposal and supplies its default evidence. When a keep depends on a different event, give its source explicitly.",
   "Do not repeat an outcome in other prose. Player movement and Village time come from the game. Show what people attempt and how they react.",
 ].join("\n");
@@ -260,6 +260,29 @@ export function decodeTaggedSceneReply(
         ? line.replace(/^(\[enter [1-9]\d?\])[ \t]+(?=[^\s\[:])/iu, "$1: ")
         : line;
     const taggedHeader = /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(headerLine);
+    if (authoredDecisions && taggedHeader?.[2]?.toLowerCase() === "command" && !taggedHeader[3]) {
+      const data = taggedHeader[4];
+      const record = modelJsonWithinBounds(data) ? parseSceneObject(data) : null;
+      if (record && Object.hasOwn(record, "line")) {
+        const { line: prose, ...command } = record;
+        if (
+          !["npc.admit", "move", "depart"].includes(String(command.type)) ||
+          typeof prose !== "string" ||
+          !prose.trim() ||
+          prose.length > NARRATION_SEGMENT_CHARACTERS ||
+          /[\r\n\u2028\u2029]/u.test(prose) ||
+          /^(?:[{`]|\[[^\]]+\]\s*:)/u.test(prose.trimStart()) ||
+          prose.match(privateNpcHandle) ||
+          command.source !== undefined ||
+          command.at !== undefined
+        )
+          return { value: null, issue: "invalid_action_option" };
+        taggedHeader[1] = "!";
+        delete taggedHeader[2];
+        taggedHeader[4] = prose.trim();
+        lines.splice(index + 1, 0, "[command]: " + JSON.stringify(command));
+      }
+    }
     if (taggedHeader?.[2] && isArrivalHeader(taggedHeader[2])) {
       const choice = /^enter ([1-9]\d?)$/iu.exec(taggedHeader[2]);
       const who = choice && readset.sceneArrivals?.[Number(choice[1]) - 1];

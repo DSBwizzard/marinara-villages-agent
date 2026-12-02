@@ -341,13 +341,8 @@ export function createSceneWriting({
                   .map((piece) => (piece.kind === "spoken" ? { ...piece, source: { spoken: ++spoken } } : piece))
               : [{ kind: "attempt" as const, text }],
           );
-    const movementOptions = residentMovementOptions(
-      village,
-      venue,
-      scene,
-      selectedIds,
-      new ZonedDate(calendar.instant, calendar.timeZone),
-    );
+    const requestTime = new ZonedDate(calendar.instant, calendar.timeZone);
+    const movementOptions = residentMovementOptions(village, venue, scene, selectedIds, requestTime);
     const followingOptions = offerSpeechActions ? residentFollowingOptions(venue, scene, movementOptions) : [];
     const sceneSpeechActions: SceneSpeechAction[] = offerSpeechActions
       ? [
@@ -423,7 +418,7 @@ export function createSceneWriting({
     const agendaSpeakers = cast.filter(({ characterId }) => Object.hasOwn(agenda.available ?? {}, characterId));
     const agendaDestinations = agendaVenues.flatMap(({ name, zones }) => zones.map((zone) => [name, zone.name]));
     const agendaContext = "agenda-context";
-    const location = sceneLocationContext(scene, venue, selectedIds, activities, authority);
+    const location = sceneLocationContext(scene, venue, selectedIds, activities, authority, requestTime);
     const otherPeople = worldCharacterReferences(village, {
       placeId: scene.placeId,
       mapId: venue.presentation.mapId,
@@ -447,7 +442,7 @@ export function createSceneWriting({
     const attendanceDirection =
       "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use current positions for each beat. " +
       (!nativeCommands && !speakers.length
-        ? "No established speaker is present. Ground arrivals in the current place and input. "
+        ? "No established speaker is present. Running or working at the Venue gives nobody a voice from elsewhere. Use surroundings, or admit a plausible new arrival before their first line. "
         : "");
     const openOffers = context.parts.flatMap(({ openOffer, block }) =>
       openOffer && block.evidenceId ? [block.evidenceId] : [],
@@ -542,13 +537,13 @@ export function createSceneWriting({
           : "",
         residentMovesInReply && (!tagged || !context.codeRequestedMemory)
           ? tagged
-            ? 'An observed resident crossing uses Narration!: followed by [command]: {"type":"move","who":"resident-id","to":"zone-id"}. Write your own crossing prose on the narration line. Use supplied routes; trespass:true needs an eligible unauthorized route. For leaving, use type:"depart" and who. Put the crossing before any dialogue at the new position. Stay with the player.'
+            ? 'For an observed crossing use [command]: {"type":"move","who":"resident-id","to":"zone-id","line":"<your narration of the crossing>"}. Use a supplied route; trespass:true needs an eligible unauthorized route. For departure use type:"depart", who and line. Dialogue at the new position follows this beat. Stay with the player.'
             : 'Visible move: {"kind":"crossing","who":"resident-id","to":"zone-id","text":"They enter."}; trespass:true needs a supplied unauthorized adjacent route. Exit: {"kind":"departure","who":"resident-id","text":"They leave."}. Use supplied routes; movement precedes dialogue. Stay with the player.'
           : "",
         !npcIntroduction
           ? ""
           : tagged
-            ? 'Follow the player’s intent. A candidate is absent until admitted. For a familiar encounter use [return supplied-id]: and copy an npcReturnCandidate ID. Write natural visible arrival prose after the header. Follow it with [supplied-id]: their words. Never write IDs or speaker labels inside the prose. If the player seeks someone unfamiliar, use Narration!: arrival prose followed by [command]: {"type":"npc.admit","existingId":"supplied-id"} for an npcArrivalCandidate or [command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","label":"Baker","characterization":"A baker."} for a fresh NPC, then use the same ID or localKey for their dialogue.'
+            ? 'A candidate is absent until admitted. For a familiar arrival use [return supplied-id]: your visible arrival prose. For a new arrival use [command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","label":"Baker","characterization":"A baker.","line":"<your visible arrival prose>"}. For an npcArrivalCandidate use existingId and line. After arrival, use [their-id]: for speech and Narration [actors their-id]: for ordinary gestures, using the supplied ID or the new localKey. Keep IDs outside the prose.'
             : nativeCommands
               ? NARRATION_NATIVE
               : narrationNpcCommands(positions),
@@ -562,15 +557,11 @@ export function createSceneWriting({
           : "",
         npcIntroduction
           ? tagged
-            ? "When an NPC tells the player their own name, use [speaker-id] [introduce]: followed by their natural spoken introduction with the supplied name. Put any follow-up speech on its own [speaker-id]: line."
+            ? "When an NPC tells the player their own name, add [introduce] before the colon on that NPC's speech header. Use the supplied name in their natural introduction. Further speech uses their ordinary header."
             : 'For an unnamed NPC, use a distinct public role label like "Pastry seller" at admission. When their name becomes public, put speakerLabel:"Name" on their dialogue line heard by the player. Copy their exact saved name. Leave speakerLabel out while their name stays private.'
           : "",
       ]),
       identity: blocksFor([
-        ...profiles,
-        scoredRelationships && cards.length < cast.length
-          ? `Relationship score owners in this Scene: ${cards.map((card) => `${card.name} [${card.id}]`).join(", ")}. A score can concern the player or another listed owner. Supporting NPCs use ordinary Memories without a relationship field.`
-          : "",
         JSON.stringify({
           player: { name: player.name, description: player.description },
           startingBackground: nativeCommands ? renderPlayerBackgroundContext(village) : village.playerBackground,
@@ -578,6 +569,10 @@ export function createSceneWriting({
             ? villageCurrentSetting({ ...village, narrative: undefined })
             : { geography: village.setting, worldRules: village.worldRules, world: village.worldName },
         }),
+        ...profiles,
+        scoredRelationships && cards.length < cast.length
+          ? `Relationship score owners in this Scene: ${cards.map((card) => `${card.name} [${card.id}]`).join(", ")}. A score can concern the player or another listed owner. Supporting NPCs use ordinary Memories without a relationship field.`
+          : "",
       ]),
       authoredInstructions: blocksFor(
         cards.map((card) =>
@@ -629,11 +624,11 @@ export function createSceneWriting({
             : "",
           context.codeRequestedMemory
             ? tagged
-              ? "The game records the exact requested fact. Use [speaker-id] [remember]: text to acknowledge it only if the record is accepted. Keep any other offers pending."
+              ? "The game records the exact requested fact. To acknowledge it only on acceptance, add [remember] before the colon on the recipient's speech header. Keep any other offers pending."
               : 'Code records the exact requested fact for the named resident. Omit a keep for that fact. To say it was saved, put "requires":["remember-fact"] inside that dialogue or narration segment.'
             : requestedMemory
               ? (tagged
-                  ? `The player explicitly asked to save a fact. Use [keep]: ${memoryKeep}. Use [speaker-id] [remember]: text for acknowledgment.`
+                  ? `The player explicitly asked to save a fact. Use [keep]: ${memoryKeep}. For acknowledgment add [remember] before the colon on the recipient's speech header.`
                   : `The player explicitly asked to save a fact. Add this required top-level keep entry: ${memoryKeep}. Put "remember-fact" in requires on any line claiming it was saved.`) +
                 " Copy the exact submission, including punctuation. Only the named recipient heard it."
               : "",
@@ -804,9 +799,12 @@ export function createSceneWriting({
           ? `Start the farewell with [${PROFESSOR_MARI_ID}] [farewell]: text. The game inserts the tutorial before that line. Give only Mari’s ordinary speech and optional arrival narration or cues.`
           : tagged
             ? (groundedEntrance
-                ? "Use a header for every beat, even for narration alone. Write natural prose after the header. Narration [scene]: text is for observable surroundings only, with no people acting or speaking. Narration [actors id]: text is for visible actions by the listed IDs. Keep those tags on marked beats such as Narration! [scene]: text for a lasting Room change. For a crossing or newcomer admission, write Narration!: your prose and put the matching command on the next line. For a returning NPC, write [return supplied-id]: followed by your arrival prose. Admit anyone new before they act or speak, including a passerby. Put all character speech on [speaker-id]: lines. "
-                : "Plain prose is enough for narration alone. Use Narration: text or [speaker-id]: text when mixing beats and effects. ") +
-              "Put only spoken words after a speaker header. For a visible action before any crossing, eligible actors are " +
+                ? "Use a header for every beat. Narration [scene]: describes observable surroundings. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. A returning NPC uses [return supplied-id]: arrival prose. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
+                : "Plain prose is enough for narration alone. Use Narration: for narration mixed with speech or effects. ") +
+              (visibleSpeakers.length
+                ? "Speech headers here: " + visibleSpeakers.map((id) => `[${id}]:`).join(", ") + ". "
+                : "") +
+              "Write only the resident's spoken words after their header. The player supplies their own speech. For visible actions before any crossing, eligible actors are " +
               JSON.stringify(["player", ...visibleSpeakers]) +
               ". " +
               (adjacentSpeakers.length
@@ -828,7 +826,9 @@ export function createSceneWriting({
                 : "") +
               "Put each lasting change on its own tag line." +
               (decisionBeats && agendaSpeakers.length
-                ? " Use [agenda] and [appointment] only for a listed calendar owner speaking about their own schedule. Other speakers can remember the idea or act on it now. Leave future plans with them informal."
+                ? " For a new calendar disclosure or offer, add [agenda] or [appointment] before the colon on its owner's speech header, for example [" +
+                  agendaSpeakers[0].characterId +
+                  "] [appointment]: followed by the terms and line. An existing confirmed date can be mentioned in ordinary speech. Future plans with supporting NPCs stay informal."
                 : "") +
               (canInviteForVisit
                 ? "\nVisit invitations available in this Scene: " +

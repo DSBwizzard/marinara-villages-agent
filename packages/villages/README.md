@@ -114,7 +114,7 @@ Scenes use one GM response for dialogue and gameplay updates. This build require
 
 A Scene is an ongoing interaction within one Venue. It can continue as you move between that Venue's Zones.
 
-When everyone involved is present, a personal offer appears in the Scene with its exact terms. Choose **Accept** or **Decline** for someone else’s offer. For a proposal you made, choose **Confirm terms** or **Withdraw**. Each choice saves immediately. Appointments use their Agenda confirmation, and a resident’s shared schedule appears alongside their dialogue.
+When everyone involved is present, a personal offer appears in the Scene with its exact terms. Choose **Accept** or **Decline** for someone else’s offer. For a proposal you made, choose **Confirm terms** or **Withdraw**. Each choice saves immediately. A resident’s shared schedule appears alongside their dialogue. When they offer a bookable appointment, finish reading the reply and choose **Confirm appointment** in the Scene.
 
 Ordinary visits can open quietly so you can look around or move without a narration request. Turn on **Spontaneous events** in Settings to allow a fresh visit to roll for a brief surprise opening. A development can start at the entrance, or a resident can take the initiative when you reach their Zone. An ordinary visit can spend one automatic GM call, and a short Village-time cooldown applies at each Venue.
 
@@ -224,7 +224,7 @@ After Founding, the incoming resident, housemates and affected access controller
 
 ### Activities and Keepsakes
 
-Review an offered time in the Villager’s **Agenda** and choose **Confirm appointment** to reserve it. Use **Cancel appointment** to release the reservation. Visit the meeting place at the confirmed time and use its usual entrances and access rules. After a shared Scene, planned or spontaneous, a Villager may send a follow-up through the usual background activity allowance. A rare Keepsake recalls a particular moment that mattered to its sender.
+You can also confirm an offered time in the Villager’s **Agenda**. Use **Cancel appointment** there to release the reservation. Visit the meeting place at the confirmed time and use its usual entrances and access rules. After a shared Scene, planned or spontaneous, a Villager may send a follow-up through the usual background activity allowance. A rare Keepsake recalls a particular moment that mattered to its sender.
 
 Open a letter to reveal any attached Keepsake. **Mailbox → Keepsakes** collects the gifts you’ve opened. **Generate illustration** uses your configured image connection for that gift. The letter and caption are saved independently.
 

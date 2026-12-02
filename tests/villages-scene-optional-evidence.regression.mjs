@@ -598,6 +598,13 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     },
     (prompt) => {
       assert.ok(prompt.includes("Mara misses the sea."));
+      const calendar = JSON.parse(prompt.split("\n").find((line) => line.startsWith('{"confirmedAppointments"')));
+      assert.equal(calendar.confirmedAppointments.length, 1);
+      const [current] = calendar.confirmedAppointments;
+      assert.equal(current.resident, "mara");
+      assert.equal(current.activity, "Drink tea");
+      assert.equal(current.time.date, date);
+      assert.deepEqual(new Set(current.knownBy), new Set(["mara", "player"]));
       const rows = prompt
         .split("\n")
         .filter((line) => line.startsWith('{"privateContinuity"'))

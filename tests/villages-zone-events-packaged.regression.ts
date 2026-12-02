@@ -774,7 +774,7 @@ try {
   const steppedBack = await entranceTurn(
     "entrance-crossing-back",
     "I wait while Aqua heads back to the terrace.",
-    'Narration!: Aqua lifts a hand in farewell and heads back onto the terrace.\n[command]: {"type":"move","who":"aqua","to":"terrace"}',
+    '[command]: {"type":"move","who":"aqua","to":"terrace","line":"Aqua lifts a hand in farewell and heads back onto the terrace."}',
   );
   assert.deepEqual(steppedBack.activeIds, []);
   assert.deepEqual(steppedBack.participants, []);
@@ -786,14 +786,19 @@ try {
     "entrance-npc-admission",
     "I tap the window and wait outside.",
     [
-      "Narration!: A shopkeeper comes around from the side of the building and stops by the window.",
-      '[command]: {"type":"npc.admit","localKey":"new:keeper","name":"Mera","label":"Shopkeeper","characterization":"A shopkeeper finishing her work."}',
+      '[command]: {"type":"npc.admit","localKey":"new:keeper","name":"Mera","label":"Shopkeeper","characterization":"A shopkeeper finishing her work.","line":"A shopkeeper comes around from the side of the building and stops by the window."}',
+      "Narration [actors new:keeper]: She folds the cloth over her arm.",
       "[new:keeper]: We shut at six.",
     ].join("\n"),
   );
   assert.equal(admittedShopkeeper.activeIds.length, 1);
   const [shopkeeper] = admittedShopkeeper.activeIds;
   assert.match(shopkeeper, /^npc:/u);
+  assert.equal(
+    episodeOf("entrance-npc-admission")?.segments.find((line) => line.content === "She folds the cloth over her arm.")
+      ?.performedBy,
+    shopkeeper,
+  );
   const stillOutside = await entranceTurn(
     "entrance-npc-follow-up",
     "I raise the parcel toward the glass, keeping my feet outside.",

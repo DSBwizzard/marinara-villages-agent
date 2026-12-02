@@ -1,6 +1,8 @@
 // Test cases: narration-writing/departed-speaker, narration-writing/connection-failure, narration-writing/single-request, narration-writing/open-offer-guidance, narration-writing/saved-replay, narration-writing/required-overflow, narration-writing/fitted-evidence, narration-writing/scoped-cold-provenance, narration-writing/advanced-clock-expiry, narration-writing/pending-request-model, narration-writing/arrival-routing, narration-writing/explicit-player-delivery, narration-writing/optional-facets, narration-writing/long-followup, narration-writing/history-prefix, narration-writing/required-evidence-bound, narration-writing/circumstance-provenance, narration-writing/learned-wish-initiative, narration-writing/subject-scope, narration-writing/activation-owner, narration-writing/empty-cast-npc, narration-writing/new-encounter
 import assert from "node:assert/strict";
 import { sceneFixtureText } from "./helpers/tagged-scene.fixture.js";
+import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
+import { defaultZonePolicy, projectZoneAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import { readEffectiveVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import {
@@ -579,6 +581,17 @@ await runCase("narration-writing/learned-wish-initiative", () => {
 });
 await runCase("narration-writing/departed-speaker", async () => {
   const f = fixture();
+  f.state.timeZone = "UTC";
+  const openingDay = new Date();
+  openingDay.setUTCDate(openingDay.getUTCDate() + 8 - openingDay.getUTCDay());
+  openingDay.setUTCHours(18, 3, 0, 0);
+  f.state.clock = { revision: 1, trustedAt: at, replayUntilDate: "", advanceMs: openingDay.getTime() - Date.now() };
+  const shop = f.venue.zones!.find((zone) => zone.id === "parlor")!;
+  shop.access = {
+    ...defaultZonePolicy(f.venue, shop),
+    visitorHours: [{ days: ["Monday"], start: "18:00", end: "19:00" }],
+  };
+  f.scene.zoneId = "exterior";
   f.scene.lines.push({
     id: "earlier",
     speakerId: f.id,
@@ -592,13 +605,25 @@ await runCase("narration-writing/departed-speaker", async () => {
   f.scene.activeIds = [];
   f.scene.participants = [];
   f.scene.sceneAttendance!.occupants = [];
-  f.respondWith("Narration: Your words meet the quiet room.");
+  f.respondWith("Narration [scene]: Your words meet the quiet room.");
   const publication = await f.writing.generate(f.scene, '"Definitely seventeen."', "chat");
   const frame = f.messages().find((row) => row.content.includes("## Current Scene reference"));
   assert.match(frame.content, /"dialogueSpeakers":\[\]/u);
+  const door = projectZoneAccess(f.venue, shop, "player", { at: new Date(at), accepting: true });
+  assert.equal(door.decision.reason, "outside-hours");
+  const location = JSON.parse(
+    frame.content.split("\n").find((line: string) => line.startsWith('{"location":'))!,
+  ).location;
+  assert.equal(door.nextOpening, "18:00");
+  assert.deepEqual(location.publicVisitingHours, [{ zone: shop.name, status: "open" }]);
   assert.match(f.messages().at(-1).content, /Ordinary speech carries within a Zone and one connection away/u);
   const emptyCast = "No established speaker is present.";
   assert(f.messages().at(-1).content.includes(emptyCast));
+  assert.equal(
+    decodeTaggedSceneReply(`Narration [scene]: The counter is empty.\n[${f.id}]: We're open.`, publication.readset)
+      .issue,
+    "unknown_speaker",
+  );
   assert(
     readSceneNarrationReply(publication.raw, [], publication.readset, f.state.continuity).segments.every(
       ({ kind }) => kind === "narration",
@@ -616,6 +641,9 @@ await runCase("narration-writing/departed-speaker", async () => {
   const present = fixture();
   const request = await present.writing.prepareVenueTurnMessages(present.scene, "Hello?", "chat");
   assert(!request.fitted.messages.at(-1)!.content.includes(emptyCast));
+  const headers = request.fitted.messages.at(-1)!.content.match(/Speech headers here: ([^\n]+?)\. /u)?.[1];
+  assert.equal(headers, `[${present.id}]:`);
+  assert(!f.messages().at(-1).content.includes("Speech headers here:"));
 });
 await runCase("narration-writing/single-request", async () => {
   const f = fixture(),
@@ -663,10 +691,7 @@ await runCase("narration-writing/single-request", async () => {
   const cut = messages.findIndex((row) => row.cacheBreakpoint);
   assert(cut >= 0 && cut < messages.indexOf(frame));
   assert.equal(messages[cut].role, "user");
-  assert.match(
-    messages[cut].content,
-    /\[speaker-id\]: [^\n]+\nNarration \[actors speaker-id\]: [^\n]+\n\[speaker-id\]:/u,
-  );
+  assert(!messages.some((message) => message.content.includes("[speaker-id]")));
   assert.match(messages[cut].content, /\[whisper recipient-id\].*\[shout\]/u);
   assert.doesNotMatch(frame.content, /"whisper\|shout"/u);
   assert(system.includes(CHARACTER_DIALOGUE_DIRECTION));
@@ -698,8 +723,7 @@ await runCase("narration-writing/single-request", async () => {
     messages.at(-1)?.content ?? "",
     /^## Scene reply reminder\nKeep the player in .* until they use Move or Visit\./u,
   );
-  assert.match(messages[cut].content, /\[speaker-id\]: spoken text/u);
-  assert.match(messages[cut].content, /Narration: text/u);
+  assert(messages.at(-1)!.content.includes(`[${f.id}]:`));
 
   const deepSeek = fixture(undefined, "deepseek-flash");
   const fresh = fixture(undefined, "deepseek-flash");
@@ -709,7 +733,7 @@ await runCase("narration-writing/single-request", async () => {
     .messages()
     .map(({ content }) => content)
     .join("\n");
-  assert.match(taggedPrompt, /Narration: text or \[speaker-id\]: spoken text/u);
+  assert(taggedPrompt.includes(`[${fresh.id}]:`));
   assert.doesNotMatch(taggedPrompt, /Begin with \{"segments":|Return "segments".*one JSON object/u);
   assert.equal(tagged.readset.taggedSceneReply, true);
   assert.deepEqual(fresh.formats, [undefined]);
@@ -720,7 +744,7 @@ await runCase("narration-writing/single-request", async () => {
   assert.equal(boundary.content, "## Current player submission");
   assert.deepEqual(submitted, { role: "user", content: exact });
   assert.match(reminder.content, /^## Scene reply reminder\nKeep the player in .* until they use Move or Visit\./u);
-  assert.match(reminder.content, /Use Narration: text or \[speaker-id\]: text/u);
+  assert(reminder.content.includes(`[${deepSeek.id}]:`));
   assert.doesNotMatch(
     deepSeek
       .messages()
