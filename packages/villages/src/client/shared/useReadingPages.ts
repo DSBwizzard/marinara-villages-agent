@@ -127,8 +127,8 @@ export function useReadingPages(
         1,
         // Leave room for the fixed controls and visible faces in short Scene canvases.
         Math.min(
-          mobile ? 3 : 5,
-          Math.floor((canvasHeight * 0.2) / lineHeight),
+          mobile && scene ? 6 : mobile ? 3 : 5,
+          Math.floor((canvasHeight * (mobile && scene ? 0.3 : 0.2)) / lineHeight),
           Math.floor((canvasHeight - 300) / lineHeight),
         ),
       );

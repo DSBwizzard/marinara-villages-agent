@@ -194,10 +194,8 @@ await withBrowser(browser, async () => {
     });
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await contactStarted;
-    await expect(composer).toBeEditable();
-    await expect(composer).toHaveText("");
-    await expect(page.getByRole("button", { name: "Sending", exact: true })).toBeDisabled();
-    await composer.fill("Typed while the reply was pending");
+    await expect(composer).toBeHidden();
+    await expect(page.getByRole("button", { name: "Sending", exact: true })).toBeHidden();
     await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
     assert.equal(lastContact.mode, "chat");
     assert.equal(lastContact.contact, undefined);
@@ -208,12 +206,12 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("region", { name: "Current paragraph" })).toContainText("quiet doorway");
     while (await next.isEnabled()) {
       await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
-      await expect(composer).toBeDisabled();
-      await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+      await expect(composer).toBeHidden();
+      await expect(page.getByRole("button", { name: "Send", exact: true })).toBeHidden();
       await next.click();
     }
     await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
-    await expect(composer).toHaveText("Typed while the reply was pending");
+    await expect(composer).toBeEditable();
     const preservedDraft = "Draft survives Zone changes. ".repeat(35);
     await composer.fill(preservedDraft);
     const dockAtBottom = async (selector) => {

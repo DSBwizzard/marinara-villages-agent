@@ -268,6 +268,7 @@ ${tag}[data-scene-keyboard] .${tag}-room-screen[data-mobile="true"] .${tag}-chat
 .${tag}-room-screen .${tag}-chat-vn-reading :is(.${tag}-chat-vn-text,.${tag}-chat-vn-beat) { margin:0; font-size:inherit; line-height:inherit; }
 .${tag}-room-screen .villages-reader-icon .${tag}-chat-vn-portrait { width:28px; height:28px; border-radius:.4rem; flex:none; }
 .${tag}-scene-dock-tools { display:flex; align-items:center; gap:.375rem; }
+.${tag}-room-screen .${tag}-composer-row[hidden] { display:none; }
 .${tag}-scene-dock-tools button { display:inline-flex; align-items:center; justify-content:center; gap:.375rem; min-height:36px; min-width:36px; padding:.375rem .65rem; border:1px solid var(--border); border-radius:.6rem; color:var(--foreground); background:var(--popover); font:inherit; font-size:.8125rem; cursor:pointer; }
 .${tag}-scene-dock-tools .${tag}-scene-move-trigger { margin-right:auto; }
 .${tag}-scene-dock-tools .${tag}-chat-vn-button { background:var(--primary); color:var(--primary-foreground); font-weight:600; }

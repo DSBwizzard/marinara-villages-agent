@@ -96,6 +96,10 @@ const source =
 const nodes = parseVillagesInlineMarkdown(source);
 const text = readingText(nodes);
 const pages = paginateReading(nodes, (start, end) => end - start <= 45);
+const longSentence = "She folds the letter, sets it beside the cup, and looks out across the empty garden.";
+const clauses = paginateReading(parseVillagesInlineMarkdown(longSentence), (a, b) => b - a <= 54, false, true);
+assert.equal(longSentence.slice(0, clauses[0].end), "She folds the letter, sets it beside the cup, ");
+assert.equal(clauses.map(({ start, end }) => longSentence.slice(start, end)).join(""), longSentence);
 assert.ok(pages.length > 2);
 assert.equal(readingText(sliceReadingNodes(nodes, pages[0].start, pages[0].end)), "First sentence. ");
 assert.equal(pages.map((page) => readingText(sliceReadingNodes(nodes, page.start, page.end))).join(""), text);

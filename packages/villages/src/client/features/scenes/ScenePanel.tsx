@@ -615,10 +615,11 @@ export function RoomPanel({
       setHistoryOpen(false);
   }, [worldScope, room.id, room.zoneId]);
   const canDraft = !ended && room.status === "active" && !room.visitorIntroduction;
-  const canCompose = canDraft && !historyOpen && (!canReadNext || busy || !!error || !!turnRecovery);
+  const waitingToCompose = busy || canReadNext;
+  const canCompose = canDraft && !historyOpen && !waitingToCompose;
   const agendaWaiting = useAgendaWaiting();
-  const canRetryReply = canCompose && !canReadNext && !historyOpen && !busy && !!room.retryReply && !!onRetryReply;
-  const canSend = canCompose && !historyOpen && !busy && !contactRecovery && !agendaWaiting;
+  const canRetryReply = canCompose && !!room.retryReply && !!onRetryReply;
+  const canSend = canCompose && !contactRecovery && !agendaWaiting;
   const spoken = sceneDraftSpeech(draft, draftComposition);
   const sendLabel = busy ? "Sending" : "Send";
   const travel = room.travel;
@@ -1349,7 +1350,7 @@ export function RoomPanel({
                 <button type="button" disabled={busy} onClick={onRetryContact}>
                   Retry original action
                 </button>
-                <button type="button" disabled={busy || !draft.trim()} onClick={onReplaceContact}>
+                <button type="button" disabled={!canCompose || busy || !draft.trim()} onClick={onReplaceContact}>
                   Replace with draft
                 </button>
                 <button type="button" disabled={busy} onClick={onReviewContact}>
@@ -1362,7 +1363,7 @@ export function RoomPanel({
                 Spoken {spoken.map(({ text }) => `“${text}”`).join(" ")}
               </p>
             ) : null}
-            <div className={`${ELEMENT_TAG}-composer-row`}>
+            <div className={`${ELEMENT_TAG}-composer-row`} hidden={waitingToCompose}>
               <div className={`${ELEMENT_TAG}-chat-input ${ELEMENT_TAG}-scene-composer-box`}>
                 <SceneComposer
                   key={room.id}

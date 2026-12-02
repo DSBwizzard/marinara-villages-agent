@@ -681,8 +681,9 @@ await withBrowser(browser, async () => {
     );
     await composer.fill("Draft with a stalled status read");
     await send.click();
-    await expect(composer).toBeEditable();
+    await expect(composer).toBeHidden();
     await expect(send).toBeEnabled({ timeout: 12_000 });
+    await expect(composer).toBeEditable();
     assert.equal(turns.length, beforePreflight, "a timed-out preflight never posts a turn");
     await expect(composer).toHaveText("Draft with a stalled status read");
     preflight.resolve();
@@ -704,7 +705,8 @@ await withBrowser(browser, async () => {
       await send.click();
       await expect.poll(() => turns.length).toBe(beforeDrop + 1);
       const dropped = turns.at(-1).submissionId;
-      await expect(composer).toBeEditable();
+      if (!edit) staleStatus.resolve();
+      await expect(composer).toBeEditable({ timeout: 12_000 });
       if (edit) {
         await expect(composer).toHaveText(original);
         await composer.press("End");
@@ -713,7 +715,6 @@ await withBrowser(browser, async () => {
         await load();
       }
       const message = edit ? original + " with edits" : original;
-      staleStatus.resolve();
       await expect(composer).toHaveText(message);
       await expect(send).toBeEnabled({ timeout: 12_000 });
       await expect(page.getByRole("button", { name: "Resend", exact: true })).toHaveCount(0);

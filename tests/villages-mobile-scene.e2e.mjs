@@ -224,7 +224,7 @@ await withBrowser(browser, async () => {
         await expect(person(castIds[i])).toHaveCSS("opacity", "1");
       }
       const scene = await page.locator(`.${tag}-room-screen`).boundingBox();
-      await expect(composer).toBeDisabled();
+      await expect(composer).toBeHidden();
       const frame = await page.locator(`.${tag}-chat-vn`).boundingBox();
       assert.ok(
         Math.abs(scene.y + scene.height - frame.y - frame.height) < 1,

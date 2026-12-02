@@ -156,6 +156,24 @@ await withBrowser(browser, async () => {
     await expect(text).toHaveText("A quiet afternoon.");
     const shortNarration = await dock.boundingBox();
     assert(shortNarration.height < shortDialogue.height, "narration reserves no empty speaker heading");
+    if (width === 390) {
+      line.content =
+        "She looks down at the envelope, looks across the table, and slowly runs one finger along the unbroken seal before she answers.";
+      session.lines.push({ ...line, id: "answer", content: "She waits." });
+      session.submissions[0].replyLineIds.push("answer");
+      await page.reload();
+      await page.addScriptTag({ path: resolve("packages/villages/client.js") });
+      await expect(text).toHaveText(line.content);
+      await expect(next).toBeEnabled();
+      await expect(draft).toBeHidden();
+      assert(await reading.evaluate((el) => el.scrollHeight <= el.clientHeight + 1));
+      await page.screenshot({ path: "artifacts/scene-complete-sentence-phone.png" });
+      await next.click();
+      await expect(text).toHaveText("She waits.");
+      await expect(draft).toBeEditable();
+      session.lines.pop();
+      session.submissions[0].replyLineIds.pop();
+    }
     Object.assign(line, {
       kind: "dialogue",
       speakerId: residents[0].characterId,
@@ -165,7 +183,7 @@ await withBrowser(browser, async () => {
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     await expect(text).toContainText(atomic ? "Unbroken" : "Sentence 1");
-    await expect(draft).toBeDisabled();
+    await expect(draft).toBeHidden();
     await expect(page.getByRole("button", { name: "Previous paragraph" })).toHaveCount(0);
     await expect(page.locator(`.${tag}-chat-vn-counter`)).toHaveCount(0);
     await expect(reading).toHaveCSS("overflow-y", "hidden");
@@ -197,6 +215,7 @@ await withBrowser(browser, async () => {
       assert(await text.locator(atomic ? "code,a" : "strong").count(), "formatted text survives each chunk");
       assert(await reading.evaluate((n) => n.scrollHeight <= n.clientHeight + 2), "every chunk fits without scrolling");
       if (await next.isDisabled()) break;
+      await expect(draft).toBeHidden();
       await next.click();
     } while (pageCount < 100);
     assert(pageCount > 1 && pageCount < 100, "long replies advance in small chunks on desktop and phones");
