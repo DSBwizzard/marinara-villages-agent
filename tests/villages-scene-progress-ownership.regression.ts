@@ -118,7 +118,7 @@ await runCase("scene-narration/fresh-reply", async () => {
     assert.equal(narrationBlocker(f.scenes.get(scene.id)!), null);
   }
 });
-function fixture(seed = "world", traveler = false) {
+function fixture(seed = "world", traveler = false, villager = false) {
   const world = { ...defaultVillageState(), seed, setupAt: at, foundedAt: at };
   const place = establishPlace(
     world,
@@ -135,8 +135,16 @@ function fixture(seed = "world", traveler = false) {
     at,
     true,
   );
-  const actorId = Object.keys(world.worldPlaces.npcs)[0],
-    scenes = new Map<string, VenueScene>();
+  const actorId = villager ? "villager:mara" : Object.keys(world.worldPlaces.npcs)[0];
+  if (villager)
+    world.villagers.push({
+      characterId: actorId,
+      incarnation: "mara-one",
+      letterFontId: "caveat",
+      addedAt: at,
+      cardSnapshot: { id: actorId, name: "Mara", capturedAt: at, revision: 1, sourceStatus: "available", tags: [] },
+    });
+  const scenes = new Map<string, VenueScene>();
   const owners: unknown[] = [],
     calls: string[] = [];
   const entered = Promise.withResolvers<void>(),
@@ -1253,7 +1261,7 @@ await runCase("scene-narration/lost-ack", async () => {
 
 await runCase("scene-narration/accepted-notices", async () => {
   for (const preference of ["follow", "unfollow", "forget"] as const) {
-    const f = fixture();
+    const f = fixture("world", false, true);
     const text = "I want a quiet studio of my own.";
     const raw = {
       segments: [{ kind: "dialogue", id: "wish", speakerId: f.actorId, text }],

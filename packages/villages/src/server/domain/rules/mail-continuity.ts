@@ -200,6 +200,7 @@ export function acceptMailContinuity(state: VillageState, publication: MailPubli
   const relationshipAt = phase === "read" && reading ? acceptedAt : publication.admission.at;
   const admission = {
       ...publication.admission,
+      supportingNpcs: state.worldPlaces.npcs,
       at: relationshipAt,
       actors: parties.map(({ id, incarnation }) => ({ id, incarnation })),
       relationshipActors: relationshipActors(state),

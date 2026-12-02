@@ -6,7 +6,7 @@ import type {
   ContinuityWrite,
 } from "../models/continuity-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
-import { continuityHolderKey, ownedContinuityClass } from "./continuity.js";
+import { continuityHolderKey, hasMotiveHead, npcMemoryClass, ownedContinuityClass } from "./continuity.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
 import { readContinuityProposal, readNarrationEffectHeader } from "./narration-contract.js";
@@ -176,11 +176,9 @@ export function prepareContinuityKeep(
     typeof proposal.text === "string"
       ? proposal.text
       : (prior?.text ?? (learning ? description?.text : undefined) ?? "");
-  const inheritedOwner = record
-    ? record.owner
-    : proposal.parent
-      ? collection.records.find((row) => row.id === proposal.parent)?.owner
-      : undefined;
+  const previous =
+    record ?? (proposal.parent ? collection.records.find((row) => row.id === proposal.parent) : undefined);
+  const inheritedOwner = previous?.owner;
   memoryRequire(
     !proposal.owner || !inheritedOwner || proposal.owner === inheritedOwner.id,
     "continuity ownership cannot change",
@@ -194,6 +192,10 @@ export function prepareContinuityKeep(
     text,
     class: proposal.class ?? prior?.class ?? (learning ? description?.class : undefined) ?? ("experience" as const),
   };
+  if (owner && admission.supportingNpcs && Object.hasOwn(admission.supportingNpcs, owner.id))
+    sourceOwner.class = hasMotiveHead(collection, previous)
+      ? "motivation"
+      : npcMemoryClass(sourceOwner.class, true, true);
   const sources = citedSources(proposal.source.map((ref) => sourceContext.bindSource(ref, sourceOwner)));
   assertNarrationSourceOrder(sources);
   const speaker = holders[0];

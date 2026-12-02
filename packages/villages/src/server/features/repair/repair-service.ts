@@ -634,7 +634,12 @@ export function createRepairService(ports: RepairPorts) {
                 ? (section === "relationships" && repairParts(r.id)[0] === "relationship") ||
                   (r.topic === "memories" &&
                     (section === "memories" ||
-                      (section === "wishes" ? /^(desire|commitment)/u : /^perspective/u).test(r.summary)))
+                      (section === "wishes"
+                        ? !npc &&
+                          r.fields.some(
+                            (field) => field.key === "class" && ["desire", "commitment"].includes(String(field.value)),
+                          )
+                        : r.fields.some((field) => field.key === "class" && field.value === "perspective"))))
                 : r.topic === "people" &&
                   repairParts(r.id)[1] === personId &&
                   (section === "agenda"
