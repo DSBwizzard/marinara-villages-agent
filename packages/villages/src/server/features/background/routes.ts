@@ -300,40 +300,46 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       return fail(reply, error, "starting today’s Agendas");
     }
   });
-  app.post<{ Body: { id?: unknown; expectedAttempt?: unknown; actionId?: unknown; expectedInstanceId?: unknown } }>(
-    "/background/retry",
-    async (request, reply) => {
-      try {
+  app.post<{
+    Body: {
+      id?: unknown;
+      expectedAttempt?: unknown;
+      actionId?: unknown;
+      expectedInstanceId?: unknown;
+      startingHistoryReview?: unknown;
+    };
+  }>("/background/retry", async (request, reply) => {
+    try {
+      if (
+        typeof request.body?.id !== "string" ||
+        typeof request.body.actionId !== "string" ||
+        typeof request.body.expectedInstanceId !== "string" ||
+        !Number.isInteger(request.body.expectedAttempt)
+      )
+        throw badRequest("Choose a background job to retry.");
+      const job = (await backgroundWorkSummaries()).find((row) => row.id === request.body!.id);
+      if (job?.kind === "personal-mail") throw badRequest("Retry letter processing from the Mailbox.");
+      if (job && (job.kind === "agenda" || job.kind === "wish" || job.id === FOUNDING_AGENDA_SLOT)) {
+        const marker = (await readVillageSnapshot()).foundingPreparation;
+        const kind = job.kind === "wish" ? "wish" : "routine";
         if (
-          typeof request.body?.id !== "string" ||
-          typeof request.body.actionId !== "string" ||
-          typeof request.body.expectedInstanceId !== "string" ||
-          !Number.isInteger(request.body.expectedAttempt)
-        )
-          throw badRequest("Choose a background job to retry.");
-        const job = (await backgroundWorkSummaries()).find((row) => row.id === request.body!.id);
-        if (job?.kind === "personal-mail") throw badRequest("Retry letter processing from the Mailbox.");
-        if (job && (job.kind === "agenda" || job.kind === "wish" || job.id === FOUNDING_AGENDA_SLOT)) {
-          const marker = (await readVillageSnapshot()).foundingPreparation;
-          const kind = job.kind === "wish" ? "wish" : "routine";
-          if (
-            marker?.status !== "ready" &&
-            Object.values(marker?.tasks ?? {}).some(
-              (tasks) => tasks[kind]?.jobId === job.id && tasks[kind]?.status !== "completed",
-            )
+          marker?.status !== "ready" &&
+          Object.values(marker?.tasks ?? {}).some(
+            (tasks) => tasks[kind]?.jobId === job.id && tasks[kind]?.status !== "completed",
           )
-            throw badRequest(`Retry the ${kind === "wish" ? "Initial Wish" : "Agenda"} in Founding preparation.`);
-        }
-        await retryBackgroundJob(
-          request.body.id,
-          request.body.expectedAttempt as number,
-          request.body.actionId,
-          request.body.expectedInstanceId,
-        );
-        return await buildVillageSnapshot();
-      } catch (error) {
-        return fail(reply, error, "retrying village background work");
+        )
+          throw badRequest(`Retry the ${kind === "wish" ? "Initial Wish" : "Agenda"} in Founding preparation.`);
       }
-    },
-  );
+      await retryBackgroundJob(
+        request.body.id,
+        request.body.expectedAttempt as number,
+        request.body.actionId,
+        request.body.expectedInstanceId,
+        request.body.startingHistoryReview,
+      );
+      return await buildVillageSnapshot();
+    } catch (error) {
+      return fail(reply, error, "retrying village background work");
+    }
+  });
 }

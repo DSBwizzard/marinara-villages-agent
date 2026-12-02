@@ -352,6 +352,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
     answer: Awaited<ReturnType<StartingTiesPorts["completeWithRoom"]>>,
     numbered: boolean,
     maxTokens = 8192,
+    review?: unknown,
   ): Prepared {
     if (["length", "max_tokens"].includes(answer.finishReason ?? ""))
       throw new Error(
@@ -365,9 +366,59 @@ export function createStartingTies(ports: StartingTiesPorts) {
       delete raw.retainLore;
     }
     const expanded = numbered ? expandCitations(raw, promptSources(input.sources), roster(input.source)) : raw;
-    const parsed = resultSchema.parse({ ...expanded, ...input.savedReading });
-    cardSelections(input, parsed);
-    selectLorePassages(input.sources, parsed.retainLore);
+    const parsed = resultSchema.parse({
+      ...expanded,
+      ...(review !== undefined && expanded.conflicts === undefined ? { conflicts: [] } : {}),
+      ...input.savedReading,
+    });
+    const cards = cardSelections(input, parsed);
+    const lore = selectLorePassages(input.sources, parsed.retainLore);
+    if (review !== undefined) {
+      // Review only the admitted response. Every row needs an explicit decision.
+      // Deferred evidence stays available for arrivals and out of ordinary play prompts.
+      const decision = z
+        .object({
+          responseHash: z.string().length(64),
+          notes: z.array(z.enum(["keep", "defer", "shared"])).max(64),
+        })
+        .strict()
+        .parse(review);
+      memoryRequire(
+        numbered &&
+          decision.responseHash === memoryHash(answer.content) &&
+          decision.notes.length === parsed.notes.length,
+        "That starting-history response changed before review.",
+      );
+      const retained = [...Object.values(cards ?? {}), ...Object.values(lore)].flatMap((row) => row.passages);
+      parsed.notes = parsed.notes.filter((note, index) => {
+        const choice = decision.notes[index]!;
+        if (choice === "defer") {
+          for (const cite of note.citations) {
+            const row = (input.sources as AuthoredSource[]).find((row) => row.id === cite.sourceId);
+            const span = checkedCitation(input.sources, cite).span;
+            const start = span.start - (row?.original?.start ?? 0),
+              end = span.end - (row?.original?.start ?? 0);
+            memoryRequire(
+              retained.some((p) => p.sourceId === cite.sourceId && p.start <= start && p.end >= end),
+              "A deferred citation must be retained for a later arrival.",
+            );
+            (parsed.covered ??= []).push(cite);
+          }
+          return false;
+        }
+        if (choice === "shared") {
+          memoryRequire(
+            note.class === "information",
+            "Only an explicitly shared fact can be confirmed for both parties.",
+          );
+          const parties = ids.parse([...new Set([...note.for, ...note.about])]);
+          memoryRequire(parties.length === 2, "Choose a shared fact between exactly two people.");
+          note.for = parties;
+          note.about = parties;
+        }
+        return true;
+      });
+    }
     return validateResult(input, parsed);
   }
   const valid = (state: VillageState, input: any) =>
@@ -479,14 +530,16 @@ export function createStartingTies(ports: StartingTiesPorts) {
         return;
       }
     },
-    recoverSavedResult: (input, steps) => {
+    recoverSavedResult: (input, steps, review) => {
       const numberedKey = "starting-ties-v2:" + input.sourceHash;
       const saved = steps.find(
         (step) =>
           step.status === "completed" && (step.key === numberedKey || step.key === "starting-ties:" + input.sourceHash),
       );
+      if (review !== undefined)
+        memoryRequire(saved && saved === steps.at(-1), "Choose the current saved history response.");
       return saved?.response
-        ? parseResult(input, saved.response, saved.key === numberedKey, saved.timing?.requestedOutputTokens)
+        ? parseResult(input, saved.response, saved.key === numberedKey, saved.timing?.requestedOutputTokens, review)
         : undefined;
     },
     generate: async (input) => {
@@ -638,7 +691,9 @@ export function createStartingTies(ports: StartingTiesPorts) {
       for (const actor of input.source.actors)
         if (pending.has(actor.id)) state.startingHistory.reviewed[actor.id] = actor.incarnation;
     },
-    afterApply: () => queue(),
+    async afterApply(input) {
+      if (!input.startingHistoryReview) await queue();
+    },
   };
   type Decision = { hash: string; choice: "all" | "limited" | "batch" };
   async function admit(decision?: Decision) {

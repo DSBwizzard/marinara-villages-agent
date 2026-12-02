@@ -1458,10 +1458,13 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     expectedAttempt: number,
     actionId: string,
     expectedInstanceId: string,
+    startingHistoryReview?: unknown,
   ): Promise<void> {
+    const reviewing = startingHistoryReview !== undefined;
     const documents = villagesDocuments();
     if (stopped) throw new Error("Background work is stopped.");
     if (recoveryError) {
+      if (reviewing) throw conflict("Background storage needs recovery before starting history can be reviewed.");
       await recoverBackgroundWork(documents);
       recoveryError = false;
     }
@@ -1473,7 +1476,9 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       expectedAttempt < 1
     )
       throw badRequest("Invalid background retry.");
-    const action = backgroundRevision([expectedInstanceId, actionId]);
+    const action = backgroundRevision(
+      reviewing ? [expectedInstanceId, actionId, startingHistoryReview] : [expectedInstanceId, actionId],
+    );
     // A newer validator may understand a previously rejected, purchased reply.
     // Recovery is pure and deliberate; an invalid reply still uses the normal retry path.
     const foundPrior = await readJob(id, documents);
@@ -1483,7 +1488,22 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     let savedPrior = !running.has(id) ? await adoptLateResponses(id, foundPrior, documents) : foundPrior;
     let recovered: { result: unknown } | undefined;
     let refreshedInput: unknown;
-    if (
+    if (reviewing) {
+      if (
+        savedPrior.kind !== "starting-ties" ||
+        savedPrior.status !== "failed" ||
+        savedPrior.hasResult ||
+        savedPrior.replacement ||
+        savedPrior.partialResult ||
+        running.has(id)
+      )
+        throw conflict("That starting history is unavailable for review.");
+      const result = handlers
+        .get(savedPrior.kind)
+        ?.recoverSavedResult?.(savedPrior.input, savedPrior.steps, startingHistoryReview);
+      if (result === undefined) throw badRequest("The saved response could not be reviewed.");
+      recovered = { result };
+    } else if (
       !running.has(id) &&
       savedPrior.attempt === expectedAttempt &&
       !savedPrior.retryActions.includes(action) &&
@@ -1524,6 +1544,20 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         )
           throw conflict("That job changed. Refresh its status before retrying.");
         if (running.has(id)) throw conflict("That job is still finishing.");
+        if (reviewing) {
+          if (
+            job.kind !== "starting-ties" ||
+            job.status !== "failed" ||
+            job.hasResult ||
+            job.partialResult ||
+            job.replacement ||
+            !recovered ||
+            !job.steps.at(-1)?.responseRef ||
+            job.steps.at(-1)?.responseRef?.digest !== savedPrior.steps.at(-1)?.responseRef?.digest
+          )
+            throw conflict("That saved starting history changed during review.");
+          job.input = { ...asRecord(job.input), startingHistoryReview };
+        }
         if (job.replacement) {
           if (!isBackgroundInput(job.replacement) || slotId(job.replacement) !== id)
             throw new Error("The saved background replacement is invalid. Restore it from a backup.");
@@ -1537,7 +1571,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         );
         if (refreshedInput !== undefined && job.id === savedPrior.id && !job.hasResult && !job.steps.length)
           job.input = refreshedInput;
-        job.retrying = true;
+        // Applying an already-purchased review must not resume other work on this connection.
+        job.retrying = !reviewing;
         job.finite = true;
         job.retryActions = [...job.retryActions, action].slice(-32);
         return job;

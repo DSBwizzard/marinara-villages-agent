@@ -8,7 +8,7 @@ import {
   relationshipPlayView,
 } from "../packages/villages/src/server/domain/rules/authored-relationships.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective, starting-history/later-arrivals, starting-history/concurrent-arrivals, starting-history/ten-card-cost, starting-history/existing-save-cost, starting-history/lore-admission, starting-history/lore-overflow, starting-history/played-status, starting-history/retained-reading-retry, starting-history/roster-identities
+// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective, starting-history/later-arrivals, starting-history/concurrent-arrivals, starting-history/ten-card-cost, starting-history/existing-save-cost, starting-history/lore-admission, starting-history/lore-overflow, starting-history/played-status, starting-history/retained-reading-retry, starting-history/roster-identities, starting-history/review-saved-notes
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
@@ -31,6 +31,7 @@ import {
   protectContinuity,
 } from "../packages/villages/src/server/domain/rules/continuity.js";
 import { startingHistoryReady } from "../packages/villages/src/server/domain/rules/starting-history.js";
+import { backgroundRevision } from "../packages/villages/src/server/domain/rules/background-revision.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { sceneHistoryFixture } from "./helpers/scene-history-store.fixture.js";
@@ -822,6 +823,93 @@ await runCase("starting-history/save-recovery", async () => {
     } finally {
       f.close();
     }
+  }
+});
+await runCase("starting-history/review-saved-notes", async () => {
+  const note = result().notes[1]!;
+  const pending = "Leo has a crush on the absent weaver.";
+  const other = {
+    ...note,
+    for: ["leo"],
+    about: ["mara"],
+    text: pending,
+    citations: [{ sourceId: "card:leo:backstory", quote: pending }],
+  };
+  const joint = {
+    ...note,
+    for: ["mara"],
+    about: ["leo"],
+    class: "information",
+    text: "Mara taught Leo pottery.",
+    citations: result().notes[0]!.citations,
+  };
+  const notes = [note, other, joint];
+  const f = await fixture(() => ({
+    notes,
+    retain: { mara: [], leo: [{ sourceId: "card:leo:backstory", quote: pending }] },
+  }));
+  try {
+    await f.repository.mutateAuthority((state) => {
+      state.villagers[1]!.cardSnapshot!.backstory = pending;
+    });
+    await f.feature.prepare();
+    const job = f.job();
+    assert.equal(job.data.status, "failed");
+    assert.equal(f.calls(), 1);
+    const raw = JSON.stringify({
+      retainLore: [],
+      retain: { mara: [], leo: [{ sourceId: "card:leo:backstory", quote: pending }] },
+      notes,
+    });
+    const review = { responseHash: memoryHash(raw), notes: ["keep", "defer", "shared"] };
+    const submit = (value: unknown) =>
+      f.service.retryBackgroundJob(job.id, job.data.attempt, "reviewed-history", job.data.instanceId, value);
+    for (const bad of [
+      { ...review, responseHash: "0".repeat(64) },
+      { ...review, notes: ["shared", "defer", "shared"] },
+      { ...review, notes: ["keep"] },
+      { ...review, notes: ["defer", "defer", "shared"] },
+    ]) {
+      await assert.rejects(submit(bad));
+      assert.equal(f.calls(), 1);
+      assert.equal(f.job().data.status, "failed");
+    }
+    const pauseId = "villages-background-connection-" + backgroundRevision(job.data.connectionId);
+    await f.storage.documents.create({
+      id: pauseId,
+      packageId: "villages",
+      kind: "background-connection",
+      name: "Paused connection",
+      data: { version: 2, connectionId: job.data.connectionId, kind: "configuration" },
+      createdAt: at,
+      updatedAt: at,
+    });
+    await f.service.recoverBackgroundWork();
+    let globalRecoveryScans = 0;
+    const list = f.storage.documents.list;
+    f.storage.documents.list = async (packageId: string, kind: string) => {
+      if (kind === "background-connection") globalRecoveryScans++;
+      return list(packageId, kind);
+    };
+    await submit(review);
+    await f.service.settleBackgroundWork();
+    await submit(review);
+    assert(f.storage.rows.has(pauseId), "A local review preserves the provider pause.");
+    assert.equal(globalRecoveryScans, 0, "A local review must not restart unrelated queued jobs.");
+    assert.equal(f.calls(), 1);
+    assert.equal(f.job().data.status, "completed", f.job().data.error);
+    const world = await f.cold();
+    assert(startingHistoryReady(world));
+    assert.equal(world.continuity.records.length, 2);
+    for (const actor of ["mara", "leo"]) {
+      const views = continuityViews(world.continuity, continuityActor(world, actor)!, at, new Set());
+      assert(views.some((v) => v.version.text === joint.text));
+      assert(views.every((v) => v.version.text !== pending));
+    }
+    assert(world.startingHistory.cardPassages!.leo!.passages.length);
+    assert(world.startingHistory.playSources!["card:leo:backstory"]!.spans.some((span) => span.text === pending));
+  } finally {
+    f.close();
   }
 });
 await runCase("starting-history/roster-identities", async () => {
