@@ -229,7 +229,7 @@ await withBrowser(browser, async () => {
       await page.getByRole("button", { name: "Venue actions" }).click();
       await expect(composer).toHaveValue("Tea sounds perfect.");
       await page.getByRole("button", { name: "Venue actions" }).click();
-      for (const action of ["Retry Turn", "Conclude"])
+      for (const action of ["Conclude"])
         await expect(page.getByRole("menuitem", { name: action, exact: true })).toBeVisible();
       await expect(page.getByRole("menuitemradio")).toHaveCount(0);
       await expect(page.getByRole("menuitem", { name: /^(Contact|Fulfill|Knock \/ Call)$/u })).toHaveCount(0);

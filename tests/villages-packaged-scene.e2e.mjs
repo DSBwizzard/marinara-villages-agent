@@ -239,7 +239,9 @@ await withBrowser({ close: server.stop }, async () => {
       const failedTurn = () => server.scene().submissions.find((row) => row.id === failed);
       assert.equal(turns.at(-1).response.statusCode, 502);
       assert.notEqual(failedTurn()?.acceptance.status, "applied");
-      assert.equal(failedTurn()?.narration, undefined);
+      if (failedTurn())
+        assert.ok(failedTurn().narration?.responseDigest, "private recovery keeps the purchased response");
+      assert(!server.scene().lines.some((row) => row.inputOf === failed));
       await expect(composer).toHaveValue(original);
       const chip = page.getByRole("button", { name: /^\d+ Scene errors?$/ });
       await expect(chip).toHaveCount(1);
@@ -269,7 +271,8 @@ await withBrowser({ close: server.stop }, async () => {
       await expect.poll(() => turns.length).toBe(beforeFailure + 2);
       await expect.poll(() => server.scene().submissions.at(-1)?.id).toBe(turns.at(-1).input.submissionId);
       assert.equal(server.scene().submissions.at(-1)?.acceptance.status, "applied");
-      assert.equal(turns.at(-1).input.replaceOfOperationId, failed);
+      assert.equal(turns.at(-1).input.replaceOfOperationId, undefined);
+      assert.notEqual(turns.at(-1).input.submissionId, failed);
       assert.equal(turns.at(-1).input.message, edit ? original + " with edits" : original);
       assert.notEqual(failedTurn()?.acceptance.status, "applied");
       await expect

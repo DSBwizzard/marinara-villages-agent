@@ -17,7 +17,7 @@ export type Context = {
   blocked: Set<string>;
 };
 export function operationSummary(operation?: VenueOperation) {
-  if (!operation || (operation.status === "complete" && !operation.error)) return null;
+  if (!operation || (operation.status === "complete" && !operation.error && operation.stage !== "draft")) return null;
   return {
     id: operation.id,
     kind: operation.kind,

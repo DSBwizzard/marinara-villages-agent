@@ -1,3 +1,4 @@
+import { sceneAudienceMatches } from "../../domain/rules/scene-send-audience.js";
 import {
   playSources,
   relationshipPlayView,
@@ -152,8 +153,9 @@ export function createSceneWriting({
     assertCurrentSceneGeneration(original);
     signal?.throwIfAborted();
     const started = performance.now();
+    const transientReply = freshReply && original.operation?.input.mode !== "chat";
     const key = requestKey(original, input, mode, rememberFor),
-      saved = freshReply ? undefined : venueSavedCheckpoint?.<Request>("writing-request:" + key);
+      saved = transientReply ? undefined : venueSavedCheckpoint?.<Request>("writing-request:" + key);
     if (saved) {
       assertRequestIdentity(saved, original, input);
       const model = await capturedModel(saved);
@@ -890,7 +892,7 @@ export function createSceneWriting({
       },
       model: { model: model.model, connectionId: model.connectionId },
     };
-    const retained = freshReply ? request : await venueCheckpoint("writing-request:" + key, async () => request);
+    const retained = transientReply ? request : await venueCheckpoint("writing-request:" + key, async () => request);
     assertRequestIdentity(retained, original, input);
     trace?.("preparation and context fit", performance.now() - started);
     return { ...retained, resolvedModel: await capturedModel(retained, model) };
@@ -910,8 +912,9 @@ export function createSceneWriting({
     return measurePipeline("Scene narration", { sceneId: scene.id, mode }, async () => {
       const key = requestKey(scene, input, mode, rememberFor),
         completionStage = "writing-completion:" + key;
-      const savedRequest = freshReply ? undefined : venueSavedCheckpoint?.<Request>("writing-request:" + key);
-      const savedCompletion = freshReply
+      const transientReply = freshReply && scene.operation?.input.mode !== "chat";
+      const savedRequest = transientReply ? undefined : venueSavedCheckpoint?.<Request>("writing-request:" + key);
+      const savedCompletion = transientReply
         ? undefined
         : venueSavedCheckpoint?.<Awaited<ReturnType<typeof completeWithRoom>>>(completionStage);
       let request: Request, completion: Awaited<ReturnType<typeof completeWithRoom>>;
@@ -935,9 +938,10 @@ export function createSceneWriting({
             signal,
             mode === "greet" && !!scene.visitEvent,
             freshReply,
+            mode === "chat" && !retry && !scene.visitorIntroduction ? scene : undefined,
           );
         };
-        completion = freshReply ? await complete() : await venueCheckpoint(completionStage, complete);
+        completion = transientReply ? await complete() : await venueCheckpoint(completionStage, complete);
       }
       const tagged = request.readset.taggedSceneReply === true;
       const taggedReply =
@@ -985,7 +989,7 @@ export function createSceneWriting({
               ? "unexpected_envelope"
               : "unsupported_finish");
         if (failure.cause === "invalid_reply" && taggedReply?.issue) diagnostics.replyIssue = taggedReply.issue;
-        if (!freshReply)
+        if (!transientReply)
           await rejectVenueCompletion(
             { ...request.model, reason: "invalid-gm-response" },
             { stages: [completionStage] },
@@ -1080,6 +1084,7 @@ export function createSceneWriting({
     signal?: AbortSignal,
     visitEvent = false,
     freshReply = false,
+    freshScene?: VenueScene,
   ) {
     return completeWithRoom(model, request.fitted.messages, request.fitted.maxTokens ?? VENUE_REPLY_MAX_TOKENS, {
       ...(request.plainJson || request.readset.taggedSceneReply ? {} : { responseFormat: { type: "json_object" } }),
@@ -1089,14 +1094,26 @@ export function createSceneWriting({
       reasoningEffort: null,
       verbosity: null,
       debugMode: false,
-      ...(visitEvent || request.readset.automaticTrespass
+      ...(freshScene || visitEvent || request.readset.automaticTrespass
         ? {
             beforeSceneDispatch: async () => {
               const current = await readVillageState();
               if (
-                !current.spontaneousEvents ||
-                current.seed !== request.readset.source.seed ||
-                current.setupAt !== request.readset.setupAt
+                freshScene &&
+                !request.readset.automaticTrespass &&
+                !sceneAudienceMatches(current, freshScene, request.readset, villageNow(current.clock?.advanceMs ?? 0))
+              ) {
+                throw new VillagesRequestError(
+                  409,
+                  "The Scene changed. Review who is here and send again.",
+                  "SCENE_STALE",
+                );
+              }
+              if (
+                (visitEvent || request.readset.automaticTrespass) &&
+                (!current.spontaneousEvents ||
+                  current.seed !== request.readset.source.seed ||
+                  current.setupAt !== request.readset.setupAt)
               )
                 throw conflict("Spontaneous events are off. Continue this Scene to move or speak.");
             },

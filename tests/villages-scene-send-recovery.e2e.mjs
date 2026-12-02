@@ -104,6 +104,12 @@ await withBrowser(browser, async () => {
           await held;
         }
         if (hideReads) return fulfill(route, { status: 503, json: { error: "Read unavailable" } });
+        if (
+          path.endsWith("/rooms/active") &&
+          session.operation?.attemptId === "failed-attempt" &&
+          session.operation.input?.mode === "chat"
+        )
+          Object.assign(session.operation, { status: "complete", stage: "draft", error: "" });
         value = { session: active ? session : null };
         if (path.endsWith("/rooms/active") && staleRecovery) {
           value = { session: staleRecovery };
@@ -483,8 +489,8 @@ await withBrowser(browser, async () => {
     await expect(composer).toHaveValue("");
     await expect(composer).toBeEnabled();
     assert.equal(turns.length, 2);
-    assert.equal(turns[1].replaceOfOperationId, turns[0].submissionId);
-    assert.equal(turns[1].retryOfAttemptId, "failed-attempt");
+    assert.equal(turns[1].replaceOfOperationId, undefined);
+    assert.equal(turns[1].retryOfAttemptId, undefined);
     assert.notEqual(turns[1].submissionId, turns[0].submissionId);
 
     failure = "normal";
@@ -508,7 +514,7 @@ await withBrowser(browser, async () => {
     await expect(composer).toBeEnabled();
     assert.equal(turns[3].message, "Same draft");
     assert.equal(turns[3].submissionId, turns[2].submissionId);
-    assert.equal(turns[3].retryOfAttemptId, "failed-attempt");
+    assert.equal(turns[3].retryOfAttemptId, undefined);
 
     // Reload restores the failed input, but later edits remain in the box.
     failure = "normal";
@@ -543,7 +549,7 @@ await withBrowser(browser, async () => {
     await send.click();
     await expect(composer).toHaveValue("");
     await expect(composer).toBeEnabled();
-    assert.equal(turns.at(-1).retryOfAttemptId, "failed-attempt");
+    assert.equal(turns.at(-1).retryOfAttemptId, undefined);
 
     for (const lost of [true, "late", "operation", "delayed"]) {
       loseSuccessResponse = lost;

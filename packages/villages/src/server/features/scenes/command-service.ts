@@ -224,6 +224,7 @@ export function createSceneCommands({
   ) {
     const prior = scene.submissions.find((turn) => turn.id === input.submissionId);
     const fresh = scene.operation?.freshReply === true;
+    const transientReply = fresh && input.mode !== "chat";
     let transient: Awaited<ReturnType<typeof generate>> | undefined;
     if (prior) {
       if (prior.acceptance.status === "abandoned")
@@ -232,7 +233,7 @@ export function createSceneCommands({
         throw conflict("This submission ID belongs to different input.");
     } else {
       const generated = await generate(scene, input.message, mode, signal, trace, undefined, fresh, input.rememberFor);
-      if (fresh) transient = generated;
+      if (transientReply) transient = generated;
       assertVenueOwnership();
       signal?.throwIfAborted();
       await changeSession(scene.id, (saved) => {
@@ -255,7 +256,7 @@ export function createSceneCommands({
           requestFingerprint: requestFingerprint(input),
           at: generated.readset.capturedAt,
           acceptance: { status: "pending", rejected: [] },
-          ...(fresh
+          ...(transientReply
             ? {
                 replyCommit: {
                   episodeId: generated.readset.source.episodeId,
@@ -1312,18 +1313,25 @@ export function createSceneCommands({
     operationId: string,
     attemptId: string | undefined,
     expected: number | undefined,
-    kind: "turn" | "close",
+    kind: "turn" | "close" | "dismiss",
   ) {
     const operation = scene.operation;
+    if (
+      kind === "turn" &&
+      operation?.kind === "turn" &&
+      operation.input.mode === "chat" &&
+      !operation.input.trespassReaction
+    )
+      throw venueRefusal("SCENE_STALE", "Review the current Scene and send your draft as a new message.");
     if (
       !operation ||
       operation.id !== operationId ||
       operation.attemptId !== attemptId ||
       operation.status === "running" ||
       (kind === "close" && operation.status !== "interrupted") ||
-      (kind === "turn" && operation.kind !== "turn") ||
-      (kind === "turn" && operation.status === "complete" && !operation.error) ||
-      (kind === "turn" && operation.sceneRevision !== scene.sceneRevision) ||
+      (kind !== "close" && operation.kind !== "turn") ||
+      (kind !== "close" && operation.status === "complete" && !operation.error) ||
+      (kind !== "close" && operation.sceneRevision !== scene.sceneRevision) ||
       scene.navigationReceipts?.some((row) => row.id === operationId) ||
       expected === undefined ||
       expected !== scene.sceneRevision
@@ -1349,7 +1357,7 @@ export function createSceneCommands({
       turn.replyLineIds?.length
     )
       throw conflict("That failed reply cannot be cleared. Review the current Scene.");
-    await abandonFailedRequest(scene, operationId, attemptId, expected, "turn");
+    await abandonFailedRequest(scene, operationId, attemptId, expected, "dismiss");
     await cancelVenueOperation(id, operation);
     const cancelled = await readSession(id);
     const token = cancelled.operation?.token;

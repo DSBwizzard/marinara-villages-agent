@@ -57,7 +57,10 @@ for (const rating of ["sfw", "nsfw"] as const)
       targetId: "",
       expectedSceneRevision: host.scene().sceneRevision,
     });
-    const operation = async (id: string) => (await ok(api("GET", `/rooms/browser/operations/${id}`))).operation;
+    const operation = async (id: string) => {
+      await ok(api("GET", "/rooms/active"));
+      return (await ok(api("GET", `/rooms/browser/operations/${id}`))).operation;
+    };
     const send = async (id: string, message: string, makeReply: typeof nextReply) => {
       const prior = completions;
       nextReply = makeReply;
@@ -251,8 +254,8 @@ for (const rating of ["sfw", "nsfw"] as const)
       assert(!host.scene().lines.some((line) => line.inputOf === attempted.submissionId));
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom);
       const diagnostics = await ok(api("GET", "/rooms/browser/changes"));
-      assert.deepEqual(diagnostics.unresolved, []);
-      assert.equal(host.scene().submissions.at(-1)!.narration, undefined);
+      assert.equal(diagnostics.unresolved[0]?.submissionId, attempted.submissionId);
+      assert.equal(host.scene().submissions.at(-1)!.acceptance.status, "held");
       const retry = payload("verified-room", spill);
       const cached = await operation(attempted.submissionId);
       assert.equal(cached.input.message, spill);
@@ -353,7 +356,7 @@ for (const rating of ["sfw", "nsfw"] as const)
       const failed = await operation(resend.submissionId);
       nextReply = () => reply("Fine. We can start with the tools.");
       await ok(api("POST", "/rooms/turn", { ...resend, ...sceneResend(failed, resend, resend.submissionId) }));
-      assert.equal(completions, beforeSave + 2);
+      assert.equal(completions, beforeSave + 1, "Recovering the original reply does not make another provider call");
       assert.equal(host.scene().lines.filter((row) => row.content === resend.message).length, 1);
 
       for (let index = 0; index < 30; index++)

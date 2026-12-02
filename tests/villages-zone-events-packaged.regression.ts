@@ -849,11 +849,16 @@ try {
   await request(roomUrl + "/changes/replay", {});
   assert.equal(turnOf(held.submissionId)?.acceptance.status, "abandoned");
   assert.equal(completions, beforeHeld + 1, "Restart and refresh do not buy another reply");
-  const replacement = { ...submit("replacement"), replaceOfOperationId: held.submissionId };
-  await request("/rooms/turn", { ...replacement, retryOfAttemptId: "wrong-attempt" }, 409);
+  const replacement = submit("replacement");
+  await request(
+    "/rooms/turn",
+    { ...replacement, replaceOfOperationId: held.submissionId, retryOfAttemptId: "wrong-attempt" },
+    409,
+  );
   assert.equal(completions, beforeHeld + 1);
   provide({ segments: [{ kind: "narration", text: "You watch the light on the water." }] });
-  await request("/rooms/turn", { ...replacement, retryOfAttemptId: savedScene().operation?.attemptId });
+  await request("/rooms/active");
+  await request("/rooms/turn", { ...replacement, expectedSceneRevision: savedScene().sceneRevision });
   assert.equal(completions, beforeHeld + 2);
   assert.equal(turnOf(held.submissionId)?.acceptance.status, "abandoned");
   assert.equal(episodeOf(held.submissionId), undefined);
