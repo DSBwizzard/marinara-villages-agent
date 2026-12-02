@@ -67,7 +67,11 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       assert.equal(messages.at(-2).content, calls === 1 ? message : "Why?");
       const prompt = messages.map((row) => row.content).join("\n");
       assert(prompt.includes("Scoped native access authority"));
-      assert(prompt.includes("Access commands use supplied venue and zone IDs"));
+      assert.equal(
+        prompt.includes("Access commands use supplied venue and zone IDs"),
+        invited,
+        "general access management requires a speaker with actual authority",
+      );
       if (calls === 2)
         assert(
           messages.every((row) => !row.content.includes(message)),
