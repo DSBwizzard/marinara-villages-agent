@@ -1,3 +1,4 @@
+import { sceneReplyFailure } from "./error-details.js";
 import { openingPlayspace } from "../../domain/rules/opening-playspace.js";
 import { followingMovementParty } from "../../domain/rules/resident-movement.js";
 import { memoryHash } from "../../domain/rules/memory-integrity.js";
@@ -21,7 +22,7 @@ import { villageNow } from "../../adapters/time/clock-gate.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { GreetingTrace, VenueScene } from "../../domain/models/scene-model.js";
 import type { VillageState } from "../../domain/models/world.js";
-import { badGateway, badRequest, conflict, notFound, VillagesRequestError } from "../../domain/rules/errors.js";
+import { badRequest, conflict, notFound, VillagesRequestError } from "../../domain/rules/errors.js";
 import { foundingHistoryReady, startingHistoryReady } from "../../domain/rules/starting-history.js";
 import {
   completeOpeningGathering,
@@ -280,7 +281,10 @@ export function createSceneCommands({
     const published = await readSession(scene.id),
       turn = published.submissions.find((turn) => turn.id === input.submissionId)!;
     if (turn.acceptance.status !== "applied") {
-      if (fresh) throw badGateway("The reply could not be saved.");
+      if (fresh)
+        throw sceneReplyFailure(turn, "The reply could not be saved.", {
+          reasons: turn.acceptance.rejected.map(({ reason }) => reason),
+        });
       throw new WorkFailureError(metadataFailure("The saved narration needs recovery."));
     }
     return published;

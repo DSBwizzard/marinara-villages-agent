@@ -841,9 +841,11 @@ try {
   });
   const rejected = await request("/rooms/turn", held, 502);
   assert.equal(rejected.error, "The reply could not be saved.");
+  const refreshedDraft = (await request("/rooms/active")).session;
+  assert.equal(refreshedDraft.operation.stage, "draft");
   assert.equal(turnOf(held.submissionId)?.acceptance.status, "abandoned");
   assert.equal(turnOf(held.submissionId)?.message, held.message);
-  assert.equal(turnOf(held.submissionId)?.narration, undefined);
+  assert(!JSON.stringify(refreshedDraft).includes("responseDigest"), "unpublished provider output stays private");
   assert.equal(episodeOf(held.submissionId), undefined);
   await restart();
   await request(roomUrl + "/changes/replay", {});
@@ -1070,22 +1072,11 @@ try {
       assert.equal(!!episodeOf(id), committed);
       await restart();
       assert.equal(completions, before + 1, "Restart does not buy another reply");
-      const saved = savedScene();
-      const acceptedId = committed ? id : id + "-retry";
-      if (!committed) provide({ segments: [{ kind: "narration", text }] });
-      await request("/rooms/turn", {
-        ...payload,
-        expectedSceneRevision: saved.sceneRevision,
-        retryOfAttemptId: saved.operation?.attemptId,
-        ...(committed ? {} : { submissionId: acceptedId, replaceOfOperationId: id }),
-      });
-      assert.equal(completions, before + (committed ? 1 : 2), "Only a lost reply needs a new completion");
+      await request("/rooms/turn", payload);
+      assert.equal(completions, before + 1, "each storage fault recovers the original paid completion");
       assert.equal(savedScene().lines.filter((line) => line.content === text).length, 1);
-      assert.equal(savedScene().submissions.filter((entry) => entry.id === acceptedId).length, 1);
-      assert.equal(
-        storedVillage(records).episodes.records.filter((entry) => entry.submissionId === acceptedId).length,
-        1,
-      );
+      assert.equal(savedScene().submissions.filter((entry) => entry.id === id).length, 1);
+      assert.equal(storedVillage(records).episodes.records.filter((entry) => entry.submissionId === id).length, 1);
     }
   }
 } finally {

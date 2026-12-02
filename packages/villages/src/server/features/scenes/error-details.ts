@@ -15,6 +15,7 @@ import { sceneFailureMetadata, type WorkFailure } from "../../domain/rules/work-
 
 const ruleChecks = new Map([
   [UNWITNESSED_CONTINUITY_SUPPORT, { code: "continuity_evidence_not_witnessed", path: ["source"] }],
+  ["narration actor incarnation changed", { code: "scene_actor_changed", path: ["source"] }],
   ["continuity actor was not admitted", { code: "continuity_actor_not_admitted", path: ["for"] }],
   [ACTOR_MEMORY_TARGETS_ROOM, { code: "room_target_in_actor_memory", path: ["for"] }],
   [MISSING_CONTINUITY_TEXT, { code: "missing_continuity_text", path: ["text"] }],

@@ -383,6 +383,8 @@ await runCase("packaged-scene/strict-reply", async () => {
     assert.equal(calls, 1, response.body);
     assert.equal(host.scene().submissions.length, 0, "an unusable reply never adds an exchange");
     assert.equal((host.scene().operation?.input as { message?: string })?.message, "Hello.");
+    const refreshed = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    assert.equal(refreshed.json().session.operation.stage, "draft");
     assert.equal(host.scene().operation?.status, "complete");
     assert(!host.scene().lines.some((line) => line.content === "Unsupported reply."));
     assert.equal(Object.keys(host.scene().operation?.checkpoints ?? {}).length, 0);
