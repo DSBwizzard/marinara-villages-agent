@@ -1,6 +1,5 @@
 import type { StartingHistoryState } from "../models/starting-history-model.js";
 import type { VillageState, VillageVillager, VillageVisitor } from "../models/world.js";
-import { cardCharacters } from "./visitors.js";
 
 export const emptyStartingHistory = (): StartingHistoryState => ({
   reviewed: {},
@@ -15,6 +14,23 @@ export function historyReviewed(history: StartingHistoryState, person: VillageVi
     ("visitsEnabled" in person && !Object.hasOwn(history.reviewed, person.characterId))
   );
 }
-export function startingHistoryReady(state: Pick<VillageState, "villagers" | "visitors" | "startingHistory">) {
-  return cardCharacters(state).every((person) => historyReviewed(state.startingHistory, person));
+export function startingHistoryReady(
+  state: Pick<VillageState, "villagers" | "visitors" | "startingHistory">,
+  participants?: ReadonlySet<string>,
+) {
+  const ready = (person: VillageVillager | VillageVisitor) =>
+    (participants && !participants.has(person.characterId)) || historyReviewed(state.startingHistory, person);
+  return state.villagers.every(ready) && (state.visitors ?? []).every(ready);
+}
+
+export function foundingHistoryReady(state: VillageState) {
+  if (state.opening && state.opening.stage !== "gathering") return true;
+  const marker = state.foundingPreparation;
+  // Established older worlds may have relationship history but no saved Founding roster.
+  if (!marker && !state.opening && Object.values(state.startingHistory.reviewed).some(Boolean)) return true;
+  const ids = state.opening?.residentIds ?? [...Object.keys(marker?.tasks ?? {}), ...(marker?.completedIds ?? [])];
+  const founders = ids.length ? new Set(ids) : undefined;
+  return state.villagers.every(
+    (person) => (founders && !founders.has(person.characterId)) || historyReviewed(state.startingHistory, person),
+  );
 }

@@ -1,26 +1,30 @@
-import { StartingLoreChoice } from "../../shared/StartingLoreChoice.js";
-import type { StartingLoreReview } from "../../../shared/contracts/relationships.js";
-import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { StartingLoreChoice } from "./StartingLoreChoice.js";
+import type { StartingLoreReview, RelationshipInspectView } from "../../shared/contracts/relationships.js";
+import { ErrorNotice } from "./ErrorNotice.js";
 import { useEffect, useRef, useState } from "react";
-import type { RelationshipInspectView } from "../../../shared/contracts/relationships.js";
-import type { VillageSnapshot } from "../../../shared/contracts/village.js";
-import { useVillageActivity } from "../../shared/activity.js";
-import { request } from "../../shared/api.js";
-import { HistoryClarifications } from "../../shared/HistoryClarifications.js";
-import { createVillagesClientId } from "../../shared/request-id.js";
+import type { VillageSnapshot } from "../../shared/contracts/village.js";
+import { useVillageActivity } from "./activity.js";
+import { request } from "./api.js";
+import { HistoryClarifications } from "./HistoryClarifications.js";
+import { createVillagesClientId } from "./request-id.js";
 export function StartingHistoryPreparation({
   ready,
   loreReview,
-  work,
+  jobs,
+  people,
   onChange,
   retryMissing,
 }: {
   ready: boolean;
   loreReview?: StartingLoreReview;
-  work: VillageSnapshot["backgroundWork"][number] | undefined;
+  jobs: VillageSnapshot["backgroundWork"];
+  people?: string[];
   onChange: () => Promise<void>;
   retryMissing?: () => Promise<void>;
 }) {
+  const work = jobs
+    ?.filter((row) => row.kind === "starting-ties" && !["completed", "obsolete"].includes(row.status))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   const { visible, backgroundRevision } = useVillageActivity();
   const [inspect, setInspect] = useState(false);
   const [view, setView] = useState<RelationshipInspectView | null>(null);
@@ -47,17 +51,32 @@ export function StartingHistoryPreparation({
   const active = work && ["queued", "running"].includes(work.status);
   const missing = !work || ["completed", "obsolete"].includes(work.status);
   return (
-    <section aria-label="Starting history">
+    <section aria-label={people ? "Arrival history" : "Starting history"}>
       <div className="villages-founding-progress-row">
-        <h2>Starting history</h2>
+        <h2>{people ? "Arrival history" : "Starting history"}</h2>
         <p className="villages-founding-task-state" data-status={ready ? "Ready" : active ? "Preparing" : undefined}>
           {ready ? "Ready" : active ? "Preparing" : "Needs review"}
         </p>
       </div>
+      {people?.length ? <p>{people.join(", ")}</p> : null}
       {!ready && work?.error ? <ErrorNotice action="preparation" message={work.error} /> : null}
       {!ready && loreReview ? <StartingLoreChoice review={loreReview} refresh={onChange} /> : null}
       {!ready && !loreReview && missing && retryMissing && !view?.conflicts.length ? (
-        <button type="button" onClick={() => void retryMissing()}>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={async () => {
+            setSaving(true);
+            setError("");
+            try {
+              await retryMissing();
+            } catch (cause) {
+              setError(cause instanceof Error ? cause.message : "Starting history could not be prepared.");
+            } finally {
+              setSaving(false);
+            }
+          }}
+        >
           Retry starting history
         </button>
       ) : null}
@@ -116,7 +135,15 @@ export function StartingHistoryPreparation({
                   await onChange();
                 }}
               />
-              {!view.conflicts.length && !active && !ready ? <p>Starting history has not completed.</p> : null}
+              {!view.conflicts.length && !ready ? (
+                <p role="status">
+                  {work?.status === "queued"
+                    ? "Waiting to start."
+                    : active
+                      ? "Waiting for the model’s response."
+                      : "Starting history has not completed."}
+                </p>
+              ) : null}
             </>
           ) : (
             <p role="status">Reading starting history…</p>

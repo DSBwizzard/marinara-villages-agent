@@ -16,7 +16,7 @@ import {
 import { conflict } from "../../domain/rules/errors.js";
 import { backgroundSlotId } from "../../domain/rules/background-revision.js";
 import { foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
-import { startingHistoryReady } from "../../domain/rules/starting-history.js";
+import { foundingHistoryReady, historyReviewed, startingHistoryReady } from "../../domain/rules/starting-history.js";
 
 type Ports = {
   readAuthority?: () => Promise<VillageState>;
@@ -209,7 +209,27 @@ export function createReturnCatchup(ports: Ports) {
         if (!capture || tracking?.deferredCaptureDamaged) return;
         if (!(await settleScene())) return;
         const scene = (await ports.readScene?.()) ?? null;
-        if (!scene && state.foundingPreparation?.status === "ready" && !startingHistoryReady(state)) return;
+        if (!scene && state.foundingPreparation?.status === "ready") {
+          if (!foundingHistoryReady(state)) return;
+          const pending = new Set(
+            state.villagers
+              .filter((person) => !historyReviewed(state.startingHistory, person))
+              .map((person) => person.incarnation),
+          );
+          if (pending.size) {
+            const held = new Set(
+              capture.world.villagers
+                .filter((person) => pending.has(person.incarnation))
+                .map((person) => person.characterId),
+            );
+            const unfinished = new Set(
+              batch.records
+                ?.filter((row) => !["settled", "rejected"].includes(row.status))
+                .map((row) => row.opportunityId),
+            );
+            if (batch.opportunities?.some((o) => unfinished.has(o.id) && o.actorIds.some((id) => held.has(id)))) return;
+          }
+        }
         const now = ports.now();
         const nextId = randomUUID();
         const queued = tracking?.deferredReturnAt

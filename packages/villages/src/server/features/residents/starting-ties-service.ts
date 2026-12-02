@@ -218,13 +218,6 @@ const resultSchema = z
   .strict();
 type Prepared = z.infer<typeof resultSchema>;
 
-function isFoundingHistory(state: VillageState, pending: string[]) {
-  const preparation = state.foundingPreparation;
-  if (!preparation || (preparation.status === "ready" && state.opening?.stage !== "gathering")) return false;
-  const founders = state.opening?.residentIds ?? Object.keys(preparation.tasks ?? {});
-  return pending.length > 0 && pending.every((id) => founders.includes(id));
-}
-
 // Numbers are local to this immutable evidence packet. Persist only canonical source IDs.
 function roster(snapshot: ReturnType<typeof source>) {
   const people = [
@@ -558,10 +551,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
         responseFormat: { type: "json_object" },
         debugMode: false,
         temperature: 0.1,
-        reasoningEffort:
-          (input.atFounding ?? isFoundingHistory(await ports.readVillageState(), input.source.pending))
-            ? "none"
-            : "low",
+        reasoningEffort: "none",
         usagePurpose: "checks",
         checkpointId,
       });
@@ -758,7 +748,6 @@ export function createStartingTies(ports: StartingTiesPorts) {
       loreUse: [] as import("../../../shared/contracts/lore.js").LoreUse[],
       sourceHash,
       stateHash: memoryHash(snapshot),
-      atFounding: isFoundingHistory(state, snapshot.pending),
       admittedAt: villageNow().toISOString(),
     };
     if (over && decision) await fitRequest(input);

@@ -9,7 +9,7 @@ import { observeVillageClock, villageNow } from "../../adapters/time/clock-gate.
 import type { VillageSnapshot } from "../../domain/models/world.js";
 import { foundingCompletedIds, foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
-import { startingHistoryReady } from "../../domain/rules/starting-history.js";
+import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
 import { todayAgendasPending } from "../../domain/rules/weekly-agenda.js";
 import { openingView } from "../../domain/rules/opening-project.js";
 import { PROFESSOR_MARI_ID } from "../../domain/rules/visitor-introduction.js";
@@ -212,7 +212,22 @@ export function createVillageSnapshot({
           : {}),
       };
     });
+    const foundersReady = foundingHistoryReady(village);
+    const arrivals =
+      !village.foundingPreparation || foundersReady
+        ? [...village.villagers, ...(village.visitors ?? [])]
+            .filter((person) => !historyReviewed(village.startingHistory, person))
+            .map((person) => person.characterId)
+        : [];
     const snapshot: VillageSnapshot = {
+      ...(arrivals.length
+        ? {
+            arrivalHistory: {
+              people: arrivals,
+              ...(village.startingHistory.loreReview ? { loreReview: village.startingHistory.loreReview } : {}),
+            },
+          }
+        : {}),
       worldScope: villageWorldScope(village),
       mailboxUnread: hasUnreadMail(village.mailbox),
       status: "ready",
@@ -221,9 +236,9 @@ export function createVillageSnapshot({
       foundingPreparation: village.foundingPreparation
         ? {
             ...village.foundingPreparation,
-            canPlay: foundingReadyForPlay(village) && (!!residenceAccess || startingHistoryReady(village)),
-            startingHistoryReady: startingHistoryReady(village),
-            ...(!startingHistoryReady(village) && village.startingHistory.loreReview
+            canPlay: foundingReadyForPlay(village) && (!!residenceAccess || foundersReady),
+            startingHistoryReady: foundersReady,
+            ...(!foundersReady && village.startingHistory.loreReview
               ? { startingLoreReview: village.startingHistory.loreReview }
               : {}),
             completedIds: foundingCompletedIds(village),

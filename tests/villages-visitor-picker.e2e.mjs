@@ -60,6 +60,18 @@ await withBrowser(browser, async () => {
         await new Promise((done) => {
           releaseSave = done;
         });
+        village.arrivalHistory = { people: ["feddy"] };
+        village.backgroundWork = [
+          {
+            id: "history",
+            kind: "starting-ties",
+            label: "Starting history",
+            instanceId: "test-instance",
+            attempt: 1,
+            status: "running",
+            updatedAt: "2026-11-20T13:00:00Z",
+          },
+        ];
         village.visitors.push({
           ...village.villagers[0],
           characterId: "feddy",
@@ -67,7 +79,10 @@ await withBrowser(browser, async () => {
           met: false,
           visitsEnabled: true,
         });
-      } else if (path.endsWith("/rooms/active")) return fulfill(route, { json: { session: null } });
+      } else if (path.endsWith("/relationships/inspect"))
+        return fulfill(route, { json: { processing: [], residents: [], conflicts: [] } });
+      else if (path.endsWith("/background/retry")) throw Error("Inspect must never retry an arrival.");
+      else if (path.endsWith("/rooms/active")) return fulfill(route, { json: { session: null } });
       else if (/\/greet|\/turn|\/interpret/.test(path)) throw Error("Picker must not generate dialogue");
       await fulfill(route, { json: village });
     });
@@ -121,6 +136,17 @@ await withBrowser(browser, async () => {
     releaseSave();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Open Feddy Fastbayer profile" })).toBeVisible();
+    const history = page.getByRole("region", { name: "Arrival history" });
+    await history.getByText("Inspect starting history", { exact: true }).click();
+    await expect(history.getByRole("status")).toHaveText("Waiting for the model’s response.");
+    village.backgroundWork[0].status = "failed";
+    village.backgroundWork[0].error = "The request reached its output limit.";
+    village.backgroundWork[0].updatedAt = "2026-11-20T13:01:00Z";
+    await expect(history.getByText("The request reached its output limit.", { exact: true })).toBeVisible({
+      timeout: 18000,
+    });
+    await expect(history.getByRole("button", { name: "Retry starting history" })).toBeEnabled();
+    await history.getByText("Inspect starting history", { exact: true }).click();
     await page.getByRole("button", { name: "Add Visitor", exact: true }).click();
     await expect(choices.getByRole("button")).toHaveCount(pageSize);
     await expect(choices.getByRole("button", { name: "Feddy Fastbayer", exact: true })).toHaveCount(0);

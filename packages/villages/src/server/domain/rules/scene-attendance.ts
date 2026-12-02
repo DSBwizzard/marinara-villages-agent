@@ -1,3 +1,4 @@
+import { historyReviewed, foundingHistoryReady } from "./starting-history.js";
 import { findLocation, findNpc } from "./places.js";
 import { captureSceneLayout } from "./scene-layout.js";
 import type { SceneAttendance, VenueScene } from "../models/scene-model.js";
@@ -90,13 +91,15 @@ export function captureSceneAttendance(
   });
   const presence = villagePresence(village, moment.minuteOfDay, now, positions);
   const visitor = visitorPosition(village, now, presence, positions);
+  const foundersReady = foundingHistoryReady(village);
   return {
     layout: captureSceneLayout(venue),
     capturedAt: now.toISOString(),
     occupants: [
       ...village.villagers.flatMap((villager) => {
         const position = presence.get(villager.characterId);
-        if (position?.id !== placeId) return [];
+        if (position?.id !== placeId || (foundersReady && !historyReviewed(village.startingHistory, villager)))
+          return [];
         const block = agendaAt(villager.agenda, moment.minuteOfDay, now);
         const zone =
           resolveVenueZone(venue, position.zoneId ?? "") ??
@@ -115,7 +118,7 @@ export function captureSceneAttendance(
           },
         ];
       }),
-      ...(visitor?.venueId === placeId
+      ...(visitor?.venueId === placeId && historyReviewed(village.startingHistory, visitor.person)
         ? [
             {
               characterId: visitor.person.characterId,

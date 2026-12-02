@@ -118,7 +118,12 @@ async function fixture(answer: (packet: HistoryPacket, promptBytes: number) => o
     maxContext: 32000,
     maxOutputTokens: 8192,
     fitContext: (messages: any, options: any) => ({ messages, maxTokens: options.maxTokens }),
-    chatComplete: async (messages: { content: string }[]) => {
+    chatComplete: async (messages: { content: string }[], options: { reasoningEffort?: string }) => {
+      assert.equal(
+        options.reasoningEffort,
+        "none",
+        "Starting history reserves output for the answer at Founding and on arrivals.",
+      );
       calls++;
       await beforeModel?.();
       const packet: HistoryPacket = JSON.parse(messages[1].content);

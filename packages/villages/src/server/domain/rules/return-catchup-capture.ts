@@ -1,6 +1,7 @@
 import type { ResidentPlanningOpportunity, ReturnCatchupCapture, VillageState } from "../models/world.js";
 import { continuityContextRevision } from "./continuity-library.js";
 import { continuityHolderKey } from "./continuity.js";
+import { foundingHistoryReady, historyReviewed } from "./starting-history.js";
 import { memoryHash } from "./memory-integrity.js";
 import { venueZones } from "./venue-zones.js";
 
@@ -37,13 +38,16 @@ import { cloneWorldContext } from "./world-context-copy.js";
 
 /** Capture native departure facts; common history stays under its existing authority. */
 export function captureReturnContext(state: VillageState, at: Date): ReturnCatchupCapture {
+  const villagers = foundingHistoryReady(state)
+    ? state.villagers.filter((person) => historyReviewed(state.startingHistory, person))
+    : state.villagers;
   return {
     at: at.toISOString(),
     continuityRevision: state.continuity.revision,
     episodeRevision: state.episodes.revision,
     evidence: Object.fromEntries(
       [
-        ...state.villagers.map(({ characterId }) => residentKey(characterId)),
+        ...villagers.map(({ characterId }) => residentKey(characterId)),
         ...state.venues.flatMap((venue) => venueZones(venue).map((zone) => roomKey(venue.id, zone.id))),
       ].map((key) => [key, evidenceFor(state, key)]),
     ),
@@ -65,7 +69,7 @@ export function captureReturnContext(state: VillageState, at: Date): ReturnCatch
       playerPersonaIdentity: state.playerPersonaIdentity,
       ...(state.playerIdentityRepair ? { playerIdentityRepair: state.playerIdentityRepair } : {}),
       playerPersonaMissing: state.playerPersonaMissing,
-      villagers: state.villagers,
+      villagers,
       venues: state.venues,
       residences: state.residences,
       projects: state.projects,

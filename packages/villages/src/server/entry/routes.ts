@@ -10,7 +10,7 @@ import { startingHistoryReady } from "../domain/rules/starting-history.js";
 import { isVillageFounded } from "../domain/rules/world-snapshot.js";
 import { registerBackgroundRoutes } from "../features/background/routes.js";
 import { checkingReturnCatchup, prepareReturnCatchup } from "../features/background/return-catchup.js";
-import { hasVillagePresence } from "../jobs/background-work.js";
+import { backgroundWorkSummaries, hasVillagePresence } from "../jobs/background-work.js";
 import { peekVillageAuthority } from "../features/world/village-store.js";
 import { registerFoundingRoutes } from "../features/founding/routes.js";
 import { registerArtworkPreviewRoute } from "../features/media/artwork-preview.js";
@@ -81,6 +81,14 @@ export async function villagesRoutes(engine: FastifyInstance) {
       !startingHistoryReady(state) &&
       (path === "/relationships/starting-lore" ||
         path === "/relationships/clarifications" ||
+        path === "/background/review-starting-history" ||
+        (path === "/background/retry" &&
+          (await backgroundWorkSummaries()).some(
+            (job) =>
+              job.kind === "starting-ties" &&
+              job.id === asRecord(body).id &&
+              job.instanceId === asRecord(body).expectedInstanceId,
+          )) ||
         (path === "/setup/preparation/retry" && !asRecord(body).characterId && !asRecord(body).task))
     )
       return null;

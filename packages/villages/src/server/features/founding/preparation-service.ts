@@ -370,13 +370,17 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
     await recoverFoundingPreparation();
     const requested = await readVillageState(),
       marker = requested.foundingPreparation;
-    if (!marker) return buildVillageSnapshot();
-    if (input.actionId && marker.retryActions?.includes(input.actionId)) return buildVillageSnapshot();
-    if (marker.status === "ready" && !input.characterId && !input.task && !startingHistoryReady(requested)) {
+    if (input.actionId && marker?.retryActions?.includes(input.actionId)) return buildVillageSnapshot();
+    if (
+      (!marker || marker.status === "ready") &&
+      !input.characterId &&
+      !input.task &&
+      !startingHistoryReady(requested)
+    ) {
       await ports.queueStartingTies?.();
       return buildVillageSnapshot();
     }
-    if (marker.status !== "failed") return buildVillageSnapshot();
+    if (marker?.status !== "failed") return buildVillageSnapshot();
     const targeted = input.characterId !== undefined || input.task !== undefined;
     if (
       targeted &&
