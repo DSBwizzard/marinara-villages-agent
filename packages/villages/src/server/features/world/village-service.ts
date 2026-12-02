@@ -94,9 +94,8 @@ export function createWorldCoordination({
   async function resetVillage(): Promise<VillageSnapshot> {
     await mutateVillageState(
       (state) => {
+        for (const key of Object.keys(state)) Reflect.deleteProperty(state, key);
         Object.assign(state, defaultVillageState());
-        delete state.visitors;
-        delete state.visitorIntroduction;
       },
       { memories: true },
     );
