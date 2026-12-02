@@ -1,4 +1,5 @@
 import type { VillageState } from "../models/world.js";
+import { residentTrip } from "./resident-trip.js";
 import type { NarrationReadset } from "../models/narration-model.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
@@ -205,6 +206,8 @@ export function prepareNarrationNative(
       const header = readNarrationEffectHeader(raw, "command-" + index);
       const effect = { ...header, failure: excluded.get(header.id) };
       const proposed = asRecord(raw);
+      if (proposed.type === "venue.trip" || (proposed.type === "move.decide" && proposed.outingVenue))
+        delete effect.independent;
       if (
         proposed.type === "circumstance" &&
         effect.independent &&
@@ -441,6 +444,37 @@ export function prepareNarrationNative(
         sceneEffect: { contactEndedIds: [] },
       };
     }
+    if (command.type === "venue.trip") {
+      const positions = narrationPositions(context, { index: row.segment, side: "after" });
+      const end = narrationPositions(context, { index: context.lines.length - 1, side: "after" });
+      memoryRequire(
+        reply.segments.slice(row.segment + 1).every((line) => line.kind === "narration") &&
+          command.actors.every((id) => positions[id] === positions.player && end[id] === positions.player),
+        "the group leaves at the end of its shared exchange",
+      );
+      return {
+        receipt: residentTrip(
+          candidate,
+          command,
+          scene.placeId,
+          positions.player,
+          readset.outingVenues,
+          narrationCommunication(context),
+          sources,
+          receiptId,
+          readset.sceneRevision,
+          at,
+          scene,
+        ),
+        sources,
+        sceneEffect: { contactEndedIds: [] },
+      };
+    }
+    if (command.type === "move.decide" && command.outingVenue && beat.kind === "narration")
+      memoryRequire(
+        beat.actors?.length === 1 && beat.actors[0] === command.who,
+        "the deciding Villager must perform the visible gesture",
+      );
     if (command.type === "move.decide")
       return {
         receipt: applyNarrationMovementDecision(candidate, command, readset, context, sources, receiptId, row.segment),

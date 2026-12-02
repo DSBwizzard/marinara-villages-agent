@@ -15,6 +15,7 @@ export type SocialPlan = {
 export type SceneFollowup = import("../decoding/resident-plans-codec.js").SceneFollowup;
 export type ResidentPlans = {
   selectedDate: string;
+  outings?: Record<string, import("zod").infer<typeof import("../decoding/resident-plans-codec.js").outingPosition>>;
   plans: SocialPlan[];
   appointments?: import("zod").infer<typeof import("../decoding/agenda-codec.js").playerAppointments>;
   appointmentRepairs?: Record<string, { operationId: string; at: string }>;

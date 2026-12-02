@@ -1,5 +1,8 @@
 import { openingPlayspace } from "../../domain/rules/opening-playspace.js";
 import { followingMovementParty } from "../../domain/rules/resident-movement.js";
+import { playerOuting } from "../../domain/rules/venue-outing.js";
+import { activeOuting, outingPositionAt } from "../../domain/rules/outing-presence.js";
+import { continuityActor } from "../../domain/rules/continuity-actors.js";
 import { memoryHash } from "../../domain/rules/memory-integrity.js";
 import {
   prepareMovementParty,
@@ -27,7 +30,12 @@ import {
   gatheringCast,
   matchesOpeningGathering,
 } from "../../domain/rules/opening-gathering.js";
-import { captureSceneAttendance, sameSceneRoutine, sceneZoneOccupants } from "../../domain/rules/scene-attendance.js";
+import {
+  captureSceneAttendance,
+  departureWitnesses,
+  sameSceneRoutine,
+  sceneZoneOccupants,
+} from "../../domain/rules/scene-attendance.js";
 import { assertTodayAgendas } from "../../domain/rules/weekly-agenda.js";
 import { movedAttentionContacts } from "../../domain/rules/scene-attention.js";
 import { sceneContinuityView, cloneSceneFacts, captureSceneContinuity } from "../../domain/rules/scene-continuity.js";
@@ -658,6 +666,12 @@ export function createSceneCommands({
           }).allowed)
       )
         return;
+      for (const local of session.accompanying ?? []) {
+        const resident = state.villagers.find((row) => row.characterId === local.characterId);
+        const visiting = resident && activeOuting(state, resident, new Date(at));
+        if (visiting?.venue.id === venue.id && resolveVenueZone(venue, local.zoneId))
+          visiting.row.zoneId = local.zoneId;
+      }
       zone.seen = true;
       zone.observed = captureRoomObservation(state, venue, zone, at);
     });
@@ -683,7 +697,16 @@ export function createSceneCommands({
       serializedNavigation(() => enterVenueOnce(placeId, requestedZoneId, expectedSceneRevision, undefined, follow)),
     );
   }
-  function travelVenue(sourceId: string, offerId: string, expectedRevision: number): Promise<VenueScene> {
+  function travelVenue(
+    sourceId: string,
+    invitationId: string | undefined,
+    expectedRevision: number,
+    outing?: { venueId: string; companions: string[] },
+  ): Promise<VenueScene> {
+    const offerId = outing
+      ? "outing-" + memoryHash([sourceId, expectedRevision, outing.venueId, outing.companions.toSorted()])
+      : invitationId;
+    if (!offerId) throw badRequest("Choose a destination.");
     return withSceneActivation(async () => {
       const destinationId = await withSceneWork(sourceId, async () => {
         const pointer = await readActive();
@@ -704,14 +727,19 @@ export function createSceneCommands({
           throw conflict("Finish the current Scene action before travelling.");
         if (current.sceneRevision !== expectedRevision) throw conflict("The Scene changed. Refresh before travelling.");
         const offer = sceneTravelOffer(current);
-        if (!offer?.travel || offer.id !== offerId) throw conflict("That invitation is no longer offered here.");
-        const { venueId, zoneId, grantId } = offer.travel;
+        if (!outing && (!offer?.travel || offer.id !== offerId))
+          throw conflict("That invitation is no longer offered here.");
+        const { venueId, zoneId, grantId } = outing
+          ? { venueId: outing.venueId, zoneId: "exterior", grantId: undefined }
+          : offer!.travel!;
         const village = await readVillageState();
         assertTodayAgendas(village, villageNow());
         const destination = village.worldPlaces.places[venueId];
         if (destination && !destination.prepared)
           throw conflict("Conclude this Scene, then Visit the Place from Places.");
-        if (venueId !== current.placeId) await prepareVisit(venueId);
+        if (outing && !village.venues.some((place) => place.id === venueId))
+          throw conflict("Choose an existing Venue.");
+        if (!outing && venueId !== current.placeId) await prepareVisit(venueId);
         const session = await withFreshSceneAdmission(() =>
           withVillageSceneAcceptance(
             (village) =>
@@ -719,6 +747,7 @@ export function createSceneCommands({
                 source: current,
                 offerId,
                 grantId,
+                outing,
                 village,
               }),
             { memories: true },
@@ -755,7 +784,13 @@ export function createSceneCommands({
     placeId: string,
     requestedZoneId?: string,
     expectedSceneRevision?: number,
-    travel?: { source: VenueScene; offerId: string; grantId: string; village: VillageState },
+    travel?: {
+      source: VenueScene;
+      offerId: string;
+      grantId?: string;
+      village: VillageState;
+      outing?: { venueId: string; companions: string[] };
+    },
     follow = false,
   ): Promise<VenueScene> {
     const pointer = await readActive();
@@ -870,7 +905,7 @@ export function createSceneCommands({
           !grant.revoked &&
           grant.sceneId === null,
       );
-    if (travel && !invitation) throw conflict("That invitation is no longer available.");
+    if (travel && !travel.outing && !invitation) throw conflict("That invitation is no longer available.");
     const escort = invitation
       ? (invitation.accompaniedBy ?? (zone.access?.accompanied ? invitation.issuerId : null))
       : null;
@@ -882,7 +917,21 @@ export function createSceneCommands({
         !contactPath(village, place, "exterior", zone.id, escort, undefined, entryAt))
     )
       throw conflict("Your escort is no longer available to take you there.");
-    const accompanying = escort ? [{ characterId: escort, zoneId: zone.id }] : [];
+    const checkOuting = (state: VillageState) => {
+      if (!travel?.outing) return;
+      const { allowed, companions, maxCompanions } = playerOuting(state, travel.source, placeId, entryAt);
+      const wanted = travel.outing.companions;
+      if (
+        !allowed ||
+        wanted.length > maxCompanions ||
+        wanted.some((id) => !companions.some((person) => person.id === id && person.available))
+      ) {
+        throw conflict("The group or its route changed. Open Move to see who can go.");
+      }
+    };
+    checkOuting(village);
+    const travelers = travel?.outing?.companions ?? (escort ? [escort] : []);
+    const accompanying = travelers.map((characterId) => ({ characterId, zoneId: zone.id }));
     if (
       escort &&
       captureSceneAttendance(village, placeId, now).occupants.filter(
@@ -894,20 +943,20 @@ export function createSceneCommands({
       village,
       placeId,
       now,
-      escort
-        ? new Map([
-            [
-              escort,
+      accompanying.length
+        ? new Map(
+            accompanying.map(({ characterId }) => [
+              characterId,
               {
                 id: place.id,
                 name: place.name,
-                kind: "venue",
+                kind: "venue" as const,
                 zoneId: zone.id,
                 zoneName: zone.name,
                 image: zone.image,
               },
-            ],
-          ])
+            ]),
+          )
         : undefined,
     );
     let introduction = false;
@@ -965,15 +1014,16 @@ export function createSceneCommands({
           travel &&
           (state.seed !== live.seed ||
             state.setupAt !== live.setupAt ||
-            !current.access?.permissions.some(
-              (grant) =>
-                grant.id === travel.grantId &&
-                !grant.revoked &&
-                grant.sceneId === null &&
-                grant.zoneId === target.id &&
-                grant.visitorId === "player" &&
-                grant.duration === "visit",
-            ) ||
+            (!travel.outing &&
+              !current.access?.permissions.some(
+                (grant) =>
+                  grant.id === travel.grantId &&
+                  !grant.revoked &&
+                  grant.sceneId === null &&
+                  grant.zoneId === target.id &&
+                  grant.visitorId === "player" &&
+                  grant.duration === "visit",
+              )) ||
             (escort &&
               (!sameSceneRoutine(state, travel.source, escort, now) ||
                 !contactPath(state, current, "exterior", target.id, escort, undefined, entryAt))) ||
@@ -994,6 +1044,7 @@ export function createSceneCommands({
             ))
         )
           throw conflict("That route or invitation is no longer available.");
+        checkOuting(state);
         const checked = evaluateZoneAccess(current, target, "player", {
           ...entryAccessContext,
           unavailable: zoneClosed(target),
@@ -1037,10 +1088,47 @@ export function createSceneCommands({
             : "waiting";
       });
     }
+    const departing = travel?.outing ? departureWitnesses(village, travel.source, entryAt) : [];
     const session: VenueScene = {
       openingGatheringId: gathering ? village.opening!.id : undefined,
       visitEvent,
-      arrival: travel && { sourceId: travel.source.id, offerId: travel.offerId },
+      arrival: travel && {
+        sourceId: travel.source.id,
+        offerId: travel.offerId,
+        ...(travel.outing && {
+          outing: {
+            from: travel.source.placeName,
+            playerName: village.playerName || village.playerPersonaName || "The player",
+            departureWitnesses: departing,
+            identities: Object.fromEntries(
+              [
+                ...new Set(["player", ...travelers, ...departing, ...participants.map((person) => person.characterId)]),
+              ].flatMap((id) => {
+                const actor = continuityActor(village, id);
+                return actor ? [[id, actor.incarnation]] : [];
+              }),
+            ),
+            party: Object.fromEntries(
+              travelers.map((id) => [
+                id,
+                outingPositionAt(
+                  village,
+                  village.villagers.find((person) => person.characterId === id)!,
+                  placeId,
+                  zone.id,
+                  entryAt,
+                  true,
+                ),
+              ]),
+            ),
+          },
+        }),
+      },
+      movementAgreements:
+        travel?.outing &&
+        travel.source.movementAgreements
+          ?.filter((row) => row.outingVenue === "*" && travelers.includes(row.actorId))
+          .map((row) => ({ ...row, from: zone.id, zoneId: zone.id })),
       pendingAccessClaim: initialPermissionId,
       version: 5,
       sceneRevision: 0,
@@ -1074,7 +1162,15 @@ export function createSceneCommands({
           if (value.id || (await readTerminal(id)) || !matchesOpeningGathering(await readVillageState(), session))
             throw conflict("The opening changed. Refresh the Village.");
         }
-        Object.assign(value, session);
+        if (travel?.outing && value.id) {
+          if (
+            value.arrival?.sourceId !== travel.source.id ||
+            value.arrival.offerId !== travel.offerId ||
+            value.placeId !== placeId
+          )
+            throw conflict("This arrival already belongs to another journey.");
+          Object.assign(session, value);
+        } else Object.assign(value, session);
       });
       await selectActiveScene(id, placeId, travel?.source.id);
     };

@@ -43,6 +43,7 @@ export function sceneLocationContext(
       : undefined;
   return {
     venue: scene.placeName,
+
     player: { zone: knownZone(origin) ?? { id: origin } },
     ...(visitorHours.length ? { publicVisitingHours: visitorHours } : {}),
     residents: [...new Set(actorIds)]
@@ -76,6 +77,11 @@ export function sceneLocationContext(
               : adjacent.includes(position)
                 ? "adjacent Zone, apart from player"
                 : "offstage, apart from player",
+          ...(scene.arrival?.outing?.party[characterId]?.incarnation &&
+          scene.arrival.outing.party[characterId].incarnation ===
+            scene.continuity?.facts.villagers.find((row) => row.characterId === characterId)?.incarnation
+            ? { arrivedWithPlayer: { from: scene.arrival.outing.from, at: scene.startedAt } }
+            : {}),
           ...(knownZone(position) ? { zone: knownZone(position) } : {}),
           ...(traveler && priorIdentity?.incarnation === traveler.incarnation
             ? { arrivedWithPlayerFrom: arrivedFrom }

@@ -74,6 +74,7 @@ import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
 import { completionFailure } from "../../domain/rules/work-failure.js";
 import { zoneEventHearingContext, zoneEventScene } from "../../domain/rules/zone-events.js";
 import { contactNeighbors, contactPosition, hearsPlayerSpeech } from "../../domain/rules/venue-contact.js";
+import { outingAvailable, outingRoute } from "../../domain/rules/venue-outing.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
 import { capturedSceneCalendar } from "../../domain/rules/scene-calendar.js";
 import { decodeTaggedSceneReply, TAGGED_SCENE_FORMAT } from "../../domain/rules/tagged-scene-reply.js";
@@ -360,6 +361,21 @@ export function createSceneWriting({
     const movementOptions = residentMovementOptions(village, venue, scene, selectedIds, requestTime);
     const hasCrossing = movementOptions.destinations.some((row) => row.zoneIds.length || row.trespassZoneIds.length);
     const followingOptions = offerSpeechActions ? residentFollowingOptions(venue, scene, movementOptions) : [];
+    const outingAt = new ZonedDate(calendar.instant, calendar.timeZone);
+    const eligibleTravelers = offerSpeechActions
+      ? selectedIds.filter(
+          (id) => contactPosition(scene, id) === scene.zoneId && outingAvailable(village, id, outingAt),
+        )
+      : [];
+    const outingVenues = eligibleTravelers.length
+      ? village.venues.flatMap((place) => {
+          if (place.id === scene.placeId) return [];
+          const actors = eligibleTravelers.filter((id) =>
+            outingRoute(village, scene.placeId, scene.zoneId!, place.id, id, outingAt, scene),
+          );
+          return actors.length ? [{ id: place.id, name: place.name, actors }] : [];
+        })
+      : [];
     const sceneSpeechActions: SceneSpeechAction[] = offerSpeechActions
       ? [
           ...visitOptions.map(({ actorId, option }) => ({ kind: "visit" as const, actorId, option })),
@@ -487,6 +503,13 @@ export function createSceneWriting({
           : "",
       ]),
       metadata: blocksFor([
+        outingVenues.length
+          ? "Travel now between Venues [number,name,id]: " +
+            JSON.stringify(outingVenues.map(({ id, name }, index) => [index + 1, name, id])) +
+            ". Eligible travelers by destination number: " +
+            JSON.stringify(outingVenues.map((place) => place.actors)) +
+            ". With the player: [resident-id] [outing N]: followed by that Villager’s own deciding words. Use [outing *] only when they explicitly agree to multiple stops. Move handles the journey. Local follow only covers this Venue. Without the player: each traveling Villager speaks on [resident-id] [trip N]: with the same destination number. Their agreement can end with narration of their departure. For a Villager who agrees by gesture, identify the sole visible actor and cite that beat in move.decide with outingVenue set to the supplied Venue ID or * for an explicit multi-stop outing. Agreeing never grants entry. A future meetup uses the calendar."
+          : "",
         scene.visitorIntroduction ? "Public Village name: " + JSON.stringify(village.name) : "",
         scene.contactGeneration?.instruction ?? "",
         scene.trespass?.zoneId === scene.zoneId && scene.trespass
@@ -948,6 +971,7 @@ export function createSceneWriting({
         ...(tagged && residentMovesInReply && !context.codeRequestedMemory ? { sceneArrivals: arrivalActors } : {}),
         ...(fitted.evidenceIds.includes("native-access") ? { visibleAccessZones: localVisitZones } : {}),
         ...(sceneSpeechActions.length ? { sceneSpeechActions } : {}),
+        ...(outingVenues.length ? { outingVenues: outingVenues.map(({ id }) => id) } : {}),
         ...(canInviteForVisit && fitted.evidenceIds.includes("native-access")
           ? {
               sceneVisitOptions: visitOptions.map(({ actorId, venueId, zoneId, afterHours }) => ({

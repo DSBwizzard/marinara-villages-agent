@@ -202,6 +202,7 @@ export function decodeTaggedSceneReply(
     keep: Record<string, unknown>[] = [],
     commands: Record<string, unknown>[] = [];
   const nativeAnchors = new Set<Beat>();
+  const residentTripBeats: { venue: string; speaker: string; beat: Beat }[] = [];
   const positionAtBeat = (actor: string): string => {
     const arrival = newcomers.get(actor);
     const crossing = commands.findLast(
@@ -634,7 +635,7 @@ export function decodeTaggedSceneReply(
       }
       if (playerDecision && anchor && !authoredDecisions) {
         if (effect.type === "move.decide" && anchor.speakerId === effect.who && typeof effect.agrees === "boolean") {
-          anchor.text = followSpeech(effect.agrees, effect.to, effect.trespass === true);
+          if (!effect.outingVenue) anchor.text = followSpeech(effect.agrees, effect.to, effect.trespass === true);
           actionAnchor = anchor;
         } else if (effect.type === "access.decide" && anchor.speakerId === effect.by) {
           if (isPlayerVisitInvitation(decision)) {
@@ -915,7 +916,28 @@ export function decodeTaggedSceneReply(
         const index = tag.indexOf(" ");
         const kind = index < 0 ? tag : tag.slice(0, index),
           target = tag.slice(index + 1).trim();
-        if (tag === "shout" && !beat.delivery) beat.delivery = "shout";
+        if (kind === "outing" || kind === "trip") {
+          const venue =
+            target === "*" && kind === "outing" && readset.outingVenues?.length
+              ? "*"
+              : /^[1-9]\d*$/u.test(target)
+                ? readset.outingVenues?.[Number(target) - 1]
+                : undefined;
+          if (!venue || meta.length !== 1 || choice || !text) return { value: null, issue: "invalid_action_option" };
+          if (kind === "outing") {
+            const effectId = "outing-" + id;
+            commands.push({
+              id: effectId,
+              type: "move.decide",
+              who: speakerId,
+              agrees: true,
+              outingVenue: venue,
+              at: id,
+              source: [{ segment: id }],
+            });
+            bind(beat, effectId);
+          } else residentTripBeats.push({ venue, speaker: speakerId, beat });
+        } else if (tag === "shout" && !beat.delivery) beat.delivery = "shout";
         else if (tag === "aside" && !beat.presentation) beat.presentation = "aside";
         else if (tag === "introduce" && introduction && !beat.introduceName) beat.introduceName = true;
         else if (tag === "appointment" && appointment && !beat.offerAppointment) beat.offerAppointment = true;
@@ -1093,6 +1115,28 @@ export function decodeTaggedSceneReply(
       anchor = beat;
     }
     if (anchor) segments.push(anchor);
+  }
+  if (residentTripBeats.length) {
+    const last = residentTripBeats.at(-1)!;
+    const actors = residentTripBeats.map((row) => row.speaker);
+    if (
+      actors.length < 2 ||
+      actors.length > 4 ||
+      new Set(actors).size !== actors.length ||
+      residentTripBeats.some((row) => row.venue !== last.venue) ||
+      segments.slice(segments.indexOf(last.beat) + 1).some((row) => row.kind !== "narration")
+    )
+      return { value: null, issue: "invalid_action_option" };
+    const effectId = "trip-" + last.beat.id;
+    commands.push({
+      id: effectId,
+      type: "venue.trip",
+      actors,
+      venue: last.venue,
+      at: last.beat.id,
+      source: residentTripBeats.map(({ beat }) => ({ segment: beat.id })),
+    });
+    for (const { beat } of residentTripBeats) bind(beat, effectId);
   }
   const playable = authoritative ? segments.filter(({ text }) => text.length > 0) : segments;
   if (requiredDecisionBeats.some((id) => !playable.some((beat) => beat.id === id)))

@@ -60,9 +60,22 @@ export const nativeCommand = z.discriminatedUnion("type", [
       ...base,
       type: z.literal("move.decide"),
       who: id,
+      outingVenue: id.optional(),
       to: id.optional(),
       agrees: z.boolean(),
       trespass: z.literal(true).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal("venue.trip"),
+      venue: id,
+      actors: z
+        .array(id)
+        .min(2)
+        .max(4)
+        .refine((rows) => new Set(rows).size === rows.length && !rows.includes("player")),
     })
     .strict(),
   z.object({ ...base, type: z.literal("depart"), who: id.refine((value) => value !== "player") }).strict(),

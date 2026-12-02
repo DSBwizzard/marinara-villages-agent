@@ -144,6 +144,7 @@ function sourceScene(scene: VenueScene) {
     doorwayContacts: scene.doorwayContacts,
     accessPreviousZones: scene.accessPreviousZones,
     enteredFromZoneId: scene.enteredFromZoneId,
+    arrival: scene.arrival,
     trespass: scene.trespass,
     actorTrespasses: scene.actorTrespasses,
     movementAgreements: scene.movementAgreements,

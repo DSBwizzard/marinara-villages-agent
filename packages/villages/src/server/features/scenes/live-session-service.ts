@@ -1,5 +1,8 @@
 import { captureRoomObservation, zoneObservationKey } from "../../domain/rules/zone-observation.js";
 import { zonePictureContext } from "../../domain/rules/zone-picture.js";
+import { retainNativeFact } from "../../domain/rules/native-continuity.js";
+import { nativeEpisodeId } from "../../domain/rules/episode-sources.js";
+import { continuityActor } from "../../domain/rules/continuity-actors.js";
 import { findLocation, hasAssociatedNpc } from "../../domain/rules/places.js";
 import { randomUUID } from "node:crypto";
 import { observeVillageClock, villageNow } from "../../adapters/time/clock-gate.js";
@@ -143,6 +146,66 @@ export function createLiveScenes({
           state.endedAt = session.startedAt;
           state.endReason = "player";
         });
+        if (arrival.outing) {
+          const { party, from, identities, playerName, departureWitnesses } = arrival.outing;
+          await mutateVillageState(
+            (world) => {
+              if (
+                world.seed !== source.villageSeed ||
+                (source.continuity && world.setupAt !== source.continuity.setupAt)
+              )
+                throw conflict("This journey belongs to a different Village.");
+              const receiptId = nativeEpisodeId(world.seed, arrival.offerId + "-journey");
+              if (world.episodes.records.some((episode) => episode.id === receiptId)) return false;
+              const sameIdentity = (id: string) =>
+                !!identities[id] && continuityActor(world, id)?.incarnation === identities[id];
+              const ids = Object.keys(party);
+              const names = ids.map(
+                (id) => source.participants.find((person) => person.characterId === id)?.name ?? id,
+              );
+              for (const [id, position] of Object.entries(party)) {
+                if (world.villagers.some((row) => row.characterId === id && row.incarnation === position.incarnation))
+                  (world.residentPlans.outings ??= {})[id] = position;
+              }
+              const who = [playerName, ...names].join(", ");
+              const travelers = ["player", ...ids];
+              const save = (kind: string, text: string, witnesses: string[]) => {
+                witnesses = witnesses.filter(sameIdentity);
+                if (witnesses.length)
+                  retainNativeFact(
+                    world,
+                    {
+                      kind: "meeting",
+                      id: arrival.offerId + "-" + kind,
+                      targetId: session.id,
+                      revision: 1,
+                      text,
+                      witnesses,
+                      observedBy: witnesses,
+                    },
+                    session.startedAt,
+                    { about: travelers.filter(sameIdentity), current: false },
+                  );
+              };
+              save(
+                "journey",
+                who + " traveled from " + from + " to " + session.placeName + (ids.length ? " together." : "."),
+                travelers,
+              );
+              save(
+                "departure",
+                who + " left " + from + ".",
+                departureWitnesses.filter((id) => !ids.includes(id)),
+              );
+              save(
+                "arrival",
+                who + " arrived at " + session.placeName + ".",
+                session.activeIds.filter((id) => !ids.includes(id)),
+              );
+            },
+            { memories: true },
+          );
+        }
         await recordClosure(source);
         // Publish the marker under the source fence so a concurrent refresh cannot redo the closure.
         session = await changeSession(session.id, (state) => {
