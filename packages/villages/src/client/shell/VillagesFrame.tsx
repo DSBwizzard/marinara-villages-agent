@@ -13,6 +13,7 @@ export function VillagesFrame({
   menu = false,
 }: FrameProps & { mapVisible?: boolean; menu?: boolean }) {
   const daylight = useMenuDaylight(controller.snapshot);
+  const phoneLocations = controller.mobile && controller.screen === "home" && controller.exploreSheet?.tab === "places";
   return (
     <VillageActivity
       value={{
@@ -56,6 +57,7 @@ export function VillagesFrame({
             key={controller.snapshot?.worldScope ?? ""}
             enabled={
               !mapVisible &&
+              !phoneLocations &&
               controller.screen !== "setup" &&
               controller.screen !== "preparing" &&
               !(controller.screen === "menu" && controller.menuPage === "repair") &&
