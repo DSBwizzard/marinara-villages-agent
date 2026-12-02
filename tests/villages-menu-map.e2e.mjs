@@ -137,6 +137,22 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("combobox", { name: "Displayed map" })).toHaveCount(0);
     await expect(places).toHaveCount(0);
     await expect(mapImage("Maple House")).toBeVisible();
+    const streetPresentation = state.settings.venues[1].presentation;
+    const housePresentation = state.settings.venues[0].presentation;
+    state.settings.venues[0].presentation = { ...housePresentation, x: 0.5, y: 0.5 };
+    state.settings.venues[1].presentation = { ...state.settings.venues[0].presentation };
+    await mount();
+    const sharedPin = page.locator('[data-pin-id="' + state.settings.venues[0].id + '"]');
+    await sharedPin.press("Enter");
+    const chooser = page.getByRole("dialog", { name: "Choose a location" });
+    await expect(chooser.getByRole("button", { name: "Lobby", exact: true })).toBeVisible();
+    await chooser.getByRole("button", { name: "Corner Café", exact: true }).click();
+    await expect(
+      page.locator("." + P + "-venue-profile").getByRole("heading", { name: "Corner Café", exact: true }),
+    ).toBeVisible();
+    state.settings.venues[0].presentation = housePresentation;
+    state.settings.venues[1].presentation = streetPresentation;
+    await mount();
     await expect(switchMap).toHaveAccessibleName("Switch map, Maple House");
     await expect(switchMap.getByText("Switch map", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Mailbox · Unread mail", exact: true })).toBeVisible();
@@ -436,15 +452,6 @@ await withBrowser(browser, async () => {
     if (process.env.VILLAGES_MENU_SCREENSHOTS)
       await page.screenshot({ path: resolve(process.env.VILLAGES_MENU_SCREENSHOTS, `scene-return-${width}.png`) });
     assert.equal(writes.length, beforeBrowsing, "map browsing preserves the active Scene without world commands");
-    session = null;
-    state.settings.venues[1].presentation = { ...state.settings.venues[0].presentation };
-    await mount();
-    const sharedPin = page.locator('[data-pin-id="' + state.settings.venues[0].id + '"]');
-    await sharedPin.press("Enter");
-    const chooser = page.getByRole("dialog", { name: "Choose a location" });
-    await expect(chooser.getByRole("button", { name: "Lobby", exact: true })).toBeVisible();
-    await chooser.getByRole("button", { name: "Corner Café", exact: true }).click();
-    await expect(arrival.getByRole("heading", { name: "Corner Café", exact: true })).toBeVisible();
     await page.close();
   }
 });

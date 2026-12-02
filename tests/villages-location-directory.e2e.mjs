@@ -39,10 +39,10 @@ await mkdir(".build-tmp/location-directory", { recursive: true });
 await withBrowser(browser, async () => {
   for (const [name, width] of [
     ["desktop", 1440],
-    ["phone", 390],
+    ["phone", 360],
   ])
     await runCase("location-directory/" + name, async () => {
-      const page = await browser.newPage({ viewport: { width, height: 844 } });
+      const page = await browser.newPage({ viewport: { width, height: width === 360 ? 640 : 844 } });
       await mockEngineLookups(page);
       const snapshot = venueBrowserSnapshot();
       snapshot.worldScope = "directory:test";
@@ -130,7 +130,8 @@ await withBrowser(browser, async () => {
         previous = directory.getByRole("button", { name: "Previous", exact: true });
       const scroll = directory.locator(`.${P}-locations-scroll`);
       await expect(directory.getByText("1–50 of 67", { exact: true })).toBeVisible();
-      await expect(directory.locator("[data-exploration-row]").nth(1)).toBeInViewport();
+      await expect(directory.locator("[data-exploration-row]").nth(1)).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: ".build-tmp/location-directory/" + name + "-known.png" });
       await expect(categories).toBeHidden();
       await expect(directory.getByLabel("Discover somewhere new", { exact: true })).toBeHidden();
       await directory.getByRole("button", { name: "Filters", exact: true }).click();

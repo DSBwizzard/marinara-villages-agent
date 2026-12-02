@@ -1498,7 +1498,8 @@ await withBrowser(browser, async () => {
       firstMailId,
       "A distinct acknowledged send can repeat the same words",
     );
-    if (width <= 704) await mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ }).click();
+    await expect(mail.getByLabel("Personal mail").getByText(exactMessage, { exact: true })).toBeVisible();
+    if (width <= 704) await mail.getByRole("button", { name: "← Sent", exact: true }).click();
     await mail.getByRole("button", { name: "Inbox", exact: true }).click();
     const letterRows = mail.getByRole("navigation", { name: "Letters" }).getByRole("button", { name: /Mara/ });
     await expect(letterRows).toHaveCount(2);
@@ -1754,8 +1755,10 @@ await withBrowser(browser, async () => {
       await mail.getByLabel("Recipient").selectOption("eli");
       await draft.fill("A note for Eli.");
       await mail.getByRole("button", { name: "Send letter" }).click();
-      await expect(mail.getByLabel("Personal mail").getByText("A note for Eli.")).toBeVisible();
-      await mail.getByRole("button", { name: /Back to letters|← Inbox|← Sent/ }).click();
+      await expect(
+        mail.locator(".villages-letter-paper[data-reading=true]").getByText("A note for Eli."),
+      ).toBeVisible();
+      await mail.getByRole("button", { name: "← Sent", exact: true }).click();
       await mail.getByRole("button", { name: "Write a letter", exact: true }).click();
       await mail.getByLabel("Recipient").selectOption("mara");
       await expect(draft).toHaveValue("A letter with a lost response.");
