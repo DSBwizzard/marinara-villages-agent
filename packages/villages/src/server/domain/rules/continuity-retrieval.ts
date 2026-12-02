@@ -253,11 +253,18 @@ export function selectActorContinuity(
   },
 ) {
   memoryRequire(Number.isSafeInteger(request.bytes) && request.bytes > 0, "invalid actor context budget");
-  const all = generationActorViews(collection, episodes, holders, at).map((view) =>
-    view.offer?.state === "offered" && request.supportsOffer?.(view.offer.participants.map(({ id }) => id)) === false
-      ? { ...view, offer: undefined, current: false }
-      : view,
-  );
+  const informalOffers = new Set<string>();
+  const all = generationActorViews(collection, episodes, holders, at).map((view) => {
+    if (
+      view.offer?.state === "offered" &&
+      request.supportsOffer?.(view.offer.participants.map(({ id }) => id)) === false
+    ) {
+      informalOffers.add(view.id);
+      return { ...view, offer: undefined, current: false };
+    }
+    return view;
+  });
+  const actionableTargets = (views: ContinuityView[]) => targets(views.filter(({ id }) => !informalOffers.has(id)));
   const recent = new Set(recentSharedEpisodes(episodes, holders).flatMap((episode) => episode.continuityVersionIds));
   const required = all.filter(
     (row) =>
@@ -398,8 +405,8 @@ export function selectActorContinuity(
     take(row);
   return {
     packet: packet(),
-    supplied: targets(selected),
-    required: targets([
+    supplied: actionableTargets(selected),
+    required: actionableTargets([
       ...required,
       ...fair,
       ...fair.flatMap((row) =>
@@ -412,7 +419,7 @@ export function selectActorContinuity(
           : [],
       ),
     ]),
-    fair: targets(fair),
+    fair: actionableTargets(fair),
     offered: holders
       .filter((holder) => holder.id !== "player")
       .map((holder) => ({
