@@ -23,6 +23,7 @@ import {
   ordinarySceneDirection,
   ORDINARY_SCENE_FORMAT,
   ORDINARY_SCENE_KEEP,
+  PERSONAL_SCENE_MEMORY,
   ordinarySceneCitationIds,
   ordinarySceneKeepSources,
   RELATIONSHIP_DIRECTION,
@@ -432,6 +433,7 @@ export function createSceneWriting({
             : scene.visitorIntroduction
               ? ""
               : ORDINARY_SCENE_KEEP,
+        tagged && mode === "chat" && !nativeCommands && cast.length && !requestedMemory ? PERSONAL_SCENE_MEMORY : "",
         scoredRelationships ? RELATIONSHIP_DIRECTION : "",
         scoredRelationships && !scene.visitorIntroduction
           ? nativeCommands
@@ -607,9 +609,6 @@ export function createSceneWriting({
               JSON.stringify(rememberFor) +
               ". Give only that actor’s whispered reply to the player. Omit narration and other effects."
             : "",
-          !nativeCommands && context.protections.length
-            ? 'Check every proposed keep against the supplied protected meanings. Give protection.roots as the supplied root IDs and protection.disposition as "clear", "conflict", or "uncertain". Only clear may publish. Never restore a protected meaning through paraphrase, player input, or self attribution.'
-            : "",
           tagged && !requestedMemory && context.repairs.length
             ? 'End the reply with any completed repair. For a supplied repair the player witnesses, use one Narration!: line showing only the work, with the narration tag required for this turn. Leave access warnings and reopening to the game. Follow the work with one [keep]: {"id":"repair-1","for":"room","replace":"supplied-room-entry-id","text":"The corrected Room detail."} per linked entry, with distinct keep IDs. Use text:null only when the affected detail is gone. Finish with [command]: {"type":"circumstance","conditions":[{"id":"supplied-condition-id","clear":true}],"requires":["repair-1"]} with every keep ID in requires. All lines cite the same work beat by default. Incomplete work leaves the restriction in effect.'
             : !nativeCommands && !tagged && context.repairs.length
@@ -623,6 +622,11 @@ export function createSceneWriting({
             : scene.visitorIntroduction
               ? 'Optional presentation: after a Mari line, use [cue]: {"expression":"supplied-expression","look":{"target":"player"}}. Use supplied sprite choices.'
               : 'Optional staging inside each segment: "staging":[{"characterId":"speaker-id","expression":"supplied-expression","look":{"target":"player"}}]. Use supplied sprite choices and visible actors; look may also target "villager" with characterId or "direction" with direction "left"|"right". Code owns placement.',
+          !nativeCommands &&
+          (context.protections.length ||
+            context.roomReferences?.scopes.some(({ protectedRoots }) => protectedRoots.length))
+            ? 'Screen every keep against the supplied Forget and Correct protections. For a clear keep, include "protection":{"roots":["protected-root-id"],"disposition":"clear"} in the same object, using the actual supplied root IDs. Use "conflict" or "uncertain" if you cannot clear it, and omit optional keeps in either case. Never restore protected meanings through paraphrase, player input, or self attribution.'
+            : "",
           JSON.stringify({
             calendar,
             ...(scene.visitorIntroduction
