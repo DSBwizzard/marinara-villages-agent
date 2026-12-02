@@ -645,12 +645,18 @@ export function narrationContinuityContext(
         ...(!required ? { optional: "memory" as const } : {}),
       },
     };
-    if (!required && group.length === 1 && entries.length === 1 && !entries[0].parent) {
+    if (
+      (!required || actorSelection.authored.has(entry.id)) &&
+      group.length === 1 &&
+      entries.length === 1 &&
+      !entries[0].parent
+    ) {
       const { for: actor, id: source, ...meaning } = entries[0];
       const meaningKey = JSON.stringify([entry.id, meaning]);
       const knower = { for: actor, source };
       const prior = sharedPrivate.get(meaningKey);
       if (prior) {
+        if (required) delete prior.part.block.optional;
         prior.holders.push(knower);
         prior.part.block.text = JSON.stringify(
           readOnlyRecall && prior.part.plainRecall

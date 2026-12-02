@@ -584,7 +584,10 @@ await runCase("starting-history/played-status", async () => {
   const trade = "Elle restaure des violons.";
   const bond = "Jennykins et Leo sont amis.";
   const original = [trade, marriage, bond].join(" ");
-  const oldStatus = "Jennykins and the player are married.";
+  // A shared meaning large enough that budgeting each holder separately would omit one revision.
+  const oldStatus =
+    "Jennykins and the player are married. " +
+    "The terms of the union appear in the original register. ".repeat(20).trim();
   const changed = "Jennykins and the player are divorced.";
   const friends = "Jennykins and Leo are friends.";
   const lore = [
@@ -643,7 +646,7 @@ await runCase("starting-history/played-status", async () => {
   let sceneCalls = 0;
   const prepare = async (state: Awaited<ReturnType<typeof f.cold>>, respond: (prompt: string) => string) => {
     const card = readEffectiveVillagerCard(state.villagers[0]);
-    return prepareScenePrompt(state, card, "chat", "What happens now?", { startedAt: at }, undefined, {
+    return prepareScenePrompt(state, card, "chat", "…", { startedAt: at }, undefined, {
       reply(prompt) {
         sceneCalls++;
         return respond(prompt);
