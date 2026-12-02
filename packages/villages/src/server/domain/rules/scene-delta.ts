@@ -111,6 +111,16 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
     scene.movementAgreements = scene.movementAgreements?.filter((row) => row.actorId !== departure.actorId);
     scene.doorwayContacts = scene.doorwayContacts?.filter((row) => row.characterId !== departure.actorId);
   }
+  for (const { outing } of episode.commandReceipts) {
+    if (!outing) continue;
+    const leaving = new Set(outing.actors);
+    scene.departedIds = [...new Set([...(scene.departedIds ?? []), ...leaving])];
+    scene.activeIds = scene.activeIds.filter((id) => !leaving.has(id));
+    scene.accompanying = scene.accompanying?.filter((row) => !leaving.has(row.characterId));
+    scene.actorTrespasses = scene.actorTrespasses?.filter((row) => !leaving.has(row.actorId));
+    scene.movementAgreements = scene.movementAgreements?.filter((row) => !leaving.has(row.actorId));
+    scene.doorwayContacts = scene.doorwayContacts?.filter((row) => !leaving.has(row.characterId));
+  }
   const ended = new Set(delta.contactEndedIds);
   recordDoorwayAnswers(scene, episode);
   scene.doorwayContacts = scene.doorwayContacts?.filter((row) => !ended.has(row.characterId));

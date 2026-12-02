@@ -324,6 +324,12 @@ export function createSceneWriting({
       new ZonedDate(calendar.instant, calendar.timeZone),
     );
     const followingOptions = offerSpeechActions ? residentFollowingOptions(venue, scene, movementOptions) : [];
+    const outingVenues =
+      offerSpeechActions && village.villagers.some((person) => selectedIds.includes(person.characterId))
+        ? village.venues.filter(
+            (place) => place.id !== scene.placeId && place.zones?.some((zone) => zone.kind === "exterior"),
+          )
+        : [];
     const sceneSpeechActions: SceneSpeechAction[] = offerSpeechActions
       ? [
           ...visitOptions.map(({ actorId, option }) => ({ kind: "visit" as const, actorId, option })),
@@ -455,6 +461,11 @@ export function createSceneWriting({
           : "",
       ]),
       metadata: blocksFor([
+        outingVenues.length
+          ? "Travel now between Venues [number,name,id]: " +
+            JSON.stringify(outingVenues.map(({ id, name }, index) => [index + 1, name, id])) +
+            ". With the player: [resident-id] [outing N]: followed by that Villager’s own deciding words. Use [outing *] only when they explicitly agree to multiple stops. Move handles the journey. Local follow only covers this Venue. Without the player: each traveling Villager speaks on [resident-id] [trip N]: with the same destination number. Their agreement can end with narration of their departure. For a Villager who agrees by gesture, identify the sole visible actor and cite that beat in move.decide with outingVenue set to the supplied Venue ID or * for an explicit multi-stop outing. Agreeing never grants entry. A future meetup uses the calendar."
+          : "",
         scene.visitorIntroduction ? "Public Village name: " + JSON.stringify(village.name) : "",
         scene.contactGeneration?.instruction ?? "",
         scene.trespass?.zoneId === scene.zoneId && scene.trespass
@@ -847,6 +858,7 @@ export function createSceneWriting({
         ...(residentMovesInReply ? { sceneResidentMovement: true as const } : {}),
         ...(fitted.evidenceIds.includes("native-access") ? { visibleAccessZones: localVisitZones } : {}),
         ...(sceneSpeechActions.length ? { sceneSpeechActions } : {}),
+        ...(outingVenues.length ? { outingVenues: outingVenues.map(({ id }) => id) } : {}),
         ...(canInviteForVisit && fitted.evidenceIds.includes("native-access")
           ? {
               sceneVisitOptions: visitOptions.map(({ actorId, venueId, zoneId, afterHours }) => ({

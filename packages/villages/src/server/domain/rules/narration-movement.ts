@@ -217,7 +217,7 @@ export function applyNarrationMove(
 
 export function applyNarrationMovementDecision(
   state: VillageState,
-  command: { who: string; to?: string; agrees: boolean; trespass?: true },
+  command: { who: string; to?: string; agrees: boolean; trespass?: true; outingVenue?: string },
   readset: NarrationReadset,
   context: NarrationSourceContext,
   sources: ContinuityEvidence[],
@@ -225,6 +225,16 @@ export function applyNarrationMovementDecision(
   segment: number,
 ) {
   memoryRequire(command.who !== "player", "following needs a non-player actor");
+  if (command.outingVenue !== undefined)
+    memoryRequire(
+      command.agrees &&
+        !command.to &&
+        !command.trespass &&
+        !!readset.outingVenues?.length &&
+        (command.outingVenue === "*" || readset.outingVenues.includes(command.outingVenue)) &&
+        state.villagers.some((person) => person.characterId === command.who),
+      "this Villager needs a supplied Venue or an explicit ongoing outing",
+    );
   memoryRequire(
     command.to !== undefined || !!readset.sceneFollowing,
     "the saved request did not offer ongoing following",
@@ -308,13 +318,19 @@ export function applyNarrationMovementDecision(
     revision: readset.sceneRevision,
     text:
       command.who +
-      (command.to
-        ? command.agrees
-          ? " agreed to cross with the Player."
-          : " declined to cross with the Player."
-        : command.agrees
-          ? " is following the Player."
-          : " stopped following the Player."),
+      (command.outingVenue
+        ? command.outingVenue === "*"
+          ? " agreed to accompany the player on a multi-stop outing."
+          : " agreed to accompany the player to " +
+            state.venues.find((place) => place.id === command.outingVenue)!.name +
+            "."
+        : command.to
+          ? command.agrees
+            ? " agreed to cross with the Player."
+            : " declined to cross with the Player."
+          : command.agrees
+            ? " is following the Player."
+            : " stopped following the Player."),
     witnesses: [...new Set([...narrationWitnesses(sources), ...(enacted ? [actor.id] : [])])],
     movementAgreement: {
       actorId: command.who,
@@ -325,6 +341,7 @@ export function applyNarrationMovementDecision(
       segment,
       ...(command.trespass ? { trespass: true as const } : {}),
       ...(command.to === undefined ? { following: true as const } : {}),
+      ...(command.outingVenue && { outingVenue: command.outingVenue }),
     },
   };
   return receipt;

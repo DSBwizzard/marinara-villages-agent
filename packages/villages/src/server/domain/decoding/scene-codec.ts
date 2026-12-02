@@ -4,6 +4,7 @@ import type { ActiveVenue, VenueScene } from "../models/scene-model.js";
 import { asRecord, asString, asTrimmedString } from "../rules/coerce.js";
 import { conflict } from "../rules/errors.js";
 import { z } from "zod";
+import { outingPosition } from "./resident-plans-codec.js";
 
 import { sceneContinuityFields, type SceneContinuity } from "../rules/scene-continuity.js";
 import { readSceneLayout } from "../rules/scene-layout.js";
@@ -169,6 +170,17 @@ export function coerceSession(value: unknown): VenueScene {
         ? {
             sourceId: asTrimmedString(asRecord(raw.arrival).sourceId),
             offerId: asTrimmedString(asRecord(raw.arrival).offerId),
+            ...(asRecord(raw.arrival).outing !== undefined && {
+              outing: z
+                .object({
+                  from: z.string().min(1).max(200),
+                  playerName: z.string().min(1),
+                  identities: z.record(z.string(), z.string().min(1)),
+                  party: z.record(z.string().min(1).max(200), outingPosition),
+                })
+                .strict()
+                .parse(asRecord(raw.arrival).outing),
+            }),
             ...(asRecord(raw.arrival).settled === true ? { settled: true as const } : {}),
           }
         : undefined,

@@ -56,6 +56,7 @@ export type AcceptedEpisode = {
     observedBy?: string[];
     endedContacts?: string[];
     movementAgreement?: import("../rules/scene-trespass.js").MovementAgreement & { agrees: boolean; segment: number };
+    outing?: { actors: string[]; from: string; fromZone: string; venueId: string };
     movement?: {
       actorId: string;
       from: string;

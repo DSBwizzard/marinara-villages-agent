@@ -48,6 +48,7 @@ import { agendaBlocksFor } from "./agenda-week.js";
 import { assertFreshAppointmentDecision } from "./agenda-overview.js";
 import type { CapturedAgendaShape } from "./agenda-composition.js";
 import { readResidentNarrationCapture } from "../decoding/resident-narration-codec.js";
+import { residentTrip } from "./resident-trip.js";
 import { narrationAccessScopes, applyNarrationAccess, assertNarrationDecision } from "./narration-access.js";
 import { narrationResidenceContext, applyNarrationResidence } from "./narration-residence.js";
 import { narrationAppointment } from "./narration-appointment.js";
@@ -222,6 +223,12 @@ export function captureResidentNarration(
     opportunity: { ...structuredClone(opportunity), kind: opportunity.kind },
     actors,
     nativeFingerprint: nativeFingerprint(state, opportunity),
+    ...(!historical &&
+      opportunity.kind === "encounter" && {
+        outingVenues: state.venues
+          .filter((place) => place.id !== opportunity.venueId && place.zones?.some((zone) => zone.kind === "exterior"))
+          .map(({ id, name }) => ({ id, name })),
+      }),
     protectionFingerprint: "",
     ...(historical ? { historical: true as const } : {}),
     calendar: capturedSceneCalendar({ startedAt: at }, state.timeZone),
@@ -477,6 +484,7 @@ function prepareResidentNarration(
     let effect: SceneEffectResult;
     try {
       effect = readNarrationEffectHeader(raw, "command-" + ordinal);
+      if (raw && typeof raw === "object" && "type" in raw && raw.type === "venue.trip") delete effect.independent;
     } catch (error) {
       effects.push({ id: "command-" + ordinal, requires: [], failure: String(error).slice(0, 2000) });
       continue;
@@ -510,6 +518,7 @@ function prepareResidentNarration(
         command.type !== "permission.revoke" &&
         command.type !== "access.decide" &&
         command.type !== "appointment" &&
+        command.type !== "venue.trip" &&
         command.type !== "residence.request" &&
         command.type !== "residence.decide"
       )
@@ -539,7 +548,7 @@ function prepareResidentNarration(
           Math.max(...sources.map((source) => source.moment!.index)) === segment,
         "native decision must match its actual current utterance",
       );
-      assertNarrationDecision(state, command.by, communication, sources);
+      if (command.type !== "venue.trip") assertNarrationDecision(state, command.by, communication, sources);
       const receiptId = "native-" + memoryHash([episodeId, effect.id]).slice(0, 40),
         readset = {
           source: { seed: state.seed, episodeId, actors },
@@ -551,7 +560,24 @@ function prepareResidentNarration(
         },
         candidate = structuredClone(state);
       let receipt: AcceptedEpisode["commandReceipts"][number];
-      if (command.type === "appointment") {
+      if (command.type === "venue.trip") {
+        memoryRequire(
+          !capture.historical && segment === lines.length - 1 && !Object.values(receipts).some((row) => row.outing),
+          "resident travel requires the end of the current encounter",
+        );
+        receipt = residentTrip(
+          candidate,
+          command,
+          capture.opportunity.venueId,
+          capture.opportunity.zoneId,
+          capture.outingVenues?.map(({ id }) => id),
+          communication,
+          sources,
+          receiptId,
+          0,
+          acceptedAt,
+        );
+      } else if (command.type === "appointment") {
         memoryRequire(command.when, "appointment needs its stated day");
         receipt = narrationAppointment(candidate, { ...command, when: command.when }, readset, sources, receiptId);
       } else if (command.type === "residence.request" || command.type === "residence.decide")
@@ -716,7 +742,7 @@ function prepareResidentNarration(
           continuity = applyContinuityWrite(continuity, keep.write, keep.admission);
         }
         const receipt = receipts[id];
-        if (receipt?.kind === "access" && receipt.witnesses.length) {
+        if (receipt && (receipt.outing || receipt.kind === "access") && receipt.witnesses.length) {
           const evidence = bindNarrationReceipt(receipt, communication);
           continuity = applyContinuityWrite(
             continuity,

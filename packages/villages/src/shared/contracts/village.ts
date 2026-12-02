@@ -787,6 +787,13 @@ export type SceneView = {
   zoneArrivalId?: string;
   trespassReactionId?: string;
   movementCompanions?: { id: string; name: string; zoneId: string; trespass?: true }[];
+  outingVenues?: {
+    id: string;
+    name: string;
+    allowed: boolean;
+    maxCompanions: number;
+    companions: { id: string; name: string; available: boolean; reason?: string }[];
+  }[];
   doorwayContacts?: { characterId: string; playerZoneId: string }[];
   area?: "outside" | "shared" | "private" | "public";
   privateOwnerId?: string;

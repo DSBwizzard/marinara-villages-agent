@@ -274,7 +274,7 @@ export function RoomPanel({
   movementPositions?: ZoneLayout;
   movementLighting?: "day" | "night";
   onMovementTarget: (id: string, trespass?: boolean, companions?: string[]) => void;
-  onTravel?: () => void;
+  onTravel?: (outing?: { venueId: string; companions: string[] }) => void;
   currentZoneLabel: string;
 }) {
   const retrying = !!retryPending || (room.operation?.kind === "retry" && room.operation.status === "running");
@@ -1025,6 +1025,14 @@ export function RoomPanel({
         <SceneMoveDialog
           key={worldScope + ":" + room.id}
           zones={movementZones}
+          destinations={room.outingVenues}
+          onTravel={
+            onTravel &&
+            ((choice) => {
+              setActionsView(null);
+              onTravel(choice);
+            })
+          }
           positions={movementPositions}
           currentId={room.zoneId}
           venueName={room.placeName}
@@ -1219,7 +1227,7 @@ export function RoomPanel({
           role="group"
         >
           <strong aria-live="polite">{travel.label}</strong>
-          <button type="button" className={`${ELEMENT_TAG}-scene-visit`} disabled={!canSend} onClick={onTravel}>
+          <button type="button" className={`${ELEMENT_TAG}-scene-visit`} disabled={!canSend} onClick={() => onTravel()}>
             Visit <span aria-hidden="true">›</span>
           </button>
           <button type="button" aria-label="Dismiss travel offer" onClick={() => setDismissedTravelId(travel.id)}>

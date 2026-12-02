@@ -82,7 +82,17 @@ export type VenueScene = {
   openingGatheringId?: string;
   visitEvent?: "waiting" | "opening" | "place";
   /** The active pointer commits arrival. Keep the source reference until its closure is saved. */
-  arrival?: { sourceId: string; offerId: string; settled?: true };
+  arrival?: {
+    sourceId: string;
+    offerId: string;
+    settled?: true;
+    outing?: {
+      from: string;
+      playerName: string;
+      identities: Record<string, string>;
+      party: NonNullable<import("./resident-plans.js").ResidentPlans["outings"]>;
+    };
+  };
   version: 5;
   changeSequence?: number;
   villageSeed?: string;

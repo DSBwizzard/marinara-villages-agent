@@ -1,0 +1,195 @@
+// Test cases: group-venue-travel/player, group-venue-travel/residents, group-venue-travel/recovery, group-venue-travel/identity
+import assert from "node:assert/strict";
+import { runCase } from "../scripts/test-cases.mjs";
+import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
+import { venueFixture } from "./helpers/venues.fixture.js";
+import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
+import { villagePresence } from "../packages/villages/src/server/domain/rules/village-projections.js";
+import { liveSceneEncounterConflicts } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
+import { sceneLocationContext } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
+import { fixtureSceneState } from "./helpers/village-storage.fixture.js";
+import { activeOuting } from "../packages/villages/src/server/domain/rules/outing-presence.js";
+import { followingMovementParty } from "../packages/villages/src/server/domain/rules/resident-movement.js";
+
+for (const scenario of ["player", "residents", "recovery", "identity"])
+  await runCase("group-venue-travel/" + scenario, async () => {
+    const group = scenario === "residents" ? "residents" : "player";
+    const host = await packagedSceneServer({
+      configure(world) {
+        world.spontaneousEvents = false;
+        const leo = structuredClone(world.villagers[0]);
+        Object.assign(leo, { characterId: "leo", incarnation: "leo:packaged" });
+        Object.assign(leo.cardSnapshot, { id: "leo", name: "Leo" });
+        world.villagers.push(leo);
+        world.venues.push(venueFixture({ id: "orchard", name: "The Orchard", category: "public" }));
+      },
+      configureScene(scene) {
+        scene.activeIds.push("leo");
+        scene.participants.push({ ...scene.participants[0], characterId: "leo", name: "Leo" });
+        scene.sceneAttendance!.occupants.push({
+          ...scene.sceneAttendance!.occupants[0],
+          characterId: "leo",
+          name: "Leo",
+        });
+      },
+    });
+    const repository = createVillageRepository(() => host.documents as never);
+    const active = async () => {
+      const response = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json().session;
+    };
+    let calls = 0;
+    host.model.chatComplete = async (messages) => {
+      calls++;
+      const packet = messages
+        .map((row) => row.content)
+        .join("\n")
+        .match(/Travel now between Venues \[number,name,id\]: (\[\[.*?\]\])/u);
+      assert(packet, "admitted writer receives the named destinations");
+      const n = JSON.parse(packet[1]).find((row: [number, string]) => row[1] === "The Orchard")[0];
+      return {
+        content:
+          group === "player"
+            ? "[mara] [outing " + n + "]: Apples straight from the tree? Count me in."
+            : "[mara] [trip " +
+              n +
+              "]: Let's see how the harvest is coming, Leo.\n[leo] [trip " +
+              n +
+              "]: I'll bring my basket, Mara.",
+        finishReason: "stop",
+        usage: { inputTokens: 10, outputTokens: 10 },
+      };
+    };
+    try {
+      const before = await active();
+      const travel = (revision: number, companions: string[]) =>
+        host.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms",
+          payload: { travel: { sourceId: "browser", venueId: "orchard", companions }, expectedSceneRevision: revision },
+        });
+      const refused = await travel(before.sceneRevision, ["mara"]);
+      assert.equal(refused.statusCode, 409, refused.body);
+      assert.equal((await active()).id, "browser");
+      const turn = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId: "trip-proposal",
+          message:
+            group === "player"
+              ? '"Come apple picking with me, Mara?"'
+              : '"It should be a fine day for you two to pick apples."',
+          mode: "chat",
+          expectedSceneRevision: before.sceneRevision,
+        },
+      });
+      assert.equal(turn.statusCode, 200, turn.body);
+      const saved = await active();
+      assert.equal(saved.id, "browser");
+      if (group === "player") {
+        assert.equal(host.scene().movementAgreements?.find((row) => row.actorId === "mara")?.outingVenue, "orchard");
+        assert(
+          saved.lines.some((row: { content: string }) => row.content === "Apples straight from the tree? Count me in."),
+        );
+        const orchard = saved.outingVenues.find((row: { id: string }) => row.id === "orchard");
+        assert.deepEqual(
+          orchard.companions.map((p: { id: string }) => p.id),
+          ["mara"],
+        );
+        assert.equal((await travel(saved.sceneRevision, ["mara", "leo"])).statusCode, 409);
+        if (scenario === "recovery" || scenario === "identity") {
+          const update = host.documents.update;
+          let stopped = false;
+          host.documents.update = async (input) => {
+            const target =
+              scenario === "identity"
+                ? input.id === "villages-village" && input.data.residentPlans?.outings?.mara
+                : input.data?.arrival?.settled;
+            if (!stopped && target) {
+              stopped = true;
+              throw new Error("Simulated storage interruption");
+            }
+            return update(input);
+          };
+          const interrupted = await travel(saved.sceneRevision, ["mara"]);
+          assert(stopped && interrupted.statusCode >= 400, interrupted.body);
+          host.documents.update = update;
+          await repository.mutateAuthority(
+            (world) => {
+              if (scenario === "identity")
+                world.villagers.find((v) => v.characterId === "leo")!.incarnation = "leo:replacement";
+              else {
+                world.playerName = "Renamed player";
+                world.residentPlans.outings!.mara.withPlayer = false;
+              }
+            },
+            { memories: true },
+          );
+        }
+        const crossed = await travel(saved.sceneRevision, ["mara"]);
+        assert.equal(crossed.statusCode, 200, crossed.body);
+        const arrived = await active();
+        assert.equal(arrived.placeId, "orchard");
+        assert(arrived.activeIds.includes("mara"));
+        assert(!arrived.activeIds.includes("leo"));
+        const replay = await travel(saved.sceneRevision, ["mara"]);
+        assert.equal(replay.statusCode, 200, replay.body);
+        assert.equal(replay.json().session.id, arrived.id);
+      } else {
+        assert(!saved.activeIds.includes("leo") && !saved.activeIds.includes("mara"), "both left the player's Scene");
+        assert.equal(saved.placeId, "mill");
+      }
+      const world = await repository.readAuthority({ memories: true });
+      const moment = new Date();
+      const presence = villagePresence(world, moment.getUTCHours() * 60 + moment.getUTCMinutes(), moment);
+      assert.equal(presence.get("mara")?.id, "orchard");
+      assert.equal(presence.get("leo")?.id, group === "player" ? "mill" : "orchard");
+      const position = world.residentPlans.outings!.mara;
+      assert(
+        !activeOuting(
+          world,
+          world.villagers.find((row) => row.characterId === "mara")!,
+          new Date(position.until),
+        ),
+        "the next Agenda boundary releases the resident",
+      );
+      if (scenario === "recovery")
+        assert.equal(position.withPlayer, false, "recovery cannot overwrite a later world change");
+      if (scenario === "identity")
+        assert(
+          !world.episodes.records.some((e) =>
+            e.commandReceipts.some((receipt) => receipt.id.endsWith("-departure") && receipt.witnesses.includes("leo")),
+          ),
+          "replacement receives no prior departure Memory",
+        );
+      if (group === "residents") {
+        const conflicts = liveSceneEncounterConflicts(world, host.scene(), moment);
+        assert(!conflicts.has("mara") && !conflicts.has("leo"));
+        assert.deepEqual(
+          world.episodes.records
+            .at(-1)
+            ?.commandReceipts.find((r) => r.outing)
+            ?.witnesses.toSorted(),
+          ["leo", "mara"],
+        );
+      } else {
+        const arrival = await active();
+        const visiting = fixtureSceneState(host.records.get("villages-venue-visit-" + arrival.id).data, host.records);
+        const destination = world.venues.find((v) => v.id === "orchard")!;
+        const context = sceneLocationContext(visiting, destination, ["leo"]);
+        assert(!JSON.stringify(context).includes("The Mill"), "a later observer receives no origin from arrival");
+        assert(JSON.stringify(sceneLocationContext(visiting, destination, ["mara"])).includes("The Mill"));
+        const source = host.scene();
+        assert(
+          !followingMovementParty(world, world.venues[0], source, "common").moves.some((row) => row.actorId === "mara"),
+          "a named trip gives no general Zone-following authority",
+        );
+      }
+      assert.equal(calls, 1, "native movement, active reads and duplicate submits do not call the GM");
+    } finally {
+      await host.stop();
+    }
+  });

@@ -362,8 +362,14 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           movementPositions={liveVenue?.zoneLayout}
           movementLighting={lighting === "night" ? "night" : "day"}
           onMovementTarget={(zoneId, trespass) => void moveRoom(zoneId, trespass)}
-          onTravel={() => {
-            if (!room.travel || roomBusy || contactReviewPending.current || sceneLifetime.current !== room.id) return;
+          onTravel={(outing) => {
+            if (
+              (!room.travel && !outing) ||
+              roomBusy ||
+              contactReviewPending.current ||
+              sceneLifetime.current !== room.id
+            )
+              return;
             const source = room.id;
             contactReviewPending.current = true;
             setRoomBusy(true);
@@ -371,7 +377,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
             void request<{ session: SceneView }>("/rooms", {
               method: "POST",
               body: JSON.stringify({
-                travel: { sourceId: source, offerId: room.travel.id },
+                travel: { sourceId: source, ...(outing ?? { offerId: room.travel!.id }) },
                 expectedSceneRevision: room.sceneRevision ?? 0,
               }),
               signal: AbortSignal.timeout(20000),
@@ -386,7 +392,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
               })
               .catch((cause) => {
                 if (sceneLifetime.current === source)
-                  setRoomError(sceneFailure(cause, "Could not use this invitation.", "open"));
+                  setRoomError(sceneFailure(cause, "Could not travel to this Venue.", "open"));
               })
               .finally(() => {
                 if (sceneLifetime.current !== source) return;

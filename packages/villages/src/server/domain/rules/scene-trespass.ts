@@ -85,6 +85,7 @@ export type MovementAgreement = {
   zoneId: string;
   trespass?: true;
   following?: true;
+  outingVenue?: string;
 };
 export type TrespassReaction = { id: string; key: string; zoneId: string; intruders: string[]; witnesses: string[] };
 const id = z.string().min(1).max(160),
@@ -104,6 +105,7 @@ const fields = z.object({
           zoneId: id,
           trespass: z.literal(true).optional(),
           following: z.literal(true).optional(),
+          outingVenue: id.optional(),
         })
         .strict(),
     )
