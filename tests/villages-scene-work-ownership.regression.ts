@@ -372,7 +372,7 @@ for (const canonical of [false, true]) {
 // Movement's first Scene read pins its owner before subsequent Village reads.
 const residenceA = fixture("Residence A", true),
   residenceB = fixture("Residence B");
-const residence = residenceA.scope.run(() => moveVenueZone("same", "bedroom", 0));
+const residence = residenceA.scope.run(() => moveVenueZone("same", "bedroom"));
 
 await residenceA.entered.promise;
 

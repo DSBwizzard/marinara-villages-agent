@@ -1,6 +1,20 @@
 import { sceneFailureDiagnostic } from "../../../shared/contracts/scene-failure-diagnostic.js";
 
+export function movementAgreementErrorMessage(value: unknown): string | undefined {
+  const checks = sceneFailureDiagnostic(value)?.checks ?? [];
+  if (checks.some(({ code }) => code === "movement_agreement_speech"))
+    return "The game couldn’t match a movement agreement to what a Villager said to you.";
+  if (checks.some(({ code }) => code === "movement_agreement_actor"))
+    return "The game couldn’t record a movement agreement for a Villager who wasn’t with you.";
+  if (checks.some(({ code }) => code === "movement_agreement_route"))
+    return "The game couldn’t confirm the route or permission for a movement agreement.";
+  if (checks.some(({ code }) => code === "movement_agreement_rejected"))
+    return "The game couldn’t save a movement agreement.";
+}
+
 export function heldSceneErrorMessage(value: unknown): string {
+  const movement = movementAgreementErrorMessage(value);
+  if (movement) return movement;
   const checks = sceneFailureDiagnostic(value)?.checks ?? [];
   if (checks.some(({ code }) => code === "continuity_evidence_not_witnessed"))
     return "The AI reply couldn’t show that a character witnessed the event.";

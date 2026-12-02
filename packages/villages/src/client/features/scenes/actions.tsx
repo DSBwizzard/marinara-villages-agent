@@ -357,7 +357,6 @@ export function useMoveRoom(ports: {
           body: JSON.stringify({
             sessionId: room.id,
             zoneId,
-            follow: true,
             ...(trespass ? { trespass: true } : {}),
             operationId,
             expectedSceneRevision: room.sceneRevision ?? 0,
@@ -1304,7 +1303,6 @@ export function useOpenRoom(ports: {
             body: JSON.stringify({
               sessionId: room.id,
               zoneId,
-              follow: true,
               expectedSceneRevision: room.sceneRevision ?? 0,
             }),
           });
@@ -1357,7 +1355,6 @@ export function useOpenRoom(ports: {
           method: "POST",
           body: JSON.stringify({
             venueId: place.id,
-            follow: true,
             zoneId: zoneId ?? place.zones?.find((zone) => zone.kind === "exterior")?.id,
             expectedSceneRevision: room?.sceneRevision,
           }),

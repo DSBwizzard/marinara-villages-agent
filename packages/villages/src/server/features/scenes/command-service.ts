@@ -1,13 +1,7 @@
 import { openingPlayspace } from "../../domain/rules/opening-playspace.js";
 import { followingMovementParty } from "../../domain/rules/resident-movement.js";
 import { memoryHash } from "../../domain/rules/memory-integrity.js";
-import {
-  prepareMovementParty,
-  queueTrespassReaction,
-  readMovementCompanions,
-  settleTrespassReaction,
-  trespassEncounter,
-} from "../../domain/rules/scene-trespass.js";
+import { queueTrespassReaction, settleTrespassReaction, trespassEncounter } from "../../domain/rules/scene-trespass.js";
 import { recordSceneFollowup } from "../../domain/rules/activity-followup.js";
 import { WorkFailureError } from "../../domain/rules/work-failure.js";
 import { captureZoneObservation } from "../../domain/rules/zone-observation.js";
@@ -55,7 +49,6 @@ import {
   sceneAccessContext,
   sceneMoveAccompanying,
   sceneTrespassReason,
-  actorTrespassReason,
   type ContactIntent,
 } from "../../domain/rules/venue-contact.js";
 import { MAX_ZONE_VILLAGERS } from "../../domain/rules/venue-model.js";
@@ -292,20 +285,9 @@ export function createSceneCommands({
     retryOfAttemptId?: string,
     operationId?: string,
     trespass = false,
-    companions: string[] = [],
-    follow = false,
   ): Promise<VenueScene> {
     return withSceneActivation(() =>
-      moveVenueZoneInActivation(
-        sessionId,
-        zoneId,
-        expectedSceneRevision,
-        retryOfAttemptId,
-        operationId,
-        trespass,
-        readMovementCompanions(companions),
-        follow,
-      ),
+      moveVenueZoneInActivation(sessionId, zoneId, expectedSceneRevision, retryOfAttemptId, operationId, trespass),
     );
   }
   async function moveVenueZoneInActivation(
@@ -315,22 +297,16 @@ export function createSceneCommands({
     retryOfAttemptId?: string,
     operationId?: string,
     trespass = false,
-    companions: string[] = [],
-    follow = false,
   ): Promise<VenueScene> {
-    if (follow && companions.length) throw badRequest("Following uses the Scene's companions.");
-    operationId ??= `${follow ? "follow:" : ""}${trespass ? "trespass" : "move"}:${zoneId}:${expectedSceneRevision ?? (await readSession(sessionId)).sceneRevision}`;
+    operationId ??= `follow:${trespass ? "trespass" : "move"}:${zoneId}:${expectedSceneRevision ?? (await readSession(sessionId)).sceneRevision}`;
     const saved = await readSession(sessionId);
     const receipt = saved.navigationReceipts?.find((entry) => entry.id === operationId);
-    if (!receipt && saved.operation?.id !== operationId) assertTodayAgendas(await readVillageState(), villageNow());
-    if (follow && !receipt && saved.operation?.id !== operationId) await requireLiveVenueSession(sessionId);
+    if (!receipt && saved.operation?.id !== operationId) {
+      assertTodayAgendas(await readVillageState(), villageNow());
+      await requireLiveVenueSession(sessionId);
+    }
     if (receipt) {
-      if (
-        receipt.destinationZoneId !== zoneId ||
-        !!receipt.trespass !== trespass ||
-        !!receipt.follow !== follow ||
-        (!follow && JSON.stringify(receipt.companions ?? []) !== JSON.stringify(companions))
-      )
+      if (receipt.destinationZoneId !== zoneId || !!receipt.trespass !== trespass)
         throw conflict("That navigation ID belongs to a different move.");
       // A delayed retry must never move the player back after newer navigation.
       if (saved.operation?.id !== operationId || saved.operation.status === "complete") {
@@ -348,8 +324,7 @@ export function createSceneCommands({
       {
         zoneId,
         ...(trespass ? { trespass: true } : {}),
-        ...(companions.length ? { companions } : {}),
-        ...(follow ? { follow: true } : {}),
+        follow: true,
       },
       expectedSceneRevision,
       retryOfAttemptId,
@@ -358,7 +333,7 @@ export function createSceneCommands({
         return work.serializeNavigation(async () => {
           work.markMovement(sessionId);
           try {
-            return await moveVenueZoneOnce(sessionId, zoneId, trespass, companions, follow);
+            return await moveVenueZoneOnce(sessionId, zoneId, trespass);
           } finally {
             work.clearMovement(sessionId);
           }
@@ -367,13 +342,7 @@ export function createSceneCommands({
       { replay: !!receipt },
     );
   }
-  async function moveVenueZoneOnce(
-    sessionId: string,
-    zoneId: string,
-    trespass = false,
-    companions: string[] = [],
-    follow = false,
-  ): Promise<VenueScene> {
+  async function moveVenueZoneOnce(sessionId: string, zoneId: string, trespass = false): Promise<VenueScene> {
     assertVenueOwnership();
     let session = await requireLiveVenueSession(sessionId);
     if (session.visitorIntroduction) throw conflict("Finish Mari's introduction before moving to another Zone.");
@@ -384,11 +353,9 @@ export function createSceneCommands({
       await markZoneSeen(session);
       return refreshZoneParticipants(session, true);
     }
-    if (follow) {
-      const snapshot = venueOperationSnapshot<unknown>();
-      if (snapshot)
-        session = { ...(await createSceneHistory(villagesDocuments()).decode(snapshot)), operation: session.operation };
-    }
+    const snapshot = venueOperationSnapshot?.<unknown>();
+    if (snapshot)
+      session = { ...(await createSceneHistory(villagesDocuments()).decode(snapshot)), operation: session.operation };
     const blocker = narrationBlocker(session);
     if (blocker) throw conflict(blocker);
     if (session.status !== "active") throw conflict("Wait for the current scene to finish opening.");
@@ -407,35 +374,23 @@ export function createSceneCommands({
           originZoneId: zone.id,
           destinationZoneId: zone.id,
           at: villageNow().toISOString(),
-          ...(follow ? { follow: true as const } : {}),
+          follow: true,
         });
       });
     if (zoneClosed(village, venue, zone)) throw conflict("This zone is closed for Renovation.");
     const escort = trespass ? session.accompanying : sceneMoveAccompanying(session, venue, zone, village);
     const plan = (state: VillageState, current: NonNullable<typeof venue>) =>
-      follow
-        ? followingMovementParty(state, current, session, zoneId, escort)
-        : prepareMovementParty(state, current, session, zoneId, companions, escort);
+      followingMovementParty(state, current, session, zoneId, escort);
     const liveVenue = findLocation(liveVillage, venue.id);
     if (!liveVenue) throw conflict("That Place is no longer available.");
-    let party = follow ? plan(liveVillage, liveVenue) : plan(village, venue);
-    if ("path" in party && party.path && party.playerTrespass !== trespass)
+    const party = plan(liveVillage, liveVenue);
+    if (party.path && party.playerTrespass !== trespass)
       throw conflict("That crossing's access changed. Review Move again.");
-    const sharedPath = "path" in party && !party.playerTrespass && party.path;
+    const sharedPath = !party.playerTrespass && party.path;
     const accompanying = party.accompanying;
     const accessAt = sceneAccessContext(session, undefined, village.timeZone).at!;
     const trespassReason = trespass
-      ? follow
-        ? actorTrespassReason(
-            village,
-            venue,
-            zone,
-            { ...session, accompanying },
-            "player",
-            requireSceneZoneId(session),
-            accessAt,
-          )
-        : sceneTrespassReason(village, venue, zone, session, accessAt)
+      ? sceneTrespassReason(village, venue, zone, { ...session, accompanying }, accessAt)
       : undefined;
     if (trespass && !trespassReason) throw conflict("That crossing is currently unavailable.");
     if (
@@ -479,33 +434,21 @@ export function createSceneCommands({
       const liveParty = plan(state, current);
       if (JSON.stringify(liveParty) !== JSON.stringify(party))
         throw conflict("Your companions' route changed. Review Move again.");
-      party = liveParty;
       reactionsEnabled = state.spontaneousEvents === true;
       for (const member of party.moves)
-        for (const permission of "permissionIds" in member
-          ? member.permissionIds
-          : member.permissionId
-            ? [member.permissionId]
-            : [])
-          claimVisitPermission(current, permission, session.id);
+        for (const permission of member.permissionIds) claimVisitPermission(current, permission, session.id);
       if (trespass) {
         const destination = resolveVenueZone(current, zone.id);
         if (
           !destination ||
           !trespassReason ||
           !contactNeighbors(current, requireSceneZoneId(session)).includes(destination.id) ||
-          sceneTrespassReason(
-            state,
-            current,
-            destination,
-            follow ? { ...session, accompanying } : session,
-            accessAt,
-          ) !== trespassReason
+          sceneTrespassReason(state, current, destination, { ...session, accompanying }, accessAt) !== trespassReason
         )
           throw conflict("That crossing is currently unavailable.");
         return;
       }
-      if (sharedPath && "playerPermissionIds" in party) {
+      if (sharedPath) {
         for (const permission of party.playerPermissionIds) claimVisitPermission(current, permission, session.id);
       } else {
         const permission = liveSceneMovePermission(
@@ -527,24 +470,16 @@ export function createSceneCommands({
             : "waiting"
           : undefined;
     });
-    if (
-      !trespass ||
-      party.moves.some((member) => member.permissionId || ("permissionIds" in member && member.permissionIds.length))
-    )
+    if (!trespass || party.moves.some((member) => member.permissionIds.length))
       await changeSceneVenues(session, (state) => {
         const captured = findLocation(state, venue.id)!;
         if (!trespass) {
-          if (sharedPath && "playerPermissionIds" in party)
+          if (sharedPath)
             for (const permission of party.playerPermissionIds) claimVisitPermission(captured, permission, session.id);
           else claimVisitPermission(captured, decision.permissionId, session.id);
         }
         for (const member of party.moves)
-          for (const permission of "permissionIds" in member
-            ? member.permissionIds
-            : member.permissionId
-              ? [member.permissionId]
-              : [])
-            claimVisitPermission(captured, permission, session.id);
+          for (const permission of member.permissionIds) claimVisitPermission(captured, permission, session.id);
       });
     const moved = await changeSession(sessionId, (state) => {
       if (state.navigationReceipts?.some((entry) => entry.id === operationId)) return;
@@ -558,11 +493,8 @@ export function createSceneCommands({
         at,
         ...(trespass ? { trespass: true as const } : {}),
         ...(sharedPath ? { path: sharedPath } : {}),
-        ...(follow
-          ? { follow: true as const, companions: party.moves.map((row) => row.actorId) }
-          : companions.length
-            ? { companions }
-            : {}),
+        follow: true,
+        companions: party.moves.map((row) => row.actorId),
       });
       state.enteredFromZoneId = state.zoneId;
       state.zoneId = zone.id;
@@ -669,14 +601,9 @@ export function createSceneCommands({
         .catch(() => {});
     });
   }
-  function enterVenue(
-    placeId: string,
-    requestedZoneId?: string,
-    expectedSceneRevision?: number,
-    follow = false,
-  ): Promise<VenueScene> {
+  function enterVenue(placeId: string, requestedZoneId?: string, expectedSceneRevision?: number): Promise<VenueScene> {
     return withSceneActivation(() =>
-      serializedNavigation(() => enterVenueOnce(placeId, requestedZoneId, expectedSceneRevision, undefined, follow)),
+      serializedNavigation(() => enterVenueOnce(placeId, requestedZoneId, expectedSceneRevision)),
     );
   }
   function travelVenue(sourceId: string, offerId: string, expectedRevision: number): Promise<VenueScene> {
@@ -752,7 +679,6 @@ export function createSceneCommands({
     requestedZoneId?: string,
     expectedSceneRevision?: number,
     travel?: { source: VenueScene; offerId: string; grantId: string; village: VillageState },
-    follow = false,
   ): Promise<VenueScene> {
     const pointer = await readActive();
     if (pointer.sessionId && hasVenueOperation(pointer.sessionId))
@@ -814,12 +740,12 @@ export function createSceneCommands({
         throw venueRefusal("SCENE_STALE", "Refresh this Scene before moving to another Zone.");
       return coordinateVenue(
         existing.id,
-        `${follow ? "follow:" : ""}move:${zone.id}:${expectedSceneRevision}`,
+        `follow:move:${zone.id}:${expectedSceneRevision}`,
         "move",
-        { zoneId: zone.id, ...(follow ? { follow: true } : {}) },
+        { zoneId: zone.id, follow: true },
         expectedSceneRevision,
         undefined,
-        () => moveVenueZoneOnce(existing.id, zone.id, false, [], follow),
+        () => moveVenueZoneOnce(existing.id, zone.id),
       );
     }
     if (!travel && visitorIntroductionDue(village, now)) {
@@ -1765,7 +1691,8 @@ export function createSceneCommands({
   }
   async function recoverVenueSceneWork(sceneIds?: readonly string[]) {
     await recoverVenueOperations(async (id, operation) => {
-      if (operation.kind === "move")
+      if (operation.kind === "move") {
+        if (operation.input.follow !== true) return cancelVenueOperation(id, operation);
         return coordinateVenue(
           id,
           operation.id,
@@ -1773,16 +1700,10 @@ export function createSceneCommands({
           operation.input,
           undefined,
           undefined,
-          () =>
-            moveVenueZoneOnce(
-              id,
-              String(operation.input.zoneId),
-              operation.input.trespass === true,
-              readMovementCompanions(operation.input.companions),
-              operation.input.follow === true,
-            ),
+          () => moveVenueZoneOnce(id, String(operation.input.zoneId), operation.input.trespass === true),
           { recovery: true },
         );
+      }
       if (operation.kind === "retry") return cancelVenueOperation(id, operation);
       if (operation.kind === "turn") {
         assertSceneTurnMode(operation.input.mode);

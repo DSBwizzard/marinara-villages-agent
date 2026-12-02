@@ -18,7 +18,6 @@ import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-
 import { applyAcceptedSceneDelta } from "../packages/villages/src/server/domain/rules/scene-delta.js";
 import { accessExits } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import {
-  prepareMovementParty,
   queueTrespassReaction,
   settleTrespassReaction,
 } from "../packages/villages/src/server/domain/rules/scene-trespass.js";
@@ -511,11 +510,14 @@ for (const consent of ["yes", "request-only", "other-speaker", "private", "withd
   const cold = coerceSession(JSON.parse(JSON.stringify(f.scene)));
   const publicView = publicSceneAuthority(cold);
   assert.equal(publicView.movementCompanions[0].id, "a");
-  const party = prepareMovementParty(f.state, f.venue, cold, "garden", ["a"]);
+  const party = followingMovementParty(f.state, f.venue, cold, "garden");
   assert.deepEqual(party.moves[0].trespass, { actorId: "a", zoneId: "garden", reason: "permission-required" });
-  assert.throws(() => prepareMovementParty(f.state, f.venue, cold, "garden", ["b"]), /agreement/);
+  assert.deepEqual(
+    party.moves.map(({ actorId }) => actorId),
+    ["a"],
+  );
   cold.accompanying = [{ characterId: "a", zoneId: "exterior" }];
-  assert.throws(() => prepareMovementParty(f.state, f.venue, cold, "garden", ["a"]), /agreement/);
+  assert.deepEqual(followingMovementParty(f.state, f.venue, cold, "garden").moves, []);
 }
 {
   const f = nativeFixture();
@@ -787,7 +789,7 @@ for (const scenario of [
     await host.stop();
   }
 }
-for (const select of [true, false]) {
+{
   const host = await packagedSceneServer({
     configure(world) {
       world.spontaneousEvents = false;
@@ -811,31 +813,9 @@ for (const select of [true, false]) {
   let calls = 0;
   host.model.chatComplete = async (messages) => {
     calls++;
-    assert.match(JSON.stringify(messages), /move\.decide/);
+    assert.match(JSON.stringify(messages), /\[follow zone-id\]/);
     return {
-      content: JSON.stringify({
-        segments: [
-          {
-            id: "answer",
-            kind: "dialogue",
-            speakerId: "mara",
-            text: "I'll cross into the Common without permission with you.",
-            requires: ["agreement"],
-          },
-        ],
-        commands: [
-          {
-            id: "agreement",
-            type: "move.decide",
-            who: "mara",
-            to: "common",
-            agrees: true,
-            trespass: true,
-            at: "answer",
-            source: [{ segment: "answer" }],
-          },
-        ],
-      }),
+      content: "[mara] [follow common] [trespass]: I'll cross into the Common without permission with you.",
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -857,7 +837,6 @@ for (const select of [true, false]) {
     const crossing = {
       sessionId: scene.id,
       zoneId: "common",
-      companions: select ? ["mara"] : [],
       operationId: "group-crossing",
       expectedSceneRevision: scene.sceneRevision,
     };
@@ -867,20 +846,17 @@ for (const select of [true, false]) {
     assert.equal(scene.zoneId, "common");
     assert.notEqual(scene.trespassing, true);
     const saved = host.scene();
-    assert.equal(saved.accompanying?.find((row) => row.characterId === "mara")?.zoneId, select ? "common" : "exterior");
-    assert.deepEqual(
-      saved.actorTrespasses ?? [],
-      select ? [{ actorId: "mara", zoneId: "common", reason: "permission-required" }] : [],
-    );
+    assert.equal(saved.accompanying?.find((row) => row.characterId === "mara")?.zoneId, "common");
+    assert.deepEqual(saved.actorTrespasses, [{ actorId: "mara", zoneId: "common", reason: "permission-required" }]);
     assert.equal(calls, 1, "Crossing uses the existing spoken agreement without another model call");
     response = await post("/rooms/zone", { ...crossing, expectedSceneRevision: scene.sceneRevision });
     assert.equal(response.statusCode, 200, response.body);
     response = await post("/rooms/zone", {
       ...crossing,
-      companions: select ? [] : ["mara"],
+      trespass: true,
       expectedSceneRevision: response.json().session.sceneRevision,
     });
-    assert.ok(response.statusCode >= 400, "The same move ID cannot replay with a different party");
+    assert.equal(response.statusCode, 409, "The same move ID cannot replay with a different crossing mode");
   } finally {
     await host.stop();
   }
