@@ -192,7 +192,10 @@ export const EXPLORATION_STYLES = `
 }
 .${P}-home-full[data-mobile="true"] .${P}-room { margin:0; padding:0 0 var(--villages-exploration-inset,0px); box-sizing:border-box; flex-direction:column; }
 .${P}-home-full[data-mobile="true"] .${P}-home-map-viewport { width:100%; height:auto; min-height:0; flex:1 1 0; }
-.${P}-home-full[data-mobile="true"] .${P}-map-label { max-width:140px; }
+.${P}-home-full[data-mobile="true"] .${P}-map-label {
+  box-sizing:border-box; max-width:140px;
+  transform:translateX(clamp(calc(6px - var(--pin-left) + 50%),0px,calc(var(--pin-right) - 6px - 50%)));
+}
 .${P}-home-full[data-mobile="true"] .${P}-explore-nav { position:relative; z-index:9; transform:translateY(calc(-1 * var(--villages-exploration-inset,0px))); }
 
 @container (min-width:705px) and (max-width:1000px) {

@@ -182,6 +182,27 @@ await withBrowser(browser, async () => {
       await weather.press("Escape");
       await expect(bar.getByText("Light rain", { exact: true })).toBeHidden();
       await expect(weather).toBeFocused();
+
+      const imageBounds = await mapImage("Maple House").boundingBox();
+      assert(imageBounds);
+      for (const [index, x] of [
+        [0, art.x + 7],
+        [1, art.x + art.width - 7],
+      ]) {
+        state.settings.venues[index].presentation = {
+          ...housePresentation,
+          x: (x - imageBounds.x) / imageBounds.width,
+          y: (art.y + art.height / 2 - imageBounds.y) / imageBounds.height,
+        };
+      }
+      await mount();
+      for (const name of ["Lobby", "Corner Café"]) {
+        const label = home.locator("." + P + "-map-label").filter({ hasText: name });
+        await expect(label).toBeInViewport({ ratio: 1 });
+      }
+      state.settings.venues[0].presentation = housePresentation;
+      state.settings.venues[1].presentation = streetPresentation;
+      await mount();
     }
     await expect(page.getByRole("button", { name: "Mailbox, unread mail", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /Lore activity/ })).toHaveCount(0);
