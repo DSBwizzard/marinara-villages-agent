@@ -317,6 +317,8 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
         !Number.isInteger(request.body.expectedAttempt)
       )
         throw badRequest("Choose a background job to retry.");
+      if (Object.hasOwn(request.body, "startingHistoryReview"))
+        throw badRequest("Use the saved starting-history review action.");
       const job = (await backgroundWorkSummaries()).find((row) => row.id === request.body!.id);
       if (job?.kind === "personal-mail") throw badRequest("Retry letter processing from the Mailbox.");
       if (job && (job.kind === "agenda" || job.kind === "wish" || job.id === FOUNDING_AGENDA_SLOT)) {
@@ -335,11 +337,42 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
         request.body.expectedAttempt as number,
         request.body.actionId,
         request.body.expectedInstanceId,
-        request.body.startingHistoryReview,
       );
       return await buildVillageSnapshot();
     } catch (error) {
       return fail(reply, error, "retrying village background work");
+    }
+  });
+  app.post<{
+    Body: {
+      id: string;
+      expectedAttempt: number;
+      actionId: string;
+      expectedInstanceId: string;
+      startingHistoryReview: unknown;
+    };
+  }>("/background/review-starting-history", async (request, reply) => {
+    try {
+      const body = request.body;
+      if (
+        !body ||
+        !body.startingHistoryReview ||
+        typeof body.id !== "string" ||
+        typeof body.actionId !== "string" ||
+        typeof body.expectedInstanceId !== "string" ||
+        !Number.isInteger(body.expectedAttempt)
+      )
+        throw badRequest("Choose a saved starting-history response and review each note.");
+      await retryBackgroundJob(
+        body.id,
+        body.expectedAttempt,
+        body.actionId,
+        body.expectedInstanceId,
+        body.startingHistoryReview,
+      );
+      return await buildVillageSnapshot();
+    } catch (error) {
+      return fail(reply, error, "reviewing saved starting history");
     }
   });
 }
