@@ -198,6 +198,40 @@ await runCase("scene-text/inline-aside", () => {
     ],
   };
   const decisionReply = (text: string) => decodeTaggedSceneReply(text, choices);
+  const currentDecision = (text: string) => decodeTaggedSceneReply(text, { ...choices, normalizedSceneHeaders: true });
+  for (const option of ["grant-entry 3", "grant-entry 3 escort", "follow 1", "follow 1 gesture"]) {
+    assert.deepEqual(currentDecision(`[reserved] [${option}]: My answer.`), currentDecision(`[${option}]: My answer.`));
+  }
+  for (const invalid of [
+    "[outgoing] [grant-entry 3]",
+    "[unknown] [follow 1]",
+    "[player] [follow 1]",
+    "[reserved] [grant-entry 1]",
+    "[reserved] [follow 99]",
+    "[reserved] [follow 1] [whisper outgoing]",
+    "[reserved] [grant-entry 3 gesture]",
+  ])
+    assert.equal(currentDecision(invalid + ": My answer.").value, null, invalid);
+  const sign = "The sign hangs from the door frame.";
+  const decision = currentDecision(
+    "Narration: The shop light flickers.\n\n" + sign + "\n[reserved] [grant-entry 3]: Come through.",
+  );
+  assert(decision.value);
+  assert.equal((decision.value.segments as { text: string }[])[0].text, "The shop light flickers.\n\n" + sign);
+  assert.deepEqual(decision.value.visit, { segment: "beat-2", option: 1, escort: false });
+  assert.equal(currentDecision('Narration: The room is still.\nStranger: "Come in."').value, null);
+  for (const tail of ["\u200BPrivate: A concealed label.", '\u2060"Spoken in secret."', "\u200B[absent]: A voice."]) {
+    assert.equal(currentDecision("Narration: The room is still.\n" + tail).value, null);
+  }
+  assert.equal(
+    (currentDecision("Narration: The room is still.\nThe clock reads 17:30.").value?.segments as { text: string }[])[0]
+      .text,
+    "The room is still.\n\nThe clock reads 17:30.",
+  );
+  assert.deepEqual(
+    currentDecision("[!reserved] [grant-entry 3]: My answer."),
+    currentDecision("[grant-entry 3]: My answer."),
+  );
   for (const header of ["enter 1:", "[enter 0]:", "[enter tomorrow]:", "[enter 1] [shout]:", "[enter 1:"]) {
     const result = decodeTaggedSceneReply(header + " A boot scuffs the threshold.\n[reserved]: Hello.", {
       ...choices,

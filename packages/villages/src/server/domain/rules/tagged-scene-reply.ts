@@ -77,21 +77,24 @@ function plainNarration(
   speakerOrControl: (label: string) => boolean,
 ): { narration?: Beat[]; issue?: SceneReplyIssue } {
   // A damaged control or JSON reply cannot fall back to prose.
-  const normalized = content.normalize("NFKC");
+  const normalized = content.normalize("NFKC").replace(/\p{Cf}/gu, "");
   const structured = relaxed ? /^\s*[\[<]|[{}]|\[\s*["'\[“‘]|\x60\x60\x60/mu : /[\[\]{}<>\x60]/u;
   if (structured.test(normalized)) return { issue: "structured_reply" };
   const paragraphs: string[] = [];
   for (const paragraph of content.trim().split(/\r?\n(?:[^\S\r\n]*\r?\n)+/u)) {
     const text = paragraph.trim();
     // Keep clear narration before an unverified speech paragraph. Its entire tail stays hidden.
-    if (quotedSpeakerHeader.test(text) || /^["“'‘]/u.test(text.normalize("NFKC"))) {
+    const visibleText = text
+      .normalize("NFKC")
+      .replace(/\p{Cf}/gu, "")
+      .trimStart();
+    if (quotedSpeakerHeader.test(visibleText) || /^["“'‘]/u.test(visibleText)) {
       if (!paragraphs.length) return { issue: "structured_reply" };
       break;
     }
     if (
-      text.split(/\r?\n/u).some((line) => {
+      visibleText.split(/\r?\n/u).some((line) => {
         const syntax = line
-          .normalize("NFKC")
           .replace(/^(?:[-+*]|\d+[.)])\s+/u, "")
           .replace(/[*_~]/gu, "")
           .trim();
@@ -101,7 +104,7 @@ function plainNarration(
             (/^[\[<{]|^\x60\x60\x60/u.test(syntax) ||
               [...syntax.matchAll(/\[([^\]\r\n]{1,100})\]/gu)].some((match) => speakerOrControl(match[1])) ||
               (syntax.includes(":") && speakerOrControl(syntax.slice(0, syntax.indexOf(":")))))) ||
-          (!relaxed && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'’()-]{0,55}:/u.test(syntax))
+          (!relaxed && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'’()-]{0,55}:/u.test(syntax.replace(/(?<=\d):(?=\d)/gu, " ")))
         );
       })
     )
@@ -210,6 +213,7 @@ export function decodeTaggedSceneReply(
   };
   let visit: { segment: string; option: number; escort: boolean } | undefined;
   let anchor: Beat | undefined;
+  let ongoingNarration: Beat | undefined;
   let actionAnchor: Beat | undefined;
   let crossingAnchor: Beat | undefined;
   let marked = false;
@@ -252,6 +256,8 @@ export function decodeTaggedSceneReply(
   if (!lines) return { value: null, issue: "structured_reply" };
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
+    const previousNarration = ongoingNarration;
+    ongoingNarration = undefined;
     if (line.startsWith("```")) break;
     const pendingCrossing =
       readset.groundedEntrance && anchor && anchor === crossingAnchor && !anchor.text ? anchor : undefined;
@@ -260,6 +266,30 @@ export function decodeTaggedSceneReply(
         ? line.replace(/^(\[enter [1-9]\d?\])[ \t]+(?=[^\s\[:])/iu, "$1: ")
         : line;
     const taggedHeader = /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(headerLine);
+    if (readset.normalizedSceneHeaders && readset.namedSpeechActions && taggedHeader?.[2] && taggedHeader[3]) {
+      const tags = [...taggedHeader[3].matchAll(/\[([^\]]+)\]/gu)].map((match) => match[1]);
+      const decision = tags.find((tag) => namedActionPrefix.test(tag));
+      if (decision) {
+        const numbered = numberedDecision.exec(decision);
+        const choice = numbered && readset.sceneSpeechActions?.[Number(numbered[2]) - 1];
+        const markedAuthor = taggedHeader[2].startsWith("!");
+        const author = markedAuthor ? taggedHeader[2].slice(1) : taggedHeader[2];
+        const authorId = speakers.has(author) ? author : resolveAlias(author)?.id;
+        if (
+          !choice ||
+          tags.length !== 1 ||
+          author === "player" ||
+          reservedControl(author) ||
+          !authorId ||
+          !speakers.has(authorId) ||
+          choice.actorId !== authorId ||
+          (markedAuthor && numbered[3]?.toLowerCase() === "gesture")
+        )
+          return { value: null, issue: "invalid_action_option" };
+        taggedHeader[2] = decision;
+        taggedHeader[3] = "";
+      }
+    }
     if (authoredDecisions && taggedHeader?.[2]?.toLowerCase() === "command" && !taggedHeader[3]) {
       const data = taggedHeader[4];
       const record = modelJsonWithinBounds(data) ? parseSceneObject(data) : null;
@@ -349,6 +379,15 @@ export function decodeTaggedSceneReply(
       if (malformed === "action") issue = "invalid_action_option";
       if (authoredDecisions && readset.normalizedSceneHeaders && line.startsWith("["))
         return { value: null, issue: "invalid_dialogue_tag" };
+      if (previousNarration) {
+        const plain = plainNarration(line, false, () => false);
+        if (!plain.narration?.length) return { value: null, issue: plain.issue ?? "structured_reply" };
+        const continued = previousNarration.text + "\n\n" + line;
+        if (continued.length > NARRATION_SEGMENT_CHARACTERS) return { value: null, issue: "reply_limits" };
+        previousNarration.text = continued;
+        ongoingNarration = previousNarration;
+        continue;
+      }
       if (pendingCrossing) break;
       anchor = undefined;
       continue;
@@ -797,6 +836,14 @@ export function decodeTaggedSceneReply(
       const prose = handles.length ? text.replace(privateNpcHandle, "").trim() : text;
       if (!prose && !emptyAnchor) continue;
       anchor = { id, kind: "narration", text: prose, requires: requirements, ...(actors.length ? { actors } : {}) };
+      if (
+        readset.normalizedSceneHeaders &&
+        narration === "" &&
+        !actors.length &&
+        !handles.length &&
+        !requirements.length
+      )
+        ongoingNarration = anchor;
       if (nativeAnchor) nativeAnchors.add(anchor);
     } else {
       const token = markedSpeaker ? speaker.slice(1) : speaker;
