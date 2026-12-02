@@ -518,7 +518,8 @@ for (const scenario of [
         assert.equal(source.status, "active");
         assert.equal(calls, 1);
         assert.equal(source.latestTurn.published, false);
-        assert.equal(host.scene().submissions[0].acceptance.status, "held");
+        assert.equal(source.operation.stage, "draft");
+        assert.equal(host.scene().submissions[0].acceptance.status, "abandoned");
         assert(!recovered.body.includes("The crossing didn't go through."));
         assert(!host.scene().navigationReceipts?.length);
         assert(!recovered.body.includes("You step out of the Mill."));
@@ -1171,9 +1172,8 @@ await runCase("scene-travel/permission-across-doorway", async () => {
     assert(!unseen.body.includes("rests her shoulder"));
     const world = () => createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
     assert(!(await world()).venues[0].access!.permissions.some((p) => p.zoneId === "back-room"));
-    const op = (
-      await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/operations/impossible-gesture" })
-    ).json().operation;
+    const op = (await active()).json().session.operation;
+    assert.equal(op.stage, "draft");
     const heard = await send("heard-through-door", words, op);
     assert.equal(heard.statusCode, 200, heard.body);
     assert(

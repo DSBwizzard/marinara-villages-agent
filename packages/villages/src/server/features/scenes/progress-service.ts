@@ -301,7 +301,7 @@ export function createSceneProgress({
             state,
           );
         });
-      if ((marker || turn.mode === "chat") && accepted?.held)
+      if (marker && accepted?.held)
         throw sceneReplyFailure(turn, "The reply could not be saved.", {
           reasons: accepted.rejected.map(({ reason }) => reason),
         });

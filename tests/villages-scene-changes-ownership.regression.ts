@@ -245,8 +245,11 @@ for (const [reason, code, field = "source"] of [
   const details = await f.service.readSceneErrorDetails("same");
   assert.equal(details.errors.length, 2);
   const heldDetails = details.errors.find((row) => row.id === page.unresolved[0].diagnosticId)!;
-  assert.match(heldDetails.details, /precise saved rejection/);
-  assert.doesNotMatch(JSON.stringify(details), /exact private submission|Held notice/);
+  assert.equal(JSON.parse(heldDetails.details).diagnostic.checks[0].code, "invalid_format");
+  assert.doesNotMatch(
+    JSON.stringify(details),
+    /exact private submission|precise saved rejection|private-effect-id|Held notice/,
+  );
   assert.deepEqual([f.scene, f.world], before, "Feed and diagnostics reads never replay or mutate");
   await assert.rejects(f.service.dismissSceneNotice("same", "unpublished"), /unavailable/);
   assert(!f.calls.includes("mutate"));
@@ -397,7 +400,10 @@ for (const [pause, action] of [
   first.gate.resolve();
   const result = await pending;
   if ("changes" in result) assert.equal(result.notices[0].text, "A first notice");
-  if ("errors" in result) assert.match(result.errors[0].details, /A precise saved rejection/);
+  if ("errors" in result) {
+    assert.equal(JSON.parse(result.errors[0].details).submissionId, "held");
+    assert.doesNotMatch(result.errors[0].details, /precise saved rejection/);
+  }
   if ("dismissed" in result) assert.deepEqual(first.world.dismissedNoticeIds, ["first:notice"]);
   assert(first.owners.every((owner) => owner === a));
   assert(second.owners.every((owner) => owner === b));

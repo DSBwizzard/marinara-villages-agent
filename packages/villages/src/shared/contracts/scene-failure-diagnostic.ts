@@ -18,6 +18,7 @@ const validationCodes = new Set([
   "action_outcome_not_observed",
   "private_input_not_evidence",
   "continuity_actor_not_admitted",
+  "scene_actor_changed",
   "room_target_in_actor_memory",
   "room_outcome_unverified",
   "missing_continuity_text",
