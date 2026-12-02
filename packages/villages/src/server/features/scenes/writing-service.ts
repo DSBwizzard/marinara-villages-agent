@@ -521,7 +521,7 @@ export function createSceneWriting({
         tagged ? SCENE_KEEP_SOURCES : "",
         decisionBeats
           ? OBSERVED_MEMORY_DIRECTION +
-            " For a new private relationship change, owner is the only knower. Put the other person in about. Omit for when recording a change alone. Cite the words the owner heard or the action they saw." +
+            " Omit for on a private score. Only its owner remembers." +
             " An existing private Memory becomes known to another person only through fresh evidence available to them. Choose each settled change and its exact terms before writing the deciding line. Put the line on its decision beat. Check both directions before sending: each settled agreement or disclosure has its matching decision, and each decision has words that actually express those terms. Use the refusal or withdrawal decision when ending an existing offer. A guess, question or unmet condition creates no new agreement."
           : "",
         scene.visitorIntroduction
