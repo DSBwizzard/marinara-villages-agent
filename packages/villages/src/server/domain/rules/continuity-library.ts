@@ -73,7 +73,9 @@ export function continuityContextRevision(state: VillageState, actorId: string) 
 
 export function continuityPreparationContext(state: VillageState, actorId: string, at: string) {
   const holder = continuityActor(state, actorId);
-  const rows = holder ? generationActorViews(state.continuity, state.episodes, [holder], at, state.worldPlaces.npcs) : [];
+  const rows = holder
+    ? generationActorViews(state.continuity, state.episodes, [holder], at, state.worldPlaces.npcs)
+    : [];
   const wishes = rows.filter(
     (row) => row.owner?.id === actorId && row.version.class === "desire" && !row.version.parentId,
   );
@@ -190,7 +192,15 @@ function projections(
       sources: protection?.repair ? [] : original.sources.map((source) => actorContinuityEvidence(source, holder.id)),
     };
     const npcOwner = !!record.owner && Object.hasOwn(state.worldPlaces.npcs, record.owner.id);
-    if (!inspection && npcOwner && record.owner?.id !== holder.id && !protection?.repair && !version.administrative && isNpcMotiveFacet(state.continuity, version.parentId)) return [];
+    if (
+      !inspection &&
+      npcOwner &&
+      record.owner?.id !== holder.id &&
+      !protection?.repair &&
+      !version.administrative &&
+      isNpcMotiveFacet(state.continuity, version.parentId)
+    )
+      return [];
     const kind = npcMemoryClass(version.class, npcOwner, record.owner?.id === holder.id);
     const witnessed =
       npcOwner && kind === "experience" && kind !== version.class && !protection?.repair && !version.administrative;
