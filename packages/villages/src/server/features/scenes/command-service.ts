@@ -31,7 +31,12 @@ import {
   gatheringCast,
   matchesOpeningGathering,
 } from "../../domain/rules/opening-project.js";
-import { captureSceneAttendance, sameSceneRoutine, sceneZoneOccupants } from "../../domain/rules/scene-attendance.js";
+import {
+  captureSceneAttendance,
+  departureWitnesses,
+  sameSceneRoutine,
+  sceneZoneOccupants,
+} from "../../domain/rules/scene-attendance.js";
 import { assertTodayAgendas } from "../../domain/rules/weekly-agenda.js";
 import { movedAttentionContacts } from "../../domain/rules/scene-attention.js";
 import { sceneContinuityView, cloneSceneFacts, captureSceneContinuity } from "../../domain/rules/scene-continuity.js";
@@ -1088,6 +1093,7 @@ export function createSceneCommands({
             : "waiting";
       });
     }
+    const departing = travel?.outing ? departureWitnesses(village, travel.source, entryAt) : [];
     const session: VenueScene = {
       openingGatheringId: gathering ? village.opening!.id : undefined,
       visitEvent,
@@ -1098,9 +1104,10 @@ export function createSceneCommands({
           outing: {
             from: travel.source.placeName,
             playerName: village.playerName || village.playerPersonaName || "The player",
+            departureWitnesses: departing,
             identities: Object.fromEntries(
               [
-                ...new Set(["player", ...travel.source.activeIds, ...participants.map((person) => person.characterId)]),
+                ...new Set(["player", ...travelers, ...departing, ...participants.map((person) => person.characterId)]),
               ].flatMap((id) => {
                 const actor = continuityActor(village, id);
                 return actor ? [[id, actor.incarnation]] : [];

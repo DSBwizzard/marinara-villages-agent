@@ -90,6 +90,7 @@ export type VenueScene = {
       from: string;
       playerName: string;
       identities: Record<string, string>;
+      departureWitnesses: string[];
       party: NonNullable<import("./resident-plans.js").ResidentPlans["outings"]>;
     };
   };

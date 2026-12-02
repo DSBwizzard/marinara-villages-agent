@@ -1,4 +1,4 @@
-// Test cases: group-venue-travel/player, group-venue-travel/residents, group-venue-travel/recovery, group-venue-travel/identity
+// Test cases: group-venue-travel/player, group-venue-travel/residents, group-venue-travel/recovery, group-venue-travel/identity, group-venue-travel/bystander, group-venue-travel/blocked
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -11,9 +11,9 @@ import { fixtureSceneState } from "./helpers/village-storage.fixture.js";
 import { activeOuting } from "../packages/villages/src/server/domain/rules/outing-presence.js";
 import { followingMovementParty } from "../packages/villages/src/server/domain/rules/resident-movement.js";
 
-for (const scenario of ["player", "residents", "recovery", "identity"])
+for (const scenario of ["player", "residents", "recovery", "identity", "bystander", "blocked"])
   await runCase("group-venue-travel/" + scenario, async () => {
-    const group = scenario === "residents" ? "residents" : "player";
+    const group = scenario === "residents" || scenario === "blocked" ? "residents" : "player";
     const host = await packagedSceneServer({
       configure(world) {
         world.spontaneousEvents = false;
@@ -23,7 +23,9 @@ for (const scenario of ["player", "residents", "recovery", "identity"])
         world.villagers.push(leo);
         world.venues.push(venueFixture({ id: "orchard", name: "The Orchard", category: "public" }));
       },
-      configureScene(scene) {
+      configureScene(scene, state) {
+        if (scenario === "blocked")
+          for (const block of state.villagers[1].agenda!.activeDay!.blocks) block.essential = true;
         scene.activeIds.push("leo");
         scene.participants.push({ ...scene.participants[0], characterId: "leo", name: "Leo" });
         scene.sceneAttendance!.occupants.push({
@@ -56,7 +58,7 @@ for (const scenario of ["player", "residents", "recovery", "identity"])
               n +
               "]: Let's see how the harvest is coming, Leo.\n[leo] [trip " +
               n +
-              "]: I'll bring my basket, Mara.",
+              "]: I'll bring my basket, Mara.\nNarration: They disappear through the entrance together.",
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
       };
@@ -86,6 +88,13 @@ for (const scenario of ["player", "residents", "recovery", "identity"])
           expectedSceneRevision: before.sceneRevision,
         },
       });
+      if (scenario === "blocked") {
+        assert(!host.scene().lines.some((line) => line.content.includes("disappear")));
+        assert(!host.scene().submissions.some((row) => row.acceptance.status === "applied"));
+        assert(!(await repository.readAuthority()).residentPlans.outings);
+        assert.equal(calls, 1);
+        return;
+      }
       assert.equal(turn.statusCode, 200, turn.body);
       const saved = await active();
       assert.equal(saved.id, "browser");
@@ -100,6 +109,13 @@ for (const scenario of ["player", "residents", "recovery", "identity"])
           ["mara"],
         );
         assert.equal((await travel(saved.sceneRevision, ["mara", "leo"])).statusCode, 409);
+        if (scenario === "bystander") {
+          await repository.mutateAuthority((state) => {
+            const agenda = state.villagers.find((v) => v.characterId === "leo")!.agenda!;
+            for (const block of agenda.activeDay!.blocks)
+              Object.assign(block, { venueId: "orchard", zoneId: "exterior" });
+          });
+        }
         if (scenario === "recovery" || scenario === "identity") {
           const update = host.documents.update;
           let stopped = false;
@@ -134,7 +150,7 @@ for (const scenario of ["player", "residents", "recovery", "identity"])
         const arrived = await active();
         assert.equal(arrived.placeId, "orchard");
         assert(arrived.activeIds.includes("mara"));
-        assert(!arrived.activeIds.includes("leo"));
+        assert.equal(arrived.activeIds.includes("leo"), scenario === "bystander");
         const replay = await travel(saved.sceneRevision, ["mara"]);
         assert.equal(replay.statusCode, 200, replay.body);
         assert.equal(replay.json().session.id, arrived.id);
@@ -146,7 +162,12 @@ for (const scenario of ["player", "residents", "recovery", "identity"])
       const moment = new Date();
       const presence = villagePresence(world, moment.getUTCHours() * 60 + moment.getUTCMinutes(), moment);
       assert.equal(presence.get("mara")?.id, "orchard");
-      assert.equal(presence.get("leo")?.id, group === "player" ? "mill" : "orchard");
+      assert.equal(presence.get("leo")?.id, group === "player" && scenario !== "bystander" ? "mill" : "orchard");
+      if (scenario === "bystander") {
+        const events = world.episodes.records.flatMap((e) => e.commandReceipts);
+        assert(events.some((r) => r.id.endsWith("-arrival") && r.witnesses.includes("leo")));
+        assert(!events.some((r) => r.id.endsWith("-departure") && r.witnesses.includes("leo")));
+      }
       const position = world.residentPlans.outings!.mara;
       assert(
         !activeOuting(
@@ -182,6 +203,9 @@ for (const scenario of ["player", "residents", "recovery", "identity"])
         const context = sceneLocationContext(visiting, destination, ["leo"]);
         assert(!JSON.stringify(context).includes("The Mill"), "a later observer receives no origin from arrival");
         assert(JSON.stringify(sceneLocationContext(visiting, destination, ["mara"])).includes("The Mill"));
+        const replaced = structuredClone(visiting);
+        replaced.continuity!.facts.villagers.find((v) => v.characterId === "mara")!.incarnation = "mara:new";
+        assert(!JSON.stringify(sceneLocationContext(replaced, destination, ["mara"])).includes("The Mill"));
         const source = host.scene();
         assert(
           !followingMovementParty(world, world.venues[0], source, "common").moves.some((row) => row.actorId === "mara"),

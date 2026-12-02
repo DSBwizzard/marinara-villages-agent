@@ -227,6 +227,20 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
   }
   return { attendance, accompanying, departedIds: (scene.departedIds ?? []).filter(sameRoutine), sameRoutine };
 }
+export function departureWitnesses(village: VillageState, scene: VenueScene, now: Date) {
+  const venue = village.venues.find((place) => place.id === scene.placeId);
+  if (!venue || !scene.zoneId) return [];
+  const { attendance, accompanying, departedIds } = projectLiveAttendance(village, scene, venue, now);
+  return sceneZoneOccupants({ ...scene, sceneAttendance: attendance, accompanying, departedIds }, venue, scene.zoneId)
+    .map((person) => person.characterId)
+    .filter((id) => {
+      const admitted = scene.continuity?.facts.villagers.find((person) => person.characterId === id);
+      return (
+        !admitted ||
+        village.villagers.some((person) => person.characterId === id && person.incarnation === admitted.incarnation)
+      );
+    });
+}
 /** Iterate escort dependencies using actual Scene positions, never background schedules. */
 export function accessExits(session: VenueScene, village: VillageState, venue: VillageVenue) {
   village = sceneAccessState(village, session);

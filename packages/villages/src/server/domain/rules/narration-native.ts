@@ -703,6 +703,14 @@ export function acceptNarration(
     }
   }
   let raw = publication.raw;
+  // A cross-Venue agreement or departure and its natural narration publish as one turn.
+  const proposedCommands = asRecord(raw).commands;
+  const groupTravel =
+    Array.isArray(proposedCommands) &&
+    proposedCommands.some((value) => {
+      const command = asRecord(value);
+      return command.type === "venue.trip" || (command.type === "move.decide" && command.outingVenue !== undefined);
+    });
   const discarded = new Map<string, string>();
   const selectCandidate = () =>
     resolveNarrationEffects((excluded) => {
@@ -739,13 +747,14 @@ export function acceptNarration(
     let admissionFailure: TaggedNpcAdmissionFailure | undefined;
     try {
       selected = selectCandidate();
-      if (!selected.result.held || !publication.readset.taggedSceneReply) break;
+      if (!selected.result.held || !publication.readset.taggedSceneReply || groupTravel) break;
       rejected = selected.result.rejected;
       if (rejected.some(({ id }) => id === "requested-memory" || id === "remember-fact")) return selected.result;
     } catch (error) {
       if (!(error instanceof TaggedNpcAdmissionFailure)) throw error;
       admissionFailure = error;
       rejected = [{ id: error.effectId, reason: error.message }];
+      if (groupTravel) return { held: true as const, rejected, acceptedIds: [], usableIds: [], episode: undefined };
     }
     const reduced = pruneTaggedSceneReply(
       raw,

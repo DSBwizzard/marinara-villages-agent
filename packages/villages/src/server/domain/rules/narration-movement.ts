@@ -5,6 +5,7 @@ import type { AcceptedEpisode } from "../models/episode-model.js";
 import { narrationPositions, narrationWitnesses, type NarrationSourceContext } from "./narration-sources.js";
 import { assertNarrationPlayerIntent } from "./narration-scene.js";
 import { continuityActor } from "./continuity-actors.js";
+import { outingAvailable, outingRoute } from "./venue-outing.js";
 import { findLocation } from "./places.js";
 import { captureSceneLayout } from "./scene-layout.js";
 import { actorTrespassReason, contactNeighbors, contactPath, sceneAccessContext } from "./venue-contact.js";
@@ -251,6 +252,19 @@ export function applyNarrationMovementDecision(
       positions[command.who] === positions.player,
     "following needs this current local actor",
   );
+  if (command.outingVenue) {
+    const instant = new ZonedDate(readset.calendar.instant, readset.calendar.timeZone);
+    const destinations = command.outingVenue === "*" ? readset.outingVenues! : [command.outingVenue];
+    memoryRequire(
+      outingAvailable(state, actor.id, instant) &&
+        destinations.some(
+          (id) =>
+            outingRoute(state, venue.id, positions.player, id, actor.id, instant, context.scene) &&
+            outingRoute(state, venue.id, positions.player, id, "player", instant, context.scene),
+        ),
+      "the party needs a usable route and an available companion",
+    );
+  }
   const enacted =
     command.to === undefined &&
     !command.trespass &&

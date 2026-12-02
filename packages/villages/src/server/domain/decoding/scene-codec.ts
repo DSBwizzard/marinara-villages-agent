@@ -176,6 +176,7 @@ export function coerceSession(value: unknown): VenueScene {
                   from: z.string().min(1).max(200),
                   playerName: z.string().min(1),
                   identities: z.record(z.string(), z.string().min(1)),
+                  departureWitnesses: z.array(z.string().min(1)),
                   party: z.record(z.string().min(1).max(200), outingPosition),
                 })
                 .strict()

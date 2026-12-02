@@ -147,7 +147,7 @@ export function createLiveScenes({
           state.endReason = "player";
         });
         if (arrival.outing) {
-          const { party, from, identities, playerName } = arrival.outing;
+          const { party, from, identities, playerName, departureWitnesses } = arrival.outing;
           await mutateVillageState(
             (world) => {
               if (
@@ -195,7 +195,7 @@ export function createLiveScenes({
               save(
                 "departure",
                 who + " left " + from + ".",
-                source.activeIds.filter((id) => !ids.includes(id)),
+                departureWitnesses.filter((id) => !ids.includes(id)),
               );
               save(
                 "arrival",

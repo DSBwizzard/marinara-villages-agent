@@ -41,7 +41,9 @@ export function sceneLocationContext(
               : adjacent.includes(position)
                 ? "adjacent Zone, apart from player"
                 : "offstage, apart from player",
-          ...(scene.arrival?.outing && Object.hasOwn(scene.arrival.outing.party, characterId)
+          ...(scene.arrival?.outing?.party[characterId]?.incarnation &&
+          scene.arrival.outing.party[characterId].incarnation ===
+            scene.continuity?.facts.villagers.find((row) => row.characterId === characterId)?.incarnation
             ? { arrivedWithPlayer: { from: scene.arrival.outing.from, at: scene.startedAt } }
             : {}),
           ...(knownZone(position) ? { zone: knownZone(position) } : {}),
