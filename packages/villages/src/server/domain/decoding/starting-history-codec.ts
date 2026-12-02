@@ -28,6 +28,26 @@ const passages = z.record(
 const current = z
   .object({
     reviewed: z.record(z.string(), id.nullable()),
+    playSources: z
+      .record(
+        id,
+        z
+          .object({
+            fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+            spans: z.array(
+              z
+                .object({
+                  start: z.number().int().nonnegative(),
+                  end: z.number().int().positive(),
+                  text: z.string().min(1).max(2000).optional(),
+                })
+                .strict()
+                .refine((s) => s.end > s.start),
+            ),
+          })
+          .strict(),
+      )
+      .optional(),
     cardPassages: passages.optional(),
     lorePassages: passages.optional(),
     loreReview: z

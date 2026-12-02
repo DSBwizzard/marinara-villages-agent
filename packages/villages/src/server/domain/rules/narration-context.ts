@@ -616,6 +616,7 @@ export function narrationContinuityContext(
     const required = part.targets.some((target) => requiredKey(target, key));
     const plainRecall =
       !required &&
+      !group.some((row) => actorSelection.authored.get(row.id)?.class === "information") &&
       entries.every(
         (row) =>
           (row.class === "experience" || row.class === "information") &&

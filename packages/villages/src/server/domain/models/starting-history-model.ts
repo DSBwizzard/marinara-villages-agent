@@ -3,6 +3,7 @@ export type StartingCardPassages = {
   passages: { sourceId: string; start: number; end: number }[];
 };
 export type StartingHistoryState = {
+  playSources?: Record<string, { fingerprint: string; spans: { start: number; end: number; text?: string }[] }>;
   reviewed: Record<string, string | null>;
   cardPassages?: Record<string, StartingCardPassages>;
   lorePassages?: Record<string, StartingCardPassages>;

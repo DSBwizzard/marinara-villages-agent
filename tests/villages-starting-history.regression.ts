@@ -1,5 +1,14 @@
+import { prepareScenePrompt } from "./fixtures/villages-scene-writing.fixture.js";
+import { venueFixture } from "./helpers/venues.fixture.js";
+import { readEffectiveVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
+import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
+import {
+  authoredLoreId,
+  playSourceText,
+  relationshipPlayView,
+} from "../packages/villages/src/server/domain/rules/authored-relationships.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective, starting-history/later-arrivals, starting-history/concurrent-arrivals, starting-history/ten-card-cost, starting-history/existing-save-cost, starting-history/lore-admission, starting-history/lore-overflow
+// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective, starting-history/later-arrivals, starting-history/concurrent-arrivals, starting-history/ten-card-cost, starting-history/existing-save-cost, starting-history/lore-admission, starting-history/lore-overflow, starting-history/played-status
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
@@ -566,6 +575,175 @@ await runCase("starting-history/concurrent-arrivals", async () => {
     const state = await f.cold();
     assert(startingHistoryReady(state));
     assert.equal(state.continuity.records.length, 2);
+  } finally {
+    f.close();
+  }
+});
+await runCase("starting-history/played-status", async () => {
+  const marriage = "Jennykins est mariée à {{user}}.";
+  const trade = "Elle restaure des violons.";
+  const bond = "Jennykins et Leo sont amis.";
+  const original = [trade, marriage, bond].join(" ");
+  const oldStatus = "Jennykins and the player are married.";
+  const changed = "Jennykins and the player are divorced.";
+  const friends = "Jennykins and Leo are friends.";
+  const lore = [
+    marriage + " Le registre est bleu.",
+    ...Array.from({ length: 28 }, (_, i) => "Unrelated archival background " + i),
+  ];
+  const visitorBelief = "I remember their wedding and assume they are still married.";
+  const packets: HistoryPacket[] = [];
+  const f = await fixture((packet) => {
+    packets.push(packet);
+    if (packet.pending.includes("mara")) {
+      const book = packet.sources.find((row) => row.content.includes("Le registre"))!;
+      return {
+        notes: [
+          {
+            for: ["mara", "player"],
+            about: ["mara", "player"],
+            class: "information",
+            text: oldStatus,
+            citations: [
+              { sourceId: "card:mara:backstory", quote: marriage },
+              { sourceId: book.id, quote: marriage },
+            ],
+          },
+          {
+            for: ["mara", "leo"],
+            about: ["mara", "leo"],
+            class: "information",
+            text: friends,
+            citations: [{ sourceId: "card:mara:backstory", quote: bond }],
+          },
+        ],
+        conflicts: [],
+        retainLore: packet.sources
+          .filter((row) => row.readLore)
+          .map((row) => (row === book ? [{ quote: marriage }] : null)),
+      };
+    }
+    return {
+      notes: [
+        {
+          for: ["mara", "player", "guest"],
+          about: ["player", "mara"],
+          class: "information",
+          text: oldStatus,
+          citations: [{ sourceId: "card:guest:scenario", quote: visitorBelief }],
+        },
+      ],
+      conflicts: [],
+    };
+  }, lore);
+  const mutate = async (change: Parameters<typeof f.repository.mutateAuthority>[0]) => {
+    await f.repository.mutateAuthority(change, { memories: true });
+    return f.cold();
+  };
+  let sceneCalls = 0;
+  const prepare = async (state: Awaited<ReturnType<typeof f.cold>>, respond: (prompt: string) => string) => {
+    const card = readEffectiveVillagerCard(state.villagers[0]);
+    return prepareScenePrompt(state, card, "chat", "What happens now?", { startedAt: at }, undefined, {
+      reply(prompt) {
+        sceneCalls++;
+        return respond(prompt);
+      },
+      lore: async (_ids, _context, _signal, _budget, options) => {
+        assert(options?.playSources);
+        return [playSourceText(options.playSources, authoredLoreId("book", "0"), "Entry: " + lore[0])];
+      },
+    });
+  };
+  try {
+    await mutate((state) => {
+      state.villagers[0].cardSnapshot.name = "Jennykins";
+      state.villagers[0].cardSnapshot.backstory = original;
+      state.venues.push(
+        venueFixture({ id: "common-room", name: "Common room", description: "A familiar gathering place." }),
+      );
+    });
+    await f.feature.prepare();
+    const initial = await f.cold();
+    assert(startingHistoryReady(initial), JSON.stringify(f.job().data.error));
+    // Original saves have immutable citation receipts but no saved passage index.
+    const legacy = structuredClone(initial);
+    delete legacy.startingHistory.playSources;
+    legacy.villagers[0].cardSnapshot.description = original;
+    assert.equal(relationshipPlayView(legacy).villagers[0].cardSnapshot.description, trade);
+    legacy.villagers[0].cardSnapshot.backstory = "New unrelated detail. " + original;
+    const refreshed = relationshipPlayView(legacy).villagers[0].cardSnapshot.backstory;
+    assert(refreshed.includes(trade) && refreshed.includes("New unrelated detail.") && !refreshed.includes(marriage));
+    const readEntries = (prompt: string) =>
+      prompt
+        .split("\n")
+        .filter((line) => line.startsWith('{"privateContinuity":'))
+        .flatMap((line) => JSON.parse(line).privateContinuity);
+    const first = await prepare(initial, (prompt) => {
+      const entry = readEntries(prompt).find((row) => row.text === oldStatus);
+      assert(entry, JSON.stringify(readEntries(prompt)));
+      return (
+        "[!mara]: We signed the decree. Our divorce is final.\n[keep]: " +
+        JSON.stringify({ for: ["mara", "player"], replace: entry.id, text: changed, class: "information" })
+      );
+    });
+    assert(first.prompt.includes(trade));
+    assert(!first.prompt.includes(marriage) && !first.prompt.includes("est mariée"));
+    assert(first.prompt.includes("Le registre est bleu."));
+    const publication = await first.generate();
+    await mutate((state) => {
+      const applied = acceptNarration(state, publication, "completed-divorce", publication.readset.capturedAt);
+      assert(!applied.held && !applied.rejected.length, JSON.stringify(applied.rejected));
+    });
+    const check = async () => {
+      const state = await f.cold();
+      for (const id of ["mara", "player"]) {
+        const views = continuityViews(state.continuity, continuityActor(state, id)!, at, new Set());
+        assert(views.some((row) => row.version.text === changed));
+        assert(!views.some((row) => row.version.text === oldStatus));
+      }
+      assert(
+        continuityViews(state.continuity, continuityActor(state, "leo")!, at, new Set()).some(
+          (row) => row.version.text === friends,
+        ),
+      );
+      const scene = await prepare(state, () => "[mara]: Hello.");
+      assert(scene.prompt.includes(changed) && scene.prompt.includes(friends) && scene.prompt.includes(trade));
+      assert(!scene.prompt.includes("est mariée") && !scene.prompt.includes(visitorBelief));
+      assert(!readEntries(scene.prompt).some((row) => row.text === oldStatus));
+      assert.equal(state.villagers[0].cardSnapshot.backstory, original);
+      return scene;
+    };
+    await check();
+    const roster = createResidentRoster({
+      readVillageState: f.cold,
+      mutateVillageState: mutate,
+      queueStartingTies: f.feature.queue,
+      queueVillagerAgenda: async () => {},
+      retireBackgroundResident: () => {},
+      findVillagerCard: async () =>
+        readVillagerCard({ id: "guest", comment: "", data: { name: "Guest", scenario: visitorBelief } }),
+    });
+    await roster.setVisitor("guest", villageWorldScope(await f.cold()), true);
+    await f.service.settleBackgroundWork();
+    const latest = await f.cold();
+    assert.equal(latest.visitors![0].cardSnapshot.scenario, visitorBelief);
+    assert.equal(relationshipPlayView(latest).visitors![0].cardSnapshot.scenario, "");
+    assert(
+      continuityViews(latest.continuity, continuityActor(latest, "guest")!, at, new Set()).some(
+        (row) => row.version.class === "experience" && row.version.text.includes(oldStatus),
+      ),
+    );
+    const afterArrival = await check();
+    await afterArrival.generate();
+    assert.equal(sceneCalls, 2, "one model response per played Scene exchange");
+    assert.equal(f.calls(), 2, "one preparation for Founding and one for the Visitor");
+    assert.deepEqual(packets[1].readCards, ["guest"]);
+    assert(
+      !packets[1].sources.some(
+        (row) => row.readLore || row.content.includes("Unrelated archival background") || row.content === original,
+      ),
+    );
+    assert.equal(lore[0], marriage + " Le registre est bleu.");
   } finally {
     f.close();
   }

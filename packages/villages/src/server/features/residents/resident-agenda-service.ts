@@ -1,3 +1,4 @@
+import { playSources, relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { readPlayerIdentity } from "../../domain/rules/player-identity.js";
 import { venueResidentIds } from "../../domain/rules/venue-model.js";
 import { continuityPreparationContext, continuityContextRevision } from "../../domain/rules/continuity-library.js";
@@ -118,7 +119,9 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     return changed;
   }
   async function readFoundingResidentContext(characterId: string, agendaBatchSize = 1) {
-    const village = await readVillageState({ memories: true });
+    const authority = await readVillageState({ memories: true });
+    const sources = playSources(authority);
+    const village = relationshipPlayView(authority, sources);
     const villager = village.villagers.find((entry) => entry.characterId === characterId);
     if (!villager) return;
     await reportFoundingProgress(village.seed, { stage: "reading" }, characterId);
@@ -150,9 +153,9 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
         : {}),
       card: effectiveCard,
       characterId,
-      sourceRevision: foundingTaskRevision(village, characterId, "routine"),
+      sourceRevision: foundingTaskRevision(authority, characterId, "routine"),
       circumstances: {
-        worldFacts: continuity.circumstances,
+        worldFacts: [...continuity.relationships, ...continuity.circumstances],
         worldRules: village.worldRules,
       },
       playerBackground: village.playerBackground,
@@ -181,6 +184,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
         undefined,
         Math.floor(village.loreTokenBudget / agendaBatchSize),
         {
+          playSources: sources,
           inspect: (report) => {
             loreInspection = report;
           },

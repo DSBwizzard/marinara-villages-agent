@@ -1,3 +1,4 @@
+import { playSources, relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import type { villagesLanguageModels } from "../../adapters/models/language-models.js";
 import type { readVillageLore } from "../../adapters/engine/lorebooks.js";
@@ -86,6 +87,7 @@ type Input = {
     brief?: string;
     characterText?: string;
     facts?: string[];
+    relationships?: string[];
     lore?: string[];
     setup?: { describe: boolean };
     interests?: string[];
@@ -107,7 +109,15 @@ function characterBrief({
     .join(" ");
 }
 
-function captureWeek(state: VillageState, today: Date, start: Date, characterId?: string, coverage = false): Input {
+function captureWeek(
+  authority: VillageState,
+  today: Date,
+  start: Date,
+  characterId?: string,
+  coverage = false,
+  fullVillage = authority,
+): Input {
+  const state = relationshipPlayView(authority);
   const days = Array.from({ length: AGENDA_WEEK_DAYS }, (_, index) => shiftAgendaDate(start, index));
   const since = shiftAgendaDate(today, -AGENDA_WEEK_DAYS);
   const oldest = agendaDateKey(since);
@@ -143,6 +153,7 @@ function captureWeek(state: VillageState, today: Date, start: Date, characterId?
             .map(({ activity }) => activity.slice(0, 80)),
         ),
       ].slice(0, 24);
+      const continuity = continuityPreparationContext(fullVillage, resident.characterId, today.toISOString());
       return [
         {
           id: resident.characterId,
@@ -152,10 +163,11 @@ function captureWeek(state: VillageState, today: Date, start: Date, characterId?
           name: resident.cardSnapshot.name,
           brief: characterBrief(resident.cardSnapshot),
           characterText: snapshotContent(resident.cardSnapshot),
+          ...(continuity.relationships.length ? { relationships: continuity.relationships } : {}),
           facts: [
             admissionLoreContext(state.worldName, [resident.admission]),
             resident.admission?.startingSituation ?? "",
-            ...continuityPreparationContext(state, resident.characterId, today.toISOString()).circumstances,
+            ...continuity.circumstances,
           ]
             .filter(Boolean)
             .slice(0, 6)
@@ -422,6 +434,8 @@ export function createWeeklyAgenda(ports: {
       agendaCalendar(state, ports.now()),
       start,
       residentId,
+      false,
+      state,
     );
     if (!input.residents.length) throw conflict("There is no flexible time to plan this Agenda.");
     input.residents[0]!.lore = lore;
@@ -430,6 +444,7 @@ export function createWeeklyAgenda(ports: {
 
   async function captureLore(state: VillageState, input: Input) {
     if (!state.selectedLorebookIds.length) return;
+    const sources = playSources(state);
     await Promise.all(
       input.residents.map(async (plan) => {
         plan.lore = await ports.readVillageLore(
@@ -439,6 +454,7 @@ export function createWeeklyAgenda(ports: {
           ),
           undefined,
           Math.floor(state.loreTokenBudget / input.residents.length),
+          { playSources: sources },
         );
       }),
     );
@@ -535,7 +551,7 @@ export function createWeeklyAgenda(ports: {
       const prior = await ports.job(KIND, subjectId);
       if (!weeklyAgendaDue(prior, state.seed, startKey)) continue;
       const input: Input = {
-        ...captureWeek({ ...authority, villagers: [resident] }, today, start, undefined, true),
+        ...captureWeek({ ...authority, villagers: [resident] }, today, start, undefined, true, authority),
         coverage: true,
         distinctDailyActivities: true,
       };
@@ -577,7 +593,7 @@ export function createWeeklyAgenda(ports: {
         const { today } = agendaCoverage(state, ports.now());
         const start = calendarAt(today, input.start, 720);
         const refreshed = {
-          ...captureWeek({ ...state, villagers: [resident] }, today, start, undefined, true),
+          ...captureWeek({ ...state, villagers: [resident] }, today, start, undefined, true, state),
           coverage: true as const,
           distinctDailyActivities: true as const,
         };
@@ -585,7 +601,7 @@ export function createWeeklyAgenda(ports: {
         return refreshed;
       }
       if (!input.residents.some(({ brief }) => brief === undefined)) return;
-      const state = await readState();
+      const state = relationshipPlayView(await readState());
       return {
         ...input,
         residents: input.residents.map((plan) => {
@@ -754,6 +770,7 @@ export function createWeeklyAgenda(ports: {
                       interests: step === DAY_STEP ? plan.interests?.slice(0, 4) : plan.interests,
                       recent: step === DAY_STEP ? plan.recent.slice(0, 4) : plan.recent,
                     }),
+            ...(plan.relationships?.length ? { relationships: plan.relationships } : {}),
             ...(inclusiveRest(step) && plan.facts?.length ? { facts: plan.facts } : {}),
             ...(inclusiveRest(step) && plan.lore?.length ? { lore: plan.lore } : {}),
             ...(plan.setup ? { setup: { id: String(resident + 1), describe: plan.setup.describe } } : {}),

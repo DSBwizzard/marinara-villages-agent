@@ -1,3 +1,4 @@
+import { relationshipPlayView, PLAY_RELATIONSHIP_RULE } from "../../domain/rules/authored-relationships.js";
 import { z } from "zod";
 import type { CapabilityLanguageModelMessage } from "@marinara-engine/shared";
 import type { MailboxView, PersonalLetter } from "../../../shared/contracts/mailbox.js";
@@ -157,7 +158,8 @@ export function createSocialMail(ports: SocialMailPorts) {
       ("visitsEnabled" in resident && !resident.firstMetAt)
     )
       throw conflict("The original correspondent changed. The saved letter is retained.");
-    const player = readPlayerIdentity(state);
+    const play = relationshipPlayView(state);
+    const player = readPlayerIdentity(play);
     return readPersonalMailInput({
       seed: state.seed,
       setupAt: state.setupAt,
@@ -175,9 +177,10 @@ export function createSocialMail(ports: SocialMailPorts) {
       },
       capture: captureContinuityContext(state, ["player", resident.characterId], message.text, now(state)),
       identity:
-        venueCardProfile(readEffectiveVillagerCard(resident), player.name) +
+        venueCardProfile(readEffectiveVillagerCard(findCardCharacter(play, resident.characterId)!), player.name) +
         "\n\n" +
-        JSON.stringify({ setting: villageCurrentSetting(state), player }),
+        JSON.stringify({ setting: villageCurrentSetting(play), player }) +
+        (play !== state ? "\n" + PLAY_RELATIONSHIP_RULE : ""),
     });
   }
   async function admit(state: Awaited<ReturnType<SocialMailPorts["readVillageSnapshot"]>>, messageId: string) {

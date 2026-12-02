@@ -1,3 +1,4 @@
+import { authoredCardFields, indexedAuthoredSources } from "../../domain/rules/authored-relationships.js";
 import { readPlayerIdentity } from "../../domain/rules/player-identity.js";
 import { z } from "zod";
 import { recordLoreUse } from "../../adapters/observability/runtime-debug.js";
@@ -133,17 +134,7 @@ function source(state: VillageState, legacy = false, capturedIds?: ReadonlySet<s
 }
 function evidence(snapshot: ReturnType<typeof source>): AuthoredSource[] {
   const rows: { id: string; content: string; cardId?: string }[] = snapshot.actors.flatMap((actor) => [
-    ...[
-      "summary",
-      "description",
-      "personality",
-      "backstory",
-      "scenario",
-      "systemPrompt",
-      "postHistoryInstructions",
-      "appearance",
-      "exampleDialogue",
-    ].map((field) => ({
+    ...authoredCardFields.map((field) => ({
       id: `card:${actor.id}:${field}`,
       cardId: actor.id,
       content: String(actor.card[field as keyof typeof actor.card] ?? ""),
@@ -182,6 +173,7 @@ function startingScore(value: number, thresholds: readonly number[]) {
 }
 const resultSchema = z
   .object({
+    covered: z.array(citation).optional(),
     retainLore: z
       .array(
         z.union([
@@ -252,6 +244,7 @@ function expandCitations(reply: Record<string, unknown>, sources: ReturnType<typ
   }
   return {
     ...reply,
+    ...(Array.isArray(reply.covered) ? { covered: reply.covered.map((cite) => expand(cite)) } : {}),
     notes: withCitations(reply.notes),
     conflicts: withCitations(reply.conflicts),
     ...(reply.retain && typeof reply.retain === "object" && !Array.isArray(reply.retain)
@@ -275,6 +268,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
   }
   function validateResult(input: any, parsed: Prepared): Prepared {
     const known = new Set(["player", ...input.source.actors.map((actor: { id: string }) => actor.id)]);
+    for (const cite of parsed.covered ?? []) checkedCitation(input.sources, cite);
     const scored = new Set<string>();
     for (const note of parsed.notes) {
       memoryRequire(
@@ -359,8 +353,8 @@ export function createStartingTies(ports: StartingTiesPorts) {
           {
             role: "system" as const,
             content:
-              'Read authored history in its own language. Return JSON {notes:[{for:[actor IDs],about:[actor IDs],text,class:"perspective|experience|information",attitude?:{warmth,romance},citations:[]}],conflicts:[{actorIds:[affected non-player IDs],question,citations:[]}]}. Cite a short source by number alone, or use {sourceId:number,quote,occurrence?} for a short exact excerpt. ' +
-              "Use supplied IDs. Consider every supported direction involving a pending person, including existing Villagers and Visitors toward a newcomer. Skip established directions and anyone awaiting clarification. Keep each private perspective with its one owner. A mutual tie can support two independent perspectives. Rumor, belief and one-sided feelings do not establish reciprocity. Never author the player's feelings, intentions, consent or obligations. Preserve known family, friendships, marriages and boundaries. Keep past events as history, for exactly those who know them. " +
+              'Read authored history in its own language. Return JSON {notes:[{for:[actor IDs],about:[actor IDs],text,class:"perspective|experience|information",attitude?:{warmth,romance},citations:[]}],conflicts:[{actorIds:[affected non-player IDs],question,citations:[]}]}. Cite every source stating the relationship, using {sourceId:number,quote,occurrence?} for just its relationship clause. A number alone means the entire field describes the relationship. Leave surrounding character and world details intact. ' +
+              "Use supplied IDs. Consider every supported direction involving a pending person, including existing Villagers and Visitors toward a newcomer. Seed each independent status, boundary or obligation as its own information note with all parties in about and only actual knowers in for. Keep feelings separate as perspectives and history as experience. Skip already established stances and anyone awaiting clarification. For additional passages that restate existing ties without creating a new note, return their exact citations in optional covered[]. A newcomer’s account of two established people is only that newcomer’s belief. Keep each private perspective with its one owner. A mutual tie can support two independent perspectives. Rumor, belief and one-sided feelings do not establish reciprocity. Never author the player's feelings, intentions, consent or obligations. Preserve known family, friendships, marriages and boundaries. Keep past events as history, for exactly those who know them. " +
               "For a supported current stance, put attitude on one perspective about exactly one other person. Score the axes independently using signed integer bands. Zero means neutral or unspecified. Positive Warmth 1/2/3/4: open, friendly, close (best friends), devoted even at a cost. Negative: guarded, distant, actively avoidant, hostile even at a cost. Positive Romance 1/2/3/4: curiosity, attraction, wanting to date, wanting partnership. Negative: mild reluctance, avoiding advances, seeking romantic distance, lasting aversion. Friendship, kinship or marriage alone says nothing about attraction; platonic affection alone says nothing about aversion. Distinguish present feelings from past, hypothetical and illustrative dialogue. Omit attitude on history alone. " +
               "Keep notes concise. Ask a question with both citations only for incompatible social facts affecting relationships or knowledge. Respect clarifications. " +
               (input.indexCards && input.sources.some((row: AuthoredSource) => row.cardId)
@@ -473,15 +467,46 @@ export function createStartingTies(ports: StartingTiesPorts) {
       if (Object.keys(loreSelections).length)
         state.startingHistory.lorePassages = { ...state.startingHistory.lorePassages, ...loreSelections };
       if (selections) state.startingHistory.cardPassages = { ...state.startingHistory.cardPassages, ...selections };
+      const sources: AuthoredSource[] = input.sources;
+      const masks = indexedAuthoredSources(state);
+      // A changed, fully read source can replace its old coordinates. Partial cached excerpts cannot.
+      for (const row of sources) {
+        if (!row.original && masks.has(row.id) && masks.get(row.id)!.fingerprint !== row.hash)
+          masks.set(row.id, { fingerprint: row.hash, spans: [] });
+      }
+      const aliases = Map.groupBy(sources, (row) => row.content);
+      for (const cite of [...(result.covered ?? []), ...result.notes.flatMap((note) => note.citations)]) {
+        const row = sources.find((row) => row.id === cite.sourceId)!;
+        for (const alias of aliases.get(row.content)!) {
+          const { original, span } = checkedCitation(sources, { ...cite, sourceId: alias.id });
+          const prior = masks.get(original.id);
+          const entry = prior?.fingerprint === original.hash ? prior : { fingerprint: original.hash, spans: [] };
+          if (!entry.spans.some((s) => s.start === span.start && s.end === span.end))
+            entry.spans.push({ start: span.start, end: span.end, text: span.text });
+          masks.set(original.id, entry);
+        }
+      }
+      if (masks.size) state.startingHistory.playSources = Object.fromEntries(masks);
       const pending = new Set<string>(input.source.pending),
         established = new Set<string>(input.source.establishedPairs);
-      for (const [index, note] of result.notes.entries()) {
+      const addingToVillage = input.source.actors.some((actor: { id: string }) => !pending.has(actor.id));
+      for (const [index, authored] of result.notes.entries()) {
+        let note = authored;
         if (![...note.for, ...note.about].some((id) => pending.has(id))) continue;
         if (
           note.class === "perspective" &&
           note.for.some((owner) => note.about.some((about) => established.has(JSON.stringify([owner, about]))))
         )
           continue;
+        if (addingToVillage && note.class !== "perspective" && !note.about.some((id) => pending.has(id))) {
+          const knowers = note.for.filter((id) => pending.has(id));
+          if (!knowers.length) continue;
+          note = {
+            ...note,
+            for: knowers,
+            class: "experience",
+          };
+        }
         const receipt = {
           id: "starting-history:" + memoryHash([input.sourceHash, index]).slice(0, 32),
           kind: "initialization" as const,
@@ -507,7 +532,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
         });
         retainNativeFact(state, receipt, input.admittedAt, {
           class: note.class,
-          current: note.class === "perspective",
+          current: note.class !== "experience",
           ...(note.class === "perspective" ? { owner: continuityActor(state, note.for[0])! } : {}),
           about: note.about,
           context,

@@ -191,7 +191,12 @@ export function rankVillageLore(entries: readonly LoreEntry[], query: LoreQuery)
   return { candidates, diagnostics };
 }
 
-export function selectVillageLore(entries: readonly LoreEntry[], query: LoreQuery, budgetValue: number) {
+export function selectVillageLore(
+  entries: readonly LoreEntry[],
+  query: LoreQuery,
+  budgetValue: number,
+  project?: (entry: LoreEntry, text: string) => string,
+) {
   const budget = coerceLoreTokenBudget(budgetValue);
   const { candidates, diagnostics } = rankVillageLore(entries, query);
   const recent = query.recent ?? [];
@@ -200,12 +205,18 @@ export function selectVillageLore(entries: readonly LoreEntry[], query: LoreQuer
   let tokens = 0;
   for (const { entry, trace } of candidates) {
     const content = entry.content.trim();
-    const cost = Math.ceil((entry.name.length + content.length) / 4) + 4;
+    const original = `${entry.name}: ${content}`;
+    const text = project ? project(entry, original) : original;
+    if (!text || text.trim() === entry.name + ":") {
+      trace.status = "relationship-history";
+      continue;
+    }
+    const cost = Math.ceil((text.length - 2) / 4) + 4;
     if (selected.length >= 24) trace.status = "entry-limit";
     else if (!budget || tokens + cost > budget) trace.status = "budget";
     else {
       trace.status = "included";
-      selected.push(`${entry.name}: ${content}`);
+      selected.push(text);
       const requirements: number[][] = [];
       if (!entry.constant && recent.length) {
         const requireMatch = (matches: (text: string) => boolean) => {

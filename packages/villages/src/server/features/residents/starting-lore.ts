@@ -1,3 +1,4 @@
+import { authoredLoreId } from "../../domain/rules/authored-relationships.js";
 import { rememberLoreInspection } from "../../adapters/observability/runtime-debug.js";
 import type { LoreInspection, LoreUse } from "../../../shared/contracts/lore.js";
 import type { StartingCardPassages } from "../../domain/models/starting-history-model.js";
@@ -77,7 +78,7 @@ export function startingLorePlan(entries: Entry[], saved: Record<string, Startin
   const all = [],
     limited = [];
   for (const entry of entries) {
-    const id = "lore:" + memoryHash([entry.bookId, entry.id]).slice(0, 24);
+    const id = authoredLoreId(entry.bookId, entry.id);
     const content = entry.name + ": " + entry.content;
     const loreTitle = [entry.bookName, entry.name]
       .filter(Boolean)

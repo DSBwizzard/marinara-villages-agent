@@ -1,3 +1,4 @@
+import { playSourceText, authoredLoreId, type PlaySource } from "../../domain/rules/authored-relationships.js";
 import { coerceLoreTokenBudget, DEFAULT_LORE_TOKEN_BUDGET } from "../../domain/rules/lore-policy.js";
 import { villageEngineJson } from "./engine-transport.js";
 import { runtimeDebug, rememberLoreInspection, readLoreScope } from "../observability/runtime-debug.js";
@@ -161,6 +162,7 @@ export async function readVillageLore(
     purpose?: string;
     inspect?: (report: LoreInspection, recentRequirements: number[][][]) => void;
     images?: boolean;
+    playSources?: ReadonlyMap<string, PlaySource>;
   },
 ): Promise<string[]> {
   if (!ids.length || coerceLoreTokenBudget(tokenBudget) === 0) {
@@ -182,6 +184,8 @@ export async function readVillageLore(
       candidates,
       { setting: context, current: options?.current, recent: options?.recent },
       tokenBudget,
+      options?.playSources &&
+        ((entry, text) => playSourceText(options.playSources!, authoredLoreId(entry.bookId, entry.id), text)),
     );
     for (const entry of result.inspection.entries) {
       const images = imagesByEntry.get(JSON.stringify([entry.bookId, entry.id]));
@@ -225,8 +229,9 @@ export async function readVillageImageLore(
   maxLength = 360,
   tokenBudget = DEFAULT_LORE_TOKEN_BUDGET,
   inspect?: (report: LoreInspection) => void,
+  sources?: ReadonlyMap<string, PlaySource>,
 ): Promise<string> {
-  return (await readVillageImageLoreEntries(ids, context, maxLength, tokenBudget, inspect)).join("; ");
+  return (await readVillageImageLoreEntries(ids, context, maxLength, tokenBudget, inspect, sources)).join("; ");
 }
 
 /** Complete entries, allowing each image caller to fit them independently. */
@@ -236,10 +241,12 @@ export async function readVillageImageLoreEntries(
   maxLength = 360,
   tokenBudget = DEFAULT_LORE_TOKEN_BUDGET,
   inspect?: (report: LoreInspection) => void,
+  sources?: ReadonlyMap<string, PlaySource>,
 ): Promise<string[]> {
   let report: LoreInspection | undefined;
   const entries = await readVillageLore(ids, context, undefined, tokenBudget, {
     images: true,
+    playSources: sources,
     inspect: (value) => {
       report = value;
     },
