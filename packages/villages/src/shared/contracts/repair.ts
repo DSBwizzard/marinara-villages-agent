@@ -41,6 +41,7 @@ export type RepairField = {
   readOnly?: boolean;
   min?: number;
   max?: number;
+  step?: number;
 };
 export type RepairRecord = {
   artwork?: { locationId: string; zoneId: string; imageUrl?: string; canGenerate: boolean };

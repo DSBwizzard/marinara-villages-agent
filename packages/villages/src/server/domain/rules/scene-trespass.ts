@@ -135,6 +135,13 @@ export function readMovementCompanions(value: unknown, limit = 4): string[] {
         .sort();
 }
 
+export function scheduledActorTrespass(scene: VenueScene, actorId: string): ActorTrespass | undefined {
+  if (scene.accompanying?.some((row) => row.characterId === actorId)) return;
+  const occupant = scene.sceneAttendance?.occupants.find((row) => row.characterId === actorId);
+  if (occupant?.scheduledTrespass && contactPosition(scene, actorId) === occupant.zoneId)
+    return { actorId, zoneId: occupant.zoneId, reason: occupant.scheduledTrespass };
+}
+
 /** Intrusion is private GM context; it does not establish detection or consent. */
 export function trespassEncounter(scene: VenueScene): Omit<TrespassReaction, "id"> | undefined {
   if (scene.status !== "active" || !scene.zoneId) return;

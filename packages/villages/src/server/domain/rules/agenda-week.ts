@@ -22,7 +22,7 @@ const block = (startMinute: number, endMinute: number, venueId: string, activity
   activity,
 });
 
-const openDay = (): VillageAgendaBlock[] => [
+export const openDay = (): VillageAgendaBlock[] => [
   {
     ...block(0, 1440, "", "Taking care of their own affairs"),
     purpose: "unplanned",
@@ -102,7 +102,24 @@ export function completeAgendaWeek(
               ...(row.restKind === "sleep" || row.restKind === "other" || row.restKind === "nap"
                 ? { restKind: row.restKind }
                 : {}),
+              ...(typeof row.restOriginMinute === "number" &&
+              Number.isInteger(row.restOriginMinute) &&
+              row.restOriginMinute >= 0 &&
+              row.restOriginMinute < 1440
+                ? {
+                    restOriginMinute: row.restOriginMinute,
+                    ...(typeof row.restOriginDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.restOriginDate)
+                      ? { restOriginDate: row.restOriginDate }
+                      : {}),
+                  }
+                : {}),
               zoneId: typeof row.zoneId === "string" ? row.zoneId : undefined,
+              ...(row.exactZone === true && venueId && typeof row.zoneId === "string" && row.zoneId
+                ? { exactZone: true as const }
+                : {}),
+              ...(row.trespass === true && venueId && typeof row.zoneId === "string" && row.zoneId
+                ? { trespass: true as const }
+                : {}),
               ...(row.essential === true ? { essential: true } : {}),
               ...(typeof row.commitmentId === "string" ? { commitmentId: row.commitmentId } : {}),
               flexible: row.flexible === true,
@@ -147,7 +164,12 @@ function withRecurringRest(
   const windows = base.filter(
     (block) => (block.restKind || block.activity === "Sleeping") && !flexibleAgendaBlock(block),
   );
-  if (!windows.length || agenda.repairedDays?.includes(key)) return blocks;
+  if (
+    !windows.length ||
+    agenda.repairedDays?.includes(key) ||
+    (agenda.datedRestDays?.includes(key) && (agenda.plannedDays?.[key] || agenda.activeDay?.dateKey === key))
+  )
+    return blocks;
   let result = blocks;
   // Existing commitments keep their times when composing a dated plan with recurring sleep.
   const commitments = (agenda.reservations ?? []).filter((entry) => entry.dateKey === key && entry.source !== "work");
@@ -185,7 +207,10 @@ export function activeAgendaSleep(agenda: VillageAgenda | null, now: Date) {
   if (blocks !== day.blocks) return blocks;
 }
 
-function withoutInterval(block: VillageAgendaBlock, interval: Pick<VillageAgendaBlock, "startMinute" | "endMinute">) {
+export function withoutInterval(
+  block: VillageAgendaBlock,
+  interval: Pick<VillageAgendaBlock, "startMinute" | "endMinute">,
+) {
   if (!intersects(block, interval)) return [block];
   return [
     ...(block.startMinute < interval.startMinute ? [{ ...block, endMinute: interval.startMinute }] : []),

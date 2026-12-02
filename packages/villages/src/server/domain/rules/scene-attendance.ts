@@ -6,6 +6,9 @@ import { agendaAt } from "./agenda-plan.js";
 import { agendaDateKey } from "./agenda-week.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { evaluateZoneAccess } from "./venue-access.js";
+import { scheduledTrespassDestination } from "./owned-routine.js";
+import { scheduledActorTrespass } from "./scene-trespass.js";
+import { isTrespassReason } from "../../../shared/helpers/venue-access.js";
 import { contactPath, physicalVenuePath, physicallyUsableZone, sceneAccessContext } from "./venue-contact.js";
 import { sceneAccessState, sceneLayoutVenue } from "./scene-layout.js";
 import { MAX_ZONE_VILLAGERS } from "./venue-model.js";
@@ -103,6 +106,10 @@ export function captureSceneAttendance(
           chooseAgendaZone(venue, villager.characterId, block, block?.zoneId, village, {
             at: now,
           });
+        const scheduled =
+          block?.trespass && !positions?.has(villager.characterId)
+            ? scheduledTrespassDestination(village, villager.characterId, block, now)
+            : undefined;
         return [
           {
             characterId: villager.characterId,
@@ -112,6 +119,7 @@ export function captureSceneAttendance(
                 ? "Taking care of their own affairs"
                 : (block?.activity ?? ""),
             zoneId: zone.id,
+            ...(scheduled?.zone.id === zone.id && scheduled.reason ? { scheduledTrespass: scheduled.reason } : {}),
           },
         ];
       }),
@@ -240,6 +248,10 @@ export function accessExits(session: VenueScene, village: VillageState, venue: V
         (trespass?.zoneId === from &&
           zone &&
           trespass.reason === decision?.reason &&
+          physicallyUsableZone(village, venue, zone, context.at ?? new Date(session.startedAt))) ||
+        (zone &&
+          scheduledActorTrespass(session, actor)?.zoneId === zone.id &&
+          isTrespassReason(decision?.reason) &&
           physicallyUsableZone(village, venue, zone, context.at ?? new Date(session.startedAt)))
       )
         continue;

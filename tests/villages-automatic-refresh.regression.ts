@@ -1,6 +1,7 @@
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
 import { agendaFixture, keyedStarterReply } from "./helpers/agenda.fixture.js";
+import type { VillageAgenda } from "../packages/villages/src/server/domain/models/world.js";
 import {
   routineProfileFromWeek,
   influenceSettings,
@@ -643,6 +644,24 @@ async function main() {
       [["Afternoon catnap", 60]],
       [],
     ]);
+    function assertOvernightRest(agenda: VillageAgenda, first: number, last: number) {
+      const durations = new Set<number>();
+      let bedtime = 1320;
+      for (let day = first; day <= last; day++) {
+        const sleep = agendaBlocksFor(agenda, date(day)).filter(({ activity }) => activity === "Sleeping");
+        assert.equal(sleep.length, 2);
+        assert.equal(sleep[0]!.startMinute, 0);
+        assert.equal(sleep[1]!.endMinute, 1440);
+        const wake = sleep[0]!.endMinute;
+        assert(wake >= 450 && wake <= 510);
+        if (day === first) assert.equal(wake, 480);
+        durations.add(1440 - bedtime + wake);
+        bedtime = sleep[1]!.startMinute;
+        assert(bedtime >= 1290 && bedtime <= 1350);
+      }
+      assert.equal(bedtime, 1320, "The rest reaching outside the requested dates is kept.");
+      assert(durations.size > 1, "Rest duration can vary between generated days.");
+    }
     for (const resident of firstWeek.villagers) {
       const agenda = resident.agenda!;
       assert.equal(agenda.activeDay?.dateKey, agendaDateKey(date(7)));
@@ -650,19 +669,11 @@ async function main() {
       const timingLayouts = new Set<string>();
       for (let day = 8; day <= 14; day++) {
         const rows = agendaBlocksFor(agenda, date(day));
-        assert.deepEqual(
-          rows
-            .filter(({ activity }) => activity === "Sleeping")
-            .map(({ startMinute, endMinute }) => [startMinute, endMinute]),
-          [
-            [0, 480],
-            [1320, 1440],
-          ],
-        );
         assert.ok(rows.filter(({ activity }) => activity.startsWith(`${resident.characterId} pursuit 1/`)).length >= 3);
         timingLayouts.add(JSON.stringify(rows.map(({ startMinute, endMinute }) => [startMinute, endMinute])));
       }
-      assert.equal(timingLayouts.size, 7, "The seven saved days have different timing while rest stays fixed.");
+      assert.equal(timingLayouts.size, 7, "The seven saved days have different timing.");
+      assertOvernightRest(agenda, 8, 14);
     }
 
     const { applyWeeklyAgenda, weeklyAgendaSlots } =
@@ -763,18 +774,7 @@ async function main() {
       from: agendaDateKey(date(29)),
       through: agendaDateKey(date(35)),
     });
-    for (let day = 29; day <= 35; day++) {
-      assert.deepEqual(
-        agendaBlocksFor(personal!, date(day))
-          .filter(({ activity }) => activity === "Sleeping")
-          .map(({ startMinute, endMinute }) => [startMinute, endMinute]),
-        [
-          [0, 480],
-          [1320, 1440],
-        ],
-        "Manual regeneration preserves the restored overnight window on every date",
-      );
-    }
+    assertOvernightRest(personal!, 29, 35);
 
     setToday(29);
     await reconcileVillage({ now: date(29) });

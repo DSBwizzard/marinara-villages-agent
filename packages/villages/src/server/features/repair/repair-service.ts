@@ -638,7 +638,7 @@ export function createRepairService(ports: RepairPorts) {
                 : r.topic === "people" &&
                   repairParts(r.id)[1] === personId &&
                   (section === "agenda"
-                    ? Boolean(r.agendaDay) || repairParts(r.id)[0] === "routine"
+                    ? Boolean(r.agendaDay) || ["routine", "rest-settings"].includes(repairParts(r.id)[0])
                     : ["person", "npc", "visitor", "letter-font"].includes(repairParts(r.id)[0]))
             : r.topic === topic)) &&
         words.every((w) =>

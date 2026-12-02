@@ -1,5 +1,6 @@
 import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
 import { readAgendaPurpose } from "../rules/agenda-flexibility.js";
+import { readRestFlexibility } from "../rules/agenda-rest-profile.js";
 import { VillagesRequestError } from "../rules/errors.js";
 import { readResidenceAgreement } from "../rules/residence-agreement.js";
 import { readLoreUse } from "../../../shared/helpers/lore.js";
@@ -397,6 +398,12 @@ function coerceAgenda(value: unknown, preserveCapturedAgenda: boolean): VillageA
               endMinute,
               venueId: asTrimmedString(item.venueId),
               zoneId: asTrimmedString(item.zoneId) || undefined,
+              ...(item.exactZone === true && asTrimmedString(item.venueId) && asTrimmedString(item.zoneId)
+                ? { exactZone: true as const }
+                : {}),
+              ...(item.trespass === true && asTrimmedString(item.venueId) && asTrimmedString(item.zoneId)
+                ? { trespass: true as const }
+                : {}),
               activity: boundText(item.activity, MAX_AGENDA_ACTIVITY_LENGTH),
               purpose: readAgendaPurpose(item.purpose),
             },
@@ -409,6 +416,9 @@ function coerceAgenda(value: unknown, preserveCapturedAgenda: boolean): VillageA
     generatedAt: asIsoString(raw.generatedAt) ?? "",
   };
   const fallback = workingAgendaWeek();
+  if (typeof raw.restRequired === "boolean") agenda.restRequired = raw.restRequired;
+  const restFlexibility = readRestFlexibility(raw.restFlexibility);
+  if (restFlexibility) agenda.restFlexibility = restFlexibility;
   if (raw.calendarVersion === 1) agenda.calendarVersion = 1;
   agenda.week = completeAgendaWeek(raw.week, fallback);
   if (raw.repairedWeek)
@@ -425,6 +435,16 @@ function coerceAgenda(value: unknown, preserveCapturedAgenda: boolean): VillageA
       .map(([key, blocks]) => [key, completeAgendaWeek({ Monday: blocks }, datedFallback).Monday!]),
   );
   const manualWeek = asRecord(raw.manualWeek);
+  if (Array.isArray(raw.datedRestDays)) {
+    const days = [
+      ...new Set(
+        raw.datedRestDays.filter(
+          (key): key is string => typeof key === "string" && Object.hasOwn(agenda.plannedDays!, key),
+        ),
+      ),
+    ];
+    if (days.length) agenda.datedRestDays = days;
+  }
   if (typeof raw.starterWeekFrom === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.starterWeekFrom))
     agenda.starterWeekFrom = raw.starterWeekFrom;
   if (typeof raw.starterWeekThrough === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.starterWeekThrough))
@@ -1866,7 +1886,7 @@ export function coerceVillageState(
       const venue =
         state.venues.find((entry) => entry.id === block.venueId) ??
         state.venues.find((entry) => venueResidentIds(entry).includes(villager.characterId));
-      if (venue && !venue.access)
+      if (venue && !venue.access && !block.trespass)
         block.zoneId = chooseAgendaZone(venue, villager.characterId, block, block.zoneId, state).id;
     }
   }

@@ -87,11 +87,13 @@ export function AgendaPlanner<T extends Block>({
                   className={P + "-planner-block"}
                   data-source={block.source}
                   data-resting={block.resting}
+                  data-trespass={block.trespass}
                   aria-label={[
                     blockTime(block, true),
                     block.activity,
                     block.place,
                     block.note,
+                    block.trespass ? "Planned trespass" : undefined,
                     block.source === "agreed" ? "Agreed with you" : undefined,
                   ]
                     .filter(Boolean)
@@ -117,6 +119,7 @@ export function AgendaPlanner<T extends Block>({
             visibleSelection.activity,
             visibleSelection.place,
             visibleSelection.note,
+            visibleSelection.trespass ? "Planned trespass" : undefined,
             visibleSelection.source === "agreed" ? "Agreed with you" : undefined,
           ]
             .filter(Boolean)
@@ -153,6 +156,7 @@ const agendaStyles = `
 .${P}-day-planner{
  --planner-paper:#282639;--planner-line:#756782;
  --event-fill:#2c514c;--event-edge:#80b7a1;--rest-fill:#40486c;--rest-edge:#9caee7;
+ --trespass-fill:#613639;--trespass-edge:#f29191;
  --plan-fill:#665035;--plan-ink:#ffedc2;--plan-edge:#efbe68;
  font:400 14px/1.35 var(--notebook-hand);
 }
@@ -166,6 +170,7 @@ const agendaStyles = `
 .${P}-desk-workspace[data-theme=day] .${P}-day-planner{
  --planner-paper:#edf4ee;--planner-line:#a0b6ab;
  --event-fill:#c9e4d9;--event-edge:#347963;--rest-fill:#d9dfef;--rest-edge:#5873a2;
+ --trespass-fill:#f2cdcb;--trespass-edge:#ab3939;
  --plan-fill:#f3d89e;--plan-ink:#4a2c11;--plan-edge:#986018;
 }
 .${P}-planner-dates{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));margin-block-end:8px;border:1px solid var(--planner-line);border-radius:6px;background:var(--planner-paper)}
@@ -187,6 +192,7 @@ const agendaStyles = `
 .${P}-day-planner button.${P}-planner-block[data-resting=true]{--period-fill:var(--rest-fill);border-inline-start-color:var(--rest-edge)}
 .${P}-day-planner button.${P}-planner-block:is(:hover,[aria-pressed=true]){background:var(--period-fill)}
 .${P}-day-planner button.${P}-planner-block[data-source=agreed]{color:var(--plan-ink);border-inline-start-color:var(--plan-edge);background:var(--plan-fill)}
+.${P}-day-planner button.${P}-planner-block[data-trespass=true]{--period-fill:var(--trespass-fill);border-inline-start-color:var(--trespass-edge)}
 .${P}-planner-time{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .${P}-planner-activity{overflow-wrap:anywhere}
 .${P}-planner-place{grid-column:2;font-size:12px;color:var(--repair-muted)}

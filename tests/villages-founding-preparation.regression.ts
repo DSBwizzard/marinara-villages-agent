@@ -370,10 +370,16 @@ const release = configureVillagesRuntime({
               { kind: "sleep", startMinute: 0, endMinute: 360 },
               { kind: "sleep", startMinute: 1290, endMinute: 1440 },
             ];
+          const setup = {
+            ...planned.setup,
+            ...(mode === "routine-recovery-current" && actorId === "aqua"
+              ? { restFlexibility: { timingMinutes: 120, shorterMinutes: 90, longerMinutes: 45 } }
+              : {}),
+          };
           return {
             content: JSON.stringify({
               ...planned,
-              setup: packet.setup ? planned.setup : keyedFoundingSetup(packet, planned.setup),
+              setup: packet.setup ? setup : keyedFoundingSetup(packet, setup),
             }),
             finishReason: mode === "routine-recovery-truncated" && actorId === "aqua" ? "length" : "stop",
           };
@@ -675,7 +681,7 @@ async function main() {
       const current = await readVillageState({ memories: true });
       assert.equal(checkpoint.data.input.revision, foundingTaskRevision(current, "aqua", "routine"));
       const saved = validateBackgroundResponse(rows.get(checkpoint.data.steps[0].responseRef.id)).response;
-      assert.equal(checkpoint.data.steps[0].key, "weekly-agenda-v8");
+      assert.equal(checkpoint.data.steps[0].key, "weekly-agenda-v11");
       if (valid) {
         assert.equal(holdRoutinePublication, false);
         assert.equal(checkpoint.data.hasResult, true);
@@ -725,6 +731,12 @@ async function main() {
         "completed private spaces are preserved",
       );
       assert.equal(state.townMapImage, fixture().townMapImage);
+      if (recovery === "current")
+        assert.deepEqual(state.villagers.find(({ characterId }) => characterId === "aqua")?.agenda?.restFlexibility, {
+          timingMinutes: 120,
+          shorterMinutes: 90,
+          longerMinutes: 45,
+        });
       if (recovery === "delayed") {
         const agenda = state.villagers[0]!.agenda!;
         assert.equal(agenda.starterWeekThrough, undefined, "expired plans do not claim dated coverage");

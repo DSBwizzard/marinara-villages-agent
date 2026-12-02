@@ -266,6 +266,7 @@ export function coerceSession(value: unknown): VenueScene {
                       name: asTrimmedString(row.name),
                       doing: asString(row.doing),
                       zoneId: asTrimmedString(row.zoneId),
+                      ...(isTrespassReason(row.scheduledTrespass) ? { scheduledTrespass: row.scheduledTrespass } : {}),
                     },
                   ]
                 : [];

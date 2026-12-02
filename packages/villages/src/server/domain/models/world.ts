@@ -9,6 +9,9 @@ export type VillageAgenda = {
   calendarVersion?: 1;
   recentChanges?: import("../decoding/agenda-codec.js").AgendaChange[];
   plannedDays?: Record<string, VillageAgendaBlock[]>;
+  datedRestDays?: string[];
+  restRequired?: boolean;
+  restFlexibility?: import("../rules/agenda-rest-profile.js").RestFlexibility;
   manualWeek?: { actionId: string; through: string; from?: string };
   weeklyFrom?: string;
   starterWeekFrom?: string;
@@ -43,6 +46,9 @@ export type AgendaPurpose = "ordinary" | "rest" | "work" | "repair" | "unplanned
 
 export type VillageAgendaBlock = {
   restKind?: "sleep" | "other" | "nap";
+  /** Nominal start shared by every dated fragment. Older saves use a minute local to each fragment. */
+  restOriginDate?: string;
+  restOriginMinute?: number;
   purpose?: AgendaPurpose;
   essential?: boolean;
   commitmentId?: string;
@@ -51,6 +57,8 @@ export type VillageAgendaBlock = {
   endMinute: number;
   venueId: string;
   zoneId?: string;
+  exactZone?: true;
+  trespass?: true;
   activity: string;
 };
 /** One library card the village has adopted. */

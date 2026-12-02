@@ -3,6 +3,13 @@ import { repairClockMinutes } from "../../../shared/helpers/repair-clock.js";
 import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { AgendaPurpose, VillageAgendaBlock, VillageState, VillageVillager } from "../models/world.js";
 import { composeAgenda } from "./agenda-composition.js";
+import { hasRoutineRest } from "./agenda-rest.js";
+import {
+  defaultRestFlexibility,
+  readRestFlexibility,
+  restFlexibilityLimits,
+  REST_TIMING_STEP,
+} from "./agenda-rest-profile.js";
 import { readAgendaPurpose } from "./agenda-flexibility.js";
 import { restingAgendaBlock, scheduledAgendaActivity } from "./agenda-plan.js";
 import {
@@ -15,7 +22,8 @@ import {
 } from "./agenda-week.js";
 import { conflict, repairFieldError, VillagesRequestError } from "./errors.js";
 import { memoryHash } from "./memory-integrity.js";
-import { validateRoutineDay } from "./owned-routine.js";
+import { scheduledTrespassDestination, validateRoutineDay } from "./owned-routine.js";
+import { scheduledVisitZone } from "./venue-path.js";
 import { findLocation } from "./places.js";
 import { zoneActivityFits } from "./venue-presence.js";
 import { chooseAgendaZone, resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
@@ -23,6 +31,58 @@ import { venueResidentIds } from "./venue-model.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
 import { refreshWorkReservations } from "./venue-work.js";
 import { planRoutineDays } from "./resident-agenda.js";
+
+const restSettingLabels = {
+  timingMinutes: "Start and end can shift (minutes)",
+  shorterMinutes: "Rest can be shorter by (minutes)",
+  longerMinutes: "Rest can be longer by (minutes)",
+} as const;
+
+export function restSettingsRepairRecord(resident: VillageVillager): RepairRecord | undefined {
+  if (!resident.agenda) return;
+  const settings = resident.agenda.restFlexibility ?? defaultRestFlexibility;
+  return {
+    id: JSON.stringify(["rest-settings", resident.characterId]),
+    topic: "people",
+    title: "Rest settings",
+    summary: "Applies when the Agenda next plans future dates. Use 15-minute increments.",
+    fields: [
+      {
+        key: "restRequired",
+        label: "Requires a rest period",
+        type: "boolean",
+        value: resident.agenda.restRequired ?? hasRoutineRest(resident.agenda),
+      },
+      ...(Object.keys(restSettingLabels) as (keyof typeof restSettingLabels)[]).map((key): RepairField => ({
+        key,
+        label: restSettingLabels[key],
+        type: "number",
+        value: settings[key],
+        min: 0,
+        max: restFlexibilityLimits[key],
+        step: REST_TIMING_STEP,
+      })),
+    ],
+    related: [],
+    source: [],
+    actions: [{ id: "correct", label: "Modify" }],
+  };
+}
+
+export function applyRestSettingsRepair(state: VillageState, residentId: string, values: Record<string, RepairValue>) {
+  const agenda = state.villagers.find((resident) => resident.characterId === residentId)?.agenda;
+  if (!agenda) throw conflict("This person's Agenda changed.");
+  if (typeof values.restRequired !== "boolean")
+    throw repairFieldError("restRequired", "Choose whether this person needs rest.");
+  const settings = readRestFlexibility(values);
+  if (!settings) {
+    const field = Object.keys(restSettingLabels).find((key) => Number(values[key]) % REST_TIMING_STEP !== 0);
+    throw repairFieldError(field ?? "timingMinutes", "Use 15-minute increments within the allowed range.");
+  }
+  agenda.restFlexibility = settings;
+  if (values.restRequired !== (agenda.restRequired ?? hasRoutineRest(agenda)))
+    agenda.restRequired = values.restRequired;
+}
 
 export function routineRepairRecord(resident: VillageVillager): RepairRecord | undefined {
   const agenda = resident.agenda;
@@ -229,6 +289,7 @@ export function agendaRepairRecords(state: VillageState, resident: VillageVillag
           .filter(Boolean)
           .join(", "),
         ...(restingAgendaBlock(block) ? { resting: true as const } : {}),
+        ...(block.trespass ? { trespass: true as const } : {}),
         ...(booking?.source === "appointment" ? { source: "agreed" as const } : {}),
         ...(booking?.source === "project"
           ? { note: "Project reservation" }
@@ -379,6 +440,8 @@ export function applyAgendaRepair(
     }
     const edited = {
       ...block,
+      trespass: relocating ? undefined : block?.trespass,
+      exactZone: relocating ? undefined : block?.exactZone,
       purpose,
       flexible,
       activity,
@@ -479,7 +542,11 @@ export function applyAgendaRepair(
     const venue = locationFor(block);
     if (!venue) continue;
     const zoneFor = (item: VillageAgendaBlock, at: Date) =>
-      chooseAgendaZone(venue, residentId, item, item.zoneId, state, { at }).id;
+      item.trespass
+        ? scheduledTrespassDestination(state, residentId, item, at)?.zone.id
+        : item.exactZone
+          ? scheduledVisitZone(state, venue, residentId, item.zoneId, at)?.id
+          : chooseAgendaZone(venue, residentId, item, item.zoneId, state, { at }).id;
     const available = zoneActivityFits(
       state,
       [residentId],
@@ -496,6 +563,8 @@ export function applyAgendaRepair(
         }
         const prior = scheduledBefore.find((item) => minute >= item.startMinute && minute < item.endMinute);
         const samePlacement = prior && locationFor(prior)?.id === venue.id && zone === zoneFor(prior, at);
+        if (block.exactZone && !zone && !samePlacement)
+          throw timeError("This Zone is unavailable for part of that time. Choose another time or Zone.");
         return samePlacement && !checkZone ? undefined : zone;
       },
       block.startMinute,

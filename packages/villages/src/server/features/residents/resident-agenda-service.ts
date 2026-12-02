@@ -569,6 +569,8 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     const booked = previous ? bookedAgendaDays(previous, now) : {};
     villager.agenda = {
       ...agenda,
+      ...(previous?.restRequired !== undefined ? { restRequired: previous.restRequired } : {}),
+      ...(previous?.restFlexibility ? { restFlexibility: previous.restFlexibility } : {}),
       calendarVersion: 1,
       recentChanges: previous?.recentChanges,
       plannedDays: rebuildActionId
@@ -624,12 +626,16 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       projectAgendaReservations(state);
       refreshWorkReservations(state, now);
       const placed = new Set<string>();
-      applyWeeklyAgenda(state, villager, now, starter.slots, starter.choices, {
+      const scheduled = {
+        ...villager,
+        agenda: { ...structuredClone(villager.agenda), restRequired: agenda.restRequired },
+      };
+      applyWeeklyAgenda(state, scheduled, now, starter.slots, starter.choices, {
         todayAfter,
-        onPlaced: (date) => placed.add(date),
+        onSettledDate: (date) => placed.add(date),
       });
       const first = shiftAgendaDate(calendarAt(now, starter.through, 720), 1 - AGENDA_WEEK_DAYS);
-      if (hasUnfilledAgendaDate(villager, now, agendaDateKey(first), placed, todayAfter)) {
+      if (hasUnfilledAgendaDate(scheduled, now, agendaDateKey(first), placed, todayAfter)) {
         villager.agenda = previous;
         return {
           cause: "missing_result",
@@ -637,6 +643,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
           message: "The new plans could not fit the available times and places.",
         };
       }
+      villager.agenda = { ...scheduled.agenda, restRequired: villager.agenda.restRequired };
       villager.agenda.starterWeekFrom = today > agendaDateKey(first) ? today : agendaDateKey(first);
       if (starter.through >= villager.agenda.starterWeekFrom) {
         villager.agenda.starterWeekThrough = starter.through;

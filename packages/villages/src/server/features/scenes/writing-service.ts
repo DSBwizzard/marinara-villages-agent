@@ -61,6 +61,7 @@ import {
 import { responseDiagnostics } from "../../domain/rules/response-diagnostics.js";
 import { sceneContinuityView, sceneLocationContext } from "../../domain/rules/scene-continuity.js";
 import { sceneLayoutVenue } from "../../domain/rules/scene-layout.js";
+import { scheduledActorTrespass } from "../../domain/rules/scene-trespass.js";
 import { assertCurrentSceneGeneration, completeSceneObject } from "../../domain/rules/scene-writing-contract.js";
 import { describeSpriteExpressions } from "../../domain/rules/sprite-expressions.js";
 import { sceneVisitOptions } from "../../domain/rules/scene-visit-speech.js";
@@ -398,6 +399,10 @@ export function createSceneWriting({
     }).filter((person) => !selectedIds.includes(person.id));
     const playerZone = location.player.zone;
     const speakers = selectedIds.filter((id) => id !== "player");
+    const intruders = speakers.flatMap((id) => {
+      const entry = scene.actorTrespasses?.find((row) => row.actorId === id) ?? scheduledActorTrespass(scene, id);
+      return entry?.zoneId === scene.zoneId && entry ? [entry] : [];
+    });
     const attendanceDirection =
       "Use dialogueSpeakers or a newcomer admitted before speaking. History proves no presence. " +
       (!nativeCommands && !speakers.length
@@ -445,11 +450,9 @@ export function createSceneWriting({
         scene.trespass?.zoneId === scene.zoneId && scene.trespass
           ? "The player is here without permission. Reactions depend on what each person can observe or already knows. The crossing established no consent."
           : "",
-        scene.actorTrespasses?.some((row) => row.zoneId === scene.zoneId && selectedIds.includes(row.actorId))
+        intruders.length
           ? "Private unauthorized positions: " +
-            JSON.stringify(
-              scene.actorTrespasses.filter((row) => row.zoneId === scene.zoneId && selectedIds.includes(row.actorId)),
-            ) +
+            JSON.stringify(intruders) +
             ". This does not establish detection or anyone else's knowledge. Villagers and NPCs retain their own motives, including concealing, reporting or challenging a witnessed intrusion. Consequences require normal witnessed evidence and authority. Conclude has no special meaning or consequence."
           : "",
         mode === "greet"
@@ -699,7 +702,7 @@ export function createSceneWriting({
                       ]
                     : []),
                   JSON.stringify({
-                    agendaOptions,
+                    agendaOptions: agendaOptions.map(({ trespass: _trespass, ...option }) => option),
                     ...agendaFacts,
                     ...(agendaVenues.length
                       ? tagged

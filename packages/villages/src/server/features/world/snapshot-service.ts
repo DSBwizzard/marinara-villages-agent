@@ -19,6 +19,8 @@ import { sceneAccessContext } from "../../domain/rules/venue-contact.js";
 import { canOccupyZone, resolveVenueZone, zoneClosed } from "../../domain/rules/venue-zones.js";
 import { deriveVillageMoment } from "../../domain/rules/village-clock.js";
 import { readPlayerIdentity, villagePresence } from "../../domain/rules/village-projections.js";
+import { agendaAt } from "../../domain/rules/agenda-plan.js";
+import { scheduledTrespassDestination } from "../../domain/rules/owned-routine.js";
 import { cardCharacters, visitorLodging, visitingCharacter, visitorPosition } from "../../domain/rules/visitors.js";
 import { settleTripsForAttendance } from "./visitor-trips.js";
 import {
@@ -131,6 +133,20 @@ export function createVillageSnapshot({
           zoneId: companionZone.id,
           zoneName: companionZone.name,
         };
+      const activity = agendaAt(villager.agenda, minuteOfDay, now);
+      if (
+        destination &&
+        activity?.trespass &&
+        destination.id === activity.venueId &&
+        destination.zoneId === activity.zoneId &&
+        scheduledTrespassDestination(village, villager.characterId, activity, now)?.requiresTrespass &&
+        !(
+          residenceAccess?.placeId === destination.id &&
+          residenceAccess.zoneId === destination.zoneId &&
+          sceneAccessContext(residenceAccess).positions?.[villager.characterId] === destination.zoneId
+        )
+      )
+        destination = null;
       const destinationVenue = destination && village.venues.find((venue) => venue.id === destination.id);
       if (
         destinationVenue?.access &&

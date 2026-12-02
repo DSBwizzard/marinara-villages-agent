@@ -13,6 +13,7 @@ export function zoneActivityFits(
   startMinute: number,
   endMinute: number,
   date: Date,
+  checkCapacity = true,
 ): boolean {
   if (actorIds.length > MAX_ZONE_VILLAGERS) return false;
   const boundaries = new Set([startMinute]);
@@ -22,6 +23,7 @@ export function zoneActivityFits(
     if (minute > startMinute && minute < endMinute) boundaries.add(minute);
   };
   for (const resident of state.villagers) {
+    if (!checkCapacity) break;
     if (!resident.agenda) continue;
     for (const block of agendaBlocksFor(resident.agenda, date)) {
       include(block.startMinute);
@@ -29,7 +31,14 @@ export function zoneActivityFits(
     }
   }
   if (typeof zone === "function") {
+    const includeInstant = (instant: string | undefined) => {
+      if (!instant) return;
+      const at = date instanceof ZonedDate ? new ZonedDate(instant, date.zone) : new Date(instant);
+      const minute = at.getHours() * 60 + at.getMinutes();
+      if (minute >= startMinute && minute < endMinute && agendaDateKey(at) === dateKey) exact.push([at, minute]);
+    };
     for (const venue of state.venues) {
+      if (!checkCapacity && venue.id !== venueId) continue;
       for (const hours of [
         venue.access?.visitorHours,
         ...(venue.zones ?? []).map((entry) => entry.access?.visitorHours),
@@ -39,14 +48,20 @@ export function zoneActivityFits(
           for (const clock of [start, end]) include(Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3)));
         }
       }
+      if (venue.id === venueId) {
+        for (const work of venue.access?.work ?? []) {
+          include(work.startMinute);
+          include(work.endMinute);
+        }
+        for (const grant of venue.access?.permissions ?? []) {
+          if (grant.duration !== "lodging" || grant.revoked) continue;
+          includeInstant(grant.issuedAt);
+          includeInstant(grant.expiresAt);
+        }
+      }
     }
     for (const condition of state.narrative?.conditions ?? []) {
-      for (const instant of [condition.startsAt, condition.endsAt, condition.clearedAt]) {
-        if (!instant) continue;
-        const at = date instanceof ZonedDate ? new ZonedDate(instant, date.zone) : new Date(instant);
-        const minute = at.getHours() * 60 + at.getMinutes();
-        if (minute >= startMinute && minute < endMinute && agendaDateKey(at) === dateKey) exact.push([at, minute]);
-      }
+      for (const instant of [condition.startsAt, condition.endsAt, condition.clearedAt]) includeInstant(instant);
     }
     const offsetChange =
       calendarAt(date, dateKey, 1440).getTimezoneOffset() - calendarAt(date, dateKey).getTimezoneOffset();
@@ -64,7 +79,7 @@ export function zoneActivityFits(
     ...exact,
   ]) {
     const zoneId = typeof zone === "string" ? zone : zone(at, minute);
-    if (!zoneId) continue;
+    if (!zoneId || !checkCapacity) continue;
     const others = [...villagePresence(state, minute, at)].filter(
       ([id, position]) => !actorIds.includes(id) && position.id === venueId && position.zoneId === zoneId,
     );

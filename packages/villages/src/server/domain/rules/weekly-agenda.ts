@@ -1,16 +1,30 @@
 import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { Job } from "../models/background-model.js";
 import type { VillageAgenda, VillageAgendaBlock, VillageState, VillageVillager } from "../models/world.js";
-import { AGENDA_NAP_ACTIVITY, fixedRestAgendaBlock, flexibleAgendaBlock } from "./agenda-flexibility.js";
-import { agendaDateKey, agendaReadyOn, agendaTracksDatedPlans, ordinaryAgendaBlocksFor } from "./agenda-week.js";
+import {
+  AGENDA_NAP_ACTIVITY,
+  fixedRestAgendaBlock,
+  flexibleAgendaBlock,
+  scheduledAgendaActivity,
+} from "./agenda-flexibility.js";
+import {
+  agendaDateKey,
+  agendaReadyOn,
+  agendaTracksDatedPlans,
+  openDay,
+  ordinaryAgendaBlocksFor,
+  withoutInterval,
+} from "./agenda-week.js";
 import { AGENDA_WEEK_DAYS } from "../../../shared/contracts/agenda.js";
-import { validateRoutineDay } from "./owned-routine.js";
+import { scheduledTrespassDestination, validateRoutineDay } from "./owned-routine.js";
 import { routineVenues } from "./prompt-preset.js";
-import { accessibleVenueRoute } from "./venue-path.js";
+import { accessibleVenueRoute, scheduledVisitZone } from "./venue-path.js";
 import { zoneActivityFits } from "./venue-presence.js";
 import { canOccupyZone, resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
-import { hashString } from "./village-clock.js";
+import { hashString, VILLAGE_WEEKDAYS } from "./village-clock.js";
 import { conflict } from "./errors.js";
+import { defaultRequiredRest, fixedDayCommitment, planDatedRest, scheduledRest } from "./agenda-rest.js";
+import { defaultRestFlexibility, type RestFlexibility } from "./agenda-rest-profile.js";
 
 export { AGENDA_WEEK_DAYS, agendaReadyOn };
 const dayParts = [360, 720, 1020, 1440];
@@ -90,14 +104,85 @@ export function weeklyAgendaDue(prior: Job | null, seed: string, start: string):
   );
 }
 
-function freeAgendaPeriods(agenda: VillageAgenda, date: Date) {
+function lockedAgendaDay(agenda: VillageAgenda, date: Date, rebuild: boolean) {
+  return (
+    agenda.repairedDays?.includes(agendaDateKey(date)) ||
+    (rebuild && !!agenda.repairedWeek?.[VILLAGE_WEEKDAYS[(date.getDay() + 6) % 7]!])
+  );
+}
+
+export function agendaPlanningStart(agenda: VillageAgenda, date: Date, minute: number) {
+  const activity =
+    agenda.activeDay?.dateKey === agendaDateKey(date) &&
+    agenda.activeDay.blocks.find((block) => block.startMinute <= minute && minute < block.endMinute);
+  return activity && scheduledAgendaActivity(activity) ? activity.endMinute : minute;
+}
+
+function fillPlan(protectedBlocks: VillageAgendaBlock[]) {
+  let free = openDay();
+  for (const block of protectedBlocks) free = free.flatMap((part) => withoutInterval(part, block));
+  return [...protectedBlocks, ...free].sort((a, b) => a.startMinute - b.startMinute);
+}
+
+function releaseRequiredRest(blocks: VillageAgendaBlock[], preserveBefore: number) {
+  return blocks.flatMap((block) => {
+    if (fixedDayCommitment(block) || !scheduledRest(block) || block.endMinute <= preserveBefore) return [block];
+    return [
+      ...(block.startMinute < preserveBefore ? [{ ...block, endMinute: preserveBefore }] : []),
+      { ...openDay()[0]!, startMinute: Math.max(preserveBefore, block.startMinute), endMinute: block.endMinute },
+    ];
+  });
+}
+
+function planningDay(
+  agenda: VillageAgenda,
+  date: Date,
+  rebuild: boolean,
+  preserveBefore = 0,
+  datedRest?: readonly VillageAgendaBlock[],
+) {
+  const captured = ordinaryAgendaBlocksFor(agenda, date, false, rebuild && preserveBefore > 0);
+  if (agenda.repairedWeek?.[VILLAGE_WEEKDAYS[(date.getDay() + 6) % 7]!]) return captured;
+  const original = agenda.restRequired === false ? releaseRequiredRest(captured, preserveBefore) : captured;
+  const fallback = (protectedBlocks: VillageAgendaBlock[]) => {
+    if (original.some(scheduledRest)) return [];
+    const key = agendaDateKey(date);
+    const occupied = [...protectedBlocks, ...(agenda.reservations ?? []).filter((row) => row.dateKey === key)];
+    return defaultRequiredRest(agenda).flatMap((block) => {
+      let parts =
+        block.endMinute > preserveBefore
+          ? [{ ...block, startMinute: Math.max(block.startMinute, preserveBefore) }]
+          : [];
+      for (const reservation of occupied) parts = parts.flatMap((part) => withoutInterval(part, reservation));
+      return parts;
+    });
+  };
+  if (!rebuild) {
+    const rest = fallback(original.filter((block) => !openBlock(block)));
+    if (!rest.length) return original;
+    let blocks = original;
+    for (const block of rest) blocks = blocks.flatMap((part) => withoutInterval(part, block));
+    return [...blocks, ...rest].sort((a, b) => a.startMinute - b.startMinute);
+  }
+  const protectedBlocks = original.flatMap((block) => {
+    const rest = scheduledRest(block);
+    if (rest) return datedRest ? [] : [rest];
+    if (fixedDayCommitment(block)) return [block];
+    return block.startMinute < preserveBefore
+      ? [{ ...block, endMinute: Math.min(block.endMinute, preserveBefore) }]
+      : [];
+  });
+  const rest = datedRest ?? fallback(protectedBlocks);
+  return fillPlan([...protectedBlocks, ...rest]);
+}
+
+function freeAgendaPeriods(agenda: VillageAgenda, date: Date, blocks: VillageAgendaBlock[], preserveBefore = 0) {
   const key = agendaDateKey(date);
-  if (agenda.repairedDays?.includes(key)) return [];
   const reservations = (agenda.reservations ?? []).filter((entry) => entry.dateKey === key);
-  const spans = ordinaryAgendaBlocksFor(agenda, date)
-    .filter(openBlock)
+  const spans = blocks
+    .filter((block) => openBlock(block) && block.endMinute > preserveBefore)
     .flatMap(({ startMinute, endMinute }) => {
-      let free = [{ startMinute, endMinute }];
+      let free = [{ startMinute: Math.max(startMinute, preserveBefore), endMinute }];
       for (const reserved of reservations) {
         free = free.flatMap((span) =>
           span.endMinute <= reserved.startMinute || span.startMinute >= reserved.endMinute
@@ -120,9 +205,22 @@ function freeAgendaPeriods(agenda: VillageAgenda, date: Date) {
 }
 
 /** Give each date its own rhythm within contiguous stretches of free time. */
-export function weeklyAgendaSlots(agenda: VillageAgenda, date: Date, residentId: string) {
+export function weeklyAgendaSlots(
+  agenda: VillageAgenda,
+  date: Date,
+  residentId: string,
+  rebuild = false,
+  preserveBefore = 0,
+  datedRest?: readonly VillageAgendaBlock[],
+) {
   const key = agendaDateKey(date);
-  const periods = freeAgendaPeriods(agenda, date);
+  if (lockedAgendaDay(agenda, date, rebuild)) return [];
+  const periods = freeAgendaPeriods(
+    agenda,
+    date,
+    planningDay(agenda, date, rebuild, preserveBefore, datedRest),
+    preserveBefore,
+  );
   const slots = dayParts.flatMap((end, part) => {
     const start = dayParts[part - 1] ?? 0;
     return periods.flatMap((span) => {
@@ -155,6 +253,23 @@ export function weeklyAgendaSlots(agenda: VillageAgenda, date: Date, residentId:
 
 export type WeeklyAgendaSlot = ReturnType<typeof weeklyAgendaSlots>[number];
 
+export function weeklyRestPlans(
+  agenda: VillageAgenda,
+  days: readonly Date[],
+  residentId: string,
+  restFlexibility = agenda.restFlexibility ?? defaultRestFlexibility,
+  continuousRest = true,
+) {
+  return planDatedRest(
+    agenda,
+    days.filter((date) => !lockedAgendaDay(agenda, date, true)),
+    residentId,
+    (date, rest) => weeklyAgendaSlots(agenda, date, residentId, true, 0, rest).length > 0,
+    restFlexibility,
+    continuousRest,
+  );
+}
+
 export function hasUnfilledAgendaDate(
   resident: Pick<VillageVillager, "agenda" | "characterId">,
   now: Date,
@@ -162,6 +277,7 @@ export function hasUnfilledAgendaDate(
   placed: ReadonlySet<string>,
   todayAfter: number | undefined,
   preserveDate?: (date: string) => boolean,
+  rebuild = false,
 ): boolean {
   const today = agendaDateKey(now);
   if (!resident.agenda) return false;
@@ -171,8 +287,10 @@ export function hasUnfilledAgendaDate(
     const date = agendaDateKey(at);
     if (date < today || placed.has(date) || preserveDate?.(date) || (date === today && todayAfter === undefined))
       continue;
+    const protect =
+      rebuild && date === today && todayAfter !== undefined ? agendaPlanningStart(resident.agenda, at, todayAfter) : 0;
     if (
-      weeklyAgendaSlots(resident.agenda, at, resident.characterId).some(
+      weeklyAgendaSlots(resident.agenda, at, resident.characterId, rebuild, protect).some(
         ({ endMinute }) => date > today || endMinute - (todayAfter ?? 1440) >= minActivityMinutes,
       )
     )
@@ -181,7 +299,14 @@ export function hasUnfilledAgendaDate(
   return false;
 }
 
-export type WeeklyAgendaChoice = { activity: string; venueId: string; maxMinutes?: number; nap?: true };
+export type WeeklyAgendaChoice = {
+  activity: string;
+  venueId: string;
+  zoneId?: string;
+  trespass?: true;
+  maxMinutes?: number;
+  nap?: true;
+};
 
 export function weeklyChoiceBlock(
   choice: WeeklyAgendaChoice,
@@ -191,6 +316,9 @@ export function weeklyChoiceBlock(
   return {
     activity: choice.activity,
     venueId: choice.venueId,
+    ...(choice.zoneId
+      ? { zoneId: choice.zoneId, ...(choice.trespass ? { trespass: true as const } : { exactZone: true as const }) }
+      : {}),
     startMinute,
     endMinute: Math.min(
       endMinute,
@@ -202,14 +330,50 @@ export function weeklyChoiceBlock(
   };
 }
 
-function venueFits(state: VillageState, residentId: string, date: Date, block: VillageAgendaBlock): boolean {
+export function weeklyTrespassFits(
+  state: VillageState,
+  residentId: string,
+  date: Date,
+  block: Pick<VillageAgendaBlock, "trespass" | "venueId" | "zoneId" | "startMinute" | "endMinute">,
+): boolean {
+  const { startMinute, endMinute, venueId, zoneId } = block;
+  const key = agendaDateKey(date);
+  const denied = (at: Date) => scheduledTrespassDestination(state, residentId, block, at)?.reason !== undefined;
+  if (!denied(calendarAt(date, key, startMinute)) || !denied(calendarAt(date, key, endMinute - 1))) return false;
+  let available = true;
+  return (
+    zoneActivityFits(
+      state,
+      [residentId],
+      venueId,
+      (at) => {
+        available &&= denied(at);
+        return available ? zoneId : undefined;
+      },
+      startMinute,
+      endMinute,
+      date,
+    ) && available
+  );
+}
+
+export function weeklyVenueFits(
+  state: VillageState,
+  residentId: string,
+  date: Date,
+  block: Pick<VillageAgendaBlock, "venueId" | "zoneId" | "trespass" | "exactZone" | "startMinute" | "endMinute">,
+  checkCapacity = true,
+): boolean {
   if (!block.venueId) return true;
+  if (block.trespass) return weeklyTrespassFits(state, residentId, date, block);
   const venue = state.venues.find(({ id }) => id === block.venueId);
   const zone = venue && resolveVenueZone(venue, block.zoneId ?? "");
   if (!venue || !zone) return false;
   const accessible = (at: Date) =>
-    canOccupyZone(venue, zone, residentId, { at, environment: state.narrative }) &&
-    accessibleVenueRoute(state, venue, residentId, zone.id, at);
+    block.exactZone
+      ? !!scheduledVisitZone(state, venue, residentId, zone.id, at)
+      : canOccupyZone(venue, zone, residentId, { at, environment: state.narrative }) &&
+        accessibleVenueRoute(state, venue, residentId, zone.id, at);
   let available = !!accessible(calendarAt(date, agendaDateKey(date), block.endMinute - 1));
   return (
     available &&
@@ -224,6 +388,7 @@ function venueFits(state: VillageState, residentId: string, date: Date, block: V
       block.startMinute,
       block.endMinute,
       date,
+      checkCapacity,
     ) &&
     available
   );
@@ -239,20 +404,44 @@ export function applyWeeklyAgenda(
   {
     preserveThrough = "",
     todayAfter,
-    onPlaced,
+    onSettledDate,
     preserveDate,
+    rebuild = false,
+    varyRest = false,
+    restFlexibility,
+    continuousRest = true,
   }: {
     preserveThrough?: string;
     todayAfter?: number;
-    onPlaced?: (date: string) => void;
+    onSettledDate?: (date: string) => void;
     preserveDate?: (date: string) => boolean;
+    rebuild?: boolean;
+    varyRest?: boolean;
+    restFlexibility?: RestFlexibility;
+    continuousRest?: boolean;
   } = {},
 ): number {
   const agenda = resident.agenda;
   if (!agenda) return 0;
   const today = agendaDateKey(now);
+  const dates = [...new Set(offered.map(({ date }) => date))];
+  const datedRest = varyRest
+    ? weeklyRestPlans(
+        agenda,
+        dates
+          .filter(
+            (key) => key > today && key !== agenda.activeDay?.dateKey && key > preserveThrough && !preserveDate?.(key),
+          )
+          .map((key) => calendarAt(now, key, 720))
+          .filter((date) => weeklyAgendaSlots(agenda, date, resident.characterId, rebuild).length > 0),
+        resident.characterId,
+        restFlexibility,
+        continuousRest,
+      )
+    : undefined;
   let placed = 0;
-  for (const key of new Set(offered.map(({ date }) => date))) {
+  const settled = new Map<string, VillageAgendaBlock[]>();
+  for (const key of dates) {
     const planToday = key === today && todayAfter !== undefined;
     if (
       key <= preserveThrough ||
@@ -261,9 +450,13 @@ export function applyWeeklyAgenda(
     )
       continue;
     const date = calendarAt(now, key, 720);
-    const livePeriods = freeAgendaPeriods(agenda, date);
-    let blocks = ordinaryAgendaBlocksFor(agenda, date);
+    if (lockedAgendaDay(agenda, date, rebuild)) continue;
+    const preserveBefore = planToday ? (rebuild ? agendaPlanningStart(agenda, date, todayAfter) : todayAfter) : 0;
+    const rest = datedRest?.get(key);
+    let blocks = planningDay(agenda, date, rebuild, preserveBefore, rest);
+    const livePeriods = freeAgendaPeriods(agenda, date, blocks, preserveBefore);
     const before = placed;
+    let keptPreviousActivity = false;
     for (const [index, slot] of offered.entries()) {
       if (slot.date !== key) continue;
       const choice = choices[index];
@@ -274,7 +467,11 @@ export function applyWeeklyAgenda(
         const { endMinute } = block;
         if (endMinute - startMinute < minActivityMinutes) continue;
         const [plan] = validateRoutineDay([block], resident, state, date);
-        if (!plan || plan.venueId !== choice.venueId || !venueFits(state, resident.characterId, date, plan)) continue;
+        if (!plan || plan.venueId !== choice.venueId || !weeklyVenueFits(state, resident.characterId, date, plan)) {
+          // A settled reply may outlive the access, route or capacity offered when it was captured.
+          keptPreviousActivity ||= !!choice.zoneId;
+          continue;
+        }
         blocks = blocks.flatMap((block) =>
           block.endMinute <= startMinute || block.startMinute >= endMinute
             ? [block]
@@ -288,11 +485,30 @@ export function applyWeeklyAgenda(
         if (choice.maxMinutes !== undefined || choice.activity === AGENDA_NAP_ACTIVITY) break;
       }
     }
-    if (placed > before) {
-      (agenda.plannedDays ??= {})[key] = blocks.sort((a, b) => a.startMinute - b.startMinute);
-      if (agenda.activeDay?.dateKey === key) agenda.activeDay.blocks = blocks;
-      onPlaced?.(key);
+    if (placed > before || keptPreviousActivity) {
+      if (rebuild && placed === before) {
+        const oldDay = ordinaryAgendaBlocksFor(agenda, date);
+        if (agenda.restRequired === false) blocks = releaseRequiredRest(oldDay, preserveBefore);
+        else if (rest) {
+          let activities = oldDay.filter((block) => !scheduledRest(block));
+          for (const block of rest) activities = activities.flatMap((entry) => withoutInterval(entry, block));
+          blocks = fillPlan([...activities, ...rest]);
+        } else blocks = oldDay;
+      }
+      settled.set(
+        key,
+        blocks.toSorted((a, b) => a.startMinute - b.startMinute),
+      );
     }
+  }
+  // A changed rest window may remove time on one date and add it on another. Publish both together.
+  if (continuousRest && datedRest && [...datedRest.keys()].some((key) => !settled.has(key))) return 0;
+  for (const [key, blocks] of settled) {
+    (agenda.plannedDays ??= {})[key] = blocks;
+    if ((datedRest?.has(key) || agenda.restRequired === false) && !agenda.datedRestDays?.includes(key))
+      (agenda.datedRestDays ??= []).push(key);
+    if (agenda.activeDay?.dateKey === key) agenda.activeDay.blocks = blocks;
+    onSettledDate?.(key);
   }
   return placed;
 }
