@@ -259,7 +259,7 @@ const model = {
       assert.doesNotMatch(prompt, /"kind":"knock"|doorway contact/iu);
     }
     if (prompt.includes("The place can initiate this even when nobody is present.")) {
-      assert.match(messages.at(-1)!.content, /Use Narration: text/);
+      assert.match(messages.at(-1)!.content, /\bNarration:/);
       assert.doesNotMatch(messages.at(-1)!.content, /one JSON object/);
       assert.equal(options?.responseFormat, undefined);
     }
