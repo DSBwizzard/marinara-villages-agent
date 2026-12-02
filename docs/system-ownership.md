@@ -4,7 +4,7 @@ Current Villages use format 20 and Scenes use logical format 5. Common continuit
 
 ## Calls and authority
 
-An ordinary Scene exchange, greeting or generated Conclude response uses one GM request on the saved Narration connection, labelled GM in the UI. It supplies prose, any consequential grounding, and proposed common continuity or native commands. Local validation and application reuse the response. See the [generation lifecycle](generation-pipeline.md).
+An ordinary Scene exchange, greeting or generated Conclude response uses one GM request on the saved Narration connection, labelled GM in the UI. It supplies prose, any consequential grounding, and proposed common continuity or native commands. The server validates and applies that reply. Fresh player chat and contact retain the committed Episode and keep the raw reply in memory. See the [generation lifecycle](generation-pipeline.md).
 
 The GM interprets meaning; code owns source identity, legal routes, attendance, witnesses, access, consent bindings, capacity, revisions and durable receipts. Generated claims of permission, verification or completion grant no authority. A valid model response is distinct from a committed effect and a published Scene.
 
@@ -23,9 +23,9 @@ Starting ties, Agenda generation, Initial Wishes and planning remain separate bo
 
 ## Failure, retry and recovery
 
-Before provider dispatch, the operation captures its exact input, context, model selection, allowance and request identity. Completed responses and domain receipts replay locally. A late callback retains evidence but cannot replace selected output or apply effects under a newer owner. Unknown outcomes remain uncertain; cancellation and a diagnostic retention limit cannot establish that a request was unbilled.
+Before provider dispatch, the operation captures its exact input, context, model selection, allowance and request identity. Operations that save responses can replay them locally. Ordinary turns first check for a committed Episode. A late callback retains evidence but cannot replace selected output or apply effects under a newer owner. Unknown outcomes remain uncertain; cancellation and a diagnostic retention limit cannot establish that a request was unbilled.
 
-A rejected GM response remains held for explicit recovery. Storage replay reuses the saved result. Replacement is a deliberate action with its own request accounting. Reads, reloads, status checks and startup never authorize paid replacements.
+A failed ordinary chat or contact turn can request a fresh reply after checking whether its Episode already committed. An operation with a durable response can replay that result locally. Replacement is a deliberate action with its own request accounting. Reads, reloads, status checks and startup never authorize paid replacements.
 
 Invalid required effects can prevent publication of the turn. Explicitly independent optional effects can retain failures alongside accepted prose. The Village commits the accepted Episode, common meaning and native effects together before Scene acknowledgement. Private diagnostics, captured context and provider evidence stay outside ordinary public Scene responses.
 
