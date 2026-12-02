@@ -162,6 +162,8 @@ export type ContinuityWrite = {
 };
 
 export type ContinuityAdmission = {
+  /** Resolved from the Village at acceptance, never supplied by the model. */
+  supportingNpcs?: Readonly<Record<string, unknown>>;
   seed: string;
   operationId: string;
   episodeId: string;

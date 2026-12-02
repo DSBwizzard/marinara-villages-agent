@@ -215,7 +215,7 @@ export function narrationContinuityContext(
     placeId: scene.placeId,
     zoneId: scene.zoneId,
   };
-  const views = generationActorViews(state.continuity, state.episodes, holders, at);
+  const views = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs);
   // Required entries have no heuristic token ceiling; the Engine must fit them intact before purchase.
   const capacity = Buffer.byteLength(JSON.stringify(state.continuity)) * 2 + 1024;
   const circumstances = (state.narrative?.situations ?? [])
@@ -267,6 +267,8 @@ export function narrationContinuityContext(
   const readOnlyRecall = separateRecallFromEvidence;
   const opening = scene.status === "opening";
   const actorSelection = selectActorContinuity(state.continuity, state.episodes, holders, at, {
+    views,
+    supportingNpcs: state.worldPlaces.npcs,
     query: recallQuery,
     bytes: capacity,
     identity: (id) => continuityActor(state, id),

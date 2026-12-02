@@ -352,6 +352,7 @@ export function acceptNarrationContinuity(
   const admission = {
     ...readset.admission,
     actors: source.actors,
+    supportingNpcs: state.worldPlaces.npcs,
     relationshipActors: relationshipActors(state),
     relationshipCalendar: relationshipCalendar(state, readset.calendar, source.historical),
     relationshipAnswers: dueAnswers && {

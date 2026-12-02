@@ -437,6 +437,7 @@ function prepareResidentNarration(
     targets.set(target.id, { ...target, heads: { ...before?.heads, ...target.heads } });
   }
   const admission: ContinuityAdmission = {
+    supportingNpcs: state.worldPlaces.npcs,
     seed: state.seed,
     episodeId,
     operationId: episodeId,

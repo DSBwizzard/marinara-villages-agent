@@ -11,6 +11,9 @@ import {
   observedMemorySources,
   continuityHolderKey,
   continuityGuidesHolder,
+  isNpcMotiveFacet,
+  npcMemoryClass,
+  witnessedMemoryText,
   continuityProtectionUnits,
   continuityViews,
   continuityVersionUnit,
@@ -221,9 +224,10 @@ export function generationActorViews(
   episodes: EpisodeCollection,
   holders: Extract<ContinuityHolder, { kind: "actor" }>[],
   at: string,
+  npcs?: Readonly<Record<string, unknown>>,
 ) {
   const lineage = protectedGenerationSources(collection, episodes);
-  return holders.flatMap((holder) =>
+  const views = holders.flatMap((holder) =>
     continuityViews(
       collection,
       holder,
@@ -234,6 +238,50 @@ export function generationActorViews(
       ]),
     ),
   );
+  return npcs ? eligibleActorRecall(views, npcs, collection) : views;
+}
+
+/** Keep canonical knowledge proofs for eligible accounts and withhold an unsupported historical summary and its facets. */
+export function eligibleActorRecall(
+  views: ContinuityView[],
+  npcs: Readonly<Record<string, unknown>>,
+  collection: ContinuityCollection,
+) {
+  const withheld = new Set<string>();
+  for (const { owner, holder, version, repaired, id } of views)
+    if (
+      holder.kind === "actor" &&
+      owner &&
+      owner.id !== holder.id &&
+      Object.hasOwn(npcs, owner.id) &&
+      !repaired &&
+      !version.administrative &&
+      (isNpcMotiveFacet(collection, version.parentId) ||
+        ((version.class === "desire" || version.class === "motivation") &&
+          witnessedMemoryText(version.sources) !== version.text))
+    )
+      withheld.add(JSON.stringify([continuityHolderKey(holder), id]));
+  if (!withheld.size) return views;
+  return views.filter(({ id, holder, version }) => {
+    const key = continuityHolderKey(holder);
+    return (
+      !withheld.has(JSON.stringify([key, id])) &&
+      !(version.parentId && withheld.has(JSON.stringify([key, version.parentId])))
+    );
+  });
+}
+
+function npcRecallView(view: ContinuityView, npcs?: Readonly<Record<string, unknown>>): ContinuityView {
+  if (!view.owner || !npcs || !Object.hasOwn(npcs, view.owner.id)) return view;
+  const own = view.holder.kind === "actor" && view.holder.id === view.owner.id;
+  const kind = npcMemoryClass(view.version.class, true, own);
+  if (kind === view.version.class) return view;
+  if (own) return { ...view, version: { ...view.version, class: kind } };
+  return {
+    ...view,
+    current: false,
+    version: { ...view.version, class: kind, about: [], closed: undefined, parentId: undefined, facet: undefined },
+  };
 }
 
 /** Local standing, fair initiative and recall share a bounded envelope and the same private projection. */
@@ -249,21 +297,26 @@ export function selectActorContinuity(
     identity: (id: string) => { incarnation: string } | undefined;
     supportsOffer?: (parties: string[]) => boolean;
     includeExtraInitiative?: boolean;
+    views?: ContinuityView[];
+    supportingNpcs?: Readonly<Record<string, unknown>>;
     recall?: RecallPriority;
   },
 ) {
   memoryRequire(Number.isSafeInteger(request.bytes) && request.bytes > 0, "invalid actor context budget");
   const informalOffers = new Set<string>();
-  const all = generationActorViews(collection, episodes, holders, at).map((view) => {
-    if (
-      view.offer?.state === "offered" &&
-      request.supportsOffer?.(view.offer.participants.map(({ id }) => id)) === false
-    ) {
-      informalOffers.add(view.id);
-      return { ...view, offer: undefined, current: false };
-    }
-    return view;
-  });
+  const views = request.views ?? generationActorViews(collection, episodes, holders, at, request.supportingNpcs);
+  const all = views
+    .map((v) => npcRecallView(v, request.supportingNpcs))
+    .map((view) => {
+      if (
+        view.offer?.state === "offered" &&
+        request.supportsOffer?.(view.offer.participants.map(({ id }) => id)) === false
+      ) {
+        informalOffers.add(view.id);
+        return { ...view, offer: undefined, current: false };
+      }
+      return view;
+    });
   const actionableTargets = (views: ContinuityView[]) => targets(views.filter(({ id }) => !informalOffers.has(id)));
   const recent = new Set(recentSharedEpisodes(episodes, holders).flatMap((episode) => episode.continuityVersionIds));
   const required = all.filter(

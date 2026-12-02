@@ -1,4 +1,4 @@
-// Test cases: npc-admission/identity, npc-admission/references, npc-admission/existing, npc-admission/fences, npc-admission/native, npc-admission/returning, npc-admission/late-arrival, npc-admission/authority, npc-admission/moving-arrival, npc-admission/unused-context, npc-admission/name, npc-admission/improvised, npc-admission/compact, npc-admission/passerby, npc-admission/improvised-limit, npc-admission/improvised-collision, npc-admission/premature-action, npc-admission/directory, npc-admission/overview-eligibility, npc-admission/ordinary-references, npc-admission/tagged-turn
+// Test cases: npc-admission/desire-memory, npc-admission/identity, npc-admission/references, npc-admission/existing, npc-admission/fences, npc-admission/native, npc-admission/returning, npc-admission/late-arrival, npc-admission/authority, npc-admission/moving-arrival, npc-admission/unused-context, npc-admission/name, npc-admission/improvised, npc-admission/compact, npc-admission/passerby, npc-admission/improvised-limit, npc-admission/improvised-collision, npc-admission/premature-action, npc-admission/directory, npc-admission/overview-eligibility, npc-admission/ordinary-references, npc-admission/tagged-turn
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -19,6 +19,15 @@ import {
 } from "../packages/villages/src/server/domain/rules/narration-context.js";
 import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
 import { applyAcceptedSceneDelta } from "../packages/villages/src/server/domain/rules/scene-delta.js";
+import {
+  continuityMemoryLibrary,
+  continuityWishes,
+} from "../packages/villages/src/server/domain/rules/continuity-library.js";
+import {
+  narrationSceneNotices,
+  visibleSceneNotices,
+} from "../packages/villages/src/server/domain/rules/narration-notices.js";
+import { worldRepairRecords } from "../packages/villages/src/server/domain/rules/repair-records.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import {
   continuityViews,
@@ -357,6 +366,114 @@ await runCase("npc-admission/tagged-turn", () => {
     "Visible Seller steps away. Another Seller steps away.",
   );
 });
+await runCase("npc-admission/desire-memory", () => {
+  const f = fixture();
+  const raw = rawArrival();
+  const spoken = "I could use some company.";
+  const privateText = "The pin reminds me of my sister.";
+  raw.segments[1].text = spoken;
+  raw.keep = [
+    { id: "private", for: ["new:visitor"], owner: "new:visitor", class: "desire", text: privateText, source: ["self"] },
+    {
+      id: "shared",
+      current: false,
+      for: ["new:visitor", "player"],
+      owner: "new:visitor",
+      class: "desire",
+      text: "I plan to guard the pin.",
+      source: [{ segment: "hello" }],
+    },
+  ];
+  const result = acceptNarration(f.state, f.publication(raw), "npc-desire", at);
+  assert(!result.held, JSON.stringify(result.rejected));
+  const episode = result.episode!;
+  const npc = episode.commandReceipts[0].targetId;
+  const actor = continuityActor(f.state, npc)!;
+  const player = continuityActor(f.state, "player")!;
+  const own = continuityViews(f.state.continuity, actor, at, new Set());
+  const shared = continuityViews(f.state.continuity, player, at, new Set());
+  assert(own.some(({ version }) => version.class === "motivation" && version.text === privateText));
+  assert(shared.some(({ version }) => version.class === "experience" && version.text === spoken));
+  assert(!JSON.stringify(shared).includes("guard the pin") && !JSON.stringify(shared).includes(privateText));
+  assert.deepEqual(continuityWishes(f.state, npc, true, at), []);
+  assert.deepEqual(continuityWishes(f.state, npc, false, at), []);
+  assert(continuityMemoryLibrary(f.state, {}, at).entries.some((row) => row.text === spoken));
+  const notices = narrationSceneNotices(f.state, episode);
+  assert(notices.some((row) => row.kind === "memory"));
+  assert(notices.every((row) => !row.wishUpdate));
+  const saved = shared.find(({ version }) => version.text === spoken)!;
+  const oldNotice = {
+    id: "notice:" + memoryHash(["wish", saved.version.id]),
+    kind: "wish" as const,
+    text: "Wish shared",
+    wishUpdate: { actorId: npc, wishId: saved.id, state: "revealed" as const },
+  };
+  assert.deepEqual(visibleSceneNotices(f.state, [oldNotice]), []);
+  const records = worldRepairRecords(f.state, true, npc, at);
+  assert(!records.some((row) => row.title === "Add Wish"));
+  assert(records.some((row) => row.title === privateText && !row.actions.some(({ id }) => id === "fulfill")));
+  applyAcceptedSceneDelta(f.scene, episode);
+  const recall = narrationContinuityContext(
+    f.state,
+    zoneEventScene(f.scene, f.venue),
+    f.venue,
+    "read-again",
+    "How is the pin?",
+    at,
+  );
+  assert(recall.parts.some(({ block }) => block.text.includes(privateText)));
+
+  const privateRoot = own.find(({ version }) => version.text === privateText)!.id;
+  const reclassify = {
+    segments: [{ id: "line", kind: "dialogue", speakerId: npc, text: "It is an old pin." }],
+    keep: [
+      { id: "reclassify", replace: privateRoot, for: [npc], class: "perspective", text: privateText, source: ["self"] },
+    ],
+  };
+  const revised = acceptNarration(
+    f.state,
+    f.publication(reclassify, "How is the pin?", "reclassify"),
+    "owner-revised",
+    at,
+  );
+  assert(!revised.held && !revised.rejected.length, JSON.stringify(revised.rejected));
+  assert(
+    continuityViews(f.state.continuity, actor, at, new Set()).some(
+      (v) => v.id === privateRoot && v.version.class === "motivation",
+    ),
+  );
+  const disclose = {
+    segments: [{ id: "line", kind: "dialogue", speakerId: npc, text: "It was good seeing you." }],
+    keep: [{ id: "learn", replace: privateRoot, for: ["player"], class: "information", source: [{ segment: "line" }] }],
+  };
+  const update = acceptNarration(f.state, f.publication(disclose, "How is the pin?", "share-later"), "later", at);
+  assert(!update.held && !update.rejected.length, JSON.stringify(update.rejected));
+  const heard = continuityViews(f.state.continuity, player, at, new Set()).find((v) => v.id === privateRoot)!;
+  assert(heard && heard.version.class === "experience" && heard.version.text === "It was good seeing you.");
+  assert(!heard.current && !heard.version.closed && !heard.version.about.length);
+
+  // A previously saved shared desire can carry an inference that its public source did not support.
+  const prior = f.state.continuity.versions.find((v) => v.id === saved.version.id)!;
+  prior.class = "desire";
+  prior.text = "An unsupported conclusion about a stolen brooch.";
+  const historical = narrationContinuityContext(
+    f.state,
+    zoneEventScene(f.scene, f.venue),
+    f.venue,
+    "older",
+    "brooch",
+    at,
+  );
+  assert(!JSON.stringify(historical.parts).includes(prior.text));
+  assert(historical.parts.some(({ block }) => block.text.includes(spoken)));
+  assert(
+    continuityMemoryLibrary(f.state, {}, at).entries.some((row) => row.kind === "experience" && row.text === spoken),
+  );
+  assert.deepEqual(visibleSceneNotices(f.state, [oldNotice]), []);
+  const witnessRepair = worldRepairRecords(f.state, true, "player", at).find((row) => row.title === spoken)!;
+  assert(witnessRepair && !witnessRepair.actions.some(({ id }) => id === "teach" || id === "fulfill"));
+});
+
 await runCase("npc-admission/native", () => {
   const f = fixture(),
     raw = rawArrival(),

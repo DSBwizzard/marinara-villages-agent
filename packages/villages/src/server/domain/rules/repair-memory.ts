@@ -26,6 +26,8 @@ export function addRepairMemory(
     facet?: ContinuityVersion["facet"];
   },
 ) {
+  if (meaning?.class === "desire" && Object.hasOwn(state.worldPlaces.npcs, personId))
+    throw badRequest("Choose a Memory type for this NPC.");
   const holder = continuityActor(state, personId);
   if (!holder || !text.trim() || Buffer.byteLength(text) > CONTINUITY_TEXT_BYTES)
     throw badRequest("Choose a person and enter a shorter memory.");
