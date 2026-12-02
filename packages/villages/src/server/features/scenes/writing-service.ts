@@ -502,7 +502,7 @@ export function createSceneWriting({
     const attendanceDirection =
       "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use current positions for each beat. " +
       (!nativeCommands && !speakers.length
-        ? "No established speaker is present. A call can go unanswered. A Villager outside the cast stays offstage. For an arrival use a supplied supporting NPC or introduce a new supporting NPC. "
+        ? "No established speaker is present. Waiting or calling for someone can end with just what the player observes. People mentioned in history and appointments stay wherever the Village placed them. "
         : "");
     const openOffers = context.parts.flatMap(({ openOffer, block }) =>
       openOffer && block.evidenceId ? [block.evidenceId] : [],
@@ -608,7 +608,7 @@ export function createSceneWriting({
         !npcIntroduction
           ? ""
           : tagged
-            ? 'A candidate is absent until admitted. For a familiar arrival use [return supplied-id]: your visible arrival prose. For a new arrival use [command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","label":"Baker","characterization":"A baker.","line":"<your visible arrival prose>"}. For an npcArrivalCandidate use existingId and line. After arrival, use [their-id]: for speech and Narration [actors their-id]: for ordinary gestures, using the supplied ID or the new localKey. Keep IDs outside the prose.'
+            ? 'A candidate is absent until admitted. Only a listed NPC candidate can arrive as an existing person. Use the arrival form on their entry. For a new arrival use [command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","label":"Baker","characterization":"A baker.","line":"<your visible arrival prose>"}. For an npcArrivalCandidate use existingId and line. After arrival, use [their-id]: for speech and Narration [actors their-id]: for ordinary gestures, using the supplied ID or the new localKey. Keep IDs outside the prose.'
             : nativeCommands
               ? NARRATION_NATIVE
               : narrationNpcCommands(positions),
@@ -872,7 +872,7 @@ export function createSceneWriting({
           ? `Start the farewell with [${PROFESSOR_MARI_ID}] [farewell]: text. The game inserts the tutorial before that line. Give only Mari’s ordinary speech and optional arrival narration or cues.`
           : tagged
             ? (groundedEntrance
-                ? "Use a header for every beat. Narration [scene]: describes observable surroundings. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. A returning NPC uses [return supplied-id]: arrival prose. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
+                ? "Use a header for every beat. Narration [scene]: describes observable surroundings. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
                 : "Plain prose is enough for narration alone. Use Narration: for narration mixed with speech or effects. ") +
               (visibleSpeakers.length
                 ? "Speech headers here: " + visibleSpeakers.map((id) => `[${id}]:`).join(", ") + ". "

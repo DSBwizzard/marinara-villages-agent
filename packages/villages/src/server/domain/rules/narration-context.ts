@@ -449,8 +449,11 @@ export function narrationContinuityContext(
             id: npc.id,
             profile: npcProfile(npc),
             ...(met !== undefined ? { metByPlayer: met } : {}),
-            presence:
-              "If their arrival is plausible, use this exact ID with npc.admit. Use witnessed history and private continuity only for this character. They can speak or hear after the player observes their arrival.",
+            presence: met
+              ? "For a plausible return, write [return " +
+                npc.id +
+                "]: followed by the visible arrival. They can act, speak or hear from this beat onward."
+              : "For a plausible arrival, use this exact ID with npc.admit. They can act, speak or hear after the player observes their arrival.",
           },
         }),
         evidenceId: "npc-candidate:" + npc.id,

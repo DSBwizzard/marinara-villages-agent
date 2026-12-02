@@ -69,6 +69,9 @@ function fixture(
   modelId = "fixture",
   rankRecall?: SceneWritingPorts["rankRecall"],
   residentHost = false,
+  rejectCompletion: () => void = () => {
+    throw new Error("Unexpected rejection");
+  },
 ) {
   const state = { ...defaultVillageState(), seed: "world", setupAt: at, foundedAt: at };
   const place = establishPlace(
@@ -193,9 +196,7 @@ function fixture(
         finishReason: "stop",
       };
     },
-    rejectVenueCompletion: async () => {
-      throw new Error("Unexpected rejection");
-    },
+    rejectVenueCompletion: async () => rejectCompletion(),
     measurePipeline: async (_name: unknown, _context: unknown, work: () => Promise<unknown>) => work(),
     runtimeDebug: () => {},
   } as unknown as SceneWritingPorts);
@@ -317,6 +318,39 @@ await runCase("narration-writing/empty-cast-npc", async () => {
   }
 });
 
+await runCase("narration-writing/wait-for-absent-villager", async () => {
+  let rejected = 0;
+  const f = fixture(undefined, undefined, undefined, true, () => {
+    rejected++;
+  });
+  f.scene.activeIds = [];
+  f.scene.participants = [];
+  f.scene.sceneAttendance!.occupants = [];
+  const input = "I wait for Mara outside.";
+  f.respondWith("[return " + f.id + "]: Mara arrives.\n[" + f.id + "]: Hello.");
+  await assert.rejects(f.writing.generate(f.scene, input, "chat"), (error: any) => {
+    assert.equal(error.failure?.responseDiagnostics?.replyIssue, "invalid_action_option");
+    return true;
+  });
+  assert.equal(rejected, 1);
+  assert.deepEqual(f.scene.activeIds, []);
+  assert.equal(f.state.episodes.records.length, 0);
+
+  f.nextOperation("still-waiting");
+  f.respondWith("Narration: The light slips lower across the step.");
+  const publication = await f.writing.generate(f.scene, input, "chat");
+  const result = acceptNarration(f.state, publication, "still-waiting", publication.readset.capturedAt);
+  assert(!result.held);
+  assert(!result.episode?.commandReceipts.length);
+  assert(!publication.readset.npcCandidates.some(({ npc }) => npc.id === f.id));
+  const prompt = f
+    .messages()
+    .map(({ content }) => content)
+    .join("\n");
+  assert(!prompt.includes("[return " + f.id + "]") && !prompt.includes("[return supplied-id]"));
+  assert.equal(f.calls.purchases, 2, "one call per deliberate Send");
+});
+
 await runCase("narration-writing/new-encounter", async () => {
   const request = '"Point me toward a face I wouldn’t recognize," I say as I drift toward the row of carts.';
 
@@ -411,10 +445,22 @@ await runCase("narration-writing/new-encounter", async () => {
   assert.equal(firstMeeting.publication.readset.npcCandidates.length, 4);
   assert.equal(firstMeeting.publication.readset.npcCandidates.find(({ npc }) => npc.id === unseenId)?.met, false);
   assert.match(firstMeeting.prompt, /"npcArrivalCandidate":/u);
+  const returnHeaders = [...firstMeeting.prompt.matchAll(/\[return ([^\]]+)\]:/gu)].map(([, id]) => id).sort();
+  assert.deepEqual(
+    returnHeaders,
+    firstMeeting.publication.readset.npcCandidates
+      .filter(({ met }) => met)
+      .map(({ npc }) => npc.id)
+      .sort(),
+  );
   assert.equal(firstMeeting.result.episode?.commandReceipts.find(({ kind }) => kind === "npc")?.targetId, unseenId);
   assert(npcEncounterIndex(f.state).has(unseenId));
 
-  const returning = await turn("returning", "I look for Mara.", admit({ existingId: f.id, returning: true }, f.id));
+  const returning = await turn(
+    "returning",
+    "I look for Mara.",
+    "[return " + f.id + "]: Mara walks up to the cart.\n[" + f.id + "]: Morning.",
+  );
   assert(!returning.result.held);
   assert(returning.publication.readset.npcCandidates.some(({ npc }) => npc.id === f.id));
   assert.equal(returning.result.episode?.commandReceipts.find(({ kind }) => kind === "npc")?.targetId, f.id);
