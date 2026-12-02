@@ -841,19 +841,26 @@ try {
   });
   const rejected = await request("/rooms/turn", held, 502);
   assert.equal(rejected.error, "The reply could not be saved.");
+  const refreshedDraft = (await request("/rooms/active")).session;
+  assert.equal(refreshedDraft.operation.stage, "draft");
   assert.equal(turnOf(held.submissionId)?.acceptance.status, "abandoned");
   assert.equal(turnOf(held.submissionId)?.message, held.message);
-  assert.equal(turnOf(held.submissionId)?.narration, undefined);
+  assert(!JSON.stringify(refreshedDraft).includes("responseDigest"), "unpublished provider output stays private");
   assert.equal(episodeOf(held.submissionId), undefined);
   await restart();
   await request(roomUrl + "/changes/replay", {});
   assert.equal(turnOf(held.submissionId)?.acceptance.status, "abandoned");
   assert.equal(completions, beforeHeld + 1, "Restart and refresh do not buy another reply");
-  const replacement = { ...submit("replacement"), replaceOfOperationId: held.submissionId };
-  await request("/rooms/turn", { ...replacement, retryOfAttemptId: "wrong-attempt" }, 409);
+  const replacement = submit("replacement");
+  await request(
+    "/rooms/turn",
+    { ...replacement, replaceOfOperationId: held.submissionId, retryOfAttemptId: "wrong-attempt" },
+    409,
+  );
   assert.equal(completions, beforeHeld + 1);
   provide({ segments: [{ kind: "narration", text: "You watch the light on the water." }] });
-  await request("/rooms/turn", { ...replacement, retryOfAttemptId: savedScene().operation?.attemptId });
+  await request("/rooms/active");
+  await request("/rooms/turn", { ...replacement, expectedSceneRevision: savedScene().sceneRevision });
   assert.equal(completions, beforeHeld + 2);
   assert.equal(turnOf(held.submissionId)?.acceptance.status, "abandoned");
   assert.equal(episodeOf(held.submissionId), undefined);
@@ -1065,22 +1072,11 @@ try {
       assert.equal(!!episodeOf(id), committed);
       await restart();
       assert.equal(completions, before + 1, "Restart does not buy another reply");
-      const saved = savedScene();
-      const acceptedId = committed ? id : id + "-retry";
-      if (!committed) provide({ segments: [{ kind: "narration", text }] });
-      await request("/rooms/turn", {
-        ...payload,
-        expectedSceneRevision: saved.sceneRevision,
-        retryOfAttemptId: saved.operation?.attemptId,
-        ...(committed ? {} : { submissionId: acceptedId, replaceOfOperationId: id }),
-      });
-      assert.equal(completions, before + (committed ? 1 : 2), "Only a lost reply needs a new completion");
+      await request("/rooms/turn", payload);
+      assert.equal(completions, before + 1, "each storage fault recovers the original paid completion");
       assert.equal(savedScene().lines.filter((line) => line.content === text).length, 1);
-      assert.equal(savedScene().submissions.filter((entry) => entry.id === acceptedId).length, 1);
-      assert.equal(
-        storedVillage(records).episodes.records.filter((entry) => entry.submissionId === acceptedId).length,
-        1,
-      );
+      assert.equal(savedScene().submissions.filter((entry) => entry.id === id).length, 1);
+      assert.equal(storedVillage(records).episodes.records.filter((entry) => entry.submissionId === id).length, 1);
     }
   }
 } finally {

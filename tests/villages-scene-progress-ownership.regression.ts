@@ -1695,7 +1695,14 @@ await runCase("scene-narration/saved-changes", async () => {
   assert.equal(held.processingSummary.failed, 1);
   assert.equal(held.unresolved[0].status, "held");
   assert(!JSON.stringify(held).includes("incarnation"), "ordinary feed omits private validation diagnostics");
-  assert((await changes.readSceneErrorDetails("scene")).errors.some((row) => row.details.includes("incarnation")));
+  const details = (await changes.readSceneErrorDetails("scene")).errors;
+  assert(
+    details.some((row) =>
+      JSON.parse(row.details).diagnostic?.checks?.some(
+        (check: { code: string }) => check.code === "scene_actor_changed",
+      ),
+    ),
+  );
   f.world.worldPlaces.npcs[f.actorId].disabled = false;
   const replayed = await changes.replaySceneChanges("scene");
   assert.equal(replayed.processingSummary.failed, 0);

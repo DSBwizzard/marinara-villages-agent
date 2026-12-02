@@ -111,38 +111,19 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
           "the admitted original survives interrupted publication",
         );
       const lostBeforeCommit = fault === "before-world";
-      assert.equal(noteCount, lostBeforeCommit ? 0 : 1, "Only a world commit makes the reply recoverable");
+      assert.equal(noteCount, lostBeforeCommit ? 0 : 1, "Only a world commit publishes the Memory");
       const duplicate = await host.app.inject({
         method: "POST",
         url: "/api/villages/rooms/turn",
         payload: { ...payload, retryOfAttemptId: host.scene().operation?.attemptId },
       });
-      assert.equal(duplicate.statusCode, lostBeforeCommit ? 502 : 200, duplicate.body);
+      assert.equal(duplicate.statusCode, 200, duplicate.body);
       assert.equal(calls, 1, "A duplicate does not purchase a reply");
-      const committedInput = lostBeforeCommit
-        ? { ...payload, submissionId: "b2222222-2222-4222-8222-222222222222" }
-        : payload;
-      if (lostBeforeCommit) {
-        const saved = host.scene();
-        assert.equal(saved.submissions[0].acceptance.status, "abandoned");
-        assert.equal(saved.submissions[0].narration, undefined);
-        const retry = await host.app.inject({
-          method: "POST",
-          url: "/api/villages/rooms/turn",
-          payload: {
-            ...committedInput,
-            replaceOfOperationId: payload.submissionId,
-            retryOfAttemptId: saved.operation?.attemptId,
-            expectedSceneRevision: saved.sceneRevision,
-          },
-        });
-        assert.equal(retry.statusCode, 200, retry.body);
-      }
       const scene = host.scene(),
         world = fixtureVillageState(host.records.get("villages-village").data, host.records);
       assert.deepEqual(
         scene.submissions.filter((entry) => entry.acceptance.status === "applied").map((entry) => entry.id),
-        [committedInput.submissionId],
+        [payload.submissionId],
       );
       assert.equal(world.episodes.records.filter((episode) => episode.sceneId === "browser").length, 1);
       assert.equal(
@@ -159,10 +140,10 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
       const replay = await host.app.inject({
         method: "POST",
         url: "/api/villages/rooms/turn",
-        payload: committedInput,
+        payload,
       });
       assert.equal(replay.statusCode, 200, replay.body);
-      assert.equal(calls, lostBeforeCommit ? 2 : 1, "Only Retry after a lost reply purchases again");
+      assert.equal(calls, 1, "all publication boundaries recover the same purchased reply");
     } finally {
       await host.stop();
     }

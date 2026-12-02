@@ -370,7 +370,7 @@ export function useSceneInterruptedSubmission(ports: {
       roomBusy ||
       recoveryPending ||
       !room?.id ||
-      (room.operation?.status !== "interrupted" && !room.operation?.error) ||
+      (room.operation?.stage !== "draft" && room.operation?.status !== "interrupted" && !room.operation?.error) ||
       hasPublishedRoomSubmission(room, room.operation?.id)
     )
       return;

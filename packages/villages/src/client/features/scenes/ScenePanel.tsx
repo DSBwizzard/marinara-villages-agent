@@ -199,8 +199,6 @@ export function RoomPanel({
   onDraft,
   onSend,
   onRemember,
-  onRetryReply,
-  retryPending,
   sendOnEnter,
   spriteCardFlipEnabled,
   onViewVenue,
@@ -252,8 +250,6 @@ export function RoomPanel({
   onDraft: (value: string) => void;
   onSend: () => void;
   onRemember?: (recipientId: string) => void;
-  onRetryReply?: () => void;
-  retryPending?: boolean;
   sendOnEnter: boolean;
   spriteCardFlipEnabled: boolean;
   onViewVenue: () => void;
@@ -277,7 +273,7 @@ export function RoomPanel({
   onTravel?: () => void;
   currentZoneLabel: string;
 }) {
-  const retrying = !!retryPending || (room.operation?.kind === "retry" && room.operation.status === "running");
+  const retrying = room.operation?.kind === "retry" && room.operation.status === "running";
   const [historyOpen, setHistoryOpen] = useState(false);
   const [actionsView, setActionsView] = useState<"menu" | "move" | null>(null);
   const [noticesOpen, setNoticesOpen] = useState(false);
@@ -627,7 +623,6 @@ export function RoomPanel({
   const canDraft = !ended && room.status === "active" && !room.visitorIntroduction;
   const canCompose = canDraft && !historyOpen && (!canReadNext || busy || !!error || !!turnRecovery);
   const agendaWaiting = useAgendaWaiting();
-  const canRetryReply = canCompose && !canReadNext && !historyOpen && !busy && !!room.retryReply && !!onRetryReply;
   const canSend = canCompose && !historyOpen && !busy && !contactRecovery && !agendaWaiting;
   const canRemind = canSend && !!draft.trim();
   const retryingReminder =
@@ -924,19 +919,6 @@ export function RoomPanel({
                 }}
               >
                 <SceneActionIcon name="settings" />
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                aria-label="Retry Turn"
-                title="Retry Turn"
-                disabled={!canRetryReply}
-                onClick={() => {
-                  setActionsView(null);
-                  onRetryReply?.();
-                }}
-              >
-                <SceneActionIcon name={canRetryReply ? "retry" : "retry-unavailable"} />
               </button>
               <button
                 type="button"

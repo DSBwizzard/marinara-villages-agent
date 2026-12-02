@@ -43,6 +43,7 @@ import {
   coordinatedCompletion,
   readVenueOperation,
   recoverVenueOperations,
+  returnSceneDraft,
   rejectVenueCompletion,
   stopVenueCoordinator,
   venueCheckpoint,
@@ -729,7 +730,7 @@ async function main() {
         "late-after-edit",
         "original",
         "turn",
-        { message: "Original", mode: "chat" },
+        { message: "Original", mode: "contact" },
         0,
         undefined,
         () =>
@@ -755,7 +756,7 @@ async function main() {
         "late-after-edit",
         "edited",
         "turn",
-        { message: "Edited", mode: "chat" },
+        { message: "Edited", mode: "contact" },
         0,
         saved.attemptId,
         () =>
@@ -984,15 +985,15 @@ async function main() {
       1,
       "explicit retry retains the unknown original billing outcome",
     );
-    // A failed ordinary chat may be revised only with the current attempt token.
-    const oldInput = { message: "Original draft", mode: "chat", targetId: "" };
+    // A failed Contact action may be revised only with the current attempt token.
+    const oldInput = { message: "Original draft", mode: "contact", targetId: "" };
     const editedInput = { ...oldInput, message: "Edited draft" };
-    const failChat = async (id: string) => {
+    const failContact = async (id: string) => {
       seed(id);
       await assert.rejects(
         () =>
           coordinateVenue(id, "original", "turn", oldInput, 0, undefined, () =>
-            coordinatedCompletion("failed-chat", async () => {
+            coordinatedCompletion("failed-contact", async () => {
               calls++;
               throw new Error("Upstream rejected the request");
             }),
@@ -1001,9 +1002,9 @@ async function main() {
       );
       return (await readVenueOperation(id))!;
     };
-    const failedChat = await failChat("editable");
+    const failedContact = await failContact("editable");
     assert.equal(
-      failedChat.error,
+      failedContact.error,
       "Upstream rejected the request",
       "the actual failure survives without verbose logging",
     );
@@ -1025,7 +1026,7 @@ async function main() {
     row("editable").data.sceneRevision = 1;
     await assert.rejects(
       () =>
-        coordinateVenue("editable", "edited", "turn", editedInput, 1, failedChat.attemptId, () => paid(), {
+        coordinateVenue("editable", "edited", "turn", editedInput, 1, failedContact.attemptId, () => paid(), {
           replaceOfOperationId: "original",
         }),
       refused("OPERATION_INTERRUPTED"),
@@ -1046,7 +1047,7 @@ async function main() {
       "turn",
       editedInput,
       0,
-      failedChat.attemptId,
+      failedContact.attemptId,
       editedWork,
       {
         replaceOfOperationId: "original",
@@ -1059,7 +1060,7 @@ async function main() {
       "turn",
       editedInput,
       0,
-      failedChat.attemptId,
+      failedContact.attemptId,
       editedWork,
       {
         replaceOfOperationId: "original",
@@ -1076,7 +1077,7 @@ async function main() {
     assert.equal(row("editable").data.operation.input.message, "Edited draft");
 
     for (const blockedCase of ["committed", "navigation", "held"]) {
-      const blocked = await failChat("edit-" + blockedCase);
+      const blocked = await failContact("edit-" + blockedCase);
       const data = row("edit-" + blockedCase).data;
       if (blockedCase === "committed")
         editFixtureScene(row("edit-" + blockedCase), records, (scene) =>
@@ -1124,17 +1125,25 @@ async function main() {
         );
         const failed = (await readVenueOperation(sceneId))!;
         assert.equal(failed.status, "interrupted");
-        const result = await coordinateVenue(
-          sceneId,
-          "edited",
-          "turn",
-          editedInput,
-          0,
-          failed.attemptId,
-          () => venueCheckpoint("writing-completion", () => paid("new generated content")),
-          { replaceOfOperationId: "original" },
-        );
-        assert.equal(result, "new generated content", "edited sends never reuse the original message's output");
+        const edited = () =>
+          coordinateVenue(
+            sceneId,
+            "edited",
+            "turn",
+            { ...editedInput, mode },
+            0,
+            failed.attemptId,
+            () => venueCheckpoint("writing-completion", () => paid("new generated content")),
+            { replaceOfOperationId: "original" },
+          );
+        if (mode === "chat") {
+          const before = calls;
+          await assert.rejects(edited, refused("OPERATION_INTERRUPTED"));
+          assert.equal(calls, before);
+          assert.equal(row(sceneId).data.operation.id, "original");
+          continue;
+        }
+        assert.equal(await edited(), "new generated content", "edited sends never reuse the original message's output");
         assert.equal(row(sceneId).data.operation.input.message, "Edited draft");
         assert.deepEqual(
           fixtureSceneState(row(sceneId).data, records).submissions,
@@ -1496,6 +1505,7 @@ async function main() {
         undefined,
         async () => {
           await fresh();
+          await rejectVenueCompletion({ model: "fixture", connectionId: "fixture", reason: "invalid-gm-response" });
           throw Error("Invalid response");
         },
         { freshReply: true },
@@ -1506,17 +1516,27 @@ async function main() {
     assert.equal(failure.status, "complete");
     assert.equal(failure.snapshot, null);
     assert.deepEqual(failure.checkpoints, {});
-    assert.deepEqual(failure.attempts, {});
+    assert.deepEqual(
+      Object.values(failure.attempts).map(({ status }: any) => status),
+      ["rejected"],
+    );
     await assert.rejects(
       coordinateVenue("fresh-reply", "failed", "turn", input, 0, undefined, fresh, { freshReply: true }),
       refused("OPERATION_INTERRUPTED"),
     );
     assert.equal(calls, paidBefore + 1, "duplicate failed request does not purchase a response");
-    assert.equal(
-      await coordinateVenue("fresh-reply", "retry", "turn", input, 0, failure.attemptId, fresh, {
+    await assert.rejects(
+      coordinateVenue("fresh-reply", "retry", "turn", input, 0, failure.attemptId, fresh, {
         freshReply: true,
         replaceOfOperationId: "failed",
       }),
+      refused("OPERATION_INTERRUPTED"),
+    );
+    assert.equal(calls, paidBefore + 1);
+    await returnSceneDraft((await readSession("fresh-reply"))!);
+    assert.equal(row("fresh-reply").data.operation.stage, "draft");
+    assert.equal(
+      await coordinateVenue("fresh-reply", "new-send", "turn", input, 0, undefined, fresh, { freshReply: true }),
       "A fresh response.",
     );
     assert.equal(calls, paidBefore + 2);
@@ -1524,8 +1544,8 @@ async function main() {
       coordinateVenue("fresh-reply", "failed", "turn", input, 0, undefined, fresh, { freshReply: true }),
       refused("OPERATION_INTERRUPTED"),
     );
-    assert.equal(calls, paidBefore + 2, "a late duplicate cannot buy another response after Retry");
-    assert.deepEqual(receiptIds(), receipts, "ordinary replies do not write provider receipts");
+    assert.equal(calls, paidBefore + 2, "a late duplicate cannot buy another response after a new Send");
+    assert(receiptIds().length > receipts.length, "the operation keeps its provider receipt history");
     console.log("villages-venue-coordinator: ok");
   } finally {
     await stopVenueCoordinator();

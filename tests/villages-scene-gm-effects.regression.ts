@@ -572,12 +572,17 @@ for (const scenario of scenarios)
       if (held) assert(response.statusCode >= 400, response.body);
       else assert.equal(response.statusCode, 200, scenario + ": " + response.body);
       assert.equal(calls, 1, "one GM purchase for the whole exchange");
+      if (held && !leave) {
+        const refreshed = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+        assert.equal(refreshed.statusCode, 200);
+        assert.equal(refreshed.json().session.operation.stage, "draft");
+      }
       const world = await createVillageRepository(() => host.documents as any).readAuthority({ memories: true }),
         scene = host.scene(),
         turn = scene.submissions.at(-1)!;
       if (held) {
         assert.equal(turn.acceptance.status, "abandoned");
-        assert.equal(turn.narration, undefined, "a failed reply does not retain the provider output");
+        assert(!response.body.includes("responseDigest"), "failed replies keep their generation evidence private");
         assert.equal(
           scene.lines.filter((line) => line.role === "assistant").length,
           0,

@@ -39,7 +39,6 @@ import { withRepairWork } from "../../adapters/storage/repair-gate.js";
 import { readVillageRoot } from "../../adapters/storage/village-repository.js";
 import { readSceneMomentFrames, readSceneMomentRange } from "../../adapters/storage/scene-presentation-pages.js";
 export interface SceneQueryPorts {
-  retryTarget?: ReturnType<typeof import("./retry-service.js").createSceneRetry>["target"];
   readSession: typeof import("../../adapters/storage/scene-store.js").readSession;
   readVillageState: typeof import("../world/village-store.js").readVillageState;
   villagesDocuments(): Pick<CapabilityDocumentStore, "list" | "getById" | "create" | "update">;
@@ -73,12 +72,7 @@ const playbackCursor = z
   })
   .strict();
 /** Inert Scene history and backlog queries with explicit originating connections. */
-export function createSceneQueryService({
-  readSession,
-  readVillageState,
-  villagesDocuments,
-  retryTarget,
-}: SceneQueryPorts) {
+export function createSceneQueryService({ readSession, readVillageState, villagesDocuments }: SceneQueryPorts) {
   async function readPublicOwner(id: string, requestedScope?: string, minimumPolicy = 1) {
     const documents = villagesDocuments();
     const rawWorld = readVillageRoot(await documents.getById(VILLAGES_PACKAGE_ID, "villages-village"));
@@ -281,7 +275,6 @@ export function createSceneQueryService({
         ? people.map((person) => ({ ...person, name: corrected.get(person.characterId)?.name ?? person.name }))
         : people,
       operation: operationSummary(scene.operation),
-      retryReply: await retryTarget?.(scene),
       ...(retryStart ? { retryStart } : {}),
     };
   }

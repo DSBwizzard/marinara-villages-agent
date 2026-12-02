@@ -229,7 +229,7 @@ await withBrowser(browser, async () => {
       await page.getByRole("button", { name: "Venue actions" }).click();
       await expect(composer).toHaveValue("Tea sounds perfect.");
       await page.getByRole("button", { name: "Venue actions" }).click();
-      for (const action of ["Retry Turn", "Conclude"])
+      for (const action of ["Conclude"])
         await expect(page.getByRole("menuitem", { name: action, exact: true })).toBeVisible();
       await expect(page.getByRole("menuitemradio")).toHaveCount(0);
       await expect(page.getByRole("menuitem", { name: /^(Contact|Fulfill|Knock \/ Call)$/u })).toHaveCount(0);
@@ -238,7 +238,7 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("menuitem", { name: "View Mailbox" })).toHaveCount(1);
       assert.equal(await dock.getByRole("button", { name: /Mailbox|Projects|Proposals/ }).count(), 0);
       await expect(page.getByRole("menuitem").first()).toHaveAttribute("aria-label", "Settings");
-      await expect(page.getByRole("menuitem")).toHaveCount(8);
+      await expect(page.getByRole("menuitem")).toHaveCount(7);
       await expect(page.getByRole("menuitem", { name: "Scene settings" })).toHaveCount(0);
       await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
       await expect(page.locator("." + tag + "-room-screen")).toBeHidden();

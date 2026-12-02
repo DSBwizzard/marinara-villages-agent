@@ -4,13 +4,11 @@ New ordinary Scene replies use tagged prose and separate records for optional ef
 
 Scene operations with a JSON contract still need one complete object and a normal finish. Bounded punctuation recovery runs before schema, source, witness, and effect validation. See [model JSON recovery](model-json-recovery.md).
 
-## Failed replies and Retry
+## Failed sends
 
-New player chat and contact turns save the submitted request identity and draft. The fitted prompt and provider completion stay in memory. A failed reply leaves no model prose or inferred effects in the story. After a failed chat reply, the composer restores unsaved input if the player has made no newer edits. Send checks whether the prior attempt committed and requests a fresh reply when it did not. Each dispatch uses the selected connection once.
+After a rejected ordinary Send, the player can edit the original draft and send a new turn to the people present. Villages checks attendance when the player sends and again before contacting the GM. A change in who can participate or hear the exchange returns the player to the current Scene.
 
-An accepted Episode and its effects commit together in the Village. A compact Scene record binds that commit to the admitted world, turn and input. If the server stops before it commits, the player can retry. If it stops after the commit, Villages publishes the saved Episode without buying another reply or applying effects twice.
-
-A dropped browser connection can leave the server working. The client checks the exact request and saved reply with bounded reads. A duplicate request cannot buy or publish a second reply. Stop and Scene revision checks fence late results.
+If the provider connection breaks after dispatch, the cost or result can remain unknown. Villages preserves that request for inspection and blocks another purchase against it. When a reply already committed, reopening the Scene or repeating the request displays the saved result once. A rejected turn adds no dialogue, Episode or effects to the story.
 
 ## Lost turn connections
 
@@ -18,7 +16,7 @@ If the browser loses its connection, the server can still finish the turn. Villa
 
 The latest saved submission can establish publication even after its reply leaves the visible playback page or a later action replaces the operation. The client reconciles against that record and keeps the reading position when it displays a late reply.
 
-Legacy retained requests still use their original evidence to establish what committed. A saved turn with a compatible retry record can retain its alternate-reply control. Openings, departure and automatic events have their own admission and recovery contracts.
+Legacy retained requests still use their original evidence to establish what committed. Openings, departure and automatic events have their own admission and recovery contracts.
 
 ## Hearing evidence and citations
 
