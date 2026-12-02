@@ -219,7 +219,6 @@ export function ExplorationScreen({
         } else if (tab === "places") {
           setExploreSheet({ tab: "places" });
         } else {
-          setExploreSheet(null);
           openMenu(tab === "people" ? "villagers" : "index");
         }
       }}

@@ -42,6 +42,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
   const lifetime = useRef({ epoch: 0 });
   const outgoing = useRef<Animation | null>(null);
   const incoming = useRef<Animation | null>(null);
+  const directArrival = useRef<number | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const peopleOrigin = useRef<{ screen: Controller["screen"]; menuPage: MenuPage; focus: HTMLElement | null } | null>(
     null,
@@ -90,30 +91,34 @@ function VillagesContent({ element }: { element: HTMLElement }) {
       setPhase("open");
       return;
     }
+    const ticket = lifetime.current.epoch;
+    const finishArrival = () => {
+      if (ticket !== lifetime.current.epoch) return;
+      moving.current = false;
+      setPhase("open");
+      const focus = element.shadowRoot?.activeElement ?? document.activeElement;
+      if (!focus || focus === document.body || !focus.checkVisibility())
+        [
+          ...(documentRef.current?.querySelectorAll<HTMLElement>(
+            "button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)",
+          ) ?? []),
+        ]
+          .find((node) => node.checkVisibility() && !node.closest("[inert],[hidden]"))
+          ?.focus({ preventScroll: true });
+    };
+    if (directArrival.current === ticket) {
+      directArrival.current = null;
+      finishArrival();
+      return;
+    }
     setPhase("opening");
     moving.current = false;
-    const ticket = lifetime.current.epoch;
     const animation = documentRef.current.animate([{ opacity: 0 }, { opacity: 1 }], {
       duration: reducedMotion() ? 0 : 140,
       easing: "ease-out",
     });
     incoming.current = animation;
-    void animation.finished
-      .then(() => {
-        if (ticket !== lifetime.current.epoch) return;
-        moving.current = false;
-        setPhase("open");
-        const focus = element.shadowRoot?.activeElement ?? document.activeElement;
-        if (!focus || focus === document.body || !focus.checkVisibility())
-          [
-            ...(documentRef.current?.querySelectorAll<HTMLElement>(
-              "button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)",
-            ) ?? []),
-          ]
-            .find((node) => node.checkVisibility() && !node.closest("[inert],[hidden]"))
-            ?.focus({ preventScroll: true });
-      })
-      .catch(() => {});
+    void animation.finished.then(finishArrival).catch(() => {});
     return () => animation.cancel();
   }, [active, element, controller.snapshot?.worldScope]);
   useLayoutEffect(() => {
@@ -132,13 +137,17 @@ function VillagesContent({ element }: { element: HTMLElement }) {
       focus.focus({ preventScroll: true });
     }
   }, [phase, element]);
-  const move = async <T,>(next: DeskDestination | null, action: () => T | Promise<T>): Promise<T | undefined> => {
+  const move = async <T,>(
+    next: DeskDestination | null,
+    action: () => T | Promise<T>,
+    direct = false,
+  ): Promise<T | undefined> => {
     if (moving.current) return;
     if (next === active) return action();
     moving.current = true;
     const ticket = ++lifetime.current.epoch;
     setArtworkError("");
-    if (next) {
+    if (next && !direct) {
       setPhase("preparing");
       try {
         await prepareDeskArtwork(daylight);
@@ -153,7 +162,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
       if (ticket !== lifetime.current.epoch) return;
     }
     let exit: Animation | null = null;
-    if (active && documentRef.current && !reducedMotion()) {
+    if (!direct && active && documentRef.current && !reducedMotion()) {
       setPhase("closing");
       const from = getComputedStyle(documentRef.current).opacity;
       incoming.current?.cancel();
@@ -166,6 +175,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
       await exit.finished.catch(() => {});
     }
     if (ticket !== lifetime.current.epoch) return;
+    if (direct) directArrival.current = ticket;
     try {
       return await action();
     } finally {
@@ -200,10 +210,14 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     },
     openMenu: (page) => {
       if (page === "villagers") rememberPeopleOrigin();
-      return move(destination("menu", page), () => {
-        controller.setMailboxOpen(false);
-        controller.openMenu(page);
-      });
+      return move(
+        destination("menu", page),
+        () => {
+          controller.setMailboxOpen(false);
+          controller.openMenu(page);
+        },
+        controller.mobile && active === "places" && controller.screen === "home" && page === "villagers",
+      );
     },
     openPerson: async (person) => {
       if (moving.current || (leaveGuard.current && !(await leaveGuard.current()))) return false;
@@ -285,11 +299,15 @@ function VillagesContent({ element }: { element: HTMLElement }) {
       setMailRecipient("");
       await move("mailbox", () => controller.setMailboxOpen(true));
     } else {
-      await move("places", () => {
-        controller.setMailboxOpen(false);
-        showPlayScreen("home");
-        controller.setExploreSheet({ tab: "places" });
-      });
+      await move(
+        "places",
+        () => {
+          controller.setMailboxOpen(false);
+          showPlayScreen("home");
+          controller.setExploreSheet({ tab: "places" });
+        },
+        controller.mobile && active === "people" && controller.screen === "menu",
+      );
     }
   };
   const exitMenu = async (screen: "room" | "home" = inScene ? "room" : "home", origin?: HTMLButtonElement) => {

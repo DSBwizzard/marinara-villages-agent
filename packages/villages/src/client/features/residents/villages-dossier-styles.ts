@@ -139,7 +139,7 @@ export const DOSSIER_STYLES = `
 .${P}-directory-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:16px;height:100%;max-height:calc(100cqw + 98px);padding:3px}
 .${P}-directory-root .${P}-directory-card{--name-height:50px;--name-gap:4px;position:relative;display:grid;grid-template-rows:minmax(0,1fr) var(--name-height);align-items:center;gap:var(--name-gap);min-width:0;min-height:0;width:100%;padding:10px 10px 5px;border:1px solid var(--menu-card-line,#a39b8470);border-radius:12px;background:${STORYBOOK_VILLAGER_CARD};box-shadow:none;text-align:left;color:var(--dossier-ink,#f0dfbc);container-type:size}
 .${P}-directory-root .${P}-directory-card[aria-pressed="true"]{background:var(--menu-card-selected,#b97980bf);border-color:var(--menu-tab-line,#e5a49e)}
-.${P}-directory-card .${P}-avatar{--portrait-size:min(100cqw,calc(100cqh - var(--name-height) - var(--name-gap)));width:var(--portrait-size);height:var(--portrait-size);justify-self:center;max-width:none;border:0;border-radius:5px;background:var(--menu-avatar,#514157);color:var(--menu-avatar-ink,inherit);font-size:44px;overflow:hidden}
+.${P}-directory-card .${P}-avatar{--portrait-size:min(var(--portrait-max,100cqw),100cqw,calc(100cqh - var(--name-height) - var(--name-gap)));width:var(--portrait-size);height:var(--portrait-size);justify-self:center;max-width:none;border:0;border-radius:5px;background:var(--menu-avatar,#514157);color:var(--menu-avatar-ink,inherit);font-size:44px;overflow:hidden}
 .${P}-directory-card .${P}-avatar img{width:100%;height:100%;object-fit:cover}
 .${P}-directory-text{min-width:0;text-align:center}.${P}-directory-card strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font:400 20px/1.25 var(--notebook-hand);overflow-wrap:anywhere}
 .${P}-directory-card small{display:block;font-size:12px}
@@ -237,8 +237,8 @@ dialog.villages-founding-dialog.${P}-visitor-picker{position:relative;inset:auto
  .${P}-directory-search{margin-bottom:22px}
  .${P}-directory-root .${P}-directory-search input{font-size:18px;min-height:50px;padding-left:46px}
  .${P}-directory-search svg{left:14px;width:22px;height:22px}
- .${P}-directory-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
- .${P}-directory-root .${P}-directory-card{padding:8px 8px 5px}
+ .${P}-directory-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:318px}
+ .${P}-directory-root .${P}-directory-card{--portrait-max:74px;padding:8px 8px 5px}
  .${P}-directory-card strong{font-size:19px}
 }
 @media(max-height:700px){

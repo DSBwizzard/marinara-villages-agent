@@ -1,5 +1,5 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArtworkImage } from "../../shared/ArtworkImage.js";
 import { VillageIcon } from "../../shared/VillageIcon.js";
 import type {
@@ -24,6 +24,7 @@ const kinds = [
   ["venues", "Venues"],
   ["other", "Other locations"],
 ] as const;
+const venuesPerPage = 4;
 
 export function PlacesDirectory({
   snapshot,
@@ -72,12 +73,38 @@ export function PlacesDirectory({
   const view = mobile ? phoneView : "desktop";
   const query = view === "desktop" ? search : "";
   const scope = view === "desktop" ? filterMap : view === "venues" ? mapId : "";
-  const category = view === "desktop" ? kind : view === "venues" || view === "other" ? view : "all";
-  const limit = view === "venues" ? "4" : "50";
+  const category = view === "other" ? "other" : kind;
   const cursor = paging.view === view && paging.scope === scope ? paging.cursor : "";
   const mapName = snapshot.settings.maps.find((map) => map.id === mapId)?.name;
   const key = JSON.stringify([snapshot.worldScope, view, query, scope, category, cursor]);
   const page = result?.key === key ? result.page : null;
+  const venues = useMemo(
+    () =>
+      mobile
+        ? snapshot.settings.venues
+            .filter((venue) => !mapId || venue.presentation.mapId === mapId)
+            .sort(
+              (a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.id.localeCompare(b.id, "en"),
+            )
+        : [],
+    [mobile, snapshot.settings.venues, mapId],
+  );
+  const venueCursor =
+    view === "venues" ? cursor : browsePosition.current?.mapId === mapId ? browsePosition.current.cursor : "";
+  const venueOffset = Math.min(
+    Number(venueCursor),
+    Math.max(0, Math.ceil(venues.length / venuesPerPage) - 1) * venuesPerPage,
+  );
+  const pagination =
+    view === "venues"
+      ? {
+          total: venues.length,
+          offset: venueOffset,
+          count: Math.min(venuesPerPage, venues.length - venueOffset),
+          previousCursor: venueOffset > 0 ? String(venueOffset - venuesPerPage) : null,
+          nextCursor: venueOffset + venuesPerPage < venues.length ? String(venueOffset + venuesPerPage) : null,
+        }
+      : page && { ...page, count: page.items.length };
   useEffect(() => {
     owner.mounted = true;
     return () => {
@@ -89,18 +116,18 @@ export function PlacesDirectory({
     owner.navigation++;
   }, [active, key, owner]);
   useLayoutEffect(() => {
-    if (view !== "venues" || !page || !browsePosition.current) return;
+    if (view !== "venues" || !browsePosition.current) return;
     if (browsePosition.current.mapId === mapId) scroll.current?.scrollTo({ top: browsePosition.current.top });
     browsePosition.current = null;
-  }, [view, page, mapId]);
+  }, [view, mapId]);
   useEffect(() => {
-    if (!active || view === "explore") return;
+    if (!active || view === "explore" || view === "venues") return;
     let current = true;
     const abort = new AbortController();
     setLoading(true);
     const timer = setTimeout(() => {
       void request<PlaceDirectory>(
-        "/places?" + new URLSearchParams({ query, mapId: scope, kind: category, cursor, limit }),
+        "/places?" + new URLSearchParams({ query, mapId: scope, kind: category, cursor, limit: "50" }),
         { signal: abort.signal },
       )
         .then((value) => {
@@ -121,7 +148,7 @@ export function PlacesDirectory({
       clearTimeout(timer);
       abort.abort();
     };
-  }, [active, view, query, scope, category, cursor, limit, key, refresh]);
+  }, [active, view, query, scope, category, cursor, key, refresh]);
   const firstPage = () => {
     setPaging({ view, scope, cursor: "" });
     if (scroll.current) scroll.current.scrollTop = 0;
@@ -129,6 +156,8 @@ export function PlacesDirectory({
   const enterPhoneView = (next: typeof phoneView) => {
     if (view === "venues") browsePosition.current = { mapId, cursor, top: scroll.current?.scrollTop ?? 0 };
     setPhoneView(next);
+    setError("");
+    setExploreError("");
     const restore = next === "venues" && browsePosition.current?.mapId === mapId ? browsePosition.current : null;
     setPaging({ view: next, scope: next === "venues" ? mapId : "", cursor: restore?.cursor ?? "" });
     scroll.current?.scrollTo({ top: 0 });
@@ -259,27 +288,21 @@ export function PlacesDirectory({
       </div>
     </form>
   );
-  const pageControls = (page?.previousCursor || page?.nextCursor) && (
+  const pageControls = pagination && (pagination.previousCursor || pagination.nextCursor) && (
     <>
-      <span>
-        {page
-          ? page.total
-            ? `${page.offset + 1}–${page.offset + page.items.length} of ${page.total}`
-            : "0 results"
-          : "Loading…"}
-      </span>
+      <span>{`${pagination.offset + 1}–${pagination.offset + pagination.count} of ${pagination.total}`}</span>
       <div>
         <button
           type="button"
-          disabled={loading || !page?.previousCursor}
-          onClick={() => turnPage(page?.previousCursor ?? null)}
+          disabled={(view !== "venues" && loading) || !pagination.previousCursor}
+          onClick={() => turnPage(pagination.previousCursor)}
         >
           Previous
         </button>
         <button
           type="button"
-          disabled={loading || !page?.nextCursor}
-          onClick={() => turnPage(page?.nextCursor ?? null)}
+          disabled={(view !== "venues" && loading) || !pagination.nextCursor}
+          onClick={() => turnPage(pagination.nextCursor)}
         >
           Next <span aria-hidden="true">→</span>
         </button>
@@ -392,46 +415,59 @@ export function PlacesDirectory({
         {busy ? <p role="status">Exploring…</p> : null}
         {noNewPlace ? <p role="status">No new location found.</p> : null}
         {exploreError || error ? <ErrorNotice action="navigate" message={exploreError || error} /> : null}
-        {!page && loading ? <p role="status">Loading…</p> : null}
+        {view !== "venues" && !page && loading ? <p role="status">Loading…</p> : null}
         {page && page.total === 0 && view !== "venues" ? (
           <p role="status">
             {query || scope || (view === "desktop" && kind !== "all") ? "No matching locations." : "No locations yet."}
           </p>
         ) : null}
 
-        {([true, false] as const).map((venue) => {
-          if (view === "venues" && !venue) return null;
-          const tiles = view === "venues";
-          const items = page?.items.filter((place) => place.venue === venue) ?? [];
-          if (!items.length && !tiles) return null;
-          const label = tiles ? mapName || "Venues" : venue ? "Village Venues" : "Other locations";
-          return (
-            <section
-              className={P + "-locations-group"}
-              key={String(venue)}
-              aria-label={label}
-              data-tiles={tiles || undefined}
-            >
-              {(view === "desktop" || tiles) && (
-                <header>
-                  <h2>{label}</h2>
-                  {!mobile && <small>A–Z</small>}
-                </header>
-              )}
-              {tiles && page?.total === 0 && <p role="status">No Venues here yet.</p>}
-              <ul>
-                {items.map((place) => (
-                  <li key={place.id}>
-                    {tiles ? (
+        {mobile && (
+          <section
+            className={P + "-locations-group"}
+            aria-label={mapName || "Venues"}
+            data-tiles
+            hidden={view !== "venues"}
+          >
+            <header>
+              <h2>{mapName || "Venues"}</h2>
+            </header>
+            {venues.length === 0 && <p role="status">No Venues here yet.</p>}
+            {[venueOffset, venueOffset + venuesPerPage, venueOffset - venuesPerPage]
+              .filter((offset) => offset >= 0 && offset < venues.length)
+              .map((offset) => (
+                <ul key={offset} hidden={offset !== venueOffset}>
+                  {venues.slice(offset, offset + venuesPerPage).map((venue) => (
+                    <li key={venue.id}>
                       <VenueTile
-                        id={place.id}
-                        name={place.name}
-                        venue={snapshot.settings.venues.find((entry) => entry.id === place.id)}
+                        venue={venue}
                         night={night}
+                        eager={active && view === "venues"}
                         disabled={busy}
-                        onOpen={() => void select(place)}
+                        onOpen={() => onLocation(venue)}
                       />
-                    ) : (
+                    </li>
+                  ))}
+                </ul>
+              ))}
+          </section>
+        )}
+        {view !== "venues" &&
+          ([true, false] as const).map((venue) => {
+            const items = page?.items.filter((place) => place.venue === venue) ?? [];
+            if (!items.length) return null;
+            const label = venue ? "Village Venues" : "Other locations";
+            return (
+              <section className={P + "-locations-group"} key={String(venue)} aria-label={label}>
+                {view === "desktop" && (
+                  <header>
+                    <h2>{label}</h2>
+                    <small>A–Z</small>
+                  </header>
+                )}
+                <ul>
+                  {items.map((place) => (
+                    <li key={place.id}>
                       <LocationDirectoryRow
                         id={place.id}
                         name={place.name}
@@ -446,13 +482,12 @@ export function PlacesDirectory({
                         disabled={busy}
                         onOpen={() => void select(place)}
                       />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          );
-        })}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
 
         {mobile && pageControls && <footer className={P + "-locations-pagination"}>{pageControls}</footer>}
         {view === "venues" && (
@@ -491,29 +526,28 @@ export function PlacesDirectory({
 }
 
 function VenueTile({
-  id,
-  name,
   venue,
   night,
+  eager,
   disabled,
   onOpen,
 }: {
-  id: string;
-  name: string;
-  venue?: VillageVenue;
+  venue: VillageVenue;
   night: boolean;
+  eager: boolean;
   disabled: boolean;
   onOpen(): void;
 }) {
-  const entrance = venue?.zones?.find((zone) => zone.kind === "exterior");
+  const { id, name } = venue;
+  const entrance = venue.zones?.find((zone) => zone.kind === "exterior");
   const image =
     (night && entrance?.dayNight ? entrance.nightImage : undefined) ??
-    (entrance?.image === undefined ? venue?.presentation.image : entrance.image);
+    (entrance?.image === undefined ? venue.presentation.image : entrance.image);
   return (
     <button type="button" data-exploration-row={id} aria-label={name + ", Venue"} disabled={disabled} onClick={onOpen}>
       <span className={P + "-locations-tile-art"} aria-hidden="true">
         <VillageIcon name="places" />
-        {image?.url && <ArtworkImage src={image.url} alt="" tile />}
+        {image?.url && <ArtworkImage src={image.url} alt="" tile eager={eager} />}
       </span>
       <strong>{name}</strong>
     </button>

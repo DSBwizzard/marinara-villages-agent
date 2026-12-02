@@ -73,6 +73,7 @@ export const LOCATIONS_DIRECTORY_STYLES = `
 .${P}-locations-group[data-tiles]>header{margin-bottom:9px}
 .${P}-locations-group[data-tiles] h2{font-size:clamp(19px,5.5cqw,23px);overflow-wrap:anywhere}
 .${P}-locations-group[data-tiles] ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.${P}-locations-group[data-tiles] ul[hidden]{display:none}
 .${P}-locations-group[data-tiles] li{display:flex;min-width:0;border:0}
 .${P}-locations-group[data-tiles] li>button{display:flex;flex-direction:column;width:100%;gap:0;overflow:hidden;padding:0;margin:0;border:1px solid var(--menu-card-line,var(--border));border-radius:8px;background:var(--menu-card,var(--popover));text-align:center}
 .${P}-desk-workspace[data-theme="night"] .${P}-locations-group[data-tiles] li>button{background:${STORYBOOK_VILLAGER_CARD}}

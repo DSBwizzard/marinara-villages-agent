@@ -289,7 +289,7 @@ await withBrowser(browser, async () => {
       if (!mobile) {
         await placesSearch.fill(name);
       } else {
-        const firstTile = navigator.locator("[data-exploration-row]").first();
+        const firstTile = navigator.locator("[data-exploration-row]:visible").first();
         const previous = navigator.getByRole("button", { name: "Previous", exact: true });
         const next = navigator.getByRole("button", { name: "Next", exact: true });
         await expect(firstTile).toBeVisible();
@@ -671,17 +671,47 @@ await withBrowser(browser, async () => {
     await expect(people.getByRole("button", { name: "Open Noor profile" }).locator("img")).toHaveCount(0);
     await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
     if (mobile) {
+      const tile = people.getByRole("button", { name: "Open Mara profile" });
+      assert.ok((await tile.boundingBox()).height <= 151, "The mobile roster keeps compact person cards");
+      assert.ok(
+        (await tile.locator("." + P + "-avatar").boundingBox()).width <= 74,
+        "The portrait fits the compact card",
+      );
       await expect(nav.getByRole("button")).toHaveText(["Map", "Locations", "People", "More"]);
       await expect(nav.getByRole("button", { name: "People", exact: true })).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByRole("navigation", { name: "Village navigation", exact: true })).toHaveCount(0);
       const peopleArt = await page
         .locator("[data-desk=people]")
         .evaluate((desk) => getComputedStyle(desk).backgroundImage);
+      const monitor = await page.locator("[data-desk=people]").evaluateHandle((desk) => {
+        const changes = [];
+        const observer = new MutationObserver((records) => {
+          for (const record of records) changes.push([record.attributeName, record.oldValue]);
+        });
+        observer.observe(desk, {
+          attributes: true,
+          attributeOldValue: true,
+          attributeFilter: ["data-desk", "data-phase"],
+        });
+        return { changes, observer };
+      });
       await nav.getByRole("button", { name: "Locations", exact: true }).click();
       await expect(navigator).toBeVisible();
       await expect(page.locator("[data-desk=places]")).toHaveCSS("background-image", peopleArt);
       await nav.getByRole("button", { name: "People", exact: true }).click();
       await expect(people).toBeVisible();
+      assert.deepEqual(
+        await monitor.evaluate(({ changes, observer }) => {
+          observer.disconnect();
+          return changes;
+        }),
+        [
+          ["data-desk", "people"],
+          ["data-desk", "places"],
+        ],
+        "Tabs switch directly without an intermediate map or fade",
+      );
+      await monitor.dispose();
       await nav.getByRole("button", { name: "Map", exact: true }).click();
       await expect(canvas).toBeVisible();
     } else {
