@@ -72,7 +72,7 @@ await withBrowser({ close: server.stop }, async () => {
       if (rejected === "json")
         return {
           finishReason: "stop",
-          content: '[unadmitted]: Private parser text.\n[keep]: {"text":"Private replacement"',
+          content: '[mara]: Private parser text.\n[keep]: {"text":"Private replacement"',
         };
       if (rejected === "format")
         return {
