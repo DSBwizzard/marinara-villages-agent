@@ -50,6 +50,32 @@ export function StartingHistoryPreparation({
   }, [inspect, visible, backgroundRevision, work?.status, work?.attempt, refresh]);
   const active = work && ["queued", "running"].includes(work.status);
   const missing = !work || ["completed", "obsolete"].includes(work.status);
+  async function resume(citedNotesFrom?: string) {
+    if (!work) return;
+    const key = [work.instanceId, work.attempt, citedNotesFrom ?? "retry"].join(":");
+    retryActions.current[key] ??= createVillagesClientId();
+    setSaving(true);
+    setError("");
+    try {
+      await request(citedNotesFrom ? "/background/review-starting-history" : "/background/retry", {
+        method: "POST",
+        body: JSON.stringify({
+          id: work.id,
+          expectedAttempt: work.attempt,
+          expectedInstanceId: work.instanceId,
+          actionId: retryActions.current[key],
+          ...(citedNotesFrom ? { startingHistoryReview: { citedNotesFrom } } : {}),
+        }),
+      });
+      delete retryActions.current[key];
+      setRefresh((value) => value + 1);
+      await onChange();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Starting history could not be resumed.");
+    } finally {
+      setSaving(false);
+    }
+  }
   return (
     <section aria-label={people ? "Arrival history" : "Starting history"}>
       <div className="villages-founding-progress-row">
@@ -59,7 +85,12 @@ export function StartingHistoryPreparation({
         </p>
       </div>
       {people?.length ? <p>{people.join(", ")}</p> : null}
-      {!ready && work?.error ? <ErrorNotice action="preparation" message={work.error} /> : null}
+      {!ready && work?.error ? (
+        <ErrorNotice
+          action="preparation"
+          message={work.error.startsWith("[\n") ? "Villages couldn’t read the starting-history reply." : work.error}
+        />
+      ) : null}
       {!ready && loreReview ? <StartingLoreChoice review={loreReview} refresh={onChange} /> : null}
       {!ready && !loreReview && missing && retryMissing && !view?.conflicts.length ? (
         <button
@@ -81,36 +112,19 @@ export function StartingHistoryPreparation({
         </button>
       ) : null}
       {!ready && work && ["failed", "interrupted", "paused"].includes(work.status) ? (
-        <button
-          type="button"
-          disabled={saving}
-          onClick={async () => {
-            const key = work.instanceId + ":" + work.attempt;
-            retryActions.current[key] ??= createVillagesClientId();
-            setSaving(true);
-            setError("");
-            try {
-              await request("/background/retry", {
-                method: "POST",
-                body: JSON.stringify({
-                  id: work.id,
-                  expectedAttempt: work.attempt,
-                  expectedInstanceId: work.instanceId,
-                  actionId: retryActions.current[key],
-                }),
-              });
-              delete retryActions.current[key];
-              setRefresh((value) => value + 1);
-              await onChange();
-            } catch (cause) {
-              setError(cause instanceof Error ? cause.message : "Starting history could not be retried.");
-            } finally {
-              setSaving(false);
-            }
-          }}
-        >
-          Retry starting history
-        </button>
+        <>
+          {work.savedHistoryDigest ? (
+            <>
+              <p>Use the saved reply and leave out uncited information. This uses no model tokens.</p>
+              <button type="button" disabled={saving} onClick={() => void resume(work.savedHistoryDigest)}>
+                Use cited history
+              </button>
+            </>
+          ) : null}
+          <button type="button" disabled={saving} onClick={() => void resume()}>
+            {work.savedHistoryDigest ? "Retry with model" : "Retry starting history"}
+          </button>
+        </>
       ) : null}
       {!ready ? (
         <details onToggle={(event) => setInspect(event.currentTarget.open)}>

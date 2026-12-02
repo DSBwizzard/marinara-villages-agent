@@ -70,7 +70,9 @@ export async function villagesRoutes(engine: FastifyInstance) {
     if (path === "/setup" && isVillageFounded(state))
       return "This Village is already founded. Use World Configuration.";
     const longAbsence = playerVisitAbsenceElapsed(state, Date.now());
-    if (!hasVillagePresence() && (state.returnCatchup?.capture || longAbsence)) {
+    const reviewingSavedHistory = path === "/background/review-starting-history";
+    // Return preparation can admit a fresh model request. A saved review can only apply its existing receipt.
+    if (!reviewingSavedHistory && !hasVillagePresence() && (state.returnCatchup?.capture || longAbsence)) {
       await prepareReturnCatchup(villageNow(), randomUUID());
       state = await peekVillageAuthority();
     }
@@ -81,7 +83,7 @@ export async function villagesRoutes(engine: FastifyInstance) {
       !startingHistoryReady(state) &&
       (path === "/relationships/starting-lore" ||
         path === "/relationships/clarifications" ||
-        path === "/background/review-starting-history" ||
+        reviewingSavedHistory ||
         (path === "/background/retry" &&
           (await backgroundWorkSummaries()).some(
             (job) =>

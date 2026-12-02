@@ -133,6 +133,7 @@ export type BackgroundWork = {
   tokens: number | null;
   error: string;
   connectionPaused: boolean;
+  savedHistoryDigest?: string;
   supportDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   savedWork?: true;
   updatedAt?: string;

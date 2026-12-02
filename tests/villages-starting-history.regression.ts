@@ -8,7 +8,7 @@ import {
   relationshipPlayView,
 } from "../packages/villages/src/server/domain/rules/authored-relationships.js";
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective, starting-history/later-arrivals, starting-history/concurrent-arrivals, starting-history/ten-card-cost, starting-history/existing-save-cost, starting-history/lore-admission, starting-history/lore-overflow, starting-history/played-status, starting-history/retained-reading-retry, starting-history/roster-identities, starting-history/review-saved-notes
+// Test cases: starting-history/cold-authority, starting-history/save-recovery, starting-history/source-validation, starting-history/creator-conflict, starting-history/incarnation-fence, starting-history/established-perspective, starting-history/later-arrivals, starting-history/concurrent-arrivals, starting-history/ten-card-cost, starting-history/existing-save-cost, starting-history/lore-admission, starting-history/lore-overflow, starting-history/played-status, starting-history/retained-reading-retry, starting-history/roster-identities, starting-history/review-saved-notes, starting-history/use-cited-history
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
@@ -830,6 +830,68 @@ await runCase("starting-history/save-recovery", async () => {
       assert.equal(state.episodes.records.length, 2);
       assert.equal(f.calls(), 1, "saved initial knowledge replays without another provider request");
       assert.equal(f.job().data.status, "completed");
+    } finally {
+      f.close();
+    }
+  }
+});
+await runCase("starting-history/use-cited-history", async () => {
+  const lore = "Historia:  \r\n- una carta\r\n\r\n- un libro.";
+  const flattened = "Historia: una carta un libro.";
+  const uncited = { for: ["leo"], about: ["mara"], text: "Sin evidencia.", class: "information", citations: [] };
+  for (const variant of ["valid", "unknown", "uncited-perspective", "no-evidence", "wrong-quote", "duplicate-card"]) {
+    const f = await fixture(
+      (packet) => ({
+        notes: [
+          ...(variant === "no-evidence" ? [] : [result().notes[1]]),
+          {
+            ...uncited,
+            for: [variant === "unknown" ? "absent" : "leo"],
+            class: variant === "uncited-perspective" ? "perspective" : "information",
+          },
+        ],
+        conflicts: [],
+        retain: { " mara": [], leo: [], ...(variant === "duplicate-card" ? { mara: [] } : {}) },
+        retainLore: {
+          [packet.sources.find((s) => s.readLore)!.id]: [
+            { quote: variant === "wrong-quote" ? "carta nueva" : flattened },
+          ],
+        },
+      }),
+      [lore],
+    );
+    try {
+      await f.feature.prepare();
+      const job = f.job();
+      assert.equal(job.data.status, "failed");
+      const summary = (await f.service.backgroundWorkSummaries()).find((row) => row.id === job.id)!;
+      assert.ok(summary.savedHistoryDigest);
+      const use = (digest: string) =>
+        f.service.retryBackgroundJob(job.id, job.data.attempt, "use-cited", job.data.instanceId, {
+          citedNotesFrom: digest,
+        });
+      await assert.rejects(use("0".repeat(64)), /changed/);
+      if (variant === "valid") {
+        await use(summary.savedHistoryDigest);
+        await f.service.settleBackgroundWork();
+        await use(summary.savedHistoryDigest);
+        const state = await f.cold();
+        assert(startingHistoryReady(state));
+        assert.equal(state.continuity.records.length, 1);
+        assert.equal(continuityViews(state.continuity, continuityActor(state, "leo")!, at, new Set()).length, 0);
+        const entries = Object.values(state.startingHistory.lorePassages!);
+        assert.equal(entries.length, 1);
+        assert.equal(entries[0]!.passages.length, 1);
+        const { start, end } = entries[0]!.passages[0]!;
+        const retained = job.data.input.sources.find((row: { readLore?: boolean }) => row.readLore);
+        assert.equal(retained.content.slice(start, end), lore);
+      } else {
+        await assert.rejects(use(summary.savedHistoryDigest));
+        const state = await f.cold();
+        assert(!startingHistoryReady(state));
+        assert.equal(state.continuity.records.length, 0);
+      }
+      assert.equal(f.calls(), 1, "review never calls the provider");
     } finally {
       f.close();
     }

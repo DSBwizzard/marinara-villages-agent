@@ -32,6 +32,8 @@ await withBrowser(browser, async () => {
     ].map((card) => ({ comment: "", summary: "", tags: [], inVillage: false, ...card }));
     let catalogReads = 0;
     let saves = 0;
+    const savedHistoryDigest = "b".repeat(64);
+    let historyReviews = 0;
     let releaseSave;
     await page.route("**/api/characters/summaries", async (route) => {
       const { ids } = route.request().postDataJSON();
@@ -79,6 +81,19 @@ await withBrowser(browser, async () => {
           met: false,
           visitsEnabled: true,
         });
+      } else if (path.endsWith("/background/review-starting-history")) {
+        const { actionId, ...body } = request.postDataJSON();
+        assert.equal(request.method(), "POST");
+        assert.match(actionId, /^[a-zA-Z0-9-]+$/);
+        assert.deepEqual(body, {
+          id: "history",
+          expectedInstanceId: "test-instance",
+          expectedAttempt: 1,
+          startingHistoryReview: { citedNotesFrom: savedHistoryDigest },
+        });
+        historyReviews++;
+        village.backgroundWork[0].status = "completed";
+        delete village.arrivalHistory;
       } else if (path.endsWith("/relationships/inspect"))
         return fulfill(route, { json: { processing: [], residents: [], conflicts: [] } });
       else if (path.endsWith("/background/retry")) throw Error("Inspect must never retry an arrival.");
@@ -137,16 +152,29 @@ await withBrowser(browser, async () => {
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Open Feddy Fastbayer profile" })).toBeVisible();
     const history = page.getByRole("region", { name: "Arrival history" });
+    await expect(history.getByText("Feddy Fastbayer", { exact: true })).toBeVisible();
     await history.getByText("Inspect starting history", { exact: true }).click();
     await expect(history.getByRole("status")).toHaveText("Waiting for the model’s response.");
     village.backgroundWork[0].status = "failed";
-    village.backgroundWork[0].error = "The request reached its output limit.";
     village.backgroundWork[0].updatedAt = "2026-11-20T13:01:00Z";
-    await expect(history.getByText("The request reached its output limit.", { exact: true })).toBeVisible({
-      timeout: 18000,
-    });
-    await expect(history.getByRole("button", { name: "Retry starting history" })).toBeEnabled();
-    await history.getByText("Inspect starting history", { exact: true }).click();
+    if (width === 390) {
+      village.backgroundWork[0].savedHistoryDigest = savedHistoryDigest;
+      village.backgroundWork[0].error = '[\n  {"code":"invalid_type"}\n]';
+      await expect(history.getByRole("alert")).toHaveText("Villages couldn’t read the starting-history reply.", {
+        timeout: 18000,
+      });
+      await history.getByRole("button", { name: "Use cited history" }).click();
+      await expect(history).toHaveCount(0);
+      assert.equal(historyReviews, 1);
+      await expect(page.getByRole("button", { name: "Open Feddy Fastbayer profile" })).toBeVisible();
+    } else {
+      village.backgroundWork[0].error = "The request reached its output limit.";
+      await expect(history.getByText("The request reached its output limit.", { exact: true })).toBeVisible({
+        timeout: 18000,
+      });
+      await expect(history.getByRole("button", { name: "Retry starting history" })).toBeEnabled();
+      await history.getByText("Inspect starting history", { exact: true }).click();
+    }
     await page.getByRole("button", { name: "Add Visitor", exact: true }).click();
     await expect(choices.getByRole("button")).toHaveCount(pageSize);
     await expect(choices.getByRole("button", { name: "Feddy Fastbayer", exact: true })).toHaveCount(0);

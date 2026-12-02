@@ -16,7 +16,7 @@ type Citation = { sourceId: string; quote?: string; occurrence?: number };
 
 // A JSON response may flatten paragraph breaks. Bind only equivalent whitespace and
 // keep the exact original range, including its line endings, for durable provenance.
-function authoredSpan(content: string, text: string, occurrence?: number) {
+function authoredSpan(content: string, text: string, occurrence?: number, listLayout = false) {
   if (content.includes(text)) {
     try {
       return exactInputSpan({ text, occurrence }, content);
@@ -25,7 +25,12 @@ function authoredSpan(content: string, text: string, occurrence?: number) {
     }
   }
   const offsets: number[] = [];
-  const folded = content.replace(/\s+|\S+/gu, (run: string, offset: number) => {
+  // An indexed lore excerpt may flatten Markdown list items onto one line.
+  // The marker is presentation only for this index. Claim citations keep their stricter matcher.
+  const quote = text.replace(/\s+/gu, " ");
+  const flattenBullets = listLayout && !content.replace(/\s+/gu, " ").includes(quote);
+  const runs = flattenBullets ? /\s*\n[ \t]*-[ \t]+|\s+|\S+/gu : /\s+|\S+/gu;
+  const folded = content.replace(runs, (run: string, offset: number) => {
     if (/^\s/u.test(run)) {
       offsets.push(offset);
       return " ";
@@ -34,18 +39,18 @@ function authoredSpan(content: string, text: string, occurrence?: number) {
     return run;
   });
   offsets.push(content.length);
-  const found = exactInputSpan({ text: text.replace(/\s+/gu, " "), occurrence }, folded);
+  const found = exactInputSpan({ text: quote, occurrence }, folded);
   const start = offsets[found.start]!,
     end = offsets[found.end]!;
   return { start, end, text: content.slice(start, end) };
 }
-export function checkedCitation(sources: AuthoredSource[], value: Citation) {
+export function checkedCitation(sources: AuthoredSource[], value: Citation, listLayout = false) {
   const row = sources.find((source) => source.id === value.sourceId);
   memoryRequire(row && row.hash === memoryHash(row.content), "starting history source is unavailable");
   const text = value.quote ?? row.content;
   memoryRequire(text.length <= 2000, "choose an excerpt from a long starting history source");
   try {
-    const span = authoredSpan(row.content, text, value.occurrence);
+    const span = authoredSpan(row.content, text, value.occurrence, listLayout);
     memoryRequire(span.text.length <= 2000, "choose a shorter authored excerpt");
     const offset = row.original?.start ?? 0;
     return {
