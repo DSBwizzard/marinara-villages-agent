@@ -312,7 +312,12 @@ await withBrowser(browser, async () => {
     await expect(home.locator(".marinara-capability-villages-pin-photo-card")).toHaveCount(0);
     await expect(home.locator(".marinara-capability-villages-canvas-img")).toHaveAttribute("src", mapImage);
     await expect(home.locator('[data-pin-id="market"]')).toBeInViewport();
-    await expect(page.getByRole("img", { name: "Weather: clear" })).toBeVisible();
+    if (mobile) {
+      const weather = home.locator(".marinara-capability-villages-map-weather");
+      await weather.locator("summary").click();
+      await expect(weather.getByText("clear", { exact: true })).toBeVisible();
+      await weather.locator("summary").press("Escape");
+    } else await expect(page.getByRole("img", { name: "Weather: clear" })).toBeVisible();
     await expect(home.getByRole("region", { name: "Locations directory" })).toHaveCount(0);
     if (!mobile) {
       await expect(page.getByRole("button", { name: "Locations", exact: true })).toBeVisible();

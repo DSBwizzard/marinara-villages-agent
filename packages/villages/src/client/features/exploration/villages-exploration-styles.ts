@@ -1,3 +1,5 @@
+import { STORYBOOK_DAY, STORYBOOK_NIGHT } from "../../shared/storybook-colors.js";
+
 const P = "marinara-capability-villages";
 
 export const EXPLORATION_STYLES = `
@@ -127,11 +129,67 @@ export const EXPLORATION_STYLES = `
 
 /* Engine accent animations must not recolor map-control icons. */
 .${P}-home-full :is(.${P}-home-bar,.${P}-explore-nav,.${P}-map-tools) svg { color:inherit; }
-.${P}-home-full[data-mobile="true"] { padding:0; gap:0; }
-.${P}-home-full[data-mobile="true"] .${P}-home-bar { min-height:52px; padding:4px 8px; }
-.${P}-home-full[data-mobile="true"] .${P}-map-identity { flex-direction:column; align-items:flex-start; gap:2px; max-width:65%; }
-.${P}-home-full[data-mobile="true"] .${P}-map-identity>strong { max-width:100%; font-size:13px; }
-.${P}-home-full[data-mobile="true"] .${P}-mobile-clock { font-size:11px; }
+.${P}-home-full[data-mobile="true"] {
+  ${STORYBOOK_NIGHT}
+  --explore-background:var(--background); --explore-surface:var(--popover); --explore-panel:var(--popover);
+  --explore-text:var(--foreground); --explore-muted:var(--muted-foreground);
+  --explore-border:var(--border); --explore-selected:var(--menu-tab-line);
+  --explore-chrome:var(--menu-mobile-rail,var(--popover));
+  --explore-map-bar:var(--menu-map-surface,var(--secondary));
+  font-family:var(--menu-font); padding:0; gap:0;
+}
+.${P}-home-full[data-theme="day"][data-mobile="true"] { ${STORYBOOK_DAY} }
+.${P}-home-full[data-mobile="true"] .${P}-home-bar {
+  min-height:44px; padding:0 4px 0 14px; gap:2px; background:var(--explore-chrome);
+}
+.${P}-home-full[data-mobile="true"] .${P}-map-identity {
+  flex:1; gap:8px; max-width:none; justify-content:space-between;
+}
+.${P}-home-full[data-mobile="true"] .${P}-map-identity>strong { min-width:0; font-size:17px; }
+.${P}-home-full[data-mobile="true"] .${P}-mailbox-launch { color:var(--explore-text); }
+.${P}-map-weather { position:relative; flex:none; }
+.${P}-map-weather summary {
+  display:flex; align-items:center; gap:5px; min-height:44px; padding:0 6px;
+  font-size:14px; font-variant-numeric:tabular-nums; cursor:pointer; list-style:none;
+}
+.${P}-map-weather summary::-webkit-details-marker { display:none; }
+.${P}-map-weather>div {
+  position:absolute; inset:100% 0 auto auto; display:grid; gap:3px; width:max-content;
+  max-width:min(15rem,calc(100vw - 64px)); padding:10px 12px; box-sizing:border-box;
+  background:var(--explore-panel); border:1px solid var(--explore-border); border-radius:5px;
+  box-shadow:0 3px 12px #0003; font-size:14px; overflow-wrap:anywhere;
+}
+.${P}-home-full[data-mobile="true"] .${P}-home-map-paper { flex-direction:column; }
+.${P}-home-full[data-mobile="true"] .${P}-map-tools {
+  position:relative; inset:auto; flex:none; justify-content:space-between; gap:4px; padding:0 4px 0 8px;
+  background:var(--explore-map-bar); border-bottom:1px solid var(--explore-border);
+}
+.${P}-home-full[data-mobile="true"] :is(.${P}-map-tools>button,.${P}-map-tools summary) {
+  border:0; border-radius:0; background:transparent; min-height:46px;
+}
+.${P}-home-full[data-mobile="true"] .${P}-map-tools>button { padding:4px 6px; font-size:clamp(17px,5cqw,22px); }
+.${P}-home-full[data-mobile="true"] .${P}-map-tools>button strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.${P}-home-full[data-mobile="true"] .${P}-map-tools summary { justify-content:center; width:44px; }
+.${P}-home-full[data-mobile="true"] .${P}-map-tools .${P}-map-options { inset:100% 8px auto auto; }
+.${P}-home-full[data-mobile="true"] :is(.${P}-map-weather summary,.${P}-map-tools summary):focus-visible {
+  outline:2px solid var(--explore-selected); outline-offset:-2px;
+}
+.${P}-home-full[data-mobile="true"] .${P}-home-map-paper>.${P}-map-scene-return {
+  position:relative; inset:auto; flex:none; justify-content:flex-start; min-height:44px; border:0;
+  border-bottom:1px solid var(--explore-border); border-radius:0; color:var(--explore-text);
+  background:var(--explore-map-bar); box-shadow:none;
+}
+.${P}-home-full[data-mobile="true"] .${P}-map-label {
+  color:var(--explore-text); background:var(--explore-panel); border:1px solid var(--explore-border);
+}
+.${P}-home-full[data-mobile="true"] .${P}-map-point { box-shadow:0 0 0 2px var(--explore-panel); }
+.${P}-home-full[data-mobile="true"] .${P}-explore-nav { background:var(--explore-chrome); }
+.${P}-home-full[data-mobile="true"] .${P}-explore-nav button {
+  color:var(--explore-text); font-size:13px; border-top:0; border-bottom:2px solid transparent;
+}
+.${P}-home-full[data-mobile="true"] .${P}-explore-nav button[aria-pressed="true"] {
+  background:transparent; border-bottom-color:var(--explore-selected);
+}
 .${P}-home-full[data-mobile="true"] .${P}-room { margin:0; padding:0 0 var(--villages-exploration-inset,0px); box-sizing:border-box; flex-direction:column; }
 .${P}-home-full[data-mobile="true"] .${P}-home-map-viewport { width:100%; height:auto; min-height:0; flex:1 1 0; }
 .${P}-home-full[data-mobile="true"] .${P}-map-label { max-width:140px; }

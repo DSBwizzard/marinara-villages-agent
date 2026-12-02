@@ -8,6 +8,8 @@ import { ELEMENT_TAG } from "../../shared/constants.js";
 import { ArtworkImage } from "../../shared/ArtworkImage.js";
 import { HomeDateWeather, placeSpot } from "../../shared/presentation.js";
 import { RetainedView } from "../../shared/RetainedView.js";
+import { VillageIcon } from "../../shared/VillageIcon.js";
+import { loadLetterFont } from "../../shared/letter-font-css.js";
 import { useVillageLighting } from "../../shared/useVillageLighting.js";
 import type { ExplorationScreenController } from "./screen-contracts.js";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -24,10 +26,12 @@ type MarkerDraft = {
 export function ExplorationScreen({
   controller,
   openMapVenue,
+  daylight,
   arrival,
 }: {
   controller: ExplorationScreenController;
   openMapVenue: (place: VillageVenue) => void;
+  daylight: boolean;
   arrival?: ReactNode;
 }) {
   const lighting = useVillageLighting(controller.snapshot?.village);
@@ -67,6 +71,9 @@ export function ExplorationScreen({
     snapshot,
     townMapImage,
   } = controller;
+  useEffect(() => {
+    if (mobile) void loadLetterFont("lora").catch(() => {});
+  }, [mobile]);
   const inScene = !!room && room.status !== "closed";
   const showAllMaps = overviewRequested && !inScene;
   const [focusSearch, setFocusSearch] = useState(false);
@@ -224,6 +231,7 @@ export function ExplorationScreen({
     <div
       className={`${ELEMENT_TAG}-root ${ELEMENT_TAG}-home ${ELEMENT_TAG}-home-full`}
       data-mobile={mobile ? "true" : "false"}
+      data-theme={mobile ? (daylight ? "day" : "night") : undefined}
     >
       <div
         className={`${ELEMENT_TAG}-home-bar`}
@@ -232,17 +240,24 @@ export function ExplorationScreen({
       >
         <span className={`${ELEMENT_TAG}-map-identity`}>
           <strong>{snapshot?.village.name}</strong>
-          <HomeDateWeather weather={snapshot?.village.weather ?? ""} village={snapshot?.village} />
-          <span role="img" aria-label={lighting} title={lighting}>
-            {lighting === "night" ? "🌙" : lighting === "evening" ? "🌇" : lighting === "morning" ? "🌅" : "☀️"}
-          </span>
+          <HomeDateWeather
+            compact={mobile}
+            night={lighting === "night"}
+            weather={snapshot?.village.weather ?? ""}
+            village={snapshot?.village}
+          />
+          {!mobile && (
+            <span role="img" aria-label={lighting} title={lighting}>
+              {lighting === "night" ? "🌙" : lighting === "evening" ? "🌇" : lighting === "morning" ? "🌅" : "☀️"}
+            </span>
+          )}
         </span>
         {!mobile && !markerDraft ? navigation : null}
         <span className={`${ELEMENT_TAG}-home-bar-actions`}>
           <button
             type="button"
             className={ELEMENT_TAG + "-mailbox-launch"}
-            aria-label={snapshot?.mailboxUnread ? "Mailbox · Unread mail" : "Mailbox"}
+            aria-label={snapshot?.mailboxUnread ? "Mailbox, unread mail" : "Mailbox"}
             title="Mailbox"
             disabled={!!markerDraft}
             onClick={() => controller.setMailboxOpen(true)}
@@ -397,11 +412,20 @@ export function ExplorationScreen({
                     disabled={busy}
                     onClick={() => setShowAllMaps(true)}
                   >
-                    <MapIcon name="map" />
-                    <span>
-                      <strong>Switch map</strong>
-                      {selectedMap ? <small>{selectedMap.name}</small> : null}
-                    </span>
+                    {mobile ? (
+                      <>
+                        <strong>{selectedMap?.name ?? "Maps"}</strong>
+                        <MapIcon name="down" />
+                      </>
+                    ) : (
+                      <>
+                        <MapIcon name="map" />
+                        <span>
+                          <strong>Switch map</strong>
+                          {selectedMap ? <small>{selectedMap.name}</small> : null}
+                        </span>
+                      </>
+                    )}
                   </button>
                   <details
                     onClick={(event) => {
@@ -417,7 +441,7 @@ export function ExplorationScreen({
                     }}
                   >
                     <summary role="button" aria-label="Map options">
-                      <MapIcon name="more" />
+                      {mobile ? <VillageIcon name="settings" /> : <MapIcon name="more" />}
                     </summary>
                     <div className={`${ELEMENT_TAG}-map-options`}>
                       {selectedMap ? (

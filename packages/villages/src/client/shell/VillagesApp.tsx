@@ -542,7 +542,12 @@ function VillageDestinations({ controller, daylight, people, openMapVenue, arriv
     <>
       {home ? (
         <RetainedView active={screen === "home" || !!arrival}>
-          <ExplorationScreen controller={controller} openMapVenue={openMapVenue} arrival={arrival} />
+          <ExplorationScreen
+            controller={controller}
+            openMapVenue={openMapVenue}
+            daylight={daylight}
+            arrival={arrival}
+          />
         </RetainedView>
       ) : null}
       {room ? (

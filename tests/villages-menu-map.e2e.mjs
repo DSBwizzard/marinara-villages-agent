@@ -20,6 +20,8 @@ await withBrowser(browser, async () => {
     await mockEngineLookups(page);
     const state = structuredClone(base);
     state.mailboxUnread = true;
+    state.settings.menuAppearance = width === 320 ? "night" : "day";
+    state.village.weather = "Light rain";
     state.village.name = "Maple House";
     state.settings.setting = "An apartment building and its neighborhood.";
     state.settings.townMapImageMaxLength = 8000000;
@@ -154,8 +156,34 @@ await withBrowser(browser, async () => {
     state.settings.venues[1].presentation = streetPresentation;
     await mount();
     await expect(switchMap).toHaveAccessibleName("Switch map, Maple House");
-    await expect(switchMap.getByText("Switch map", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Mailbox · Unread mail", exact: true })).toBeVisible();
+    if (width === 1440) {
+      await expect(switchMap.getByText("Switch map", { exact: true })).toBeVisible();
+    } else {
+      const home = page.locator("." + P + "-home-full");
+      const bar = home.locator("." + P + "-home-bar");
+      const tools = home.locator("." + P + "-map-tools");
+      const weather = bar.getByText("Date and weather,", { exact: true }).locator("..");
+      const options = tools.getByRole("button", { name: "Map options" });
+      await expect(home).toHaveAttribute("data-theme", width === 320 ? "night" : "day");
+      await expect(bar).toHaveCSS("background-color", width === 320 ? "rgb(57, 48, 71)" : "rgb(210, 224, 200)");
+      await expect(switchMap).toHaveText("Maple House");
+      await expect(switchMap).toBeInViewport({ ratio: 1 });
+      await expect(options).toBeInViewport({ ratio: 1 });
+      const [status, toolbar, art] = await Promise.all(
+        [bar, tools, home.locator("." + P + "-home-map-viewport")].map((node) => node.boundingBox()),
+      );
+      assert(status && toolbar && art);
+      assert.ok(status.height < 50 && toolbar.height < 52, "Map header stays compact");
+      assert.ok(Math.abs(status.y + status.height - toolbar.y) < 2, "The status and map rows touch");
+      assert.ok(Math.abs(toolbar.y + toolbar.height - art.y) < 2, "The map artwork starts below both rows");
+      await expect(bar.getByText("Light rain", { exact: true })).toBeHidden();
+      await weather.click();
+      await expect(bar.getByText("Light rain", { exact: true })).toBeVisible();
+      await weather.press("Escape");
+      await expect(bar.getByText("Light rain", { exact: true })).toBeHidden();
+      await expect(weather).toBeFocused();
+    }
+    await expect(page.getByRole("button", { name: "Mailbox, unread mail", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /Lore activity/ })).toHaveCount(0);
     await expect(page.locator("." + P + "-maps-toolbar")).toHaveCount(0);
     const tools = await page.locator("." + P + "-map-tools").boundingBox();
@@ -163,13 +191,13 @@ await withBrowser(browser, async () => {
     mkdirSync(resolve(".build-tmp/multiple-maps"), { recursive: true });
     await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/controls-${width}.png`) });
     state.mailboxUnread = false;
-    await page.getByRole("button", { name: "Mailbox · Unread mail", exact: true }).click();
+    await page.getByRole("button", { name: "Mailbox, unread mail", exact: true }).click();
     await page
       .getByRole("dialog", { name: "Mailbox", exact: true })
       .getByRole("button", { name: "Close Mailbox", exact: true })
       .click();
     await expect(page.getByRole("button", { name: "Mailbox", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Mailbox · Unread mail", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Mailbox, unread mail", exact: true })).toHaveCount(0);
     const originalMarker = { ...state.settings.venues[0].presentation };
     await page.getByRole("button", { name: "Map options", exact: true }).click();
     const options = page.locator("." + P + "-map-options");
