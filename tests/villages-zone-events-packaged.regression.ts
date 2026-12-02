@@ -619,7 +619,7 @@ try {
       ...(contact ? { message: message } : sceneChatDraft(message)),
       mode: contact ? "contact" : "chat",
       expectedSceneRevision: current.sceneRevision,
-      ...(current.operation?.kind === "turn" && current.operation.status !== "running"
+      ...(current.operation?.kind === "turn" && !!current.operation.error && current.operation.status !== "running"
         ? { replaceOfOperationId: current.operation.id, retryOfAttemptId: current.operation.attemptId }
         : {}),
       ...(contact ? { targetId: "aqua", contact: { kind: "call", boundaryZoneId: "terrace" } } : {}),
@@ -740,6 +740,14 @@ try {
   assert.deepEqual(continuedAnswer.activeIds, []);
   await restart(beforeAnswer);
 
+  await entranceTurn(
+    "entrance-unknown-actor",
+    "I wait beside the entrance.",
+    "Narration [actors distant]: Distant Resident joins the conversation.",
+    false,
+    502,
+  );
+  assert.equal(episodeOf("entrance-unknown-actor"), undefined);
   const steppedOut = await entranceTurn(
     "entrance-crossing",
     "I wait beside the entrance.",
@@ -749,7 +757,6 @@ try {
       '[command]: {"type":"move","who":"aqua","to":"exterior"}',
       "[aqua]: I can talk out here.",
       "Narration [actors aqua]: Aqua brushes dust from a sleeve.",
-      "Narration [actors distant]: Distant Resident joins the conversation.",
     ].join("\n"),
   );
   assert.equal(steppedOut.zoneId, "exterior");
@@ -925,11 +932,16 @@ try {
   await request(roomUrl + "/changes/replay", {});
   assert.equal(turnOf(held.submissionId)?.acceptance.status, "held");
   assert.equal(completions, beforeHeld + 1, "Restart and refresh do not buy another reply");
-  const replacement = { ...submit("replacement"), replaceOfOperationId: held.submissionId };
-  await request("/rooms/turn", { ...replacement, retryOfAttemptId: "wrong-attempt" }, 409);
+  const replacement = submit("replacement");
+  await request(
+    "/rooms/turn",
+    { ...replacement, replaceOfOperationId: held.submissionId, retryOfAttemptId: "wrong-attempt" },
+    409,
+  );
   assert.equal(completions, beforeHeld + 1);
   provide({ segments: [{ kind: "narration", text: "You watch the light on the water." }] });
-  await request("/rooms/turn", { ...replacement, retryOfAttemptId: savedScene().operation?.attemptId });
+  await request("/rooms/active");
+  await request("/rooms/turn", { ...replacement, expectedSceneRevision: savedScene().sceneRevision });
   assert.equal(completions, beforeHeld + 2);
   assert.equal(turnOf(held.submissionId)?.acceptance.status, "abandoned");
   assert.equal(episodeOf(held.submissionId), undefined);

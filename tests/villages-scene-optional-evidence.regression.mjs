@@ -307,7 +307,7 @@ await runCase("optional-updates/unknown-kind-retry", async () => {
       const reloaded = (await api("GET", "/rooms/active")).json().session;
       assert.ok(!reloaded.lines.some((line) => line.content.includes("at dawn")));
       const held = (await api("GET", "/rooms/browser/operations/unknown")).json().operation;
-      assert.equal(held.status, "interrupted");
+      assert.equal(held.stage, "draft");
       assert.equal(held.input.message, draft.message);
       assert.deepEqual(held.input.composition, draft.composition);
       assert.ok(JSON.stringify(held).includes(issue), JSON.stringify(held));
@@ -316,8 +316,6 @@ await runCase("optional-updates/unknown-kind-retry", async () => {
         ...payload,
         expectedSceneRevision: reloaded.sceneRevision,
         submissionId: "retry-unknown",
-        replaceOfOperationId: held.id,
-        retryOfAttemptId: held.attemptId,
       };
       const saved = await api("POST", "/rooms/turn", retry);
       assert.equal(saved.statusCode, 200, saved.body);

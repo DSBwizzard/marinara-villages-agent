@@ -28,29 +28,13 @@ const saved = {
   attemptId: "attempt",
   input: { message: "Hello", mode: "chat", targetId: "" },
 };
-assert.deepEqual(sceneResend(saved, saved.input, "new"), { submissionId: "original", retryOfAttemptId: "attempt" });
-for (const acceptance of ["held", "abandoned"])
-  assert.deepEqual(sceneResend({ ...saved, acceptance }, saved.input, "new"), {
-    submissionId: "new",
-    retryOfAttemptId: "attempt",
-    replaceOfOperationId: "original",
-  });
-assert.deepEqual(sceneResend(saved, { ...saved.input, message: "Hello again" }, "new"), {
-  submissionId: "new",
-  retryOfAttemptId: "attempt",
-  replaceOfOperationId: "original",
-});
+const draft = { ...saved, stage: "draft", status: "complete" };
+for (const message of ["Hello", " Hello", "Hello ", "Hello\n", "Hello again"])
+  assert.deepEqual(sceneResend(draft, { ...saved.input, message }, "next"), { submissionId: "next" });
+assert.notEqual(sceneResend(draft, saved.input, saved.id).submissionId, saved.id);
+for (const acceptance of [undefined, "held", "abandoned"])
+  assert.throws(() => sceneResend({ ...saved, acceptance }, saved.input, "next"), /still being checked/);
 assert.deepEqual(sceneResend({ ...saved, status: "complete" }, saved.input, "new"), { submissionId: "new" });
-assert.deepEqual(sceneResend({ ...saved, status: "complete", error: "invalid-json" }, saved.input, "new"), {
-  submissionId: "original",
-  retryOfAttemptId: "attempt",
-});
-for (const message of [" Hello", "Hello ", "Hello\n"])
-  assert.deepEqual(
-    sceneResend(saved, { ...saved.input, message }, "next"),
-    { submissionId: "next", retryOfAttemptId: "attempt", replaceOfOperationId: "original" },
-    "Changing exact whitespace is a deliberate replacement of the saved contribution",
-  );
 for (const mode of ["chat", "leave", "contact"])
   assert.deepEqual(
     sceneResend(
@@ -67,12 +51,21 @@ assert.throws(
 );
 assert.throws(() => sceneResend({ ...saved, status: "running" }, saved.input, "new"), /still responding/);
 assert.deepEqual(sceneResend({ ...saved, kind: "retry", input: {} }, saved.input, "new"), { submissionId: "new" });
-for (const mode of ["chat", "contact", "leave"])
-  assert.deepEqual(sceneResend(saved, { message: "Edited", mode, targetId: "new-target" }, "new"), {
-    submissionId: "new",
-    retryOfAttemptId: "attempt",
-    replaceOfOperationId: "original",
-  });
+for (const mode of ["contact", "leave"])
+  assert.throws(() => sceneResend(saved, { message: "Edited", mode }, "new"), /still being checked/);
+for (const mode of ["contact", "leave"])
+  assert.deepEqual(
+    sceneResend(
+      { ...saved, input: { ...saved.input, mode } },
+      { message: "Edited", mode, targetId: "new-target" },
+      "new",
+    ),
+    {
+      submissionId: "new",
+      retryOfAttemptId: "attempt",
+      replaceOfOperationId: "original",
+    },
+  );
 const interruptedMove = { ...saved, kind: "move", input: { zoneId: "common" } };
 assert.deepEqual(sceneResend(interruptedMove, { zoneId: "common" }, "new"), {
   submissionId: "original",

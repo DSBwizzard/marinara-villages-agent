@@ -239,7 +239,7 @@ await withBrowser(browser, async () => {
     await expect(menu.getByRole("menuitem")).toHaveCount(7);
     await expect(menu.getByRole("menuitem").first()).toHaveAttribute("aria-label", "Settings");
     await expect(menu.getByRole("menuitem", { name: "Transcript" })).toHaveCount(0);
-    await expect(menu.getByRole("menuitem", { name: "Retry Turn" })).toBeDisabled();
+    await expect(menu.getByRole("menuitem", { name: "Retry Turn" })).toHaveCount(0);
     const items = await menu
       .getByRole("menuitem")
       .evaluateAll((nodes) => nodes.map((n) => ({ x: n.offsetLeft, delay: getComputedStyle(n).animationDelay })));

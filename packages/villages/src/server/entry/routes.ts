@@ -116,7 +116,7 @@ export async function villagesRoutes(engine: FastifyInstance) {
       "post /memories/:id/forget",
       "post /memories/:id/correct",
     ],
-    ["post /rooms/retry"],
+    [],
   );
   registerRelationshipRoutes(surface);
   registerSpriteManagerRoutes(surface);

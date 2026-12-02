@@ -966,7 +966,6 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         });
         assert.equal(stale.statusCode, 409, stale.body);
       }
-      let replaceOfOperationId: string | undefined;
       for (const message of [
         "Could we move tomorrow's meeting elsewhere?",
         "Could we meet here tomorrow from ten until ten thirty?",
@@ -983,13 +982,13 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
             mode: "chat",
             targetId: "",
             expectedSceneRevision: host.scene().sceneRevision,
-            ...(replaceOfOperationId
-              ? { replaceOfOperationId, retryOfAttemptId: host.scene().operation!.attemptId }
-              : {}),
           },
         });
         assert.equal(unavailable.statusCode, 502, unavailable.body);
-        replaceOfOperationId = submissionId;
+        assert.equal(
+          (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session.operation.stage,
+          "draft",
+        );
         const current = fixtureVillageState(host.records.get("villages-village").data, host.records);
         assert(!current.episodes.records.some((row) => row.submissionId === submissionId));
         assert.equal(agendaWeek(current, "mara", new Date(), false).pending, undefined);
@@ -1214,11 +1213,11 @@ await runCase("weekly-agenda/held-decision", async () => {
     assert(!host.scene().lines.some(({ content }) => content.includes("would be lovely")));
     const beforeRetry = fixtureVillageState(host.records.get("villages-village").data, host.records);
     assert(!beforeRetry.episodes.records.some((row) => row.submissionId === submissionId));
-    const retry = await send({
-      submissionId: randomUUID(),
-      replaceOfOperationId: submissionId,
-      retryOfAttemptId: host.scene().operation!.attemptId,
-    });
+    assert.equal(
+      (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session.operation.stage,
+      "draft",
+    );
+    const retry = await send({ submissionId: randomUUID() });
     assert.equal(retry.statusCode, 200, retry.body);
     assert.equal(calls, 2);
     assert(host.scene().lines.some(({ content }) => content === "The kitchen is still locked."));

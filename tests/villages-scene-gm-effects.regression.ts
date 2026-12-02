@@ -76,8 +76,10 @@ await runCase("gm-effects/provider-reply", async () => {
     finishReason: "stop",
     usage: { inputTokens: 10, outputTokens: 10 },
   });
-  const send = (submissionId: string) =>
-    host.app.inject({
+  const send = async (submissionId: string) => {
+    const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    assert.equal(active.statusCode, 200, active.body);
+    return host.app.inject({
       method: "POST",
       url: "/api/villages/rooms/turn",
       payload: {
@@ -86,12 +88,10 @@ await runCase("gm-effects/provider-reply", async () => {
         ...sceneChatDraft("What do you like about the window?"),
         mode: "chat",
         targetId: "",
-        expectedSceneRevision: host.scene().sceneRevision,
-        ...(host.scene().operation?.status === "interrupted"
-          ? { replaceOfOperationId: host.scene().operation!.id, retryOfAttemptId: host.scene().operation!.attemptId }
-          : {}),
+        expectedSceneRevision: active.json().session.sceneRevision,
       },
     });
+  };
   try {
     const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
     assert.equal(active.statusCode, 200, active.body);

@@ -1,3 +1,4 @@
+import { sceneAudienceMatches } from "../../domain/rules/scene-send-audience.js";
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
 import { sameSceneComposition, sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import { VILLAGES_PACKAGE_ID } from "../../adapters/engine/runtime-host.js";
@@ -15,17 +16,13 @@ import { villageNow } from "../../adapters/time/clock-gate.js";
 import type { Job } from "../../domain/models/background-model.js";
 import type { VenueScene } from "../../domain/models/scene-model.js";
 import type { VillageState } from "../../domain/models/world.js";
-import { continuityActor } from "../../domain/rules/continuity-actors.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
 import { VillagesRequestError } from "../../domain/rules/errors.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
 import { acceptNarration } from "../../domain/rules/narration-native.js";
 import { narrationSceneNotices } from "../../domain/rules/narration-notices.js";
-import { findLocation } from "../../domain/rules/places.js";
-import { accessExits, projectLiveAttendance, sceneZoneOccupants } from "../../domain/rules/scene-attendance.js";
 import { retryableEpisode, sceneRetryAuthority } from "../../domain/rules/scene-retry.js";
 import { mutableSceneSubmission } from "../../domain/rules/scene-submissions.js";
-import { contactNeighbors, sceneAccessContext } from "../../domain/rules/venue-contact.js";
 import type { SceneWritingRequest, SceneReply } from "./writing-service.js";
 
 interface RetryPorts {
@@ -109,60 +106,7 @@ export function createSceneRetry(ports: RetryPorts) {
   }
 
   function verifyScope(state: VillageState, scene: VenueScene, request: SceneWritingRequest) {
-    const { source, setupAt } = request.readset;
-    const venue = findLocation(state, scene.placeId);
-    if (
-      !venue ||
-      state.setupAt !== setupAt ||
-      state.seed !== source.seed ||
-      scene.zoneId !== source.scene.zoneId ||
-      source.actors.some((actor) => continuityActor(state, actor.id)?.incarnation !== actor.incarnation)
-    )
-      unavailable("The original Scene context is no longer available.");
-    const now = villageNow(state.clock?.advanceMs ?? 0);
-    const live = projectLiveAttendance(state, scene, venue, now);
-    const projected = {
-      ...scene,
-      accompanying: live.accompanying,
-      departedIds: live.departedIds,
-      sceneAttendance: live.attendance,
-    };
-    const before = sceneAccessContext(source.scene).positions!,
-      after = sceneAccessContext(projected).positions!;
-    const visible = new Set([
-      "player",
-      ...source.scene.activeIds,
-      ...(source.scene.contactGeneration?.remoteIds ?? []),
-      ...(source.scene.doorwayContacts ?? []).map((contact) => contact.characterId),
-    ]);
-    if (source.scene.contactGeneration?.hearing === "connected") {
-      const origins = new Set(["player", ...(source.scene.contactGeneration.actorIds ?? [])].map((id) => before[id]));
-      const audible = new Set(
-        [...origins].flatMap((zone) => (zone ? [zone, ...contactNeighbors(venue, zone, source.scene)] : [])),
-      );
-      for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
-        if (audible.has(before[id]) || audible.has(after[id])) visible.add(id);
-      }
-    }
-    const local = (value: VenueScene) =>
-      sceneZoneOccupants(value, venue, scene.zoneId!)
-        .map((person) => person.characterId)
-        .sort();
-    if (
-      (source.scene.doorwayContacts ?? []).some(
-        (original) =>
-          !live.doorwayContacts.some(
-            (current) =>
-              current.characterId === original.characterId &&
-              current.characterZoneId === original.characterZoneId &&
-              current.playerZoneId === original.playerZoneId,
-          ),
-      ) ||
-      Array.from(visible).some((id) => before[id] !== after[id]) ||
-      memoryHash(local(projected)) !== memoryHash(local(source.scene)) ||
-      memoryHash(live.attendance.layout) !== memoryHash(source.scene.sceneAttendance?.layout) ||
-      accessExits({ ...projected, continuity: undefined }, state, venue).some(({ actor }) => visible.has(actor))
-    )
+    if (!sceneAudienceMatches(state, scene, request.readset, villageNow(state.clock?.advanceMs ?? 0)))
       unavailable("The Scene changed after that reply.");
   }
 

@@ -172,7 +172,12 @@ export function sceneErrorDetails(scene: VenueScene) {
     remaining -= body.length;
     return true;
   };
-  const operation = scene.operation;
+  const operation =
+    scene.operation?.stage === "draft"
+      ? scene.abandonedOperations?.find(
+          (row) => row.id === scene.operation!.id && row.attemptId === scene.operation!.attemptId,
+        )
+      : scene.operation;
   if (operation && (operation.error || operation.status === "interrupted"))
     add("operation:" + operation.id + ":" + operation.attemptId, {
       id: operation.id,

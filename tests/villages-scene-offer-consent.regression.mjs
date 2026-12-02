@@ -79,10 +79,8 @@ try {
   );
   const held = (await api("GET", "/rooms/browser/operations/reply")).json().operation;
   assert.equal(held.input.message, '"No, keep it."');
-  await turn("retry", held.input.message, "[mara]: I hear you.", 200, {
-    replaceOfOperationId: held.id,
-    retryOfAttemptId: held.attemptId,
-  });
+  await api("GET", "/rooms/active");
+  await turn("fresh-send", held.input.message, "[mara]: I hear you.", 200);
   const choices = await api("GET", "/rooms/browser/offers");
   assert.equal(choices.statusCode, 200, choices.body);
   const [choice] = choices.json().offers;

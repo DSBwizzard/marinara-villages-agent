@@ -1407,25 +1407,32 @@ export function createSceneCommands({
     operationId: string,
     attemptId: string | undefined,
     expected: number | undefined,
-    kind: "turn" | "close",
+    kind: "turn" | "close" | "dismiss",
   ) {
     const operation = scene.operation;
+    if (
+      kind === "turn" &&
+      operation?.kind === "turn" &&
+      operation.input.mode === "chat" &&
+      !operation.input.trespassReaction
+    )
+      throw venueRefusal("SCENE_STALE", "Review the current Scene and send your draft as a new message.");
     if (
       !operation ||
       operation.id !== operationId ||
       operation.attemptId !== attemptId ||
       operation.status === "running" ||
       (kind === "close" && operation.status !== "interrupted") ||
-      (kind === "turn" && operation.kind !== "turn") ||
-      (kind === "turn" && operation.status === "complete" && !operation.error) ||
-      (kind === "turn" && operation.sceneRevision !== scene.sceneRevision) ||
+      (kind !== "close" && operation.kind !== "turn") ||
+      (kind !== "close" && operation.status === "complete" && !operation.error) ||
+      (kind !== "close" && operation.sceneRevision !== scene.sceneRevision) ||
       scene.navigationReceipts?.some((row) => row.id === operationId) ||
       expected === undefined ||
       expected !== scene.sceneRevision
     )
       throw venueRefusal("OPERATION_INTERRUPTED", "The failed request changed. Review the Scene before continuing.");
     if (
-      kind === "turn" &&
+      kind !== "close" &&
       scene.submissions.some((row) => row.id === operationId && row.acceptance.status === "pending")
     )
       throw venueRefusal("OPERATION_INTERRUPTED", "Recover the saved reply before replacing this turn.");
@@ -1449,7 +1456,7 @@ export function createSceneCommands({
       turn.replyLineIds?.length
     )
       throw conflict("That failed reply cannot be cleared. Review the current Scene.");
-    await abandonFailedRequest(scene, operationId, attemptId, expected, "turn");
+    await abandonFailedRequest(scene, operationId, attemptId, expected, "dismiss");
     await cancelVenueOperation(id, operation);
     const cancelled = await readSession(id);
     const token = cancelled.operation?.token;

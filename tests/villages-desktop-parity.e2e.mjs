@@ -491,7 +491,7 @@ await withBrowser(browser, async () => {
     const menu = page.getByRole("menu", { name: "Venue actions" });
     await actions.click();
     await expect(menu.getByRole("menuitem", { name: "Conclude", exact: true })).toBeVisible();
-    await expect(menu.getByRole("menuitem", { name: "Retry Turn", exact: true })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Retry Turn", exact: true })).toHaveCount(0);
     await expect(menu.getByRole("menuitem", { name: "Contact", exact: true })).toHaveCount(0);
     await reading.focus();
     await expect(menu).toHaveCount(0);

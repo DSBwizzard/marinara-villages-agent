@@ -1,3 +1,4 @@
+import { sceneAudienceMatches } from "../../domain/rules/scene-send-audience.js";
 import type { CapabilityResolvedLanguageModel } from "@marinara-engine/shared";
 import { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
 import type { LoreInspection } from "../../../shared/contracts/lore.js";
@@ -1105,7 +1106,13 @@ export function createSceneWriting({
         trace?.("model request", 0, `${prepared.resolvedModel.model} (${prepared.resolvedModel.connectionId})`);
         const complete = async () => {
           if (retry) await retry.beforeDispatch();
-          return requestCompletion(prepared.resolvedModel, request, signal, mode === "greet" && !!scene.visitEvent);
+          return requestCompletion(
+            prepared.resolvedModel,
+            request,
+            signal,
+            mode === "greet" && !!scene.visitEvent,
+            mode === "chat" && !retry && !scene.visitorIntroduction ? scene : undefined,
+          );
         };
         completion = await venueCheckpoint(completionStage, complete);
       }
@@ -1253,6 +1260,7 @@ export function createSceneWriting({
     request: Request,
     signal?: AbortSignal,
     visitEvent = false,
+    freshScene?: VenueScene,
   ) {
     const messages = request.fitted.messages.map((message, index, all) => {
       // Retry can reuse the exact prompt captured before protection markers stopped
@@ -1285,14 +1293,26 @@ export function createSceneWriting({
       reasoningEffort: null,
       verbosity: null,
       debugMode: false,
-      ...(visitEvent || request.readset.automaticTrespass
+      ...(freshScene || visitEvent || request.readset.automaticTrespass
         ? {
             beforeSceneDispatch: async () => {
               const current = await readVillageState();
               if (
-                !current.spontaneousEvents ||
-                current.seed !== request.readset.source.seed ||
-                current.setupAt !== request.readset.setupAt
+                freshScene &&
+                !request.readset.automaticTrespass &&
+                !sceneAudienceMatches(current, freshScene, request.readset, villageNow(current.clock?.advanceMs ?? 0))
+              ) {
+                throw new VillagesRequestError(
+                  409,
+                  "The Scene changed. Review who is here and send again.",
+                  "SCENE_STALE",
+                );
+              }
+              if (
+                (visitEvent || request.readset.automaticTrespass) &&
+                (!current.spontaneousEvents ||
+                  current.seed !== request.readset.source.seed ||
+                  current.setupAt !== request.readset.setupAt)
               )
                 throw conflict("Spontaneous events are off. Continue this Scene to move or speak.");
             },

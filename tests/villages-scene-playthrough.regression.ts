@@ -40,7 +40,9 @@ await runCase("scene-playthrough/rejected-draft", async () => {
       host = await packagedSceneServer({ records, rawCompletion: true });
       const opened = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
       assert.equal(opened.statusCode, 200);
-      assert.deepEqual(host.scene().operation, failed);
+      assert.equal(opened.json().session.operation.stage, "draft");
+      assert.equal(host.scene().abandonedOperations?.at(-1)?.attemptId, failed.attemptId);
+      assert.equal(host.scene().operation?.input.message, input.message);
       assert.equal(host.calls(), 0);
     }
     let explicitCalls = 0;
@@ -50,8 +52,6 @@ await runCase("scene-playthrough/rejected-draft", async () => {
     };
     const accepted = await send({
       submissionId: "new-turn",
-      replaceOfOperationId: failed.id,
-      retryOfAttemptId: failed.attemptId,
     });
     assert.equal(accepted.statusCode, 200, accepted.body);
     assert.equal(explicitCalls, 1);
@@ -111,7 +111,10 @@ for (const rating of ["sfw", "nsfw"] as const)
       targetId: "",
       expectedSceneRevision: host.scene().sceneRevision,
     });
-    const operation = async (id: string) => (await ok(api("GET", `/rooms/browser/operations/${id}`))).operation;
+    const operation = async (id: string) => {
+      await ok(api("GET", "/rooms/active"));
+      return (await ok(api("GET", `/rooms/browser/operations/${id}`))).operation;
+    };
     const send = async (id: string, message: string, makeReply: typeof nextReply) => {
       const prior = completions;
       nextReply = makeReply;

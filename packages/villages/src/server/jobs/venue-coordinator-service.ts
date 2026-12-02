@@ -666,6 +666,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
             if (
               kind !== "turn" ||
               prior.kind !== "turn" ||
+              (prior.input.mode === "chat" && !prior.input.trespassReaction) ||
               (!prior.error && prior.status === "complete") ||
               committed ||
               (data.navigationReceipts as { id: string }[] | undefined)?.some((entry) => entry.id === prior.id) ||
@@ -946,6 +947,63 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
     }
   }
 
+  /** Close only a proven unpublished Send. Keep its original evidence and editable input. */
+  async function returnSceneDraft(scene: VenueScene) {
+    const expected = scene.operation;
+    if (!expected || live.has(scene.id)) return;
+    const prior = scene.submissions.find((entry) => entry.id === expected.id);
+    if (
+      (prior && prior.acceptance.status !== "abandoned") ||
+      Object.keys(expected.checkpointClaims ?? {}).length ||
+      (!prior &&
+        (Object.values(expected.attempts).some((attempt) => attempt.status !== "rejected") ||
+          Object.keys(expected.checkpoints).some((key) => !key.startsWith("writing-request:"))))
+    )
+      return;
+    await updateWithSubmissions(scene.id, async (data, submissions, documents) => {
+      const operation = await operationEvidenceStore(documents).decode(data.operation, data as unknown as VenueScene);
+      if (
+        !operation ||
+        operation.token !== expected.token ||
+        operation.id !== expected.id ||
+        operation.attemptId !== expected.attemptId ||
+        operation.status === "running" ||
+        sceneRevision(data) !== scene.sceneRevision ||
+        !operation.error ||
+        operation.kind !== "turn" ||
+        operation.input.mode !== "chat" ||
+        operation.input.trespassReaction ||
+        Object.keys(operation.checkpointClaims ?? {}).length ||
+        (data.navigationReceipts as { id: string }[] | undefined)?.some((row) => row.id === operation.id)
+      )
+        return;
+      const turn = submissions.find((row) => row.id === operation.id);
+      if (turn && turn.acceptance.status !== "abandoned") return;
+      if (
+        !turn &&
+        (Object.values(operation.attempts).some((attempt) => attempt.status !== "rejected") ||
+          Object.keys(operation.checkpoints).some((stage) => !stage.startsWith("writing-request:")))
+      )
+        return;
+      retainAbandonedOperation(data);
+      data.operation = await operationEvidenceStore(documents).encode(
+        {
+          ...operation,
+          token: randomUUID(),
+          status: "complete",
+          stage: "draft",
+          error: "",
+          snapshot: null,
+          checkpoints: {},
+          attempts: {},
+          checkpointClaims: {},
+        },
+        data as unknown as VenueScene,
+        data.operation,
+      );
+    });
+  }
+
   async function cancelVenueOperation(id: string, expected?: VenueOperation) {
     const running = live.get(id);
     const token = running?.token();
@@ -1213,6 +1271,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
     coordinatedCompletion,
     rejectVenueCompletion,
     coordinateVenue,
+    returnSceneDraft,
     cancelVenueOperation,
     readVenueOperation,
     recoverVenueOperations,

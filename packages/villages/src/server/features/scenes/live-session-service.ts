@@ -37,6 +37,7 @@ import { contactPath, contactPosition, sceneAccessContext } from "../../domain/r
 import { resolveVenueZone, zoneArea, zoneClosed } from "../../domain/rules/venue-zones.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 export interface LiveScenePorts {
+  releaseFailedDraft?(scene: VenueScene): Promise<void>;
   readActive: typeof import("../../adapters/storage/scene-store.js").readActive;
   readSession: typeof import("../../adapters/storage/scene-store.js").readSession;
   changeSession: typeof import("../../adapters/storage/scene-store.js").changeSession;
@@ -56,6 +57,7 @@ export interface LiveScenePorts {
 const ACTIVITY_WRITE_MS = 15 * 1000;
 /** Inert active-Scene lifecycle and attendance coordination with originating connections. */
 export function createLiveScenes({
+  releaseFailedDraft,
   activityChanged,
   readActive,
   readSession,
@@ -300,6 +302,19 @@ export function createLiveScenes({
       return refreshZoneParticipants(settled, completing, true);
     }
     if (!completing && hasVenueOperation(session.id)) return session;
+    const failed = session.operation;
+    if (
+      !completing &&
+      releaseFailedDraft &&
+      failed?.kind === "turn" &&
+      failed.input.mode === "chat" &&
+      !failed.input.trespassReaction &&
+      failed.status !== "running" &&
+      failed.error
+    ) {
+      await releaseFailedDraft(session);
+      session = await readSession(session.id);
+    }
     if (!completing) {
       // Durable failed work owns its admitted context even after the in-memory operation has gone.
       if (session.operation && (session.operation.status !== "complete" || session.operation.error)) return session;

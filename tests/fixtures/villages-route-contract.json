@@ -302,10 +302,6 @@
     },
     {
       "method": "post",
-      "path": "/rooms/retry"
-    },
-    {
-      "method": "post",
       "path": "/rooms/leave"
     },
     {
