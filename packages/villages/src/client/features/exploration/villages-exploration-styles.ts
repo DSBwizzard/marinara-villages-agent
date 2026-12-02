@@ -138,7 +138,10 @@ export const EXPLORATION_STYLES = `
   --explore-map-bar:var(--menu-map-surface,var(--secondary));
   font-family:var(--menu-font); padding:0; gap:0;
 }
-.${P}-home-full[data-theme="day"][data-mobile="true"] { ${STORYBOOK_DAY} }
+.${P}-home-full[data-theme="day"][data-mobile="true"] {
+  ${STORYBOOK_DAY}
+  --explore-point-ring:var(--foreground);
+}
 .${P}-home-full[data-mobile="true"] .${P}-home-bar {
   min-height:44px; padding:0 4px 0 14px; gap:2px; background:var(--explore-chrome);
 }
@@ -171,7 +174,7 @@ export const EXPLORATION_STYLES = `
 .${P}-home-full[data-mobile="true"] .${P}-map-label {
   color:var(--explore-text); background:var(--explore-panel); border:1px solid var(--explore-border);
 }
-.${P}-home-full[data-mobile="true"] .${P}-map-point { box-shadow:0 0 0 2px var(--explore-panel); }
+.${P}-home-full[data-mobile="true"] .${P}-map-point { box-shadow:0 0 0 2px var(--explore-point-ring,var(--explore-panel)); }
 .${P}-explore-nav[data-compact] {
   min-height:var(--menu-bottom-nav-height); background:var(--menu-mobile-rail,var(--popover)); border-color:var(--border);
 }
