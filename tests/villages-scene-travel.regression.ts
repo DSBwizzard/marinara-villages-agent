@@ -966,7 +966,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
           decision ===
           (crossing === "gesture-scoped"
             ? "agree to cross to Workshop with the player when the player moves"
-            : "start following the player when they move"),
+            : "start following the player within this Venue"),
       )?.[0];
       assert(invited && agreed && invited.option !== agreed);
       return {

@@ -962,7 +962,7 @@ for (const scenario of ["ordinary", "sneaking", "staying", "escorted"]) {
     const follow =
       menu &&
       JSON.parse(menu.slice(label.length)).mara?.find(
-        ([, decision]: [number, string]) => decision === "start following the player when they move",
+        ([, decision]: [number, string]) => decision === "start following the player within this Venue",
       );
     assert(follow);
     return {

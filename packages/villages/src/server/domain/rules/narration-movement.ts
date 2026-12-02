@@ -232,6 +232,13 @@ export function applyNarrationMovementDecision(
         !command.to &&
         !command.trespass &&
         !!readset.outingVenues?.length &&
+        readset.sceneSpeechActions?.some(
+          (choice) =>
+            choice.kind === "follow" &&
+            !choice.residentsOnly &&
+            choice.actorId === command.who &&
+            choice.outingVenue === command.outingVenue,
+        ) &&
         (command.outingVenue === "*" || readset.outingVenues.includes(command.outingVenue)) &&
         state.villagers.some((person) => person.characterId === command.who),
       "this Villager needs a supplied Venue or an explicit ongoing outing",
@@ -274,6 +281,7 @@ export function applyNarrationMovementDecision(
             choice.actorId === command.who &&
             choice.agrees === command.agrees &&
             choice.to === command.to &&
+            choice.outingVenue === command.outingVenue &&
             !choice.trespass,
         )
       : command.to === undefined) &&

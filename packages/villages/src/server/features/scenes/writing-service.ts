@@ -360,7 +360,7 @@ export function createSceneWriting({
     const requestTime = new ZonedDate(calendar.instant, calendar.timeZone);
     const movementOptions = residentMovementOptions(village, venue, scene, selectedIds, requestTime);
     const hasCrossing = movementOptions.destinations.some((row) => row.zoneIds.length || row.trespassZoneIds.length);
-    const followingOptions = offerSpeechActions ? residentFollowingOptions(venue, scene, movementOptions) : [];
+    const localFollowing = offerSpeechActions ? residentFollowingOptions(venue, scene, movementOptions) : [];
     const outingAt = new ZonedDate(calendar.instant, calendar.timeZone);
     const eligibleTravelers = offerSpeechActions
       ? selectedIds.filter(
@@ -373,17 +373,46 @@ export function createSceneWriting({
           const actors = eligibleTravelers.filter((id) =>
             outingRoute(village, scene.placeId, scene.zoneId!, place.id, id, outingAt, scene),
           );
-          return actors.length ? [{ id: place.id, name: place.name, actors }] : [];
+          const playerRoute = outingRoute(village, scene.placeId, scene.zoneId!, place.id, "player", outingAt, scene);
+          return actors.length >= (playerRoute ? 1 : 2)
+            ? [{ id: place.id, name: place.name, actors, playerRoute }]
+            : [];
         })
       : [];
+    const venueFollowing: Extract<SceneSpeechAction, { kind: "follow" }>[] = outingVenues.flatMap((place) =>
+      place.actors.map((actorId) => ({
+        kind: "follow",
+        actorId,
+        agrees: true,
+        outingVenue: place.id,
+        ...(!place.playerRoute && { residentsOnly: true as const }),
+      })),
+    );
+    for (const actorId of new Set(
+      venueFollowing.filter((option) => !option.residentsOnly).map((option) => option.actorId),
+    ))
+      venueFollowing.push({ kind: "follow", actorId, agrees: true, outingVenue: "*" });
+    const followingOptions = [...localFollowing, ...venueFollowing];
     const sceneSpeechActions: SceneSpeechAction[] = offerSpeechActions
       ? [
           ...visitOptions.map(({ actorId, option }) => ({ kind: "visit" as const, actorId, option })),
           ...followingOptions,
         ]
       : [];
+    const numbered = followingOptions.map((option, index) => ({ ...option, number: visitOptions.length + index + 1 }));
+    const venueSpeakers = [...new Set(venueFollowing.map((option) => option.actorId))];
+    const venueChoice = (actorId: string, venueId: string) =>
+      numbered.find((row) => row.actorId === actorId && row.outingVenue === venueId)?.number ?? null;
+    const venueMenu = {
+      speakers: venueSpeakers,
+      destinations: outingVenues.map((place) => [
+        place.name + (place.playerRoute ? "" : " (Villagers only)"),
+        ...venueSpeakers.map((actorId) => venueChoice(actorId, place.id)),
+      ]),
+      multiStop: venueSpeakers.map((actorId) => venueChoice(actorId, "*")),
+    };
     const followingBySpeaker = Map.groupBy(
-      followingOptions.map((option, index) => ({ ...option, number: visitOptions.length + index + 1 })),
+      numbered.filter((row) => !row.outingVenue),
       ({ actorId }) => actorId,
     );
     const followingMenu = Object.fromEntries(
@@ -401,7 +430,7 @@ export function createSceneWriting({
               destination +
               " with the player when the player moves"
             : agrees
-              ? "start following the player when they move"
+              ? "start following the player within this Venue"
               : "stop following the player";
           return [number, decision];
         }),
@@ -504,11 +533,7 @@ export function createSceneWriting({
       ]),
       metadata: blocksFor([
         outingVenues.length
-          ? "Travel now between Venues [number,name,id]: " +
-            JSON.stringify(outingVenues.map(({ id, name }, index) => [index + 1, name, id])) +
-            ". Eligible travelers by destination number: " +
-            JSON.stringify(outingVenues.map((place) => place.actors)) +
-            ". With the player: [resident-id] [outing N]: followed by that Villager’s own deciding words. Use [outing *] only when they explicitly agree to multiple stops. Move handles the journey. Local follow only covers this Venue. Without the player: each traveling Villager speaks on [resident-id] [trip N]: with the same destination number. Their agreement can end with narration of their departure. For a Villager who agrees by gesture, identify the sole visible actor and cite that beat in move.decide with outingVenue set to the supplied Venue ID or * for an explicit multi-stop outing. Agreeing never grants entry. A future meetup uses the calendar."
+          ? "Use the same numbered following menu for local and cross-Venue company. Choose the named Venue for a trip there. Use the multi-stop choice only for explicit open-ended company. A Villager-only group uses each traveling Villager’s own named Venue option: [resident-id] [trip N]: their deciding words. All choose the same Venue. They can finish with departure narration. Future meetings use the calendar."
           : "",
         scene.visitorIntroduction ? "Public Village name: " + JSON.stringify(village.name) : "",
         scene.contactGeneration?.instruction ?? "",
@@ -567,7 +592,7 @@ export function createSceneWriting({
           ? 'Entry needs a spoken invitation and "visit":{"option":1,"segment":2,"escort":false}. Use the speaker’s option and dialogue position. A group invite counts if it includes the player. Omit tentative or unmet terms. afterHours means admission despite the schedule. Escort only if offered. Leave movement to the player.'
           : "",
         sceneSpeechActions.length
-          ? "Use [grant-entry N]: to grant entry now or [follow N]: for the matching travel decision. Write the resident’s deciding words as one uninterrupted utterance on that header. Put gestures on their own Narration line and further speech on its own speaker line. An unmet condition stays ordinary dialogue. Leave movement to the player." +
+          ? "Use [grant-entry N]: to grant entry now or [follow N]: for the travel choice naming the actual Venue or Zone. Write the resident’s deciding words as one uninterrupted utterance on that header. Put gestures on their own Narration line and further speech on its own speaker line. An unmet condition stays ordinary dialogue. Leave movement to the player." +
             (canInviteForVisit
               ? " Use [grant-entry N escort]: when the grant includes an escort. A group invitation must include the player."
               : "")
@@ -889,10 +914,14 @@ export function createSceneWriting({
                 : "") +
               (followingOptions.length
                 ? "\nFollowing decisions available in this Scene, grouped by speaker as [number, decision]: " +
-                  JSON.stringify(followingMenu)
+                  JSON.stringify(followingMenu) +
+                  (outingVenues.length
+                    ? "\nVenue company choices from the same menu. Each destination row gives the Venue followed by its option numbers in speakers order. Null means unavailable. MultiStop uses the same order: " +
+                      JSON.stringify(venueMenu)
+                    : "")
                 : "") +
               (sceneSpeechActions.length
-                ? "\nChoose a following number only for travelling together after the player uses Move. When a resident goes on their own while the player stays, attach their movement command to the crossing beat. " +
+                ? "\nFor player company, use the number naming the requested destination. Generic local following ends at this Venue. When a resident goes on their own while the player stays, attach their movement command to the crossing beat. " +
                   "On [grant-entry N]: or [follow N]: write only the resident’s own deciding utterance. Give any gesture or later remark its own line. Following grants no access." +
                   " For an ordinary company decision communicated silently, use [follow N gesture]: followed by the named resident's own visible gesture. The player must see it. Use spoken consent for trespass."
                 : "")

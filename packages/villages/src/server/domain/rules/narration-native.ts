@@ -445,6 +445,14 @@ export function prepareNarrationNative(
       };
     }
     if (command.type === "venue.trip") {
+      memoryRequire(
+        command.actors.every((actorId) =>
+          readset.sceneSpeechActions?.some(
+            (choice) => choice.kind === "follow" && choice.actorId === actorId && choice.outingVenue === command.venue,
+          ),
+        ),
+        "each traveler must have been offered the destination",
+      );
       const positions = narrationPositions(context, { index: row.segment, side: "after" });
       const end = narrationPositions(context, { index: context.lines.length - 1, side: "after" });
       memoryRequire(
