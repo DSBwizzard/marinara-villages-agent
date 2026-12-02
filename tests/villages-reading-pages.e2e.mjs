@@ -162,11 +162,17 @@ await withBrowser(browser, async () => {
       session.lines.push({ ...line, id: "answer", content: "She waits." });
       session.submissions[0].replyLineIds.push("answer");
       await page.reload();
+      await page.addStyleTag({ content: "html { font-size: 125%; }" });
       await page.addScriptTag({ path: resolve("packages/villages/client.js") });
       await expect(text).toHaveText(line.content);
       await expect(next).toBeEnabled();
       await expect(draft).toBeHidden();
-      assert(await reading.evaluate((el) => el.scrollHeight <= el.clientHeight + 1));
+      assert(
+        await reading.evaluate(
+          (el) =>
+            el.scrollHeight <= el.clientHeight + 1 && el.clientHeight > 3 * parseFloat(getComputedStyle(el).lineHeight),
+        ),
+      );
       await page.screenshot({ path: "artifacts/scene-complete-sentence-phone.png" });
       await next.click();
       await expect(text).toHaveText("She waits.");
