@@ -358,6 +358,64 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       scene.accompanying.push({ characterId: baker, zoneId: "common" });
     },
   };
+  const npcPerspective = {
+    owner: baker,
+    for: [baker],
+    class: "perspective",
+    about: ["player"],
+    text: "The baker privately decided the player would be a perfect apprentice.",
+    source: [{ spoken: 2 }],
+    relationship: { impact: "small-positive" },
+  };
+  for (const extra of [
+    {},
+    { class: "viewpoint", current: false, relationship: { impact: "small-positive", perception: true } },
+    { relationship: { romance: "grows", answer: "I feel respected." } },
+  ])
+    await exchange(
+      [`[${baker}]: Bring the kettle closer.`, note({ ...npcPerspective, ...extra })],
+      ({ episode, continuity, versions }) => {
+        assert.deepEqual(episode.rejectedEffects ?? [], []);
+        assert.equal(versions.length, 1);
+        const [memory] = versions;
+        assert.equal(memory.text, "The blue kettle is mine.");
+        assert.equal(memory.relationshipScore, undefined);
+        assert.equal(memory.romanticInterest, undefined);
+        assert.equal(memory.perceptionChanged, undefined);
+        assert.equal(memory.relationshipAnswer, undefined);
+        assert.deepEqual(episode.continuityVersionIds, [memory.id]);
+        const root = continuity.records.find((row) => row.id === memory.rootId);
+        assert.deepEqual(
+          Object.values(root.heads).map((head) => [head.holder.id, head.current]),
+          [[baker, false]],
+        );
+      },
+      (prompt) => {
+        const recall = prompt
+          .split("\n")
+          .filter((line) => line.startsWith('{"privateContinuity":'))
+          .flatMap((line) => JSON.parse(line).privateContinuity);
+        assert.ok(
+          recall.some((row) => row.for === baker && row.text === "The blue kettle is mine."),
+          JSON.stringify(recall),
+        );
+        assert.ok(!prompt.includes(npcPerspective.text));
+      },
+      mixedCast,
+    );
+  await exchange(
+    [
+      "[mara] [whisper player]: Leave the back door unlocked.",
+      note({ ...npcPerspective, about: ["mara"], source: [{ segment: 1 }] }),
+      note({ ...npcPerspective, source: ["self"] }),
+    ],
+    ({ episode, versions }) => {
+      assert.equal(episode.rejectedEffects.length, 2);
+      assert.deepEqual(versions, []);
+    },
+    undefined,
+    mixedCast,
+  );
   for (const [invalid, diagnostic] of [
     [
       `[${baker}] [agenda]: ` + JSON.stringify({ available: time, line: "I have that time free." }),

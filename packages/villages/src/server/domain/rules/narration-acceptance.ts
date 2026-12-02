@@ -13,6 +13,7 @@ import {
   continuityProtectionUnits,
   acceptedVersionSources,
   continuitySourceUnit,
+  witnessedSubject,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
 import { dueRelationshipAnswers } from "./continuity-library.js";
@@ -642,6 +643,34 @@ export function acceptNarrationContinuity(
         readset.decisionBeats,
       );
       const write = keep.write;
+      const owner = write.owner;
+      const subject = write.about?.[0];
+      // The ordinary Memory must already have its own private holder, exact text and witnessed source.
+      if (
+        readset.privateRelationshipAudience &&
+        (write.relationship?.impact || write.relationship?.romance) &&
+        write.class === "perspective" &&
+        write.text &&
+        owner &&
+        owner.id !== "player" &&
+        write.holders.length === 1 &&
+        write.holders[0].kind === "actor" &&
+        write.holders[0].id === owner.id &&
+        write.about?.length === 1 &&
+        subject &&
+        subject.id !== owner.id &&
+        !isSceneDecisionKeep(note) &&
+        [owner, subject].some(
+          (person) =>
+            !admission.relationshipActors.some(
+              (actor) => actor.id === person.id && actor.incarnation === person.incarnation,
+            ),
+        ) &&
+        witnessedSubject(keep.sources, owner.id, subject.id, source.episodeId)
+      ) {
+        delete write.relationship;
+        if (note.current === undefined) delete write.current;
+      }
       if (
         readset.coalesceOfferDecisions === true &&
         !reply.commands.length &&
