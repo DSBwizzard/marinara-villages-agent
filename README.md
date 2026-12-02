@@ -16,7 +16,7 @@ New Scenes follow the Village's current time between exchanges. Residents can le
 
 ## Status and access
 
-**Villages is an unreleased prototype.** There is no public installer or Villages entry in Engine's official **Download Agents** catalog yet. Access currently requires an arranged test installation. Older tagged downloads are historical snapshots, not a supported installer for the current prototype.
+**Villages is an unreleased prototype.** There is no public installer or Villages entry in Engine's official **Download Agents** catalog yet. The maintainer can provide a test build through a separately configured Agent Organizer catalog. Older tagged downloads are historical snapshots, not a supported installer for the current prototype.
 
 For a test installation, the person running your Marinara server needs to install the agreed Villages build on that server. After installation, restart Engine and open **Home → Villages**. The GitHub source-code ZIP is not an installable Villages package.
 
@@ -43,7 +43,7 @@ The [player guide](packages/villages/README.md) walks through setup, Scenes, rel
 
 ## Saved worlds and test updates
 
-The current prototype requires a fresh **Village save format 17** and uses **Scene format 4**. Retired formats are rejected without conversion. Use independent fresh storage for an incompatible build; installing a package does not reset a world.
+See the [current Village and Scene save formats](docs/architecture-migration.md#saved-work-and-compatibility) before using a test build. Retired formats are rejected without conversion. Use independent fresh storage for an incompatible build; installing a package does not reset a world.
 
 ## Development and contributions
 
