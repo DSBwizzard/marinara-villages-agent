@@ -241,9 +241,7 @@ await withBrowser(browser, async () => {
     await expect(placesDirectory).toHaveCount(0);
     await placesButton.click();
     if (width <= 704) {
-      await placesDirectory.getByRole("button", { name: "Find", exact: true }).click();
-      await expect(placesSearch).toBeFocused();
-      await placesSearch.press("Escape");
+      await expect(placesDirectory.getByRole("button", { name: "Find", exact: true })).toHaveCount(0);
       await expect(placesSearch).toHaveCount(0);
     } else {
       await expect(placesSearch).not.toBeFocused();

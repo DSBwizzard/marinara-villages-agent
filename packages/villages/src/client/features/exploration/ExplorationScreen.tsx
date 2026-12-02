@@ -208,6 +208,7 @@ export function ExplorationScreen({
   const navigation = (
     <ExplorationNavigation
       active={mobile ? (exploreSheet?.tab ?? "map") : "map"}
+      compact={mobile}
       disabled={!snapshot || busy || !!arrival}
       onChoose={(tab, button) => {
         explorationOrigin.current = button;

@@ -1,6 +1,5 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { ArtworkImage } from "../../shared/ArtworkImage.js";
 import { VillageIcon } from "../../shared/VillageIcon.js";
 import type {
@@ -67,12 +66,11 @@ export function PlacesDirectory({
   const [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [phoneView, setPhoneView] = useState<"venues" | "other" | "find" | "explore">("venues");
+  const [phoneView, setPhoneView] = useState<"venues" | "other" | "explore">("venues");
   const browsePosition = useRef<{ mapId: string; cursor: string; top: number } | null>(null);
   const view = mobile ? phoneView : "desktop";
-  const query = view === "desktop" || view === "find" ? search : "";
+  const query = view === "desktop" ? search : "";
   const scope = view === "desktop" ? filterMap : view === "venues" ? mapId : "";
   const category = view === "desktop" ? kind : view === "venues" || view === "other" ? view : "all";
   const limit = view === "venues" ? "4" : "50";
@@ -134,9 +132,7 @@ export function PlacesDirectory({
     const restore = next === "venues" && browsePosition.current?.mapId === mapId ? browsePosition.current : null;
     setPaging({ view: next, scope: next === "venues" ? mapId : "", cursor: restore?.cursor ?? "" });
     scroll.current?.scrollTo({ top: 0 });
-    requestAnimationFrame(() => {
-      if (next !== "find") heading.current?.focus({ preventScroll: true });
-    });
+    requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
   };
   const turnPage = (value: string | null) => {
     if (value === null) return;
@@ -228,7 +224,6 @@ export function PlacesDirectory({
       <span className={P + "-sr-only"}>Search locations</span>
       <StorybookSearchIcon />
       <input
-        ref={searchRef}
         autoComplete="off"
         type="search"
         maxLength={200}
@@ -317,46 +312,23 @@ export function PlacesDirectory({
       <style>{LOCATIONS_DIRECTORY_STYLES}</style>
       {mobile && (
         <header className={P + "-locations-phone-header"}>
-          {view === "find" ? (
-            <>
-              {searchInput}
-              <button type="button" onClick={returnFromPhoneView}>
-                Cancel
-              </button>
-            </>
+          {view === "venues" ? (
+            <StorybookHeading ref={heading} tabIndex={-1}>
+              Locations
+            </StorybookHeading>
           ) : (
             <>
-              {view !== "venues" && (
-                <button
-                  type="button"
-                  className={P + "-locations-back"}
-                  aria-label="Back to Locations"
-                  onClick={returnFromPhoneView}
-                >
-                  ←
-                </button>
-              )}
-              {view === "venues" ? (
-                <StorybookHeading ref={heading} tabIndex={-1}>
-                  Locations
-                </StorybookHeading>
-              ) : (
-                <h1 ref={heading} tabIndex={-1}>
-                  {view === "explore" ? "Explore somewhere new" : "Other locations"}
-                </h1>
-              )}
-              {view === "venues" && (
-                <button
-                  type="button"
-                  className={P + "-locations-find"}
-                  onClick={() => {
-                    flushSync(() => enterPhoneView("find"));
-                    searchRef.current?.focus({ preventScroll: true });
-                  }}
-                >
-                  <StorybookSearchIcon /> Find
-                </button>
-              )}
+              <button
+                type="button"
+                className={P + "-locations-back"}
+                aria-label="Back to Locations"
+                onClick={returnFromPhoneView}
+              >
+                ←
+              </button>
+              <h1 ref={heading} tabIndex={-1}>
+                {view === "explore" ? "Explore somewhere new" : "Other locations"}
+              </h1>
             </>
           )}
         </header>
@@ -494,7 +466,7 @@ export function PlacesDirectory({
           </div>
         )}
       </div>
-      {mobile && inScene && view !== "find" && (
+      {mobile && inScene && (
         <button type="button" className={P + "-locations-scene-return"} onClick={onReturnToScene}>
           Return to Scene
         </button>

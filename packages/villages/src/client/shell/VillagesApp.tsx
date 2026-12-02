@@ -2,6 +2,7 @@ import { ErrorNotice } from "../shared/ErrorNotice.js";
 import { ConfirmationProvider } from "../shared/confirmation.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ExplorationScreen } from "../features/exploration/ExplorationScreen.js";
+import { ExplorationNavigation } from "../features/exploration/villages-exploration.js";
 import { FoundingScreen } from "../features/founding/FoundingScreen.js";
 import { PreparationScreen } from "../features/founding/PreparationScreen.js";
 import { Mailbox } from "../features/residents/Mailbox.js";
@@ -291,13 +292,15 @@ function VillagesContent({ element }: { element: HTMLElement }) {
       });
     }
   };
-  const exitMenu = async () => {
+  const exitMenu = async (screen: "room" | "home" = inScene ? "room" : "home", origin?: HTMLButtonElement) => {
     if (!(await canLeave())) return;
-    if (inScene && peopleOrigin.current?.screen === "room") returnFocus.current = peopleOrigin.current.focus;
+    if (origin) returnFocus.current = origin;
+    else if (screen === "room" && peopleOrigin.current?.screen === "room")
+      returnFocus.current = peopleOrigin.current.focus;
     peopleOrigin.current = null;
     await move(null, () => {
       controller.setMailboxOpen(false);
-      showPlayScreen(inScene ? "room" : "home");
+      showPlayScreen(screen);
     });
   };
   const closePeople = async () => {
@@ -354,6 +357,19 @@ function VillagesContent({ element }: { element: HTMLElement }) {
           onNavigate={goTo}
           onReturn={exitMenu}
           inScene={inScene}
+          phoneNavigation={
+            controller.mobile && active === "people" && controller.screen === "menu" ? (
+              <ExplorationNavigation
+                active="people"
+                compact
+                disabled={navigationDisabled || phase !== "open"}
+                onChoose={(tab, button) => {
+                  if (tab === "map") void exitMenu("home", button);
+                  else void goTo(tab === "more" ? "settings" : tab);
+                }}
+              />
+            ) : undefined
+          }
           onKeyDown={(event) => {
             if (active === "people" && event.key === "Tab") {
               const controls = [

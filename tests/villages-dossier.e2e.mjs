@@ -45,7 +45,8 @@ await withBrowser(browser, async () => {
     const closePeople = async () => {
       await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
       await page
-        .getByRole("navigation", { name: "Village navigation", exact: true })
+        .getByRole("dialog", { name: "People", exact: true })
+        .getByRole("navigation", { name: /^(?:Village navigation|Village exploration)$/ })
         .getByRole("button", { name: "People", exact: true })
         .focus();
       await page.keyboard.press("Escape");

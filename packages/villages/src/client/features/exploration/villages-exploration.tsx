@@ -99,15 +99,17 @@ export const EXPLORATION_DESTINATIONS = ["map", "places", "people", "more"] as c
 
 export function ExplorationNavigation({
   active,
+  compact,
   disabled,
   onChoose,
 }: {
   active: ExplorationTab;
+  compact: boolean;
   disabled: boolean;
   onChoose: (tab: ExplorationTab, button: HTMLButtonElement) => void;
 }) {
   return (
-    <nav className={P + "-explore-nav"} aria-label="Village exploration">
+    <nav className={P + "-explore-nav"} data-compact={compact || undefined} aria-label="Village exploration">
       {EXPLORATION_DESTINATIONS.map((tab) => (
         <button
           key={tab}

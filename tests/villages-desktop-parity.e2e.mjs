@@ -340,6 +340,7 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("combobox", { name: "Section" })).toHaveValue("general");
     } else await expect(page.getByRole("heading", { name: "General Preferences", level: 1 })).toBeVisible();
     await page.getByRole("navigation", { name: "Village navigation" }).getByRole("button", { name: "People" }).click();
+    const peopleNav = page.getByRole("navigation", { name: "Village navigation", exact: true });
     await page.getByRole("button", { name: "Open Mara profile" }).click();
     await page.getByRole("button", { name: "Character Tools", exact: true }).click();
     const managerButton = page.getByRole("button", { name: "Appearance", exact: true }).first();
@@ -348,13 +349,9 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("heading", { name: "Mara’s appearance" })).toBeFocused();
     await page.getByRole("button", { name: "← Profile", exact: true }).click();
     await expect(managerButton).toBeFocused();
-    await page
-      .getByRole("navigation", { name: "Village navigation", exact: true })
-      .getByRole("button", { name: "People", exact: true })
-      .click();
+    await peopleNav.getByRole("button", { name: "People", exact: true }).click();
     await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
-    await page
-      .getByRole("navigation", { name: "Village navigation", exact: true })
+    await (mobile ? page.getByRole("navigation", { name: "Village exploration", exact: true }) : peopleNav)
       .getByRole("button", { name: "People", exact: true })
       .focus();
     await page.keyboard.press("Escape");

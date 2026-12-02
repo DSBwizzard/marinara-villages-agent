@@ -137,14 +137,19 @@ await withBrowser(browser, async () => {
       await expect(rows).toHaveCount(0);
       await directory.getByRole("button", { name: "Refresh", exact: true }).click();
       await expect(rows).toHaveCount(4);
-      await page
-        .getByRole("navigation", { name: "Village navigation" })
-        .getByRole("button", { name: "Mailbox", exact: true })
-        .click();
+      if (name === "phone") {
+        await page
+          .getByRole("navigation", { name: "Village exploration", exact: true })
+          .getByRole("button", { name: "More", exact: true })
+          .click();
+      }
+      const deskNav = page.getByRole("navigation", { name: "Village navigation", exact: true });
+      await deskNav.getByRole("button", { name: "Mailbox", exact: true }).click();
       const mailbox = page.getByRole("dialog", { name: "Mailbox", exact: true });
       await expect(mailbox.getByText("Mailbox access temporarily unavailable.", { exact: true })).toBeVisible();
       holdNpcRead = true;
       await mailbox.getByRole("button", { name: "Close Mailbox", exact: true }).click();
+      if (name === "phone") await deskNav.getByRole("button", { name: "People", exact: true }).click();
       await expect.poll(() => !!releaseNpcRead).toBe(true);
       await expect(rows).toHaveCount(0);
       holdNpcRead = false;

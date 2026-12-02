@@ -283,17 +283,31 @@ await withBrowser(browser, async () => {
       await expect(navigator).toBeVisible();
       await expect(page.locator("[data-desk]")).toHaveAttribute("data-phase", "open");
     };
-    const searchPlaces = async () => {
-      const search = navigator.getByRole("searchbox");
-      const find = navigator.getByRole("button", { name: "Find", exact: true });
-      if (await find.isVisible()) await find.click();
-      await expect(search).toBeVisible();
-      return search;
+    const placesSearch = navigator.getByRole("searchbox");
+    const openLocation = async (name) => {
+      const row = navigator.getByRole("button", { name: new RegExp("^" + name) });
+      if (!mobile) {
+        await placesSearch.fill(name);
+      } else {
+        const firstTile = navigator.locator("[data-exploration-row]").first();
+        const previous = navigator.getByRole("button", { name: "Previous", exact: true });
+        const next = navigator.getByRole("button", { name: "Next", exact: true });
+        await expect(firstTile).toBeVisible();
+        if (!(await row.isVisible())) {
+          while ((await previous.isVisible()) && (await previous.isEnabled())) {
+            await previous.click();
+            await expect(firstTile).toBeVisible();
+          }
+          while (!(await row.isVisible()) && (await next.isVisible()) && (await next.isEnabled())) {
+            await next.click();
+            await expect(firstTile).toBeVisible();
+          }
+        }
+      }
+      await row.click();
     };
     const closePlaces = async () => {
       if (await navigator.isVisible()) {
-        const cancel = navigator.getByRole("button", { name: "Cancel", exact: true });
-        if (await cancel.isVisible()) await cancel.click();
         if (page.viewportSize().width <= 704) await nav.getByRole("button", { name: "Map", exact: true }).click();
         else await navigator.getByRole("button", { name: "Map", exact: true }).click();
       }
@@ -302,8 +316,7 @@ await withBrowser(browser, async () => {
     };
     const select = async (name) => {
       await showPlaces();
-      await (await searchPlaces()).fill(name);
-      await navigator.getByRole("button", { name: new RegExp("^" + name) }).click();
+      await openLocation(name);
       await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
       await page.getByRole("button", { name: "← Locations", exact: true }).click();
       await closePlaces();
@@ -349,10 +362,8 @@ await withBrowser(browser, async () => {
     await showPlaces();
     await expect(home.locator(`.${P}-home-map-paper`)).toBeHidden();
     assert((await navigator.boundingBox()).width <= width, "Locations fill the available workspace");
-    if (mobile) await expect(navigator.getByRole("searchbox")).toHaveCount(0);
-    await (await searchPlaces()).fill("unPLACED");
-    await expect(navigator.locator("[data-exploration-row]")).toHaveCount(1);
-    await navigator.getByRole("button", { name: /Unplaced Venue/ }).click();
+    if (mobile) await expect(placesSearch).toHaveCount(0);
+    await openLocation("Unplaced Venue");
     await expect(page.getByRole("button", { name: "Visit venue", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Unplaced Venue", exact: true })).toBeVisible();
     const storybook = page.locator("." + P + "-venue-storybook-photo");
@@ -362,16 +373,20 @@ await withBrowser(browser, async () => {
     assert.equal(sceneRequests.length, 0, "selecting and reading a Venue never starts a Scene");
     await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
     await showPlaces();
-    await expect(await searchPlaces()).toHaveValue("unPLACED");
+    if (!mobile) await expect(placesSearch).toHaveValue("Unplaced Venue");
     await page.setViewportSize({ width: mobile ? 1100 : 390, height: 844 });
     await expect(home).toHaveAttribute("data-mobile", String(!mobile));
     await showPlaces();
     assert((await navigator.boundingBox()).width <= (mobile ? 1100 : 390));
-    await expect(await searchPlaces()).toHaveValue("unPLACED");
+    if (mobile) await expect(placesSearch).toHaveValue("");
+    else await expect(placesSearch).toHaveCount(0);
     await page.setViewportSize({ width, height });
-    await (await searchPlaces()).fill("missing location");
-    await expect(navigator.getByRole("status")).toHaveText("No matching locations.");
-    await (await searchPlaces()).fill("");
+    if (!mobile) {
+      await expect(placesSearch).toHaveValue("Unplaced Venue");
+      await placesSearch.fill("missing location");
+      await expect(navigator.getByRole("status")).toHaveText("No matching locations.");
+      await placesSearch.fill("");
+    }
     await select("Village Market");
     const marker = home.locator('[data-pin-id="market"]');
     await expect(
@@ -556,13 +571,12 @@ await withBrowser(browser, async () => {
     }
     assert.equal(sceneRequests.length, 0, "map and keyboard selections remain free of Scene requests");
     await showPlaces();
-    await (await searchPlaces()).fill("New Mill");
-    await navigator.getByRole("button", { name: "New Mill, Venue", exact: true }).click();
+    await openLocation("New Mill");
     const worksite = page.getByRole("region", { name: "Venue", exact: true });
     await expect(worksite.getByRole("button", { name: "View Project", exact: true })).toHaveCount(0);
     await expect(worksite.getByRole("button", { name: "Visit venue", exact: true })).toBeVisible();
     await worksite.getByRole("button", { name: "← Locations", exact: true }).click();
-    await (await searchPlaces()).fill("");
+    if (!mobile) await placesSearch.fill("");
     await closePlaces();
     if (!mobile) await canvas.press("Home");
     await settleLayout();
@@ -621,26 +635,26 @@ await withBrowser(browser, async () => {
     await expect.poll(geometry).toEqual(retained);
     if (mobile) {
       await showPlaces();
-      await (await searchPlaces()).fill("Village Market");
+      await expect(placesSearch).toHaveCount(0);
       if (height >= 640) {
+        await navigator.getByRole("button", { name: "Explore somewhere new", exact: true }).click();
+        const intent = navigator.getByRole("textbox", { name: "New location", exact: true });
+        await intent.focus();
         await page.evaluate((height) => {
           window.explorationViewport.height = height - 260;
           window.explorationViewport.dispatchEvent(new Event("resize"));
         }, height);
         await settleLayout();
-        await expect(nav).toBeHidden();
-        const input = await navigator.getByRole("searchbox").boundingBox();
-        const result = navigator.getByRole("button", { name: "Village Market, Venue", exact: true });
-        await expect(result).toBeVisible();
-        const match = await result.boundingBox();
+        const input = await intent.boundingBox();
         assert.ok(
-          input && match && input.y >= 0 && match.y + match.height <= height - 260 + 1,
-          `the keyboard clears the search field and match: ${JSON.stringify({ input, match, height })}`,
+          input && input.y >= 0 && input.y + input.height <= height - 260 + 1,
+          `the keyboard clears the Explore field: ${JSON.stringify({ input, height })}`,
         );
         await page.evaluate((height) => {
           window.explorationViewport.height = height;
           window.explorationViewport.dispatchEvent(new Event("resize"));
         }, height);
+        await navigator.getByRole("button", { name: "Back to Locations", exact: true }).click();
       }
       await closePlaces();
     }
@@ -656,11 +670,27 @@ await withBrowser(browser, async () => {
     );
     await expect(people.getByRole("button", { name: "Open Noor profile" }).locator("img")).toHaveCount(0);
     await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
-    await page
-      .getByRole("navigation", { name: "Village navigation", exact: true })
-      .getByRole("button", { name: "People", exact: true })
-      .focus();
-    await page.keyboard.press("Escape");
+    if (mobile) {
+      await expect(nav.getByRole("button")).toHaveText(["Map", "Locations", "People", "More"]);
+      await expect(nav.getByRole("button", { name: "People", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByRole("navigation", { name: "Village navigation", exact: true })).toHaveCount(0);
+      const peopleArt = await page
+        .locator("[data-desk=people]")
+        .evaluate((desk) => getComputedStyle(desk).backgroundImage);
+      await nav.getByRole("button", { name: "Locations", exact: true }).click();
+      await expect(navigator).toBeVisible();
+      await expect(page.locator("[data-desk=places]")).toHaveCSS("background-image", peopleArt);
+      await nav.getByRole("button", { name: "People", exact: true }).click();
+      await expect(people).toBeVisible();
+      await nav.getByRole("button", { name: "Map", exact: true }).click();
+      await expect(canvas).toBeVisible();
+    } else {
+      await page
+        .getByRole("navigation", { name: "Village navigation", exact: true })
+        .getByRole("button", { name: "People", exact: true })
+        .focus();
+      await page.keyboard.press("Escape");
+    }
     await showPlaces();
     await select("Village Market");
     await closePlaces();

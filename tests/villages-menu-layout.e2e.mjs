@@ -374,8 +374,8 @@ await withBrowser(browser, async () => {
           .getByRole("button", { name: "People" })
           .click();
         await page
-          .getByRole("navigation", { name: "Village navigation" })
-          .getByRole("button", { name: "Settings", exact: true })
+          .getByRole("navigation", { name: mobile ? "Village exploration" : "Village navigation" })
+          .getByRole("button", { name: mobile ? "More" : "Settings", exact: true })
           .click();
         await selectSection("progress");
         await expect(main.getByRole("heading", { name: "Unprocessed saved turns" })).toHaveCount(0);

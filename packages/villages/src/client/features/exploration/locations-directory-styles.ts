@@ -65,15 +65,10 @@ export const LOCATIONS_DIRECTORY_STYLES = `
 .${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-scroll{padding:12px;scrollbar-gutter:auto}
 .${P}-locations-phone-header{display:flex;align-items:center;gap:8px;flex:none;min-height:56px;padding:6px 12px;background:var(--explore-chrome,var(--popover));border-bottom:1px solid var(--border)}
 .${P}-locations-phone-header h1{flex:1;min-width:0;margin:0;font:600 clamp(20px,6cqw,26px)/1.2 var(--menu-font,Georgia,serif);overflow-wrap:anywhere}
-.${P}-locations-directory[data-view="venues"] .${P}-locations-phone-header{--locations-header-rail:var(--menu-mobile-rail,#4e3044b0);background:linear-gradient(90deg,var(--locations-header-rail),color-mix(in srgb,var(--locations-header-rail),transparent 35%)),var(--menu-art,none) right top/auto clamp(380px,145cqw,740px) no-repeat var(--popover)}
+.${P}-locations-directory[data-view="venues"] .${P}-locations-phone-header{background:color-mix(in srgb,var(--menu-mobile-rail,#4e3044b0),transparent 25%)}
 .${P}-locations-phone-header .${P}-storybook-heading{font-size:clamp(23px,6.8cqw,30px);gap:8px}
 .${P}-locations-phone-header button,.${P}-locations-links button,.${P}-locations-directory .${P}-locations-scene-return{border:1px solid var(--border);border-radius:6px;background:var(--popover);font:inherit;color:inherit;padding:5px 10px}
 .${P}-locations-phone-header .${P}-locations-back{flex:none;width:44px;border:0;background:transparent;padding:0}
-.${P}-locations-phone-header .${P}-locations-find{display:flex;align-items:center;gap:7px;white-space:nowrap}
-.${P}-locations-find svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
-.${P}-locations-phone-header .${P}-locations-search input{box-sizing:border-box;font-size:16px}
-.${P}-locations-phone-header .${P}-locations-search svg{left:10px;width:19px;height:19px}
-.${P}-locations-phone-header .${P}-locations-search input{padding-inline-start:36px}
 .${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-group{margin:0 0 12px}
 .${P}-locations-group[data-tiles]>header{margin-bottom:9px}
 .${P}-locations-group[data-tiles] h2{font-size:clamp(19px,5.5cqw,23px);overflow-wrap:anywhere}

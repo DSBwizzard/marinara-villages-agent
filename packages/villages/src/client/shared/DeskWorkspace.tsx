@@ -53,6 +53,7 @@ export function DeskWorkspace({
   onNavigate,
   onReturn,
   inScene,
+  phoneNavigation,
   onKeyDown,
   children,
 }: {
@@ -66,6 +67,7 @@ export function DeskWorkspace({
   onNavigate(destination: DeskDestination): void;
   onReturn(): void;
   inScene?: boolean;
+  phoneNavigation?: ReactNode;
   onKeyDown: React.KeyboardEventHandler<HTMLDivElement>;
   children: ReactNode;
 }) {
@@ -100,6 +102,7 @@ export function DeskWorkspace({
         data-desk={active ?? "none"}
         data-theme={active ? (dayTheme ? "day" : "night") : undefined}
         data-venue={venue || undefined}
+        data-phone-navigation={phoneNavigation ? true : undefined}
         data-phase={phase}
         style={deskArtworkStyle(active, dayTheme)}
         role={active === "people" ? "dialog" : active ? "region" : undefined}
@@ -158,6 +161,17 @@ export function DeskWorkspace({
             {children}
           </div>
         </div>
+        {phoneNavigation && inScene && (
+          <button
+            type="button"
+            className={`${P}-desk-phone-return`}
+            disabled={disabled || phase !== "open"}
+            onClick={() => onReturn()}
+          >
+            Return to Scene
+          </button>
+        )}
+        {phoneNavigation}
       </div>
     </div>
   );
