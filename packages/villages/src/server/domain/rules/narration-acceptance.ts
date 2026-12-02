@@ -592,8 +592,37 @@ export function acceptNarrationContinuity(
         !roomArray || Object.keys(note).every((field) => roomFactFields.has(field)),
         ACTOR_MEMORY_TARGETS_ROOM,
       );
+      let proposal = roomArray ? { ...note, for: "room" } : raw;
+      const relationship = asRecord(note.relationship);
+      if (
+        readset.privateRelationshipAudience &&
+        note.class === "perspective" &&
+        note.current === true &&
+        typeof note.owner === "string" &&
+        note.owner !== "player" &&
+        Array.isArray(note.about) &&
+        note.about.length === 1 &&
+        typeof note.about[0] === "string" &&
+        note.about[0] !== note.owner &&
+        !Object.hasOwn(relationship, "answer") &&
+        (relationship.impact || relationship.romance || relationship.perception) &&
+        Object.keys(note).every((field) => field === "protection" || actorNoteFields.has(field))
+      ) {
+        // A witnessed contribution can change the owner's private attitude. It cannot disclose that attitude.
+        const recipients = note.for;
+        const subject = note.about[0];
+        memoryRequire(
+          recipients === undefined ||
+            (Array.isArray(recipients) &&
+              recipients.includes(note.owner) &&
+              new Set(recipients).size === recipients.length &&
+              recipients.every((id) => id === note.owner || id === subject)),
+          "a private relationship change belongs to its owner",
+        );
+        proposal = { ...note, for: [note.owner] };
+      }
       const keep = prepareNarrationKeep(
-        roomArray ? { ...note, for: "room" } : raw,
+        proposal,
         index,
         state.continuity,
         admission,

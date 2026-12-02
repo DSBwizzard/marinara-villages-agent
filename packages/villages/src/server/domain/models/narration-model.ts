@@ -43,6 +43,7 @@ export type NarrationReadset = {
   normalizedSceneHeaders?: true;
   retainVisibleActions?: true;
   narrationSpriteTarget?: true;
+  privateRelationshipAudience?: true;
   authoritativeSceneBeats?: true;
   groundedEntrance?: true;
   terminalSceneRepair?: true;

@@ -521,6 +521,7 @@ export function createSceneWriting({
         tagged ? SCENE_KEEP_SOURCES : "",
         decisionBeats
           ? OBSERVED_MEMORY_DIRECTION +
+            " For a new private relationship change, owner is the only knower. Put the other person in about. Omit for when recording a change alone. Cite the words the owner heard or the action they saw." +
             " An existing private Memory becomes known to another person only through fresh evidence available to them. Choose each settled change and its exact terms before writing the deciding line. Put the line on its decision beat. Check both directions before sending: each settled agreement or disclosure has its matching decision, and each decision has words that actually express those terms. Use the refusal or withdrawal decision when ending an existing offer. A guess, question or unmet condition creates no new agreement."
           : "",
         scene.visitorIntroduction
@@ -892,6 +893,7 @@ export function createSceneWriting({
               normalizedSceneHeaders: true as const,
               retainVisibleActions: true as const,
               narrationSpriteTarget: true as const,
+              privateRelationshipAudience: true as const,
               authoritativeSceneBeats: true as const,
               ...(decisionBeats ? { decisionBeats: true as const, namedSpeechActions: true as const } : {}),
               explicitNpcIntroduction: true as const,
@@ -1123,6 +1125,7 @@ export function createSceneWriting({
               normalizedSceneHeaders: true as const,
               retainVisibleActions: true as const,
               narrationSpriteTarget: true as const,
+              privateRelationshipAudience: true as const,
             }
           : {}),
         ...(original.readset.stripSceneReplyDecorations === 4 ? { stripSceneReplyDecorations: 5 as const } : {}),

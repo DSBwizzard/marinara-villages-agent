@@ -42,7 +42,7 @@ async function exchange(lines, check, follow) {
     const episode = current.episodes.records.find((e) => e.submissionId === "first");
     assert.ok(episode);
     const versions = current.continuity.versions.filter((v) => !before.has(v.id));
-    await check({ versions, episode, session: first.json().session, api });
+    await check({ versions, episode, session: first.json().session, api, continuity: current.continuity });
     if (follow) {
       const reply = await turn("next", '"What now?"');
       assert.equal(reply.statusCode, 200, reply.body);
@@ -84,6 +84,49 @@ await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
 });
 
 await runCase("optional-updates/private-guidance-and-subject", async () => {
+  for (const recipients of [undefined, ["player", "mara"]]) {
+    await exchange(
+      [
+        spoken,
+        note({
+          ...perspective,
+          for: recipients,
+          text: reported,
+          relationship: { impact: "small-positive" },
+          source: [{ spoken: 2 }],
+        }),
+      ],
+      ({ versions, episode, continuity }) => {
+        assert.deepEqual(episode.rejectedEffects ?? [], []);
+        assert.equal(versions.length, 1);
+        const [change] = versions;
+        assert.ok(change.relationshipScore > 0);
+        assert.equal(change.text, "The blue kettle is mine.");
+        const record = continuity.records.find((row) => row.id === change.rootId);
+        assert.deepEqual(
+          Object.values(record.heads).map((head) => head.holder.id),
+          ["mara"],
+        );
+      },
+      (prompt) => {
+        assert.ok(prompt.includes("The blue kettle is mine."));
+        assert.ok(!prompt.includes(reported));
+      },
+    );
+  }
+  await exchange(
+    [
+      spoken,
+      ...[["player"], ["mara", "player", "stranger"], ["mara", "mara"]].map((recipients) =>
+        note({ ...perspective, for: recipients, relationship: { impact: "small-positive" }, source: [{ spoken: 2 }] }),
+      ),
+      note({ ...perspective, for: ["mara", "player"], relationship: { impact: "small-positive" }, source: ["self"] }),
+    ],
+    ({ versions, episode }) => {
+      assert.equal(episode.rejectedEffects.length, 4);
+      assert.equal(versions.length, 0);
+    },
+  );
   await exchange(
     [
       spoken,
