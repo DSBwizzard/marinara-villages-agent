@@ -372,6 +372,53 @@ await runCase("scene-text/header-format", () => {
     ],
   } as NarrationReadset;
   const parse = (value: string) => decodeTaggedSceneReply(value, captured);
+  const scoped = "[scene]: Rain beads on the window.\n[actors reserved]: Lane takes a coat.\n[follow 1]: I’m coming.";
+  const full =
+    "Narration [scene]: Rain beads on the window.\nNarration [actors reserved]: Lane takes a coat.\n[follow 1]: I’m coming.";
+  for (const groundedEntrance of [false, true]) {
+    const source = { ...captured, groundedEntrance };
+    const normalized = decodeTaggedSceneReply(scoped, source);
+    assert(normalized.value);
+    assert.deepEqual(normalized, decodeTaggedSceneReply(full, source));
+    for (const prefix of ["", "Narration "]) {
+      for (const cast of ["unknown", "reserved reserved"]) {
+        const invalid = `${prefix}[actors ${cast}]: A nod.\n[follow 1]: I’m coming.`;
+        assert.equal(decodeTaggedSceneReply(invalid, source).issue, "invalid_dialogue_tag");
+      }
+    }
+  }
+  for (const groundedEntrance of [false, true]) {
+    const resident = { ...scene.sceneAttendance!.occupants[0], characterId: "scene", name: "Fern", zoneId: "common" };
+    const residentId = zoneEventScene(
+      {
+        ...scene,
+        activeIds: [...scene.activeIds, resident.characterId],
+        participants: [...scene.participants, resident],
+        sceneAttendance: { ...scene.sceneAttendance!, occupants: [...scene.sceneAttendance!.occupants, resident] },
+      },
+      venue,
+    );
+    const source = { ...captured, source: { ...captured.source, scene: residentId }, groundedEntrance };
+    const beats = decodeTaggedSceneReply(
+      "Narration [scene]: Rain falls.\n[scene]: Rain again.\nNarration [actors scene]: She opens her umbrella.",
+      source,
+    ).value?.segments as { kind: string; actors?: string[]; speakerId?: string }[];
+    assert.deepEqual(
+      beats.map((beat) => [beat.kind, beat.actors, beat.speakerId]),
+      [
+        ["narration", undefined, undefined],
+        ["dialogue", undefined, "scene"],
+        ["narration", ["scene"], undefined],
+      ],
+    );
+  }
+  const sceneAlias = { ...captured, npcSpeakerNames: { reserved: "Scene" } };
+  const aliasBeat = decodeTaggedSceneReply("[Scene]: I know the way.", sceneAlias).value?.segments as
+    { kind: string; speakerId?: string }[] | undefined;
+  assert.equal(aliasBeat?.[0]?.kind, "dialogue");
+  assert.equal(aliasBeat?.[0]?.speakerId, "reserved");
+  const ambiguousScene = { ...captured, npcSpeakerNames: { reserved: "Scene", outgoing: "Scene" } };
+  assert.equal(decodeTaggedSceneReply("[Scene]: I know the way.", ambiguousScene).issue, "unknown_speaker");
   for (const invalid of ["player", "1", "speaker-id"]) {
     assert.equal(parse(`[reserved]: Here you go.\n[${invalid}]: A copper well spent.`).issue, "unknown_speaker");
   }

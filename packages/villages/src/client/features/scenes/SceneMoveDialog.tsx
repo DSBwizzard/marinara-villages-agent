@@ -77,6 +77,7 @@ export function SceneMoveDialog({
           <label>
             Venue
             <select
+              autoComplete="off"
               aria-label="Move to Venue"
               value={venueId}
               disabled={busy}
@@ -104,6 +105,7 @@ export function SceneMoveDialog({
                 {coming.map((person) => (
                   <label key={person.id}>
                     <input
+                      autoComplete="off"
                       type="checkbox"
                       disabled={busy}
                       checked={selectedParty.includes(person.id)}

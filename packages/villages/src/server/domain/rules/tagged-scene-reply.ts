@@ -269,6 +269,16 @@ export function decodeTaggedSceneReply(
         ? line.replace(/^(\[enter [1-9]\d?\])[ \t]+(?=[^\s\[:])/iu, "$1: ")
         : line;
     const taggedHeader = /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(headerLine);
+    // Scope-only narration uses the same actor and witness checks as its full header.
+    if (readset.normalizedSceneHeaders && taggedHeader?.[2] && !taggedHeader[3]) {
+      const label = taggedHeader[2];
+      const scope = /^(scene|actors\s+(.+))$/iu.exec(label);
+      if (scope && !speakers.has(label) && !aliases.has(aliasKey(label))) {
+        taggedHeader[1] = "";
+        taggedHeader[2] = "";
+        taggedHeader[3] = scope[2] ? "[actors " + scope[2].trim() + "]" : "[scene]";
+      }
+    }
     if (readset.normalizedSceneHeaders && readset.namedSpeechActions && taggedHeader?.[2] && taggedHeader[3]) {
       const tags = [...taggedHeader[3].matchAll(/\[([^\]]+)\]/gu)].map((match) => match[1]);
       const decision = tags.find((tag) => namedActionPrefix.test(tag));
@@ -804,12 +814,13 @@ export function decodeTaggedSceneReply(
         issue = "unknown_speaker";
         continue;
       }
+      const setting =
+        (readset.groundedEntrance || readset.normalizedSceneHeaders) && meta.length === 1 && meta[0] === "scene";
       const actors = meta[0]?.startsWith("actors ")
         ? meta[0].slice(7).trim().split(/\s+/u)
-        : readset.namedSpeechActions && meta.length === 1 && speakers.has(meta[0])
+        : !setting && readset.namedSpeechActions && meta.length === 1 && speakers.has(meta[0])
           ? [meta[0]]
           : [];
-      const setting = readset.groundedEntrance && meta.length === 1 && meta[0] === "scene";
       const nativeAnchor = readset.groundedEntrance && narration === "!" && !meta.length;
       if (readset.groundedEntrance && !setting && !nativeAnchor && !actors.length) {
         if (authoredDecisions && meta.length) return { value: null, issue: "invalid_dialogue_tag" };
@@ -823,8 +834,10 @@ export function decodeTaggedSceneReply(
           actors.length > 32 ||
           new Set(actors).size !== actors.length ||
           !actors.every((actor) => actor === "player" || speakers.has(actor) || newcomers.has(actor)))
-      )
+      ) {
+        if (authoredDecisions && readset.normalizedSceneHeaders) return { value: null, issue: "invalid_dialogue_tag" };
         continue;
+      }
       // A rejected crossing also drops later beats that assumed its tentative position.
       if (
         readset.groundedEntrance &&

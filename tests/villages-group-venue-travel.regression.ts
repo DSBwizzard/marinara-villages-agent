@@ -99,7 +99,9 @@ for (const scenario of [
             : group === "player"
               ? scenario === "gesture"
                 ? "[follow " + mara + " gesture]: Mara nods and reaches for her basket."
-                : "[mara] [follow " + mara + "]: Apples straight from the tree? Count me in."
+                : "[scene]: Rain dots the window.\n[actors mara]: Mara picks up her basket.\n[mara] [follow " +
+                  mara +
+                  "]: Apples straight from the tree? Count me in."
               : "[mara] [trip " +
                 mara +
                 "]: Let's see how the harvest is coming, Leo.\n[leo] [trip " +
