@@ -39,7 +39,9 @@ const namedActionPrefix = /^\s*!?\s*(?:grant-entry|follow|action)(?=[\s:\]]|$)/i
 const numberedDecision = /^(action|grant-entry|follow)[ \t]+([1-9]\d?)(?:[ \t]+(escort|gesture))?$/iu;
 const quotedSpeakerHeader = /^([^:\r\n]{1,100}):\s*(["“].*["”])$/u;
 const namedSpeakerHeader = /^([^:\r\n]{1,100}):[ \t]+(\S.*)$/u;
-const quotedInlineAside = /^("[^"]+"|“[^“”]+”)[ \t]+\[aside\][ \t]+("[^"]+"|“[^“”]+”)$/u;
+const quotedInlineAside = /^("[^"]+"|“[^“”]+”)[ \t]+\[aside\](?:[ \t]*[:：])?[ \t]+("[^"]+"|“[^“”]+”)$/u;
+const trailingAside = /^(.*["”])[ \t]+\[aside\][ \t]*(?:[:：][ \t]*)?("[^"“”]+"|“[^"“”]+”)$/u;
+type Passage = { speech: boolean; text: string; aside?: true };
 function quotedPassages(text: string) {
   if (quotedInlineAside.test(text)) return;
   // A complete quoted utterance next to a complete trailing or leading sentence
@@ -50,7 +52,7 @@ function quotedPassages(text: string) {
   )
     return null;
   if (!/^["“]/u.test(text) || !/["”]$/u.test(text)) return;
-  const parts: { speech: boolean; text: string }[] = [];
+  const parts: Passage[] = [];
   let end = 0;
   for (const match of text.matchAll(/"[^"“”\n]+"|“[^"“”\n]+”/gu)) {
     // Only recover complete, separately punctuated passages. A quoted name or a
@@ -1129,9 +1131,26 @@ export function decodeTaggedSceneReply(
   let available = MAX_NARRATION_SEGMENTS - playable.length;
   const mixed = new Map<Beat, Exclude<ReturnType<typeof quotedPassages>, undefined>>();
   const spokenReports = new Set<Beat>();
+  const simpleAsides = new Map<Beat, RegExpExecArray>();
   if (readset.normalizedSceneHeaders) {
     for (const beat of playable) {
       if (beat.kind !== "dialogue") continue;
+      const simple = quotedInlineAside.exec(beat.text);
+      if (simple) {
+        simpleAsides.set(beat, simple);
+        // Both passages have this speaker and delivery. A citation keeps the complete utterance together.
+        beat.text = simple[1] + " " + simple[2];
+        continue;
+      }
+      const aside = trailingAside.exec(beat.text);
+      if (aside) {
+        const main = /^"[^"“”]+"$|^“[^"“”]+”$/u.test(aside[1])
+          ? [{ speech: true, text: aside[1] }]
+          : quotedPassages(aside[1]);
+        if (!main || beat.presentation) return { value: null, issue: "invalid_dialogue_tag" };
+        mixed.set(beat, [...main, { speech: true, text: aside[2], aside: true }]);
+        continue;
+      }
       const parts = quotedPassages(beat.text);
       if (parts !== undefined) mixed.set(beat, parts);
       else if (/['‘]/u.test(beat.text)) {
@@ -1151,7 +1170,7 @@ export function decodeTaggedSceneReply(
   for (const parts of mixed.values()) if (parts) available -= parts.length - 1;
   if (available < 0) return { value: null, issue: "reply_limits" };
   const recoverAsides = available > 0 && !commands.length && !visit;
-  if (!recoverAsides && !mixed.size) return { value: { ...raw, segments: playable } };
+  if (!recoverAsides && !mixed.size && !simpleAsides.size) return { value: { ...raw, segments: playable } };
   const cited = new Set<unknown>();
   const required = new Set<unknown>();
   const nativeCommands = raw.commands as Record<string, unknown>[];
@@ -1178,7 +1197,7 @@ export function decodeTaggedSceneReply(
         (position) => typeof position === "number" || (typeof position === "string" && splitIds.has(position)),
       );
       if (quote !== undefined || unresolved) {
-        if (!mixed.size) return { value: { ...raw, segments: playable } };
+        if (!mixed.size && !simpleAsides.size) return { value: { ...raw, segments: playable } };
         if (anchors === required) return { value: null, issue: "invalid_dialogue_tag" };
         // Preserve the failed citation through the second binding pass. The
         // decoder never assigns this label to a playable beat.
@@ -1193,18 +1212,19 @@ export function decodeTaggedSceneReply(
   const recovered: Beat[] = [];
   for (const beat of playable) {
     const parts = mixed.get(beat);
-    if (parts !== undefined) {
-      if (
-        required.has(beat.id) ||
+    if (
+      (parts !== undefined || simpleAsides.has(beat)) &&
+      (required.has(beat.id) ||
         beat.introduceName ||
         beat.offerWork ||
         beat.offerAppointment ||
         beat.compactAppointment ||
         beat.shareAgenda ||
         beat.id === MARI_FAREWELL_BEAT ||
-        beat.requires.some((id) => !commands.some((command) => command.id === id && command.type === "npc.admit"))
-      )
-        return { value: null, issue: "invalid_dialogue_tag" };
+        beat.requires.some((id) => !commands.some((command) => command.id === id && command.type === "npc.admit")))
+    )
+      return { value: null, issue: "invalid_dialogue_tag" };
+    if (parts !== undefined) {
       if (parts === null) {
         // An outer pair identifies the whole report as audible speech. The
         // decision check above still protects the people quoted inside it.
@@ -1225,7 +1245,7 @@ export function decodeTaggedSceneReply(
         if (id !== beat.id && (cited.has(id) || required.has(id)))
           return { value: null, issue: "invalid_dialogue_tag" };
         if (part.speech) {
-          const speech: Beat = { ...beat, id, text: part.text };
+          const speech: Beat = { ...beat, id, text: part.text, ...(part.aside && { presentation: "aside" }) };
           if (index > 0) delete speech.staging;
           recovered.push(speech);
           lastSpeech = id;
@@ -1248,7 +1268,7 @@ export function decodeTaggedSceneReply(
       recovered.push(beat);
       continue;
     }
-    const match = quotedInlineAside.exec(beat.text);
+    const match = simpleAsides.get(beat) ?? quotedInlineAside.exec(beat.text);
     if (!match) {
       recovered.push(beat);
       continue;

@@ -129,6 +129,20 @@ await runCase("scene-text/inline-aside", () => {
     );
   }
   const mixed = '[reserved]: "Good evening." The latch clicks. "Come in."';
+  for (const separator of ["[aside]", "[aside]:", "[aside]："]) {
+    const reply = current(mixed + " " + separator + ' "Mind the hinge."');
+    assert.deepEqual(
+      (reply.value!.segments as { kind: string; text: string; presentation?: string }[]).map(
+        ({ kind, text, presentation }) => [kind, text, presentation],
+      ),
+      [
+        ["dialogue", '"Good evening."', undefined],
+        ["narration", "The latch clicks.", undefined],
+        ["dialogue", '"Come in."', undefined],
+        ["dialogue", '"Mind the hinge."', "aside"],
+      ],
+    );
+  }
   for (const text of ['"Wait." She folds her arms.', "The latch clicks. “Wait.”"]) {
     const chatter = current("[reserved]: " + text).value!.segments as { localPassage?: boolean; text: string }[];
     assert.deepEqual(
@@ -199,6 +213,15 @@ await runCase("scene-text/inline-aside", () => {
   };
   const decisionReply = (text: string) => decodeTaggedSceneReply(text, choices);
   const currentDecision = (text: string) => decodeTaggedSceneReply(text, { ...choices, normalizedSceneHeaders: true });
+  for (const separator of ["[aside]", "[aside]:", "[aside]："]) {
+    const words = '"Step inside." ' + separator + ' "Use the rail."';
+    assert.equal(currentDecision("[grant-entry 3]: " + words).value, null);
+    const information = currentDecision(
+      "[reserved]: " + words + '\n[keep]: {"for":["reserved"],"class":"information","source":[{"segment":1}]}',
+    ).value!;
+    assert.equal((information.segments as { text: string }[])[0].text, '"Step inside." "Use the rail."');
+    assert.deepEqual((information.keep as { source: unknown }[])[0].source, [{ segment: "beat-1" }]);
+  }
   for (const option of ["grant-entry 3", "grant-entry 3 escort", "follow 1", "follow 1 gesture"]) {
     assert.deepEqual(currentDecision(`[reserved] [${option}]: My answer.`), currentDecision(`[${option}]: My answer.`));
   }
