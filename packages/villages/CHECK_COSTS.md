@@ -1,4 +1,4 @@
-# Scene check cost reduction
+# Historical Scene check measurements
 
 Measured on 2026-10-02 (local date), using a saved three-resident planning Scene. The replay reads private records into memory and uses a mock provider. No live provider request or Engine source change was made.
 
@@ -24,10 +24,4 @@ Room checks admit at most four targets, with a 6,000-character serialized payloa
 
 Regressions exercise real production entry points with mock providers: spontaneous/future invitations, contextual answers, named gestures, refusal/dismissal, unknown destinations, shared Wish evidence, mixed progress, physical false positives, semantic ambiguity, invalid output, saved replay, provider failure and explicit retry. Scene, Zone, contact, character-writing and coordinator regressions also pass. Live quality and live billing should be checked after loading the package in the next Scene.
 
-The default replay fixture contains generic planning dialogue. To replay a private saved Scene without saving its text, set `VILLAGES_CHECK_REPLAY_DATA` to the Engine's `capability_documents` directory and `VILLAGES_CHECK_REPLAY_SCENE` to its Scene ID, then run:
-
-```powershell
-node --import tsx tests/villages-check-cost-replay.regression.ts
-```
-
-The script substitutes the historic Scene time for Wish expiry checks and reports only aggregate request sizes/counts. It never calls the configured live provider or writes to the Engine.
+The historical replay script has retired. See [current Scene cost and measurement guidance](../../docs/scene-cost.md).

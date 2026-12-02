@@ -1,6 +1,6 @@
 import { acquireCheckoutOperation } from "./checkout-operation.mjs";
 import { mkdir, writeFile, readFile, open, unlink, appendFile } from "node:fs/promises";
-import { spawn } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,8 +10,8 @@ import { browserWorkerLimit, scheduleTests } from "./test-scheduler.mjs";
 import { caseMatches } from "./test-cases.mjs";
 
 const args = process.argv.slice(2);
-const group = args.find((arg) => !arg.startsWith("--")) ?? (args.includes("--list") ? "all" : "regression");
-const inventory = await testInventory();
+const command = args.find((arg) => !arg.startsWith("--")) ?? (args.includes("--list") ? "all" : "regression");
+const group = command === "validate" ? "review" : command;
 if (!["regression", "browser", "engine", "review", "all"].includes(group))
   throw new Error(`Unknown test group: ${group}`);
 const filter = args.find((arg) => arg.startsWith("--filter="))?.slice(9);
@@ -19,6 +19,10 @@ const selected = args.filter((arg) => arg.startsWith("--test=")).map((arg) => ar
 const shard = args.find((arg) => arg.startsWith("--shard="))?.slice(8);
 if (shard !== undefined && !/^[12]\/2$/.test(shard)) throw Error("Use --shard=1/2 or --shard=2/2");
 const cases = args.filter((arg) => arg.startsWith("--case=")).map((arg) => arg.slice(7));
+const fullReason = args
+  .find((arg) => arg.startsWith("--full-reason="))
+  ?.slice("--full-reason=".length)
+  .trim();
 if (args.includes("--fail-fast") && args.includes("--keep-going")) throw new Error("Choose fail-fast or keep-going");
 const failFast = args.includes("--fail-fast") || (!args.includes("--keep-going") && process.env.CI !== "true");
 const jobs = Number(args.find((arg) => arg.startsWith("--jobs="))?.slice(7) ?? 4);
@@ -27,21 +31,16 @@ const browserJobs = Number(
   args.find((arg) => arg.startsWith("--browser-jobs="))?.slice(15) ??
     browserWorkerLimit({ jobs, ci: process.env.CI === "true", ...host }),
 );
+const valueOptions = ["--filter=", "--test=", "--case=", "--jobs=", "--browser-jobs=", "--shard=", "--full-reason="];
 for (const arg of args) {
-  if (
-    ["--filter=", "--test=", "--case=", "--jobs=", "--browser-jobs=", "--shard="].some(
-      (prefix) => arg.startsWith(prefix) && !arg.slice(prefix.length).trim(),
-    )
-  )
+  if (valueOptions.some((prefix) => arg.startsWith(prefix) && !arg.slice(prefix.length).trim()))
     throw new Error("Empty test option: " + arg.split("=")[0]);
   if (
-    arg !== group &&
+    arg !== command &&
     arg !== "--list" &&
     arg !== "--fail-fast" &&
     arg !== "--keep-going" &&
-    !["--filter=", "--test=", "--case=", "--jobs=", "--browser-jobs=", "--shard="].some((prefix) =>
-      arg.startsWith(prefix),
-    )
+    !valueOptions.some((prefix) => arg.startsWith(prefix))
   )
     throw new Error(`Unknown test option: ${arg}`);
 }
@@ -54,6 +53,22 @@ if (
   browserJobs > jobs
 )
   throw new Error("Invalid worker limits");
+if (
+  process.env.CI !== "true" &&
+  !args.includes("--list") &&
+  !filter &&
+  !selected.length &&
+  !cases.length &&
+  !fullReason
+) {
+  console.error(
+    "Select affected tests with --test=PATH, --filter=NAME or --case=NAME. List available tests with npm run test:inventory.\n" +
+      "For example, run npm test -- --test=tests/villages-pipeline.regression.mjs.\n" +
+      "For a full local diagnostic, use --full-reason to name the question focused tests and CI cannot answer.",
+  );
+  process.exit(1);
+}
+const inventory = await testInventory();
 for (const path of selected) {
   const test = inventory.find((test) => test.path === path);
   if (!test) throw new Error(`Unknown test: ${path}`);
@@ -83,6 +98,7 @@ if (args.includes("--list")) {
   console.log(JSON.stringify(tests, null, 2));
   process.exit(0);
 }
+if (command === "validate") execSync("npm run check && npm run build && npm run verify:package", { stdio: "inherit" });
 const operation = await acquireCheckoutOperation(process.cwd());
 try {
   const root = ".build-tmp/test-results";
@@ -262,6 +278,7 @@ try {
       completedAt: new Date().toISOString(),
       runId,
       group,
+      ...(fullReason ? { fullReason } : {}),
       jobs,
       browserJobs,
       host: { ...host, freeMemoryAtEnd: freemem() },

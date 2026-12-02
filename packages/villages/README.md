@@ -10,7 +10,7 @@ Villages is a life sim about sharing a place with characters from your Marinara 
 
 ### Get access to a test build
 
-There is no public Villages installer or listing in Engine's official **Download Agents** catalog yet. Arrange a test installation with the project maintainer and the person running your Marinara server. They need to install the agreed package on that server; downloading this repository's source ZIP does not install it.
+There is no public Villages installer or listing in Engine's official **Download Agents** catalog yet. Ask the project maintainer and your server operator about test access through the separately configured Agent Organizer catalog. They need to install the agreed package on that server; downloading this repository's source ZIP does not install it.
 
 Once the package is installed:
 
@@ -326,6 +326,6 @@ In **General Settings**, choose your connections. **Writing Settings** control p
 
 **Send on Enter** defaults Off. Normally, Enter adds a newline. When enabled, Enter sends and Shift+Enter adds a newline.
 
-Progress saves as you play, and refresh restores it. The current test build requires fresh storage and uses **Village format 18** and **Scene format 5**. The new reader rejects older worlds, setup records, Scenes and checkpoints and preserves their stored bytes. Those saves require their matching runtime in separate storage.
+Progress saves as you play, and refresh restores it. See the [current Village and Scene save formats](../../docs/architecture-migration.md#saved-work-and-compatibility) before updating a test installation. The new reader rejects older worlds, setup records, Scenes and checkpoints and preserves their stored bytes. Those saves require their matching runtime in separate storage.
 
 Installed package files remain on the Marinara server, but model-driven play still needs a working connection to your configured provider. Before changing or removing a test installation, arrange a backup and confirm how to keep its world with the server operator. **Reset the village and start over** is a separate destructive action.
