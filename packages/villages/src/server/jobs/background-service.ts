@@ -1703,6 +1703,24 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           }
         continue;
       }
+      const historyStep =
+        job.kind === "starting-ties" &&
+        job.status === "failed" &&
+        !job.hasResult &&
+        !job.partialResult &&
+        !job.replacement &&
+        !running.has(job.id)
+          ? job.steps.at(-1)
+          : undefined;
+      const savedHistoryDigest =
+        historyStep?.status === "completed" &&
+        historyStep.key === "starting-ties-v2:" + job.revision &&
+        historyStep.responseDiagnostics?.responseLength !== 0 &&
+        historyStep.responseDiagnostics?.parseStatus !== "invalid" &&
+        !["length", "max_tokens"].includes(historyStep.responseDiagnostics?.finishReason ?? "") &&
+        !["empty_output", "output_limit", "invalid_json"].includes(job.failure?.cause ?? "")
+          ? historyStep.responseRef?.digest
+          : undefined;
       summaries.push({
         id: record.id,
         instanceId: job.instanceId,
@@ -1715,6 +1733,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           job.completedCount ||
           job.steps.filter((step, index) => step.status === "completed" && index !== job.failedStep).length,
         requests: job.requests,
+        ...(savedHistoryDigest ? { savedHistoryDigest } : {}),
         tokens: job.usageComplete ? job.tokens : null,
         error: job.error,
         connectionPaused: job.connectionPaused || pausedConnections.has(job.connectionId),

@@ -168,6 +168,23 @@ const citation = z
   })
   .strict();
 const band = z.number().int().min(-4).max(4);
+const noteSchema = z
+  .object({
+    for: ids,
+    about: ids,
+    text: z
+      .string()
+      .min(1)
+      .refine((text) => text.trim().length > 0 && Buffer.byteLength(text) <= 2400),
+    class: z.enum(["experience", "information", "perspective"]),
+    attitude: z.object({ warmth: band, romance: band }).strict().optional(),
+    citations: z.array(citation).min(1).max(8),
+  })
+  .strict();
+const uncitedInformation = noteSchema.omit({ attitude: true }).extend({
+  class: z.literal("information"),
+  citations: z.tuple([]),
+});
 function startingScore(value: number, thresholds: readonly number[]) {
   return Math.sign(value) * [0, 1, ...thresholds][Math.abs(value)]!;
 }
@@ -190,23 +207,7 @@ const resultSchema = z
       )
       .optional(),
     retain: z.record(id, z.array(citation.extend({ whole: z.literal(true).optional() }))).optional(),
-    notes: z
-      .array(
-        z
-          .object({
-            for: ids,
-            about: ids,
-            text: z
-              .string()
-              .min(1)
-              .refine((text) => text.trim().length > 0 && Buffer.byteLength(text) <= 2400),
-            class: z.enum(["experience", "information", "perspective"]),
-            attitude: z.object({ warmth: band, romance: band }).strict().optional(),
-            citations: z.array(citation).min(1).max(8),
-          })
-          .strict(),
-      )
-      .max(64),
+    notes: z.array(noteSchema).max(64),
     conflicts: z
       .array(
         z
@@ -287,7 +288,8 @@ function expandCitations(
   function retainedCards(value: Record<string, unknown>) {
     const entries = new Map<string, unknown>();
     for (const [key, cites] of Object.entries(value)) {
-      const id = resolve(key) as string;
+      const resolved = resolve(key) as string;
+      const id = resolved === key && !ids.has(key) && ids.has(key.trim()) ? key.trim() : resolved;
       memoryRequire(!entries.has(id), "duplicate retained card identity");
       entries.set(id, Array.isArray(cites) ? cites.map((cite) => expand(cite, true)) : cites);
     }
@@ -353,6 +355,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
     numbered: boolean,
     maxTokens = 8192,
     review?: unknown,
+    citedOnly = false,
   ): Prepared {
     if (["length", "max_tokens"].includes(answer.finishReason ?? ""))
       throw new Error(
@@ -366,11 +369,30 @@ export function createStartingTies(ports: StartingTiesPorts) {
       delete raw.retainLore;
     }
     const expanded = numbered ? expandCitations(raw, promptSources(input.sources), roster(input.source)) : raw;
-    const parsed = resultSchema.parse({
+    if (citedOnly && Array.isArray(expanded.notes) && expanded.notes.length <= 64) {
+      const people = new Set(roster(input.source).map((person) => person.id));
+      const cited = expanded.notes.filter((item) => {
+        const omitted = uncitedInformation.safeParse(item);
+        return !omitted.success || ![...omitted.data.for, ...omitted.data.about].every((id) => people.has(id));
+      });
+      if (expanded.notes.length && !cited.length && !(Array.isArray(expanded.conflicts) && expanded.conflicts.length))
+        throw new Error("The saved reply has no cited history to use.");
+      expanded.notes = cited;
+    }
+    const result = resultSchema.safeParse({
       ...expanded,
       ...(review !== undefined && expanded.conflicts === undefined ? { conflicts: [] } : {}),
       ...input.savedReading,
     });
+    if (!result.success) {
+      const field = result.error.issues[0]?.path[0];
+      if (field === "notes")
+        throw new Error("Villages couldn’t validate the starting-history notes. Each note needs a source.");
+      if (field === "retain" || field === "retainLore")
+        throw new Error("Villages couldn’t validate the selected history passages.");
+      throw new Error("Villages couldn’t validate the starting-history reply.");
+    }
+    const parsed = result.data;
     const cards = cardSelections(input, parsed);
     const lore = selectLorePassages(input.sources, parsed.retainLore);
     if (review !== undefined) {
@@ -457,7 +479,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
           {
             role: "system" as const,
             content:
-              'Read authored history in its own language. Return JSON {notes:[{for:[actor IDs],about:[actor IDs],text,class:"perspective|experience|information",attitude?:{warmth,romance},citations:[]}],conflicts:[{actorIds:[affected non-player IDs],question,citations:[]}]}. Cite every source stating the relationship, using {sourceId:number,quote,occurrence?} for just its relationship clause. A number alone means the entire field describes the relationship. Leave surrounding character and world details intact. ' +
+              'Read authored history in its own language. Return JSON {notes:[{for:[actor IDs],about:[actor IDs],text,class:"perspective|experience|information",attitude?:{warmth,romance},citations:[source]}],conflicts:[{actorIds:[affected non-player IDs],question,citations:[source,source]}]}. Omit notes without source evidence, including guesses that people have never met. Cite every source stating the relationship, using {sourceId:number,quote,occurrence?} for just its relationship clause. A number alone means the entire field describes the relationship. Leave surrounding character and world details intact. ' +
               "Use only roster identities in for and about. Use an exact ID or a unique roster name. For anyone marked useId, copy their ID. The ID player always means the player. If a passage describes someone outside this roster, keep it for future arrivals. Never substitute a person on the roster for someone absent. Create no note about the absent person. For each perspective put only the feeling's owner in for and only its recipient in about. Consider every supported direction involving a pending person, including existing Villagers and Visitors toward a newcomer. Seed each independent status, boundary or obligation as its own information note with all parties in about and only actual knowers in for. Keep feelings separate as perspectives and history as experience. Skip already established stances and anyone awaiting clarification. For additional passages that restate existing ties without creating a new note, return their exact citations in optional covered[]. A newcomer’s account of two established people is only that newcomer’s belief. Keep each private perspective with its one owner. A mutual tie can support two independent perspectives. Rumor, belief and one-sided feelings do not establish reciprocity. Never author the player's feelings, intentions, consent or obligations. Preserve known family, friendships, marriages and boundaries. Keep past events as history, for exactly those who know them. " +
               "For a supported current stance, put attitude on one perspective about exactly one other person. Score the axes independently using signed integer bands. Zero means neutral or unspecified. Positive Warmth 1/2/3/4: open, friendly, close (best friends), devoted even at a cost. Negative: guarded, distant, actively avoidant, hostile even at a cost. Positive Romance 1/2/3/4: curiosity, attraction, wanting to date, wanting partnership. Negative: mild reluctance, avoiding advances, seeking romantic distance, lasting aversion. Friendship, kinship or marriage alone says nothing about attraction; platonic affection alone says nothing about aversion. Distinguish present feelings from past, hypothetical and illustrative dialogue. Omit attitude on history alone. " +
               "Keep notes concise and limited to interpersonal history. For a shared fact put its actual knowers together in one note. When close friendship supports Warmth, also give each supported direction its own scored perspective. Cite only a brief exact clause, keeping punctuation and spelling. Ask a question with both citations only for incompatible social facts affecting relationships or knowledge. Respect clarifications. " +
@@ -538,6 +560,17 @@ export function createStartingTies(ports: StartingTiesPorts) {
       );
       if (review !== undefined)
         memoryRequire(saved && saved === steps.at(-1), "Choose the current saved history response.");
+      if (review && Object.hasOwn(asRecord(review), "citedNotesFrom")) {
+        const choice = z
+          .object({ citedNotesFrom: z.string().regex(/^[a-f0-9]{64}$/) })
+          .strict()
+          .parse(review);
+        memoryRequire(
+          saved?.response && saved.key === numberedKey && saved.responseRef?.digest === choice.citedNotesFrom,
+          "The saved starting-history reply changed. Refresh before using it.",
+        );
+        return parseResult(input, saved.response, true, saved.timing?.requestedOutputTokens, undefined, true);
+      }
       return saved?.response
         ? parseResult(input, saved.response, saved.key === numberedKey, saved.timing?.requestedOutputTokens, review)
         : undefined;

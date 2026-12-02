@@ -26,6 +26,7 @@ export type BackgroundSummary = {
   tokens: number | null;
   error: string;
   connectionPaused: boolean;
+  savedHistoryDigest?: string;
   failure?: WorkFailure;
   updatedAt?: string;
   failedAt?: string;

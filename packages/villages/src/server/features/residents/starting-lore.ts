@@ -133,10 +133,11 @@ export function selectLorePassages(sources: AuthoredSource[], retained?: Retaine
       item === true
         ? [{ sourceId: field.id, start: 0, end: field.content.length }]
         : (item ?? []).map((citation) => {
-            const { start, end } = checkedCitation([{ ...field, original: undefined }], {
-              sourceId: field.id,
-              ...citation,
-            }).span;
+            const { start, end } = checkedCitation(
+              [{ ...field, original: undefined }],
+              { sourceId: field.id, ...citation },
+              true,
+            ).span;
             memoryRequire(end - start <= 600, "retain a brief authored excerpt");
             return { sourceId: field.id, start, end };
           });
