@@ -294,6 +294,7 @@ export function worldRepairRecords(
     kind: string,
     subjects: { id: string; incarnation: string }[],
     current: boolean,
+    npcOwner = false,
   ): RepairField[] => [
     choices(
       "class",
@@ -307,7 +308,9 @@ export function worldRepairRecords(
         ["motivation", "Motivation"],
         ["commitment", "Commitment"],
         ["open-matter", "Unresolved issue"],
-      ].map(([value, label]) => ({ value: value!, label: label! })),
+      ]
+        .filter(([value]) => !npcOwner || value !== "desire")
+        .map(([value, label]) => ({ value: value!, label: label! })),
     ),
     { key: "current", label: "Current", type: "boolean", value: current },
     ...people
@@ -354,14 +357,17 @@ export function worldRepairRecords(
         "memories",
         "Add memory",
         "",
-        [text("text", "Memory", ""), ...memoryFields("information", [], true)],
+        [
+          text("text", "Memory", ""),
+          ...memoryFields("information", [], true, Object.hasOwn(state.worldPlaces.npcs, personId)),
+        ],
         {
           creating: true,
           people: people.filter((person) => person.id === personId),
           source: [],
         },
       );
-    if (personId && continuityActor(state, personId))
+    if (personId && continuityActor(state, personId) && !Object.hasOwn(state.worldPlaces.npcs, personId))
       add(
         ["new-wish", personId],
         "memories",
@@ -412,7 +418,12 @@ export function worldRepairRecords(
                 },
               ]
             : []),
-          ...memoryFields(row.version.class, row.version.about, row.head.current).map((field) =>
+          ...memoryFields(
+            row.entry.kind,
+            row.version.about,
+            row.head.current,
+            Object.hasOwn(state.worldPlaces.npcs, row.record.owner?.id ?? row.holder.id),
+          ).map((field) =>
             row.record.offer ||
             row.version.agenda ||
             relationshipMeaning(row.version) ||
@@ -420,7 +431,7 @@ export function worldRepairRecords(
               ? { ...field, readOnly: true }
               : field,
           ),
-          ...(["desire", "commitment"].includes(row.version.class)
+          ...(["desire", "commitment"].includes(row.entry.kind)
             ? [
                 {
                   key: "status",
@@ -449,8 +460,8 @@ export function worldRepairRecords(
             : [
                 ...actions,
                 { id: "forget", label: "Forget" },
-                { id: "teach", label: "Add person" },
-                ...(["desire", "commitment"].includes(row.version.class) && !row.record.offer && !row.version.agenda
+                ...(row.entry.text === row.version.text ? [{ id: "teach", label: "Add person" }] : []),
+                ...(["desire", "commitment"].includes(row.entry.kind) && !row.record.offer && !row.version.agenda
                   ? row.version.closed
                     ? [{ id: "reopen", label: "Reopen" }]
                     : [
@@ -466,7 +477,7 @@ export function worldRepairRecords(
             ...value.person,
             text: value.entry.text,
             forgotten: value.entry.forgotten,
-            memoryClass: value.version.class,
+            memoryClass: value.entry.kind,
             current: value.head.current,
             status: value.version.closed?.reason ?? (value.head.current ? "Open" : "Past"),
             subjects: value.entry.subjects.map((subject) => subject.name),
@@ -1114,7 +1125,11 @@ export function applyWorldRepair(state: VillageState, record: RepairRecord, requ
         root = state.continuity.records.find((row) => row.id === id)!,
         head = root.heads[continuityHolderKey(holder)]!,
         previous = state.continuity.versions.find((version) => version.id === head.versionId)!;
-      if (!["desire", "commitment"].includes(previous.class)) throw badRequest("Choose a Wish or commitment.");
+      if (
+        !["desire", "commitment"].includes(previous.class) ||
+        (previous.class === "desire" && root.owner && Object.hasOwn(state.worldPlaces.npcs, root.owner.id))
+      )
+        throw badRequest("Choose a Wish or commitment.");
       if (root.offer || previous.agenda) throw badRequest("Edit this agreed plan through its Agenda booking.");
       const reason = { fulfill: "fulfilled", withdraw: "withdrawn", end: "ended" }[request.action] as
         "fulfilled" | "withdrawn" | "ended" | undefined;

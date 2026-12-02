@@ -10,6 +10,8 @@ import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import {
   continuityHolderKey,
   continuityGuidesHolder,
+  npcMemoryClass,
+  witnessedMemoryText,
   continuityProtectionUnits,
   continuityViews,
   latestRelationshipScores,
@@ -193,6 +195,44 @@ function actorEntry(view: ContinuityView, identity: (id: string) => { incarnatio
   };
 }
 
+/** Keep canonical knowledge proofs for eligible accounts and withhold an unsupported historical summary and its facets. */
+export function eligibleActorRecall(views: ContinuityView[], npcs: Readonly<Record<string, unknown>>) {
+  const withheld = new Set<string>();
+  for (const { owner, holder, version, repaired, id } of views)
+    if (
+      holder.kind === "actor" &&
+      owner &&
+      owner.id !== holder.id &&
+      Object.hasOwn(npcs, owner.id) &&
+      (version.class === "desire" || version.class === "motivation") &&
+      !repaired &&
+      !version.administrative &&
+      witnessedMemoryText(version.sources) !== version.text
+    )
+      withheld.add(JSON.stringify([continuityHolderKey(holder), id]));
+  if (!withheld.size) return views;
+  return views.filter(({ id, holder, version }) => {
+    const key = continuityHolderKey(holder);
+    return (
+      !withheld.has(JSON.stringify([key, id])) &&
+      !(version.parentId && withheld.has(JSON.stringify([key, version.parentId])))
+    );
+  });
+}
+
+function npcRecallView(view: ContinuityView, npcs?: Readonly<Record<string, unknown>>): ContinuityView {
+  if (!view.owner || !npcs || !Object.hasOwn(npcs, view.owner.id)) return view;
+  const own = view.holder.kind === "actor" && view.holder.id === view.owner.id;
+  const kind = npcMemoryClass(view.version.class, true, own);
+  if (kind === view.version.class) return view;
+  if (own) return { ...view, version: { ...view.version, class: kind } };
+  return {
+    ...view,
+    current: false,
+    version: { ...view.version, class: kind, about: [], closed: undefined, parentId: undefined, facet: undefined },
+  };
+}
+
 /** Local standing, fair initiative and recall share a bounded envelope and the same private projection. */
 export function selectActorContinuity(
   collection: ContinuityCollection,
@@ -205,17 +245,22 @@ export function selectActorContinuity(
     requiredIds: string[];
     identity: (id: string) => { incarnation: string } | undefined;
     includeExtraInitiative?: boolean;
+    views?: ContinuityView[];
+    supportingNpcs?: Readonly<Record<string, unknown>>;
   },
 ) {
   memoryRequire(Number.isSafeInteger(request.bytes) && request.bytes > 0, "invalid actor context budget");
-  const all = holders.flatMap((holder) =>
-    continuityViews(
-      collection,
-      holder,
-      at,
-      continuityProtectionUnits(collection, holder, episodeSourceGraph(episodes.records, holder)),
-    ),
-  );
+  const views =
+    request.views ??
+    holders.flatMap((holder) =>
+      continuityViews(
+        collection,
+        holder,
+        at,
+        continuityProtectionUnits(collection, holder, episodeSourceGraph(episodes.records, holder)),
+      ),
+    );
+  const all = views.map((view) => npcRecallView(view, request.supportingNpcs));
   const recentVersions = new Set(
     recentSharedEpisodes(episodes, holders).flatMap((episode) => episode.continuityVersionIds),
   );

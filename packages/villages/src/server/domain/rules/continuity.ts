@@ -1,6 +1,7 @@
 import type {
   ContinuityAdmission,
   ContinuityCollection,
+  ContinuityClass,
   ContinuityEvidence,
   ContinuityHolder,
   ContinuityRecord,
@@ -387,6 +388,32 @@ function contribution(
   return result;
 }
 
+export function npcMemoryClass(
+  kind: ContinuityClass,
+  supportingNpcOwner: boolean,
+  ownAccount: boolean,
+): ContinuityClass {
+  return supportingNpcOwner && (kind === "desire" || kind === "motivation")
+    ? ownAccount
+      ? "motivation"
+      : "experience"
+    : kind;
+}
+
+export function hasMotiveHead(collection: ContinuityCollection, record?: ContinuityRecord) {
+  if (!record?.owner) return false;
+  const head = record.heads[continuityHolderKey(record.owner)];
+  const kind = head && collection.versions.find((v) => v.id === head.versionId)?.class;
+  return kind === "motivation" || kind === "desire";
+}
+
+export function witnessedMemoryText(sources: ContinuityEvidence[]) {
+  return sources
+    .filter((source) => ["speech", "written", "observation", "native"].includes(source.kind))
+    .map((source) => source.excerpt)
+    .join("\n");
+}
+
 /** One common write; the feature commits its result with the episode/native receipts in the Village CAS. */
 export function applyContinuityWrite(
   collection: ContinuityCollection,
@@ -501,13 +528,14 @@ export function applyContinuityWrite(
   const record: ContinuityRecord = original
     ? structuredClone(original)
     : { id: rootId, revision: 0, heads: {}, protection: {} };
-  const parentOwner = write.parentId ? collection.records.find((row) => row.id === write.parentId)?.owner : undefined;
-  const inheritedOwner = original ? original.owner : parentOwner;
+  const parentRecord = write.parentId ? collection.records.find((row) => row.id === write.parentId) : undefined;
+  const inheritedOwner = original ? original.owner : parentRecord?.owner;
   memoryRequire(
     !write.owner || !(original || write.parentId) || (inheritedOwner && same(write.owner, inheritedOwner)),
     "continuity ownership cannot change",
   );
   const owner = inheritedOwner ?? write.owner;
+  const npcOwner = !!(owner && context.supportingNpcs && Object.hasOwn(context.supportingNpcs, owner.id));
   memoryRequire(!owner || (!room && !write.offer && !record.offer), "room and mutual offers have no individual owner");
   if (owner && !original) {
     memoryRequire(
@@ -845,22 +873,33 @@ export function applyContinuityWrite(
           (relationshipScore !== undefined || romanticInterest !== undefined || perceptionChanged)),
       MISSING_PRIVATE_STATE_EVIDENCE,
     );
+  const inheritedMotive = npcOwner && hasMotiveHead(collection, original ?? parentRecord);
   for (const { key, holder, head, version: prior } of before) {
-    const text = write.text ?? prior?.text;
+    const requestedClass = inheritedMotive ? "motivation" : (write.class ?? prior?.class ?? "experience");
+    const ownAccount = !!owner && same(holder, owner);
+    const observedNpcDesire =
+      npcOwner &&
+      !ownAccount &&
+      holder.kind === "actor" &&
+      (requestedClass === "desire" || requestedClass === "motivation");
+    const kind = observedNpcDesire ? "experience" : npcMemoryClass(requestedClass, npcOwner, ownAccount);
+    const text = observedNpcDesire
+      ? witnessedMemoryText(sources.map((source) => actorContinuityEvidence(source, holder.id)))
+      : (write.text ?? prior?.text);
     const completeNativeMeaning = sources.length === 1 && sources[0].kind === "native" && sources[0].excerpt === text;
     memoryString(
       text,
       holder.kind === "room" || completeNativeMeaning ? ROOM_CONTINUITY_TEXT_BYTES : CONTINUITY_TEXT_BYTES,
     );
     memoryRequire(!prior?.closed || write.current !== true, "closed continuity cannot be reopened");
-    const parentId = write.parentId ?? prior?.parentId;
+    const parentId = observedNpcDesire ? undefined : (write.parentId ?? prior?.parentId);
     const facet = parentId ? (write.facet ?? prior?.facet) : undefined;
     const version: ContinuityVersion = {
       id: continuityVersionId(context.seed, operationId, holder),
       rootId,
       createdRevision: collection.revision + 1,
       text,
-      class: room ? "information" : (write.class ?? prior?.class ?? "experience"),
+      class: room ? "information" : kind,
       ...(write.agenda ? { agenda: structuredClone(write.agenda) } : {}),
       ...(relationshipScore !== undefined && owner && same(holder, owner)
         ? { relationshipScore, relationshipDay, ...(relationshipMilestone ? { relationshipMilestone } : {}) }
@@ -878,7 +917,10 @@ export function applyContinuityWrite(
               : {}),
           }
         : {}),
-      about: (write.about ?? prior?.about ?? []).map(({ id, incarnation }) => ({ id, incarnation })),
+      about: (observedNpcDesire ? [] : (write.about ?? prior?.about ?? [])).map(({ id, incarnation }) => ({
+        id,
+        incarnation,
+      })),
       ...(parentId ? { parentId } : {}),
       ...(facet ? { facet } : {}),
       sources: sources.map((source) =>
@@ -890,7 +932,12 @@ export function applyContinuityWrite(
       ),
       at: context.at,
       operationId,
-      ...(write.retire ? { closed: { reason: write.retire } } : prior?.closed ? { closed: { ...prior.closed } } : {}),
+      ...(!observedNpcDesire &&
+        (write.retire
+          ? { closed: { reason: npcOwner && kind === "motivation" ? ("ended" as const) : write.retire } }
+          : prior?.closed
+            ? { closed: { ...prior.closed } }
+            : {})),
     };
     if (record.offer)
       version.offerEvents = [
@@ -981,11 +1028,12 @@ export function applyContinuityWrite(
       holder: structuredClone(holder),
       versionId: version.id,
       revision: (head?.revision ?? 0) + 1,
-      current: write.retire
-        ? false
-        : (write.current ??
-          head?.current ??
-          Boolean(room || write.offer || write.class === "desire" || write.class === "motivation")),
+      current:
+        write.retire || observedNpcDesire
+          ? false
+          : (write.current ??
+            head?.current ??
+            Boolean(room || write.offer || write.class === "desire" || write.class === "motivation")),
     };
     for (const knower of roomKnowers) {
       const knowerKey = continuityHolderKey(knower);

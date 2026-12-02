@@ -25,7 +25,12 @@ import {
   continuityConstraints,
   continuityProtectionFingerprint,
 } from "./continuity.js";
-import { relationshipAttitudes, selectActorContinuity, selectRoomContinuity } from "./continuity-retrieval.js";
+import {
+  eligibleActorRecall,
+  relationshipAttitudes,
+  selectActorContinuity,
+  selectRoomContinuity,
+} from "./continuity-retrieval.js";
 import { appendHistoryWithin, selectEpisodeHistory } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { estimatedTextTokens, recallOverlap, recallTerms } from "./text-recall.js";
@@ -238,13 +243,16 @@ export function narrationContinuityContext(
     placeId: scene.placeId,
     zoneId: scene.zoneId,
   };
-  const views = holders.flatMap((holder) =>
-    continuityViews(
-      state.continuity,
-      holder,
-      at,
-      continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
+  const views = eligibleActorRecall(
+    holders.flatMap((holder) =>
+      continuityViews(
+        state.continuity,
+        holder,
+        at,
+        continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
+      ),
     ),
+    state.worldPlaces.npcs,
   );
   // Required entries have no heuristic token ceiling; the Engine must fit them intact before purchase.
   const capacity = Buffer.byteLength(JSON.stringify(state.continuity)) * 2 + 1024;
@@ -297,6 +305,8 @@ export function narrationContinuityContext(
   const readOnlyRecall = separateRecallFromEvidence;
   const opening = scene.status === "opening";
   const actorSelection = selectActorContinuity(state.continuity, state.episodes, holders, at, {
+    views,
+    supportingNpcs: state.worldPlaces.npcs,
     query: recallQuery,
     bytes: capacity,
     identity: (id) => continuityActor(state, id),

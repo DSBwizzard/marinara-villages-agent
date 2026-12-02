@@ -16,7 +16,7 @@ import {
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { selectEpisodeHistory } from "./episodes.js";
 import { projectEpisodeRecall } from "./episode-recall.js";
-import { relationshipAttitudes, selectActorContinuity } from "./continuity-retrieval.js";
+import { eligibleActorRecall, relationshipAttitudes, selectActorContinuity } from "./continuity-retrieval.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 
 export const continuityContextScopeKey = (holders: (ContinuityHolder | { id: string; incarnation: string })[]) =>
@@ -55,15 +55,20 @@ export function captureContinuityContext(
   const actors = actorIds.map((id) => continuityActor(state, id));
   memoryRequire(actors.every(Boolean), "continuity context actor is unavailable");
   const holders = actors.filter((actor) => actor !== undefined),
-    views = holders.flatMap((holder) =>
-      continuityViews(
-        state.continuity,
-        holder,
-        at,
-        continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
+    views = eligibleActorRecall(
+      holders.flatMap((holder) =>
+        continuityViews(
+          state.continuity,
+          holder,
+          at,
+          continuityProtectionUnits(state.continuity, holder, episodeSourceGraph(state.episodes.records, holder)),
+        ),
       ),
+      state.worldPlaces.npcs,
     ),
     selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
+      views,
+      supportingNpcs: state.worldPlaces.npcs,
       query,
       bytes: 24000,
       requiredIds: [...nativeCircumstanceRoots(state, at, views, scope)],

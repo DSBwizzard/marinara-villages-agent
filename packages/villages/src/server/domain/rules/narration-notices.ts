@@ -31,6 +31,7 @@ function eligibleWish(
     version.class === "desire" &&
     owner &&
     owner.id !== "player" &&
+    !Object.hasOwn(state.worldPlaces.npcs, owner.id) &&
     continuityActor(state, owner.id)?.incarnation === owner.incarnation &&
     state.wishFollowing?.[owner.id + ":" + id] !== false
   );
@@ -135,7 +136,12 @@ export function narrationSceneNotices(
       version.id !== continuityVersionId(state.seed, version.operationId, player)
     )
       continue;
-    if (version.class === "desire" && !version.parentId && view.owner) {
+    if (
+      version.class === "desire" &&
+      !version.parentId &&
+      view.owner &&
+      !Object.hasOwn(state.worldPlaces.npcs, view.owner.id)
+    ) {
       if (!eligibleWish(state, view)) continue;
       const id = wishNoticeId(version.id);
       const status =
