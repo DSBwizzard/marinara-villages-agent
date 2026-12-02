@@ -19,9 +19,11 @@ import {DESK_STYLES} from './packages/villages/src/client/shared/desk-styles.js'
 import {prepareDeskArtwork,deskArtworkStyle} from './packages/villages/src/client/shared/desk-art.js';
 import {syncVillagesStyles} from './packages/villages/src/client/entry/styles.js';syncVillagesStyles();
 function App(){const[search,onSearch]=useState(''),[view,setView]=useState('directory'),[location,setLocation]=useState(null);
-return <div className='${P}-desk-container'><style>{DESK_STYLES}</style><section className='${P}-desk-workspace' data-desk='places' data-theme='day' style={deskArtworkStyle('places',true)}>
+const[mapId,setMapId]=useState('shore'),[night,setNight]=useState(false);
+window.setMapId=setMapId;window.setNight=setNight;
+return <div className='${P}-desk-container'><style>{DESK_STYLES}</style><section className='${P}-desk-workspace' data-desk='places' data-theme={night?'night':'day'} style={deskArtworkStyle('places',!night)}>
 <aside className='${P}-desk-header'><span className='${P}-menu-brand'>VILLAGES</span></aside><main className='${P}-desk-stage'><div className='${P}-desk-document'>
-<RetainedView active={view==='directory'}><PlacesDirectory snapshot={window.snapshot} mapId='shore' search={search} onSearch={onSearch} mobile={innerWidth<=704}
+<RetainedView active={view==='directory'}><PlacesDirectory snapshot={window.snapshot} mapId={mapId} search={search} onSearch={onSearch} mobile={innerWidth<=704} night={night}
  onMap={map=>{window.map=map;setView('map')}} onLocation={place=>{window.opened=place.id;setLocation(place);setView('detail')}}/></RetainedView>
 {view==='map'?<><h1>Map</h1><button onClick={()=>setView('directory')}>Back to Locations</button></>:null}
 {view==='detail'?<><h1>{location.name}</h1><button onClick={()=>setView('directory')}>Back to Locations</button></>:null}
@@ -72,13 +74,19 @@ await withBrowser(browser, async () => {
             id: "additional:" + n,
             name: "Yard " + n,
           })),
+          {
+            ...snapshot.settings.venues[0],
+            id: "venue:ice",
+            name: "Ice Pavilion",
+            presentation: { ...snapshot.settings.venues[0].presentation, mapId: "ice" },
+          },
         );
       }
       const rows = [
         ...snapshot.settings.venues.map((venue) => ({
           id: venue.id,
           name: venue.name,
-          mapId: "shore",
+          mapId: venue.presentation.mapId,
           venue: true,
           visited: true,
         })),
@@ -144,8 +152,15 @@ await withBrowser(browser, async () => {
       const directory = page.getByRole("region", { name: "Locations directory", exact: true });
       if (name === "phone") {
         const search = directory.getByRole("searchbox");
+        const tiles = directory.getByRole("button", { name: /, Venue$/ });
         const greenhouse = directory.getByRole("button", { name: "Greenhouse Row, Venue", exact: true });
         const commons = directory.getByRole("button", { name: "Window Commons, Venue", exact: true });
+        const ice = directory.getByRole("button", { name: "Ice Pavilion, Venue", exact: true });
+        await expect(directory.getByRole("heading", { name: "The Shoreline Terraces", exact: true })).toBeVisible();
+        await expect(directory.getByText("1–4 of 8", { exact: true })).toBeVisible();
+        await expect(tiles).toHaveCount(4);
+        await expect(tiles.last()).toBeInViewport({ ratio: 1 });
+        await expect(ice).toHaveCount(0);
         await expect(greenhouse).toBeInViewport({ ratio: 1 });
         await expect(commons).toBeInViewport({ ratio: 1 });
         await expect(greenhouse.locator("img")).toHaveAttribute(
@@ -155,12 +170,18 @@ await withBrowser(browser, async () => {
         await expect(commons.locator("img")).toHaveCount(0);
         await expect(search).toHaveCount(0);
         await expect(directory.getByRole("button", { name: /^(?:Map|Filters)$/ })).toHaveCount(0);
+        await page.screenshot({ path: ".build-tmp/location-directory/phone-day.png" });
+        await page.evaluate(() => window.setNight(true));
+        await expect(greenhouse).toHaveCSS("background-color", "rgba(150, 155, 126, 0.69)");
+        await page.screenshot({ path: ".build-tmp/location-directory/phone-night.png" });
         await directory.getByRole("button", { name: "Next", exact: true }).click();
         await expect(directory.getByRole("button", { name: "Yard 5, Venue", exact: true })).toBeVisible();
+        await expect(directory.getByText("5–8 of 8", { exact: true })).toBeVisible();
+        await expect(tiles).toHaveCount(4);
         await directory.getByRole("button", { name: "Find", exact: true }).click();
         await expect(search).toBeFocused();
-        await search.fill("Archive 64");
-        await expect(directory.getByRole("button", { name: "Archive 64", exact: true })).toBeVisible();
+        await search.fill("Ice Pavilion");
+        await expect(ice).toBeVisible();
         await directory.getByRole("button", { name: "Cancel", exact: true }).click();
         await expect(search).toHaveCount(0);
         await expect(directory.getByRole("button", { name: "Yard 5, Venue", exact: true })).toBeVisible();
@@ -169,6 +190,11 @@ await withBrowser(browser, async () => {
         await expect(directory.getByRole("button", { name: /, Venue$/ })).toHaveCount(0);
         await directory.getByRole("button", { name: "Back to Locations", exact: true }).click();
         await expect(directory.getByRole("heading", { name: "Locations", exact: true })).toBeFocused();
+        await page.evaluate(() => window.setMapId("ice"));
+        await expect(directory.getByRole("heading", { name: "Outer Icefields", exact: true })).toBeVisible();
+        await expect(ice).toBeVisible();
+        await expect(tiles).toHaveCount(1);
+        assert.equal(new URLSearchParams(paths.at(-1).split("?")[1]).get("cursor"), "");
         await directory.getByRole("button", { name: "Explore somewhere new", exact: true }).click();
         await expect(directory.getByRole("textbox", { name: "New location" })).toBeVisible();
         assert.equal(explorations.length, 0, "Opening Explore never starts a request");

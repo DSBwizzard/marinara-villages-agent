@@ -55,7 +55,7 @@ export function PlacesDirectory({
   const owner = lifetime.current;
   const [kind, setKind] = useState<PlaceKind>("all");
   const [filterMap, setFilterMap] = useState("");
-  const [cursor, setCursor] = useState("");
+  const [paging, setPaging] = useState({ view: "", scope: "", cursor: "" });
   const [result, setResult] = useState<{ key: string; page: PlaceDirectory } | null>(null);
   const [error, setError] = useState("");
   const [exploreError, setExploreError] = useState("");
@@ -70,12 +70,14 @@ export function PlacesDirectory({
   const searchRef = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [phoneView, setPhoneView] = useState<"venues" | "other" | "find" | "explore">("venues");
-  const browsePosition = useRef<{ cursor: string; top: number } | null>(null);
+  const browsePosition = useRef<{ mapId: string; cursor: string; top: number } | null>(null);
   const view = mobile ? phoneView : "desktop";
   const query = view === "desktop" || view === "find" ? search : "";
-  const scope = view === "desktop" ? filterMap : "";
+  const scope = view === "desktop" ? filterMap : view === "venues" ? mapId : "";
   const category = view === "desktop" ? kind : view === "venues" || view === "other" ? view : "all";
-  const limit = view === "venues" ? "6" : "50";
+  const limit = view === "venues" ? "4" : "50";
+  const cursor = paging.view === view && paging.scope === scope ? paging.cursor : "";
+  const mapName = snapshot.settings.maps.find((map) => map.id === mapId)?.name;
   const key = JSON.stringify([snapshot.worldScope, view, query, scope, category, cursor]);
   const page = result?.key === key ? result.page : null;
   useEffect(() => {
@@ -90,9 +92,9 @@ export function PlacesDirectory({
   }, [active, key, owner]);
   useLayoutEffect(() => {
     if (view !== "venues" || !page || !browsePosition.current) return;
-    scroll.current?.scrollTo({ top: browsePosition.current.top });
+    if (browsePosition.current.mapId === mapId) scroll.current?.scrollTo({ top: browsePosition.current.top });
     browsePosition.current = null;
-  }, [view, page]);
+  }, [view, page, mapId]);
   useEffect(() => {
     if (!active || view === "explore") return;
     let current = true;
@@ -123,13 +125,14 @@ export function PlacesDirectory({
     };
   }, [active, view, query, scope, category, cursor, limit, key, refresh]);
   const firstPage = () => {
-    setCursor("");
+    setPaging({ view, scope, cursor: "" });
     if (scroll.current) scroll.current.scrollTop = 0;
   };
   const enterPhoneView = (next: typeof phoneView) => {
-    if (view === "venues") browsePosition.current = { cursor, top: scroll.current?.scrollTop ?? 0 };
+    if (view === "venues") browsePosition.current = { mapId, cursor, top: scroll.current?.scrollTop ?? 0 };
     setPhoneView(next);
-    setCursor(next === "venues" ? (browsePosition.current?.cursor ?? "") : "");
+    const restore = next === "venues" && browsePosition.current?.mapId === mapId ? browsePosition.current : null;
+    setPaging({ view: next, scope: next === "venues" ? mapId : "", cursor: restore?.cursor ?? "" });
     scroll.current?.scrollTo({ top: 0 });
     requestAnimationFrame(() => {
       if (next !== "find") heading.current?.focus({ preventScroll: true });
@@ -137,7 +140,7 @@ export function PlacesDirectory({
   };
   const turnPage = (value: string | null) => {
     if (value === null) return;
-    setCursor(value);
+    setPaging({ view, scope, cursor: value });
     if (scroll.current) scroll.current.scrollTop = 0;
   };
   const select = async (place: PlaceSummary) => {
@@ -333,9 +336,15 @@ export function PlacesDirectory({
                   ←
                 </button>
               )}
-              <h1 ref={heading} tabIndex={-1}>
-                {view === "explore" ? "Explore somewhere new" : view === "other" ? "Other locations" : "Locations"}
-              </h1>
+              {view === "venues" ? (
+                <StorybookHeading ref={heading} tabIndex={-1}>
+                  Locations
+                </StorybookHeading>
+              ) : (
+                <h1 ref={heading} tabIndex={-1}>
+                  {view === "explore" ? "Explore somewhere new" : "Other locations"}
+                </h1>
+              )}
               {view === "venues" && (
                 <button
                   type="button"
@@ -418,25 +427,26 @@ export function PlacesDirectory({
           </p>
         ) : null}
 
-        {view === "venues" && page?.total === 0 && <p role="status">No Venues yet.</p>}
         {([true, false] as const).map((venue) => {
           if (view === "venues" && !venue) return null;
           const tiles = view === "venues";
           const items = page?.items.filter((place) => place.venue === venue) ?? [];
-          if (!items.length) return null;
+          if (!items.length && !tiles) return null;
+          const label = tiles ? mapName || "Venues" : venue ? "Village Venues" : "Other locations";
           return (
             <section
               className={P + "-locations-group"}
               key={String(venue)}
-              aria-label={venue ? "Village Venues" : "Other locations"}
+              aria-label={label}
               data-tiles={tiles || undefined}
             >
               {(view === "desktop" || tiles) && (
                 <header>
-                  <h2>{venue ? "Village Venues" : "Other locations"}</h2>
+                  <h2>{label}</h2>
                   {!mobile && <small>A–Z</small>}
                 </header>
               )}
+              {tiles && page?.total === 0 && <p role="status">No Venues here yet.</p>}
               <ul>
                 {items.map((place) => (
                   <li key={place.id}>
@@ -472,6 +482,7 @@ export function PlacesDirectory({
           );
         })}
 
+        {mobile && pageControls && <footer className={P + "-locations-pagination"}>{pageControls}</footer>}
         {view === "venues" && (
           <div className={P + "-locations-links"}>
             <button type="button" onClick={() => enterPhoneView("other")}>
@@ -482,7 +493,6 @@ export function PlacesDirectory({
             </button>
           </div>
         )}
-        {mobile && pageControls && <footer className={P + "-locations-pagination"}>{pageControls}</footer>}
       </div>
       {mobile && inScene && view !== "find" && (
         <button type="button" className={P + "-locations-scene-return"} onClick={onReturnToScene}>

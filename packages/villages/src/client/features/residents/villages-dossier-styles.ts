@@ -1,4 +1,5 @@
 import handwriting from "./art/kalam.js";
+import { STORYBOOK_VILLAGER_CARD } from "../../shared/storybook-colors.js";
 
 const P = "marinara-capability-villages";
 
@@ -136,7 +137,7 @@ export const DOSSIER_STYLES = `
 .${P}-directory-root .${P}-directory-search input[type="search"]:focus-visible{outline-offset:-3px}
 .${P}-directory-reading{min-height:0;overflow:hidden;flex:1;container-type:size}
 .${P}-directory-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:16px;height:100%;max-height:calc(100cqw + 98px);padding:3px}
-.${P}-directory-root .${P}-directory-card{--name-height:50px;--name-gap:4px;position:relative;display:grid;grid-template-rows:minmax(0,1fr) var(--name-height);align-items:center;gap:var(--name-gap);min-width:0;min-height:0;width:100%;padding:10px 10px 5px;border:1px solid var(--menu-card-line,#a39b8470);border-radius:12px;background:var(--menu-card,#969b7eb0);box-shadow:none;text-align:left;color:var(--dossier-ink,#f0dfbc);container-type:size}
+.${P}-directory-root .${P}-directory-card{--name-height:50px;--name-gap:4px;position:relative;display:grid;grid-template-rows:minmax(0,1fr) var(--name-height);align-items:center;gap:var(--name-gap);min-width:0;min-height:0;width:100%;padding:10px 10px 5px;border:1px solid var(--menu-card-line,#a39b8470);border-radius:12px;background:${STORYBOOK_VILLAGER_CARD};box-shadow:none;text-align:left;color:var(--dossier-ink,#f0dfbc);container-type:size}
 .${P}-directory-root .${P}-directory-card[aria-pressed="true"]{background:var(--menu-card-selected,#b97980bf);border-color:var(--menu-tab-line,#e5a49e)}
 .${P}-directory-card .${P}-avatar{--portrait-size:min(100cqw,calc(100cqh - var(--name-height) - var(--name-gap)));width:var(--portrait-size);height:var(--portrait-size);justify-self:center;max-width:none;border:0;border-radius:5px;background:var(--menu-avatar,#514157);color:var(--menu-avatar-ink,inherit);font-size:44px;overflow:hidden}
 .${P}-directory-card .${P}-avatar img{width:100%;height:100%;object-fit:cover}
