@@ -253,6 +253,7 @@ export function narrationContinuityContext(
       ),
     ),
     state.worldPlaces.npcs,
+    state.continuity,
   );
   // Required entries have no heuristic token ceiling; the Engine must fit them intact before purchase.
   const capacity = Buffer.byteLength(JSON.stringify(state.continuity)) * 2 + 1024;

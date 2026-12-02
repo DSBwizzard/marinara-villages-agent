@@ -407,6 +407,16 @@ export function hasMotiveHead(collection: ContinuityCollection, record?: Continu
   return kind === "motivation" || kind === "desire";
 }
 
+export function isNpcMotiveFacet(collection: ContinuityCollection, parentId?: string) {
+  return (
+    !!parentId &&
+    hasMotiveHead(
+      collection,
+      collection.records.find((r) => r.id === parentId),
+    )
+  );
+}
+
 export function witnessedMemoryText(sources: ContinuityEvidence[]) {
   return sources
     .filter((source) => ["speech", "written", "observation", "native"].includes(source.kind))

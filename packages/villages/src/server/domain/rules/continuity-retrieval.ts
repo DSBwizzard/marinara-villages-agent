@@ -10,6 +10,7 @@ import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import {
   continuityHolderKey,
   continuityGuidesHolder,
+  isNpcMotiveFacet,
   npcMemoryClass,
   witnessedMemoryText,
   continuityProtectionUnits,
@@ -196,7 +197,11 @@ function actorEntry(view: ContinuityView, identity: (id: string) => { incarnatio
 }
 
 /** Keep canonical knowledge proofs for eligible accounts and withhold an unsupported historical summary and its facets. */
-export function eligibleActorRecall(views: ContinuityView[], npcs: Readonly<Record<string, unknown>>) {
+export function eligibleActorRecall(
+  views: ContinuityView[],
+  npcs: Readonly<Record<string, unknown>>,
+  collection: ContinuityCollection,
+) {
   const withheld = new Set<string>();
   for (const { owner, holder, version, repaired, id } of views)
     if (
@@ -204,10 +209,11 @@ export function eligibleActorRecall(views: ContinuityView[], npcs: Readonly<Reco
       owner &&
       owner.id !== holder.id &&
       Object.hasOwn(npcs, owner.id) &&
-      (version.class === "desire" || version.class === "motivation") &&
       !repaired &&
       !version.administrative &&
-      witnessedMemoryText(version.sources) !== version.text
+      (isNpcMotiveFacet(collection, version.parentId) ||
+        ((version.class === "desire" || version.class === "motivation") &&
+          witnessedMemoryText(version.sources) !== version.text))
     )
       withheld.add(JSON.stringify([continuityHolderKey(holder), id]));
   if (!withheld.size) return views;

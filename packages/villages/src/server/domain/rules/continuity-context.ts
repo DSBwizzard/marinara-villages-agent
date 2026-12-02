@@ -65,6 +65,7 @@ export function captureContinuityContext(
         ),
       ),
       state.worldPlaces.npcs,
+      state.continuity,
     ),
     selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
       views,

@@ -15,6 +15,7 @@ import { continuityActor, relationshipActors } from "./continuity-actors.js";
 import { cardCharacters, findCardCharacter, knownCardCharacters } from "./visitors.js";
 import {
   actorContinuityEvidence,
+  isNpcMotiveFacet,
   npcMemoryClass,
   witnessedMemoryText,
   continuityHolderKey,
@@ -201,6 +202,15 @@ function projections(
       sources: protection?.repair ? [] : original.sources.map((source) => actorContinuityEvidence(source, holder.id)),
     };
     const npcOwner = !!record.owner && Object.hasOwn(state.worldPlaces.npcs, record.owner.id);
+    if (
+      !inspection &&
+      npcOwner &&
+      record.owner?.id !== holder.id &&
+      !protection?.repair &&
+      !version.administrative &&
+      isNpcMotiveFacet(state.continuity, version.parentId)
+    )
+      return [];
     const kind = npcMemoryClass(version.class, npcOwner, record.owner?.id === holder.id);
     const witnessed =
       npcOwner && kind === "experience" && kind !== version.class && !protection?.repair && !version.administrative;
