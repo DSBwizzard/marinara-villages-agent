@@ -241,7 +241,11 @@ await runCase("scene-text/inline-aside", () => {
   );
   assert(decision.value);
   assert.equal((decision.value.segments as { text: string }[])[0].text, "The shop light flickers.\n\n" + sign);
-  assert.deepEqual(decision.value.visit, { segment: "beat-2", option: 1, escort: false });
+  const grant = (decision.value.commands as { at: string; decision: { visitor: string }; zone: string }[]).find(
+    (row) => row.at === "beat-2",
+  );
+  assert.equal(grant?.decision.visitor, "player");
+  assert.equal(grant.zone, "common");
   assert.equal(currentDecision('Narration: The room is still.\nStranger: "Come in."').value, null);
   for (const tail of ["\u200BPrivate: A concealed label.", '\u2060"Spoken in secret."', "\u200B[absent]: A voice."]) {
     assert.equal(currentDecision("Narration: The room is still.\n" + tail).value, null);
@@ -454,7 +458,7 @@ await runCase("scene-text/header-format", () => {
       const [command] = reply.commands as { at: string; source: unknown }[];
       assert.equal(command.at, beats[1].id);
       assert.deepEqual(command.source, [{ segment: beats[1].id }]);
-    } else assert.equal((reply.visit as { segment: string }).segment, beats[1].id);
+    } else assert.equal((reply.commands as { at: string }[])[0].at, beats[1].id);
   }
   const aloud = "“‘I’ll walk.’ Those were his words. ‘Go on ahead.’”";
   const [report] = parse("[reserved]: " + aloud).value!.segments as { text: string; localPassage?: boolean }[];

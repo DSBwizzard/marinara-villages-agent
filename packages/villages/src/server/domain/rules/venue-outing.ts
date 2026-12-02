@@ -79,11 +79,41 @@ export function playerOuting(
           ? "Their schedule changed"
           : !outingRoute(state, scene.placeId, scene.zoneId!, destination, row.actorId, at, scene)
             ? "They cannot take this route"
-            : undefined;
+            : !outingCapacity(presence, destination, [row.actorId])
+              ? "The Entrance is full"
+              : undefined;
       return [{ id: row.actorId, name: person.cardSnapshot.name, available: !reason, ...(reason && { reason }) }];
     });
   const allowed = outingRoute(state, scene.placeId, scene.zoneId!, destination, "player", at, scene);
   const available = companions.filter((row) => row.available).map((row) => row.id);
   const maxCompanions = Math.min(available.length, outingCapacity(presence, destination, available));
   return { allowed, companions, maxCompanions };
+}
+
+/** Named company already promised for this destination counts toward the party that must fit. */
+export function outingPartyFits(
+  presence: ReturnType<typeof outingPresence>,
+  destination: string,
+  committed: string[],
+  actor: string,
+) {
+  const party = [...new Set([...committed, actor])];
+  return party.length <= outingCapacity(presence, destination, party);
+}
+export function committedOutingParty(
+  state: VillageState,
+  scene: VenueScene,
+  destination: string,
+  at: Date,
+  presence: ReturnType<typeof outingPresence>,
+) {
+  if (
+    !scene.movementAgreements?.some(
+      (row) => row.following && (row.outingVenue === destination || row.outingVenue === "*"),
+    )
+  )
+    return [];
+  return playerOuting(state, scene, destination, at, presence)
+    .companions.filter((row) => row.available)
+    .map((row) => row.id);
 }

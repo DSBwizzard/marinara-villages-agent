@@ -1,4 +1,4 @@
-// Test cases: scene-travel/prepared-place, scene-travel/unprepared-place, scene-travel/invitation, scene-travel/revoked, scene-travel/restore, scene-travel/prose-only, scene-travel/group-visit, scene-travel/overheard, scene-travel/boundary, scene-travel/open-park-boundary, scene-travel/trespass, scene-travel/crossing-rejected, scene-travel/departure-rejected, scene-travel/resident-crossing, scene-travel/resident-departure, scene-travel/follow-after-move, scene-travel/local-permission, scene-travel/doorway-after-hours, scene-travel/mixed-speech-actions, scene-travel/permission-across-doorway, scene-travel/adjacent-arrival, scene-travel/reading-steps
+// Test cases: scene-travel/prepared-place, scene-travel/unprepared-place, scene-travel/invitation, scene-travel/revoked, scene-travel/restore, scene-travel/prose-only, scene-travel/group-visit, scene-travel/overheard, scene-travel/boundary, scene-travel/open-park-boundary, scene-travel/trespass, scene-travel/crossing-rejected, scene-travel/departure-rejected, scene-travel/resident-crossing, scene-travel/resident-departure, scene-travel/follow-after-move, scene-travel/local-permission, scene-travel/doorway-after-hours, scene-travel/mixed-speech-actions, scene-travel/permission-across-doorway, scene-travel/adjacent-arrival, scene-travel/reading-steps, scene-travel/multiple-invitations
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import { scenePromptPacket } from "./fixtures/villages-scene-writing.fixture.js";
 import { sceneLocationContext } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
@@ -52,6 +52,7 @@ const localCrossings = {
 
 for (const scenario of [
   "invitation",
+  "multiple-invitations",
   "prepared-place",
   "unprepared-place",
   "revoked",
@@ -158,6 +159,11 @@ for (const scenario of [
           for (const zone of hotel.zones!)
             initializeRoomContinuity(world, hotel.id, zone.id, zone.description, "saved-place", now);
         } else world.venues.push(hotel);
+        if (scenario === "multiple-invitations") {
+          const inn = structuredClone(hotel);
+          Object.assign(inn, { id: "inn", name: "The Inn" });
+          world.venues.push(inn);
+        }
       },
       configureScene(scene) {
         if (location) scene.placeName = location.venue;
@@ -181,6 +187,34 @@ for (const scenario of [
     const waitInKitchen = "I hold out a plate.";
     const ellaArrivalLine = "Point me at the knife and I’ll slice the cake.";
     host.model.chatComplete = async (messages) => {
+      if (scenario === "multiple-invitations") {
+        calls++;
+        const packet = messages.map((row) => row.content).join("\n");
+        const entries = packet.match(/Visit invitations available in this Scene: (\[[^\n]+)\n/u);
+        assert(entries);
+        const choices = JSON.parse(entries[1]) as {
+          venueId: string;
+          zoneId: string;
+          actorId: string;
+          header: string;
+        }[];
+        const grant = (venueId: string) => {
+          const option = choices.find(
+            (row) => row.venueId === venueId && row.zoneId === "room" && row.actorId === "mara",
+          );
+          assert(option);
+          return option.header;
+        };
+        return {
+          content:
+            grant("hotel") +
+            ": My room at the Willow is yours to use.\n" +
+            grant("inn") +
+            ": You can use the one at the inn, too.",
+          finishReason: "stop",
+          usage: { inputTokens: 10, outputTokens: 10 },
+        };
+      }
       if (messages[0].content.startsWith('Return only {"classes"')) {
         classifications++;
         return { content: JSON.stringify({}), finishReason: "stop" };
@@ -590,6 +624,35 @@ for (const scenario of [
         assert.equal(calls, 1);
         return;
       }
+      if (scenario === "multiple-invitations") {
+        const offered = [source.travel, ...source.travel.alternatives];
+        assert.deepEqual(offered.map((row) => row.label).sort(), ["The Inn", "Willow Hotel"]);
+        const chosen = offered.find((row) => row.label === "Willow Hotel");
+        assert(chosen && chosen.id !== source.travel.id, "select the earlier invitation");
+        const entered = await host.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms",
+          payload: {
+            expectedSceneRevision: source.sceneRevision,
+            travel: { sourceId: source.id, offerId: chosen.id },
+          },
+        });
+        assert.equal(entered.statusCode, 200, entered.body);
+        const arrived = entered.json().session;
+        assert.deepEqual([arrived.placeId, arrived.zoneId], ["hotel", "room"]);
+        const world = await createVillageRepository(() => host.documents as never).readAuthority();
+        assert.equal(findLocation(world, "hotel")!.access!.permissions[0].sceneId, arrived.id);
+        assert.equal(findLocation(world, "inn")!.access!.permissions[0].sceneId, null);
+        assert.equal(calls, 1);
+        return;
+      }
+      if (scenario === "unprepared-place") {
+        assert.equal(source.travel, undefined);
+        const world = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+        assert.equal(findLocation(world, "hotel")!.access!.permissions.length, 1, "the future invitation survives");
+        assert.equal(calls, 1);
+        return;
+      }
       assert.equal(source.travel?.label, "Willow Hotel");
       if (scenario === "group-visit") assert.deepEqual(source.activeIds, ["mara"]);
       assert.deepEqual(Object.keys(source.travel).sort(), ["id", "label"]);
@@ -620,6 +683,7 @@ for (const scenario of [
         assert.equal(refused.statusCode, 409, refused.body);
         assert.equal((await getActive()).json().session.id, source.id);
         assert.equal(host.scene().status, "active");
+        assert.equal((await getActive()).json().session.travel, undefined);
         assert.equal(calls, 1);
         return;
       }
@@ -637,15 +701,6 @@ for (const scenario of [
         assert.equal(interrupted.statusCode, 500, interrupted.body);
       }
       const response = await travel();
-      if (scenario === "unprepared-place") {
-        assert.equal(response.statusCode, 409, response.body);
-        assert.equal(classifications, 0, "An unprepared invitation is refused before any preparation request");
-        assert.equal(calls, 1);
-        assert.equal((await getActive()).json().session.id, source.id);
-        const world = await repository.readAuthority({ memories: true });
-        assert.equal(findLocation(world, "hotel")!.access!.permissions.length, 1, "The invitation is retained");
-        return;
-      }
       assert.equal(response.statusCode, 200, response.body);
       const arrived = response.json().session;
       assert.notEqual(arrived.id, source.id);

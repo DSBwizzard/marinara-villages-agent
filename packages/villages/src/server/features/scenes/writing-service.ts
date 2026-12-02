@@ -75,7 +75,14 @@ import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
 import { completionFailure } from "../../domain/rules/work-failure.js";
 import { zoneEventHearingContext, zoneEventScene } from "../../domain/rules/zone-events.js";
 import { contactNeighbors, contactPosition, hearsPlayerSpeech } from "../../domain/rules/venue-contact.js";
-import { outingAvailable, outingRoute } from "../../domain/rules/venue-outing.js";
+import {
+  committedOutingParty,
+  outingPartyFits,
+  outingAvailable,
+  outingCapacity,
+  outingPresence,
+  outingRoute,
+} from "../../domain/rules/venue-outing.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
 import { capturedSceneCalendar } from "../../domain/rules/scene-calendar.js";
 import { decodeTaggedSceneReply, TAGGED_SCENE_FORMAT } from "../../domain/rules/tagged-scene-reply.js";
@@ -325,9 +332,13 @@ export function createSceneWriting({
     const presentWorkManager = localAccess?.authorities.some(
       (actor) => actor.venuePolicy && selectedIds.includes(actor.actorId),
     );
-    const canProposeWork =
-      localAccess &&
-      (presentWorkManager || village.villagers.some((resident) => selectedIds.includes(resident.characterId)));
+    const workSpeakers = village.venues.some((place) => place.id === scene.placeId)
+      ? (localAccess?.authorities.filter(
+          ({ actorId, venuePolicy }) =>
+            selectedIds.includes(actorId) &&
+            (venuePolicy || village.villagers.some((row) => row.characterId === actorId)),
+        ) ?? [])
+      : [];
     const localVisitZones = (sceneLayoutVenue(venue, scene).zones ?? [])
       .filter(
         (zone) =>
@@ -341,7 +352,9 @@ export function createSceneWriting({
     const offerSpeechActions = tagged && residentMovesInReply && !context.codeRequestedMemory;
     const visitOptions =
       residentMovesInReply && (!tagged || offerSpeechActions)
-        ? sceneVisitOptions(access, scene.placeId, selectedIds, localVisitZones, calendar, venue)
+        ? sceneVisitOptions(access, scene.placeId, selectedIds, localVisitZones, calendar, (id) =>
+            findLocation(village, id),
+          )
         : [];
     const canInviteForVisit = visitOptions.length > 0;
     let spoken = 0;
@@ -368,15 +381,31 @@ export function createSceneWriting({
           (id) => contactPosition(scene, id) === scene.zoneId && outingAvailable(village, id, outingAt),
         )
       : [];
-    const outingVenues = eligibleTravelers.length
+    const presence = eligibleTravelers.length ? outingPresence(village, outingAt) : undefined;
+    const outingVenues = presence
       ? village.venues.flatMap((place) => {
           if (place.id === scene.placeId) return [];
           const actors = eligibleTravelers.filter((id) =>
             outingRoute(village, scene.placeId, scene.zoneId!, place.id, id, outingAt, scene),
           );
           const playerRoute = outingRoute(village, scene.placeId, scene.zoneId!, place.id, "player", outingAt, scene);
-          return actors.length >= (playerRoute ? 1 : 2)
-            ? [{ id: place.id, name: place.name, actors, playerRoute }]
+          const seats = outingCapacity(presence, place.id, actors);
+          const capacity = Math.min(actors.length, seats);
+          const committed = playerRoute ? committedOutingParty(village, scene, place.id, outingAt, presence) : [];
+          const playerActors = playerRoute
+            ? actors.filter((id) => outingPartyFits(presence, place.id, committed, id))
+            : [];
+          return capacity >= 2 || playerActors.length
+            ? [
+                {
+                  id: place.id,
+                  name: place.name,
+                  actors,
+                  playerActors,
+                  capacity,
+                  seats: outingCapacity(presence, place.id, [...committed, ...actors]) - committed.length,
+                },
+              ]
             : [];
         })
       : [];
@@ -386,7 +415,7 @@ export function createSceneWriting({
         actorId,
         agrees: true,
         outingVenue: place.id,
-        ...(!place.playerRoute && { residentsOnly: true as const }),
+        ...(!place.playerActors.includes(actorId) && { residentsOnly: true as const }),
       })),
     );
     for (const actorId of new Set(
@@ -400,16 +429,27 @@ export function createSceneWriting({
           ...followingOptions,
         ]
       : [];
-    const numbered = followingOptions.map((option, index) => ({ ...option, number: visitOptions.length + index + 1 }));
+    const numbered = sceneSpeechActions.flatMap((option, index) =>
+      option.kind === "follow" ? [{ ...option, number: index + 1 }] : [],
+    );
     const venueSpeakers = [...new Set(venueFollowing.map((option) => option.actorId))];
     const venueChoice = (actorId: string, venueId: string) =>
       numbered.find((row) => row.actorId === actorId && row.outingVenue === venueId)?.number ?? null;
     const venueMenu = {
       speakers: venueSpeakers,
       destinations: outingVenues.map((place) => [
-        place.name + (place.playerRoute ? "" : " (Villagers only)"),
+        place.name + (place.playerActors.length ? "" : " (Villagers only)"),
         ...venueSpeakers.map((actorId) => venueChoice(actorId, place.id)),
       ]),
+      ...(outingVenues.some((v) => v.playerActors.length > v.seats) && {
+        newCompanionLimits: outingVenues.map((v) => Math.max(0, v.seats)),
+      }),
+      ...(numbered.some((option) => option.residentsOnly) && {
+        tripOnly: numbered.filter((option) => option.residentsOnly).map((option) => option.number),
+      }),
+      ...(outingVenues.some((v) => v.capacity >= 2) && {
+        groupLimits: outingVenues.map((v) => (v.capacity >= 2 ? v.capacity : 0)),
+      }),
       multiStop: venueSpeakers.map((actorId) => venueChoice(actorId, "*")),
     };
     const followingBySpeaker = Map.groupBy(
@@ -479,6 +519,10 @@ export function createSceneWriting({
     const { agendaOptions, activities, ...agendaFacts } = agenda;
     const agendaSpeakers = cast.filter(({ characterId }) => Object.hasOwn(agenda.available ?? {}, characterId));
     const agendaDestinations = agendaVenues.flatMap(({ name, zones }) => zones.map((zone) => [name, zone.name]));
+    const bookableSpeakers = agendaSpeakers.filter(({ characterId }) =>
+      Object.values(agenda.available?.[characterId] ?? {}).some((ranges) => ranges.length > 0),
+    );
+    const canOfferAppointment = bookableSpeakers.length > 0 && agendaDestinations.length > 0;
     const agendaContext = "agenda-context";
     const location = sceneLocationContext(scene, venue, selectedIds, activities, authority, requestTime);
     const otherPeople = worldCharacterReferences(village, {
@@ -533,8 +577,8 @@ export function createSceneWriting({
           : "",
       ]),
       metadata: blocksFor([
-        outingVenues.length
-          ? "Use the same numbered following menu for local and cross-Venue company. Choose the named Venue for a trip there. Use the multi-stop choice only for explicit open-ended company. A Villager-only group uses each traveling Villager’s own named Venue option: [resident-id] [trip N]: their deciding words. All choose the same Venue. They can finish with departure narration. Future meetings use the calendar."
+        outingVenues.some((v) => v.capacity >= 2)
+          ? "For a trip without the player, groupLimits lists the maximum group size for each destination row in order. Choose at least two travelers and stay within that limit. Each traveler speaks on their own [resident-id] [trip N] line using their number for the same Venue. Departure narration may follow."
           : "",
         scene.visitorIntroduction ? "Public Village name: " + JSON.stringify(village.name) : "",
         scene.contactGeneration?.instruction ?? "",
@@ -592,11 +636,8 @@ export function createSceneWriting({
         canInviteForVisit && !tagged
           ? 'Entry needs a spoken invitation and "visit":{"option":1,"segment":2,"escort":false}. Use the speaker’s option and dialogue position. A group invite counts if it includes the player. Omit tentative or unmet terms. afterHours means admission despite the schedule. Escort only if offered. Leave movement to the player.'
           : "",
-        sceneSpeechActions.length
-          ? "Use [grant-entry N]: to grant entry now or [follow N]: for the travel choice naming the actual Venue or Zone. Write the resident’s deciding words as one uninterrupted utterance on that header. Put gestures on their own Narration line and further speech on its own speaker line. An unmet condition stays ordinary dialogue. Leave movement to the player." +
-            (canInviteForVisit
-              ? " Use [grant-entry N escort]: when the grant includes an escort. A group invitation must include the player."
-              : "")
+        canInviteForVisit && tagged
+          ? "Use [grant-entry N]: for the listed player's visit, or [grant-entry N escort]: when the speaker accompanies the player. A group invitation must include the player. The grant covers only this Zone. Move still checks the route and any escort. An unmet condition stays ordinary dialogue."
           : "",
         residentMovesInReply && hasCrossing && (!tagged || !context.codeRequestedMemory)
           ? tagged
@@ -683,9 +724,22 @@ export function createSceneWriting({
           !tagged && canInviteForVisit
             ? "Visit invitations available in this Scene: " + JSON.stringify(visitOptions)
             : "",
+          tagged &&
+          access.some((scope) =>
+            scope.authorities.some((row) => selectedIds.includes(row.actorId) && row.workOffers.length),
+          )
+            ? 'The speaker may decide their listed pending Work offer on their own marked speech, with access.decide, zone:null and access-management {action:"work-decide",offerId,accept:true|false}. The player decides in Work. Changed terms require fresh approvals.'
+            : "",
           (nativeCommands || tagged) && !requestedMemory && housing ? NARRATION_HOUSING_COMMANDS : "",
-          tagged && canProposeWork && !requestedMemory
-            ? 'To propose a Work shift for a current Villager, choose the terms first. Use one line: [resident-id] [work]: {"characterId":"worker-villager-id","activity":"Serve customers","zoneId":"supplied-zone","accessZoneIds":["supplied-zone"],"days":["Friday"],"startMinute":420,"endMinute":600' +
+          tagged && workSpeakers.length > 0 && !requestedMemory
+            ? "Work proposers " +
+              JSON.stringify(
+                workSpeakers.map(({ actorId, venuePolicy }) => [
+                  actorId,
+                  venuePolicy ? "any listed worker" : "self only",
+                ]),
+              ) +
+              '. Use the proposer\u2019s own [id] [work] line with the exact terms: {"characterId":"worker-villager-id","activity":"Serve customers","zoneId":"supplied-zone","accessZoneIds":["supplied-zone"],"days":["Friday"],"startMinute":420,"endMinute":600' +
               (decisionBeats ? ',"line":"<the resident’s natural words consistent with those terms>"' : "") +
               "}. Include the work Zone and every Zone on the route from Entrance. The game supplies the Work control. Work cannot hire or pay the player. A resident can discuss helping or offer a one-time joint appointment in the Agenda." +
               (presentWorkManager
@@ -764,7 +818,7 @@ export function createSceneWriting({
           ? [
               {
                 evidenceId: "native-access",
-                text: narrationAccessPrompt(access, scene.placeId, localVisitZones, !tagged && !nativeCommands),
+                text: narrationAccessPrompt(access, scene.placeId, localVisitZones, tagged || !nativeCommands),
               },
             ]
           : []),
@@ -778,7 +832,7 @@ export function createSceneWriting({
                 text: [
                   ...(agenda.available
                     ? [
-                        "Only these speakers can disclose an Agenda or offer an appointment: " +
+                        "Only these speakers can disclose an Agenda: " +
                           agendaSpeakers.map(({ characterId, name }) => `${name} [${characterId}]`).join(", ") +
                           ". Each uses their own available ranges by local date. An empty day has no flexible time. A booking must fit wholly inside one range.",
                         '[resident-id] [agenda]: {"available":{"date":"YYYY-MM-DD","startMinute":720,"endMinute":1020},"line":"<the resident’s own words sharing this window>"} records the part of the available range the resident actually shares. Use this form for availability even when it falls inside a numbered activity. Give the time once, on this line, with the exact date and range you chose. Include protection when required.',
@@ -794,10 +848,12 @@ export function createSceneWriting({
                           : 'Agenda discovery: information keep for:["player"],about:[actorId],agenda:{actorId,kind:"told",time:{date,startMinute,endMinute,venueId,zoneId?}}. Copy the supplied slot and cite the villager’s words sharing it with the player. Omit text and any separate recap of the slot.',
                       ]
                     : []),
-                  ...(agendaVenues.length
+                  ...(canOfferAppointment
                     ? [
                         tagged
-                          ? 'For a resident’s definite appointment offer, choose the terms first. Use one line: [resident-id] [appointment]: {"activity":"Walk together","time":{"date":"YYYY-MM-DD","startMinute":960,"endMinute":990,"destination":1}' +
+                          ? "Appointment speakers: " +
+                            bookableSpeakers.map(({ characterId }) => characterId).join(", ") +
+                            '. Choose the terms first. Use one line: [resident-id] [appointment]: {"activity":"Walk together","time":{"date":"YYYY-MM-DD","startMinute":960,"endMinute":990,"destination":1}' +
                             (decisionBeats
                               ? ',"line":"<the resident’s natural words consistent with those terms>"'
                               : "") +
@@ -898,17 +954,15 @@ export function createSceneWriting({
                   ". They are inside from this beat onward. If they stay on their own side of the doorway, use audible speech or surroundings instead. "
                 : "") +
               "Put each lasting change on its own tag line." +
-              (decisionBeats && agendaSpeakers.length
-                ? " For a new calendar disclosure or offer, add [agenda] or [appointment] before the colon on its owner's speech header, for example [" +
-                  agendaSpeakers[0].characterId +
-                  "] [appointment]: followed by the terms and line. An existing confirmed date can be mentioned in ordinary speech. Future plans with supporting NPCs stay informal."
+              (decisionBeats && canOfferAppointment
+                ? " For a new offer, use the owner's [appointment] header with the terms and line. An existing confirmed date can be mentioned in ordinary speech. Future plans with supporting NPCs stay informal."
                 : "") +
               (canInviteForVisit
                 ? "\nVisit invitations available in this Scene: " +
                   JSON.stringify(
                     visitOptions.map((option) => ({
                       ...option,
-                      grants: "player entry",
+                      grants: "player permission for this Zone",
                       header: `[grant-entry ${option.option}]`,
                     })),
                   )
@@ -917,14 +971,12 @@ export function createSceneWriting({
                 ? "\nFollowing decisions available in this Scene, grouped by speaker as [number, decision]: " +
                   JSON.stringify(followingMenu) +
                   (outingVenues.length
-                    ? "\nVenue company choices from the same menu. Each destination row gives the Venue followed by its option numbers in speakers order. Null means unavailable. MultiStop uses the same order: " +
+                    ? "\nVenue company choices from the same menu. Each destination row gives the Venue followed by its option numbers in speakers order. Null means unavailable. MultiStop uses the same speaker order. When present, newCompanionLimits caps new companions per destination row and tripOnly numbers are for trips without the player: " +
                       JSON.stringify(venueMenu)
                     : "")
                 : "") +
-              (sceneSpeechActions.length
-                ? "\nFor player company, use the number naming the requested destination. Generic local following ends at this Venue. When a resident goes on their own while the player stays, attach their movement command to the crossing beat. " +
-                  "On [grant-entry N]: or [follow N]: write only the resident’s own deciding utterance. Give any gesture or later remark its own line. Following grants no access." +
-                  " For an ordinary company decision communicated silently, use [follow N gesture]: followed by the named resident's own visible gesture. The player must see it. Use spoken consent for trespass."
+              (followingOptions.length
+                ? "\nFor player company use [follow N]: with the resident's own deciding words. For silent ordinary agreement use [follow N gesture]: with that resident's visible gesture. Trespass requires spoken consent. Local company ends at this Venue. Choose a named destination for Venue travel, or multiStop for explicit open-ended company. Following grants no access. Leave the crossing to Move."
                 : "")
             : 'Return "segments" and any "keep" or "commands" in one JSON object.'),
     );

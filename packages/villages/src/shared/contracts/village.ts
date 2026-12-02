@@ -741,7 +741,7 @@ export type SceneView = {
   playback: Omit<import("./scene-playback.js").ScenePlaybackWindow, "lines" | "participants">;
   latestTurn?: { id: string; at: string; published: boolean };
   retryStart?: Pick<import("./scene-playback.js").ScenePlaybackMoment, "id" | "index" | "anchorCursor">;
-  travel?: { id: string; label: string };
+  travel?: { id: string; label: string; alternatives?: { id: string; label: string }[] };
 };
 
 export type RoomRecordEvent = {

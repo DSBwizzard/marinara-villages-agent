@@ -1,3 +1,5 @@
+import { usableSceneVisit } from "../../domain/rules/scene-visit-speech.js";
+import { villageNow } from "../../adapters/time/clock-gate.js";
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
 import { z } from "zod";
 import type { SceneHistoryPage } from "../../../shared/contracts/scene-history.js";
@@ -8,7 +10,12 @@ import {
   type ScenePlaybackMoment,
 } from "../../../shared/contracts/scene-playback.js";
 import type { VenueScene } from "../../domain/models/scene-model.js";
-import { publicSceneAuthority, publicSceneLiveReply, sceneTurnPublished } from "../../domain/rules/scene-public.js";
+import {
+  publicSceneAuthority,
+  publicSceneLiveReply,
+  sceneTravelOffers,
+  sceneTurnPublished,
+} from "../../domain/rules/scene-public.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
 import { sceneLineCorrections } from "../../domain/rules/scene-line-repair.js";
 import { operationSummary } from "../../adapters/operations/operation-context.js";
@@ -255,8 +262,9 @@ export function createSceneQueryService({ readSession, readVillageState, village
       return !captured || captured.name !== name || captured.label !== name;
     });
     const positions = new Map(stale.length ? scene.lines.map((line, index) => [line.id, index]) : []);
-    if (stale.length) {
-      const world = await readVillageState({ memories: true });
+    const visits = sceneTravelOffers(scene);
+    const world = stale.length || visits.length ? await readVillageState({ memories: true }) : undefined;
+    if (stale.length && world) {
       if (villageWorldScope(world) === owner.scope)
         for (const person of stale) {
           const npc = findNpc(world, person.characterId);
@@ -285,8 +293,19 @@ export function createSceneQueryService({ readSession, readVillageState, village
             : line;
         })
       : reply.lines;
+    const visitTime = villageNow();
+    const attendance = new Map<
+      string,
+      ReturnType<typeof import("../../domain/rules/scene-attendance.js").captureSceneAttendance>
+    >();
     return {
-      ...publicSceneAuthority(scene, describeSceneReplyValidation),
+      ...publicSceneAuthority(
+        scene,
+        describeSceneReplyValidation,
+        world && villageWorldScope(world) === owner.scope
+          ? visits.filter((event) => usableSceneVisit(world, scene, event, visitTime, attendance))
+          : [],
+      ),
       ...(active ? { liveReplyId: reply.id } : {}),
       lines: active ? currentLines : lines,
       playback,

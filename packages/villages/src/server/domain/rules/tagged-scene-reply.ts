@@ -15,7 +15,7 @@ import { parseSceneObject } from "./scene-json-syntax.js";
 import { sceneReplyLines } from "./scene-reply-lines.js";
 import { MODEL_JSON_MAX_CHARACTERS, modelJsonWithinBounds } from "./json-reply.js";
 import { bindSceneSourcePositions } from "./narration-sources.js";
-import { isPlayerVisitInvitation } from "./scene-visit-speech.js";
+import { isPlayerVisitInvitation, numberedVisitCommand } from "./scene-visit-speech.js";
 import type { NarrationReadset } from "../models/narration-model.js";
 import type { SceneReplyIssue } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { contactPosition } from "./venue-contact.js";
@@ -197,6 +197,7 @@ export function decodeTaggedSceneReply(
   const newcomers = new Map<string, string>();
   const arrivalZones = new Map<string, string>();
   const ids = new Set(["scene-visit"]);
+  const granted = new Set<number>();
   const positions: string[] = [];
   const segments: Beat[] = [],
     keep: Record<string, unknown>[] = [],
@@ -424,7 +425,7 @@ export function decodeTaggedSceneReply(
       (reserved === "action" ||
         narration === "!" ||
         speaker?.startsWith("!") ||
-        meta.some((tag) => ["agenda", "appointment", "work", "introduce"].includes(tag)));
+        meta.some((tag) => ["agenda", "appointment", "work", "introduce", "trip"].includes(tag.split(" ", 1)[0])));
     if (
       authoredDecisions &&
       (reserved === "visit" || (reserved === "command" && (control !== reserved || meta.length)))
@@ -880,7 +881,9 @@ export function decodeTaggedSceneReply(
             (!readset.namedSpeechActions || choice.kind !== "follow" || choice.trespass || meta.length > 0)) ||
           commands.length + Number(!!visit) >= 16 ||
           (choice.kind === "visit"
-            ? !!visit || readset.sceneVisitOptions?.[choice.option - 1]?.actorId !== choice.actorId
+            ? granted.has(choice.option) ||
+              (!authoredDecisions && !!visit) ||
+              readset.sceneVisitOptions?.[choice.option - 1]?.actorId !== choice.actorId
             : escort))
       ) {
         if ((choice?.kind === "follow" && choice.outingVenue) || (!choice && readset.outingVenues?.length))
@@ -1093,8 +1096,18 @@ export function decodeTaggedSceneReply(
       }
       if (choice) {
         if (choice.kind === "visit") {
-          visit = { segment: id, option: choice.option, escort };
-          bind(beat, "scene-visit");
+          if (authoredDecisions) {
+            granted.add(choice.option);
+            const option = readset.sceneVisitOptions![choice.option - 1];
+            let effectId = "grant-" + id;
+            while (ids.has(effectId)) effectId += "-";
+            ids.add(effectId);
+            commands.push(numberedVisitCommand(option, readset.source.scene.placeId, effectId, id, escort));
+            bind(beat, effectId);
+          } else {
+            visit = { segment: id, option: choice.option, escort };
+            bind(beat, "scene-visit");
+          }
           if (authoritative && !authoredDecisions) {
             const option = readset.sceneVisitOptions![choice.option - 1];
             beat.text = invitationSpeech(choice.actorId, option.venueId, option.zoneId, !!option.afterHours, escort);

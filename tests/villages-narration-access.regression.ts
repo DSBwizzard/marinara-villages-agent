@@ -75,8 +75,27 @@ await runCase("narration-access/doorway-after-hours", () => {
     [f.actorId],
     [zone.id],
     readset.calendar,
-    venue,
+    (id) => (id === venue.id ? venue : undefined),
   );
+  for (const blocked of ["ban", "closed"]) {
+    const target = structuredClone(venue);
+    if (blocked === "ban")
+      target.access!.bans.push({
+        id: "ban",
+        zoneId: zone.id,
+        visitorId: "player",
+        issuerId: f.actorId,
+        active: true,
+        issuedAt: at,
+        sourceLineIds: [],
+      });
+    else target.zones!.find((room) => room.id === zone.id)!.closed = true;
+    assert(
+      !sceneVisitOptions(readset.access, venue.id, [f.actorId], [zone.id], readset.calendar, (id) =>
+        id === target.id ? target : undefined,
+      ).some((option) => option.venueId === venue.id),
+    );
+  }
   assert(readset.sceneVisitOptions[0]?.afterHours);
   assert.equal(evaluateZoneAccess(venue, zone, "player", { sceneId: scene.id, at: new Date(at) }).allowed, false);
   const raw = {
@@ -723,7 +742,7 @@ await runCase("narration-access/overnight-agreement", () => {
 });
 
 await runCase("narration-access/work-consent", () => {
-  for (const playerWork of [false, true]) {
+  for (const kind of ["manager", "player", "self", "other"]) {
     const compact = fixture(true);
     const { state, cafe, actorId } = compact;
     state.venues.push(cafe.location);
@@ -734,14 +753,31 @@ await runCase("narration-access/work-consent", () => {
       characterId: workerId,
       incarnation: "worker-incarnation",
     });
+    const ownWork = kind === "self" || kind === "other";
+    if (ownWork) {
+      cafe.location.access!.managerIds = ["player"];
+      for (const zone of cafe.location.zones!) {
+        zone.controllerIds = [];
+        if (zone.access) {
+          zone.access.managerIds = ["player"];
+          zone.access.inviterIds = [];
+        }
+      }
+    }
     const captured = {
       ...compact.readset,
-      access: narrationAccessScopes(state, ["player", actorId]),
+      access: narrationAccessScopes(state, ["player", actorId], cafe.id),
       taggedSceneReply: true as const,
       explicitSceneEvidence: true as const,
       decisionBeats: true as const,
     };
-    const worker = playerWork ? "player" : workerId;
+    // A listener may witness the offer without being a writer with authority over it.
+    if (ownWork)
+      captured.source = {
+        ...captured.source,
+        actors: [...captured.source.actors, continuityActor(state, workerId)!],
+      };
+    const worker = kind === "player" ? "player" : kind === "self" ? actorId : workerId;
     const reply =
       `[${actorId}] [work]: ` +
       JSON.stringify({
@@ -755,7 +791,7 @@ await runCase("narration-access/work-consent", () => {
         line: "Would the Monday library shift from nine to five work for you?",
       });
     const decoded = decodeTaggedSceneReply(reply, captured);
-    if (playerWork) {
+    if (kind === "player") {
       assert.equal(decoded.value, null);
       assert.equal(state.venues.find((venue) => venue.id === cafe.id)!.access!.workOffers?.length ?? 0, 0);
       continue;
@@ -767,11 +803,16 @@ await runCase("narration-access/work-consent", () => {
       "compact-work",
       at,
     );
+    if (kind === "other") {
+      assert.equal(result.held, true);
+      assert.equal(state.venues.find((venue) => venue.id === cafe.id)!.access!.workOffers?.length ?? 0, 0);
+      continue;
+    }
     assert(!result.held, JSON.stringify(result.rejected));
     const offers = state.venues.find((venue) => venue.id === cafe.id)!.access!.workOffers ?? [];
     assert.deepEqual(
       offers.map((offer) => offer.characterId),
-      [workerId],
+      [worker],
       JSON.stringify(result.rejected),
     );
     assert.equal(result.episode!.segments[0].content, "Would the Monday library shift from nine to five work for you?");

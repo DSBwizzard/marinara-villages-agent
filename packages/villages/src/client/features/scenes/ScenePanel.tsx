@@ -269,7 +269,7 @@ export function RoomPanel({
   movementPositions?: ZoneLayout;
   movementLighting?: "day" | "night";
   onMovementTarget: (id: string, trespass?: boolean, companions?: string[]) => void;
-  onTravel?: (outing?: { venueId: string; companions: string[] }) => void;
+  onTravel?: (choice: { venueId: string; companions: string[] } | { offerId: string }) => void;
   currentZoneLabel: string;
 }) {
   const retrying = room.operation?.kind === "retry" && room.operation.status === "running";
@@ -277,6 +277,7 @@ export function RoomPanel({
   const [actionsView, setActionsView] = useState<"menu" | "move" | null>(null);
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [dismissedTravelId, setDismissedTravelId] = useState<string>();
+  const [selectedTravelId, setSelectedTravelId] = useState<string>();
   const [errorsOpen, setErrorsOpen] = useState(false);
   const [permissionOpen, setPermissionOpen] = useState(false);
   const permissionId = useId();
@@ -618,6 +619,8 @@ export function RoomPanel({
   const spoken = sceneDraftSpeech(draft, draftComposition);
   const sendLabel = busy ? "Sending" : "Send";
   const travel = room.travel;
+  const visits = travel ? [travel, ...(travel.alternatives ?? [])] : [];
+  const selectedVisit = visits.find((visit) => visit.id === selectedTravelId) ?? travel;
   const submitComposer = () => {
     if (!canSend || !draft.trim()) return;
     setActionsView(null);
@@ -1149,14 +1152,39 @@ export function RoomPanel({
         ) : null}
       </div>
 
-      {canCompose && !turnRecovery && !openMemory && travel && onTravel && dismissedTravelId !== travel.id ? (
+      {canCompose &&
+      !turnRecovery &&
+      !openMemory &&
+      travel &&
+      selectedVisit &&
+      onTravel &&
+      dismissedTravelId !== travel.id ? (
         <div
           className={`${ELEMENT_TAG}-room-star ${ELEMENT_TAG}-scene-travel-card`}
           aria-label="Travel offer"
           role="group"
         >
-          <strong aria-live="polite">{travel.label}</strong>
-          <button type="button" className={`${ELEMENT_TAG}-scene-visit`} disabled={!canSend} onClick={() => onTravel()}>
+          {visits.length > 1 ? (
+            <select
+              aria-label="Choose an invitation"
+              value={selectedVisit.id}
+              onChange={(event) => setSelectedTravelId(event.target.value)}
+            >
+              {visits.map((visit) => (
+                <option key={visit.id} value={visit.id}>
+                  {visit.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <strong aria-live="polite">{travel.label}</strong>
+          )}
+          <button
+            type="button"
+            className={`${ELEMENT_TAG}-scene-visit`}
+            disabled={!canSend}
+            onClick={() => onTravel({ offerId: selectedVisit.id })}
+          >
             Visit <span aria-hidden="true">›</span>
           </button>
           <button type="button" aria-label="Dismiss travel offer" onClick={() => setDismissedTravelId(travel.id)}>

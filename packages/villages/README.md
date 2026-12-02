@@ -128,7 +128,7 @@ Villagers and NPCs can naturally follow you during a Scene, through their own wo
 
 A resident’s invitation to another Venue can show a destination card. Select **Visit** to start a new Scene under the destination’s current access, escort and attendance rules. The invitation handoff generates no goodbye or greeting.
 
-An invitation to a restricted Zone in the current Venue applies for the current Scene. Use **Move** to go there; visitor hours, bans and escort requirements still apply.
+An invitation to a restricted Zone in the current Venue applies for the current Scene. Use **Move** to enter when the route and escort permit it. A usable invitation to another Venue or Place shows **Visit** in the Scene. When the same reply offers several destinations, choose which invitation to use.
 
 **Send** takes place in the Zone shown in the Scene header. Switch between **Say** and **Do** as you type and send the parts together in order. In **Say**, enclose speech in double quotes. Unquoted thoughts guide the GM for this reply. Use single quotes for words you only imagine saying. In **Do**, describe what you try. Residents can remember the outcome they witness. If you describe heading to another Zone, the GM can write up to the crossing. Choose **Move** on the dock to enter a permitted Zone. A pending spontaneous opening can play when you arrive. Villagers can cross Zones or leave on their own in a GM reply. **Conclude** archives the Scene without a generated reply. Send any farewell as an ordinary turn before concluding.
 

@@ -1,4 +1,5 @@
-// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory
+// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory, weekly-agenda/no-bookable-window
+import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -947,6 +948,11 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         next.blocks.map(({ activity, source }: { activity: string; source: string }) => [activity, source]),
         [["Look through maps", "agreed"]],
       );
+      const bookedWorld = fixtureVillageState(host.records.get("villages-village").data, host.records);
+      const present = captureSceneAttendance(bookedWorld, "mill", new Date(tomorrow + "T12:30:00Z")).occupants.find(
+        (row) => row.characterId === "mara",
+      );
+      assert.deepEqual([present?.zoneId, present?.doing], ["common", "Look through maps"]);
       const cancelToken = confirmation.json().confirmed[0].token;
       const cancelled = await host.app.inject({
         method: "POST",
@@ -1531,6 +1537,68 @@ await runCase("weekly-agenda/full-memory", async () => {
     } finally {
       await cold.stop();
     }
+  } finally {
+    await host.stop();
+  }
+});
+
+await runCase("weekly-agenda/no-bookable-window", async () => {
+  const host = await packagedSceneServer({
+    configure(world, now) {
+      const fixed = [
+        {
+          startMinute: 0,
+          endMinute: 1440,
+          venueId: "mill",
+          zoneId: "common",
+          activity: "Care for the mill",
+          essential: true,
+        },
+      ];
+      world.villagers[0].agenda = agendaFixture({
+        day: fixed,
+        generatedAt: now,
+        activeDay: {
+          dateKey: now.slice(0, 10),
+          weekday: new Intl.DateTimeFormat("en", { weekday: "long", timeZone: "UTC" }).format(new Date(now)),
+          scheduleInformed: false,
+          blocks: fixed,
+        },
+      });
+    },
+  });
+  let calls = 0;
+  host.model.chatComplete = async (messages) => {
+    calls++;
+    const packet = messages.map(({ content }) => content).join("\n");
+    assert(packet.includes("Care for the mill"));
+    assert(!packet.includes("Appointment speakers:"));
+    assert(!packet.includes("[appointment]:"), "a full calendar keeps its facts without advertising a booking form");
+    return {
+      content: "[mara]: I can show you the machinery while I work.",
+      finishReason: "stop",
+      usage: { inputTokens: 10, outputTokens: 10 },
+    };
+  };
+  try {
+    const current = await host.app.inject("/api/villages/rooms/active");
+    assert.equal(current.statusCode, 200, current.body);
+    const response = await host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/turn",
+      payload: {
+        sessionId: "browser",
+        submissionId: "full-calendar",
+        mode: "chat",
+        ...sceneChatDraft('"Do you have time for a lesson this week?"'),
+        expectedSceneRevision: current.json().session.sceneRevision,
+      },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    const agenda = await host.app.inject("/api/villages/agendas?characterId=mara");
+    assert.equal(agenda.statusCode, 200, agenda.body);
+    assert.equal(agenda.json().pending, undefined);
+    assert.equal(calls, 1);
   } finally {
     await host.stop();
   }

@@ -803,7 +803,7 @@ export function narrationContinuityContext(
       .flatMap((part) => (part.sharedLoreWords ?? []).map((text) => ({ text, evidenceId: part.block.evidenceId! })))
       .filter(({ text }) => text.length <= 4000)
       .slice(-6),
-    access: narrationAccessScopes(captured, ["player", ...writerIds]),
+    access: narrationAccessScopes(captured, ["player", ...writerIds], scene.placeId),
     residence: narrationResidenceContext(captured, ["player", ...writerIds]),
     places: narrationPlaceContext(captured, ["player", ...writerIds]),
     protections,

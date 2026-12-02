@@ -188,7 +188,8 @@ export function prepareNarrationNative(
   const accessBefore = new Map(
     narrationAccessScopes(
       state,
-      readset.source.actors.map((actor) => actor.id),
+      ["player", ...(readset.source.scene.contactGeneration?.actorIds ?? readset.source.scene.activeIds)],
+      scene.placeId,
     ).map((scope) => [scope.venueId, scope]),
   );
   const native: NarrationPublication["native"] = {
@@ -485,7 +486,16 @@ export function prepareNarrationNative(
       );
     if (command.type === "move.decide")
       return {
-        receipt: applyNarrationMovementDecision(candidate, command, readset, context, sources, receiptId, row.segment),
+        receipt: applyNarrationMovementDecision(
+          candidate,
+          command,
+          readset,
+          context,
+          sources,
+          receiptId,
+          row.segment,
+          Object.values(native.receipts),
+        ),
         sources,
         sceneEffect: { contactEndedIds: [] },
       };

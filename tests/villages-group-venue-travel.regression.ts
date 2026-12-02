@@ -1,4 +1,4 @@
-// Test cases: group-venue-travel/player, group-venue-travel/residents, group-venue-travel/recovery, group-venue-travel/identity, group-venue-travel/bystander, group-venue-travel/blocked, group-venue-travel/blocked-header, group-venue-travel/resident-only, group-venue-travel/gesture
+// Test cases: group-venue-travel/player, group-venue-travel/residents, group-venue-travel/recovery, group-venue-travel/identity, group-venue-travel/bystander, group-venue-travel/blocked, group-venue-travel/blocked-header, group-venue-travel/resident-only, group-venue-travel/gesture, group-venue-travel/full, group-venue-travel/fills, group-venue-travel/trip-overflow, group-venue-travel/one-seat
 import assert from "node:assert/strict";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -9,6 +9,7 @@ import { villagePresence } from "../packages/villages/src/server/domain/rules/vi
 import { liveSceneEncounterConflicts } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import { sceneLocationContext } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { fixtureSceneState } from "./helpers/village-storage.fixture.js";
+import { outingPartyFits, type outingPresence } from "../packages/villages/src/server/domain/rules/venue-outing.js";
 import { activeOuting } from "../packages/villages/src/server/domain/rules/outing-presence.js";
 import { followingMovementParty } from "../packages/villages/src/server/domain/rules/resident-movement.js";
 
@@ -22,6 +23,10 @@ for (const scenario of [
   "blocked-header",
   "resident-only",
   "gesture",
+  "full",
+  "fills",
+  "trip-overflow",
+  "one-seat",
 ])
   await runCase("group-venue-travel/" + scenario, async () => {
     const group =
@@ -34,6 +39,14 @@ for (const scenario of [
         Object.assign(leo.cardSnapshot, { id: "leo", name: "Leo" });
         world.villagers.push(leo);
         world.venues.push(venueFixture({ id: "orchard", name: "The Orchard", category: "public" }));
+        if (["full", "fills", "one-seat"].includes(scenario)) {
+          for (let index = 0; index < (scenario === "one-seat" ? 3 : 4); index++) {
+            const actor = structuredClone(leo);
+            Object.assign(actor, { characterId: "bystander-" + index, incarnation: "bystander:" + index });
+            actor.cardSnapshot.id = actor.characterId;
+            world.villagers.push(actor);
+          }
+        }
         if (scenario === "resident-only") {
           const source = world.venues[0],
             common = source.zones!.find((row) => row.id === "common")!,
@@ -57,7 +70,14 @@ for (const scenario of [
           });
         }
       },
-      configureScene(scene) {
+      configureScene(scene, world) {
+        if (["full", "fills", "one-seat"].includes(scenario)) {
+          for (const resident of world.villagers.filter((row) => row.characterId.startsWith("bystander-"))) {
+            resident.agenda = structuredClone(resident.agenda!);
+            for (const block of resident.agenda.activeDay!.blocks)
+              Object.assign(block, { venueId: scenario === "fills" ? "mill" : "orchard", zoneId: "exterior" });
+          }
+        }
         scene.activeIds.push("leo");
         scene.participants.push({ ...scene.participants[0], characterId: "leo", name: "Leo" });
         scene.sceneAttendance!.occupants.push({
@@ -83,30 +103,63 @@ for (const scenario of [
       const destination = menu.destinations.find(
         ([name]: [string]) => name === (scenario === "resident-only" ? "The Orchard (Villagers only)" : "The Orchard"),
       );
+      if (scenario === "full") {
+        assert.equal(destination, undefined, "a full Entrance cannot be offered for company");
+        return { content: "[mara]: I can stay and talk awhile.", finishReason: "stop" };
+      }
       assert(destination);
       const option = (id: string) => destination[menu.speakers.indexOf(id) + 1];
       const mara = option("mara"),
         leo = option("leo");
       assert(mara && leo && mara !== leo);
+      if (scenario === "one-seat") {
+        const presence: ReturnType<typeof outingPresence> = new Map();
+        const exterior = { kind: "venue" as const, id: "orchard", name: "The Orchard", zoneId: "exterior" };
+        for (const id of ["mara", "bystander-0", "bystander-1"]) presence.set(id, exterior);
+        assert(
+          outingPartyFits(presence, "orchard", ["mara"], "leo"),
+          "a traveler already counted at the Entrance uses only one place",
+        );
+        presence.set("bystander-2", exterior);
+        assert(!outingPartyFits(presence, "orchard", ["mara"], "leo"));
+        assert.equal(menu.newCompanionLimits[menu.destinations.indexOf(destination)], 1);
+        return {
+          content: "[follow " + mara + "]: I'll pick apples with you.\n[follow " + leo + "]: I'll come along too.",
+          finishReason: "stop",
+        };
+      }
+      if (scenario === "fills")
+        await repository.mutateAuthority((state) => {
+          for (const resident of state.villagers.filter((row) => row.characterId.startsWith("bystander-")))
+            for (const block of resident.agenda!.activeDay!.blocks)
+              Object.assign(block, { venueId: "orchard", zoneId: "exterior" });
+        });
       if (scenario === "blocked")
         await repository.mutateAuthority((state) => {
           for (const block of state.villagers[1].agenda!.activeDay!.blocks) block.essential = true;
         });
       return {
         content:
-          scenario === "blocked-header"
-            ? "[follow " + mara + "]:\nNarration: They disappear through the entrance together."
-            : group === "player"
-              ? scenario === "gesture"
-                ? "[follow " + mara + " gesture]: Mara nods and reaches for her basket."
-                : "[scene]: Rain dots the window.\n[actors mara]: Mara picks up her basket.\n[mara] [follow " +
+          scenario === "trip-overflow"
+            ? Array.from({ length: 24 }, (_, i) => "[mara]: Remark " + i + ".").join("\n") +
+              "\n[mara] [trip " +
+              mara +
+              "]: Shall we go, Leo?\n[leo] [trip " +
+              leo +
+              "]: I'll come."
+            : scenario === "blocked-header"
+              ? "[follow " + mara + "]:\nNarration: They disappear through the entrance together."
+              : group === "player"
+                ? scenario === "gesture"
+                  ? "[follow " + mara + " gesture]: Mara nods and reaches for her basket."
+                  : "[scene]: Rain dots the window.\n[actors mara]: Mara picks up her basket.\n[mara] [follow " +
+                    mara +
+                    "]: Apples straight from the tree? Count me in."
+                : "[mara] [trip " +
                   mara +
-                  "]: Apples straight from the tree? Count me in."
-              : "[mara] [trip " +
-                mara +
-                "]: Let's see how the harvest is coming, Leo.\n[leo] [trip " +
-                (leo ?? mara) +
-                "]: I'll bring my basket, Mara.\nNarration: They disappear through the entrance together.",
+                  "]: Let's see how the harvest is coming, Leo.\n[leo] [trip " +
+                  (leo ?? mara) +
+                  "]: I'll bring my basket, Mara.\nNarration: They disappear through the entrance together.",
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
       };
@@ -137,7 +190,14 @@ for (const scenario of [
           expectedSceneRevision: before.sceneRevision,
         },
       });
-      if (scenario === "blocked" || scenario === "blocked-header") {
+      if (scenario === "full") {
+        assert.equal(turn.statusCode, 200, turn.body);
+        assert.equal(host.scene().movementAgreements?.length ?? 0, 0);
+        assert.equal(calls, 1);
+        return;
+      }
+      if (["blocked", "blocked-header", "fills", "trip-overflow", "one-seat"].includes(scenario)) {
+        assert.equal(host.scene().movementAgreements?.length ?? 0, 0);
         assert(!host.scene().lines.some((line) => line.content.includes("disappear")));
         assert(!host.scene().submissions.some((row) => row.acceptance.status === "applied"));
         assert(!(await repository.readAuthority()).residentPlans.outings);

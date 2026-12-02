@@ -66,11 +66,12 @@ export function sceneTurnPublished(value: unknown) {
 export function sceneTurnNotices(turn?: VenueSubmission): VenueRecordEvent[] {
   return turn?.acceptance.status === "applied" ? (turn.recordEvents ?? []) : [];
 }
-export function sceneTravelOffer(scene: VenueScene) {
-  if (scene.status !== "active") return undefined;
-  return scene.submissions
-    .findLast((turn) => sceneTurnNotices(turn).some((event) => event.travel))
-    ?.recordEvents?.findLast((event) => event.travel);
+export function sceneTravelOffers(scene: VenueScene) {
+  if (scene.status !== "active") return [];
+  const latest = scene.submissions.findLast((turn) => sceneTurnNotices(turn).some((event) => event.travel));
+  return sceneTurnNotices(latest)
+    .filter((event) => event.travel)
+    .reverse();
 }
 function unpublishedLines(submissions: unknown[]) {
   return new Set(
@@ -187,15 +188,26 @@ const sceneFields = [
   "status",
   "sceneRevision",
 ] as const;
-function authority(scene: VenueScene, describeReply?: (turn: VenueSubmission) => SceneFailureDiagnostic | undefined) {
+function authority(
+  scene: VenueScene,
+  describeReply?: (turn: VenueSubmission) => SceneFailureDiagnostic | undefined,
+  offers: VenueRecordEvent[] = [],
+) {
   if (scene.pendingAccessClaim) throw conflict("That Scene is still settling its entry invitation.");
   const arrival =
     scene.status !== "closed" &&
     scene.lines.findLast((line) => line.id.startsWith("arrival-") && line.heardBy.includes("player"));
   const facts = scene.continuity?.facts;
   const visible = new Set(scene.activeIds);
-  const travel = sceneTravelOffer(scene);
-  const destination = travel?.travel;
+  const choices = offers.map((event) => {
+    const destination = event.travel!;
+    const venue = findLocation(facts, destination.venueId);
+    const room = offers.some((other) => other !== event && other.travel?.venueId === destination.venueId)
+      ? venue?.zones?.find((zone) => zone.id === destination.zoneId)
+      : undefined;
+    return { id: event.id, label: room ? venue!.name + " / " + room.name : (venue?.name ?? destination.label) };
+  });
+  const [travel, ...alternatives] = choices;
   const replyIds = new Set(publicSceneLiveReply(scene).lines.map((line) => line.id));
   const replyTurn = scene.submissions.findLast(
     (turn) => sceneTurnPublished(turn) && turn.replyLineIds?.some((id) => replyIds.has(id)),
@@ -242,16 +254,7 @@ function authority(scene: VenueScene, describeReply?: (turn: VenueSubmission) =>
         : [];
     }),
     ...(scene.status === "opening" && scene.visitEvent ? { visitEventOpening: true as const } : {}),
-    ...(travel && destination
-      ? {
-          travel: {
-            id: travel.id,
-            label: /^(Go with |Go to )/.test(destination.label)
-              ? (findLocation(facts, destination.venueId)?.name ?? "Destination")
-              : destination.label,
-          },
-        }
-      : {}),
+    ...(travel && { travel: { ...travel, ...(alternatives.length && { alternatives }) } }),
     activeIds: [...scene.activeIds],
     participants: scene.participants
       .filter((person) => visible.has(person.characterId))
@@ -305,8 +308,9 @@ function authority(scene: VenueScene, describeReply?: (turn: VenueSubmission) =>
 export function publicSceneAuthority(
   scene: VenueScene,
   describeReply?: (turn: VenueSubmission) => SceneFailureDiagnostic | undefined,
+  offers?: VenueRecordEvent[],
 ) {
-  return authority(scene, describeReply);
+  return authority(scene, describeReply, offers);
 }
 
 /** Arrival supersedes earlier replies; held and private lines never enter the live card. */

@@ -63,24 +63,7 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
       ];
     }
   }
-  scene.movementAgreements = (scene.movementAgreements ?? []).filter(
-    (row) => (row.following || row.from === scene.zoneId) && contactPosition(scene, row.actorId) === scene.zoneId,
-  );
-  for (const decision of episode.commandReceipts
-    .flatMap((row) => (row.movementAgreement ? [row.movementAgreement] : []))
-    .sort((a, b) => a.segment - b.segment)) {
-    scene.movementAgreements = scene.movementAgreements.filter(
-      (row) => row.actorId !== decision.actorId || (decision.agrees && !!row.following !== !!decision.following),
-    );
-    if (
-      decision.agrees &&
-      decision.from === scene.zoneId &&
-      contactPosition(scene, decision.actorId) === decision.from
-    ) {
-      const { agrees: _agrees, segment: _segment, ...agreement } = decision;
-      scene.movementAgreements.push(agreement);
-    }
-  }
+  scene.movementAgreements = sceneMovementAgreements(scene, episode.commandReceipts);
   if (moves.length) {
     const venue = scene.contactGeneration?.venue ?? findLocation(scene.continuity?.facts, scene.placeId);
     memoryRequire(venue, "accepted movement lost its captured Place");
@@ -165,4 +148,26 @@ export function isDoorwayAnswer(line: VenueLine) {
     !line.contactHidden &&
     line.heardBy.includes("player")
   );
+}
+
+export function sceneMovementAgreements(scene: VenueScene, receipts: AcceptedEpisode["commandReceipts"]) {
+  let agreements = (scene.movementAgreements ?? []).filter(
+    (row) => (row.following || row.from === scene.zoneId) && contactPosition(scene, row.actorId) === scene.zoneId,
+  );
+  for (const decision of receipts
+    .flatMap((row) => (row.movementAgreement ? [row.movementAgreement] : []))
+    .sort((a, b) => a.segment - b.segment)) {
+    agreements = agreements.filter(
+      (row) => row.actorId !== decision.actorId || (decision.agrees && !!row.following !== !!decision.following),
+    );
+    if (
+      decision.agrees &&
+      decision.from === scene.zoneId &&
+      contactPosition(scene, decision.actorId) === decision.from
+    ) {
+      const { agrees: _agrees, segment: _segment, ...agreement } = decision;
+      agreements.push(agreement);
+    }
+  }
+  return agreements;
 }
