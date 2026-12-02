@@ -54,6 +54,7 @@ for (const phase of ["published", "startup"] as const) {
           stored.operation = {
             ...stored.operation!,
             kind: "retry",
+            freshReply: undefined,
             id: "interrupted-alternate",
             token: randomUUID(),
             attemptId: randomUUID(),

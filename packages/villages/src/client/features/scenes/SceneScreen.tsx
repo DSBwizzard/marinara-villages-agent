@@ -90,7 +90,9 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
   const sameFailedTurn =
     room?.operation?.kind === "turn" &&
     roomErrorTrace?.submissionId === room.operation.id &&
-    (room.operation.status === "interrupted" || (room.operation.status === "complete" && !!room.operation.error));
+    (room.operation.stage === "draft" ||
+      room.operation.status === "interrupted" ||
+      (room.operation.status === "complete" && !!room.operation.error));
   const liveVenue = snapshot?.settings.venues.find((venue) => venue.id === room?.placeId);
   const cardCharacters = [...(snapshot?.villagers ?? []), ...(snapshot?.visitors ?? [])];
 
@@ -120,14 +122,14 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
                       ? roomGreetingError.trace
                       : undefined,
                 title:
-                  room.operation?.status === "interrupted"
+                  room.operation?.stage === "draft" || room.operation?.status === "interrupted"
                     ? room.operation.kind === "turn"
                       ? "Message failed"
                       : "Saved request interrupted"
                     : "Saved request failed",
                 message:
                   (room.operation?.stage === "draft"
-                    ? "Your message was not sent. Your draft is ready to edit or send."
+                    ? (sameFailedTurn && roomError) || "Your message was not sent. Your draft is ready to edit or send."
                     : room.operation?.error) ||
                   (room.operation?.status === "interrupted"
                     ? room.operation.kind === "turn"
