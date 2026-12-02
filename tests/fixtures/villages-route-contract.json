@@ -598,14 +598,6 @@
       "path": "/memories/inspect/:id"
     },
     {
-      "method": "post",
-      "path": "/memories/:id/forget"
-    },
-    {
-      "method": "post",
-      "path": "/memories/:id/correct"
-    },
-    {
       "method": "get",
       "path": "/agendas"
     },

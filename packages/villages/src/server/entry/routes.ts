@@ -114,8 +114,6 @@ export async function villagesRoutes(engine: FastifyInstance) {
       "get /memories/:id/evidence",
       "get /memories/inspect/:id",
       "get /artwork/:size/:id/:extension",
-      "post /memories/:id/forget",
-      "post /memories/:id/correct",
     ],
     ["post /rooms/retry"],
   );

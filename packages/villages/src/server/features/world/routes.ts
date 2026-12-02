@@ -6,13 +6,7 @@ import { badRequest } from "../../domain/rules/errors.js";
 import { buildVillageCatalog } from "../residents/resident-cards.js";
 import { readVillageAuthority } from "./village-store.js";
 import { buildVillageSnapshot } from "./snapshot.js";
-import {
-  buildVillageMemories,
-  correctMemory,
-  forgetMemory,
-  readVillageMemoryEvidence,
-  reconcileVillage,
-} from "./village.js";
+import { buildVillageMemories, readVillageMemoryEvidence, reconcileVillage } from "./village.js";
 
 export function registerSnapshotCatalogRoutes(engine: FastifyInstance) {
   const app = engine;
@@ -107,28 +101,6 @@ export function registerHistoryRoutes(app: FastifyInstance) {
         return await readVillageMemoryEvidence(request.params.id, true, request.query.characterId);
       } catch (error) {
         return fail(reply, error, "inspecting memory evidence");
-      }
-    },
-  );
-  app.post<{ Params: { id: string }; Body: import("../../../shared/contracts/village.js").MemoryForgetRequest }>(
-    "/memories/:id/forget",
-    async (request, reply) => {
-      try {
-        await forgetMemory(request.params.id, request.body);
-        return { forgotten: true };
-      } catch (error) {
-        return fail(reply, error, "forgetting memory");
-      }
-    },
-  );
-  app.post<{ Params: { id: string }; Body: import("../../../shared/contracts/village.js").MemoryCorrectRequest }>(
-    "/memories/:id/correct",
-    async (request, reply) => {
-      try {
-        await correctMemory(request.params.id, request.body);
-        return { corrected: true };
-      } catch (error) {
-        return fail(reply, error, "correcting memory");
       }
     },
   );

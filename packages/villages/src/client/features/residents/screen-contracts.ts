@@ -7,8 +7,6 @@ import type { ResidentsState } from "./useResidentsState.js";
 
 import type { useApplyVillagerRefresh } from "./actions.js";
 
-import type { useForgetMemory } from "./actions.js";
-
 import type { useLoadMemoryLibrary } from "./actions.js";
 
 import type { usePreviewVillagerRefresh } from "./actions.js";
@@ -24,7 +22,6 @@ export type ResidentsScreenController = {
   readonly element: HTMLElement;
   readonly error: string;
   readonly explorationReturnTab: React.RefObject<ExplorationTab>;
-  readonly forgetMemory: ReturnType<typeof useForgetMemory>;
   readonly loadMemoryLibrary: ReturnType<typeof useLoadMemoryLibrary>;
   readonly memoryLibrary: ResidentsState["memoryLibrary"];
   readonly openMenu: (tab: MenuPage) => void;
