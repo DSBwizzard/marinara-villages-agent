@@ -1,4 +1,5 @@
 import type { VillageState } from "../models/world.js";
+import { residentTrip } from "./resident-trip.js";
 import type { NarrationReadset } from "../models/narration-model.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { npcNameKey } from "./npc-index.js";
@@ -208,6 +209,8 @@ export function prepareNarrationNative(
       const header = readNarrationEffectHeader(raw, "command-" + index);
       const effect = { ...header, failure: excluded.get(header.id) };
       const proposed = asRecord(raw);
+      if (proposed.type === "venue.trip" || (proposed.type === "move.decide" && proposed.outingVenue))
+        delete effect.independent;
       if (
         proposed.type === "circumstance" &&
         effect.independent &&
@@ -447,6 +450,45 @@ export function prepareNarrationNative(
         sceneEffect: { contactEndedIds: [] },
       };
     }
+    if (command.type === "venue.trip") {
+      memoryRequire(
+        command.actors.every((actorId) =>
+          readset.sceneSpeechActions?.some(
+            (choice) => choice.kind === "follow" && choice.actorId === actorId && choice.outingVenue === command.venue,
+          ),
+        ),
+        "each traveler must have been offered the destination",
+      );
+      const positions = narrationPositions(context, { index: row.segment, side: "after" });
+      const end = narrationPositions(context, { index: context.lines.length - 1, side: "after" });
+      memoryRequire(
+        reply.segments.slice(row.segment + 1).every((line) => line.kind === "narration") &&
+          command.actors.every((id) => positions[id] === positions.player && end[id] === positions.player),
+        "the group leaves at the end of its shared exchange",
+      );
+      return {
+        receipt: residentTrip(
+          candidate,
+          command,
+          scene.placeId,
+          positions.player,
+          readset.outingVenues,
+          narrationCommunication(context),
+          sources,
+          receiptId,
+          readset.sceneRevision,
+          at,
+          scene,
+        ),
+        sources,
+        sceneEffect: { contactEndedIds: [] },
+      };
+    }
+    if (command.type === "move.decide" && command.outingVenue && beat.kind === "narration")
+      memoryRequire(
+        beat.actors?.length === 1 && beat.actors[0] === command.who,
+        "the deciding Villager must perform the visible gesture",
+      );
     if (command.type === "move.decide")
       return {
         receipt: applyNarrationMovementDecision(candidate, command, readset, context, sources, receiptId, row.segment),
@@ -669,6 +711,14 @@ export function acceptNarration(
     }
   }
   let raw = publication.raw;
+  // A cross-Venue agreement or departure and its natural narration publish as one turn.
+  const proposedCommands = asRecord(raw).commands;
+  const groupTravel =
+    Array.isArray(proposedCommands) &&
+    proposedCommands.some((value) => {
+      const command = asRecord(value);
+      return command.type === "venue.trip" || (command.type === "move.decide" && command.outingVenue !== undefined);
+    });
   const discarded = new Map<string, string>();
   const selectCandidate = () =>
     resolveNarrationEffects((excluded) => {
@@ -705,13 +755,14 @@ export function acceptNarration(
     let admissionFailure: TaggedNpcAdmissionFailure | undefined;
     try {
       selected = selectCandidate();
-      if (!selected.result.held || !publication.readset.taggedSceneReply) break;
+      if (!selected.result.held || !publication.readset.taggedSceneReply || groupTravel) break;
       rejected = selected.result.rejected;
       if (rejected.some(({ id }) => id === "requested-memory" || id === "remember-fact")) return selected.result;
     } catch (error) {
       if (!(error instanceof TaggedNpcAdmissionFailure)) throw error;
       admissionFailure = error;
       rejected = [{ id: error.effectId, reason: error.message }];
+      if (groupTravel) return { held: true as const, rejected, acceptedIds: [], usableIds: [], episode: undefined };
     }
     const reduced = pruneTaggedSceneReply(
       raw,

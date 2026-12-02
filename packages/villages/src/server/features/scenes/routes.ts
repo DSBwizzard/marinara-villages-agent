@@ -68,7 +68,7 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
       venueId?: unknown;
       zoneId?: unknown;
       expectedSceneRevision?: unknown;
-      travel?: { sourceId?: unknown; offerId?: unknown };
+      travel?: { sourceId?: unknown; offerId?: unknown; venueId?: unknown; companions?: unknown };
       follow?: unknown;
     };
   }>("/rooms", async (request, reply) => {
@@ -78,8 +78,14 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
         return {
           session: await travelVenue(
             readChatId(request.body.travel.sourceId),
-            readSubmissionId(request.body.travel.offerId),
+            request.body.travel.venueId === undefined ? readSubmissionId(request.body.travel.offerId) : undefined,
             readSceneRevision(request.body.expectedSceneRevision),
+            request.body.travel.venueId === undefined
+              ? undefined
+              : {
+                  venueId: readPlaceId(request.body.travel.venueId),
+                  companions: readMovementCompanions(request.body.travel.companions),
+                },
           ),
         };
       return {

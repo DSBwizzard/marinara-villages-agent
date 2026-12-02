@@ -287,7 +287,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
           JSON.stringify({ relationshipAnswersDue: capture.relationshipAnswerIds }),
         ]
       : []),
-    "Only an actual encounter may use commands:[{id?:label,at:line label,source:[current spoken line labels],requires?:[effect IDs],independent?:true,...}]. Each deciding actor must speak its complete decision now, to an actual participant. Supported: permission.grant or permission.revoke with by,visitor,venue,zone; access.decide with by,venue,zone,decision (invite-later,invite-outside-hours,ban-zone,ban-venue with visitor and optional accompanies; or access-management with the existing supplied management action); residence.request with by,venue; residence.decide with by,person,venue,approved; appointment with by,when:{dayOffset}|{weekday,afterToday?}|{date},minute?. No current-visit action or Scene ID. Use native:effect ID as a keep source for its actual result. Native authority and required household approvals remain mandatory; no immediate relocation. Reflections and letters perform no native commands.",
+    "Only an actual encounter may use commands:[{id?:label,at:line label,source:[current spoken line labels],requires?:[effect IDs],independent?:true,...}]. Each deciding actor must speak its complete decision now, to an actual participant. Supported: permission.grant or permission.revoke with by,visitor,venue,zone; access.decide with by,venue,zone,decision (invite-later,invite-outside-hours,ban-zone,ban-venue with visitor and optional accompanies; or access-management with the existing supplied management action); residence.request with by,venue; residence.decide with by,person,venue,approved; venue.trip with actors,venue and one spoken decision per traveler for an immediate group journey; appointment with by,when:{dayOffset}|{weekday,afterToday?}|{date},minute?. No current-visit action or Scene ID. Use native:effect ID as a keep source for its actual result. Native authority and required household approvals remain mandatory; residence approval does not relocate anyone. Reflections and letters perform no native commands.",
     "Use keep and requires in this same object for consequential lasting meaning; no meaning object, separate Wish/relationship review or full input classification. requires lists effects necessary to the source's successful fiction. Only independent:true permits an unrelated optional effect to drop. Historical aliases remain scoped; self is only the portrayed non-player's own internal state. Native mechanics cannot be obtained through keep.",
     context.catchup
       ? "This is a bounded past opportunity. Only encounter or private reflection is available; native commands may bind an actually spoken appointment date only. No current access, mail, plan, housing or Agenda changes."
@@ -312,6 +312,11 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         continuity: capture.context.prompt,
         room: capture.room ? { ...capture.room.packet, protections: capture.room.protections } : undefined,
         nativeCalendar: capture.calendar,
+        ...(capture.outingVenues?.length && {
+          outingVenues: capture.outingVenues,
+          immediateTravel:
+            'For an immediate trip together to a listed Venue, let each traveler voice their own agreement. Finish the exchange with one command {type:"venue.trip",venue,actors:[each traveler ID],at:last deciding line label,source:[one deciding line label per traveler]}. They arrive together after the exchange. A future plan uses a meetup instead.',
+        }),
         access: narrationAccessPrompt(capture.access),
         residences: narrationResidencePrompt(capture.residence),
         plans: context.plans,

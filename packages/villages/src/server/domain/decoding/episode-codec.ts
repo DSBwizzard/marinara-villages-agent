@@ -94,6 +94,10 @@ const episode = z
             witnesses: ids.max(32),
             observedBy: ids.max(32).optional(),
             endedContacts: ids.min(1).max(32).optional(),
+            outing: z
+              .object({ actors: ids.min(2).max(4), from: id, fromZone: id, venueId: id })
+              .strict()
+              .optional(),
             movementAgreement: z
               .object({
                 actorId: id,
@@ -104,6 +108,7 @@ const episode = z
                 segment: z.number().int().min(0).max(23),
                 trespass: z.literal(true).optional(),
                 following: z.literal(true).optional(),
+                outingVenue: id.optional(),
               })
               .strict()
               .optional(),
@@ -214,7 +219,11 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       !value.sceneId &&
         !value.privateInput &&
         (source.kind === "encounter" || !value.commandReceipts.length) &&
-        value.commandReceipts.every((receipt) => ["access", "residence", "appointment"].includes(receipt.kind)) &&
+        value.commandReceipts.every(
+          (receipt) =>
+            ["access", "residence", "appointment"].includes(receipt.kind) ||
+            (receipt.outing?.from === source.venueId && receipt.outing.fromZone === source.zoneId),
+        ) &&
         value.actors.length > 0 &&
         value.actors.length <= 4 &&
         !cast.has("player") &&
@@ -254,19 +263,30 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
     );
   }
   memoryRequire(cast.size === value.actors.length, "duplicate episode actor");
+  const sceneControl = (receipt: AcceptedEpisode["commandReceipts"][number]) =>
+    (Boolean(value.sceneId) && !!receipt.outing) ||
+    ["contact", "scene", "movement", "movement-agreement", "departure", "npc", "npc-introduction"].includes(
+      receipt.kind,
+    );
+  for (const receipt of value.commandReceipts.filter((row) => row.outing)) {
+    const outing = receipt.outing!;
+    memoryRequire(
+      receipt.kind === "meeting" &&
+        receipt.targetId === outing.venueId &&
+        outing.from !== outing.venueId &&
+        new Set(outing.actors).size === outing.actors.length &&
+        outing.actors.every((id) => id !== "player" && cast.has(id)) &&
+        memoryHash(outing.actors.toSorted()) === memoryHash(receipt.witnesses.toSorted()),
+      "group travel lost its participating residents or destination",
+    );
+  }
   if (value.sceneDelta) {
     const delta = value.sceneDelta;
     memoryRequire(
       value.sceneId &&
         delta.contactEndedIds.every((id) => cast.has(id)) &&
         delta.receiptIds.every((id) =>
-          value.commandReceipts.some(
-            (receipt) =>
-              receipt.id === id &&
-              ["contact", "scene", "movement", "movement-agreement", "departure", "npc", "npc-introduction"].includes(
-                receipt.kind,
-              ),
-          ),
+          value.commandReceipts.some((receipt) => receipt.id === id && sceneControl(receipt)),
         ),
       "Scene transition lost its native receipt or actor",
     );
@@ -283,11 +303,7 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         ),
       "Scene closure lost Player authority",
     );
-    const controls = value.commandReceipts.filter((receipt) =>
-      ["contact", "scene", "movement", "movement-agreement", "departure", "npc", "npc-introduction"].includes(
-        receipt.kind,
-      ),
-    );
+    const controls = value.commandReceipts.filter(sceneControl);
     memoryRequire(
       memoryHash(delta.receiptIds.toSorted()) === memoryHash(controls.map((receipt) => receipt.id).toSorted()) &&
         controls.every((receipt) => receipt.revision === delta.expectedRevision),
@@ -301,11 +317,7 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
     );
   }
   memoryRequire(
-    !value.commandReceipts.some((receipt) =>
-      ["contact", "scene", "movement", "movement-agreement", "departure", "npc", "npc-introduction"].includes(
-        receipt.kind,
-      ),
-    ) || value.sceneDelta,
+    !value.commandReceipts.some(sceneControl) || value.sceneDelta,
     "Scene control receipt lost its retained transition",
   );
   for (const receipt of value.commandReceipts)
@@ -749,7 +761,10 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         value.grounding.some((source) => source.kind === "native" && source.committedReceiptId === receipt.id) &&
           proofs.length > 0 &&
           units.size === proofs.length &&
-          new Set(proofs.map((source) => source.actorId)).size === 1 &&
+          (receipt.outing
+            ? proofs.length === receipt.outing.actors.length &&
+              receipt.outing.actors.every((id) => proofs.some((source) => source.actorId === id))
+            : new Set(proofs.map((source) => source.actorId)).size === 1) &&
           receipt.witnesses.includes(proofs[0].actorId ?? "") &&
           proofs.every(
             (source) =>

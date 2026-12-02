@@ -180,7 +180,7 @@ for (const scenario of [
       if (calls === 1) {
         const prompt = messages.map(({ content }) => content).join("\n");
         assert.match(prompt, /Visit invitations available.*Willow Hotel/);
-        assert.match(prompt, /copy its listed number and write \[action N\]/);
+        assert.match(prompt, /For an invitation or local following choice, write \[action N\]: alone/);
         assert.match(prompt, /A group invitation must include the player/);
       }
       if (follow) {
@@ -965,7 +965,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
       >;
       const invited = invites.find(({ actorId, zoneId }) => actorId === "mara" && zoneId === "workshop");
       const agreed = following.mara.find(
-        ([, decision]) => decision === "start following the player when they move",
+        ([, decision]) => decision === "start following the player within this Venue",
       )?.[0];
       assert(invited && agreed && invited.option !== agreed);
       return {

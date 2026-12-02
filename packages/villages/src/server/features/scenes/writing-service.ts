@@ -79,6 +79,7 @@ import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
 import { completionFailure } from "../../domain/rules/work-failure.js";
 import { zoneEventHearingContext, zoneEventScene } from "../../domain/rules/zone-events.js";
 import { contactNeighbors, contactPosition } from "../../domain/rules/venue-contact.js";
+import { outingAvailable, outingRoute } from "../../domain/rules/venue-outing.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
 import { capturedSceneCalendar } from "../../domain/rules/scene-calendar.js";
 import { decodeTaggedSceneReply, TAGGED_SCENE_FORMAT } from "../../domain/rules/tagged-scene-reply.js";
@@ -323,15 +324,59 @@ export function createSceneWriting({
       selectedIds,
       new ZonedDate(calendar.instant, calendar.timeZone),
     );
-    const followingOptions = offerSpeechActions ? residentFollowingOptions(venue, scene, movementOptions) : [];
+    const localFollowing = offerSpeechActions ? residentFollowingOptions(venue, scene, movementOptions) : [];
+    const outingAt = new ZonedDate(calendar.instant, calendar.timeZone);
+    const eligibleTravelers = offerSpeechActions
+      ? selectedIds.filter(
+          (id) => contactPosition(scene, id) === scene.zoneId && outingAvailable(village, id, outingAt),
+        )
+      : [];
+    const outingVenues = eligibleTravelers.length
+      ? village.venues.flatMap((place) => {
+          if (place.id === scene.placeId) return [];
+          const actors = eligibleTravelers.filter((id) =>
+            outingRoute(village, scene.placeId, scene.zoneId!, place.id, id, outingAt, scene),
+          );
+          const playerRoute = outingRoute(village, scene.placeId, scene.zoneId!, place.id, "player", outingAt, scene);
+          return actors.length >= (playerRoute ? 1 : 2)
+            ? [{ id: place.id, name: place.name, actors, playerRoute }]
+            : [];
+        })
+      : [];
+    const venueFollowing: Extract<SceneSpeechAction, { kind: "follow" }>[] = outingVenues.flatMap((place) =>
+      place.actors.map((actorId) => ({
+        kind: "follow",
+        actorId,
+        agrees: true,
+        outingVenue: place.id,
+        ...(!place.playerRoute && { residentsOnly: true as const }),
+      })),
+    );
+    for (const actorId of new Set(
+      venueFollowing.filter((option) => !option.residentsOnly).map((option) => option.actorId),
+    ))
+      venueFollowing.push({ kind: "follow", actorId, agrees: true, outingVenue: "*" });
+    const followingOptions = [...localFollowing, ...venueFollowing];
     const sceneSpeechActions: SceneSpeechAction[] = offerSpeechActions
       ? [
           ...visitOptions.map(({ actorId, option }) => ({ kind: "visit" as const, actorId, option })),
           ...followingOptions,
         ]
       : [];
+    const numbered = followingOptions.map((option, index) => ({ ...option, number: visitOptions.length + index + 1 }));
+    const venueSpeakers = [...new Set(venueFollowing.map((option) => option.actorId))];
+    const venueChoice = (actorId: string, venueId: string) =>
+      numbered.find((row) => row.actorId === actorId && row.outingVenue === venueId)?.number ?? null;
+    const venueMenu = {
+      speakers: venueSpeakers,
+      destinations: outingVenues.map((place) => [
+        place.name + (place.playerRoute ? "" : " (Villagers only)"),
+        ...venueSpeakers.map((actorId) => venueChoice(actorId, place.id)),
+      ]),
+      multiStop: venueSpeakers.map((actorId) => venueChoice(actorId, "*")),
+    };
     const followingBySpeaker = Map.groupBy(
-      followingOptions.map((option, index) => ({ ...option, number: visitOptions.length + index + 1 })),
+      numbered.filter((row) => !row.outingVenue),
       ({ actorId }) => actorId,
     );
     const followingMenu = Object.fromEntries(
@@ -349,7 +394,7 @@ export function createSceneWriting({
               destination +
               " with the player when the player moves"
             : agrees
-              ? "start following the player when they move"
+              ? "start following the player within this Venue"
               : "stop following the player";
           return [number, decision];
         }),
@@ -455,6 +500,9 @@ export function createSceneWriting({
           : "",
       ]),
       metadata: blocksFor([
+        outingVenues.length
+          ? "Use the same numbered following menu for local and cross-Venue company. Choose the named Venue for a trip there. Use the multi-stop choice only for explicit open-ended company. A Villager-only group uses each traveling Villager’s own named Venue option: [resident-id] [trip N]: their deciding words. All choose the same Venue. They can finish with departure narration. Future meetings use the calendar."
+          : "",
         scene.visitorIntroduction ? "Public Village name: " + JSON.stringify(village.name) : "",
         scene.contactGeneration?.instruction ?? "",
         scene.trespass?.zoneId === scene.zoneId && scene.trespass
@@ -518,7 +566,7 @@ export function createSceneWriting({
           ? 'Entry needs a spoken invitation and "visit":{"option":1,"segment":2,"escort":false}. Use the speaker’s option and dialogue position. A group invite counts if it includes the player. Omit tentative or unmet terms. afterHours means admission despite the schedule. Escort only if offered. Leave movement to the player.'
           : "",
         sceneSpeechActions.length
-          ? "For each settled invitation or following decision, copy its listed number and write [action N]: with nothing after the colon. One decision per line. The game supplies the speaker and their words. Keep tentative offers in ordinary dialogue. Leave movement to the player." +
+          ? "For a trip to another Venue, write [action N]: and the resident’s deciding words, or [action N gesture]: and that resident’s own visible agreement. For an invitation or local following choice, write [action N]: alone. One decision per line. Keep tentative offers in ordinary dialogue. Leave movement to the player." +
             (canInviteForVisit
               ? " Use [action N escort]: only when the speaker offers to accompany the player. A group invitation must include the player."
               : "")
@@ -776,10 +824,14 @@ export function createSceneWriting({
                 : "") +
               (followingOptions.length
                 ? "\nFollowing decisions available in this Scene, grouped by speaker as [number, decision]: " +
-                  JSON.stringify(followingMenu)
+                  JSON.stringify(followingMenu) +
+                  (outingVenues.length
+                    ? "\nVenue company choices from the same menu. Each destination row gives the Venue followed by its option numbers in speakers order. Null means unavailable. MultiStop uses the same order: " +
+                      JSON.stringify(venueMenu)
+                    : "")
                 : "") +
               (sceneSpeechActions.length
-                ? "\nRead the player’s latest action before choosing. Choose a following number only for travelling together after the player uses Move. When a resident goes on their own while the player stays, attach their movement command to the crossing beat. Keep movement out of spoken text. For a definite invitation or following decision, write [action N]: with the matching number and no other text. If none fits, leave the plan open. Use the dedicated command for outing-wide sneaking consent."
+                ? "\nRead the player’s latest action before choosing. For player company, use the number naming the requested destination. Generic local following ends at this Venue. When a resident goes on their own while the player stays, attach their movement command to the crossing beat. Keep movement out of spoken text. For a trip to another Venue, write [action N]: followed by the Villager’s own deciding words. Other invitation and following choices use [action N]: alone. If none fits, leave the plan open. Use the dedicated command for outing-wide sneaking consent."
                 : "")
             : 'Return "segments" and any "keep" or "commands" in one JSON object.'),
     );
@@ -847,6 +899,7 @@ export function createSceneWriting({
         ...(residentMovesInReply ? { sceneResidentMovement: true as const } : {}),
         ...(fitted.evidenceIds.includes("native-access") ? { visibleAccessZones: localVisitZones } : {}),
         ...(sceneSpeechActions.length ? { sceneSpeechActions } : {}),
+        ...(outingVenues.length ? { outingVenues: outingVenues.map(({ id }) => id) } : {}),
         ...(canInviteForVisit && fitted.evidenceIds.includes("native-access")
           ? {
               sceneVisitOptions: visitOptions.map(({ actorId, venueId, zoneId, afterHours }) => ({

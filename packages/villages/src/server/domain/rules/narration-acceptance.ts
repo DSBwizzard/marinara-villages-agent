@@ -890,7 +890,11 @@ export function acceptNarrationContinuity(
           continuity = next;
         }
         const receipt = native.receipts[id];
-        if (receipt && ["circumstance", "access"].includes(receipt.kind) && receipt.witnesses.length) {
+        if (
+          receipt &&
+          (receipt.outing || ["circumstance", "access"].includes(receipt.kind)) &&
+          receipt.witnesses.length
+        ) {
           const evidence = bindNarrationSource("native:" + id, source);
           continuity = applyContinuityWrite(
             continuity,
@@ -1009,9 +1013,10 @@ export function acceptNarrationContinuity(
     sceneEffects.every(
       (effect) =>
         native.receipts[effect.effectId] &&
-        ["contact", "scene", "movement", "movement-agreement", "departure", "npc", "npc-introduction"].includes(
-          native.receipts[effect.effectId].kind,
-        ),
+        (!!native.receipts[effect.effectId].outing ||
+          ["contact", "scene", "movement", "movement-agreement", "departure", "npc", "npc-introduction"].includes(
+            native.receipts[effect.effectId].kind,
+          )),
     ),
     "Scene effect lost its native command",
   );

@@ -4,6 +4,7 @@ import { captureSceneLayout } from "./scene-layout.js";
 import type { SceneAttendance, VenueScene } from "../models/scene-model.js";
 import type { VillageAgendaBlock, VillageState, VillageVenue, VillagePlaceView } from "../models/world.js";
 import { agendaAt } from "./agenda-plan.js";
+import { activeOuting } from "./outing-presence.js";
 import { agendaDateKey } from "./agenda-week.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { evaluateZoneAccess } from "./venue-access.js";
@@ -59,12 +60,15 @@ export function liveSceneEncounterConflicts(village: VillageState, scene: VenueS
   const scheduled = villagePresence(village, at.getHours() * 60 + at.getMinutes(), at);
   const positions = sceneAccessContext(scene).positions ?? {};
   const moved = village.villagers
-    .filter(
-      (row) =>
+    .filter((row) => {
+      const trip = scene.departedIds?.includes(row.characterId) && activeOuting(village, row, now);
+      if (trip && trip.venue.id !== scene.placeId) return false;
+      return (
         Object.hasOwn(positions, row.characterId) ||
         (scheduled.get(row.characterId)?.id === scene.placeId &&
-          scene.continuity?.facts.villagers.some((saved) => saved.characterId === row.characterId)),
-    )
+          scene.continuity?.facts.villagers.some((saved) => saved.characterId === row.characterId))
+      );
+    })
     .map((row) => row.characterId);
   return new Set(
     moved.filter(
@@ -160,9 +164,18 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
       (!admitted || admitted.incarnation === resident.incarnation)
     );
   });
-  const sameRoutine = (id: string) =>
-    (!foundingRoster.includes(id) || gatheringIds.includes(id)) &&
-    (!!findNpc(village, id) || sameSceneRoutine(village, scene, id, now));
+  const sameRoutine = (id: string) => {
+    const arrival = scene.arrival?.outing?.party[id];
+    if (arrival) {
+      const resident = village.villagers.find((row) => row.characterId === id);
+      const trip = resident && activeOuting(village, resident, now);
+      if (!trip || trip.row.from !== arrival.from || trip.venue.id !== scene.placeId) return false;
+    }
+    return (
+      (!foundingRoster.includes(id) || gatheringIds.includes(id)) &&
+      (!!findNpc(village, id) || sameSceneRoutine(village, scene, id, now))
+    );
+  };
   const accompanying = (scene.accompanying ?? []).filter((row) => sameRoutine(row.characterId));
   const positions = new Map(
     accompanying.flatMap((row) => {
@@ -213,6 +226,20 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
     );
   }
   return { attendance, accompanying, departedIds: (scene.departedIds ?? []).filter(sameRoutine), sameRoutine };
+}
+export function departureWitnesses(village: VillageState, scene: VenueScene, now: Date) {
+  const venue = village.venues.find((place) => place.id === scene.placeId);
+  if (!venue || !scene.zoneId) return [];
+  const { attendance, accompanying, departedIds } = projectLiveAttendance(village, scene, venue, now);
+  return sceneZoneOccupants({ ...scene, sceneAttendance: attendance, accompanying, departedIds }, venue, scene.zoneId)
+    .map((person) => person.characterId)
+    .filter((id) => {
+      const admitted = scene.continuity?.facts.villagers.find((person) => person.characterId === id);
+      return (
+        !admitted ||
+        village.villagers.some((person) => person.characterId === id && person.incarnation === admitted.incarnation)
+      );
+    });
 }
 /** Iterate escort dependencies using actual Scene positions, never background schedules. */
 export function accessExits(session: VenueScene, village: VillageState, venue: VillageVenue) {

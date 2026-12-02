@@ -19,6 +19,7 @@ import { sceneAccessContext } from "../../domain/rules/venue-contact.js";
 import { canOccupyZone, resolveVenueZone, zoneClosed } from "../../domain/rules/venue-zones.js";
 import { deriveVillageMoment } from "../../domain/rules/village-clock.js";
 import { readPlayerIdentity, villagePresence } from "../../domain/rules/village-projections.js";
+import { activeOuting } from "../../domain/rules/outing-presence.js";
 import { cardCharacters, visitorLodging, visitingCharacter, visitorPosition } from "../../domain/rules/visitors.js";
 import { settleTripsForAttendance } from "./visitor-trips.js";
 import {
@@ -131,6 +132,16 @@ export function createVillageSnapshot({
           zoneId: companionZone.id,
           zoneName: companionZone.name,
         };
+      const privateOuting = activeOuting(village, villager, now);
+      if (
+        privateOuting &&
+        !privateOuting.row.withPlayer &&
+        !(
+          residenceAccess?.placeId === privateOuting.venue.id &&
+          residenceAccess.activeIds.includes(villager.characterId)
+        )
+      )
+        destination = null;
       const destinationVenue = destination && village.venues.find((venue) => venue.id === destination.id);
       if (
         destinationVenue?.access &&

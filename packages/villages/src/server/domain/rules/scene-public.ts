@@ -1,4 +1,6 @@
 import { readPlayerIdentity } from "./village-projections.js";
+import { playerOuting, outingPresence } from "./venue-outing.js";
+import type { VillageState } from "../models/world.js";
 import { contactPosition } from "./venue-contact.js";
 import type { VenueRecordEvent, VenueScene, VenueSubmission } from "../models/scene-model.js";
 import { asRecord, asTrimmedString } from "./coerce.js";
@@ -199,6 +201,9 @@ function authority(scene: VenueScene, describeReply?: (turn: VenueSubmission) =>
   );
   const presentationAt =
     replyTurn && replyTurn.at > (scene.continuity?.capturedAt ?? "") ? replyTurn.at : scene.continuity?.capturedAt;
+  const travelAt = new Date(presentationAt ?? scene.startedAt);
+  const presence =
+    facts && scene.status === "active" && scene.zoneId ? outingPresence(facts as VillageState, travelAt) : undefined;
   const rejected = replyTurn?.acceptance.rejected ?? [];
   return {
     ...(rejected.length
@@ -257,6 +262,17 @@ function authority(scene: VenueScene, describeReply?: (turn: VenueSubmission) =>
     ...(facts
       ? {
           capturedContext: true,
+          ...(scene.status === "active" &&
+            scene.zoneId &&
+            facts.venues.some((place) => place.id === scene.placeId) && {
+              outingVenues: facts.venues
+                .filter((place) => place.id !== scene.placeId && place.zones?.some((zone) => zone.kind === "exterior"))
+                .map((place) => ({
+                  id: place.id,
+                  name: place.name,
+                  ...playerOuting(facts as VillageState, scene, place.id, travelAt, presence),
+                })),
+            }),
           playerName: readPlayerIdentity(facts).name || facts.playerName || "You",
           currentTime: (() => {
             const moment = deriveVillageMoment({

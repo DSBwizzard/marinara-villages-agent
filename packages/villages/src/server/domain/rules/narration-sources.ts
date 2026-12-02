@@ -305,7 +305,7 @@ export function readSceneNarrationReply(
                 row.kind === "dialogue" &&
                   typeof decision.agrees === "boolean" &&
                   (line.requires === undefined || Array.isArray(line.requires)) &&
-                  Object.keys(decision).every((key) => ["agrees", "to", "trespass"].includes(key)),
+                  Object.keys(decision).every((key) => ["agrees", "to", "trespass", "outingVenue"].includes(key)),
                 "following needs an explicit decision on the actor's own spoken line",
               );
               while (automaticIds.has("resident-follow-" + followingId)) followingId++;

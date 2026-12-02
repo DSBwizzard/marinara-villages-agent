@@ -23,6 +23,7 @@ export function sceneLocationContext(
   };
   return {
     venue: scene.placeName,
+
     ...(current.constructionStatus === "worksite" ? { construction: "worksite" } : {}),
     player: { zone: knownZone(origin) ?? { id: origin } },
     residents: [...new Set(actorIds)]
@@ -40,6 +41,11 @@ export function sceneLocationContext(
               : adjacent.includes(position)
                 ? "adjacent Zone, apart from player"
                 : "offstage, apart from player",
+          ...(scene.arrival?.outing?.party[characterId]?.incarnation &&
+          scene.arrival.outing.party[characterId].incarnation ===
+            scene.continuity?.facts.villagers.find((row) => row.characterId === characterId)?.incarnation
+            ? { arrivedWithPlayer: { from: scene.arrival.outing.from, at: scene.startedAt } }
+            : {}),
           ...(knownZone(position) ? { zone: knownZone(position) } : {}),
           ...(doing ? { doing } : {}),
         };

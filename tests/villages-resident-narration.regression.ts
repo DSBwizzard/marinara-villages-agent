@@ -1,4 +1,4 @@
-// Test cases: resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence
+// Test cases: resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence, resident-narration/venue-outing
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import {
@@ -1160,4 +1160,52 @@ await runCase("resident-narration/room-history-hop", () => {
     /context protection changed/,
   );
   assert.deepEqual(f.state, before);
+});
+
+await runCase("resident-narration/venue-outing", () => {
+  for (const source of [["hello", "answer"], ["hello"]]) {
+    const f = fixture();
+    f.state.venues.push(venueFixture({ id: "orchard", name: "The Orchard", category: "public" }));
+    const capture = f.capture();
+    const reply = {
+      ...f.ordinary,
+      encounter: {
+        ...f.ordinary.encounter,
+        lines: [
+          { id: "hello", speakerId: "mara", text: "I want to pick the early apples. Come with me?" },
+          { id: "answer", speakerId: "leo", text: "Get the basket. I'll race you there." },
+        ],
+      },
+      commands: [
+        {
+          id: "journey",
+          at: "answer",
+          type: "venue.trip",
+          venue: "orchard",
+          actors: ["mara", "leo"],
+          source,
+          independent: true,
+        },
+      ],
+    };
+    const result = acceptResidentNarration(f.state, capture, reply, memoryHash(reply), later);
+    if (source.length === 1) {
+      assert(result.held, "a trip missing a traveler's independent consent holds the whole encounter");
+      assert(!f.state.residentPlans.outings);
+    } else {
+      assert(!result.held, JSON.stringify(result.rejected));
+      const accepted = result.episode?.commandReceipts.find((row) => row.outing);
+      assert(accepted);
+      assert.deepEqual(accepted.witnesses, ["mara", "leo"]);
+      f.cold();
+      for (const id of ["mara", "leo"]) {
+        assert.equal(f.state.residentPlans.outings?.[id].venueId, "orchard");
+        assert(
+          f.views(id).some((v) => v.version.text === accepted.text),
+          "travelers recall arriving after a cold read",
+        );
+      }
+      assert(!f.views("player").some((v) => v.version.text === accepted.text));
+    }
+  }
 });

@@ -31,6 +31,10 @@ const capture = z
       .min(1)
       .max(4),
     nativeFingerprint: digest,
+    outingVenues: z
+      .array(z.object({ id, name: z.string().min(1).max(200) }).strict())
+      .max(256)
+      .optional(),
     protectionFingerprint: digest,
     historical: z.literal(true).optional(),
     relationshipAnswerIds: z.array(id).max(4).optional(),
