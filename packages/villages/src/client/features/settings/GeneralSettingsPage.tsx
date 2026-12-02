@@ -25,7 +25,7 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
     <section className={`${ELEMENT_TAG}-panel ${ELEMENT_TAG}-menu-content`} role="main">
       {category === "general" ? (
         <>
-          {connections.setupProblem && <AgentConnectionsControls connections={connections} disabled={busy} />}
+          <AgentConnectionsControls connections={connections} disabled={busy} />
           {snapshot?.isFounded ? <VillageWritingSettings writing={writing} /> : null}
 
           {snapshot ? (
@@ -98,7 +98,6 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
               </select>
             </div>
           ) : null}
-          {!connections.setupProblem && <AgentConnectionsControls connections={connections} disabled={busy} />}
         </>
       ) : (
         <>

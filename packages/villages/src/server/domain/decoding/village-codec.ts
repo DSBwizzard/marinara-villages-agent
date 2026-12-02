@@ -963,8 +963,6 @@ export function decodeReturnCatchup(
         ) ||
         Object.keys(world).some(
           (key) =>
-            // Preserve historical Projects bytes for the original departure revision.
-            !(key === "projects" && Array.isArray(world.projects)) &&
             ![
               "seed",
               "setupAt",

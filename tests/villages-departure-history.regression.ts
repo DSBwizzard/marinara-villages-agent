@@ -201,30 +201,25 @@ await runCase("departure-history/publication", async () => {
     assert.notEqual(returnCaptureRevision(cold.returnCatchup!.capture), original);
     assert(departureContinuityAvailable(cold.returnCatchup!.capture!, cold));
     assert.deepEqual(f.root().data.memoryHead, initial.memoryHead);
-    const legacy = structuredClone(cold);
-    const historical = legacy.returnCatchup!.capture!;
-    Object.assign(historical.world, {
-      projects: [{ id: "archived-work", name: "Restore the Workshop", state: "active" }],
-    });
-    const decoded = coerceVillageState(legacy).returnCatchup!.capture!;
-    assert.deepEqual(decoded, historical);
-    assert.equal(returnCaptureRevision(decoded), returnCaptureRevision(historical));
+    const captured = cold.returnCatchup!.capture!;
+    assert.equal(Object.hasOwn(captured.world, "projects"), false);
     for (const status of ["completed", "running"]) {
       const tracking = {
-        capture: historical,
+        capture: captured,
         batch: {
           id: "existing-absence",
           status,
-          from: historical.at,
+          from: captured.at,
           budgetDate: at.slice(0, 10),
           opportunityLimit: 0,
         },
-        deferredCapture: historical,
-        deferredCaptureRevision: returnCaptureRevision(historical),
+        deferredCapture: captured,
+        deferredCaptureRevision: returnCaptureRevision(captured),
       };
       assert.deepEqual(decodeReturnCatchup(tracking, true), tracking);
     }
-    Object.assign(historical.world, { projects: {} });
+    const legacy = structuredClone(cold);
+    Object.assign(legacy.returnCatchup!.capture!.world, { projects: [{ id: "old-work" }] });
     assert.throws(() => coerceVillageState(legacy), /departure capture/);
     const invalid = structuredClone(cold);
     (invalid.returnCatchup!.capture!.world as any).relationshipContext = {};

@@ -255,6 +255,7 @@ export function PlacesDirectory({
       <input
         autoComplete="off"
         type="search"
+        data-skip-focus-restore
         maxLength={200}
         value={search}
         onChange={(event) => {
