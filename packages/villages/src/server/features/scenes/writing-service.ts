@@ -733,7 +733,7 @@ export function createSceneWriting({
                             (decisionBeats
                               ? ',"line":"<the resident’s natural words consistent with those terms>"'
                               : "") +
-                            "}. Use the speaker’s available date and a listed destination [number, Venue, Zone]. This reserves the player and that Villager only. They may meet to discuss or look for someone else. If the plan requires another person to attend, or lacks a listed place, keep it tentative. Include protection if required. The game supplies confirmation. Put the booking terms on this line."
+                            "}. Use the speaker’s available date and a listed destination [number, Venue, Zone]. Speak the invitation once, on this line. It proposes a time for the player and that Villager. Their calendars change when the player confirms. They may meet to discuss or look for someone else. If the plan requires another person to attend, or lacks a listed place, keep it tentative. Include protection if required."
                           : 'For a joint plan use a commitment offer for both parties, about:[actorId], agenda:{actorId,kind:"offer",activity,time:{date,startMinute,endMinute,venueId,zoneId?}}. Use a supplied Venue/Zone. Cite each actual decision with act.',
                       ]
                     : []),

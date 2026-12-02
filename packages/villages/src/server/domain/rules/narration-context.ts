@@ -51,6 +51,7 @@ import { nativeCircumstanceRoots } from "./native-continuity.js";
 import { sceneRepairOffers } from "./narration-circumstance.js";
 import { sceneSpriteSelection } from "./sprite-expressions.js";
 import { contactPosition } from "./venue-contact.js";
+import { recalledAppointment } from "./agenda-overview.js";
 
 type Part = {
   block: VenueWritingBlock;
@@ -580,6 +581,7 @@ export function narrationContinuityContext(
           part.sources[ref] = source;
           (part.provenance[key] ??= []).push(continuitySourceUnit(source));
           const informal = view.offer?.state === "offered" && !row.offer;
+          const appointment = row.offer && recalledAppointment(state, view, local);
           if (!informal)
             part.targets.push({
               id: view.id,
@@ -589,10 +591,11 @@ export function narrationContinuityContext(
           for (const episode of state.episodes.records)
             if (episode.continuityVersionIds.includes(view.version.id)) part.episodeIds.push(episode.id);
           part.episodeIds.push(...view.version.sources.map((source) => source.episodeId));
-          if (!informal && row.current && holder.id !== "player" && continuityGuidesHolder(view))
+          if (!informal && !appointment && row.current && holder.id !== "player" && continuityGuidesHolder(view))
             part.offered.push({ holder, ids: [row.id] });
           return {
             ...row,
+            ...(appointment ? { offer: undefined, agenda: undefined, appointment } : {}),
             id: ref,
             ...(row.parent ? { parent: actorRefs.get(JSON.stringify([row.for, row.parent])) ?? row.parent } : {}),
           };

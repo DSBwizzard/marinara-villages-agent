@@ -567,7 +567,12 @@ await runCase("weekly-agenda/agreement", () => {
   Object.assign(beforeOfferCheck.keep[0].agenda.time, { startMinute: 600, endMinute: 630 });
   const retained = historical.publish(beforeOfferCheck, "retained-appointment", propose);
   assert.equal(retained.held, false, JSON.stringify(retained.rejected));
-  const retainedOffer = agendaWeek(historical.world, "mara", when, false).pending![0];
+  assert.equal(agendaWeek(historical.world, "mara", when, false).pending, undefined);
+  const available = structuredClone(historical.world);
+  available.villagers[0]!.agenda = agendaFixture({
+    day: [{ startMinute: 540, endMinute: 660, venueId: "mill", activity: "Free time", flexible: true }],
+  });
+  const retainedOffer = agendaWeek(available, "mara", when, false).pending![0];
   assert.throws(
     () => confirmAgendaAppointment(historical.world, "mara", retainedOffer.token, when),
     /already committed/,
@@ -577,6 +582,16 @@ await runCase("weekly-agenda/agreement", () => {
   const pending = agendaWeek(world, "mara", when, false).pending!;
   assert.equal(pending.length, 1);
   assert.equal(world.residentPlans.appointments, undefined);
+  const appointmentStates = (current: typeof world, instant: string) =>
+    narrationContinuityContext(current, scene, current.venues[0]!, "next", "Good afternoon.", instant, true, true)
+      .parts.flatMap(({ block }) =>
+        block.text.startsWith('{"privateContinuity"') ? JSON.parse(block.text).privateContinuity : [],
+      )
+      .filter((row) => row.appointment)
+      .map((row) => row.appointment);
+  const afterMeeting = tomorrow + "T13:01:00Z";
+  assert(appointmentStates(world, tomorrow + "T12:00:00Z").some((entry) => entry.status === "expired"));
+  assert(appointmentStates(world, afterMeeting).some((entry) => entry.status === "expired"));
   assert.throws(() => confirmAgendaAppointment(world, "mara", "stale", when), /changed/);
   assert(confirmAgendaAppointment(world, "mara", pending.at(-1)!.token, when));
   assert(!confirmAgendaAppointment(world, "mara", pending.at(-1)!.token, when), "Replay cannot book twice.");
@@ -638,6 +653,11 @@ await runCase("weekly-agenda/agreement", () => {
     ),
   );
   assert.equal(correctedAgenda.confirmed![0]!.activity, "Read maps together");
+  assert(
+    appointmentStates(repaired, at).some(
+      (entry) => entry.status === "confirmed" && entry.activity === "Read maps together",
+    ),
+  );
   assert.throws(() => cancelAgendaAppointment(repaired, "mara", oldCancellation, when), /changed/);
   assert.throws(() => confirmAgendaAppointment(repaired, "mara", pending[0]!.token, when), /changed/);
   assert(!recall().parts.some(({ block }) => block.evidenceId === offerEvidence));
@@ -676,6 +696,7 @@ await runCase("weekly-agenda/agreement", () => {
 
   const nativeCancellation = coerceVillageState(JSON.parse(JSON.stringify(repaired)));
   cancelAgendaAppointment(nativeCancellation, "mara", correctedAgenda.confirmed![0]!.token, when);
+  assert(appointmentStates(nativeCancellation, at).some((entry) => entry.status === "cancelled"));
   assert.equal(agendaWeek(nativeCancellation, "mara", when, false).pending, undefined);
   assert.equal(agendaWeek(nativeCancellation, "mara", when, false).confirmed, undefined);
   assert(!arrangementRepairRecords(nativeCancellation).some(({ id }) => JSON.parse(id)[2] === booking.id));
@@ -688,6 +709,8 @@ await runCase("weekly-agenda/agreement", () => {
     false,
   );
   assert.equal(repaired.residentPlans.appointments?.length, 0);
+  assert(appointmentStates(repaired, at).some((entry) => entry.status === "removed"));
+  assert(appointmentStates(repaired, afterMeeting).some((entry) => entry.status === "expired"));
 });
 
 await runCase("weekly-agenda/compact-context", () => {

@@ -1,8 +1,9 @@
 import type { AgendaAppointmentOffer, AgendaTime, AgendaWeek } from "../../../shared/contracts/agenda.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
-import type { ContinuityEvidence, ContinuityWrite } from "../models/continuity-model.js";
+import type { ContinuityEvidence, ContinuityView, ContinuityWrite } from "../models/continuity-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
+import type { VenueScene } from "../models/scene-model.js";
 import { recentAgendaChanges } from "./agenda-changes.js";
 import type { VillageAgendaBlock, VillageState } from "../models/world.js";
 import { agendaBlocksFor, agendaDateKey, agendaPersonalPlansPending } from "./agenda-week.js";
@@ -21,6 +22,7 @@ import { refreshAgendaReservations } from "./agenda-reservations.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
 import { WARMTH_THRESHOLDS } from "../../../shared/contracts/relationships.js";
 import { villageWorldScope } from "./village-identity.js";
+import { sceneLineVisibility } from "./scene-public.js";
 
 export const AGENDA_SHARED_WARMTH = WARMTH_THRESHOLDS[1];
 export const NO_RESIDENT_AGENDA = "The speaker has no resident Agenda for this decision";
@@ -131,7 +133,7 @@ export function sceneAgendaContext(
     ...(latest ? { recentChange } : {}),
   };
 }
-function knownAgenda(world: VillageState, actorId: string, now: Date) {
+function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookable = false) {
   const resident = world.villagers.find((row) => row.characterId === actorId);
   const player = continuityActor(world, "player");
   if (!resident || !player) throw notFound("That villager does not live here.");
@@ -207,7 +209,8 @@ function knownAgenda(world: VillageState, actorId: string, now: Date) {
       (fact.confirmable || booked) &&
       venue &&
       zone &&
-      calendarAt(dateAt(world, now), fact.time.date, fact.time.startMinute) > now
+      calendarAt(at, fact.time.date, fact.time.startMinute) > now &&
+      (!onlyBookable || booked || !appointmentConflict(world, resident, player, fact.time, at, appointment?.id))
     )
       pending.push({
         id: row.id,
@@ -223,8 +226,76 @@ function knownAgenda(world: VillageState, actorId: string, now: Date) {
   return { resident, actor, player, known, pending, disclosures };
 }
 
+export function sceneAppointmentChoices(world: VillageState, scene: VenueScene, now: Date) {
+  if (
+    scene.status !== "active" ||
+    (scene.operation && scene.operation.status !== "complete") ||
+    (scene.villageSeed && scene.villageSeed !== world.seed)
+  )
+    return [];
+  const published = sceneLineVisibility(scene.submissions);
+  const lines = scene.lines.filter(
+    (line) => line.agendaDetail && published(line) && !line.contactHidden && line.heardBy.includes("player"),
+  );
+  return [...new Set(lines.map((line) => line.speakerId))].flatMap((actorId) => {
+    if (!world.villagers.some((resident) => resident.characterId === actorId)) return [];
+    const { pending } = knownAgenda(world, actorId, now, true);
+    return pending.flatMap(({ id, token, booked, termsVersionId }) => {
+      if (booked) return [];
+      const terms = world.continuity.versions.find((version) => version.id === termsVersionId);
+      const line = lines.find(
+        (candidate) =>
+          candidate.speakerId === actorId &&
+          terms?.sources.some(
+            (source) => source.kind === "speech" && source.actorId === actorId && source.unitId === candidate.id,
+          ),
+      );
+      return line?.agendaDetail ? [{ id, actorId, name: line.name, token, terms: line.agendaDetail }] : [];
+    });
+  });
+}
+
+/** Attach the live booking only to a participant's surviving view of its original offer. */
+export function recalledAppointment(world: VillageState, view: ContinuityView, now: ZonedDate) {
+  const holder = view.holder;
+  if (
+    !view.current ||
+    view.repaired ||
+    view.version.closed ||
+    holder.kind !== "actor" ||
+    !view.offer?.participants.some((person) => person.id === holder.id && person.incarnation === holder.incarnation)
+  )
+    return;
+  const termsId = world.continuity.records.find((row) => row.id === view.id)?.offer?.termsVersionId;
+  const terms = world.continuity.versions.find((row) => row.id === termsId)?.agenda;
+  if (terms?.kind !== "offer" || (holder.id !== "player" && holder.id !== terms.actorId)) return;
+  const booking = world.residentPlans.appointments?.find((row) => row.id === view.id);
+  const repaired = world.residentPlans.appointmentRepairs?.[view.id];
+  if (!booking) {
+    if (calendarAt(now, terms.time.date, terms.time.startMinute) <= now) return { status: "expired" };
+    return repaired ? { status: "removed" } : undefined;
+  }
+  if (
+    booking.termsVersionId !== termsId ||
+    booking.resident.id !== terms.actorId ||
+    !view.offer.participants.some(
+      (person) => person.id === "player" && person.incarnation === booking.playerIncarnation,
+    ) ||
+    !view.offer.participants.some(
+      (person) => person.id === booking.resident.id && person.incarnation === booking.resident.incarnation,
+    ) ||
+    continuityActor(world, "player")?.incarnation !== booking.playerIncarnation ||
+    continuityActor(world, booking.resident.id)?.incarnation !== booking.resident.incarnation ||
+    (!repaired && (terms.activity !== booking.activity || memoryHash(terms.time) !== memoryHash(booking.time)))
+  )
+    return;
+  if (booking.cancelled) return { status: "cancelled" };
+  const past = calendarAt(now, booking.time.date, booking.time.endMinute) <= now;
+  return { status: past ? "past" : "confirmed", activity: booking.activity, time: booking.time };
+}
+
 export function agendaWeek(world: VillageState, actorId: string, now: Date, inspect: boolean): AgendaWeek {
-  const { resident, actor, player, known, pending, disclosures } = knownAgenda(world, actorId, now);
+  const { resident, actor, player, known, pending, disclosures } = knownAgenda(world, actorId, now, true);
   const shared =
     !inspect &&
     (latestRelationshipScores(world.continuity).get(relationshipKey(actor, player))?.relationshipScore ?? 0) >=

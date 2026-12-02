@@ -35,6 +35,7 @@ import { activeVenueSession, requireLiveVenueSession, touchVenueSession } from "
 import { readVillageState, mutateVillageState } from "../world/village-store.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { decideSceneOffer, sceneOfferChoices } from "../../domain/rules/scene-offers.js";
+import { sceneAppointmentChoices } from "../../domain/rules/agenda-overview.js";
 import { readVenueVisit } from "./archive.js";
 import { sceneQueries } from "./services.js";
 import type { FastifyInstance } from "fastify";
@@ -45,7 +46,11 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
     try {
       const scene = await requireLiveVenueSession(readChatId(request.params.id));
       const world = await readVillageState({ memories: true });
-      return { offers: sceneOfferChoices(world, scene, villageNow(world.clock?.advanceMs ?? 0).toISOString()) };
+      const now = villageNow(world.clock?.advanceMs ?? 0);
+      return {
+        offers: sceneOfferChoices(world, scene, now.toISOString()),
+        appointments: sceneAppointmentChoices(world, scene, now),
+      };
     } catch (error) {
       return fail(reply, error, "reading Scene offers");
     }

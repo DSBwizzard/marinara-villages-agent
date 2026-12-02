@@ -4,6 +4,7 @@ import { fixtureVillageState } from "./helpers/village-storage.fixture.ts";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.ts";
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.ts";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.ts";
+import { sceneAppointmentChoices } from "../packages/villages/src/server/domain/rules/agenda-overview.ts";
 import { runCase } from "../scripts/test-cases.mjs";
 
 const spoken = "[mara]: The kettle is blue.";
@@ -48,6 +49,7 @@ async function exchange(lines, check, follow, options = {}) {
       versions,
       episode,
       session: first.json().session,
+      storedScene: h.scene(),
       api,
       continuity: current.continuity,
       world: current,
@@ -567,23 +569,82 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       }),
       note({ ...fact, source: [{ segment: 1 }] }),
     ],
-    ({ episode, versions, session }) => {
+    async ({ episode, versions, session, storedScene, world, api }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
       assert.ok(versions.some((v) => v.text === "Mara misses the sea."));
       assert.ok(versions.some((v) => v.text === "The kettle is blue."));
-      assert.ok(session.lines.find((l) => l.content === "I saved you a chair.")?.agendaDetail?.includes(date));
+      const detail = session.lines.find((l) => l.content === "I saved you a chair.")?.agendaDetail;
+      assert.ok(detail?.includes(date));
+      const visible = (await api("GET", "/rooms/browser/offers")).json();
+      assert.deepEqual(visible.offers, []);
+      assert.equal(visible.appointments.length, 1);
+      const [choice] = visible.appointments;
+      assert.equal(choice.terms, detail);
+      assert.equal(choice.actorId, "mara");
+      const held = structuredClone(storedScene);
+      held.submissions.at(-1).acceptance.status = "held";
+      assert.deepEqual(sceneAppointmentChoices(world, held, new Date()), []);
+      const agenda = (await api("GET", "/agendas?characterId=mara")).json();
+      assert.equal(agenda.pending[0].token, choice.token);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = await api("POST", "/agendas/mara/appointments", { token: choice.token });
+        assert.equal(result.statusCode, 200, result.body);
+        assert.deepEqual(
+          result.json().confirmed.map((entry) => entry.id),
+          [choice.id],
+        );
+      }
+      assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
     },
-    (prompt) => assert.ok(prompt.includes("Mara misses the sea.")),
+    (prompt) => {
+      assert.ok(prompt.includes("Mara misses the sea."));
+      const rows = prompt
+        .split("\n")
+        .filter((line) => line.startsWith('{"privateContinuity"'))
+        .flatMap((line) => JSON.parse(line).privateContinuity)
+        .filter((row) => row.appointment);
+      assert.deepEqual(
+        new Set(rows.flatMap((row) => row.holders?.map((holder) => holder.for) ?? [row.for])),
+        new Set(["mara", "player"]),
+      );
+      for (const row of rows) {
+        assert.equal(row.appointment.status, "confirmed");
+        assert.equal(row.appointment.activity, "Drink tea");
+        assert.equal(row.appointment.time.date, date);
+        assert.equal(row.offer, undefined);
+      }
+    },
+  );
+  await exchange(
+    [
+      meeting,
+      "[mara] [appointment]: " +
+        JSON.stringify({
+          activity: "Play cards",
+          time: { ...time, destination: 1 },
+          line: "Or bring your cards along.",
+        }),
+    ],
+    async ({ api }) => {
+      const before = (await api("GET", "/rooms/browser/offers")).json().appointments;
+      assert.equal(before.length, 2);
+      const book = (token) => api("POST", "/agendas/mara/appointments", { token });
+      assert.equal((await book(before[0].token)).statusCode, 200);
+      assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
+      assert.deepEqual((await api("GET", "/agendas?characterId=mara")).json().pending ?? [], []);
+      assert.equal((await book(before[1].token)).statusCode, 409);
+    },
   );
   for (const selected of [{ available: time }, { slot: 1 }]) {
     await exchange(
       ["[mara] [agenda]: " + JSON.stringify({ ...selected, line: "The kettle is blue." })],
-      ({ versions, episode, session }) => {
+      async ({ versions, episode, session, api }) => {
         const [version] = versions;
         assert.equal(version.agenda.kind, "told");
         const detail = session.lines.find((l) => l.content === "The kettle is blue.")?.agendaDetail;
         assert.ok(detail?.includes(version.agenda.time.date) && detail.includes(version.agenda.activity));
         assert.equal(episode.segments[0].agendaDetail, detail);
+        assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
       },
       (prompt) => assert.ok(prompt.includes('"kind":"told"')),
     );

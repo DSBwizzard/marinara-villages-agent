@@ -78,7 +78,7 @@ function unpublishedLines(submissions: unknown[]) {
     }),
   );
 }
-function sceneLineVisibility(submissions: VenueSubmission[]) {
+export function sceneLineVisibility(submissions: VenueSubmission[]) {
   const unpublished = unpublishedLines(submissions),
     published = new Set(submissions.filter(sceneTurnPublished).map((turn) => turn.id));
   return (line: VenueScene["lines"][number]) =>
