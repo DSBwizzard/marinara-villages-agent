@@ -1,3 +1,4 @@
+import { playSources, relationshipPlayView } from "../domain/rules/authored-relationships.js";
 import { ZONE_DAY_NIGHT_INSTRUCTION } from "../../shared/helpers/zone-day-night.js";
 import { applyZoneDayNightDefault } from "../domain/rules/zone-picture.js";
 import { recordLoreUse } from "../adapters/observability/runtime-debug.js";
@@ -195,23 +196,27 @@ export function createPrivateSpacePreparation(ports: PrivateSpacePreparationPort
         if (saved) retainedLore = readLoreUse(extractModelJsonObject(saved)?.loreUse);
         const prepareRequest = async () => {
           await progress("lore", { loreEntryCount: undefined });
-          const room = scope.packet;
+          const sources = playSources(village);
+          const play = relationshipPlayView(village, sources);
+          const projected = capturePrivateInterior(play, venue, zone, capturedAt);
+          const room = projected.packet;
           let inspection: LoreInspection | undefined;
           const lore = await readVillageLore(
             village.selectedLorebookIds,
             loreText(
-              villageLoreContext(village),
+              villageLoreContext(play),
               room.name,
               room.purpose,
               room.form,
               room.roomSpecification,
               room.existingInterior?.map(({ text }) => text),
-              scope.loreAnchors,
+              projected.loreAnchors,
               room.characters.flatMap((person) => [person.name, person.personality, person.summary, person.backstory]),
             ),
             signal,
             Math.min(village.loreTokenBudget, 256),
             {
+              playSources: sources,
               inspect: (report) => {
                 inspection = report;
               },
@@ -237,9 +242,9 @@ export function createPrivateSpacePreparation(ports: PrivateSpacePreparationPort
             {
               role: "user",
               content: JSON.stringify({
-                setting: village.setting,
+                setting: play.setting,
                 worldName: village.worldName,
-                worldRules: village.worldRules,
+                worldRules: play.worldRules,
                 rooms: [{ ...room, lore: loreEntries }],
               }),
             },

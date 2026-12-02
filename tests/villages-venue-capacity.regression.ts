@@ -10,9 +10,10 @@ import {
   villageVenueUsage,
 } from "../packages/villages/src/server/domain/rules/venue-capacity.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
+import { captureReturnContext } from "../packages/villages/src/server/domain/rules/return-catchup-capture.js";
 import { draftNewVenueProject } from "../packages/villages/src/server/features/projects/project-lifecycle.js";
 import { setVillageName } from "../packages/villages/src/server/features/settings/village-settings.js";
-import { readVillageState } from "../packages/villages/src/server/features/world/village-store.js";
+import { mutateVillageState, readVillageState } from "../packages/villages/src/server/features/world/village-store.js";
 import { resetVillage } from "../packages/villages/src/server/features/world/village.js";
 import { venue as currentVenue, fixture } from "./fixtures/villages-projects.fixture.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
@@ -114,8 +115,24 @@ async function main() {
     assert.deepEqual(records.get("villages-village").data, incompatible, "rejected data is never rewritten");
     records.delete("villages-village");
     assert.equal((await readVillageState({ memories: true })).version, 20);
+    await mutateVillageState(
+      (state) => {
+        state.seed = "previous-world";
+        state.setupAt = state.foundedAt = "2026-10-23T12:00:00.000Z";
+        state.returnCatchup = { capture: captureReturnContext(state, new Date(state.setupAt)) };
+      },
+      { memories: true },
+    );
+    assert.ok((await readVillageState({ memories: true })).returnCatchup?.capture);
     const reset = await resetVillage();
     assert.equal(reset.settings.maxPlaces, 16);
+    await mutateVillageState(
+      (state) => {
+        state.setupAt = state.foundedAt;
+      },
+      { memories: true },
+    );
+    assert.equal((await readVillageState({ memories: true })).returnCatchup, undefined);
   } finally {
     release();
   }

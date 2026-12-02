@@ -9,6 +9,7 @@ import { badRequest } from "../../domain/rules/errors.js";
 import { asRecord } from "../../domain/rules/coerce.js";
 import { agendaDateKey } from "../../domain/rules/agenda-week.js";
 import { backgroundSlotId } from "../../domain/rules/background-revision.js";
+import { FOUNDING_AGENDA_SLOT } from "../../domain/rules/founding-tasks.js";
 import { AGENDA_WEEK_DAYS, agendaCoverage, shiftAgendaDate } from "../../domain/rules/weekly-agenda.js";
 import {
   backgroundJobSnapshot,
@@ -299,29 +300,79 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       return fail(reply, error, "starting today’s Agendas");
     }
   });
-  app.post<{ Body: { id?: unknown; expectedAttempt?: unknown; actionId?: unknown; expectedInstanceId?: unknown } }>(
-    "/background/retry",
-    async (request, reply) => {
-      try {
+  app.post<{
+    Body: {
+      id?: unknown;
+      expectedAttempt?: unknown;
+      actionId?: unknown;
+      expectedInstanceId?: unknown;
+      startingHistoryReview?: unknown;
+    };
+  }>("/background/retry", async (request, reply) => {
+    try {
+      if (
+        typeof request.body?.id !== "string" ||
+        typeof request.body.actionId !== "string" ||
+        typeof request.body.expectedInstanceId !== "string" ||
+        !Number.isInteger(request.body.expectedAttempt)
+      )
+        throw badRequest("Choose a background job to retry.");
+      if (Object.hasOwn(request.body, "startingHistoryReview"))
+        throw badRequest("Use the saved starting-history review action.");
+      const job = (await backgroundWorkSummaries()).find((row) => row.id === request.body!.id);
+      if (job?.kind === "personal-mail") throw badRequest("Retry letter processing from the Mailbox.");
+      if (job && (job.kind === "agenda" || job.kind === "wish" || job.id === FOUNDING_AGENDA_SLOT)) {
+        const marker = (await readVillageSnapshot()).foundingPreparation;
+        const kind = job.kind === "wish" ? "wish" : "routine";
         if (
-          typeof request.body?.id !== "string" ||
-          typeof request.body.actionId !== "string" ||
-          typeof request.body.expectedInstanceId !== "string" ||
-          !Number.isInteger(request.body.expectedAttempt)
+          marker?.status !== "ready" &&
+          Object.values(marker?.tasks ?? {}).some(
+            (tasks) => tasks[kind]?.jobId === job.id && tasks[kind]?.status !== "completed",
+          )
         )
-          throw badRequest("Choose a background job to retry.");
-        const job = (await backgroundWorkSummaries()).find((row) => row.id === request.body!.id);
-        if (job?.kind === "personal-mail") throw badRequest("Retry letter processing from the Mailbox.");
-        await retryBackgroundJob(
-          request.body.id,
-          request.body.expectedAttempt as number,
-          request.body.actionId,
-          request.body.expectedInstanceId,
-        );
-        return await buildVillageSnapshot();
-      } catch (error) {
-        return fail(reply, error, "retrying village background work");
+          throw badRequest(`Retry the ${kind === "wish" ? "Initial Wish" : "Agenda"} in Founding preparation.`);
       }
-    },
-  );
+      await retryBackgroundJob(
+        request.body.id,
+        request.body.expectedAttempt as number,
+        request.body.actionId,
+        request.body.expectedInstanceId,
+      );
+      return await buildVillageSnapshot();
+    } catch (error) {
+      return fail(reply, error, "retrying village background work");
+    }
+  });
+  app.post<{
+    Body: {
+      id: string;
+      expectedAttempt: number;
+      actionId: string;
+      expectedInstanceId: string;
+      startingHistoryReview: unknown;
+    };
+  }>("/background/review-starting-history", async (request, reply) => {
+    try {
+      const body = request.body;
+      if (
+        !body ||
+        !body.startingHistoryReview ||
+        typeof body.id !== "string" ||
+        typeof body.actionId !== "string" ||
+        typeof body.expectedInstanceId !== "string" ||
+        !Number.isInteger(body.expectedAttempt)
+      )
+        throw badRequest("Choose a saved starting-history response and review each note.");
+      await retryBackgroundJob(
+        body.id,
+        body.expectedAttempt,
+        body.actionId,
+        body.expectedInstanceId,
+        body.startingHistoryReview,
+      );
+      return await buildVillageSnapshot();
+    } catch (error) {
+      return fail(reply, error, "reviewing saved starting history");
+    }
+  });
 }

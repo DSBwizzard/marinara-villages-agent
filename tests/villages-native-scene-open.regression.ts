@@ -1,4 +1,4 @@
-// Test cases: native-scene-open/prepared, native-scene-open/unprepared, native-scene-open/returning-npc, native-scene-open/place-event, native-scene-open/local-event, native-scene-open/quiet-roll
+// Test cases: native-scene-open/prepared, native-scene-open/unprepared, native-scene-open/pending-arrival, native-scene-open/returning-npc, native-scene-open/place-event, native-scene-open/local-event, native-scene-open/quiet-roll
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { fixture as projectFixture } from "./fixtures/villages-projects.fixture.js";
@@ -9,7 +9,15 @@ import { createSceneCommands } from "../packages/villages/src/server/features/sc
 import { publicSceneAuthority } from "../packages/villages/src/server/domain/rules/scene-public.js";
 
 const at = "2026-11-10T12:00:00.000Z";
-for (const scenario of ["prepared", "unprepared", "returning-npc", "place-event", "local-event", "quiet-roll"] as const)
+for (const scenario of [
+  "prepared",
+  "unprepared",
+  "pending-arrival",
+  "returning-npc",
+  "place-event",
+  "local-event",
+  "quiet-roll",
+] as const)
   await runCase("native-scene-open/" + scenario, async () => {
     const state = projectFixture().state(),
       storage = sceneHistoryFixture();
@@ -33,6 +41,23 @@ for (const scenario of ["prepared", "unprepared", "returning-npc", "place-event"
           blocks: [{ startMinute: 0, endMinute: 1440, venueId: "cafe", zoneId: "common", activity: "Talking" }],
         },
       });
+      if (scenario === "pending-arrival") {
+        const founder = state.villagers[0]!;
+        state.foundingPreparation = {
+          status: "ready",
+          completedIds: state.villagers.map((p) => p.characterId),
+          currentId: "",
+          error: "",
+        };
+        state.villagers.push({
+          ...founder,
+          characterId: "incoming",
+          incarnation: "new",
+          cardSnapshot: { ...founder.cardSnapshot, id: "incoming", name: "Incoming" },
+        });
+        state.visitors = [{ ...founder, characterId: "guest", incarnation: "guest-one", visitsEnabled: true }];
+        state.startingHistory.reviewed.guest = "";
+      }
       if (scenario === "returning-npc") {
         state.villagers = [];
         state.worldPlaces.npcs["npc:welder"] = {
@@ -103,6 +128,12 @@ for (const scenario of ["prepared", "unprepared", "returning-npc", "place-event"
         const cold = await storage.repository.readSession(scene.id);
         assert.equal(cold.villageSeed, state.seed);
         assert.equal(cold.zoneId, fromEntrance ? "exterior" : "common");
+        if (scenario === "pending-arrival") {
+          assert(cold.sceneAttendance!.occupants.some((p) => p.characterId === "a"));
+          assert(
+            !cold.sceneAttendance!.occupants.some((p) => p.characterId === "incoming" || p.characterId === "guest"),
+          );
+        }
         if (scenario === "returning-npc") {
           assert.deepEqual(cold.activeIds, []);
           assert.deepEqual(cold.participants, [], "association permits an opening but supplies no attendance");

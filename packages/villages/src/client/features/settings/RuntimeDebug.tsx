@@ -140,6 +140,7 @@ export function VillagesRuntimeDebug() {
                             unsupported: "Unsupported keys",
                             budget: "Over lore budget",
                             "entry-limit": "Entry limit",
+                            "relationship-history": "Represented in starting history",
                             "context-limit": "Removed for prompt space",
                           }[entry.status]
                         }

@@ -226,9 +226,11 @@ export type VillageSnapshot = {
    * fact about the village, not something the player can edit.
    */
   isFounded: boolean;
+  arrivalHistory?: { people: string[]; loreReview?: import("./relationships.js").StartingLoreReview };
   foundingPreparation: {
     canPlay: boolean;
     startingHistoryReady?: boolean;
+    startingLoreReview?: import("./relationships.js").StartingLoreReview;
     status: "pending" | "failed" | "ready";
     completedIds: string[];
     tasksVersion?: 1;

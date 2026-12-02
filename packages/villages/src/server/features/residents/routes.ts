@@ -6,7 +6,12 @@ import { buildVillageAgendas, clearVillagerAgenda, rebuildResidentAgendas } from
 import { buildVillageSnapshot } from "../world/snapshot.js";
 import { mutateVillageState, readVillageState } from "../world/village-store.js";
 import { offerVisitorLodging } from "../../domain/rules/visitors.js";
-import { clarifyRelationships, readRelationshipsInspect, readRelationshipsView } from "./relationships.js";
+import {
+  chooseStartingLore,
+  clarifyRelationships,
+  readRelationshipsInspect,
+  readRelationshipsView,
+} from "./relationships.js";
 import { applyVillagerRefresh, previewVillagerRefresh } from "./resident-cards.js";
 import { addVillager, editIdentityDescription, removeVillager, setVisitor } from "./resident-roster.js";
 import { generateResidentSignature, readResidentSignature } from "./resident-signature.js";
@@ -144,6 +149,13 @@ export function registerRelationshipRoutes(engine: FastifyInstance) {
       }
     },
   );
+  engine.post("/relationships/starting-lore", async (request, reply) => {
+    try {
+      return await chooseStartingLore(request.body);
+    } catch (error) {
+      return fail(reply, error, "prepare starting lore");
+    }
+  });
   engine.post("/relationships/clarifications", async (request, reply) => {
     try {
       return await clarifyRelationships(request.body);

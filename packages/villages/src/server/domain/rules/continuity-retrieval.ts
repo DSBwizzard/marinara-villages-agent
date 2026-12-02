@@ -1,3 +1,4 @@
+import { authoredClaims, relevantAuthoredHead } from "./authored-relationships.js";
 import type {
   ContinuityCollection,
   ContinuityHolder,
@@ -221,6 +222,8 @@ export function selectActorContinuity(
   const recentOffers = new Set(
     collection.versions.filter((version) => recentVersions.has(version.id)).map((version) => version.rootId),
   );
+  const roots = authoredClaims(collection, episodes).claims;
+  const participants = new Set(holders.map((holder) => holder.id));
   const required = all.filter(
     (row) =>
       request.requiredIds.includes(row.id) ||
@@ -248,7 +251,16 @@ export function selectActorContinuity(
   const selected = [...required];
   const packet = () => ({
     partial: selected.length < all.length,
-    entries: selected.map((view) => actorEntry(view, request.identity)),
+    entries: selected.map((view) => ({
+      ...actorEntry(view, request.identity),
+      ...(roots.has(view.id) &&
+      !view.version.administrative &&
+      view.version.sources.some(
+        (source) => source.kind === "native" && source.committedReceiptId?.startsWith("starting-history:"),
+      )
+        ? { asOf: "arrival" as const }
+        : {}),
+    })),
   });
   const size = () => Buffer.byteLength(JSON.stringify(packet()));
   memoryRequire(size() <= request.bytes, "required actor continuity does not fit before generation");
@@ -313,6 +325,39 @@ export function selectActorContinuity(
     );
     if (foreground) take(foreground);
   }
+  // Give a bounded share to the latest relationships involving those present. Older saves
+  // can have non-current information heads, which still need editable Scene targets.
+  let relationshipBytes = Math.min(1800, Math.floor(request.bytes / 5));
+  const relevant = all.filter((row) => relevantAuthoredHead(roots, row, participants));
+  const recent = relevant.toSorted((a, b) => a.version.createdRevision - b.version.createdRevision);
+  const shared = Map.groupBy(
+    all.filter((row) => roots.has(row.id)),
+    (row) => row.id,
+  );
+  let includedRelationship = false;
+  for (const { row } of rank(recent, request.query, (row) => row.version.text)) {
+    const group = shared.get(row.id);
+    if (!group) continue;
+    shared.delete(row.id);
+    const meanings = new Set(
+      group.map((view) => {
+        const { for: _actor, ...meaning } = actorEntry(view, request.identity);
+        return JSON.stringify(meaning);
+      }),
+    );
+    const cost = Array.from(meanings).reduce((sum, text) => sum + Buffer.byteLength(text), 0) + group.length * 32;
+    const allowance = includedRelationship ? relationshipBytes : Math.min(request.bytes, 3200);
+    if (cost > allowance) continue;
+    const before = selected.length;
+    selected.push(...group.filter((view) => !selected.includes(view)));
+    if (size() > request.bytes) {
+      selected.length = before;
+      continue;
+    }
+    relationshipBytes -= cost;
+    includedRelationship = true;
+    required.push(...group.filter((view) => !required.includes(view)));
+  }
   for (const row of surplus) take(row);
   for (const holder of request.includeExtraInitiative === false ? initiativeHolders : []) {
     const desire = all.find(
@@ -350,6 +395,7 @@ export function selectActorContinuity(
           : [],
       ),
     ]),
+    authored: roots,
     fair: targets(fair),
     offered: holders
       .filter((holder) => holder.id !== "player")

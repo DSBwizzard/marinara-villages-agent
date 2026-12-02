@@ -55,6 +55,7 @@ export function foundingRequestMessages(
   known: unknown[] = [],
 ): CapabilityLanguageModelMessage[] {
   const identity = foundingIdentity(context.card);
+  const compactWish = task === "wish" && context.compactWishContext;
   const data = {
     village: context.village,
     setting: context.setting,
@@ -65,19 +66,25 @@ export function foundingRequestMessages(
     player: { name: context.playerPersonaName, startingBackground: context.playerBackground ?? "" },
     home: context.home,
     identity,
-    places: context.venues.map((venue, index) =>
-      task === "routine" && context.starterWeekStart
-        ? { number: index + 1, name: venue.name }
-        : {
-            number: index + 1,
-            id: venue.id,
-            name: venue.name,
-            form: venue.form,
-            zones: venue.zones
-              ?.filter((zone) => zone.kind !== "personal")
-              .map((zone) => ({ id: zone.id, name: zone.name })),
-          },
-    ),
+    places: compactWish
+      ? context.venues.map((venue) => ({
+          name: venue.name,
+          form: venue.form,
+          zones: venue.zones?.filter((zone) => zone.kind !== "personal").map((zone) => zone.name),
+        }))
+      : context.venues.map((venue, index) =>
+          task === "routine" && context.starterWeekStart
+            ? { number: index + 1, name: venue.name }
+            : {
+                number: index + 1,
+                id: venue.id,
+                name: venue.name,
+                form: venue.form,
+                zones: venue.zones
+                  ?.filter((zone) => zone.kind !== "personal")
+                  .map((zone) => ({ id: zone.id, name: zone.name })),
+              },
+        ),
     lore: context.lore,
     protections: context.continuity.protections,
     ...(task === "routine" && context.starterWeekStart ? { starterWeekStart: context.starterWeekStart } : {}),
@@ -109,7 +116,7 @@ export function foundingRequestMessages(
         LORE_REFERENCE_RULE +
         description +
         "\n" +
-        renderPlayerBackgroundContext(context),
+        renderPlayerBackgroundContext(compactWish ? { ...context, playerBackground: "" } : context),
     },
     { role: "user", content: JSON.stringify(data) },
   ];

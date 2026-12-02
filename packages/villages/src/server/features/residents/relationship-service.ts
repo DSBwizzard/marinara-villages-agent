@@ -1,11 +1,12 @@
 import { readPlayerIdentity } from "../../domain/rules/player-identity.js";
-import { startingHistoryReady } from "../../domain/rules/starting-history.js";
+import { historyReviewed, startingHistoryReady } from "../../domain/rules/starting-history.js";
 import { continuityRelationships, inspectContinuityRelationships } from "../../domain/rules/continuity-library.js";
 import type { RelationshipInspectView, RelationshipView } from "../../../shared/contracts/relationships.js";
 import type { readVillageState } from "../world/village-store.js";
 import { findCardCharacter, knownCardCharacters } from "../../domain/rules/visitors.js";
 export type RelationshipPorts = {
   backgroundWorkSummaries?: typeof import("../../jobs/background-work.js").backgroundWorkSummaries;
+  chooseStartingLore?: (value: unknown) => Promise<void>;
   clarifyStartingTies?: (value: unknown) => Promise<void>;
   readVillageState: typeof readVillageState;
   now(): Date;
@@ -16,7 +17,12 @@ export function createRelationships(ports: RelationshipPorts) {
     const village = await ports.readVillageState();
     return {
       profiles: continuityRelationships(village, ports.now().toISOString()),
-      starting: { pending: !startingHistoryReady(village) },
+      starting: {
+        pending: !startingHistoryReady(village),
+        ...(!startingHistoryReady(village) && village.startingHistory.loreReview
+          ? { loreReview: village.startingHistory.loreReview }
+          : {}),
+      },
     };
   }
   async function readRelationshipsInspect(): Promise<RelationshipInspectView> {
@@ -43,8 +49,7 @@ export function createRelationships(ports: RelationshipPorts) {
       residents: knownCardCharacters(village).map((person) => ({
         characterId: person.characterId,
         name: name(person.characterId),
-        initialized:
-          "visitsEnabled" in person || village.startingHistory.reviewed[person.characterId] === person.incarnation,
+        initialized: historyReviewed(village.startingHistory, person),
         entries: inspectContinuityRelationships(village, person.characterId, at),
       })),
       conflicts: village.startingHistory.conflicts.map((row) => ({
@@ -61,6 +66,11 @@ export function createRelationships(ports: RelationshipPorts) {
     await ports.clarifyStartingTies(value);
     return readRelationshipsInspect();
   }
-  return { readRelationshipsView, readRelationshipsInspect, clarifyRelationships };
+  async function chooseStartingLore(value: unknown) {
+    if (!ports.chooseStartingLore) throw new Error("Starting lore preparation is unavailable.");
+    await ports.chooseStartingLore(value);
+    return { ok: true };
+  }
+  return { chooseStartingLore, readRelationshipsView, readRelationshipsInspect, clarifyRelationships };
 }
 export type RelationshipService = ReturnType<typeof createRelationships>;

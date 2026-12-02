@@ -101,7 +101,7 @@ function fixture(label: string, missingColors = false) {
     },
     listVillagerCards: async (ids) => {
       await touch("catalog");
-      assert.deepEqual(ids, ["resident"]);
+      assert.deepEqual(ids, ["resident", ...(world.visitors ?? []).map((person) => person.characterId)]);
       return [card];
     },
     rollActiveAgendas: async (date, supplied) => {
@@ -170,6 +170,18 @@ async function main() {
   admission = await history.service.buildVillageSnapshot(now);
   assert.equal(admission.foundingPreparation?.startingHistoryReady, true);
   assert.equal(admission.foundingPreparation?.canPlay, true);
+  const visitor = {
+    ...history.world.villagers[0]!,
+    characterId: "arrival",
+    incarnation: "arrival-one",
+    visitsEnabled: true,
+  };
+  history.world.visitors = [visitor];
+  history.world.startingHistory.reviewed.arrival = "";
+  admission = await history.service.buildVillageSnapshot(now);
+  assert.equal(admission.foundingPreparation?.canPlay, true, "A pending Visitor cannot reopen Founding.");
+  assert.equal(admission.foundingPreparation?.startingHistoryReady, true);
+  assert.deepEqual(admission.arrivalHistory?.people, ["arrival"]);
   const marker = fixture("marker");
   const venue = venueFixture({ id: "square", name: "Square" });
   marker.world.venues.push(venue);

@@ -65,8 +65,7 @@ function matchContext(key: string, text: string, source: string, entry: LoreEntr
 }
 
 /** No host I/O, authored regex execution, recursive activation, or model requests. */
-export function selectVillageLore(entries: readonly LoreEntry[], query: LoreQuery, budgetValue: number) {
-  const budget = coerceLoreTokenBudget(budgetValue);
+export function rankVillageLore(entries: readonly LoreEntry[], query: LoreQuery) {
   const recent = query.recent ?? [];
   const scopes = [query.current ?? "", ...recent, query.setting];
   const sources = [
@@ -189,17 +188,35 @@ export function selectVillageLore(entries: readonly LoreEntry[], query: LoreQuer
       compare(a.entry.bookId, b.entry.bookId) ||
       compare(a.entry.id, b.entry.id),
   );
+  return { candidates, diagnostics };
+}
+
+export function selectVillageLore(
+  entries: readonly LoreEntry[],
+  query: LoreQuery,
+  budgetValue: number,
+  project?: (entry: LoreEntry, text: string) => string,
+) {
+  const budget = coerceLoreTokenBudget(budgetValue);
+  const { candidates, diagnostics } = rankVillageLore(entries, query);
+  const recent = query.recent ?? [];
   const selected: string[] = [];
   const recentRequirements: number[][][] = [];
   let tokens = 0;
   for (const { entry, trace } of candidates) {
     const content = entry.content.trim();
-    const cost = Math.ceil((entry.name.length + content.length) / 4) + 4;
+    const original = `${entry.name}: ${content}`;
+    const text = project ? project(entry, original) : original;
+    if (!text || text.trim() === entry.name + ":") {
+      trace.status = "relationship-history";
+      continue;
+    }
+    const cost = Math.ceil((text.length - 2) / 4) + 4;
     if (selected.length >= 24) trace.status = "entry-limit";
     else if (!budget || tokens + cost > budget) trace.status = "budget";
     else {
       trace.status = "included";
-      selected.push(`${entry.name}: ${content}`);
+      selected.push(text);
       const requirements: number[][] = [];
       if (!entry.constant && recent.length) {
         const requireMatch = (matches: (text: string) => boolean) => {

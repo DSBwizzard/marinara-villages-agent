@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readVillageImageLore, readVillageLore } from "../packages/villages/src/server/adapters/engine/lorebooks.js";
+import {
+  readStartingLore,
+  readVillageImageLore,
+  readVillageLore,
+} from "../packages/villages/src/server/adapters/engine/lorebooks.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import {
   coerceVillageState,
@@ -147,6 +151,14 @@ async function main() {
     });
   };
   try {
+    const more = Array.from({ length: 27 }, (_, index) => ({ ...entries.world[0], id: "more-" + index }));
+    entries.world.push(...more);
+    assert.equal((await readVillageLore(["world", "off"], "harbor")).length, 24);
+    const prepared = await readStartingLore(["world", "off"], { setting: "harbor" });
+    assert.equal(prepared.length, 30);
+    assert(prepared.some((entry) => entry.id === "too-large"));
+    assert(!prepared.some((entry) => ["folded", "disabled", "off-entry"].includes(entry.id)));
+    entries.world.splice(-more.length);
     const picked = await readVillageLore(["world", "off"], "A harbor village");
     assert.equal(picked.length, 2);
     assert.ok(picked.some((line) => line.includes("festival")));

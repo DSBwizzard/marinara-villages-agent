@@ -1,3 +1,8 @@
+import {
+  playSources,
+  relationshipPlayView,
+  PLAY_RELATIONSHIP_RULE,
+} from "../../domain/rules/authored-relationships.js";
 import type { CapabilityResolvedLanguageModel } from "@marinara-engine/shared";
 import { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
 import type { LoreInspection } from "../../../shared/contracts/lore.js";
@@ -158,7 +163,8 @@ export function createSceneWriting({
       readVillageState({ memories: true }),
       villagesConnectionIdFor("narration"),
     ]);
-    const village = sceneContinuityView(authority, original),
+    const relationshipSources = playSources(authority);
+    const village = relationshipPlayView(sceneContinuityView(authority, original), relationshipSources),
       venue = findLocation(village, original.placeId);
     if (!venue) throw conflict("The Scene's Place is unavailable. The draft is retained.");
     const scene = original.contactGeneration?.zoneEvents ? original : zoneEventScene(original, venue);
@@ -258,6 +264,7 @@ export function createSceneWriting({
         signal,
         village.loreTokenBudget,
         {
+          playSources: relationshipSources,
           current: input,
           recent: context.recentLore.map(({ text }) => text),
           inspect: (report, recentRequirements) => {
@@ -415,6 +422,14 @@ export function createSceneWriting({
               "Ordinary speech stays local. Whispers go to one local recipient. Shouts can reach a directly connected Zone. Historical audience and time headers carry forward within history, not into current attendance. Cite a shared memory with the relevant knower’s source. Closeness gives no consent or access. Omitted history does not erase past events.",
             ]
           : [ordinarySceneDirection(taggedReply)]),
+        ...(relationshipSources.size
+          ? [
+              PLAY_RELATIONSHIP_RULE +
+                (tagged
+                  ? " Mark a line establishing a lasting relationship change with ! and follow it with [keep] using replace and the supplied ID."
+                  : ""),
+            ]
+          : []),
         venueWritingDirection(village.narrationStyle, player.name, !nativeCommands),
       ]),
       format: blocksFor([

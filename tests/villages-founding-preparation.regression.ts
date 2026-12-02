@@ -325,7 +325,8 @@ const release = configureVillagesRuntime({
         assert.match(messages[1].content, /STARTING-CONTEXT-/);
         assert.doesNotMatch(messages[1].content, /UNSCOPED-OLD-ROOM-PROSE/);
         const packet = JSON.parse(messages[1].content);
-        assert.equal(options.reasoningEffort, packet.residents ? undefined : "none");
+        const firstWeek = typeof packet.residents?.[0]?.characterCard === "object";
+        assert.equal(options.reasoningEffort, packet.residents && !firstWeek ? undefined : "none");
         assert.equal(options.responseFormat.type, "json_object");
         if (messages[0].content.includes("{wish:null}")) {
           calls.push("wish");
@@ -346,7 +347,9 @@ const release = configureVillagesRuntime({
             return { content: "{}", finishReason: "stop" };
           assert.equal(options.maxTokens, Math.min(limit, 1536));
           const wish =
-            mode === "wish-paid-ack" && JSON.parse(messages[1].content).identity.id === "aqua" ? wishText : null;
+            ["wish-paid-ack", "routine-recovery-new-wish"].includes(mode) && packet.identity.id === "aqua"
+              ? wishText
+              : null;
           return { content: JSON.stringify({ wish }), finishReason: "stop" };
         }
         calls.push("routine");
@@ -359,7 +362,7 @@ const release = configureVillagesRuntime({
         if (["routine-timeout", "inherited-pause"].includes(mode) && actorId === "aqua")
           throw new Error("Provider request exceeded 30 seconds.");
         if (mode === "json-unsupported") throw new Error("response_format json_object is not supported");
-        assert.equal(options.maxTokens, Math.min(limit, packet.residents ? 8192 : 2048));
+        assert.equal(options.maxTokens, Math.min(limit, firstWeek ? 4096 : packet.residents ? 8192 : 2048));
         if (mode === "routine-recovery-malformed" && actorId === "aqua") return { content: "{}", finishReason: "stop" };
         const invalid = mode === "routine-invalid" || (mode === "routine-one-fail" && actorId === "aqua");
         if (packet.residents) {
@@ -373,6 +376,7 @@ const release = configureVillagesRuntime({
           return {
             content: JSON.stringify({
               ...planned,
+              plans: firstWeek ? Object.values(planned.plans) : planned.plans,
               setup: packet.setup ? planned.setup : keyedFoundingSetup(packet, planned.setup),
             }),
             finishReason: mode === "routine-recovery-truncated" && actorId === "aqua" ? "length" : "stop",
@@ -662,9 +666,9 @@ async function main() {
     );
 
     // Recover current purchased replies locally before discarding a failed checkpoint.
-    for (const recovery of ["current", "delayed", "malformed", "truncated", "stale"]) {
+    for (const recovery of ["current", "delayed", "new-wish", "edited-card", "malformed", "truncated", "stale"]) {
       install();
-      const valid = recovery === "current" || recovery === "delayed" || recovery === "stale";
+      const valid = ["current", "delayed", "new-wish", "edited-card", "stale"].includes(recovery);
       mode = "routine-recovery-" + recovery;
       holdRoutinePublication = valid;
       await prepareFoundedVillage();
@@ -673,16 +677,25 @@ async function main() {
         (row) => row.kind === "background-work" && row.data.kind === "agenda" && row.data.subjectId === "aqua",
       )!;
       const current = await readVillageState({ memories: true });
-      assert.equal(checkpoint.data.input.revision, foundingTaskRevision(current, "aqua", "routine"));
+      assert.equal(
+        checkpoint.data.input.revision === foundingTaskRevision(current, "aqua", "routine"),
+        recovery !== "new-wish",
+      );
       const saved = validateBackgroundResponse(rows.get(checkpoint.data.steps[0].responseRef.id)).response;
-      assert.equal(checkpoint.data.steps[0].key, "weekly-agenda-v8");
+      assert.equal(checkpoint.data.steps[0].key, "first-week-agenda-v2");
       if (valid) {
         assert.equal(holdRoutinePublication, false);
         assert.equal(checkpoint.data.hasResult, true);
         assert.ok(JSON.parse(saved.content!).plans);
       } else assert.equal(checkpoint.data.hasResult, false);
+      if (recovery === "new-wish") checkpoint.data.status = "interrupted";
       mode = "valid";
       calls.length = 0;
+      if (recovery === "edited-card")
+        await mutateVillageState((live) => {
+          live.villagers.find((resident) => resident.characterId === "aqua")!.cardSnapshot.personality =
+            "A changed personality.";
+        });
       if (recovery === "stale") {
         await mutateVillageState((current) => {
           current.villagers[0].incarnation = "replacement-aqua";
@@ -700,7 +713,8 @@ async function main() {
         continue;
       }
       const previewWrites = writes;
-      assert.equal((await previewVillageBurst({ action: "founding" })).requests, valid ? 0 : 1);
+      const forecast = await previewVillageBurst({ action: "founding" });
+      assert.equal(forecast.requests, valid && !["new-wish", "edited-card"].includes(recovery) ? 0 : 1, recovery);
       assert.equal(writes, previewWrites, "recovery forecasts do not write");
       assert.equal(calls.length, 0, "recovery forecasts do not dispatch");
       conflicts = 2;
@@ -717,7 +731,7 @@ async function main() {
       assert.equal(state.foundingPreparation?.completedIds.length, 3);
       assert.equal(
         calls.length,
-        valid ? 0 : 1,
+        valid && recovery !== "edited-card" ? 0 : 1,
         "only invalid saved replies need replacement requests: " + recovery + JSON.stringify(calls),
       );
       assert.ok(

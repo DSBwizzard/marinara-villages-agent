@@ -120,7 +120,7 @@ const model = {
     assert.equal(options.responseFormat?.type, "json_object");
     const wish = messages[0].content.includes("{wish:null}"),
       packet = JSON.parse(messages[1].content);
-    assert.equal(options.reasoningEffort, wish ? "none" : undefined);
+    assert.equal(options.reasoningEffort, wish || packet.setup ? "none" : undefined);
     assert.equal(options.maxTokens, wish ? 1536 : 4096);
     const plan = wish ? undefined : keyedStarterReply(packet);
     const setup = {
@@ -318,6 +318,20 @@ try {
   assert.equal(oversizedDescription.statusCode, 400);
   assert.equal(calls, 5, "Editing uses no model request.");
   const before = calls;
+  const generic = await app.inject({
+    method: "POST",
+    url: "/api/villages/background/retry",
+    payload: {
+      id: marker.tasks.a.wish.jobId,
+      expectedAttempt: failedWish.attempt,
+      expectedInstanceId: failedWish.instanceId,
+      actionId: "repair-screen",
+    },
+  });
+  assert.equal(generic.statusCode, 400, generic.body);
+  assert.match(generic.body, /Founding preparation/);
+  assert.deepEqual(records.get(marker.tasks.a.wish.jobId).data, failedWish);
+  assert.equal(calls, before);
   await stop!();
   app = Fastify();
   await start();

@@ -295,6 +295,18 @@ const coordinator = createReturnCatchup({
   hasPresence: () => true,
   now: () => afterTwoHours,
 } as any);
+working.foundingPreparation = {
+  status: "ready",
+  completedIds: working.villagers.map((p) => p.characterId),
+  currentId: "",
+  error: "",
+};
+for (const p of working.villagers) working.startingHistory.reviewed[p.characterId] = p.incarnation;
+const pendingResident = { ...working.villagers[0]!, characterId: "newcomer", incarnation: "new incarnation" };
+working.villagers.push(pendingResident);
+working.visitors = [{ ...pendingResident, characterId: "guest", incarnation: "new guest", visitsEnabled: true }];
+working.startingHistory.reviewed.guest = "";
+assert(!captureReturnContext(working, afterTwoHours).world.villagers.some((p) => p.characterId === "newcomer"));
 await coordinator.advance();
 assert.deepEqual(dispatched, [tracking.returnCatchup!.batch!.opportunities![0]!.id]);
 assert.equal(working.returnCatchup!.batch!.records![0]!.status, "queued");
