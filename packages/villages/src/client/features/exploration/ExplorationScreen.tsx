@@ -75,7 +75,6 @@ export function ExplorationScreen({
   }, [mobile]);
   const inScene = !!room && room.status !== "closed";
   const showAllMaps = overviewRequested && !inScene && !mobile;
-  const [focusSearch, setFocusSearch] = useState(false);
   const directoryVenue = useRef<string | null>(null);
   const mapChoice = useRef<HTMLButtonElement>(null);
   const mapHeading = useRef<HTMLHeadingElement>(null);
@@ -217,7 +216,6 @@ export function ExplorationScreen({
           closeExploration();
           setShowAllMaps(false);
         } else if (tab === "places") {
-          setFocusSearch(true);
           setExploreSheet({ tab: "places" });
         } else {
           setExploreSheet(null);
@@ -331,7 +329,9 @@ export function ExplorationScreen({
               key={snapshot.worldScope}
               snapshot={snapshot}
               mapId={selectedMap?.id ?? ""}
-              focusSearch={focusSearch}
+              mobile={mobile}
+              night={lighting === "night"}
+              onReturnToScene={returnToScene}
               inScene={inScene}
               search={explorationSearch.places}
               onSearch={(value) => setExplorationSearch((current) => ({ ...current, places: value }))}
@@ -347,10 +347,8 @@ export function ExplorationScreen({
                       venue.id === directoryVenue.current && venue.presentation.mapId === (mapId || selectedMap?.id),
                   )?.id ?? null,
                 );
-                setFocusSearch(false);
               }}
               onLocation={(place) => {
-                setFocusSearch(false);
                 directoryVenue.current = snapshot.settings.venues.some((venue) => venue.id === place.id)
                   ? place.id
                   : null;

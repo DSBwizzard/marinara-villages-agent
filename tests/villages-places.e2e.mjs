@@ -29,7 +29,7 @@ function App(){
  window.reopen=()=>setScreen('venue');
  return <>
   <RetainedView active={screen==='home'}><PlacesDirectory snapshot={snapshot} mapId='map'
-   search={search} onSearch={onSearch} focusSearch={false} onMap={()=>window.closed=true}
+   search={search} onSearch={onSearch} onMap={()=>window.closed=true}
    onLocation={open}/></RetainedView>
   {location?<RetainedView active={screen==='venue'}><VenueScreen controller={{
    snapshot,venueId:location.id,screen:'venue',mobile:innerWidth<600,

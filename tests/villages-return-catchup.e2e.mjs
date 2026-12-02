@@ -214,6 +214,7 @@ await withBrowser(browser, async () => {
       .click();
     const locations = page.locator('[data-desk="places"]');
     await expect(locations).toHaveAttribute("data-phase", "open");
+    if (width <= 704) await locations.getByRole("button", { name: "Find", exact: true }).click();
     const locationSearch = locations.getByRole("searchbox", { name: "Search locations" });
     await locationSearch.fill("Market");
     await expect(locations.getByRole("button", { name: /^The Market/ })).toBeVisible();
@@ -231,7 +232,13 @@ await withBrowser(browser, async () => {
     await expect(agendaDetails).toBeHidden();
     await expect(locationSearch).toBeVisible();
     await expect(locationSearch).toHaveValue("Market");
-    await locations.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
+    if (width <= 704) {
+      await locations.getByRole("button", { name: "Cancel", exact: true }).click();
+      await locations
+        .getByRole("navigation", { name: "Village exploration" })
+        .getByRole("button", { name: "Map", exact: true })
+        .click();
+    } else await locations.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
     await expect(locations).toHaveCount(0);
     const people = page.getByRole("button", { name: "People", exact: true });
     if (!(await people.isVisible())) await page.getByRole("button", { name: "More", exact: true }).click();

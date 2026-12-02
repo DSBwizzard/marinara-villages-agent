@@ -228,16 +228,30 @@ await withBrowser(browser, async () => {
     await placesButton.click();
     const placesDirectory = page.getByRole("region", { name: "Locations directory" });
     const placesSearch = placesDirectory.getByRole("searchbox", { name: "Search locations", exact: true });
-    await expect(placesSearch).toBeFocused();
-    await placesDirectory.getByRole("button", { name: "Map", exact: true }).click();
+    if (width <= 704) {
+      await expect(placesSearch).toHaveCount(0);
+      await page
+        .getByRole("navigation", { name: "Village exploration" })
+        .getByRole("button", { name: "Map", exact: true })
+        .click();
+    } else {
+      await expect(placesSearch).not.toBeFocused();
+      await placesDirectory.getByRole("button", { name: "Map", exact: true }).click();
+    }
     await expect(placesDirectory).toHaveCount(0);
-    await expect(placesButton).toBeFocused();
     await placesButton.click();
-    await expect(placesSearch).toBeFocused();
-    await placesSearch.press("Escape");
-    await expect(placesButton).toBeFocused();
-    await placesButton.press("Enter");
-    await expect(placesSearch).toBeFocused();
+    if (width <= 704) {
+      await placesDirectory.getByRole("button", { name: "Find", exact: true }).click();
+      await expect(placesSearch).toBeFocused();
+      await placesSearch.press("Escape");
+      await expect(placesSearch).toHaveCount(0);
+    } else {
+      await expect(placesSearch).not.toBeFocused();
+      await placesSearch.press("Escape");
+      await expect(placesButton).toBeFocused();
+      await placesButton.press("Enter");
+      await expect(placesSearch).not.toBeFocused();
+    }
     const openProfile = async (id = place.id) => {
       const navigator = page.getByRole("region", { name: "Locations directory" });
       await navigator.locator(`[data-exploration-row="${id}"]`).click();
@@ -270,7 +284,8 @@ await withBrowser(browser, async () => {
     await deskNavigation.getByRole("button", { name: "Locations", exact: true }).click();
     await expect(page.getByRole("region", { name: "Locations directory" })).toBeVisible();
     await expect(desk).not.toHaveAttribute("data-venue", "true");
-    await checkArtworkBottom();
+    if (width > 704) await checkArtworkBottom();
+    else await expect(placesDirectory.locator("[data-tiles=true]")).toBeVisible();
     await openProfile();
     let selectedVenue = place.id;
     const chooseVenue = async (id) => {

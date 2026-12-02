@@ -116,11 +116,6 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     return () => animation.cancel();
   }, [active, element, controller.snapshot?.worldScope]);
   useLayoutEffect(() => {
-    if (phase === "opening" && active === "places" && controller.screen === "home") {
-      documentRef.current
-        ?.querySelector<HTMLInputElement>(`.${ELEMENT_TAG}-location-navigator input[type="search"]`)
-        ?.focus({ preventScroll: true });
-    }
     if (phase !== "open" || !returnFocus.current) return;
     const origin = returnFocus.current;
     const tab = origin.dataset.exploreTab;
@@ -135,7 +130,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
       returnFocus.current = null;
       focus.focus({ preventScroll: true });
     }
-  }, [phase, active, controller.screen, element]);
+  }, [phase, element]);
   const move = async <T,>(next: DeskDestination | null, action: () => T | Promise<T>): Promise<T | undefined> => {
     if (moving.current) return;
     if (next === active) return action();

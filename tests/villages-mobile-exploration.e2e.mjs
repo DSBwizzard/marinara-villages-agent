@@ -283,14 +283,26 @@ await withBrowser(browser, async () => {
       await expect(navigator).toBeVisible();
       await expect(page.locator("[data-desk]")).toHaveAttribute("data-phase", "open");
     };
+    const searchPlaces = async () => {
+      const search = navigator.getByRole("searchbox");
+      const find = navigator.getByRole("button", { name: "Find", exact: true });
+      if (await find.isVisible()) await find.click();
+      await expect(search).toBeVisible();
+      return search;
+    };
     const closePlaces = async () => {
-      if (await navigator.isVisible()) await navigator.getByRole("button", { name: "Map", exact: true }).click();
+      if (await navigator.isVisible()) {
+        const cancel = navigator.getByRole("button", { name: "Cancel", exact: true });
+        if (await cancel.isVisible()) await cancel.click();
+        if (page.viewportSize().width <= 704) await nav.getByRole("button", { name: "Map", exact: true }).click();
+        else await navigator.getByRole("button", { name: "Map", exact: true }).click();
+      }
       await expect(navigator).toHaveCount(0);
       await expect(page.locator(`[data-desk]`)).toHaveAttribute("data-desk", "none");
     };
     const select = async (name) => {
       await showPlaces();
-      await navigator.getByRole("searchbox").fill(name);
+      await (await searchPlaces()).fill(name);
       await navigator.getByRole("button", { name: new RegExp("^" + name) }).click();
       await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
       await page.getByRole("button", { name: "← Locations", exact: true }).click();
@@ -337,7 +349,8 @@ await withBrowser(browser, async () => {
     await showPlaces();
     await expect(home.locator(`.${P}-home-map-paper`)).toBeHidden();
     assert((await navigator.boundingBox()).width <= width, "Locations fill the available workspace");
-    await navigator.getByRole("searchbox").fill("unPLACED");
+    if (mobile) await expect(navigator.getByRole("searchbox")).toHaveCount(0);
+    await (await searchPlaces()).fill("unPLACED");
     await expect(navigator.locator("[data-exploration-row]")).toHaveCount(1);
     await navigator.getByRole("button", { name: /Unplaced Venue/ }).click();
     await expect(page.getByRole("button", { name: "Visit venue", exact: true })).toBeVisible();
@@ -349,16 +362,16 @@ await withBrowser(browser, async () => {
     assert.equal(sceneRequests.length, 0, "selecting and reading a Venue never starts a Scene");
     await page.getByRole("button", { name: /Return to village|← Village/, exact: true }).click();
     await showPlaces();
-    await expect(navigator.getByRole("searchbox")).toHaveValue("unPLACED");
+    await expect(await searchPlaces()).toHaveValue("unPLACED");
     await page.setViewportSize({ width: mobile ? 1100 : 390, height: 844 });
     await expect(home).toHaveAttribute("data-mobile", String(!mobile));
     await showPlaces();
     assert((await navigator.boundingBox()).width <= (mobile ? 1100 : 390));
-    await expect(navigator.getByRole("searchbox")).toHaveValue("unPLACED");
+    await expect(await searchPlaces()).toHaveValue("unPLACED");
     await page.setViewportSize({ width, height });
-    await navigator.getByRole("searchbox").fill("missing location");
+    await (await searchPlaces()).fill("missing location");
     await expect(navigator.getByRole("status")).toHaveText("No matching locations.");
-    await navigator.getByRole("searchbox").fill("");
+    await (await searchPlaces()).fill("");
     await select("Village Market");
     const marker = home.locator('[data-pin-id="market"]');
     await expect(
@@ -382,12 +395,20 @@ await withBrowser(browser, async () => {
       "venue name is centered below its dot",
     );
     const markerPoint = marker.locator("." + P + "-map-point");
+    const chooseCrowdedPin = async (name) => {
+      const chooser = page.getByRole("dialog", { name: "Choose a location" });
+      const profile = page.getByRole("heading", { name, exact: true });
+      await expect(chooser.or(profile)).toBeVisible();
+      if (await chooser.isVisible()) await chooser.getByRole("button", { name, exact: true }).click();
+    };
     if (mobile) {
-      await markerPoint.tap();
+      await page.touchscreen.tap(dot.x + dot.width / 2, dot.y + dot.height / 2);
+      await chooseCrowdedPin("Village Market");
     } else {
       await markerPoint.click({ button: "middle" });
       await expect(venue.getByRole("heading", { name: "Village Market", exact: true })).toHaveCount(0);
       await markerPoint.click();
+      await chooseCrowdedPin("Village Market");
     }
     await expect(page.getByRole("heading", { name: "Village Market", exact: true })).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -401,6 +422,7 @@ await withBrowser(browser, async () => {
     const statusBar = home.locator("." + P + "-home-bar");
     await expect(statusBar).toBeVisible();
     await marker.press("Enter");
+    await chooseCrowdedPin("Village Market");
     await expect(venue.getByRole("heading", { name: "Village Market", exact: true })).toBeFocused();
     await expect(statusBar).toBeHidden();
     assert.deepEqual(await stage.boundingBox(), beforeStage, "Opening a Venue leaves the map stage in place");
@@ -520,10 +542,13 @@ await withBrowser(browser, async () => {
       await closePlaces();
       await settleLayout();
       const beforeTap = await cameraGeometry();
-      await home
+      const point = await home
         .locator('[data-pin-id="' + id + '"]')
         .locator("." + P + "-map-point")
-        .click();
+        .boundingBox();
+      assert(point);
+      await page.mouse.click(point.x + point.width / 2, point.y + point.height / 2);
+      await chooseCrowdedPin(name);
       await expect(venue.getByRole("heading", { name, exact: true })).toBeVisible();
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await venue.getByRole("button", { name: "Back to map" }).click();
@@ -531,13 +556,13 @@ await withBrowser(browser, async () => {
     }
     assert.equal(sceneRequests.length, 0, "map and keyboard selections remain free of Scene requests");
     await showPlaces();
-    await navigator.getByRole("searchbox").fill("New Mill");
+    await (await searchPlaces()).fill("New Mill");
     await navigator.getByRole("button", { name: "New Mill, Venue", exact: true }).click();
     const worksite = page.getByRole("region", { name: "Venue", exact: true });
     await expect(worksite.getByRole("button", { name: "View Project", exact: true })).toHaveCount(0);
     await expect(worksite.getByRole("button", { name: "Visit venue", exact: true })).toBeVisible();
     await worksite.getByRole("button", { name: "← Locations", exact: true }).click();
-    await navigator.getByRole("searchbox").fill("");
+    await (await searchPlaces()).fill("");
     await closePlaces();
     if (!mobile) await canvas.press("Home");
     await settleLayout();
@@ -596,20 +621,21 @@ await withBrowser(browser, async () => {
     await expect.poll(geometry).toEqual(retained);
     if (mobile) {
       await showPlaces();
-      await navigator.getByRole("searchbox").fill("Village Market");
+      await (await searchPlaces()).fill("Village Market");
       if (height >= 640) {
         await page.evaluate((height) => {
           window.explorationViewport.height = height - 260;
           window.explorationViewport.dispatchEvent(new Event("resize"));
         }, height);
         await settleLayout();
-        const n = await page.getByRole("navigation", { name: "Village navigation" }).boundingBox(),
-          s = await navigator.getByRole("searchbox").boundingBox();
-        const drawer = await navigator.boundingBox();
-        assert.ok(s.y >= drawer.y, "focused search remains inside the scrolling Locations page");
+        await expect(nav).toBeHidden();
+        const input = await navigator.getByRole("searchbox").boundingBox();
+        const result = navigator.getByRole("button", { name: "Village Market, Venue", exact: true });
+        await expect(result).toBeVisible();
+        const match = await result.boundingBox();
         assert.ok(
-          n.y + n.height <= height - 260 + 1 && s.y + s.height <= height - 260 + 1,
-          `search and navigation clear the keyboard: ${JSON.stringify({ n, s, drawer, height })}`,
+          input && match && input.y >= 0 && match.y + match.height <= height - 260 + 1,
+          `the keyboard clears the search field and match: ${JSON.stringify({ input, match, height })}`,
         );
         await page.evaluate((height) => {
           window.explorationViewport.height = height;
@@ -640,6 +666,7 @@ await withBrowser(browser, async () => {
     await closePlaces();
     await settleLayout();
     await marker.press("Enter");
+    await chooseCrowdedPin("Village Market");
     await screenshot("visit");
     assert.equal(sceneRequests.length, 0, "search, selection, pan, zoom and People remain free of Scene requests");
     await venue.getByRole("button", { name: "Visit venue", exact: true }).click();

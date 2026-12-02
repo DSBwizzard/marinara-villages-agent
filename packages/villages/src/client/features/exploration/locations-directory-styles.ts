@@ -61,4 +61,28 @@ export const LOCATIONS_DIRECTORY_STYLES = `
  .${P}-location-status{font-size:12px;max-width:6rem;overflow-wrap:anywhere}
  .${P}-locations-pagination{font-size:13px;gap:5px;padding-top:8px}.${P}-locations-pagination>div{gap:5px}.${P}-locations-pagination button{padding-inline:10px;font-size:14px}
 }
+.${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-scroll{padding:12px;scrollbar-gutter:auto}
+.${P}-locations-phone-header{display:flex;align-items:center;gap:8px;flex:none;min-height:56px;padding:6px 12px;background:var(--explore-chrome,var(--popover));border-bottom:1px solid var(--border)}
+.${P}-locations-phone-header h1{flex:1;min-width:0;margin:0;font:600 clamp(20px,6cqw,26px)/1.2 var(--menu-font,Georgia,serif);overflow-wrap:anywhere}
+.${P}-locations-phone-header button,.${P}-locations-links button,.${P}-locations-directory .${P}-locations-scene-return{border:1px solid var(--border);border-radius:6px;background:var(--popover);font:inherit;color:inherit;padding:5px 10px}
+.${P}-locations-phone-header .${P}-locations-back{flex:none;width:44px;border:0;background:transparent;padding:0}
+.${P}-locations-phone-header .${P}-locations-find{display:flex;align-items:center;gap:7px;white-space:nowrap}
+.${P}-locations-find svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.${P}-locations-phone-header .${P}-locations-search input{box-sizing:border-box;font-size:16px}
+.${P}-locations-phone-header .${P}-locations-search svg{left:10px;width:19px;height:19px}
+.${P}-locations-phone-header .${P}-locations-search input{padding-inline-start:36px}
+.${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-group{margin:0 0 12px}
+.${P}-locations-group[data-tiles]>header{margin-bottom:9px}
+.${P}-locations-group[data-tiles] ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.${P}-locations-group[data-tiles] li{display:flex;min-width:0;border:0}
+.${P}-locations-group[data-tiles] li>button{display:flex;flex-direction:column;width:100%;gap:0;overflow:hidden;padding:0;margin:0;border:1px solid var(--menu-card-line,var(--border));border-radius:8px;background:var(--menu-card,var(--popover));text-align:center}
+.${P}-locations-tile-art{display:grid;position:relative;place-items:center;flex:none;width:100%;aspect-ratio:16/10;overflow:hidden;background:var(--muted);color:var(--muted-foreground)}
+.${P}-locations-tile-art>img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover}
+.${P}-locations-tile-art>svg{width:30px;height:30px}
+.${P}-locations-group[data-tiles] li>button>strong{display:grid;place-content:center;flex:1;width:100%;min-height:38px;padding:7px;font-size:clamp(15px,4.4cqw,18px);line-height:1.2;font-weight:600;overflow-wrap:anywhere}
+.${P}-locations-links{display:grid;gap:6px}
+.${P}-locations-links button{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:start}
+.${P}-locations-links button>span{font-size:23px}
+.${P}-locations-directory .${P}-locations-scene-return{flex:none;align-self:start;margin:0 12px 6px}
+.${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-pagination{padding:4px 12px}
 `;

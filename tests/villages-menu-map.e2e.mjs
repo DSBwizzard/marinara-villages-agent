@@ -447,9 +447,18 @@ await withBrowser(browser, async () => {
       .getByRole("navigation", { name: "Village exploration" })
       .getByRole("button", { name: "Locations" })
       .click();
-    await places.getByRole("button", { name: "Filters", exact: true }).click();
-    await places.getByRole("combobox", { name: "Filter by map" }).selectOption("map-street");
-    await places.getByRole("button", { name: "Map", exact: true }).click();
+    if (mobile) {
+      await places.getByRole("button", { name: "Corner Café, Venue", exact: true }).click();
+      await page.getByRole("button", { name: "← Locations", exact: true }).click();
+      await page
+        .getByRole("navigation", { name: "Village exploration" })
+        .getByRole("button", { name: "Map", exact: true })
+        .click();
+    } else {
+      await places.getByRole("button", { name: "Filters", exact: true }).click();
+      await places.getByRole("combobox", { name: "Filter by map" }).selectOption("map-street");
+      await places.getByRole("button", { name: "Map", exact: true }).click();
+    }
     await expect(mapImage("Maple Street")).toBeVisible();
     await expect(places).toHaveCount(0);
     await expect(returnToScene).toHaveCount(1);
@@ -484,7 +493,8 @@ await withBrowser(browser, async () => {
     };
     await expect(returnToScene).toBeInViewport();
     await expect(page.getByRole("button", { name: /Return to village|Back to Scene|← Village/ })).toHaveCount(0);
-    await page.getByRole("searchbox", { name: "Search locations" }).press("Escape");
+    if (mobile) await places.getByRole("button", { name: "Return to Scene", exact: true }).click();
+    else await page.getByRole("searchbox", { name: "Search locations" }).press("Escape");
     await expect(composer).toHaveText("An unfinished thought");
     await openSettings();
     if (process.env.VILLAGES_MENU_SCREENSHOTS)

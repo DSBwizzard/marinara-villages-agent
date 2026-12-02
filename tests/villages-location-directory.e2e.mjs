@@ -21,7 +21,7 @@ import {syncVillagesStyles} from './packages/villages/src/client/entry/styles.js
 function App(){const[search,onSearch]=useState(''),[view,setView]=useState('directory'),[location,setLocation]=useState(null);
 return <div className='${P}-desk-container'><style>{DESK_STYLES}</style><section className='${P}-desk-workspace' data-desk='places' data-theme='day' style={deskArtworkStyle('places',true)}>
 <aside className='${P}-desk-header'><span className='${P}-menu-brand'>VILLAGES</span></aside><main className='${P}-desk-stage'><div className='${P}-desk-document'>
-<RetainedView active={view==='directory'}><PlacesDirectory snapshot={window.snapshot} mapId='shore' search={search} onSearch={onSearch} focusSearch={false}
+<RetainedView active={view==='directory'}><PlacesDirectory snapshot={window.snapshot} mapId='shore' search={search} onSearch={onSearch} mobile={innerWidth<=704}
  onMap={map=>{window.map=map;setView('map')}} onLocation={place=>{window.opened=place.id;setLocation(place);setView('detail')}}/></RetainedView>
 {view==='map'?<><h1>Map</h1><button onClick={()=>setView('directory')}>Back to Locations</button></>:null}
 {view==='detail'?<><h1>{location.name}</h1><button onClick={()=>setView('directory')}>Back to Locations</button></>:null}
@@ -56,6 +56,24 @@ await withBrowser(browser, async () => {
         name: n ? "Greenhouse Row" : "Window Commons",
         presentation: { ...venue.presentation, mapId: "shore" },
       }));
+      if (name === "phone") {
+        snapshot.settings.venues[0].presentation.image = {
+          id: "legacy",
+          url: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'/%3E",
+        };
+        snapshot.settings.venues[0].zones.find((zone) => zone.kind === "exterior").image = null;
+        snapshot.settings.venues[1].zones.find((zone) => zone.kind === "exterior").image = {
+          id: "greenhouse-entrance",
+          url: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='32'%20height='24'/%3E",
+        };
+        snapshot.settings.venues.push(
+          ...Array.from({ length: 6 }, (_, n) => ({
+            ...snapshot.settings.venues[0],
+            id: "additional:" + n,
+            name: "Yard " + n,
+          })),
+        );
+      }
       const rows = [
         ...snapshot.settings.venues.map((venue) => ({
           id: venue.id,
@@ -124,6 +142,39 @@ await withBrowser(browser, async () => {
       await page.evaluate((value) => (window.snapshot = value), snapshot);
       await page.addScriptTag({ content: bundle.outputFiles[0].text });
       const directory = page.getByRole("region", { name: "Locations directory", exact: true });
+      if (name === "phone") {
+        const search = directory.getByRole("searchbox");
+        const greenhouse = directory.getByRole("button", { name: "Greenhouse Row, Venue", exact: true });
+        const commons = directory.getByRole("button", { name: "Window Commons, Venue", exact: true });
+        await expect(greenhouse).toBeInViewport({ ratio: 1 });
+        await expect(commons).toBeInViewport({ ratio: 1 });
+        await expect(greenhouse.locator("img")).toHaveAttribute(
+          "src",
+          snapshot.settings.venues[1].zones.find((zone) => zone.kind === "exterior").image.url,
+        );
+        await expect(commons.locator("img")).toHaveCount(0);
+        await expect(search).toHaveCount(0);
+        await expect(directory.getByRole("button", { name: /^(?:Map|Filters)$/ })).toHaveCount(0);
+        await directory.getByRole("button", { name: "Next", exact: true }).click();
+        await expect(directory.getByRole("button", { name: "Yard 5, Venue", exact: true })).toBeVisible();
+        await directory.getByRole("button", { name: "Find", exact: true }).click();
+        await expect(search).toBeFocused();
+        await search.fill("Archive 64");
+        await expect(directory.getByRole("button", { name: "Archive 64", exact: true })).toBeVisible();
+        await directory.getByRole("button", { name: "Cancel", exact: true }).click();
+        await expect(search).toHaveCount(0);
+        await expect(directory.getByRole("button", { name: "Yard 5, Venue", exact: true })).toBeVisible();
+        await directory.getByRole("button", { name: "Other locations", exact: true }).click();
+        await expect(directory.getByRole("button", { name: "Archive 00", exact: true })).toBeVisible();
+        await expect(directory.getByRole("button", { name: /, Venue$/ })).toHaveCount(0);
+        await directory.getByRole("button", { name: "Back to Locations", exact: true }).click();
+        await expect(directory.getByRole("heading", { name: "Locations", exact: true })).toBeFocused();
+        await directory.getByRole("button", { name: "Explore somewhere new", exact: true }).click();
+        await expect(directory.getByRole("textbox", { name: "New location" })).toBeVisible();
+        assert.equal(explorations.length, 0, "Opening Explore never starts a request");
+        await page.close();
+        return;
+      }
       const categories = directory.getByRole("navigation", { name: "Location categories", exact: true });
       const search = directory.getByRole("searchbox", { name: "Search locations", exact: true });
       const next = directory.getByRole("button", { name: "Next", exact: true }),
