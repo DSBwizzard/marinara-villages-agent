@@ -107,6 +107,7 @@ const segment = z.discriminatedUnion("kind", [
     .object({
       kind: z.literal("narration"),
       text: segmentText,
+      afterSpeech: label.optional(),
       actors: ids.optional(),
       id: label.optional(),
       sound: z

@@ -15,6 +15,7 @@ import { MISSING_CONTINUITY_TEXT } from "../../domain/rules/narration-contract.j
 import {
   SCENE_ATTEMPT_NOT_OBSERVED,
   SCENE_PRIVATE_INPUT_NOT_EVIDENCE,
+  UNKNOWN_SCENE_LINE,
   UNKNOWN_SPOKEN_LINE,
 } from "../../domain/rules/narration-sources.js";
 import { badGateway } from "../../domain/rules/errors.js";
@@ -51,6 +52,7 @@ const ruleChecks = new Map([
   [MISSING_RELATIONSHIP_EVENT, { code: "missing_relationship_event", path: ["source"] }],
   [UNWITNESSED_ROMANTIC_INTERACTION, { code: "unwitnessed_relationship_interaction", path: ["source"] }],
   [UNKNOWN_SPOKEN_LINE, { code: "unknown_spoken_line", path: ["source"] }],
+  [UNKNOWN_SCENE_LINE, { code: "unknown_scene_line", path: ["source"] }],
   [ROOM_OUTCOME_UNVERIFIED, { code: "room_outcome_unverified", path: ["source"] }],
   [SCENE_REPLY_NOT_PERCEIVED, { code: "no_perceived_scene_lines", path: ["segments"] }],
   [

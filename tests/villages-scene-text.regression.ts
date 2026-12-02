@@ -115,6 +115,34 @@ await runCase("scene-text/inline-aside", () => {
     authoritativeSceneBeats: true,
   } as NarrationReadset;
   const decode = (reply: string) => decodeTaggedSceneReply(reply, captured);
+  const current = (reply: string) => decodeTaggedSceneReply(reply, { ...captured, normalizedSceneHeaders: true });
+  for (const words of [
+    '"Never" is what the sign said.',
+    '"Soon," she told me, "was the only answer I got."',
+    '"She called it "old" yesterday."',
+    "“The Mill” is what I call it.",
+  ]) {
+    const beats = current("[reserved]: " + words).value!.segments as { kind: string; text: string }[];
+    assert.deepEqual(
+      beats.map((beat) => [beat.kind, beat.text]),
+      [["dialogue", words]],
+    );
+  }
+  const mixed = '[reserved]: "Good evening." The latch clicks. "Come in."';
+  for (const text of ['"Wait." She folds her arms.', "The latch clicks. “Wait.”"]) {
+    assert.equal(current("[reserved]: " + text).issue, "invalid_dialogue_tag");
+  }
+  const nearLimit = [privateLine, ...Array<string>(20).fill("[reserved]: Another question."), mixed];
+  const full = current(nearLimit.join("\n")).value!.segments as { kind: string; text: string }[];
+  assert.equal(full.length, 24);
+  assert.deepEqual(
+    full.slice(-3).map((beat) => beat.kind),
+    ["dialogue", "narration", "dialogue"],
+  );
+  assert.equal(current([...nearLimit, "[reserved]: Enough."].join("\n")).issue, "reply_limits");
+  const citedMixed = current(mixed + '\n[keep]: {"class":"information","for":["reserved"],"source":[{"segment":1}]}');
+  assert.ok(citedMixed.value);
+  assert.ok(!(citedMixed.value.segments as { id: string }[]).some((beat) => beat.id === "beat-1"));
   assert.deepEqual(
     decode("Narration [reserved]: A nod.\nreserved: Of course."),
     decode("Narration [actors reserved]: A nod.\n[reserved]: Of course."),

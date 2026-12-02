@@ -57,6 +57,46 @@ async function exchange(lines, check, follow) {
 
 await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
   await exchange(
+    ['[mara]: "Evening." A sleeve catches on the latch. "Sit down."', '[mara]: I call it "my place".'],
+    ({ episode, session }) => {
+      const expected = [
+        ["dialogue", '"Evening."'],
+        ["narration", "A sleeve catches on the latch."],
+        ["dialogue", '"Sit down."'],
+        ["dialogue", 'I call it "my place".'],
+      ];
+      assert.deepEqual(
+        episode.segments.map((line) => [line.kind, line.content]),
+        expected,
+      );
+      assert.deepEqual(
+        session.lines.map((line) => [line.kind, line.content]),
+        expected,
+      );
+      assert.equal(episode.segments[1].performedBy, undefined);
+    },
+  );
+  await exchange(
+    [
+      '[mara]: "Evening." A sleeve catches on the latch. "Sit down."',
+      note({ ...fact, source: [{ segment: 1 }] }),
+      note({ ...fact, source: [{ segment: 3 }] }),
+      note({ ...fact, source: [{ quote: "Words that were never spoken.", speakerId: "mara" }] }),
+      note({ ...fact, source: ["beat-1-part-1"] }),
+      spoken,
+      note({ ...fact, source: [{ segment: 2 }] }),
+    ],
+    ({ episode, versions, session }) => {
+      assert.equal(episode.segments.length, 4);
+      assert.equal(episode.rejectedEffects.length, 4);
+      assert.equal(session.replyWarningDiagnostic.checks[0]?.code, "unknown_scene_line");
+      assert.deepEqual(
+        versions.map((change) => change.text),
+        ["The kettle is blue."],
+      );
+    },
+  );
+  await exchange(
     [
       action,
       note(fact),

@@ -16,7 +16,7 @@ import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js
 
 export const TAGGED_SCENE_FORMAT = [
   "Use the turn's narration format when supplied. Otherwise, for a narration-only reply write plain prose, and when mixing narration, dialogue or effects use Narration: text or [speaker-id]: spoken text. Use one Scene beat per line. A unique displayed speaker name also works in brackets. Omit code fences.",
-  "Every speaker line contains only the words that character says aloud. After speaking, a resident's own visible action goes on Narration [actors speaker-id]: using their actual ID. That first action can share their reading step. Put the next distinct moment on its own narration or speaker line. Keep unspoken thoughts out of speaker lines. Write narration in ordinary prose. Reserve italics for emphasis within a sentence.",
+  "Use separate lines for speech, action, and resumed speech. Use single quotes when quoting someone inside dialogue. The first action can share the speaker’s reading step. Write narration in ordinary type, with italics for emphasis. Use the actual actor ID in each header:\n[speaker-id]: spoken words\nNarration [actors speaker-id]: visible action\n[speaker-id]: further spoken words",
   "[speaker-id] [whisper recipient-id]: text and [speaker-id] [shout]: text are optional. Put an aside on its own speaker line immediately after its main line. Use this two-line form.\n[speaker-id]: I'll be there.\n[speaker-id] [aside]: If I can find my boots.",
   "Use a decision's dedicated speech header when supplied. That single line speaks and records the decision. For other lasting proposals, use [keep]: {…} or [command]: {…}. These lines are private. Put prose that depends on such a proposal on [!speaker-id]: text or Narration!: text immediately before it.",
   "The preceding beat anchors a proposal and supplies its default evidence. When a keep depends on a different event, give its source explicitly.",
@@ -33,6 +33,32 @@ const numberedDecision = /^(action|grant-entry|follow)[ \t]+([1-9]\d?)(?:[ \t]+(
 const quotedSpeakerHeader = /^([^:\r\n]{1,100}):\s*(["“].*["”])$/u;
 const namedSpeakerHeader = /^([^:\r\n]{1,100}):[ \t]+(\S.*)$/u;
 const quotedInlineAside = /^("[^"]+"|“[^“”]+”)[ \t]+\[aside\][ \t]+("[^"]+"|“[^“”]+”)$/u;
+function quotedPassages(text: string) {
+  if (quotedInlineAside.test(text)) return;
+  // A complete quoted utterance next to a complete trailing or leading sentence
+  // can also be testimony. The GM must disambiguate before it becomes evidence.
+  if (
+    /^(?:"[^"“”]+[.!?…]"|“[^"“”]+[.!?…]”)\s+[^"“”]+[.!?…]$/u.test(text) ||
+    /^[^"“”]+[.!?…]\s+(?:"[^"“”]+[.!?…]"|“[^"“”]+[.!?…]”)$/u.test(text)
+  )
+    return null;
+  if (!/^["“]/u.test(text) || !/["”]$/u.test(text)) return;
+  const parts: { speech: boolean; text: string }[] = [];
+  let end = 0;
+  for (const match of text.matchAll(/"[^"“”\n]+"|“[^"“”\n]+”/gu)) {
+    // Only recover complete, separately punctuated passages. A quoted name or a
+    // reported fragment inside the resident's own sentence remains their words.
+    if (!/[.!?…]["”]$/u.test(match[0]) || /\s/u.test(match[0][1])) return;
+    const gap = text.slice(end, match.index);
+    if (end) {
+      if (!/^\s+[^"“”\[\]]+[.!?…]\s+$/u.test(gap)) return;
+      parts.push({ speech: false, text: gap.trim() });
+    } else if (gap) return;
+    parts.push({ speech: true, text: match[0] });
+    end = match.index + match[0].length;
+  }
+  if (end === text.length && parts.length >= 3) return parts;
+}
 const privateNpcHandle = /\[((?:npc|new):[A-Za-z0-9_.:-]+)\]/gu;
 const npcHandle = /^(?:npc|new):[A-Za-z0-9_.:-]+$/u;
 const agendaTerms = agendaEvidence.omit({ actorId: true, kind: true, available: true });
@@ -993,37 +1019,103 @@ export function decodeTaggedSceneReply(
   );
   // Keep command and citation anchors tied to their exact original words and positions.
   let available = MAX_NARRATION_SEGMENTS - playable.length;
-  if (!available || commands.length || visit) return { value: { ...raw, segments: playable } };
+  const mixed = new Map<Beat, NonNullable<ReturnType<typeof quotedPassages>>>();
+  if (readset.normalizedSceneHeaders) {
+    for (const beat of playable) {
+      if (beat.kind !== "dialogue") continue;
+      const parts = quotedPassages(beat.text);
+      if (parts === null) return { value: null, issue: "invalid_dialogue_tag" };
+      if (parts) mixed.set(beat, parts);
+    }
+  }
+  for (const parts of mixed.values()) available -= parts.length - 1;
+  if (available < 0) return { value: null, issue: "reply_limits" };
+  const recoverAsides = available > 0 && !commands.length && !visit;
+  if (!recoverAsides && !mixed.size) return { value: { ...raw, segments: playable } };
   const cited = new Set<unknown>();
-  for (const proposal of raw.keep as { source?: unknown }[]) {
+  const required = new Set<unknown>();
+  const nativeCommands = raw.commands as Record<string, unknown>[];
+  const proposals = [...(raw.keep as Record<string, unknown>[]), ...nativeCommands];
+  const splitIds = new Set([...mixed].flatMap(([beat, parts]) => parts.map((_, index) => beat.id + "-part-" + index)));
+  if (visit) required.add(visit.segment);
+  for (const proposal of proposals) {
+    const anchors = nativeCommands.includes(proposal) ? required : cited;
+    anchors.add(proposal.at);
     if (!Array.isArray(proposal.source)) continue;
-    for (const reference of proposal.source) {
+    for (const [index, reference] of proposal.source.entries()) {
       const { segment, ground, quote } = asRecord(reference);
       const { before, after } = asRecord(asRecord(ground).at);
       // Later validation can resolve these again. A split must not make an unresolved source valid.
-      if (quote !== undefined || [segment, before, after].some((position) => typeof position === "number"))
-        return { value: { ...raw, segments: playable } };
-      cited.add(typeof reference === "string" ? reference : segment);
-      cited.add(before);
-      cited.add(after);
+      const unresolved = [typeof reference === "string" ? reference : segment, before, after].some(
+        (position) => typeof position === "number" || (typeof position === "string" && splitIds.has(position)),
+      );
+      if (quote !== undefined || unresolved) {
+        if (!mixed.size) return { value: { ...raw, segments: playable } };
+        if (anchors === required) return { value: null, issue: "invalid_dialogue_tag" };
+        // Preserve the failed citation through the second binding pass. The
+        // decoder never assigns this label to a playable beat.
+        proposal.source[index] = { segment: "unresolved-source" };
+        continue;
+      }
+      anchors.add(typeof reference === "string" ? reference : segment);
+      anchors.add(before);
+      anchors.add(after);
     }
   }
-  const recovered = playable.flatMap((beat) => {
+  const recovered: Beat[] = [];
+  for (const beat of playable) {
+    const parts = mixed.get(beat);
+    if (parts) {
+      if (
+        required.has(beat.id) ||
+        beat.introduceName ||
+        beat.offerWork ||
+        beat.offerAppointment ||
+        beat.compactAppointment ||
+        beat.shareAgenda ||
+        beat.id === MARI_FAREWELL_BEAT ||
+        beat.requires.some((id) => !commands.some((command) => command.id === id && command.type === "npc.admit"))
+      )
+        return { value: null, issue: "invalid_dialogue_tag" };
+      let lastSpeech = beat.id;
+      for (const [index, part] of parts.entries()) {
+        // A reference to the whole mixed line cannot become proof from its first
+        // words. The normal optional-evidence check records the unresolved source.
+        const id = index === 0 && !cited.has(beat.id) ? beat.id : beat.id + "-part-" + index;
+        if (id !== beat.id && (cited.has(id) || required.has(id)))
+          return { value: null, issue: "invalid_dialogue_tag" };
+        if (part.speech) {
+          const speech: Beat = { ...beat, id, text: part.text };
+          if (index > 0) delete speech.staging;
+          recovered.push(speech);
+          lastSpeech = id;
+        } else {
+          recovered.push({ kind: "narration", id, text: part.text, afterSpeech: lastSpeech, requires: beat.requires });
+        }
+      }
+      continue;
+    }
     const asideId = beat.id + "-aside";
     if (
+      !recoverAsides ||
       !available ||
       beat.kind !== "dialogue" ||
       beat.presentation ||
       beat.requires.length ||
       cited.has(beat.id) ||
       cited.has(asideId)
-    )
-      return [beat];
+    ) {
+      recovered.push(beat);
+      continue;
+    }
     const match = quotedInlineAside.exec(beat.text);
-    if (!match) return [beat];
+    if (!match) {
+      recovered.push(beat);
+      continue;
+    }
     const [, main, aside] = match;
     available--;
-    return [
+    recovered.push(
       { ...beat, text: main },
       {
         id: asideId,
@@ -1035,7 +1127,7 @@ export function decodeTaggedSceneReply(
         ...(beat.targetId ? { targetId: beat.targetId } : {}),
         requires: [],
       },
-    ];
-  });
+    );
+  }
   return { value: { ...raw, segments: recovered }, ...(recovered.length > playable.length ? { repaired: true } : {}) };
 }

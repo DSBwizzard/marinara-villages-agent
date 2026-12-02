@@ -209,7 +209,19 @@ export function routeZoneEvents(
       line.physicalIdsAfter = inZones([playerZone], index);
     const row = asRecord(segments[index]);
     const actor = line.speakerId;
-    const origin = line.kind !== "narration" ? position(actor, index) : playerZone;
+    const priorSpeech = row.afterSpeech === undefined ? undefined : lines[index - 1];
+    if (
+      row.afterSpeech !== undefined &&
+      (line.kind !== "narration" ||
+        !priorSpeech?.zoneId ||
+        priorSpeech.kind === "narration" ||
+        asRecord(segments[index - 1]).id !== row.afterSpeech ||
+        row.actors !== undefined ||
+        row.sound !== undefined ||
+        (row.staging !== undefined && !(Array.isArray(row.staging) && row.staging.length === 0)))
+    )
+      throw badGateway("A visual Scene beat needs its preceding speech location. Your draft is preserved.");
+    const origin = line.kind === "narration" ? (priorSpeech?.zoneId ?? playerZone) : position(actor, index);
     const sources = scene.contactGeneration?.actorIds ?? [
       ...(scene.contactGeneration?.localIds ?? scene.activeIds),
       ...(scene.contactGeneration?.remoteIds ?? []),
@@ -258,7 +270,8 @@ export function routeZoneEvents(
       speechDelivery(line) === "whisper"
         ? line.targetId === "player"
         : doorwayVoice || (carriesAcross ? near : [origin]).includes(playerZone);
-    if (line.kind === "narration" || playerWords) line.heardBy.push("player");
+    if (line.kind === "narration" ? origin === playerZone : playerWords) line.heardBy.push("player");
+    if (priorSpeech && origin !== playerZone) line.contactHidden = true;
     if (line.kind !== "narration") {
       line.viaDoorway = origin !== playerZone;
       line.contactHidden = !playerWords;

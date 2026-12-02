@@ -25,6 +25,7 @@ const validationCodes = new Set([
   "missing_relationship_event",
   "unwitnessed_relationship_interaction",
   "unknown_spoken_line",
+  "unknown_scene_line",
   "scene_action_out_of_view",
   "scene_capacity",
   "invalid_scene_speaker",

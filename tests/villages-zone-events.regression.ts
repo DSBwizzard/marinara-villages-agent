@@ -63,6 +63,24 @@ function routed(segments: unknown[], context = scene) {
   const reply = readNarrationReply({ segments }, context.contactGeneration!.actorIds!);
   return narrationLines(reply, context, "episode-zone-events", at, []);
 }
+for (const speakerId of ["local", "near"]) {
+  const lines = routed(
+    [
+      { id: "words", kind: "dialogue", speakerId, text: "Evening." },
+      { id: "gesture", kind: "narration", afterSpeech: "words", text: "A coat sleeve catches on the latch." },
+      { id: "more", kind: "dialogue", speakerId, text: "Sit down." },
+    ],
+    direct,
+  ).lines;
+  assert(lines[0].heardBy.includes("player") && lines[2].heardBy.includes("player"));
+  assert.deepEqual(lines[1].heardBy.toSorted(), speakerId === "local" ? ["local", "player"] : ["near"]);
+  assert.equal(lines[1].performedBy, undefined);
+  assert.equal(
+    publicSceneResponse(lines).some((line) => line.content.includes("coat sleeve")),
+    speakerId === "local",
+  );
+}
+assert.throws(() => routed([{ kind: "narration", afterSpeech: "missing", text: "A sleeve catches." }]));
 
 const chain = structuredClone(venue);
 chain.zones!.find((zone) => zone.id === "bedroom")!.connectedTo!.push("attic");

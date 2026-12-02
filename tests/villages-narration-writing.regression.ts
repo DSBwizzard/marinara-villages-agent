@@ -654,7 +654,10 @@ await runCase("narration-writing/single-request", async () => {
   const cut = messages.findIndex((row) => row.cacheBreakpoint);
   assert(cut >= 0 && cut < messages.indexOf(frame));
   assert.equal(messages[cut].role, "user");
-  assert.match(messages[cut].content, /Every speaker line contains only the words that character says aloud/u);
+  assert.match(
+    messages[cut].content,
+    /\[speaker-id\]: [^\n]+\nNarration \[actors speaker-id\]: [^\n]+\n\[speaker-id\]:/u,
+  );
   assert.match(messages[cut].content, /\[whisper recipient-id\].*\[shout\]/u);
   assert.doesNotMatch(frame.content, /"whisper\|shout"/u);
   assert(system.includes(CHARACTER_DIALOGUE_DIRECTION));

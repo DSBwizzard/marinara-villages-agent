@@ -26,6 +26,7 @@ import { sceneVisitCommand } from "./scene-visit-speech.js";
 export const SCENE_ATTEMPT_NOT_OBSERVED = "an attempted action needs an observable result to support a Memory";
 export const SCENE_PRIVATE_INPUT_NOT_EVIDENCE = "unspoken player input is available only while writing the reply";
 export const UNKNOWN_SPOKEN_LINE = "the submission has no such spoken line";
+export const UNKNOWN_SCENE_LINE = "segment source was not supplied";
 
 /** A complete native outcome is known only to holders who perceived every material proof. */
 export function narrationWitnesses(
@@ -894,7 +895,7 @@ export function bindNarrationSegment(
   const id = Object.hasOwn(context.labels, ref.segment) && context.labels[ref.segment];
   const index = context.lines.findIndex((line) => line.id === id),
     line = context.lines[index];
-  memoryRequire(line && line.role === "assistant" && line.speakerId !== "player", "segment source was not supplied");
+  memoryRequire(line && line.role === "assistant" && line.speakerId !== "player", UNKNOWN_SCENE_LINE);
   if (owner?.holder.kind === "room")
     memoryRequire(
       owner.holder.placeId === context.room?.placeId && owner.holder.zoneId === line.zoneId,
