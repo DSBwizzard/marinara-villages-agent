@@ -2015,6 +2015,23 @@ await runCase("narration-writing/history-prefix", async () => {
     );
     f.nextOperation("after-" + id);
     const request = await f.writing.prepareVenueTurnMessages(f.scene, keyword, "chat");
+    if (count === 1) {
+      const packet = request.fitted.messages
+        .flatMap((row) => row.content.split("\n"))
+        .find((row) => row.startsWith('{"calendar":'));
+      assert.ok(packet);
+      const frame = JSON.parse(packet);
+      const minutes = Math.floor((Date.parse(frame.calendar.instant) - Date.parse(at)) / 60_000);
+      assert.equal(frame.minutesSincePreviousSceneExchange, minutes < 0 ? undefined : minutes);
+      const resumedAt = new Date(Date.parse(at) + (472 * 60 + 51) * 1000).toISOString();
+      const resumed = narrationContinuityContext(f.state, f.scene, f.venue, "resumed", "Hello", resumedAt);
+      assert.equal(resumed.minutesSincePreviousSceneExchange, 472);
+      assert.equal(
+        narrationContinuityContext(f.state, { ...f.scene, id: "another-scene" }, f.venue, "other", "Hello", resumedAt)
+          .minutesSincePreviousSceneExchange,
+        undefined,
+      );
+    }
     const blocks = request.fitted.messages
       .flatMap((row) => row.content.split("\n\n"))
       .filter((row) => row.startsWith('{"interaction":'));

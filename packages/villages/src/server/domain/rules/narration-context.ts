@@ -359,6 +359,9 @@ export function narrationContinuityContext(
   parts.push(...transcript);
   const sharedRecall = history.sharedRecall ?? [];
   const calendar = capturedSceneCalendar({ startedAt: at }, state.timeZone);
+  const previousExchange = state.episodes.records.findLast((episode) => episode.sceneId === scene.id);
+  const elapsedMinutes =
+    previousExchange && Math.floor((Date.parse(calendar.instant) - Date.parse(previousExchange.capturedAt)) / 60_000);
   const local = new ZonedDate(at, calendar.timeZone);
   const instant = local.getTime();
   const bookedEpisodes = new Set<string>();
@@ -764,6 +767,9 @@ export function narrationContinuityContext(
       new Date(at),
     ),
     calendar,
+    ...(elapsedMinutes !== undefined && elapsedMinutes >= 0
+      ? { minutesSincePreviousSceneExchange: elapsedMinutes }
+      : {}),
     holders,
     room,
     repairs,
