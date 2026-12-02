@@ -597,7 +597,7 @@ export function acceptNarrationContinuity(
       if (
         readset.privateRelationshipAudience &&
         note.class === "perspective" &&
-        note.current === true &&
+        (note.current === undefined || note.current === true) &&
         typeof note.owner === "string" &&
         note.owner !== "player" &&
         Array.isArray(note.about) &&
@@ -619,7 +619,7 @@ export function acceptNarrationContinuity(
               recipients.every((id) => id === note.owner || id === subject)),
           "a private relationship change belongs to its owner",
         );
-        proposal = { ...note, for: [note.owner] };
+        proposal = { ...note, for: [note.owner], current: true };
       }
       const keep = prepareNarrationKeep(
         proposal,

@@ -84,13 +84,17 @@ await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
 });
 
 await runCase("optional-updates/private-guidance-and-subject", async () => {
-  for (const recipients of [undefined, ["player", "mara"]]) {
+  for (const fields of [
+    { current: undefined, for: undefined },
+    { current: true, for: undefined },
+    { current: undefined, for: ["player", "mara"] },
+  ]) {
     await exchange(
       [
         spoken,
         note({
           ...perspective,
-          for: recipients,
+          ...fields,
           text: reported,
           relationship: { impact: "small-positive" },
           source: [{ spoken: 2 }],
@@ -121,9 +125,11 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
         note({ ...perspective, for: recipients, relationship: { impact: "small-positive" }, source: [{ spoken: 2 }] }),
       ),
       note({ ...perspective, for: ["mara", "player"], relationship: { impact: "small-positive" }, source: ["self"] }),
+      note({ ...perspective, current: undefined, for: ["mara", "player"], relationship: { impact: "small-positive" } }),
+      note({ ...perspective, current: false, relationship: { impact: "small-positive" }, source: [{ spoken: 2 }] }),
     ],
     ({ versions, episode }) => {
-      assert.equal(episode.rejectedEffects.length, 4);
+      assert.equal(episode.rejectedEffects.length, 6);
       assert.equal(versions.length, 0);
     },
   );
