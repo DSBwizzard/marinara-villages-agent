@@ -834,7 +834,7 @@ try {
     text: "The harbour workshop is open.",
     source: [{ segment: "news" }],
   };
-  const rejectedKeep = { ...validKeep, id: "discard", class: "unknown-class", independent: true };
+  const rejectedKeep = { ...validKeep, id: "discard", source: [{ segment: "missing" }], independent: true };
   await turn("optional-effect", {
     segments: [{ id: "news", kind: "dialogue", speakerId: "aqua", text: validKeep.text }],
     keep: [validKeep, rejectedKeep],

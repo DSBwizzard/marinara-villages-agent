@@ -792,7 +792,8 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       assert(Number.isSafeInteger(destination), "The fitted packet provides the actual visit destination");
       if (calls > 0) {
         assert(packet.agendaOptions.some((slot: { time: { date: string } }) => slot.time.date === tomorrow));
-        const valid = ++calls === 2;
+        calls++;
+        const valid = calls === 2 || calls === 5;
         const compact = { date: schedule.date, startMinute: schedule.startMinute, endMinute: schedule.endMinute };
         return {
           content:
@@ -806,7 +807,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
                   ? { ...compact, destination: packet.agendaDestinations.length + 1 }
                   : { ...compact, destination, startMinute: 600, endMinute: 630 },
             }) +
-            (valid
+            (calls === 5
               ? "\nNarration: A breeze lifts a page.\n[keep]: " +
                 JSON.stringify({
                   id: "another-time",
@@ -869,10 +870,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
           assert(result.json().session.lines.some(({ content }: { content: string }) => content === offer));
         const { acceptance } = host.scene().submissions.at(-1)!;
         assert.equal(acceptance.status, "applied");
-        assert.deepEqual(
-          acceptance.rejected.map(({ id }) => id),
-          calls === 2 ? ["another-time"] : [],
-        );
+        assert.deepEqual(acceptance.rejected, []);
       }
       const state = fixtureVillageState(host.records.get("villages-village").data, host.records);
       const returned = agendaWeek(state, "mara", new Date(), false);
@@ -949,6 +947,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       for (const message of [
         "Could we move tomorrow's meeting elsewhere?",
         "Could we meet here tomorrow from ten until ten thirty?",
+        "Which of the two times did you mean?",
       ]) {
         const submissionId = randomUUID();
         const unavailable = await host.app.inject({
@@ -972,7 +971,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         assert(!current.episodes.records.some((row) => row.submissionId === submissionId));
         assert.equal(agendaWeek(current, "mara", new Date(), false).pending, undefined);
       }
-      assert.equal(calls, 4);
+      assert.equal(calls, 5);
     } finally {
       await host.stop();
     }
