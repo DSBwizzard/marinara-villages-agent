@@ -27,9 +27,17 @@ export type RelationshipProfile = {
   knownWishes: import("./wishes.js").KnownWish[];
   access: { venueId: string; zoneId: string; active: boolean; name: string }[];
 };
+export type StartingLoreReview = {
+  hash: string;
+  total: number;
+  count: number;
+  fits: number;
+  fitTokens: number;
+  batchTokens?: number;
+};
 export type RelationshipView = {
   profiles: RelationshipProfile[];
-  starting: { pending: boolean };
+  starting: { pending: boolean; loreReview?: StartingLoreReview };
 };
 /** Explicit Inspect response. Never combine this with the ordinary notebook endpoint. */
 export type RelationshipInspectView = {

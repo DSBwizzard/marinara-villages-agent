@@ -29,6 +29,7 @@ export async function prepareScenePrompt(
   overrides: Partial<VenueScene> = {},
   fitContext?: Model["fitContext"],
   rankRecall?: SceneWritingPorts["rankRecall"],
+  gameplay?: { reply: (prompt: string) => string; lore?: SceneWritingPorts["readVillageLore"] },
 ) {
   const at = overrides.startedAt ?? "2026-10-07T12:00:00.000Z";
   const snapshot = {
@@ -138,15 +139,21 @@ export async function prepareScenePrompt(
         return model;
       },
     }),
-    readVillageLore: async () => [],
+    readVillageLore: gameplay?.lore ?? (async () => []),
     readEffectiveVillagerCard,
-    measurePipeline: forbidden,
+    measurePipeline: gameplay ? async (_name, _context, work) => work() : forbidden,
     runtimeDebug() {},
     venueOperationId: () => "prompt-fixture-operation",
     rejectVenueCompletion: forbidden,
-    completeWithRoom: forbidden,
+    completeWithRoom: gameplay
+      ? async (_model, messages) => ({
+          content: gameplay.reply(messages.map((row) => row.content).join("\n")),
+          finishReason: "stop",
+        })
+      : forbidden,
   };
-  const result = await createSceneWriting(ports).prepareVenueTurnMessages(session, message, mode);
+  const writing = createSceneWriting(ports);
+  const result = await writing.prepareVenueTurnMessages(session, message, mode, undefined, undefined, !!gameplay);
   const prompt = result.fitted.messages.map((entry) => entry.content).join("\n");
   assert.doesNotMatch(prompt, /no longer resident/u);
   for (const field of [
@@ -161,7 +168,8 @@ export async function prepareScenePrompt(
     if (
       result.readset.source.scene.contactGeneration?.actorIds?.includes(card.id) &&
       card[field]?.trim() &&
-      !card[field].includes("{{")
+      !card[field].includes("{{") &&
+      !gameplay
     )
       assert.ok(prompt.includes(card[field].trim()), `the actual Scene writer includes authored ${field}`);
   }
@@ -171,7 +179,11 @@ export async function prepareScenePrompt(
       { role: "user", content: message },
       "the exact submitted player line remains separate from the game’s reply reminder",
     );
-  return { ...result, prompt };
+  return {
+    ...result,
+    prompt,
+    generate: () => writing.generate(session, message, mode, undefined, undefined, undefined, true),
+  };
 }
 
 export async function currentScenePrompt(...args: Parameters<typeof prepareScenePrompt>) {

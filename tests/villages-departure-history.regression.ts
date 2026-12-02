@@ -203,7 +203,9 @@ await runCase("departure-history/publication", async () => {
     assert.deepEqual(f.root().data.memoryHead, initial.memoryHead);
     const legacy = structuredClone(cold);
     const historical = legacy.returnCatchup!.capture!;
-    Object.assign(historical.world, { projects: [] });
+    Object.assign(historical.world, {
+      projects: [{ id: "archived-work", name: "Restore the Workshop", state: "active" }],
+    });
     const decoded = coerceVillageState(legacy).returnCatchup!.capture!;
     assert.deepEqual(decoded, historical);
     assert.equal(returnCaptureRevision(decoded), returnCaptureRevision(historical));
@@ -222,7 +224,7 @@ await runCase("departure-history/publication", async () => {
       };
       assert.deepEqual(decodeReturnCatchup(tracking, true), tracking);
     }
-    Object.assign(historical.world, { projects: [{}] });
+    Object.assign(historical.world, { projects: {} });
     assert.throws(() => coerceVillageState(legacy), /departure capture/);
     const invalid = structuredClone(cold);
     (invalid.returnCatchup!.capture!.world as any).relationshipContext = {};

@@ -362,8 +362,8 @@ await withBrowser(browser, async () => {
     const peopleBook = page.getByRole("dialog", { name: "People", exact: true });
     await expect(peopleBook).toBeVisible();
     await expect(page.locator("[data-desk=people]")).toHaveAttribute("data-phase", "open");
-    await page
-      .getByRole("navigation", { name: "Village navigation", exact: true })
+    await peopleBook
+      .getByRole("navigation", { name: width <= 704 ? "Village exploration" : "Village navigation", exact: true })
       .getByRole("button", { name: "People", exact: true })
       .focus();
     await page.keyboard.press("Escape");

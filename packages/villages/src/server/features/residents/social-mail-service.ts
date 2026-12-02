@@ -1,3 +1,4 @@
+import { relationshipPlayView, PLAY_RELATIONSHIP_RULE } from "../../domain/rules/authored-relationships.js";
 import { z } from "zod";
 import type { CapabilityLanguageModelMessage } from "@marinara-engine/shared";
 import type { MailboxView, PersonalLetter } from "../../../shared/contracts/mailbox.js";
@@ -140,7 +141,8 @@ export function createSocialMail(ports: SocialMailPorts) {
       ("visitsEnabled" in resident && !resident.firstMetAt)
     )
       throw conflict("The original correspondent changed. The saved letter is retained.");
-    const player = readPlayerIdentity(state);
+    const play = relationshipPlayView(state);
+    const player = readPlayerIdentity(play);
     const at = now(state);
     const buildCapture = (recall?: import("../../domain/rules/recall-priority.js").RecallPriority) =>
       captureContinuityContext(state, ["player", resident.characterId], message.text, at, undefined, recall);
@@ -163,9 +165,10 @@ export function createSocialMail(ports: SocialMailPorts) {
       },
       capture,
       identity:
-        venueCardProfile(readEffectiveVillagerCard(resident), player.name) +
+        venueCardProfile(readEffectiveVillagerCard(findCardCharacter(play, resident.characterId)!), player.name) +
         "\n\n" +
-        JSON.stringify({ setting: villageCurrentSetting(state), player }),
+        JSON.stringify({ setting: villageCurrentSetting(play), player }) +
+        (play !== state ? "\n" + PLAY_RELATIONSHIP_RULE : ""),
     });
   }
   async function admit(state: Awaited<ReturnType<SocialMailPorts["readVillageSnapshot"]>>, messageId: string) {
@@ -229,7 +232,8 @@ export function createSocialMail(ports: SocialMailPorts) {
             throw conflict("This request ID already belongs to a different letter.");
           return;
         }
-        if (!startingHistoryReady(state)) throw conflict("Starting history needs preparation before correspondence.");
+        if (!startingHistoryReady(state, new Set([input.residentId])))
+          throw conflict("Starting history needs preparation before correspondence.");
         const from = continuityActor(state, "player"),
           to = continuityActor(state, input.residentId);
         if (!from || !to || !knownCardCharacters(state).some((person) => person.characterId === input.residentId))

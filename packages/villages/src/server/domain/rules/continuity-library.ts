@@ -1,3 +1,4 @@
+import { authoredClaims } from "./authored-relationships.js";
 import { readPlayerIdentity } from "./player-identity.js";
 import type {
   MemoryLibrary,
@@ -76,12 +77,28 @@ export function continuityPreparationContext(state: VillageState, actorId: strin
   );
   const circumstanceRoots = nativeCircumstanceRoots(state, at, rows);
   const circumstances = rows.filter((row) => circumstanceRoots.has(row.id));
+  const authored = authoredClaims(state.continuity, state.episodes).claims;
+  let remainingBytes = 1600;
+  const relationships = rows
+    .toSorted((a, b) => b.version.createdRevision - a.version.createdRevision)
+    .filter((row) => {
+      if (
+        authored.get(row.id)?.class !== "information" ||
+        row.version.about.some((a) => continuityActor(state, a.id)?.incarnation !== a.incarnation)
+      )
+        return false;
+      const bytes = Buffer.byteLength(row.version.text) + 16;
+      if (bytes > remainingBytes) return false;
+      remainingBytes -= bytes;
+      return true;
+    });
   return {
     fingerprint: continuityContextRevision(state, actorId),
     protectionFingerprint: continuityProtectionFingerprint(state.continuity, holder ? [holder] : []),
     protections: continuityConstraints(state.continuity, holder ? [holder] : []),
-    sources: [...new Set([...wishes, ...circumstances].map((row) => row.version.id))],
+    sources: [...new Set([...wishes, ...circumstances, ...relationships].map((row) => row.version.id))],
     wishes: wishes.map((row) => row.version.text),
+    relationships: relationships.map((row) => (row.version.closed ? `Ended: ${row.version.text}` : row.version.text)),
     circumstances: circumstances.map((row) => row.version.text),
   };
 }

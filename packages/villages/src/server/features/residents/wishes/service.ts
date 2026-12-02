@@ -99,6 +99,7 @@ export function createWishes(ports: Ports) {
         incarnation: resident.incarnation,
         context: {
           ...context,
+          compactWishContext: true,
           loreUse: context.loreUse?.map((entry) => ({
             ...entry,
             targets: ["Initial Wish"],

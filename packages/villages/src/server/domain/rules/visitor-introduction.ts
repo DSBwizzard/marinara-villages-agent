@@ -165,4 +165,7 @@ export function completeVisitorIntroduction(state: VillageState, scene: VenueSce
       venueId: scene.placeId,
     };
   state.visitorIntroduction = { sceneId: scene.id, completedAt: scene.status === "closed" ? scene.endedAt : "" };
+  // The scripted introduction buys only its greeting. Prepare Mari's ties when she enters ordinary play.
+  if (scene.status === "closed" && state.startingHistory.reviewed[visitor.characterId] !== visitor.incarnation)
+    state.startingHistory.reviewed[visitor.characterId] = null;
 }

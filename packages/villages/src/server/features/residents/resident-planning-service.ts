@@ -1,3 +1,4 @@
+import { relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
@@ -107,6 +108,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         now,
       }),
       narration = captureResidentNarration(state, opportunity, catchup),
+      play = relationshipPlayView(state),
       limited = catchup || opportunity.kind === "relationship" || opportunity.kind === "activity",
       perception = opportunity.kind === "relationship" ? perceptionPrompt(state, opportunity.actorIds) : [];
     for (const { id, incarnation, previousVersionId } of perception) {
@@ -120,13 +122,13 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       format: 1,
       ...(catchup ? { catchup: true as const } : {}),
       village: state.name,
-      setting: villageCurrentSetting(state),
-      playerBackground: state.playerBackground,
+      setting: villageCurrentSetting(play),
+      playerBackground: play.playerBackground,
       playerPersonaName: readPlayerIdentity(state).name,
       moment,
       environment: { weather: moment.weather },
       residents: opportunity.actorIds.map((id) => {
-        const resident = state.villagers.find((row) => row.characterId === id)!,
+        const resident = play.villagers.find((row) => row.characterId === id)!,
           card = ports.readEffectiveVillagerCard(resident);
         return {
           characterId: id,
@@ -163,7 +165,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       relationship = opportunity.kind === "relationship";
     memoryRequire(
       relationship ||
-        (context.setting === villageCurrentSetting(state) && (!!catchup || state.backgroundPace !== "off")),
+        ((context.setting === villageCurrentSetting(state) ||
+          context.setting === villageCurrentSetting(relationshipPlayView(state))) &&
+          (!!catchup || state.backgroundPace !== "off")),
       "resident planning setting or pace changed",
     );
     if (context.activity) {

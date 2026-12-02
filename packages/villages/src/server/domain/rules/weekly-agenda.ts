@@ -1,7 +1,7 @@
 import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { Job } from "../models/background-model.js";
 import type { VillageAgenda, VillageAgendaBlock, VillageState, VillageVillager } from "../models/world.js";
-import { fixedRestAgendaBlock, flexibleAgendaBlock } from "./agenda-flexibility.js";
+import { AGENDA_NAP_ACTIVITY, fixedRestAgendaBlock, flexibleAgendaBlock } from "./agenda-flexibility.js";
 import { agendaDateKey, agendaReadyOn, agendaTracksDatedPlans, ordinaryAgendaBlocksFor } from "./agenda-week.js";
 import { AGENDA_WEEK_DAYS } from "../../../shared/contracts/agenda.js";
 import { validateRoutineDay } from "./owned-routine.js";
@@ -14,8 +14,8 @@ import { conflict } from "./errors.js";
 
 export { AGENDA_WEEK_DAYS, agendaReadyOn };
 const dayParts = [360, 720, 1020, 1440];
-const minActivityMinutes = 30;
-const maxActivityMinutes = 240;
+export const minActivityMinutes = 30;
+export const maxActivityMinutes = 240;
 const openBlock = (block: VillageAgendaBlock) => flexibleAgendaBlock(block) && !fixedRestAgendaBlock(block);
 
 export const agendaActivityKey = (activity: string) =>
@@ -181,21 +181,25 @@ export function hasUnfilledAgendaDate(
   return false;
 }
 
-export type WeeklyAgendaChoice = { activity: string; venueId: string; maxMinutes?: number; nap?: true };
+export type WeeklyAgendaChoice = { activity: string; venueId: string; maxMinutes?: number; nap?: boolean };
+
+// Older saved choices marked naps only by their reserved activity title.
+export const weeklyChoiceIsNap = (choice: WeeklyAgendaChoice) => choice.nap ?? choice.activity === AGENDA_NAP_ACTIVITY;
 
 export function weeklyChoiceBlock(
   choice: WeeklyAgendaChoice,
   startMinute: number,
   endMinute: number,
 ): VillageAgendaBlock {
+  const nap = weeklyChoiceIsNap(choice);
   return {
     activity: choice.activity,
     venueId: choice.venueId,
     startMinute,
-    endMinute: Math.min(endMinute, startMinute + (choice.maxMinutes ?? (choice.nap ? 60 : 1440))),
+    endMinute: Math.min(endMinute, startMinute + (choice.maxMinutes ?? (nap ? 60 : 1440))),
     flexible: true,
-    purpose: choice.nap ? "rest" : "ordinary",
-    ...(choice.nap ? { restKind: "nap" as const } : {}),
+    purpose: nap ? "rest" : "ordinary",
+    ...(nap ? { restKind: "nap" as const } : {}),
   };
 }
 
@@ -282,7 +286,7 @@ export function applyWeeklyAgenda(
         );
         blocks.push(plan);
         placed++;
-        if (choice.maxMinutes !== undefined || choice.nap) break;
+        if (choice.maxMinutes !== undefined || weeklyChoiceIsNap(choice)) break;
       }
     }
     if (placed > before) {

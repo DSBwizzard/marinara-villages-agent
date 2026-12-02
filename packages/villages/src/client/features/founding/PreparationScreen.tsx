@@ -6,7 +6,7 @@ import { ELEMENT_TAG } from "../../shared/constants.js";
 import { useLetterFont } from "../../shared/letter-font-css.js";
 import { AgentConnections } from "../settings/AgentConnections.js";
 import { FoundingGuide, foundingMariSprite } from "./FoundingGuide.js";
-import { StartingHistoryPreparation } from "./StartingHistoryPreparation.js";
+import { StartingHistoryPreparation } from "../../shared/StartingHistoryPreparation.js";
 import type { PreparationScreenController } from "./screen-contracts.js";
 
 export function PreparationScreen({
@@ -221,11 +221,8 @@ function PreparationProgress({ controller }: { controller: PreparationScreenCont
       {preparation?.startingHistoryReady !== undefined ? (
         <StartingHistoryPreparation
           ready={preparation.startingHistoryReady}
-          work={
-            snapshot?.backgroundWork
-              ?.filter((row) => row.kind === "starting-ties")
-              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
-          }
+          loreReview={preparation.startingLoreReview}
+          jobs={snapshot.backgroundWork}
           onChange={async () => controller.setSnapshot(await request("/setup/preparation"))}
           retryMissing={preparation.status === "ready" ? () => retryPreparation() : undefined}
         />

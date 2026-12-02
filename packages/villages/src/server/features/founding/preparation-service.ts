@@ -78,7 +78,8 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
       if (initial.foundingPreparation?.status !== "pending") return;
       await initializeTasks(initial.seed);
       const targeted = !!initial.foundingPreparation.selectedTasks?.length;
-      if (!targeted && !startingHistoryReady(initial)) await ports.queueStartingTies?.();
+      const prepareHistory = !targeted && !startingHistoryReady(initial) && ports.queueStartingTies;
+      if (prepareHistory) await prepareHistory();
       try {
         if ((await readVillageState()).seed !== initial.seed) return;
         await reportFoundingProgress(initial.seed, {
@@ -102,6 +103,8 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
           }
         });
       }
+      // Publishing starting relationships changes the continuity revision used by resident jobs.
+      if (prepareHistory) await settleBackgroundWork();
       await initializeTasks(initial.seed);
       const batch = await prepareAgendaBatch(initial.seed);
       let connectionBlocked = batch.connectionBlocked;
@@ -367,13 +370,17 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
     await recoverFoundingPreparation();
     const requested = await readVillageState(),
       marker = requested.foundingPreparation;
-    if (!marker) return buildVillageSnapshot();
-    if (input.actionId && marker.retryActions?.includes(input.actionId)) return buildVillageSnapshot();
-    if (marker.status === "ready" && !input.characterId && !input.task && !startingHistoryReady(requested)) {
+    if (input.actionId && marker?.retryActions?.includes(input.actionId)) return buildVillageSnapshot();
+    if (
+      (!marker || marker.status === "ready") &&
+      !input.characterId &&
+      !input.task &&
+      !startingHistoryReady(requested)
+    ) {
       await ports.queueStartingTies?.();
       return buildVillageSnapshot();
     }
-    if (marker.status !== "failed") return buildVillageSnapshot();
+    if (marker?.status !== "failed") return buildVillageSnapshot();
     const targeted = input.characterId !== undefined || input.task !== undefined;
     if (
       targeted &&

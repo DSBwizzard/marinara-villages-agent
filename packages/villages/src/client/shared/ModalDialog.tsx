@@ -31,8 +31,10 @@ export function ModalDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
-    const opener = document.activeElement;
     const node = dialog.current;
+    const root = node?.getRootNode();
+    const focusedElement = () => (root instanceof ShadowRoot ? root.activeElement : null) ?? document.activeElement;
+    const opener = focusedElement();
     const keepKeyboardClosed = focusHeaderOnMobile && window.matchMedia("(max-width:727px)").matches;
     const heading = keepKeyboardClosed ? node?.querySelector<HTMLElement>("header") : null;
     if (heading) {
@@ -49,7 +51,8 @@ export function ModalDialog({
       node.show();
     } else node?.showModal();
     return () => {
-      const restoreFocus = !scope || node?.contains(document.activeElement) || document.activeElement === document.body;
+      const focused = focusedElement();
+      const restoreFocus = !scope || node?.contains(focused) || focused === document.body;
       node?.close();
       for (const [child, inert] of background) child.inert = inert;
       if (restoreFocus && opener instanceof HTMLElement && opener.isConnected) {

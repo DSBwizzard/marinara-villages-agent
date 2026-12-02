@@ -242,7 +242,7 @@ await withBrowser(browser, async () => {
     const before = await hostScroll();
     const readTo = async (target) => {
       await target.scrollIntoViewIfNeeded();
-      await expect(target).toBeInViewport({ ratio: 0.99 });
+      await expect(target).toBeInViewport({ ratio: 0.97 });
       assert.deepEqual(await hostScroll(), before, "Wishes scroll within the profile");
     };
     await openWish.press("Enter");

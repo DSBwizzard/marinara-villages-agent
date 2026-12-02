@@ -51,6 +51,10 @@
     },
     {
       "method": "post",
+      "path": "/relationships/starting-lore"
+    },
+    {
+      "method": "post",
       "path": "/relationships/clarifications"
     },
     {
@@ -528,6 +532,10 @@
     {
       "method": "post",
       "path": "/background/retry"
+    },
+    {
+      "method": "post",
+      "path": "/background/review-starting-history"
     },
     {
       "method": "get",

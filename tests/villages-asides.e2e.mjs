@@ -126,8 +126,10 @@ await withBrowser(browser, async () => {
       await page.goto("http://asides.test/");
       await page.addScriptTag({ path: resolve("packages/villages/client.js") });
       const next = page.getByRole("button", { name: "Next paragraph", exact: true });
+      const composer = page.getByRole("textbox", { name: "Message at The Mill" });
+      await expect(next.or(composer).first()).toBeVisible();
       while ((await next.isVisible()) && (await next.isEnabled())) await next.click();
-      await expect(page.getByRole("textbox", { name: "Message at The Mill" })).toBeVisible();
+      await expect(composer).toBeVisible();
     }
     await load();
     const dock = page.locator(`.${tag}-chat-vn`);

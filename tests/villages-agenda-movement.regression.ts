@@ -6,12 +6,7 @@ import {
   coerceVillageState,
   defaultVillageState,
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
-import type {
-  VillageAgenda,
-  VillageState,
-  VillageVenue,
-  VillageVillager,
-} from "../packages/villages/src/server/domain/models/world.js";
+import type { VillageAgenda, VillageVenue } from "../packages/villages/src/server/domain/models/world.js";
 import { agendaAt, unwrittenVillageAgenda } from "../packages/villages/src/server/domain/rules/agenda-plan.js";
 import {
   agendaBlocksFor,
@@ -121,13 +116,15 @@ const agenda = {
   source: "village",
   generatedAt: "now",
 } as VillageAgenda;
-const villager = { characterId: "r1", incarnation: "one", agenda } as VillageVillager;
+const villager = { ...recovered.villagers[0]!, agenda };
 const village = {
+  ...recovered,
+  startingHistory: { ...recovered.startingHistory, reviewed: { r1: villager.incarnation } },
   foundedAt: "2026-09-01T00:00:00.000Z",
   seed: "testseed",
   venues,
   villagers: [villager],
-} as VillageState;
+};
 assert.equal(villagerPlaceView(village, villager, 540)?.id, "garden");
 assert.equal(villagerPlaceView(village, villager, 780)?.id, "square");
 assert.equal(villagerPlaceView(village, villager, 1080)?.id, "home");
@@ -136,7 +133,6 @@ assert.equal(agendaAt(agenda, 540)?.activity, "watering flowers");
 // A Scene is a snapshot: the live clock crosses the boundary without changing it.
 const beforeSeven = new Date(2026, 9, 14, 6, 59);
 const seven = new Date(2026, 9, 14, 7, 0);
-villager.cardSnapshot = { name: "Lina" } as VillageVillager["cardSnapshot"];
 agenda.activeDay = {
   dateKey: agendaDateKey(seven),
   weekday: "Wednesday",

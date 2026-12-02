@@ -963,8 +963,8 @@ export function decodeReturnCatchup(
         ) ||
         Object.keys(world).some(
           (key) =>
-            // Older departures included an empty Projects list. Keep its exact bytes in the capture revision.
-            !(key === "projects" && Array.isArray(world.projects) && world.projects.length === 0) &&
+            // Preserve historical Projects bytes for the original departure revision.
+            !(key === "projects" && Array.isArray(world.projects)) &&
             ![
               "seed",
               "setupAt",

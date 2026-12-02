@@ -1,8 +1,14 @@
+import { playSourceText, authoredLoreId, type PlaySource } from "../../domain/rules/authored-relationships.js";
 import { coerceLoreTokenBudget, DEFAULT_LORE_TOKEN_BUDGET } from "../../domain/rules/lore-policy.js";
 import { villageEngineJson } from "./engine-transport.js";
 import { runtimeDebug, rememberLoreInspection, readLoreScope } from "../observability/runtime-debug.js";
 import { badGateway } from "../../domain/rules/errors.js";
-import { selectVillageLore, type LoreEntry } from "../../domain/rules/lore-selection.js";
+import {
+  rankVillageLore,
+  selectVillageLore,
+  type LoreEntry,
+  type LoreQuery,
+} from "../../domain/rules/lore-selection.js";
 import type { LoreInspection } from "../../../shared/contracts/lore.js";
 import { readLoreEntryImages } from "./lore-image-references.js";
 
@@ -70,33 +76,8 @@ function folderEnabled(folderId: string | null, folders: Map<string, EngineFolde
   return true;
 }
 
-export async function readVillageLore(
-  ids: readonly string[],
-  context: string,
-  signal?: AbortSignal,
-  tokenBudget = DEFAULT_LORE_TOKEN_BUDGET,
-  options?: {
-    current?: string;
-    recent?: readonly string[];
-    purpose?: string;
-    inspect?: (report: LoreInspection, recentRequirements: number[][][]) => void;
-    images?: boolean;
-  },
-): Promise<string[]> {
-  if (!ids.length || coerceLoreTokenBudget(tokenBudget) === 0) {
-    const inspection: LoreInspection = {
-      purpose: options?.purpose ?? "Lore lookup",
-      stage: "selection",
-      budget: coerceLoreTokenBudget(tokenBudget),
-      entries: [],
-      omittedDiagnostics: 0,
-    };
-    options?.inspect?.(inspection, []);
-    runtimeDebug("lore inspection", inspection);
-    return [];
-  }
+async function loadEntries(ids: readonly string[], signal?: AbortSignal, withImages = false) {
   try {
-    const scope = await readLoreScope();
     const books = await listVillageLorebooks(signal);
     const byId = new Map(books.map((book) => [book.id, book]));
     const candidates: LoreEntry[] = [];
@@ -127,7 +108,7 @@ export async function readVillageLore(
           )
             throw new Error("Invalid entry.");
           const images =
-            options?.images && entry.enabled && folderEnabled(entry.folderId, folderMap)
+            withImages && entry.enabled && folderEnabled(entry.folderId, folderMap)
               ? readLoreEntryImages(entry.images)
               : [];
           if (images.length) imagesByEntry.set(JSON.stringify([id, entry.id]), images);
@@ -146,10 +127,65 @@ export async function readVillageLore(
         }),
       );
     }
+    return { candidates, imagesByEntry };
+  } catch {
+    signal?.throwIfAborted();
+    throw badGateway(
+      "Selected lorebooks are unavailable. Restore them in Engine or change Village Lorebooks, then retry.",
+    );
+  }
+}
+
+export async function readStartingLore(ids: readonly string[], query: LoreQuery) {
+  if (!ids.length) return [];
+  const scope = await readLoreScope();
+  const { candidates } = await loadEntries(ids);
+  return rankVillageLore(candidates, query).candidates.map(({ entry, trace }) => ({
+    scope,
+    trace,
+    id: entry.id,
+    bookId: entry.bookId,
+    bookName: entry.bookName,
+    name: entry.name,
+    content: entry.content.trim(),
+  }));
+}
+
+export async function readVillageLore(
+  ids: readonly string[],
+  context: string,
+  signal?: AbortSignal,
+  tokenBudget = DEFAULT_LORE_TOKEN_BUDGET,
+  options?: {
+    current?: string;
+    recent?: readonly string[];
+    purpose?: string;
+    inspect?: (report: LoreInspection, recentRequirements: number[][][]) => void;
+    images?: boolean;
+    playSources?: ReadonlyMap<string, PlaySource>;
+  },
+): Promise<string[]> {
+  if (!ids.length || coerceLoreTokenBudget(tokenBudget) === 0) {
+    const inspection: LoreInspection = {
+      purpose: options?.purpose ?? "Lore lookup",
+      stage: "selection",
+      budget: coerceLoreTokenBudget(tokenBudget),
+      entries: [],
+      omittedDiagnostics: 0,
+    };
+    options?.inspect?.(inspection, []);
+    runtimeDebug("lore inspection", inspection);
+    return [];
+  }
+  try {
+    const scope = await readLoreScope();
+    const { candidates, imagesByEntry } = await loadEntries(ids, signal, options?.images);
     const result = selectVillageLore(
       candidates,
       { setting: context, current: options?.current, recent: options?.recent },
       tokenBudget,
+      options?.playSources &&
+        ((entry, text) => playSourceText(options.playSources!, authoredLoreId(entry.bookId, entry.id), text)),
     );
     for (const entry of result.inspection.entries) {
       const images = imagesByEntry.get(JSON.stringify([entry.bookId, entry.id]));
@@ -193,8 +229,9 @@ export async function readVillageImageLore(
   maxLength = 360,
   tokenBudget = DEFAULT_LORE_TOKEN_BUDGET,
   inspect?: (report: LoreInspection) => void,
+  sources?: ReadonlyMap<string, PlaySource>,
 ): Promise<string> {
-  return (await readVillageImageLoreEntries(ids, context, maxLength, tokenBudget, inspect)).join("; ");
+  return (await readVillageImageLoreEntries(ids, context, maxLength, tokenBudget, inspect, sources)).join("; ");
 }
 
 /** Complete entries, allowing each image caller to fit them independently. */
@@ -204,10 +241,12 @@ export async function readVillageImageLoreEntries(
   maxLength = 360,
   tokenBudget = DEFAULT_LORE_TOKEN_BUDGET,
   inspect?: (report: LoreInspection) => void,
+  sources?: ReadonlyMap<string, PlaySource>,
 ): Promise<string[]> {
   let report: LoreInspection | undefined;
   const entries = await readVillageLore(ids, context, undefined, tokenBudget, {
     images: true,
+    playSources: sources,
     inspect: (value) => {
       report = value;
     },

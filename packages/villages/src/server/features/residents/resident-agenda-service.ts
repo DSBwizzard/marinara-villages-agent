@@ -1,3 +1,4 @@
+import { playSources, relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { readPlayerIdentity } from "../../domain/rules/player-identity.js";
 import { venueResidentIds } from "../../domain/rules/venue-model.js";
 import { continuityContextRevision, continuityPreparationContext } from "../../domain/rules/continuity-library.js";
@@ -118,7 +119,9 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     return changed;
   }
   async function readFoundingResidentContext(characterId: string, agendaBatchSize = 1) {
-    const village = await readVillageState({ memories: true });
+    const authority = await readVillageState({ memories: true });
+    const sources = playSources(authority);
+    const village = relationshipPlayView(authority, sources);
     const villager = village.villagers.find((entry) => entry.characterId === characterId);
     if (!villager) return;
     await reportFoundingProgress(village.seed, { stage: "reading" }, characterId);
@@ -150,9 +153,9 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
         : {}),
       card: effectiveCard,
       characterId,
-      sourceRevision: foundingTaskRevision(village, characterId, "routine"),
+      sourceRevision: foundingTaskRevision(authority, characterId, "routine"),
       circumstances: {
-        worldFacts: continuity.circumstances,
+        worldFacts: [...continuity.relationships, ...continuity.circumstances],
         worldRules: village.worldRules,
       },
       playerBackground: village.playerBackground,
@@ -181,6 +184,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
         undefined,
         Math.floor(village.loreTokenBudget / agendaBatchSize),
         {
+          playSources: sources,
           inspect: (report) => {
             loreInspection = report;
           },
@@ -263,12 +267,44 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
   }
 
   const agendaBackgroundHandler: Handler = {
+    canReuseSavedReply(previous, next) {
+      if (
+        previous?.foundingContract !== 1 ||
+        next?.foundingContract !== 1 ||
+        !previous.weekPlan ||
+        !next.weekPlan ||
+        !previous.context?.continuity?.protectionFingerprint ||
+        !next.context?.continuity?.protectionFingerprint
+      )
+        return false;
+      // An Initial Wish can change the world revision without changing any evidence used to write this Agenda.
+      const evidence = (input: typeof previous) => [
+        input.seed,
+        input.characterId,
+        input.weekPlan,
+        input.context?.identityDescriptionRevision,
+        input.context?.continuity?.protectionFingerprint,
+        input.context?.circumstances,
+        input.context?.playerBackground,
+        input.context?.playerPersonaName,
+        input.context?.card,
+        input.context?.home,
+        input.context?.setting,
+        input.context?.venues,
+        input.context?.loreUse?.map(({ bookId, id }: { bookId: string; id: string }) => [bookId, id]),
+      ];
+      return backgroundRevision(evidence(previous)) === backgroundRevision(evidence(next));
+    },
     async refreshRetryInput(input, readState) {
       if (typeof input.weekActionId === "string") return weeklyAgenda.handler.refreshRetryInput!(input, readState);
     },
     recoverSavedResult: (input, steps) => {
       if (typeof input.weekActionId === "string") return weeklyAgenda.handler.recoverSavedResult!(input, steps);
-      if (input.weekPlan) return weeklyAgenda.planner.recoverSavedResult(input.weekPlan, steps)?.starter;
+      if (input.weekPlan)
+        return weeklyAgenda.planner.recoverSavedResult(
+          { ...input.weekPlan, atFounding: input.foundingContract === 1 },
+          steps,
+        )?.starter;
       const key = "founding-routine-v2";
       const saved = steps.find((step) => step.key === key && step.status === "completed");
       if (!saved?.response) return undefined;
@@ -285,7 +321,12 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       };
       const saved = input.weekPlan ? undefined : readSavedBackgroundCheckpoint("founding-routine-v2");
       const result = input.weekPlan
-        ? (await weeklyAgenda.planner.generate(input.weekPlan, onModel)).starter
+        ? (
+            await weeklyAgenda.planner.generate(
+              { ...input.weekPlan, atFounding: input.foundingContract === 1 },
+              onModel,
+            )
+          ).starter
         : saved
           ? parseCompactFoundingCompletion(saved, input.context)
           : await proposeCompactFounding(input.context, onModel);

@@ -24,7 +24,12 @@ import { configureGlobalGallery, uploadVillageGalleryImage } from "../adapters/e
 import { decodeVillageImageDataUrl, inspectVillageImage } from "../adapters/engine/image-files.js";
 import { loadEngineImageStyleSupport } from "../adapters/engine/image-style-profiles.js";
 import { readLoreImageReferences } from "../adapters/engine/lore-image-references.js";
-import { readVillageImageLore, readVillageImageLoreEntries, readVillageLore } from "../adapters/engine/lorebooks.js";
+import {
+  readStartingLore,
+  readVillageImageLore,
+  readVillageImageLoreEntries,
+  readVillageLore,
+} from "../adapters/engine/lorebooks.js";
 import {
   configureRuntimeHost,
   VILLAGES_PACKAGE_ID,
@@ -237,6 +242,7 @@ import {
   configureBackgroundWork,
   decidingAutomaticRetry,
   hasVillagePresence,
+  pendingStartingHistoryInputs,
   previewBackgroundJobs,
   queueBackgroundJob,
   retireBackgroundResident,
@@ -347,7 +353,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
   );
   const releaseUsagePreview = configureUsagePreview(
     createUsagePreview({
-      readVillageAuthority: () => villageRepository.readAuthority(),
+      readVillageAuthority: (options) => villageRepository.readAuthority(options),
       villagesLanguageModels,
       quoteUsageRate,
       previewBackgroundJobs,
@@ -435,7 +441,9 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
   );
   const releaseSceneWork = configureSceneWork(createSceneWork(backendWork.navigation));
   const startingTies = createStartingTies({
-    readVillageLore,
+    serializeAdmission: backendWork.startingAdmission.serializeNavigation,
+    readStartingLore,
+    pendingStartingHistoryInputs,
     readVillageState: readVillageMemoryState,
     mutateVillageState: mutateVillageMemoryState,
     queueBackgroundJob,
@@ -463,6 +471,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     createRelationships({
       readVillageState: readVillageMemoryState,
       now: villageNow,
+      chooseStartingLore: startingTies.chooseLore,
       clarifyStartingTies: startingTies.clarify,
       backgroundWorkSummaries,
     }),
@@ -547,6 +556,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
       retry: sceneRetry,
       prepareIntroductionVisitor: (state, at) =>
         prepareIntroductionVisitor(state, at, mutateVillageMemoryState, (id) => spriteSetup().automaticManager(id)),
+      queueStartingTies: startingTies.queue,
       selectActiveScene: sceneRepository.selectActiveScene,
       readTerminal: sceneTerminals.read,
       withSceneWork: backendWork.sceneFence.run,

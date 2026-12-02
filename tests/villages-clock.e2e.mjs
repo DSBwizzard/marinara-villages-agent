@@ -84,13 +84,16 @@ await withBrowser(browser, async () => {
     await page.goto("http://villages.test/");
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     await runCase("village-clock/" + width, async () => {
-      await expect(page.locator(".marinara-capability-villages-mobile-clock")).toContainText("07:30");
+      const clock = page.locator(
+        width === 390 ? ".marinara-capability-villages-map-weather time" : ".marinara-capability-villages-mobile-clock",
+      );
+      await expect(clock).toContainText("07:30");
       assert.ok(await page.getByRole("button", { name: /^(Open settings menu|More)$/ }).isEnabled());
       await page.screenshot({ path: ".build-tmp/clock-visual/nonblocking-" + width + ".png" });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false);
       serverInstant = "2026-10-15T05:30:00Z";
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(page.locator(".marinara-capability-villages-mobile-clock")).toContainText("10:30");
+      await expect(clock).toContainText("10:30");
     });
     await runCase("founding-timezone/" + width, async () => {
       founding = true;

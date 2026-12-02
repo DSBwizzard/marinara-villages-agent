@@ -2,6 +2,7 @@ import type { VillagePlaceView, VillageState, VillageVisitor, VisitorTrip } from
 import { calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { calendarReplay } from "./clock-state.js";
 import { agendaDateKey } from "./agenda-week.js";
+import { historyReviewed } from "./starting-history.js";
 import { badRequest, conflict } from "./errors.js";
 import { memoryHash } from "./memory-integrity.js";
 import { mayHostLodging } from "./venue-access.js";
@@ -74,7 +75,12 @@ function potentialArrival(state: VillageState, at: Date, missedInvitation = fals
   const day = agendaDateKey(at);
   const start = onDay(at, ARRIVAL);
   const candidates = (state.visitors ?? []).flatMap((person) => {
-    if (!person.visitsEnabled || Date.parse(person.addedAt) > start.getTime()) return [];
+    if (
+      !person.visitsEnabled ||
+      !historyReviewed(state.startingHistory, person) ||
+      Date.parse(person.addedAt) > start.getTime()
+    )
+      return [];
     if (person.trip && Date.parse(person.trip.leavesAt) + DAY > at.getTime()) return [];
     const preference = person.visitPreference;
     const requested = preference && preference.from <= start.toISOString() && preference.until > start.toISOString();

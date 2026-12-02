@@ -1,3 +1,6 @@
+import { StartingHistoryPreparation } from "../../shared/StartingHistoryPreparation.js";
+import { request } from "../../shared/api.js";
+import { createVillagesClientId } from "../../shared/request-id.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useState } from "react";
 import { createPortal } from "react-dom";
@@ -110,6 +113,25 @@ export function RosterScreen({
             </div>
           ) : null}
           {error ? <ErrorNotice action="person" message={error} className={`${ELEMENT_TAG}-dossier-warning`} /> : null}
+          {!showNpcs && snapshot?.arrivalHistory ? (
+            <StartingHistoryPreparation
+              ready={false}
+              people={[...snapshot.villagers, ...(snapshot.visitors ?? [])]
+                .filter((p) => snapshot.arrivalHistory!.people.includes(p.characterId))
+                .map((p) => p.name)}
+              retryMissing={async () =>
+                controller.setSnapshot(
+                  await request("/setup/preparation/retry", {
+                    method: "POST",
+                    body: JSON.stringify({ actionId: createVillagesClientId() }),
+                  }),
+                )
+              }
+              jobs={snapshot.backgroundWork}
+              loreReview={snapshot.arrivalHistory.loreReview}
+              onChange={async () => controller.setSnapshot(await request("/setup/preparation"))}
+            />
+          ) : null}
           <div className={`${ELEMENT_TAG}-directory-reading`}>
             {showNpcs ? (
               <NpcEncounters

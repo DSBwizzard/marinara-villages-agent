@@ -1,3 +1,4 @@
+import { playSources, relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { admitLocation } from "../../domain/rules/place-admission.js";
 import { randomUUID } from "node:crypto";
 import { initializeRoomContinuity } from "../../domain/rules/native-continuity.js";
@@ -185,12 +186,15 @@ export async function generatePlace(value: unknown, placeId?: string) {
     return publicOperation(operation);
   if (!operation) {
     let inspection: LoreInspection | undefined;
+    const sources = playSources(world);
+    const play = relationshipPlayView(world, sources);
     const lore = await readVillageLore(
       world.selectedLorebookIds,
-      `${villageLoreContext(world)}\n${input.intent}\n${priorPlace?.location.name ?? ""}`,
+      `${villageLoreContext(play)}\n${input.intent}\n${priorPlace?.location.name ?? ""}`,
       undefined,
       world.loreTokenBudget,
       {
+        playSources: sources,
         inspect: (report) => {
           inspection = report;
         },
@@ -206,8 +210,8 @@ export async function generatePlace(value: unknown, placeId?: string) {
         content: JSON.stringify({
           task: kind,
           intent: input.intent,
-          setting: villageCurrentSetting(world),
-          rules: world.worldRules,
+          setting: villageCurrentSetting(play),
+          rules: play.worldRules,
           lore,
           existingPlace: priorPlace?.location,
           nativeVenues: world.venues
@@ -217,7 +221,7 @@ export async function generatePlace(value: unknown, placeId?: string) {
             .filter((row) => !row.disabled && row.location.presentation.mapId === input.mapId)
             .slice(-8)
             .map((place) => ({ ...placeSummary(place), knownToPlayer: place.knownBy.includes("player") })),
-          knownPeople: worldCharacterReferences(world, { placeId, mapId: input.mapId, query: input.intent }),
+          knownPeople: worldCharacterReferences(play, { placeId, mapId: input.mapId, query: input.intent }),
         }),
       },
     ];

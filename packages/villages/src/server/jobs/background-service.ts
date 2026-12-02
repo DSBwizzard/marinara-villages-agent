@@ -449,6 +449,20 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
   }
   function fresh(work: BackgroundInput, previous?: Job | null): Job {
     const instanceId = randomUUID();
+    const saved =
+      work.retryActionId &&
+      !work.initialError &&
+      previous?.seed === work.seed &&
+      previous.kind === work.kind &&
+      previous.subjectId === work.subjectId &&
+      ["failed", "interrupted", "paused"].includes(previous.status) &&
+      !previous.partialResult &&
+      !uncertainAttempt(previous) &&
+      handlers.get(work.kind)?.canReuseSavedReply?.(previous.input, work.input)
+        ? previous.hasResult
+          ? { result: previous.result }
+          : recoverSavedResult(previous)
+        : undefined;
     return {
       ...copyBackgroundWork(work),
       id: jobId(work),
@@ -460,7 +474,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       completedCount: 0,
       usageComplete: true,
       steps: [],
-      hasResult: false,
+      hasResult: !!saved,
+      ...(saved ? { result: saved.result } : {}),
       requests: 0,
       tokens: null,
       error: work.initialError ?? "",
@@ -1443,10 +1458,13 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     expectedAttempt: number,
     actionId: string,
     expectedInstanceId: string,
+    startingHistoryReview?: unknown,
   ): Promise<void> {
+    const reviewing = startingHistoryReview !== undefined;
     const documents = villagesDocuments();
     if (stopped) throw new Error("Background work is stopped.");
     if (recoveryError) {
+      if (reviewing) throw conflict("Background storage needs recovery before starting history can be reviewed.");
       await recoverBackgroundWork(documents);
       recoveryError = false;
     }
@@ -1458,7 +1476,9 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       expectedAttempt < 1
     )
       throw badRequest("Invalid background retry.");
-    const action = backgroundRevision([expectedInstanceId, actionId]);
+    const action = backgroundRevision(
+      reviewing ? [expectedInstanceId, actionId, startingHistoryReview] : [expectedInstanceId, actionId],
+    );
     // A newer validator may understand a previously rejected, purchased reply.
     // Recovery is pure and deliberate; an invalid reply still uses the normal retry path.
     const foundPrior = await readJob(id, documents);
@@ -1468,7 +1488,22 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     let savedPrior = !running.has(id) ? await adoptLateResponses(id, foundPrior, documents) : foundPrior;
     let recovered: { result: unknown } | undefined;
     let refreshedInput: unknown;
-    if (
+    if (reviewing) {
+      if (
+        savedPrior.kind !== "starting-ties" ||
+        savedPrior.status !== "failed" ||
+        savedPrior.hasResult ||
+        savedPrior.replacement ||
+        savedPrior.partialResult ||
+        running.has(id)
+      )
+        throw conflict("That starting history is unavailable for review.");
+      const result = handlers
+        .get(savedPrior.kind)
+        ?.recoverSavedResult?.(savedPrior.input, savedPrior.steps, startingHistoryReview);
+      if (result === undefined) throw badRequest("The saved response could not be reviewed.");
+      recovered = { result };
+    } else if (
       !running.has(id) &&
       savedPrior.attempt === expectedAttempt &&
       !savedPrior.retryActions.includes(action) &&
@@ -1477,13 +1512,17 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       recovered = recoverSavedResult(savedPrior);
       if (!recovered && (!savedPrior.hasResult || savedPrior.partialResult) && !savedPrior.replacement) {
         const seed = savedPrior.seed;
-        refreshedInput = await handlers.get(savedPrior.kind)?.refreshRetryInput?.(savedPrior.input, async () => {
-          const state = await (ports.readVillageAuthority ?? readVillageState)({
-            memories: savedPrior.kind === "weekly-agenda" && asRecord(savedPrior.input).coverage === true,
-          });
-          if (state.seed !== seed) throw conflict("That job belongs to a different Village.");
-          return state;
-        });
+        refreshedInput = await handlers.get(savedPrior.kind)?.refreshRetryInput?.(
+          savedPrior.input,
+          async () => {
+            const state = await (ports.readVillageAuthority ?? readVillageState)({
+              memories: savedPrior.kind === "weekly-agenda" && asRecord(savedPrior.input).coverage === true,
+            });
+            if (state.seed !== seed) throw conflict("That job belongs to a different Village.");
+            return state;
+          },
+          savedPrior.steps,
+        );
         if (refreshedInput !== undefined) {
           // A provider can publish its late reply while we read the new capture data.
           savedPrior = await adoptLateResponses(id, savedPrior, documents);
@@ -1505,6 +1544,20 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         )
           throw conflict("That job changed. Refresh its status before retrying.");
         if (running.has(id)) throw conflict("That job is still finishing.");
+        if (reviewing) {
+          if (
+            job.kind !== "starting-ties" ||
+            job.status !== "failed" ||
+            job.hasResult ||
+            job.partialResult ||
+            job.replacement ||
+            !recovered ||
+            !job.steps.at(-1)?.responseRef ||
+            job.steps.at(-1)?.responseRef?.digest !== savedPrior.steps.at(-1)?.responseRef?.digest
+          )
+            throw conflict("That saved starting history changed during review.");
+          job.input = { ...asRecord(job.input), startingHistoryReview };
+        }
         if (job.replacement) {
           if (!isBackgroundInput(job.replacement) || slotId(job.replacement) !== id)
             throw new Error("The saved background replacement is invalid. Restore it from a backup.");
@@ -1518,7 +1571,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         );
         if (refreshedInput !== undefined && job.id === savedPrior.id && !job.hasResult && !job.steps.length)
           job.input = refreshedInput;
-        job.retrying = true;
+        // Applying an already-purchased review must not resume other work on this connection.
+        job.retrying = !reviewing;
         job.finite = true;
         job.retryActions = [...job.retryActions, action].slice(-32);
         return job;
@@ -1589,6 +1643,16 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       } else if (["queued", "paused", "running"].includes(job.status) || job.replacement) launch(record.id, documents);
     }
   }
+  async function pendingStartingHistoryInputs(seed: string): Promise<unknown[]> {
+    const rows = await villagesDocuments().list(VILLAGES_PACKAGE_ID, KIND);
+    return rows.flatMap((row) => {
+      const job = row.data as Job;
+      if (job?.kind !== "starting-ties" || job.seed !== seed || ["completed", "obsolete"].includes(job.status))
+        return [];
+      validateBackgroundJobRecord(row);
+      return [job.input];
+    });
+  }
   async function backgroundWorkSummaries(): Promise<BackgroundSummary[]> {
     const documents = villagesDocuments();
     const records = await documents.list(VILLAGES_PACKAGE_ID, KIND);
@@ -1639,6 +1703,24 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           }
         continue;
       }
+      const historyStep =
+        job.kind === "starting-ties" &&
+        job.status === "failed" &&
+        !job.hasResult &&
+        !job.partialResult &&
+        !job.replacement &&
+        !running.has(job.id)
+          ? job.steps.at(-1)
+          : undefined;
+      const savedHistoryDigest =
+        historyStep?.status === "completed" &&
+        historyStep.key === "starting-ties-v2:" + job.revision &&
+        historyStep.responseDiagnostics?.responseLength !== 0 &&
+        historyStep.responseDiagnostics?.parseStatus !== "invalid" &&
+        !["length", "max_tokens"].includes(historyStep.responseDiagnostics?.finishReason ?? "") &&
+        !["empty_output", "output_limit", "invalid_json"].includes(job.failure?.cause ?? "")
+          ? historyStep.responseRef?.digest
+          : undefined;
       summaries.push({
         id: record.id,
         instanceId: job.instanceId,
@@ -1651,6 +1733,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           job.completedCount ||
           job.steps.filter((step, index) => step.status === "completed" && index !== job.failedStep).length,
         requests: job.requests,
+        ...(savedHistoryDigest ? { savedHistoryDigest } : {}),
         tokens: job.usageComplete ? job.tokens : null,
         error: job.error,
         connectionPaused: job.connectionPaused || pausedConnections.has(job.connectionId),
@@ -1745,6 +1828,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     cancelReturnCatchup,
     registerBackgroundHandler,
     backgroundJobSnapshot: (kind: BackgroundKind, subjectId: string) => readJob(slotId({ kind, subjectId })),
+    pendingStartingHistoryInputs,
     decidingAutomaticRetry: (job: Job) => running.has(slotId(job)) && canAutomaticallyRetryBackgroundJob(job),
     backgroundStatus,
     hasVillagePresence,

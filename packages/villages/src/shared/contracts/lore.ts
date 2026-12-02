@@ -34,6 +34,7 @@ export type LoreInspection = {
       | "unsupported"
       | "budget"
       | "entry-limit"
+      | "relationship-history"
       | "context-limit";
   }[];
   omittedDiagnostics: number;

@@ -68,6 +68,16 @@ const scoped = {
   ],
 };
 const starter = foundingRequestMessages({ ...scoped, starterWeekStart: "2026-11-11" }, "routine");
+const privateBackground = "A private memory of the crossing.";
+const compactWish = foundingRequestMessages(
+  { ...scoped, playerBackground: privateBackground, compactWishContext: true },
+  "wish",
+);
+const wishPacket = JSON.parse(String(compactWish[1].content));
+assert.equal(wishPacket.player.startingBackground, privateBackground);
+assert(!String(compactWish[0].content).includes(privateBackground));
+assert.equal(wishPacket.places[0].name, "Station");
+assert(!Object.hasOwn(wishPacket.places[0], "id"));
 assert.match(String(starter[0].content), /starterDays/);
 const starterData = JSON.parse(String(starter[1].content));
 assert.equal(starterData.starterWeekStart, "2026-11-11");
