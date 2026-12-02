@@ -14,8 +14,8 @@ import { conflict } from "./errors.js";
 
 export { AGENDA_WEEK_DAYS, agendaReadyOn };
 const dayParts = [360, 720, 1020, 1440];
-const minActivityMinutes = 30;
-const maxActivityMinutes = 240;
+export const minActivityMinutes = 30;
+export const maxActivityMinutes = 240;
 const openBlock = (block: VillageAgendaBlock) => flexibleAgendaBlock(block) && !fixedRestAgendaBlock(block);
 
 export const agendaActivityKey = (activity: string) =>
@@ -181,7 +181,10 @@ export function hasUnfilledAgendaDate(
   return false;
 }
 
-export type WeeklyAgendaChoice = { activity: string; venueId: string; maxMinutes?: number; nap?: true };
+export type WeeklyAgendaChoice = { activity: string; venueId: string; maxMinutes?: number; nap?: boolean };
+
+// Older saved choices marked naps only by their reserved activity title.
+export const weeklyChoiceIsNap = (choice: WeeklyAgendaChoice) => choice.nap ?? choice.activity === AGENDA_NAP_ACTIVITY;
 
 export function weeklyChoiceBlock(
   choice: WeeklyAgendaChoice,
@@ -192,12 +195,9 @@ export function weeklyChoiceBlock(
     activity: choice.activity,
     venueId: choice.venueId,
     startMinute,
-    endMinute: Math.min(
-      endMinute,
-      startMinute + (choice.maxMinutes ?? (choice.activity === AGENDA_NAP_ACTIVITY ? 60 : 1440)),
-    ),
+    endMinute: Math.min(endMinute, startMinute + (choice.maxMinutes ?? (weeklyChoiceIsNap(choice) ? 60 : 1440))),
     flexible: true,
-    purpose: choice.nap || choice.activity === AGENDA_NAP_ACTIVITY ? "rest" : "ordinary",
+    purpose: weeklyChoiceIsNap(choice) ? "rest" : "ordinary",
     ...(choice.nap ? { restKind: "nap" as const } : {}),
   };
 }
@@ -285,7 +285,7 @@ export function applyWeeklyAgenda(
         );
         blocks.push(plan);
         placed++;
-        if (choice.maxMinutes !== undefined || choice.activity === AGENDA_NAP_ACTIVITY) break;
+        if (choice.maxMinutes !== undefined || weeklyChoiceIsNap(choice)) break;
       }
     }
     if (placed > before) {

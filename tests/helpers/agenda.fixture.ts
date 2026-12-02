@@ -13,7 +13,7 @@ export function starterAgendaReply(label = "Starter activity", place: number | s
 }
 
 export function keyedStarterReply(
-  request: { residents: { days: [string, string, number][] }[] },
+  request: { residents: { days: ([string, string, number] | [string, number])[] }[] },
   label = "Starter activity",
   place: number | string = 0,
 ) {
@@ -21,9 +21,12 @@ export function keyedStarterReply(
     setup: { routine: "Ordinary varied days", rest: starterAgendaReply().rest },
     plans: Object.fromEntries(
       request.residents.flatMap(({ days }) =>
-        days.map(([id, , count], day) => [
-          id,
-          Array.from({ length: count }, (_, slot) => [`${label} ${day + 1}/${slot + 1}`, place]),
+        days.map((entry, day) => [
+          entry[0],
+          Array.from({ length: entry.length === 2 ? entry[1] : entry[2] }, (_, slot) => [
+            `${label} ${day + 1}/${slot + 1}`,
+            place,
+          ]),
         ]),
       ),
     ),

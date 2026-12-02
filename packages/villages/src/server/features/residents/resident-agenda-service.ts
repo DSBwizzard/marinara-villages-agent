@@ -300,7 +300,11 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     },
     recoverSavedResult: (input, steps) => {
       if (typeof input.weekActionId === "string") return weeklyAgenda.handler.recoverSavedResult!(input, steps);
-      if (input.weekPlan) return weeklyAgenda.planner.recoverSavedResult(input.weekPlan, steps)?.starter;
+      if (input.weekPlan)
+        return weeklyAgenda.planner.recoverSavedResult(
+          { ...input.weekPlan, atFounding: input.foundingContract === 1 },
+          steps,
+        )?.starter;
       const key = "founding-routine-v2";
       const saved = steps.find((step) => step.key === key && step.status === "completed");
       if (!saved?.response) return undefined;

@@ -682,7 +682,7 @@ async function main() {
         recovery !== "new-wish",
       );
       const saved = validateBackgroundResponse(rows.get(checkpoint.data.steps[0].responseRef.id)).response;
-      assert.equal(checkpoint.data.steps[0].key, "first-week-agenda-v1");
+      assert.equal(checkpoint.data.steps[0].key, "first-week-agenda-v2");
       if (valid) {
         assert.equal(holdRoutinePublication, false);
         assert.equal(checkpoint.data.hasResult, true);
