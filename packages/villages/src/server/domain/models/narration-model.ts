@@ -4,7 +4,15 @@ import type { AcceptedEpisode } from "./episode-model.js";
 
 export type SceneSpeechAction =
   | { kind: "visit"; actorId: string; option: number }
-  | { kind: "follow"; actorId: string; agrees: boolean; to?: string; trespass?: true };
+  | {
+      kind: "follow";
+      actorId: string;
+      agrees: boolean;
+      to?: string;
+      trespass?: true;
+      outingVenue?: string;
+      residentsOnly?: true;
+    };
 
 /** Exact final fitted evidence and native circumstances, retained by the existing operation checkpoint. */
 export type NarrationReadset = {

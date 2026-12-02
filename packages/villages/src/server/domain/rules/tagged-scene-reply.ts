@@ -191,7 +191,10 @@ export function decodeTaggedSceneReply(
     }
   };
   for (const value of content.split(/\r?\n/u)) {
-    const line = value.trim();
+    const trimmed = value.trim();
+    const line = readset.outingVenues?.length
+      ? trimmed.replace(/^(\[action[ \t]+[1-9]\d*\])[ \t]+(?=[^\s:\[])/iu, "$1: ")
+      : trimmed;
     if (!line) continue;
     if (line.startsWith("```")) break;
     const pendingCrossing =
@@ -209,6 +212,8 @@ export function decodeTaggedSceneReply(
         issue = "invalid_private_record";
         break;
       }
+      if (malformed === "action" && readset.outingVenues?.length)
+        return { value: null, issue: "invalid_action_option" };
       if (malformed === "action") issue = "invalid_action_option";
       anchor = undefined;
       continue;
@@ -537,18 +542,24 @@ export function decodeTaggedSceneReply(
     } else {
       const token = markedSpeaker ? speaker.slice(1) : speaker;
       const action =
-        reserved === "action" ? /^action[ \t]+([1-9]\d?)(?:[ \t]+(escort))?$/iu.exec(speaker.trim()) : null;
+        reserved === "action" ? /^action[ \t]+([1-9]\d*)(?:[ \t]+(escort|gesture))?$/iu.exec(speaker.trim()) : null;
       const choice = action ? readset.sceneSpeechActions?.[Number(action[1]) - 1] : undefined;
-      const escort = !!action?.[2];
+      const escort = action?.[2]?.toLowerCase() === "escort";
+      const gesture = action?.[2]?.toLowerCase() === "gesture";
       if (
         reserved === "action" &&
         (!choice ||
           !speakers.has(choice.actorId) ||
+          (choice.kind === "follow" && choice.residentsOnly) ||
+          (gesture && !(choice.kind === "follow" && !!choice.outingVenue && !meta.length)) ||
+          (choice.kind === "follow" && !!choice.outingVenue && !text) ||
           commands.length + Number(!!visit) >= 16 ||
           (choice.kind === "visit"
             ? !!visit || readset.sceneVisitOptions?.[choice.option - 1]?.actorId !== choice.actorId
             : escort))
       ) {
+        if ((choice?.kind === "follow" && choice.outingVenue) || (!choice && readset.outingVenues?.length))
+          return { value: null, issue: "invalid_action_option" };
         issue = "invalid_action_option";
         continue;
       }
@@ -576,46 +587,40 @@ export function decodeTaggedSceneReply(
         issue = "invalid_dialogue_tag";
         continue;
       }
-      const beat: Beat = {
-        id,
-        kind: "dialogue",
-        speakerId,
-        text: introducedName
-          ? introductionSpeech
-          : appointment
-            ? "Appointment offered."
-            : work
-              ? "Work proposed."
-              : text,
-        requires: requirements,
-        ...(choice || work ? { targetId: "player" } : {}),
-      };
+      const beat: Beat = gesture
+        ? { id, kind: "narration", actors: [speakerId], text, requires: requirements }
+        : {
+            id,
+            kind: "dialogue",
+            speakerId,
+            text: introducedName
+              ? introductionSpeech
+              : appointment
+                ? "Appointment offered."
+                : work
+                  ? "Work proposed."
+                  : text,
+            requires: requirements,
+            ...(choice || work ? { targetId: "player" } : {}),
+          };
       let valid = true;
       for (const tag of meta) {
         const index = tag.indexOf(" ");
         const kind = index < 0 ? tag : tag.slice(0, index),
           target = tag.slice(index + 1).trim();
-        if (kind === "outing" || kind === "trip") {
-          const venue =
-            target === "*" && kind === "outing" && readset.outingVenues?.length
-              ? "*"
-              : /^[1-9]\d*$/u.test(target)
-                ? readset.outingVenues?.[Number(target) - 1]
-                : undefined;
-          if (!venue || meta.length !== 1 || choice || !text) return { value: null, issue: "invalid_action_option" };
-          if (kind === "outing") {
-            const effectId = "outing-" + id;
-            commands.push({
-              id: effectId,
-              type: "move.decide",
-              who: speakerId,
-              agrees: true,
-              outingVenue: venue,
-              at: id,
-              source: [{ segment: id }],
-            });
-            bind(beat, effectId);
-          } else residentTripBeats.push({ venue, speaker: speakerId, beat });
+        if (kind === "trip") {
+          const option = /^[1-9]\d*$/u.test(target) ? readset.sceneSpeechActions?.[Number(target) - 1] : undefined;
+          if (
+            option?.kind !== "follow" ||
+            option.actorId !== speakerId ||
+            !option.outingVenue ||
+            option.outingVenue === "*" ||
+            meta.length !== 1 ||
+            choice ||
+            !text
+          )
+            return { value: null, issue: "invalid_action_option" };
+          residentTripBeats.push({ venue: option.outingVenue, speaker: speakerId, beat });
         } else if (tag === "shout" && !beat.delivery) beat.delivery = "shout";
         else if (tag === "aside" && !beat.presentation) beat.presentation = "aside";
         else if (tag === "introduce" && introduction && !beat.introduceName) beat.introduceName = true;
@@ -735,11 +740,13 @@ export function decodeTaggedSceneReply(
             at: id,
             agrees: choice.agrees,
             ...(choice.to ? { to: choice.to } : {}),
+            ...(choice.outingVenue ? { outingVenue: choice.outingVenue } : {}),
             ...(choice.trespass ? { trespass: true } : {}),
-            source: [{ segment: id }],
+            source: [{ segment: id, ...(gesture ? { perceive: { kind: "seen", by: ["player"] } } : {}) }],
           });
           bind(beat, effectId);
-          if (authoritative) beat.text = followSpeech(choice.agrees, choice.to, !!choice.trespass);
+          if (authoritative && !choice.outingVenue)
+            beat.text = followSpeech(choice.agrees, choice.to, !!choice.trespass);
         }
         actionAnchor = beat;
       }
