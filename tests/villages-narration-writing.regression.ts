@@ -560,7 +560,15 @@ await runCase("narration-writing/subject-scope", async () => {
   const generated = await f.writing.generate(f.scene, "Tell me about Offstage.", "chat");
   assert(generated.readset.source.subjects!.some((row) => row.id === "offstage" && row.incarnation === "original"));
   assert(!generated.readset.source.actors.some((row) => row.id === "offstage"));
-  assert(f.messages().some(({ content }) => content.includes(JSON.stringify([["offstage", "Offstage"]]))));
+  const references = f
+    .messages()
+    .flatMap(({ content }) => content.split("\n"))
+    .filter((line) => line.startsWith('{"peopleOutsideWritingCast":'))
+    .flatMap((line) => JSON.parse(line).peopleOutsideWritingCast as { id?: string; name: string; kind: string }[]);
+  assert(
+    references.some((person) => person.id === "offstage" && person.name === "Offstage" && person.kind === "resident"),
+    "the offstage reference belongs in the character directory",
+  );
   assert(!JSON.stringify(f.messages()).includes("PRIVATE_SUBJECT_PROFILE"));
   assert(
     f.messages().every(({ content }) => !/Optional staging\b|"presentation":\{"state":/u.test(content)),
