@@ -586,6 +586,10 @@
       "path": "/background/retry"
     },
     {
+      "method": "post",
+      "path": "/background/review-starting-history"
+    },
+    {
       "method": "get",
       "path": "/memories"
     },
