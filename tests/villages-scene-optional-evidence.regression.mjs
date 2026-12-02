@@ -65,8 +65,12 @@ async function exchange(lines, check, follow, options = {}) {
 }
 
 await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
-  const passage = '"Wait." That was his exact warning.';
-  for (const adjacent of [false, true]) {
+  for (const [passage, adjacent] of [
+    ['"Wait." That was his exact warning.', false],
+    ['"Wait." That was his exact warning.', true],
+    ["‘I’ll walk.’ That was his exact warning. ‘Wait outside.’", false],
+    ["‘I’ll walk.’ That was his exact warning. ‘Wait outside.’", true],
+  ]) {
     await exchange(
       ["[mara]: " + passage],
       async ({ episode, session, versions, api, world }) => {

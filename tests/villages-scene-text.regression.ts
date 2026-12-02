@@ -317,6 +317,41 @@ await runCase("scene-text/header-format", () => {
   const parse = (value: string) => decodeTaggedSceneReply(value, captured);
   assert.ok(parse("[grant-entry 2]: Step inside when you are ready.").value);
   assert.equal(parse('[grant-entry 2]: "Come in." That was his exact warning.').issue, "invalid_dialogue_tag");
+  for (const header of ["follow 1", "grant-entry 2"]) {
+    for (const combined of [
+      '"Go on ahead." Those were his words. "I remember them well."',
+      "‘I’ll walk.’ Those were his words. ‘Go on ahead.’",
+      "'I'll walk.' Those were his words. 'Go on ahead.'",
+      "“‘I’ll walk.’ Those were his words. ‘Go on ahead.’”",
+    ]) {
+      assert.equal(parse(`[reserved]: Wait.\n[${header}]: ${combined}`).issue, "invalid_dialogue_tag");
+    }
+    const reply = parse(
+      [
+        "Narration [actors reserved]: Lane pulls on a coat.",
+        `[${header}]: At my pace, then.`,
+        "[reserved]: Mind the step.",
+      ].join("\n"),
+    ).value!;
+    const beats = reply.segments as { id: string; requires: string[]; text: string }[];
+    assert.deepEqual(
+      beats.map(({ text }) => text),
+      ["Lane pulls on a coat.", "At my pace, then.", "Mind the step."],
+    );
+    assert.deepEqual(
+      beats.map(({ requires }) => requires.length),
+      [0, 1, 0],
+    );
+    if (header === "follow 1") {
+      const [command] = reply.commands as { at: string; source: unknown }[];
+      assert.equal(command.at, beats[1].id);
+      assert.deepEqual(command.source, [{ segment: beats[1].id }]);
+    } else assert.equal((reply.visit as { segment: string }).segment, beats[1].id);
+  }
+  const aloud = "“‘I’ll walk.’ Those were his words. ‘Go on ahead.’”";
+  const [report] = parse("[reserved]: " + aloud).value!.segments as { text: string; localPassage?: boolean }[];
+  assert.equal(report.text, aloud);
+  assert.equal(report.localPassage, undefined);
   const cue = '\n[cue]: {"expression":"smile","look":{"target":"player"}}\n[reserved]: Hello.';
   for (const [header, target] of [
     ["Narration [actors reserved]", "reserved"],

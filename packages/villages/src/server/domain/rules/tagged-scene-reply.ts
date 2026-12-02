@@ -1020,11 +1020,24 @@ export function decodeTaggedSceneReply(
   // Keep command and citation anchors tied to their exact original words and positions.
   let available = MAX_NARRATION_SEGMENTS - playable.length;
   const mixed = new Map<Beat, Exclude<ReturnType<typeof quotedPassages>, undefined>>();
+  const spokenReports = new Set<Beat>();
   if (readset.normalizedSceneHeaders) {
     for (const beat of playable) {
       if (beat.kind !== "dialogue") continue;
       const parts = quotedPassages(beat.text);
       if (parts !== undefined) mixed.set(beat, parts);
+      else if (/['‘]/u.test(beat.text)) {
+        // Single-quoted passages may report someone else's words. Inspect the
+        // boundaries without changing the fiction or treating contractions as quotes.
+        const outer = /^(?:"([^"“”]+)"|“([^"“”]+)”)$/u.exec(beat.text);
+        const inner = outer?.[1] ?? outer?.[2] ?? beat.text;
+        if (/["“”]/u.test(inner)) continue;
+        const boundaries = inner.replace(/(?<![\p{L}\p{N}])['‘]|['’](?![\p{L}\p{N}])/gu, '"');
+        if (quotedPassages(boundaries) !== undefined) {
+          if (outer) spokenReports.add(beat);
+          mixed.set(beat, null);
+        }
+      }
     }
   }
   for (const parts of mixed.values()) if (parts) available -= parts.length - 1;
@@ -1085,6 +1098,12 @@ export function decodeTaggedSceneReply(
       )
         return { value: null, issue: "invalid_dialogue_tag" };
       if (parts === null) {
+        // An outer pair identifies the whole report as audible speech. The
+        // decision check above still protects the people quoted inside it.
+        if (spokenReports.has(beat)) {
+          recovered.push(beat);
+          continue;
+        }
         // Keep indeterminate chatter together for people at its source. A
         // citation of the whole passage cannot establish exact words or action.
         recovered.push({ ...beat, id: cited.has(beat.id) ? beat.id + "-part-0" : beat.id, localPassage: true });

@@ -534,7 +534,7 @@ export function createSceneWriting({
           ? 'Entry needs a spoken invitation and "visit":{"option":1,"segment":2,"escort":false}. Use the speaker’s option and dialogue position. A group invite counts if it includes the player. Omit tentative or unmet terms. afterHours means admission despite the schedule. Escort only if offered. Leave movement to the player.'
           : "",
         sceneSpeechActions.length
-          ? "A visit grant authorizes the player's entry. Use [grant-entry N]: only when issuing that permission now. An unmet condition stays ordinary dialogue; the player can ask again after meeting it. For a spoken decision to travel with the player, use [follow N]: with the matching following number. The numbered header replaces the speaker label on that line. Put the resident's own words directly after it. Leave movement to the player." +
+          ? "Use [grant-entry N]: to grant entry now or [follow N]: for the matching travel decision. Write the resident’s deciding words as one uninterrupted utterance on that header. Put gestures on their own Narration line and further speech on its own speaker line. An unmet condition stays ordinary dialogue. Leave movement to the player." +
             (canInviteForVisit
               ? " Use [grant-entry N escort]: when the grant includes an escort. A group invitation must include the player."
               : "")
@@ -840,7 +840,7 @@ export function createSceneWriting({
                 : "") +
               (sceneSpeechActions.length
                 ? "\nChoose a following number only for travelling together after the player uses Move. When a resident goes on their own while the player stays, attach their movement command to the crossing beat. " +
-                  "To give permission now, use the listed [grant-entry N]: header for the spoken grant. If entry depends on something that has yet to happen, use ordinary dialogue and leave access unchanged. A grant can include an escort. For the resident's decision about accompanying the player, speak on [follow N]:. Following grants no access." +
+                  "On [grant-entry N]: or [follow N]: write only the resident’s own deciding utterance. Give any gesture or later remark its own line. Following grants no access." +
                   " For an ordinary company decision communicated silently, use [follow N gesture]: followed by the named resident's own visible gesture. The player must see it. Use spoken consent for trespass."
                 : "")
             : 'Return "segments" and any "keep" or "commands" in one JSON object.'),
