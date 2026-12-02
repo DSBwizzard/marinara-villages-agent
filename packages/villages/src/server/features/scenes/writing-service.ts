@@ -306,11 +306,26 @@ export function createSceneWriting({
         )
         .slice(0, 12),
     };
-    const housing = narrationResidencePrompt(residence, nativeCommands);
+    const housing = narrationResidencePrompt(residence, nativeCommands, selectedIds.length > 0);
     const access = context.access
       .toSorted((a, b) => Number(b.venueId === scene.placeId) - Number(a.venueId === scene.placeId))
       .slice(0, 12);
-    const showAccess = access.length > 0;
+    const playerZoneId = scene.zoneId ?? "exterior";
+    const neighbors = contactNeighbors(venue, playerZoneId, scene);
+    const showAccess =
+      access.length > 0 &&
+      (selectedIds.length > 0 ||
+        context.actors.some(
+          ({ id }) =>
+            id !== "player" && hearsPlayerSpeech(scene, id, contactPosition(scene, id), playerZoneId, neighbors),
+        ));
+    const localAccess = access.find((scope) => scope.venueId === venue.id);
+    const presentWorkManager = localAccess?.authorities.some(
+      (actor) => actor.venuePolicy && selectedIds.includes(actor.actorId),
+    );
+    const canProposeWork =
+      localAccess &&
+      (presentWorkManager || village.villagers.some((resident) => selectedIds.includes(resident.characterId)));
     const localVisitZones = (sceneLayoutVenue(venue, scene).zones ?? [])
       .filter(
         (zone) =>
@@ -343,6 +358,7 @@ export function createSceneWriting({
           );
     const requestTime = new ZonedDate(calendar.instant, calendar.timeZone);
     const movementOptions = residentMovementOptions(village, venue, scene, selectedIds, requestTime);
+    const hasCrossing = movementOptions.destinations.some((row) => row.zoneIds.length || row.trespassZoneIds.length);
     const followingOptions = offerSpeechActions ? residentFollowingOptions(venue, scene, movementOptions) : [];
     const sceneSpeechActions: SceneSpeechAction[] = offerSpeechActions
       ? [
@@ -427,8 +443,6 @@ export function createSceneWriting({
     const playerZone = location.player.zone;
     const speakers = selectedIds.filter((id) => id !== "player");
     const visibleSpeakers = speakers.filter((id) => contactPosition(scene, id) === scene.zoneId);
-    const playerZoneId = scene.zoneId ?? "exterior";
-    const neighbors = contactNeighbors(venue, playerZoneId, scene);
     const adjacentSpeakers = speakers.filter((id) => neighbors.includes(contactPosition(scene, id)));
     const initialListeners = speakers.filter((id) =>
       hearsPlayerSpeech(scene, id, contactPosition(scene, id), playerZoneId, neighbors),
@@ -442,7 +456,7 @@ export function createSceneWriting({
     const attendanceDirection =
       "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use current positions for each beat. " +
       (!nativeCommands && !speakers.length
-        ? "No established speaker is present. Running or working at the Venue gives nobody a voice from elsewhere. Use surroundings, or admit a plausible new arrival before their first line. "
+        ? "No established speaker is present. A call can go unanswered. A Villager outside the cast stays offstage. For an arrival use a supplied supporting NPC or introduce a new supporting NPC. "
         : "");
     const openOffers = context.parts.flatMap(({ openOffer, block }) =>
       openOffer && block.evidenceId ? [block.evidenceId] : [],
@@ -535,11 +549,13 @@ export function createSceneWriting({
               ? " Use [grant-entry N escort]: when the grant includes an escort. A group invitation must include the player."
               : "")
           : "",
-        residentMovesInReply && (!tagged || !context.codeRequestedMemory)
+        residentMovesInReply && hasCrossing && (!tagged || !context.codeRequestedMemory)
           ? tagged
             ? 'For an observed crossing use [command]: {"type":"move","who":"resident-id","to":"zone-id","line":"<your narration of the crossing>"}. Use a supplied route; trespass:true needs an eligible unauthorized route. For departure use type:"depart", who and line. Dialogue at the new position follows this beat. Stay with the player.'
             : 'Visible move: {"kind":"crossing","who":"resident-id","to":"zone-id","text":"They enter."}; trespass:true needs a supplied unauthorized adjacent route. Exit: {"kind":"departure","who":"resident-id","text":"They leave."}. Use supplied routes; movement precedes dialogue. Stay with the player.'
-          : "",
+          : residentMovesInReply && selectedIds.length && !context.codeRequestedMemory
+            ? 'For an observed departure use [command]: {"type":"depart","who":"<present actor id>","line":"<departure prose>"}.'
+            : "",
         !npcIntroduction
           ? ""
           : tagged
@@ -547,7 +563,7 @@ export function createSceneWriting({
             : nativeCommands
               ? NARRATION_NATIVE
               : narrationNpcCommands(positions),
-        offerSpeechActions
+        followingOptions.length
           ? tagged
             ? 'The game moves followers after a recorded decision. For explicit outing-wide sneaking consent, write the resident’s own words in [!resident-id]: followed by [command]: {"type":"move.decide","who":"resident-id","agrees":true,"trespass":true}.'
             : "Agreement to accompany: dialogue follow:{agrees:true}, also on spoken asides. Memory alone does not enable following. trespass:true needs explicit outing-wide sneaking consent. Omit to for ongoing following; to limits one adjacent crossing. agrees:false stops. Questions/conditions grant no consent. Use one form per decision. Observed following uses native move.decide with player-seen evidence."
@@ -585,12 +601,14 @@ export function createSceneWriting({
       frame: blocksFor([
         otherPeople.length
           ? JSON.stringify({
-              establishedPeople: otherPeople,
-              locationPeople: {
-                residents: venue.residentIds,
-                workers: venue.workerIds,
-                controllers: venue.access?.managerIds,
-              },
+              peopleOutsideWritingCast: otherPeople.map(({ id, name, kind }) => ({
+                ...(selectedIds.length > 0 && { id }),
+                name,
+                kind,
+                livesHere: venue.residentIds.includes(id) || undefined,
+                worksHere: venue.workerIds.includes(id) || undefined,
+                managesHere: venue.access?.managerIds.includes(id) || undefined,
+              })),
             })
           : "",
         JSON.stringify({
@@ -617,10 +635,16 @@ export function createSceneWriting({
             ? "Visit invitations available in this Scene: " + JSON.stringify(visitOptions)
             : "",
           (nativeCommands || tagged) && !requestedMemory && housing ? NARRATION_HOUSING_COMMANDS : "",
-          tagged && showAccess && !requestedMemory
+          tagged && canProposeWork && !requestedMemory
             ? 'To propose a Work shift for a current Villager, choose the terms first. Use one line: [resident-id] [work]: {"characterId":"worker-villager-id","activity":"Serve customers","zoneId":"supplied-zone","accessZoneIds":["supplied-zone"],"days":["Friday"],"startMinute":420,"endMinute":600' +
               (decisionBeats ? ',"line":"<the resident’s natural words consistent with those terms>"' : "") +
-              "}. Include the work Zone and every Zone on the route from Entrance. The game supplies the Work control. Work cannot hire or pay the player. A resident can discuss helping or offer a one-time joint appointment in the Agenda."
+              "}. Include the work Zone and every Zone on the route from Entrance. The game supplies the Work control. Work cannot hire or pay the player. A resident can discuss helping or offer a one-time joint appointment in the Agenda." +
+              (presentWorkManager
+                ? " Eligible workers for a manager’s proposal [id, name]: " +
+                  JSON.stringify(
+                    village.villagers.map(({ characterId, cardSnapshot }) => [characterId, cardSnapshot.name]),
+                  )
+                : "")
             : "",
           context.codeRequestedMemory
             ? tagged
@@ -669,7 +693,7 @@ export function createSceneWriting({
                 }
               : {}),
             leadSpeakerId,
-            movements: residentMovementPrompt(movementOptions),
+            movements: hasCrossing ? residentMovementPrompt(movementOptions) : undefined,
             zoneContacts: scene.doorwayContacts?.map((contact) => contact.characterId) ?? [],
             protections: context.protections,
             roomReferences: context.roomReferences,

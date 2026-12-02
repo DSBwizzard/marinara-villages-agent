@@ -240,6 +240,7 @@ await runCase("narration-writing/empty-cast-npc", async () => {
     f.scene.activeIds = [];
     f.scene.participants = [];
     f.scene.sceneAttendance!.occupants = [];
+    f.venue.access!.managerIds = ["player", f.id];
     const raw: any = {
       segments: [
         { kind: "narration", text: "A baker steps up beside you with a basket." },
@@ -302,6 +303,15 @@ await runCase("narration-writing/empty-cast-npc", async () => {
       .map(({ content }) => content)
       .join("\n");
     assert.doesNotMatch(prompt, /nobody who can hear or answer|Return narration only/u);
+    assert.doesNotMatch(prompt, /"type":"move"|"type":"move.decide"|\[resident-id\] \[work\]/u);
+    assert.deepEqual(publication.readset.access, []);
+    const identities = prompt.split("\n").find((line) => line.startsWith('{"peopleOutsideWritingCast"'));
+    assert(identities);
+    assert(
+      JSON.parse(identities).peopleOutsideWritingCast.some(
+        (person: { name: string; id?: string }) => person.name === "Mara" && !person.id,
+      ),
+    );
     assert.match(prompt, /newcomer/u);
     assert.equal(f.calls.purchases, 1);
   }
@@ -504,6 +514,7 @@ await runCase("narration-writing/subject-scope", async () => {
   const generated = await f.writing.generate(f.scene, "Tell me about Offstage.", "chat");
   assert(generated.readset.source.subjects!.some((row) => row.id === "offstage" && row.incarnation === "original"));
   assert(!generated.readset.source.actors.some((row) => row.id === "offstage"));
+  assert(f.messages().some(({ content }) => content.includes(JSON.stringify([["offstage", "Offstage"]]))));
   assert(!JSON.stringify(f.messages()).includes("PRIVATE_SUBJECT_PROFILE"));
   assert(
     f.messages().every(({ content }) => !/Optional staging\b|"presentation":\{"state":/u.test(content)),
