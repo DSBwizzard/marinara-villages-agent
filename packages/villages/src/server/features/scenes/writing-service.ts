@@ -607,8 +607,8 @@ export function createSceneWriting({
               JSON.stringify(rememberFor) +
               ". Give only that actor’s whispered reply to the player. Omit narration and other effects."
             : "",
-          !nativeCommands && context.protections.length
-            ? 'Check every proposed keep against the supplied protected meanings. Give protection.roots as the supplied root IDs and protection.disposition as "clear", "conflict", or "uncertain". Only clear may publish. Never restore a protected meaning through paraphrase, player input, or self attribution.'
+          context.protections.length
+            ? 'Never restore protected meanings. A standalone experience or information Memory for Villagers may omit protection when every source is routed dialogue or witnessed narration from this turn. For other keeps, give protection:{roots:[relevant supplied IDs],disposition:"clear"} only if safe against the supplied constraints. Omit conflicts or uncertain keeps.'
             : "",
           tagged && !requestedMemory && context.repairs.length
             ? 'End the reply with any completed repair. For a supplied repair the player witnesses, use one Narration!: line showing only the work, with the narration tag required for this turn. Leave access warnings and reopening to the game. Follow the work with one [keep]: {"id":"repair-1","for":"room","replace":"supplied-room-entry-id","text":"The corrected Room detail."} per linked entry, with distinct keep IDs. Use text:null only when the affected detail is gone. Finish with [command]: {"type":"circumstance","conditions":[{"id":"supplied-condition-id","clear":true}],"requires":["repair-1"]} with every keep ID in requires. All lines cite the same work beat by default. Incomplete work leaves the restriction in effect.'

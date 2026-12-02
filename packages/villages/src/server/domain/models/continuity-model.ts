@@ -179,6 +179,8 @@ export type ContinuityAdmission = {
   supplied: ContinuityTarget[];
   protectedRoots: string[];
   protectionFingerprint?: string;
+  /** Set only when accepting a server-routed Scene keep. */
+  allowFreshSceneMemory?: true;
   blockedSources?: Record<string, string[]>;
   /** Actual fitted context dependencies, separate from evidence authorizing learning. */
   provenance?: Record<string, string[]>;
