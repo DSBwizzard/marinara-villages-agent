@@ -47,7 +47,7 @@ await runCase("village-clock", async () => {
     name: "Old worksite",
     constructionStatus: "worksite",
   });
-  Object.assign(seed, { projects: [{ id: "old-project", status: "working" }], pendingDecisions: [{ kind: "venue" }] });
+  Object.assign(seed, { pendingDecisions: [{ kind: "venue" }] });
   records.set("villages-village", {
     id: "villages-village",
     packageId: "villages",

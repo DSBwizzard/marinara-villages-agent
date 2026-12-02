@@ -10,7 +10,6 @@ import {
   defaultVillageState,
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import type { VillageRepository } from "../packages/villages/src/server/domain/models/world-repository.js";
-import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
 import { calendarReplay } from "../packages/villages/src/server/domain/rules/clock-state.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
 import { captureSceneContinuity } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
@@ -35,14 +34,21 @@ function fixture() {
   let state = defaultVillageState();
   state.timeZone = "America/Los_Angeles";
   state.setupAt = new Date(wall).toISOString();
-  state.projects = [
-    {
-      id: "pending",
-      status: "building",
-      updatedAt: state.setupAt,
-      lifecycle: { workOrder: { startsAt: state.setupAt, completesAt: new Date(wall + 7200000).toISOString() } },
-    } as VillageState["projects"][number],
-  ];
+  state.visitors = coerceVillageState({
+    ...state,
+    visitors: [
+      {
+        characterId: "guest",
+        incarnation: "guest-one",
+        letterFontId: "caveat",
+        addedAt: state.setupAt,
+        cardSnapshot: { id: "guest", name: "Guest", revision: 1, sourceStatus: "available", capturedAt: state.setupAt },
+        visitsEnabled: true,
+        visitsRevision: "visits-one",
+        trip: { arrivedAt: state.setupAt, leavesAt: new Date(wall + 7_200_000).toISOString() },
+      },
+    ],
+  }).visitors;
   const repository: VillageRepository = {
     readAuthority: async () => structuredClone(state),
     mutateAuthority: async (update) => {
@@ -76,7 +82,8 @@ async function main() {
   const f = fixture();
   await f.clock.observe();
   assert.equal(deriveVillageMoment({ foundedAt: f.state.setupAt, seed: "x", now: f.clock.now() }).localTime, "19:30");
-  const deadline = f.state.projects[0]!.lifecycle!.workOrder!.completesAt;
+  const deadline = f.state.visitors?.[0]?.trip?.leavesAt;
+  assert(deadline);
   const binding = configureVillageClock(f.clock);
   try {
     let finish!: () => void;
@@ -95,12 +102,8 @@ async function main() {
     assert.equal(f.clock.now().getTime(), f.wall);
     finish();
     assert.equal(await work, "saved reply", "sleep cannot discard an in-flight provider result");
-    assert.equal(
-      f.state.projects[0]!.lifecycle!.workOrder!.completesAt,
-      deadline,
-      "normal sleep does not move deadlines",
-    );
-    assert.ok(Date.parse(deadline) <= f.wall, "unfinished work becomes due during absence");
+    assert.equal(f.state.visitors?.[0]?.trip?.leavesAt, deadline, "normal sleep does not move deadlines");
+    assert.ok(Date.parse(deadline) <= f.wall, "a Visitor's departure can become due during absence");
     f.jump(3650 * DAY); // A decade off is still ordinary downtime.
     const restarted = createVillageClock(f.repository, f.sources);
     await restarted.observe();
@@ -111,7 +114,7 @@ async function main() {
     const backwardRestart = createVillageClock(f.repository, f.sources);
     await backwardRestart.observe();
     assert.equal(backwardRestart.now().getTime(), f.wall);
-    assert.equal(f.state.projects[0]!.lifecycle!.workOrder!.completesAt, deadline);
+    assert.equal(f.state.visitors?.[0]?.trip?.leavesAt, deadline);
   } finally {
     binding();
   }
@@ -181,7 +184,7 @@ async function main() {
   assert(calendarReplay(contact, contactVillage.clock.now()));
   contact.seed = "clock-contact";
   contact.foundedAt = contact.setupAt;
-  contact.projects = [];
+  contact.visitors = [];
   contact.villagers = coerceVillageState({
     ...contact,
     villagers: [
@@ -258,7 +261,8 @@ async function verify() {
       state.foundedAt = state.setupAt;
     });
     const original = await f.clock.observe();
-    const deadline = f.state.projects[0]!.lifecycle!.workOrder!.completesAt;
+    const deadline = f.state.visitors?.[0]?.trip?.leavesAt;
+    assert(deadline);
     const request = {
       worldId: original.worldId!,
       revision: original.revision,
@@ -270,7 +274,7 @@ async function verify() {
     await f.clock.advance!(request);
     assert.equal(f.clock.now().getTime(), f.wall + request.milliseconds);
     assert.equal(f.state.clock!.advanceMs, request.milliseconds);
-    assert.equal(f.state.projects[0]!.lifecycle!.workOrder!.completesAt, deadline);
+    assert.equal(f.state.visitors?.[0]?.trip?.leavesAt, deadline);
     await f.clock.advance!(request);
     assert.equal(f.state.clock!.advanceMs, request.milliseconds, "A lost response cannot double the advance.");
     assert.equal(notifications, 1);
@@ -315,10 +319,7 @@ async function verify() {
       milliseconds: DAY,
     });
     assert.equal(legacyFixture.state.clock!.advanceMs, DAY + 60_000);
-    assert.deepEqual(
-      coerceVillageState({ ...defaultVillageState(), ...JSON.parse(JSON.stringify(f.state)), projects: [] }).clock,
-      f.state.clock,
-    );
+    assert.deepEqual(coerceVillageState(JSON.parse(JSON.stringify(f.state))).clock, f.state.clock);
     f.jump(3 * 3_600_000);
     const restarted = createVillageClock(f.repository, f.sources);
     await restarted.observe();
