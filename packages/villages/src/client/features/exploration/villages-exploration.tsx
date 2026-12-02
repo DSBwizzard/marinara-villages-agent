@@ -55,7 +55,7 @@ export function useExplorationViewport(host: HTMLElement, active: boolean): void
   }, [host, active]);
 }
 
-export function MapIcon({ name }: { name: ExplorationTab | "close" | "visit" | "down" }) {
+export function MapIcon({ name }: { name: ExplorationTab | "close" | "visit" }) {
   if (name === "people" || name === "places") return <VillageIcon name={name} />;
   const paths: Record<typeof name, ReactNode> = {
     map: (
@@ -71,7 +71,6 @@ export function MapIcon({ name }: { name: ExplorationTab | "close" | "visit" | "
         <circle cx="19" cy="12" r="1" />
       </>
     ),
-    down: <path d="m6 9 6 6 6-6" />,
     close: <path d="m6 6 12 12M18 6 6 18" />,
     visit: (
       <>

@@ -16,6 +16,7 @@ const html =
   "<style>:root{--background:#171b25;--foreground:#f4f0e8;--popover:#252b38;--border:#78859a;--primary:#a7c7ff;--muted-foreground:#c4cbd7;--secondary:#384253}html,body{margin:0;width:100%;height:100%;background:var(--background);color:var(--foreground);font-family:Arial,sans-serif}marinara-capability-villages{display:block;width:100%;height:100%}</style><marinara-capability-villages></marinara-capability-villages>";
 await withBrowser(browser, async () => {
   for (const width of [1440, 390, 320]) {
+    const mobile = width < 600;
     const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: width < 600 });
     await mockEngineLookups(page);
     const state = structuredClone(base);
@@ -155,27 +156,24 @@ await withBrowser(browser, async () => {
     state.settings.venues[0].presentation = housePresentation;
     state.settings.venues[1].presentation = streetPresentation;
     await mount();
-    await expect(switchMap).toHaveAccessibleName("Switch map, Maple House");
-    if (width === 1440) {
+    if (!mobile) {
+      await expect(switchMap).toHaveAccessibleName("Switch map, Maple House");
+      await expect(page.getByRole("button", { name: "Map options" })).toBeInViewport({ ratio: 1 });
       await expect(switchMap.getByText("Switch map", { exact: true })).toBeVisible();
     } else {
       const home = page.locator("." + P + "-home-full");
       const bar = home.locator("." + P + "-home-bar");
-      const tools = home.locator("." + P + "-map-tools");
       const weather = bar.getByText("Date and weather,", { exact: true }).locator("..");
-      const options = tools.getByRole("button", { name: "Map options" });
       await expect(home).toHaveAttribute("data-theme", width === 320 ? "night" : "day");
       await expect(bar).toHaveCSS("background-color", width === 320 ? "rgb(57, 48, 71)" : "rgb(210, 224, 200)");
-      await expect(switchMap).toHaveText("Maple House");
-      await expect(switchMap).toBeInViewport({ ratio: 1 });
-      await expect(options).toBeInViewport({ ratio: 1 });
-      const [status, toolbar, art] = await Promise.all(
-        [bar, tools, home.locator("." + P + "-home-map-viewport")].map((node) => node.boundingBox()),
+      await expect(switchMap).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Map options" })).toHaveCount(0);
+      const [status, art] = await Promise.all(
+        [bar, home.locator("." + P + "-home-map-viewport")].map((node) => node.boundingBox()),
       );
-      assert(status && toolbar && art);
-      assert.ok(status.height < 50 && toolbar.height < 52, "Map header stays compact");
-      assert.ok(Math.abs(status.y + status.height - toolbar.y) < 2, "The status and map rows touch");
-      assert.ok(Math.abs(toolbar.y + toolbar.height - art.y) < 2, "The map artwork starts below both rows");
+      assert(status && art);
+      assert.ok(status.height < 50, "The village status stays compact");
+      assert.ok(Math.abs(status.y + status.height - art.y) < 2, "The artwork starts directly below the status bar");
       await expect(bar.getByText("Light rain", { exact: true })).toBeHidden();
       await weather.click();
       await expect(bar.getByText("Light rain", { exact: true })).toBeVisible();
@@ -207,8 +205,6 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("button", { name: "Mailbox, unread mail", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /Lore activity/ })).toHaveCount(0);
     await expect(page.locator("." + P + "-maps-toolbar")).toHaveCount(0);
-    const tools = await page.locator("." + P + "-map-tools").boundingBox();
-    assert.ok(tools.x >= 0 && tools.x + tools.width <= width, "Compact map controls fit desktop and phone");
     mkdirSync(resolve(".build-tmp/multiple-maps"), { recursive: true });
     await page.screenshot({ path: resolve(`.build-tmp/multiple-maps/controls-${width}.png`) });
     state.mailboxUnread = false;
@@ -219,77 +215,79 @@ await withBrowser(browser, async () => {
       .click();
     await expect(page.getByRole("button", { name: "Mailbox", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Mailbox, unread mail", exact: true })).toHaveCount(0);
-    const originalMarker = { ...state.settings.venues[0].presentation };
-    await page.getByRole("button", { name: "Map options", exact: true }).click();
-    const options = page.locator("." + P + "-map-options");
-    await expect(options).toBeInViewport({ ratio: 1 });
-    await expect(options.getByRole("checkbox", { name: "Places layer" })).toHaveCount(0);
-    await page.getByRole("button", { name: "Move markers", exact: true }).click();
-    await page.getByRole("combobox", { name: "Move Venue" }).selectOption(state.settings.venues[0].id);
-    const navigationMap = page.locator("." + P + "-home-map-viewport ." + P + "-canvas");
-    const mapBox = await navigationMap.boundingBox();
-    await navigationMap.click({ position: { x: mapBox.width * 0.6, y: mapBox.height * 0.6 } });
-    assert.equal(writes.length, 0, "marker changes are a draft until saved");
-    assert.equal(
-      await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true }))),
-      true,
-    );
-    const draftKey = "villages-marker-draft:map-house:map-house";
-    const editedPlacement = await page.evaluate(
-      ([key, id]) => JSON.parse(sessionStorage.getItem(key)).placements[id],
-      [draftKey, state.settings.venues[0].id],
-    );
-    await mount();
-    await expect(page.getByRole("button", { name: "Mailbox", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Map options", exact: true }).click();
-    await page.getByRole("button", { name: "Resume marker edits", exact: true }).click();
-    assert.deepEqual(
-      await page.evaluate(
+    if (!mobile) {
+      const originalMarker = { ...state.settings.venues[0].presentation };
+      await page.getByRole("button", { name: "Map options", exact: true }).click();
+      const options = page.locator("." + P + "-map-options");
+      await expect(options).toBeInViewport({ ratio: 1 });
+      await expect(options.getByRole("checkbox", { name: "Places layer" })).toHaveCount(0);
+      await page.getByRole("button", { name: "Move markers", exact: true }).click();
+      await page.getByRole("combobox", { name: "Move Venue" }).selectOption(state.settings.venues[0].id);
+      const navigationMap = page.locator("." + P + "-home-map-viewport ." + P + "-canvas");
+      const mapBox = await navigationMap.boundingBox();
+      await navigationMap.click({ position: { x: mapBox.width * 0.6, y: mapBox.height * 0.6 } });
+      assert.equal(writes.length, 0, "marker changes are a draft until saved");
+      assert.equal(
+        await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true }))),
+        true,
+      );
+      const draftKey = "villages-marker-draft:map-house:map-house";
+      const editedPlacement = await page.evaluate(
         ([key, id]) => JSON.parse(sessionStorage.getItem(key)).placements[id],
         [draftKey, state.settings.venues[0].id],
-      ),
-      editedPlacement,
-      "draft survives leaving the map",
-    );
-    await expect(page.getByRole("combobox", { name: "Move Venue" })).toHaveValue(state.settings.venues[0].id);
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    assert.deepEqual(state.settings.venues[0].presentation, originalMarker, "cancel leaves the saved marker alone");
-    await page.getByRole("button", { name: "Map options", exact: true }).click();
-    await page.getByRole("button", { name: "Move markers", exact: true }).click();
-    await page.getByRole("combobox", { name: "Move Venue" }).selectOption(state.settings.venues[0].id);
-    await navigationMap.click({ position: { x: mapBox.width * 0.5, y: mapBox.height * 0.5 } });
-    const markerButton = navigationMap.locator('[data-pin-id="' + state.settings.venues[0].id + '"]');
-    await markerButton.focus();
-    await page.keyboard.press("ArrowRight");
-    mkdirSync(resolve(".build-tmp/multiple-maps"), { recursive: true });
-    await page.screenshot({ path: resolve(".build-tmp/multiple-maps/move-" + width + ".png") });
-    await page.getByRole("button", { name: "Save markers", exact: true }).click();
-    const markerWrite = writes.at(-1);
-    assert.equal(markerWrite.body.expectedRevision, 1);
-    assert.notEqual(markerWrite.body.placements[0].x, originalMarker.x);
-    assert.equal(state.settings.venues[0].presentation.x, markerWrite.body.placements[0].x);
-    await expect(page.getByRole("button", { name: "Map options", exact: true })).toBeVisible();
-    Object.assign(state.settings.venues[0].presentation, { x: null, y: null });
-    await mount();
-    await page.getByRole("button", { name: "Map options", exact: true }).click();
-    await page.getByRole("button", { name: "Move markers", exact: true }).click();
-    await page.getByRole("combobox", { name: "Move Venue" }).selectOption(state.settings.venues[0].id);
-    await navigationMap.focus();
-    await page.keyboard.press("ArrowRight");
-    await page.getByRole("button", { name: "Save markers", exact: true }).click();
-    assert.equal(state.settings.venues[0].presentation.x, 0.51, "keyboard places an unplaced Venue");
-    assert.equal(state.settings.venues[0].presentation.y, 0.5);
-    writes.length = 0;
-    await switchMap.click();
-    await expect(page.getByRole("heading", { name: "Maps", exact: true })).toBeFocused();
-    await expect(page.locator("." + P + "-maps-grid button")).toHaveCount(2);
-    await page.screenshot({ path: resolve(".build-tmp/multiple-maps/overview-" + width + ".png") });
-    assert.ok((await page.locator("." + P + "-maps-overview").boundingBox()).width <= width);
-    await page.getByRole("button", { name: "Maple Street 1 Venues", exact: true }).click();
-    await expect(mapImage("Maple Street")).toBeVisible();
-    await expect(switchMap).toBeFocused();
-    await expect(switchMap).toHaveAccessibleName("Switch map, Maple Street");
-    await expect(places).toHaveCount(0);
+      );
+      await mount();
+      await expect(page.getByRole("button", { name: "Mailbox", exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Map options", exact: true }).click();
+      await page.getByRole("button", { name: "Resume marker edits", exact: true }).click();
+      assert.deepEqual(
+        await page.evaluate(
+          ([key, id]) => JSON.parse(sessionStorage.getItem(key)).placements[id],
+          [draftKey, state.settings.venues[0].id],
+        ),
+        editedPlacement,
+        "draft survives leaving the map",
+      );
+      await expect(page.getByRole("combobox", { name: "Move Venue" })).toHaveValue(state.settings.venues[0].id);
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      assert.deepEqual(state.settings.venues[0].presentation, originalMarker, "cancel leaves the saved marker alone");
+      await page.getByRole("button", { name: "Map options", exact: true }).click();
+      await page.getByRole("button", { name: "Move markers", exact: true }).click();
+      await page.getByRole("combobox", { name: "Move Venue" }).selectOption(state.settings.venues[0].id);
+      await navigationMap.click({ position: { x: mapBox.width * 0.5, y: mapBox.height * 0.5 } });
+      const markerButton = navigationMap.locator('[data-pin-id="' + state.settings.venues[0].id + '"]');
+      await markerButton.focus();
+      await page.keyboard.press("ArrowRight");
+      mkdirSync(resolve(".build-tmp/multiple-maps"), { recursive: true });
+      await page.screenshot({ path: resolve(".build-tmp/multiple-maps/move-" + width + ".png") });
+      await page.getByRole("button", { name: "Save markers", exact: true }).click();
+      const markerWrite = writes.at(-1);
+      assert.equal(markerWrite.body.expectedRevision, 1);
+      assert.notEqual(markerWrite.body.placements[0].x, originalMarker.x);
+      assert.equal(state.settings.venues[0].presentation.x, markerWrite.body.placements[0].x);
+      await expect(page.getByRole("button", { name: "Map options", exact: true })).toBeVisible();
+      Object.assign(state.settings.venues[0].presentation, { x: null, y: null });
+      await mount();
+      await page.getByRole("button", { name: "Map options", exact: true }).click();
+      await page.getByRole("button", { name: "Move markers", exact: true }).click();
+      await page.getByRole("combobox", { name: "Move Venue" }).selectOption(state.settings.venues[0].id);
+      await navigationMap.focus();
+      await page.keyboard.press("ArrowRight");
+      await page.getByRole("button", { name: "Save markers", exact: true }).click();
+      assert.equal(state.settings.venues[0].presentation.x, 0.51, "keyboard places an unplaced Venue");
+      assert.equal(state.settings.venues[0].presentation.y, 0.5);
+      writes.length = 0;
+      await switchMap.click();
+      await expect(page.getByRole("heading", { name: "Maps", exact: true })).toBeFocused();
+      await expect(page.locator("." + P + "-maps-grid button")).toHaveCount(2);
+      await page.screenshot({ path: resolve(".build-tmp/multiple-maps/overview-" + width + ".png") });
+      assert.ok((await page.locator("." + P + "-maps-overview").boundingBox()).width <= width);
+      await page.getByRole("button", { name: "Maple Street 1 Venues", exact: true }).click();
+      await expect(mapImage("Maple Street")).toBeVisible();
+      await expect(switchMap).toBeFocused();
+      await expect(switchMap).toHaveAccessibleName("Switch map, Maple Street");
+      await expect(places).toHaveCount(0);
+    }
     await page
       .getByRole("navigation", { name: "Village exploration" })
       .getByRole("button", { name: "Locations", exact: true })
@@ -302,10 +300,21 @@ await withBrowser(browser, async () => {
       "browsing does not create a Scene or change the world: " + JSON.stringify(writes.map((write) => write.path)),
     );
     await mount();
-    await expect(mapImage("Maple Street")).toBeVisible();
+    await expect(mapImage(mobile ? "Maple House" : "Maple Street")).toBeVisible();
     await expect(places).toHaveCount(0);
-    await switchMap.click();
-    await page.getByRole("button", { name: "Manage maps", exact: true }).click();
+    const openMapsSettings = async () => {
+      if (mobile) {
+        await page
+          .getByRole("navigation", { name: "Village exploration" })
+          .getByRole("button", { name: "More" })
+          .click();
+        await page.getByRole("combobox", { name: "Section" }).selectOption("village");
+      } else {
+        await switchMap.click();
+        await page.getByRole("button", { name: "Manage maps", exact: true }).click();
+      }
+    };
+    await openMapsSettings();
     await page.getByRole("button", { name: "Add map", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Map details", exact: true })).toHaveValue(
       DEFAULT_TOWN_MAP_LAYOUT_PROMPT,
@@ -346,8 +355,7 @@ await withBrowser(browser, async () => {
       db.close();
     });
     await mount();
-    await switchMap.click();
-    await page.getByRole("button", { name: "Manage maps", exact: true }).click();
+    await openMapsSettings();
     await page.getByRole("button", { name: "Add map", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Map name", exact: true })).toHaveValue("Riverside");
     await expect(page.getByRole("textbox", { name: "Map details", exact: true })).toHaveValue(

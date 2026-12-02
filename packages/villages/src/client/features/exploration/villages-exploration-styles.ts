@@ -160,18 +160,7 @@ export const EXPLORATION_STYLES = `
   box-shadow:0 3px 12px #0003; font-size:14px; overflow-wrap:anywhere;
 }
 .${P}-home-full[data-mobile="true"] .${P}-home-map-paper { flex-direction:column; }
-.${P}-home-full[data-mobile="true"] .${P}-map-tools {
-  position:relative; inset:auto; flex:none; justify-content:space-between; gap:4px; padding:0 4px 0 8px;
-  background:var(--explore-map-bar); border-bottom:1px solid var(--explore-border);
-}
-.${P}-home-full[data-mobile="true"] :is(.${P}-map-tools>button,.${P}-map-tools summary) {
-  border:0; border-radius:0; background:transparent; min-height:46px;
-}
-.${P}-home-full[data-mobile="true"] .${P}-map-tools>button { padding:4px 6px; font-size:clamp(17px,5cqw,22px); }
-.${P}-home-full[data-mobile="true"] .${P}-map-tools>button strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.${P}-home-full[data-mobile="true"] .${P}-map-tools summary { justify-content:center; width:44px; }
-.${P}-home-full[data-mobile="true"] .${P}-map-tools .${P}-map-options { inset:100% 8px auto auto; }
-.${P}-home-full[data-mobile="true"] :is(.${P}-map-weather summary,.${P}-map-tools summary):focus-visible {
+.${P}-home-full[data-mobile="true"] .${P}-map-weather summary:focus-visible {
   outline:2px solid var(--explore-selected); outline-offset:-2px;
 }
 .${P}-home-full[data-mobile="true"] .${P}-home-map-paper>.${P}-map-scene-return {

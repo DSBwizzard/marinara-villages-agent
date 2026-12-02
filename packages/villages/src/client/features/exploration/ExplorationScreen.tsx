@@ -8,7 +8,6 @@ import { ELEMENT_TAG } from "../../shared/constants.js";
 import { ArtworkImage } from "../../shared/ArtworkImage.js";
 import { HomeDateWeather, placeSpot } from "../../shared/presentation.js";
 import { RetainedView } from "../../shared/RetainedView.js";
-import { VillageIcon } from "../../shared/VillageIcon.js";
 import { loadLetterFont } from "../../shared/letter-font-css.js";
 import { useVillageLighting } from "../../shared/useVillageLighting.js";
 import type { ExplorationScreenController } from "./screen-contracts.js";
@@ -75,7 +74,7 @@ export function ExplorationScreen({
     if (mobile) void loadLetterFont("lora").catch(() => {});
   }, [mobile]);
   const inScene = !!room && room.status !== "closed";
-  const showAllMaps = overviewRequested && !inScene;
+  const showAllMaps = overviewRequested && !inScene && !mobile;
   const [focusSearch, setFocusSearch] = useState(false);
   const directoryVenue = useRef<string | null>(null);
   const mapChoice = useRef<HTMLButtonElement>(null);
@@ -403,7 +402,7 @@ export function ExplorationScreen({
                 <button type="button" className={`${ELEMENT_TAG}-map-scene-return`} onClick={returnToScene}>
                   <span aria-hidden="true">←</span> Return to Scene
                 </button>
-              ) : !markerDraft && !arrival ? (
+              ) : !mobile && !markerDraft && !arrival ? (
                 <div className={`${ELEMENT_TAG}-map-tools`}>
                   <button
                     type="button"
@@ -412,20 +411,11 @@ export function ExplorationScreen({
                     disabled={busy}
                     onClick={() => setShowAllMaps(true)}
                   >
-                    {mobile ? (
-                      <>
-                        <strong>{selectedMap?.name ?? "Maps"}</strong>
-                        <MapIcon name="down" />
-                      </>
-                    ) : (
-                      <>
-                        <MapIcon name="map" />
-                        <span>
-                          <strong>Switch map</strong>
-                          {selectedMap ? <small>{selectedMap.name}</small> : null}
-                        </span>
-                      </>
-                    )}
+                    <MapIcon name="map" />
+                    <span>
+                      <strong>Switch map</strong>
+                      {selectedMap ? <small>{selectedMap.name}</small> : null}
+                    </span>
                   </button>
                   <details
                     onClick={(event) => {
@@ -441,7 +431,7 @@ export function ExplorationScreen({
                     }}
                   >
                     <summary role="button" aria-label="Map options">
-                      {mobile ? <VillageIcon name="settings" /> : <MapIcon name="more" />}
+                      <MapIcon name="more" />
                     </summary>
                     <div className={`${ELEMENT_TAG}-map-options`}>
                       {selectedMap ? (
