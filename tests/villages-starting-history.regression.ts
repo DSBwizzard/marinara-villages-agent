@@ -682,8 +682,10 @@ await runCase("starting-history/played-status", async () => {
         .filter((line) => line.startsWith('{"privateContinuity":'))
         .flatMap((line) => JSON.parse(line).privateContinuity);
     const first = await prepare(initial, (prompt) => {
-      const entry = readEntries(prompt).find((row) => row.text === oldStatus);
-      assert(entry, JSON.stringify(readEntries(prompt)));
+      const entries = readEntries(prompt).filter((row) => row.text === oldStatus);
+      assert.equal(entries.length, 1, "The Scene receives one copy of the shared status.");
+      const [entry] = entries;
+      assert.deepEqual(entry.holders.map((holder: { for: string }) => holder.for).sort(), ["mara", "player"]);
       return (
         "[!mara]: We signed the decree. Our divorce is final.\n[keep]: " +
         JSON.stringify({ for: ["mara", "player"], replace: entry.id, text: changed, class: "information" })
