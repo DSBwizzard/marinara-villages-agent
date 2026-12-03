@@ -459,7 +459,8 @@ export function decodeTaggedSceneReply(
         ongoingNarration = previousNarration;
         continue;
       }
-      if (readingGroup) return { value: null, issue: "invalid_dialogue_tag" };
+      if (readingGroup || (readset.orderedSceneBeats && positions.length))
+        return { value: null, issue: "invalid_dialogue_tag" };
       if (pendingCrossing) break;
       if (index === leadingLines) leadingLines++;
       anchor = undefined;

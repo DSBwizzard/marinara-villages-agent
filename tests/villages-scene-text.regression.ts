@@ -689,7 +689,8 @@ await runCase("scene-text/ordered-parts", () => {
   assert.equal(steps[1].text, "Wind rattles the latch.");
   const hiddenFirst = visible("[beat]\n[reserved] [whisper outgoing]: Secret.\nNarration: Rain.");
   assert.equal(hiddenFirst[0].readingBeat, hiddenFirst[0].id);
-  for (const raw of ["[beat]", "[beat]\n[unknown]: Hi"]) assert.equal(parse(raw).value, null);
+  for (const raw of ["[beat]", "[beat]\n[unknown]: Hi", "[reserved]: Oh.\nA cup falls.\n[reserved]: Sorry."])
+    assert.equal(parse(raw).value, null);
   for (const raw of ["[beat]\n[beat]\n[reserved]: Hi", "[reserved]: Hi\n[beat]"])
     assert.deepEqual(
       visible(raw).map((row) => row.content),
