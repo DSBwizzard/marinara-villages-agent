@@ -15,7 +15,7 @@ const reviewActivities = {
 
 const styles = `
   .villages-catchup-overlay {
-    position:absolute; z-index:25; inset:.75rem .75rem .75rem .75rem;
+    position:absolute; z-index:25; inset:.75rem;
     display:flex; flex-direction:column; align-items:flex-start; gap:.4rem;
     color:#f7e2b9; font:14px/1.4 system-ui,sans-serif; pointer-events:none;
   }
@@ -36,7 +36,6 @@ const styles = `
     padding:.85rem; border:1px solid #b48b9c; border-radius:.7rem; background:#35283f;
     box-shadow:0 .6rem 1.6rem #0006; overflow-wrap:anywhere;
   }
-  .villages-catchup-details h2 { font:600 1rem/1.35 system-ui,sans-serif; margin:0; }
   .villages-catchup-tasks { display:grid; gap:.6rem; list-style:none; margin:0; padding:0; }
   .villages-catchup-tasks li { display:grid; gap:.3rem; }
   .villages-catchup-details p { margin:0; }
@@ -54,7 +53,7 @@ function positionOverlay(overlay: HTMLDivElement) {
   const deskHeader = desk?.querySelector<HTMLElement>(`.${ELEMENT_TAG}-desk-header`);
   const selectors = desk
     ? `.villages-mailbox-dialog > header, .villages-letter-list-head, .${ELEMENT_TAG}-sectioned-menu > header, .${ELEMENT_TAG}-locations-phone-header`
-    : `.repair-chrome, .repair-area-tabs, .${ELEMENT_TAG}-home-bar, .${ELEMENT_TAG}-map-tools, .${ELEMENT_TAG}-chat-head`;
+    : `.repair-chrome, .repair-area-tabs, .repair-mobile-area, .${ELEMENT_TAG}-home-bar, .${ELEMENT_TAG}-map-tools, .${ELEMENT_TAG}-map-scene-return, .${ELEMENT_TAG}-chat-head`;
   const headers = [...(desk ?? frame).querySelectorAll<HTMLElement>(selectors)];
   const place = () => {
     const bounds = frame.getBoundingClientRect();
@@ -245,8 +244,7 @@ export function ReturnCatchup({
             <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
           </button>
           {expanded ? (
-            <section id={detailsId} className="villages-catchup-details" aria-labelledby={`${detailsId}-title`}>
-              <h2 id={`${detailsId}-title`}>{label}</h2>
+            <section id={detailsId} className="villages-catchup-details" aria-label={label}>
               {unavailable ? (
                 <ErrorNotice action="catchup" message={unavailable} />
               ) : checkProblem ? (

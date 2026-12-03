@@ -3,6 +3,9 @@ import { resolve } from "node:path";
 import { chromium, expect, fulfill, mockEngineLookups, withBrowser } from "./fixtures/browser-diagnostics.mjs";
 import { placesPage } from "./fixtures/villages-places.fixture.mjs";
 import { snapshot as fixture, mapImage, now } from "./fixtures/villages-scene-browser.fixture.mjs";
+import { scenePlaybackFixtures } from "./fixtures/scene-browser.fixture.mjs";
+
+const { authorSceneResponse } = await scenePlaybackFixtures();
 
 const catchupButtons =
   /^(?:Village unavailable|Catch-up needs attention|Catch-up blocked|Catching up…|Preparing Agendas)$/;
@@ -140,7 +143,7 @@ await withBrowser(browser, async () => {
         await fulfill(route, { status: 409, json: { error: "Wait for the Village." } });
         return;
       } else if (path.endsWith("/places")) value = placesPage(fixture, searchParams.get("query") ?? "");
-      await fulfill(route, { status: 200, json: value });
+      await fulfill(route, { status: 200, json: authorSceneResponse(value, fixture.worldScope) });
     });
 
     const load = async () => {
