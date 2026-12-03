@@ -38,8 +38,8 @@ const snapshot = {
   settings: {
     characterSpeechColors: false,
     visitRetention: { mode: "forever", value: 0 },
-    backgroundPace: "off",
-    backgroundPaces: ["off", "quiet", "balanced", "lively"],
+    backgroundPace: "balanced",
+    backgroundPaces: ["quiet", "balanced", "lively"],
     villageNameMaxLength: 80,
     playerPersonaId: "",
     playerPersonaName: "",
@@ -279,7 +279,8 @@ await withBrowser(browser, async () => {
       if (key === "general") {
         const pace = main.getByRole("combobox", { name: "Pace", exact: true });
         await expect(pace).toBeVisible();
-        assert.deepEqual(await pace.locator("option").allTextContents(), ["Off", "Quiet", "Average", "Busy"]);
+        assert.deepEqual(await pace.locator("option").allTextContents(), ["Quiet", "Average", "Busy"]);
+        await expect(pace).toHaveValue("balanced");
         const consequenceControl = main.getByRole("combobox", { name: "Consequence", exact: true });
         assert.deepEqual(await consequenceControl.locator("option").allTextContents(), [
           "Gentle",

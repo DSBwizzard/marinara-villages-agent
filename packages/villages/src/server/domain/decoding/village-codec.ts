@@ -1,4 +1,8 @@
-import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
+import {
+  DEFAULT_VILLAGE_BACKGROUND_PACE,
+  isVillageBackgroundPace,
+  VILLAGE_ACTIVITY_POLICY,
+} from "../../../shared/helpers/activity-policy.js";
 import { readAgendaPurpose } from "../rules/agenda-flexibility.js";
 import { VillagesRequestError } from "../rules/errors.js";
 import { readResidenceAgreement } from "../rules/residence-agreement.js";
@@ -19,7 +23,6 @@ import { returnCaptureRevision } from "../rules/return-capture-revision.js";
 import { cloneReturnCapture } from "../rules/world-context-copy.js";
 import type {
   VillageAgenda,
-  VillageBackgroundPace,
   VillageCardCharacter,
   VillageResidence,
   VillageState,
@@ -152,7 +155,7 @@ export function defaultVillageState(): VillageState {
     lastKnownTimeZone: "",
     timeZone: "",
     clock: null,
-    backgroundPace: "balanced",
+    backgroundPace: DEFAULT_VILLAGE_BACKGROUND_PACE,
     narrativeConsequence: "gentle",
     lastPlanningDate: "",
     planningUsage: { dateKey: "", count: 0 },
@@ -908,14 +911,7 @@ export function coerceTownMapView(value: unknown): VillageTownMapView {
     zoom: asZoom(raw.zoom) ?? DEFAULT_TOWN_MAP_VIEW.zoom,
   };
 }
-const BACKGROUND_PACES: readonly VillageBackgroundPace[] = ["off", "quiet", "balanced", "lively"];
 const MAX_SIMULATION_RECORDS = 256;
-function coerceBackgroundPace(raw: Record<string, unknown>): VillageBackgroundPace {
-  const pace = raw.backgroundPace;
-  return typeof pace === "string" && BACKGROUND_PACES.includes(pace as VillageBackgroundPace)
-    ? (pace as VillageBackgroundPace)
-    : "balanced";
-}
 function coercePlanningUsage(value: unknown): VillageState["planningUsage"] {
   if (value === undefined) return { dateKey: "", count: 0 };
   const usage = asRecord(value);
@@ -1437,7 +1433,7 @@ export function coerceVillageState(
     lastKnownTimeZone: boundText(raw.lastKnownTimeZone, 100),
     timeZone: validTimeZone(raw.timeZone) ? raw.timeZone : "",
     clock: decodeVillageClock(raw.clock),
-    backgroundPace: coerceBackgroundPace(raw),
+    backgroundPace: isVillageBackgroundPace(raw.backgroundPace) ? raw.backgroundPace : DEFAULT_VILLAGE_BACKGROUND_PACE,
     narrativeConsequence: ["gentle", "moderate", "dramatic"].includes(String(raw.narrativeConsequence))
       ? (raw.narrativeConsequence as "gentle" | "moderate" | "dramatic")
       : "gentle",

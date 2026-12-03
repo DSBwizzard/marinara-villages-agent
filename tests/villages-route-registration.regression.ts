@@ -229,6 +229,14 @@ async function currentSceneAndWritingHttp() {
       assert.strictEqual(records.get(key("villages", obsolete.id)), obsolete, "retired settings remain untouched");
       assert.equal(accesses.includes(obsolete.id), false, "current writing never reads or writes the retired document");
       if (reload) {
+        const nameBefore = (await peekVillageAuthority()).name;
+        const invalidPace = await app.inject({
+          method: "PATCH",
+          url: "/settings",
+          payload: { name: "Unwanted change", backgroundPace: "off" },
+        });
+        assert.equal(invalidPace.statusCode, 400);
+        assert.equal((await peekVillageAuthority()).name, nameBefore, "Rejected Pace must leave other settings intact");
         const at = "2026-11-12T08:17:00.000Z";
         const lastSeen = Date.now() - 2 * 60 * 60_000;
         await mutateVillageState((state) => {
@@ -264,7 +272,6 @@ async function currentSceneAndWritingHttp() {
               records: [],
             },
           };
-          state.backgroundPace = "off";
         });
         const settings = (payload: Record<string, unknown>) =>
           app.inject({ method: "PATCH", url: "/settings", payload });
@@ -294,7 +301,8 @@ async function currentSceneAndWritingHttp() {
         await mutateVillageState((state) => {
           state.returnCatchup!.batch!.status = "running";
         });
-        assert.equal((await settings({ backgroundPace: "off" })).statusCode, 409);
+        assert.equal((await settings({ backgroundPace: "lively" })).statusCode, 409);
+        assert.equal((await settings({ backgroundPace: "off" })).statusCode, 400);
       }
     } finally {
       await app.close();

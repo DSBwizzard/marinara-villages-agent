@@ -30,7 +30,6 @@ await runCase("village-clock", async () => {
       setupAt: at,
       foundedAt: at,
       timeZone: "America/Los_Angeles",
-      backgroundPace: "off",
       clock: { revision: 2, trustedAt: at, replayUntilDate: "" },
     });
     for (const resident of state.villagers) {

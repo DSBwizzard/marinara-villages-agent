@@ -1,11 +1,17 @@
 import { readWorldName } from "../../../shared/helpers/resident-admission.js";
 import { readSceneryStyleProfileId } from "../../domain/rules/image-style-profiles.js";
-import type { VillageSnapshot, VillageState, VillageBackgroundPace } from "../../domain/models/world.js";
+import type { VillageSnapshot, VillageState } from "../../domain/models/world.js";
+import { isVillageBackgroundPace } from "../../../shared/helpers/activity-policy.js";
 import { badRequest, conflict } from "../../domain/rules/errors.js";
 import { readLoreTokenBudget, readSelectedLorebookIds } from "../../domain/rules/lore-policy.js";
 import { readSceneryStyle } from "../../domain/rules/scenery-context.js";
 import { readBool } from "../../domain/rules/village-projections.js";
 import { readVillageName } from "../../domain/rules/world-input.js";
+
+export function readVillageBackgroundPace(value: unknown) {
+  if (!isVillageBackgroundPace(value)) throw badRequest("Choose Quiet, Average or Busy for Pace.");
+  return value;
+}
 
 export interface VillageSettingsPorts {
   mutateVillageState(update: (state: VillageState) => void): Promise<VillageState>;
@@ -33,15 +39,12 @@ export function createVillageSettings({
 
   /** Set the allowance for optional resident planning and new Wishes. */
   async function setVillageBackgroundPace(value: unknown): Promise<VillageSnapshot> {
-    const paces: readonly VillageBackgroundPace[] = ["off", "quiet", "balanced", "lively"];
-    if (typeof value !== "string" || !paces.includes(value as VillageBackgroundPace)) {
-      throw badRequest("Choose Off, Quiet, Average or Busy for Pace.");
-    }
+    const pace = readVillageBackgroundPace(value);
     const state = await mutateVillageState((state) => {
       const catchup = state.returnCatchup?.batch?.status;
-      if ((catchup === "queued" || catchup === "running") && state.backgroundPace !== "off")
+      if (catchup === "queued" || catchup === "running")
         throw conflict("Wait for Village catch-up before changing Pace.");
-      state.backgroundPace = value as VillageBackgroundPace;
+      state.backgroundPace = pace;
     });
     if (state.returnCatchup?.batch?.status !== "failed") activityChanged?.();
     return buildVillageSnapshot();
