@@ -684,6 +684,16 @@ await runCase("narration-writing/departed-speaker", async () => {
   assert.match(f.messages().at(-1).content, /Ordinary speech carries within a Zone and one connection away/u);
   const emptyCast = "No established speaker is present.";
   assert(f.messages().at(-1).content.includes(emptyCast));
+  const opening = await f.writing.prepareVenueTurnMessages({ ...f.scene, status: "opening" }, "", "greet");
+  const reminder = opening.fitted.messages.at(-1)!.content;
+  assert(reminder.includes(emptyCast));
+  assert(reminder.includes("This is a new visit"));
+  assert(reminder.includes("visible arrival using the supplied arrival form"));
+  assert(
+    decodeTaggedSceneReply("Narration: A cart rolls by.\nMara: 'Shall we finish our old bargain?'", opening.readset)
+      .issue,
+  );
+  assert(decodeTaggedSceneReply("Narration: The shutters rattle in the wind.", opening.readset).value);
   assert.equal(
     decodeTaggedSceneReply(`Narration [scene]: The counter is empty.\n[${f.id}]: We're open.`, publication.readset)
       .issue,

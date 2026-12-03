@@ -573,8 +573,15 @@ export function createSceneWriting({
         : [];
     const attendanceDirection =
       "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use current positions for each beat. " +
-      (!nativeCommands && !speakers.length
-        ? "No established speaker is present. Waiting or calling for someone can end with just what the player observes. People mentioned in history and appointments stay wherever the Village placed them. "
+      (!speakers.length && tagged
+        ? "No established speaker is present. " +
+          (mode === "greet"
+            ? "This is a new visit. Begin with what the player observes on arrival. Previous exchanges are history. "
+            : "Waiting or calling for someone can end with just what the player observes. ") +
+          (npcIntroduction
+            ? "Before giving anyone words or gestures, introduce their visible arrival using the supplied arrival form. "
+            : "") +
+          "People mentioned in history and appointments stay wherever the Village placed them. "
         : "");
     const openOffers = context.parts.flatMap(({ openOffer, block }) =>
       openOffer && block.evidenceId ? [block.evidenceId] : [],
