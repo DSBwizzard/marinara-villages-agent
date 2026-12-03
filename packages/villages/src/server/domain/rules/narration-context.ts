@@ -1,3 +1,4 @@
+import { pendingMutualOffers } from "./scene-pending-proposals.js";
 import { findCardCharacter } from "./visitors.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { badRequest } from "./errors.js";
@@ -167,6 +168,7 @@ export function narrationContinuityContext(
   distinguishNpcMeetings = false,
   rememberFor?: string,
   recall?: RecallPriority,
+  proposalSigners: string[] = [],
 ) {
   memoryRequire(state.seed === scene.villageSeed && scene.zoneId, "Scene continuity scope changed");
   const episodeId = sceneEpisodeId(state.seed, scene.id, operationId);
@@ -266,9 +268,12 @@ export function narrationContinuityContext(
     : undefined;
   const readOnlyRecall = separateRecallFromEvidence;
   const opening = scene.status === "opening";
+  const pendingOffers = proposalSigners.length ? pendingMutualOffers(state, views, proposalSigners, at) : [];
+  const requiredOfferHolders = new Map(pendingOffers.map((offer) => [offer.id, new Set(offer.holders)]));
   const actorSelection = selectActorContinuity(state.continuity, state.episodes, holders, at, {
     views,
     supportingNpcs: state.worldPlaces.npcs,
+    requiredOfferHolders,
     query: recallQuery,
     bytes: capacity,
     identity: (id) => continuityActor(state, id),
@@ -641,12 +646,18 @@ export function narrationContinuityContext(
         ...(!required ? { optional: "memory" as const } : {}),
       },
     };
-    if (!required && group.length === 1 && entries.length === 1 && !entries[0].parent) {
+    if (
+      (!required || requiredOfferHolders.has(entry.id)) &&
+      group.length === 1 &&
+      entries.length === 1 &&
+      !entries[0].parent
+    ) {
       const { for: actor, id: source, ...meaning } = entries[0];
-      const meaningKey = JSON.stringify([entry.id, meaning]);
+      const meaningKey = JSON.stringify([entry.id, modelMemory(meaning)]);
       const knower = { for: actor, source };
       const prior = sharedPrivate.get(meaningKey);
       if (prior) {
+        if (required) delete prior.part.block.optional;
         prior.holders.push(knower);
         prior.part.block.text = JSON.stringify(
           readOnlyRecall && prior.part.plainRecall
@@ -778,6 +789,18 @@ export function narrationContinuityContext(
     episodeId,
     actors,
     presentation: sceneSpriteSelection(scene, captured),
+    pendingOffers: pendingOffers.map((offer) => ({
+      ...offer,
+      refs: [
+        offer.actor,
+        ...actorSelection.packet.entries
+          .filter((row) => row.id === offer.id && row.for !== offer.actor)
+          .map((row) => row.for),
+      ].flatMap((id) => {
+        const ref = actorRefs.get(JSON.stringify([id, offer.id]));
+        return ref ? [ref] : [];
+      }),
+    })),
     npcCandidates,
     circumstance: offerSceneNarrative(
       state,

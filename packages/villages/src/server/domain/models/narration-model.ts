@@ -33,6 +33,7 @@ export type NarrationReadset = {
   continuityRevision: number;
   retryEpisodeRevision?: number;
   decisionBeats?: true;
+  pendingProposals?: import("../rules/scene-pending-proposals.js").SceneProposal[];
   presentation: import("../rules/sprite-expressions.js").SpriteSelectionContext;
   source: Omit<NarrationSourceContext, "lines" | "labels" | "native" | "moves"> & { operationId: string };
   admission: Omit<ContinuityAdmission, "sources" | "blockedSources">;

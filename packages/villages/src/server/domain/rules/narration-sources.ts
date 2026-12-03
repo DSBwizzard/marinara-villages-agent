@@ -225,6 +225,10 @@ export function readSceneNarrationReply(
   readset: NarrationReadset,
   continuity: ContinuityCollection,
 ) {
+  if (readset.pendingProposals?.length && Object.hasOwn(raw, "proposalAnswers")) {
+    const { proposalAnswers: _answers, ...visible } = raw;
+    raw = visible;
+  }
   if (readset.taggedSceneReply && raw.cueRejected === true) {
     const { cueRejected: _cueRejected, ...proposal } = raw;
     raw = proposal;

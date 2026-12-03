@@ -1,3 +1,4 @@
+import { matchesProposalEffect, proposalEffect, type ProposalAnswer } from "./scene-pending-proposals.js";
 import { encounterBeats } from "../models/scene-model.js";
 import { asRecord } from "./coerce.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
@@ -200,6 +201,10 @@ export function decodeTaggedSceneReply(
   const ids = new Set(["scene-visit"]);
   const granted = new Set<number>();
   const positions: string[] = [];
+  const proposals = readset.pendingProposals ?? [];
+  const answers = new Map<number, { beat: string; answer: ProposalAnswer }>();
+  let otherTopic = false;
+  const declaredProposals = new Set<number>();
   const segments: Beat[] = [],
     keep: Record<string, unknown>[] = [],
     commands: Record<string, unknown>[] = [];
@@ -231,7 +236,7 @@ export function decodeTaggedSceneReply(
     return record;
   };
   const bind = (beat: Beat, id: string) => {
-    beat.requires = [...beat.requires.filter((value) => value !== "missing-" + beat.id), id];
+    beat.requires = [...beat.requires.filter((value) => value !== "missing-" + beat.id && value !== id), id];
   };
   const registerArrival = (effect: Record<string, unknown>, id: string, defaultLocalKey: string) => {
     const candidate = readset.npcCandidates.find(({ npc }) => npc.id === effect.existingId)?.npc;
@@ -271,6 +276,36 @@ export function decodeTaggedSceneReply(
         ? line.replace(/^(\[enter [1-9]\d?\])[ \t]+(?=[^\s\[:])/iu, "$1: ")
         : line;
     const taggedHeader = /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(headerLine);
+    let proposalAnswer: { number: number; answer: ProposalAnswer } | undefined;
+    if (taggedHeader && proposals.length) {
+      const label = taggedHeader[2]?.trim() ?? "";
+      if (label.toLowerCase() === "proposals") {
+        if (otherTopic || taggedHeader[3] || taggedHeader[4].trim().toLowerCase() !== "other")
+          return { value: null, issue: "missing_proposal_answer" };
+        otherTopic = true;
+        continue;
+      }
+      const withActor = /^\s*\[proposal\s+([^\]]+)\]\s*$/iu.exec(taggedHeader[3]);
+      const mark = /^proposal\s+(.+)$/iu.exec(label);
+      if (mark || withActor) {
+        const parts = /^([1-9]\d*)\s+(agree|decline|question|defer)$/iu.exec((mark ?? withActor)![1].trim());
+        const n = Number(parts?.[1]),
+          option = proposals[n - 1];
+        if (
+          !parts ||
+          !option ||
+          (option.kind === "appointment" && !option.canAgree && parts[2].toLowerCase() === "agree") ||
+          declaredProposals.has(n) ||
+          (mark && taggedHeader[3]) ||
+          (withActor && label !== option.actor && resolveAlias(label)?.id !== option.actor)
+        )
+          return { value: null, issue: "missing_proposal_answer" };
+        declaredProposals.add(n);
+        proposalAnswer = { number: n, answer: parts[2].toLowerCase() as ProposalAnswer };
+        taggedHeader[2] = option.actor;
+        taggedHeader[3] = "";
+      }
+    }
     let encounterBeat: string | undefined;
     if (taggedHeader && readset.automaticTrespass === 2) {
       taggedHeader[3] = taggedHeader[3].replace(/\s*\[encounter\s+(quiet|response)\]/giu, (_, outcome: string) => {
@@ -757,7 +792,7 @@ export function decodeTaggedSceneReply(
     }
     const id = encounterBeat ?? (startsFarewell ? MARI_FAREWELL_BEAT : "beat-" + (positions.length + 1));
     positions.push(id);
-    if (declaresDecision || encounterBeat) requiredDecisionBeats.push(id);
+    if (declaresDecision || encounterBeat || proposalAnswer) requiredDecisionBeats.push(id);
     const introduction = !!readset.explicitNpcIntroduction && meta.includes("introduce");
     const appointment = !!readset.explicitSceneEvidence && meta.includes("appointment");
     const work = !!readset.explicitSceneEvidence && meta.includes("work");
@@ -1151,7 +1186,88 @@ export function decodeTaggedSceneReply(
       if (authoritative && introduction) actionAnchor = beat;
       anchor = beat;
     }
+    if (proposalAnswer) {
+      if (!anchor || anchor.kind !== "dialogue" || !anchor.text.trim())
+        return { value: null, issue: "missing_proposal_answer" };
+      const { number, answer } = proposalAnswer;
+      answers.set(number, { beat: id, answer });
+      if (answer === "agree" || answer === "decline") {
+        const effect = proposalEffect(proposals[number - 1], answer, id);
+        const list = effect.command ? commands : keep;
+        const record = effect.command ?? effect.keep!;
+        if (list.length >= (effect.command ? 16 : 32) || ids.has(record.id))
+          return { value: null, issue: "reply_limits" };
+        list.push(record);
+        ids.add(record.id);
+        bind(anchor, record.id);
+      }
+    }
     if (anchor) segments.push(anchor);
+  }
+  const all = positions.map((id) => segments.find((beat) => beat.id === id) ?? { id });
+  if (proposals.length) {
+    // A fully specified native decision already identifies its topic. Give it the same evidence and publication checks.
+    const bound = bindSceneSourcePositions({ segments: all, commands, keep }, true, readset.recognizeDirectOfferSpeech);
+    for (const effect of [
+      ...(bound.commands as Record<string, unknown>[]),
+      ...(bound.keep as Record<string, unknown>[]),
+    ]) {
+      if (
+        (effect.retire || effect.current === false || effect.text === null) &&
+        proposals.some(
+          (p) =>
+            (p.kind === "offer" || p.kind === "appointment") &&
+            typeof effect.replace === "string" &&
+            (p.id === effect.replace || p.refs.includes(effect.replace)),
+        )
+      )
+        return { value: null, issue: "missing_proposal_answer" };
+      const index = proposals.findIndex((p) => matchesProposalEffect(p, effect));
+      if (index < 0) continue;
+      const previous = answers.get(index + 1);
+      if (
+        previous &&
+        effect.id === "decision-" + previous.beat &&
+        (previous.answer === "agree" || previous.answer === "decline")
+      )
+        continue;
+      const decidingSources = Array.isArray(effect.source)
+        ? effect.source
+            .map(asRecord)
+            .filter((source) => effect.type || source.act === (effect.accept ? "accept" : "refuse"))
+            .map((source) => source.segment)
+        : [];
+      const beat = segments.findLast(
+        (row) =>
+          row.kind === "dialogue" &&
+          row.speakerId === proposals[index].actor &&
+          (effect.at !== undefined ? row.id === effect.at : decidingSources.includes(row.id)),
+      );
+      const answer =
+        effect.type === "access.decide"
+          ? asRecord(asRecord(effect.decision).management).accept
+          : effect.type === "residence.decide"
+            ? effect.approved
+            : effect.accept === proposals[index].actor
+              ? true
+              : asRecord(effect.closeOffer).reason === "refused"
+                ? false
+                : undefined;
+      if (
+        previous ||
+        typeof answer !== "boolean" ||
+        !beat ||
+        beat.kind !== "dialogue" ||
+        beat.speakerId !== proposals[index].actor ||
+        typeof effect.id !== "string"
+      )
+        return { value: null, issue: "missing_proposal_answer" };
+      bind(beat, effect.id);
+      requiredDecisionBeats.push(beat.id);
+      answers.set(index + 1, { beat: beat.id, answer: answer ? "agree" : "decline" });
+    }
+    if ([...declaredProposals].some((n) => !answers.has(n)) || (otherTopic ? answers.size > 0 : answers.size === 0))
+      return { value: null, issue: "missing_proposal_answer" };
   }
   if (residentTripBeats.length) {
     const last = residentTripBeats.at(-1)!;
@@ -1186,7 +1302,7 @@ export function decodeTaggedSceneReply(
   if (!playable.length) {
     if (readset.groundedEntrance) return { value: null, issue: issue ?? "no_playable_lines" };
     const plain = plainNarration(
-      content,
+      otherTopic ? lines.filter((line) => !/^\[proposals\]\s*:/iu.test(line)).join("\n") : content,
       readset.relaxedNarrationProse === true,
       (label) =>
         !!reservedControl(label) ||
@@ -1196,15 +1312,16 @@ export function decodeTaggedSceneReply(
         npcHandle.test(label),
     );
     const narration = plain.narration;
-    if (narration) return { value: { segments: narration }, repaired: true };
+    if (narration)
+      return { value: { segments: narration, ...(otherTopic ? { proposalAnswers: [] } : {}) }, repaired: true };
     if (content.trimStart().startsWith("\x60\x60\x60")) issue = "fenced_reply";
     return { value: null, issue: issue ?? plain.issue ?? "no_playable_lines" };
   }
   // Bind positional citations before any invalid beat can be removed or change a later line's number.
-  const all = positions.map((id) => segments.find((beat) => beat.id === id) ?? { id });
   const raw = bindSceneSourcePositions(
     {
       segments: all,
+      ...(proposals.length ? { proposalAnswers: [...answers].map(([number, val]) => ({ number, ...val })) } : {}),
       ...(cueRejected ? { cueRejected: true } : {}),
       keep,
       commands,
@@ -1258,15 +1375,15 @@ export function decodeTaggedSceneReply(
   const recoverAsides = available > 0 && !commands.length && !visit;
   if (!recoverAsides && !mixed.size && !simpleAsides.size) return { value: { ...raw, segments: playable } };
   const cited = new Set<unknown>();
-  const required = new Set<unknown>();
+  const required = new Set<unknown>(requiredDecisionBeats);
   const nativeCommands = raw.commands as Record<string, unknown>[];
-  const proposals = [...(raw.keep as Record<string, unknown>[]), ...nativeCommands];
+  const privateEffects = [...(raw.keep as Record<string, unknown>[]), ...nativeCommands];
   const splitIds = new Set(
     [...mixed].flatMap(([beat, parts]) => (parts ?? [null]).map((_, index) => beat.id + "-part-" + index)),
   );
   const dependencies = new Set(playable.flatMap((beat) => beat.requires));
   if (visit) required.add(visit.segment);
-  for (const proposal of proposals) {
+  for (const proposal of privateEffects) {
     const decision =
       nativeCommands.includes(proposal) ||
       dependencies.has(String(proposal.id)) ||

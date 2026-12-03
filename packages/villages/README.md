@@ -116,6 +116,8 @@ Scenes use one GM response for dialogue and gameplay updates. This build require
 
 A Scene is an ongoing interaction within one Venue. It can continue as you move between that Venue's Zones.
 
+You can discuss a pending Work, Housing, or personal offer through ordinary **Send**. The resident can agree to its exact terms, decline, ask a question, or put the decision off. Questions and deferrals keep the proposal open. If a resident agrees to an appointment you proposed, choose **Confirm appointment** to book it.
+
 When everyone involved is present, a personal offer appears in the Scene with its exact terms. Choose **Accept** or **Decline** for someone else’s offer. For a proposal you made, choose **Confirm terms** or **Withdraw**. Each choice saves immediately. A resident’s shared schedule appears alongside their dialogue. When they offer a bookable appointment, finish reading the reply and choose **Confirm appointment** in the Scene.
 
 Ordinary visits can open quietly so you can look around or move without a narration request. Turn on **Spontaneous events** in Settings to allow a fresh visit to roll for a brief surprise opening. A development can start at the entrance, or a resident can take the initiative when you reach their Zone. An ordinary visit can spend one automatic GM call, and a short Village-time cooldown applies at each Venue.

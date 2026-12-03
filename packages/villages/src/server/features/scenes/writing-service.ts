@@ -1,3 +1,4 @@
+import { pendingNativeProposals } from "../../domain/rules/scene-pending-proposals.js";
 import { sceneAudienceMatches } from "../../domain/rules/scene-send-audience.js";
 import type { CapabilityResolvedLanguageModel } from "@marinara-engine/shared";
 import { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
@@ -253,6 +254,13 @@ export function createSceneWriting({
         scene.sceneAttendance?.layout?.some((zone) => zone.id === id && zone.kind === "public"),
       );
     const capturedAt = villageNow(authority.clock?.advanceMs ?? 0).toISOString();
+    const playerZoneId = scene.zoneId ?? "exterior";
+    const neighbors = contactNeighbors(venue, playerZoneId, scene);
+    const speakers = selectedIds.filter((id) => id !== "player");
+    const initialListeners = speakers.filter((id) =>
+      hearsPlayerSpeech(scene, id, contactPosition(scene, id), playerZoneId, neighbors),
+    );
+    const classifyProposals = tagged && mode === "chat" && !rememberFor && !scene.contactGeneration?.trespassReactionId;
     const buildContext = (recall?: import("../../domain/rules/recall-priority.js").RecallPriority) =>
       narrationContinuityContext(
         authority,
@@ -265,6 +273,7 @@ export function createSceneWriting({
         tagged,
         rememberFor,
         recall,
+        classifyProposals ? initialListeners : [],
       );
     const context = rankRecall ? await rankRecall(input, buildContext, signal) : buildContext();
     let loreInspection: LoreInspection | undefined;
@@ -316,11 +325,19 @@ export function createSceneWriting({
         .slice(0, 12),
     };
     const housing = narrationResidencePrompt(residence, nativeCommands, selectedIds.length > 0);
-    const access = context.access
-      .toSorted((a, b) => Number(b.venueId === scene.placeId) - Number(a.venueId === scene.placeId))
-      .slice(0, 12);
-    const playerZoneId = scene.zoneId ?? "exterior";
-    const neighbors = contactNeighbors(venue, playerZoneId, scene);
+    const sortedAccess = context.access.toSorted(
+      (a, b) => Number(b.venueId === scene.placeId) - Number(a.venueId === scene.placeId),
+    );
+    const access = sortedAccess.filter(
+      (scope, index) =>
+        index < 12 ||
+        (classifyProposals &&
+          scope.authorities.some(
+            (row) =>
+              selectedIds.includes(row.actorId) &&
+              row.workOffers.some((offer) => !offer.approvedIds.includes(row.actorId)),
+          )),
+    );
     const showAccess =
       access.length > 0 &&
       (selectedIds.length > 0 ||
@@ -546,12 +563,8 @@ export function createSceneWriting({
       query: `${venue.name}\n${input}`,
     }).filter((person) => !selectedIds.includes(person.id));
     const playerZone = location.player.zone;
-    const speakers = selectedIds.filter((id) => id !== "player");
     const visibleSpeakers = speakers.filter((id) => contactPosition(scene, id) === scene.zoneId);
     const adjacentSpeakers = speakers.filter((id) => neighbors.includes(contactPosition(scene, id)));
-    const initialListeners = speakers.filter((id) =>
-      hearsPlayerSpeech(scene, id, contactPosition(scene, id), playerZoneId, neighbors),
-    );
     const arrivalActors =
       tagged && residentMovesInReply && !context.codeRequestedMemory
         ? movementOptions.destinations
@@ -566,6 +579,9 @@ export function createSceneWriting({
     const openOffers = context.parts.flatMap(({ openOffer, block }) =>
       openOffer && block.evidenceId ? [block.evidenceId] : [],
     );
+    const pendingProposals = classifyProposals
+      ? [...pendingNativeProposals(showAccess ? access : [], residence, initialListeners), ...context.pendingOffers]
+      : [];
     const blocks = buildVenueSceneBlocks({
       direction: blocksFor([
         ...(nativeCommands
@@ -581,6 +597,22 @@ export function createSceneWriting({
         scene.visitorIntroduction
           ? `Write one beat per line. Use [${PROFESSOR_MARI_ID}]: spoken text for Mari's dialogue. Mark the first line of her farewell as [${PROFESSOR_MARI_ID}] [farewell]: spoken text. Use Narration: text for an optional visible arrival beat. Omit code fences.`
           : TAGGED_SCENE_FORMAT,
+        pendingProposals.length
+          ? "Open resident proposals " +
+            JSON.stringify(
+              pendingProposals.map((p, i) => [
+                i + 1,
+                p.actor,
+                p.kind,
+                ...(p.kind === "work"
+                  ? [p.venue, p.id]
+                  : p.kind === "housing"
+                    ? [p.venue, p.person]
+                    : [p.refs[0], ...(p.canAgree ? [] : ["slot unavailable"])]),
+              ]),
+            ) +
+            ". Decide privately whether this exchange discusses a listed proposal. For each one addressed, use [proposal N agree], [proposal N decline], [proposal N question], or [proposal N defer] followed by a colon and that resident's own natural words. This line is the answer. Use question or defer for conditions or undecided terms. If none are addressed, include [proposals]: other and continue normally. The player decides for themselves."
+          : "",
         tagged
           ? 'Use [keep] after its evidence. Supporting NPCs remember personal desires as their own motives. Others remember what they saw or heard. For a Villager Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} List only actual knowers, and keep only meaningful changes. Use supplied IDs to revise or close existing meanings. A promise alone does not fulfill a Wish. Private evidence cannot teach another person. Room facts use for:"room". Follow supplied Forget and Correct protections.'
           : "",
@@ -744,7 +776,7 @@ export function createSceneWriting({
           tagged && !requestedMemory && workWriters.some((row) => row.work.length)
             ? 'To propose ending a listed shift, use the worker or manager\u2019s own marked speech and access.decide with zone:null, outcome:"access-management", management:{action:"work-propose",characterId,terms:null}. Ending the shift requires the usual approvals.'
             : "",
-          tagged && !requestedMemory && workWriters.some((row) => row.workOffers.length)
+          tagged && !requestedMemory && !classifyProposals && workWriters.some((row) => row.workOffers.length)
             ? 'The speaker may decide their listed pending Work offer on their own marked speech, with access.decide, zone:null and access-management {action:"work-decide",offerId,accept:true|false}. The player decides in Work. Changed terms require fresh approvals.'
             : "",
           (nativeCommands || tagged) && !requestedMemory && housing ? NARRATION_HOUSING_COMMANDS : "",
@@ -1074,6 +1106,7 @@ export function createSceneWriting({
         playerNavigation: mode === "leave" ? "conclude" : "explicit",
         ...(residentMovesInReply ? { sceneResidentMovement: true as const } : {}),
         ...(tagged && residentMovesInReply && !context.codeRequestedMemory ? { sceneArrivals: arrivalActors } : {}),
+        ...(pendingProposals.length ? { pendingProposals } : {}),
         ...(fitted.evidenceIds.includes("native-access") ? { visibleAccessZones: localVisitZones } : {}),
         ...(sceneSpeechActions.length ? { sceneSpeechActions } : {}),
         ...(outingVenues.length ? { outingVenues: outingVenues.map(({ id }) => id) } : {}),

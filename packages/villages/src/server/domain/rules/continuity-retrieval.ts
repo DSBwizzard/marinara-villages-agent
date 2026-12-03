@@ -295,6 +295,7 @@ export function selectActorContinuity(
     bytes: number;
     requiredIds: string[];
     identity: (id: string) => { incarnation: string } | undefined;
+    requiredOfferHolders?: ReadonlyMap<string, ReadonlySet<string>>;
     supportsOffer?: (parties: string[]) => boolean;
     includeExtraInitiative?: boolean;
     views?: ContinuityView[];
@@ -322,6 +323,7 @@ export function selectActorContinuity(
   const required = all.filter(
     (row) =>
       request.requiredIds.includes(row.id) ||
+      (row.holder.kind === "actor" && request.requiredOfferHolders?.get(row.id)?.has(row.holder.id)) ||
       (row.current && row.offer?.state === "offered" && recent.has(row.version.id)) ||
       (row.current &&
         row.version.facet === "boundary" &&

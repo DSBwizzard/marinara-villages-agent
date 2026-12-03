@@ -1,3 +1,4 @@
+import { currentSceneProposal } from "./scene-pending-proposals.js";
 import { encounterBeats } from "../models/scene-model.js";
 import type { ContinuityWrite } from "../models/continuity-model.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
@@ -250,6 +251,40 @@ export function acceptNarrationContinuity(
     ],
     native: Object.fromEntries(Object.entries(native.receipts).map(([id, receipt]) => ["native:" + id, receipt])),
   };
+  const proposalAnswers = raw.proposalAnswers;
+  if (readset.pendingProposals?.length) {
+    const valid =
+      Array.isArray(raw.proposalAnswers) &&
+      raw.proposalAnswers.every((row) => {
+        const { number, beat, answer } = asRecord(row);
+        const proposal = typeof number === "number" && readset.pendingProposals?.[number - 1];
+        const index = reply.segments.findIndex((s) => s.id === beat);
+        const segment = reply.segments[index],
+          line = source.lines[index];
+        return (
+          proposal &&
+          ["agree", "decline", "question", "defer"].includes(String(answer)) &&
+          segment?.kind === "dialogue" &&
+          segment.speakerId === proposal.actor &&
+          !line.contactHidden &&
+          line.heardBy?.includes("player") &&
+          currentSceneProposal(authority, readset, proposal)
+        );
+      });
+    if (!valid)
+      return {
+        held: true as const,
+        rejected: [
+          {
+            id: "proposal-answer",
+            reason: "The resident's answer needs the same open terms and a line the player heard.",
+          },
+        ],
+        usableIds: [],
+        acceptedIds: [],
+        episode: undefined,
+      };
+  }
   if (readset.automaticTrespass === 2) {
     const encounter = readset.source.scene.trespassReaction;
     const participants = new Set([...(encounter?.witnesses ?? []), ...(encounter?.intruders ?? [])]);
@@ -627,6 +662,13 @@ export function acceptNarrationContinuity(
         ACTOR_MEMORY_TARGETS_ROOM,
       );
       let proposal = roomArray ? { ...note, for: "room" } : raw;
+      if (Array.isArray(proposalAnswers) && Array.isArray(note.for)) {
+        const answer = proposalAnswers.map(asRecord).find((row) => note.id === "decision-" + row.beat);
+        if (answer && (note.accept || note.closeOffer)) {
+          const line = source.lines[reply.segments.findIndex((row) => row.id === answer.beat)];
+          proposal = { ...note, for: note.for.filter((id) => line?.heardBy?.includes(id)) };
+        }
+      }
       const relationship = asRecord(note.relationship);
       if (
         readset.privateRelationshipAudience &&
@@ -1006,7 +1048,7 @@ export function acceptNarrationContinuity(
             );
             write = { ...write, relationship: changes };
           }
-          assertCurrentOfferDecision(scheduledWorld, write, readset.capturedAt);
+          assertCurrentOfferDecision(scheduledWorld, write, readset.capturedAt, acceptedAt);
           const next = applyContinuityWrite(continuity, write, keep.admission);
           if (write.closeOffer && (!readset.explicitSceneEvidence || write.closeOffer.by !== "player")) {
             const candidate = cloneAppointmentState(scheduledWorld);

@@ -1,4 +1,5 @@
 import type { AgendaAppointmentOffer, AgendaTime, AgendaWeek } from "../../../shared/contracts/agenda.js";
+import { workTime } from "../../../shared/helpers/venue-work.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import type { ContinuityEvidence, ContinuityView, ContinuityWrite } from "../models/continuity-model.js";
@@ -138,7 +139,7 @@ function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookab
   const player = continuityActor(world, "player");
   if (!resident || !player) throw notFound("That villager does not live here.");
   const actor = { id: actorId, incarnation: resident.incarnation };
-  const pending: (AgendaAppointmentOffer & { booked: boolean; termsVersionId: string })[] = [];
+  const pending: (AgendaAppointmentOffer & { booked: boolean; termsVersionId: string; assentLines: string[] })[] = [];
   const disclosures: NonNullable<AgendaWeek["disclosures"]> = [];
   const at = dateAt(world, now);
   const known = continuityViews(
@@ -205,8 +206,27 @@ function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookab
     const booked = !!reservation && !reservation.cancelled;
     const venue = findLocation(world, fact.time.venueId);
     const zone = venue && resolveVenueZone(venue, fact.time.zoneId ?? "exterior");
+    const initialEpisodes = new Set(
+      offer.events.find((event) => event.act === "offer")?.sources.map((source) => source.episodeId),
+    );
+    const assentLines =
+      offer.proposer.id === "player"
+        ? row.offer.contributions.flatMap((event) =>
+            event.by === actorId && event.act === "accept"
+              ? event.sources
+                  .filter(
+                    (proof) =>
+                      proof.kind === "speech" &&
+                      proof.actorId === actorId &&
+                      !initialEpisodes.has(proof.episodeId) &&
+                      proof.perceptions.some((reader) => reader.actorId === "player" && reader.channel === "words"),
+                  )
+                  .map((proof) => proof.unitId)
+              : [],
+          )
+        : [];
     if (
-      (fact.confirmable || booked) &&
+      (fact.confirmable || assentLines.length || booked) &&
       venue &&
       zone &&
       calendarAt(at, fact.time.date, fact.time.startMinute) > now &&
@@ -219,6 +239,7 @@ function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookab
         activity: fact.activity,
         place: zone.kind === "exterior" ? venue.name : `${venue.name}, ${zone.name}`,
         booked,
+        assentLines,
         termsVersionId: offer.termsVersionId,
       });
     return booked ? [{ ...fact, id: row.id, source: "agreed" as const }] : [];
@@ -235,22 +256,28 @@ export function sceneAppointmentChoices(world: VillageState, scene: VenueScene, 
     return [];
   const published = sceneLineVisibility(scene.submissions);
   const lines = scene.lines.filter(
-    (line) => line.agendaDetail && published(line) && !line.contactHidden && line.heardBy.includes("player"),
+    (line) => line.speakerId !== "player" && published(line) && !line.contactHidden && line.heardBy.includes("player"),
   );
   return [...new Set(lines.map((line) => line.speakerId))].flatMap((actorId) => {
     if (!world.villagers.some((resident) => resident.characterId === actorId)) return [];
     const { pending } = knownAgenda(world, actorId, now, true);
-    return pending.flatMap(({ id, token, booked, termsVersionId }) => {
+    return pending.flatMap(({ id, token, booked, termsVersionId, assentLines, activity, time, place }) => {
       if (booked) return [];
       const terms = world.continuity.versions.find((version) => version.id === termsVersionId);
       const line = lines.find(
         (candidate) =>
           candidate.speakerId === actorId &&
-          terms?.sources.some(
-            (source) => source.kind === "speech" && source.actorId === actorId && source.unitId === candidate.id,
-          ),
+          (assentLines.includes(candidate.id) ||
+            (candidate.agendaDetail &&
+              terms?.sources.some(
+                (source) => source.kind === "speech" && source.actorId === actorId && source.unitId === candidate.id,
+              ))),
       );
-      return line?.agendaDetail ? [{ id, actorId, name: line.name, token, terms: line.agendaDetail }] : [];
+      if (!line) return [];
+      const detail =
+        line.agendaDetail ??
+        [activity, time.date, workTime(time.startMinute) + "–" + workTime(time.endMinute), place].join(", ");
+      return [{ id, actorId, name: line.name, token, terms: detail }];
     });
   });
 }
@@ -357,7 +384,7 @@ export function agendaWeek(world: VillageState, actorId: string, now: Date, insp
           pending: pending
             .filter((offer) => !offer.booked)
             .slice(-12)
-            .map(({ booked: _booked, termsVersionId: _terms, ...offer }) => offer),
+            .map(({ booked: _booked, termsVersionId: _terms, assentLines: _sources, ...offer }) => offer),
         }
       : {}),
     days: Array.from({ length: 7 }, (_, offset) => {
@@ -668,7 +695,30 @@ export function cloneAppointmentState(state: VillageState): VillageState {
   };
 }
 
-export function assertCurrentOfferDecision(world: VillageState, write: ContinuityWrite, capturedAt: string) {
+export function availableProposalAppointment(world: VillageState, actor: string, time: AgendaTime, instant: string) {
+  const resident = world.villagers.find((r) => r.characterId === actor),
+    player = continuityActor(world, "player");
+  return (
+    !!resident && !!player && !appointmentConflict(world, resident, player, time, dateAt(world, new Date(instant)))
+  );
+}
+
+export function assertCurrentOfferDecision(
+  world: VillageState,
+  write: ContinuityWrite,
+  capturedAt: string,
+  acceptedAt = capturedAt,
+) {
+  if (write.accept && write.target) {
+    const offer = world.continuity.records.find((row) => row.id === write.target!.id)?.offer;
+    const fact =
+      offer?.proposer.id === "player" && world.continuity.versions.find((v) => v.id === offer.termsVersionId)?.agenda;
+    if (fact && fact.kind === "offer" && fact.actorId === write.accept)
+      memoryRequire(
+        availableProposalAppointment(world, write.accept, fact.time, acceptedAt),
+        "The proposed appointment is no longer available.",
+      );
+  }
   const parties =
     write.offer?.participants ??
     (write.accept && write.target
