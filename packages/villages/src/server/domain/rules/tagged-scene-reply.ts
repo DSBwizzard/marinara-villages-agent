@@ -371,8 +371,6 @@ export function decodeTaggedSceneReply(
   if (!lines) return { value: null, issue: "structured_reply" };
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
-    const previousSpeech = localPublicSpeech;
-    localPublicSpeech = undefined;
     const previousNarration = ongoingNarration;
     ongoingNarration = undefined;
     if (line.startsWith("```")) break;
@@ -380,6 +378,9 @@ export function decodeTaggedSceneReply(
       readingGroup = "reading-" + (index + 1);
       continue;
     }
+    // Reading-step markers change playback grouping only.
+    const previousSpeech = localPublicSpeech;
+    localPublicSpeech = undefined;
     const pendingCrossing =
       readset.groundedEntrance && anchor && anchor === crossingAnchor && !anchor.text ? anchor : undefined;
     const headerLine =

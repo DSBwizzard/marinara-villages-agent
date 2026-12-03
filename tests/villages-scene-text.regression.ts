@@ -893,6 +893,15 @@ await runCase("scene-text/declared-words", () => {
   assert(withCue.value, withCue.issue);
   const cued = readNarrationReply(withCue.value, actors).segments[1];
   assert(cued.kind === "narration" && cued.sound && !cued.afterSpeech);
+  for (const prefix of ["", "Narration: "]) {
+    const grouped = parse([spoken, "[beat]", prefix + action, reply].join("\n"));
+    assert(grouped.value, grouped.issue);
+    const [before, observed, after] = readNarrationReply(grouped.value, actors).segments;
+    assert(observed.kind === "narration" && observed.afterSpeech === before.id && !observed.actors);
+    assert(observed.readingBeat !== before.readingBeat && observed.readingBeat === after.readingBeat);
+    for (const stop of ["[cue]: {}", '[reserved] [whisper outgoing]: {"words":"A secret."}'])
+      assert.equal(parse([spoken, stop, "[beat]", action].join("\n")).value, null);
+  }
   const addressed = parse('[reserved] [to outgoing]: {"words":"Catch."}\n' + action);
   assert(addressed.value, addressed.issue);
   for (const gap of ["\n", "\n\n"]) {

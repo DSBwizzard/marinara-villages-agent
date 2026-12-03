@@ -273,7 +273,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
   });
 
 await runCase("packaged-scene/narration-and-speech", async () => {
-  for (const header of ["", "Narration: "]) await checkNarrationAndSpeech(header);
+  for (const header of ["", "Narration: ", "[beat]\n", "[beat]\nNarration: "]) await checkNarrationAndSpeech(header);
 });
 
 async function checkNarrationAndSpeech(ambientHeader: string) {
