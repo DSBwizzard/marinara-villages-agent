@@ -514,9 +514,8 @@ export function PlacesDirectory({
             );
           })}
 
-        {view === "other" && phonePager}
+        {phonePager}
       </div>
-      {view === "venues" && phonePager}
       {mobile && inScene && (
         <button type="button" className={P + "-locations-scene-return"} onClick={onReturnToScene}>
           Return to Scene

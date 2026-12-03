@@ -196,6 +196,10 @@ await withBrowser(browser, async () => {
         await expect(next).toBeInViewport({ ratio: 1 });
         await page.setViewportSize({ width, height: 640 });
         const pagerPosition = await pager.boundingBox();
+        const lastCard = await tiles.last().boundingBox();
+        const arrowFace = await next.locator("span").boundingBox();
+        assert(lastCard && arrowFace);
+        assert.ok(Math.abs(arrowFace.y - lastCard.y - lastCard.height - 14) < 1, "The pager is just below the cards");
         for (const button of [previous, next]) {
           await expect(button).toHaveCSS("height", "44px");
           const face = button.locator("span");
