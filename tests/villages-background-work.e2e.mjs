@@ -37,8 +37,8 @@ const snapshot = {
   settings: {
     characterSpeechColors: false,
     visitRetention: { mode: "forever", value: 0 },
-    backgroundPace: "off",
-    backgroundPaces: ["off"],
+    backgroundPace: "balanced",
+    backgroundPaces: ["quiet", "balanced", "lively"],
     villageNameMaxLength: 80,
     playerPersonaId: "",
     playerPersonaName: "",

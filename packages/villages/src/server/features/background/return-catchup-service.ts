@@ -50,7 +50,7 @@ export async function existingReturnActivities(
   job: Ports["job"],
 ) {
   const queued = new Set<string>();
-  if (!capture || state.backgroundPace === "off") return queued;
+  if (!capture) return queued;
   const candidates = Object.values(capture.world.residentPlans.activities ?? {}).filter(
     (row) =>
       row.outcome === "pending" &&
@@ -263,7 +263,6 @@ export function createReturnCatchup(ports: Ports) {
           if (completed && ports.hasPresence()) await ports.afterSettle?.();
           return;
         }
-        if (state.backgroundPace === "off") return;
         if (batch.status === "failed") {
           const record = batch.records?.find((row) => !["settled", "rejected"].includes(row.status));
           const opportunity = batch.opportunities?.find((row) => row.id === record?.opportunityId);
@@ -311,11 +310,7 @@ export function createReturnCatchup(ports: Ports) {
             appended = false;
             completed = false;
             const active = world.returnCatchup!.batch!;
-            if (
-              world.backgroundPace === "off" ||
-              active.records?.some((row) => !["settled", "rejected"].includes(row.status))
-            )
-              return;
+            if (active.records?.some((row) => !["settled", "rejected"].includes(row.status))) return;
             appended = appendReturnRelationshipRefresh(world, active);
             if (appended) return;
             if (!active.records?.length && !departureContinuityAvailable(capture, world)) {

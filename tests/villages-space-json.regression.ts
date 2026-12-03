@@ -19,7 +19,6 @@ async function main() {
     foundedAt: at,
     name: "Test",
     setting: "Test",
-    backgroundPace: "off",
     villagers: [],
     venues: [
       venueFixture({

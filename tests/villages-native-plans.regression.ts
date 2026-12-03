@@ -106,7 +106,6 @@ await runCase("native-plans/follow-through", () => {
   const f = fixture();
   const plan = { ...f.plan, followThrough: true as const };
   acceptSocialPlan(f.state, [plan], plan.id, now);
-  f.state.backgroundPace = "off";
   refreshAgendaReservations(f.state);
   recordSocialAttendance(f.state, f.during, new Set(["a"]));
   assert.equal(f.state.episodes.records.length, 0, "a resident in a conflicting Scene cannot attend");
@@ -337,13 +336,12 @@ await runCase("native-plans/round-trip", () => {
     { ...f.state.residentPlans, selectedDate: "2026-02-30" },
   ])
     assert.throws(() => readResidentPlans(malformed));
-  f.state.backgroundPace = "off";
-  assert(reconcileSocialPlans(f.state, now));
+  const elapsed = new Date(new Date(date + "T00:00:00Z").getTime() + f.plan.endMinute * 60_000);
+  assert(reconcileSocialPlans(f.state, elapsed));
   refreshAgendaReservations(f.state);
   assert.equal(f.state.residentPlans.plans[0].status, "cancelled");
   assert(!f.state.villagers[0].agenda!.reservations!.length);
-  f.state.backgroundPace = "lively";
-  assert.equal(socialPlanCandidates(f.state, now).length, 0, "Pace Off does not refund the day's selected plan");
+  assert.equal(socialPlanCandidates(f.state, elapsed).length, 0, "Cancelling a plan keeps the day's selection");
 });
 
 await runCase("native-plans/continuity", () => {

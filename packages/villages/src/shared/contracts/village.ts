@@ -109,7 +109,7 @@ export type VillagerRefreshPreview = {
   sourceAvailable: boolean;
   changed: boolean;
 };
-export type VillageBackgroundPace = "off" | "quiet" | "balanced" | "lively";
+export type VillageBackgroundPace = "quiet" | "balanced" | "lively";
 export type VillageNarrativeConsequence = "gentle" | "moderate" | "dramatic";
 
 export type BackgroundWork = {
@@ -155,7 +155,7 @@ export type ReturnCatchupView = {
   until?: string;
   completed: number;
   total: number;
-  issue: "preparation" | "generation" | "authority" | "review" | "pace" | null;
+  issue: "preparation" | "generation" | "authority" | "review" | null;
   activity?: "world" | "residents" | "relationships" | "followup";
   automaticRetryReason?: string;
   failureMessage?: string;

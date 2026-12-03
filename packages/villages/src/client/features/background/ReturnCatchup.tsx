@@ -229,7 +229,7 @@ export function ReturnCatchup({
   const checking = returnCheck.returning || agenda === undefined;
   const activeBatch = batch && !["completed", "cancelled"].includes(batch.status);
   const modal = enabled && !recovery && (checking || !!activeBatch || waiting);
-  const reviewPaused = batch?.status === "failed" || batch?.issue === "pace";
+  const reviewPaused = batch?.status === "failed";
   const agendaWaiting = activeBatch && !agenda?.working && !agenda?.failure && !agenda?.automaticRetryReason;
   const agendaPaused = !!agenda?.failure || (!!agenda?.admissionPending && !agendaWaiting);
   const recoveringDeparture = batch?.issue === "authority" && batch.status === "running";
@@ -239,13 +239,11 @@ export function ReturnCatchup({
       ? (batch.failureMessage ?? "Villages couldn’t recover the saved departure.")
       : batch?.issue === "review"
         ? "The saved catch-up evidence needs review."
-        : batch?.issue === "pace"
-          ? "Turn on Background Pace in General Preferences to resume catch-up."
-          : batch?.issue === "preparation"
-            ? "Couldn’t start catch-up."
-            : batch?.issue === "generation"
-              ? (batch.failureMessage ?? supportReason(batch.diagnostic) ?? "Couldn’t finish an activity request.")
-              : undefined;
+        : batch?.issue === "preparation"
+          ? "Couldn’t start catch-up."
+          : batch?.issue === "generation"
+            ? (batch.failureMessage ?? supportReason(batch.diagnostic) ?? "Couldn’t finish an activity request.")
+            : undefined;
   const plans = agenda ? (
     <>
       <strong>
@@ -488,17 +486,13 @@ export function ReturnCatchup({
                       ) : reviewMessage ? (
                         <div>
                           {batch.issue === "authority" ? null : <strong>Catch-up paused</strong>}
-                          {batch.issue === "pace" ? (
-                            <p className="villages-catchup-reason">{reviewMessage}</p>
-                          ) : (
-                            <ErrorNotice
-                              action="catchup"
-                              diagnostic={batch.diagnostic}
-                              outcome={batch.savedWork ? "held" : undefined}
-                              message={reviewMessage}
-                              className="villages-catchup-reason"
-                            />
-                          )}
+                          <ErrorNotice
+                            action="catchup"
+                            diagnostic={batch.diagnostic}
+                            outcome={batch.savedWork ? "held" : undefined}
+                            message={reviewMessage}
+                            className="villages-catchup-reason"
+                          />
                         </div>
                       ) : null}
                       {batch.issue === "generation" ? (

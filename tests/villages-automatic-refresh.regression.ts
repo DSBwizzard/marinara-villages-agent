@@ -110,7 +110,6 @@ async function main() {
   });
   assert.equal(current.backgroundPace, "quiet");
   assert.equal(current.simulatedThrough, "2026-09-03T19:00:00.000Z");
-  assert.equal(coerceVillageState({ ...defaultVillageState(), backgroundPace: "off" }).backgroundPace, "off");
   assert.equal(coerceVillageState(defaultVillageState()).backgroundPace, "balanced");
 
   const documentsByKey = new Map<string, any>();
@@ -270,7 +269,6 @@ async function main() {
         state.setupAt = start.toISOString();
         state.foundedAt = start.toISOString();
         state.seed = "continuous-fixture";
-        state.backgroundPace = "off";
         state.simulatedThrough = start.toISOString();
         state.lastKnownTimeZone = "Etc/Old";
         state.villagers = [
@@ -318,7 +316,7 @@ async function main() {
 
     const later = new Date("2026-09-22T12:34:00.000Z");
     const quiet = await reconcileVillage({ now: later });
-    assert.equal(modelCalls, 0, "story pace Off never blocks deterministic reconciliation and spends no model call");
+    assert.equal(modelCalls, 0, "Deterministic reconciliation makes no model request without eligible work.");
     assert.equal((await readVillageState()).simulatedThrough, later.toISOString());
     assert.equal((await readVillageState()).lastKnownTimeZone, quiet.village.timeZone);
     const retainedState = await readVillageState({ memories: true });

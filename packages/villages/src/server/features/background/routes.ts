@@ -204,7 +204,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
               ? "residents"
               : undefined;
     const retryReason =
-      batch.status === "running" && state.backgroundPace !== "off"
+      batch.status === "running"
         ? (automaticRetryReason(job) ??
           (current?.automaticRetryUsed &&
           current.status === "queued" &&
@@ -214,16 +214,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
             ? "Villages couldn’t start the review."
             : undefined))
         : undefined;
-    const issue =
-      active && state.backgroundPace === "off"
-        ? "pace"
-        : batch.status === "failed"
-          ? current
-            ? job
-              ? "generation"
-              : "preparation"
-            : "review"
-          : null;
+    const issue = batch.status === "failed" ? (current ? (job ? "generation" : "preparation") : "review") : null;
     return {
       ...counts,
       status: batch.status,
@@ -231,7 +222,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       automaticRetryReason: retryReason,
       failureMessage: batch.status === "failed" ? catchupFailureMessage(job?.failure?.cause) : undefined,
       issue,
-      ...(issue && issue !== "pace"
+      ...(issue
         ? {
             diagnostic:
               issue === "generation"
