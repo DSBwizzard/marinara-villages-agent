@@ -94,7 +94,7 @@ export const LOCATIONS_DIRECTORY_STYLES = `
 .${P}-locations-directory .${P}-locations-scene-return{flex:none;align-self:start;margin:0 12px 6px}
 .${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-pagination{justify-content:center;padding:0;border-top:0}
 .${P}-locations-directory[data-view="venues"]>.${P}-locations-pagination{margin-bottom:10px}
-.${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-pagination>div{margin:0;gap:8px}
+.${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-pagination>div{margin:0;gap:14px}
 .${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-pagination button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;background:transparent;color:inherit;font-size:20px;line-height:1}
-.${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-pagination button>span{display:grid;place-items:center;width:100%;height:32px;border:1px solid var(--menu-field-border,var(--border));border-radius:6px;background:var(--secondary)}
+.${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-pagination button>span{display:grid;place-items:center;width:42px;height:32px;border:1px solid var(--menu-field-border,var(--border));border-radius:6px;background:var(--secondary)}
 `;

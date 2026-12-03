@@ -177,7 +177,6 @@ await withBrowser(browser, async () => {
         await expect(explore).toHaveCount(0);
         await expect(directory.getByText(/\d+–\d+ of \d+/)).toHaveCount(0);
         await expect(previous).toBeDisabled();
-        await expect(next).toHaveText("→");
         await expect(tiles).toHaveCount(4);
         await expect(tiles.last()).toBeInViewport({ ratio: 1 });
         await expect(ice).toHaveCount(0);
@@ -199,7 +198,14 @@ await withBrowser(browser, async () => {
         const pagerPosition = await pager.boundingBox();
         for (const button of [previous, next]) {
           await expect(button).toHaveCSS("height", "44px");
-          await expect(button.locator("span")).toHaveCSS("height", "32px");
+          const face = button.locator("span");
+          await expect(face).toHaveCSS("height", "32px");
+          await expect(face).toHaveCSS("width", "42px");
+          const icon = await face.locator("svg").boundingBox();
+          const frame = await face.boundingBox();
+          assert(icon && frame);
+          assert.equal(icon.x + icon.width / 2, frame.x + frame.width / 2);
+          assert.equal(icon.y + icon.height / 2, frame.y + frame.height / 2);
         }
         await page.screenshot({ path: ".build-tmp/location-directory/phone-day.png" });
         await page.evaluate(() => window.setNight(true));

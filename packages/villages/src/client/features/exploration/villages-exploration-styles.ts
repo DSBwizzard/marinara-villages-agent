@@ -173,13 +173,19 @@ export const EXPLORATION_STYLES = `
 }
 .${P}-home-full[data-mobile="true"] .${P}-map-point { box-shadow:0 0 0 2px var(--explore-panel); }
 .${P}-explore-nav[data-compact] {
-  min-height:var(--menu-bottom-nav-height); background:var(--menu-mobile-rail,var(--popover)); border-color:var(--border);
+  min-height:var(--menu-bottom-nav-height); background:var(--menu-bottom-nav-surface,var(--popover)); border-color:var(--border);
 }
 .${P}-explore-nav[data-compact] button {
-  color:var(--foreground); font-size:13px; padding:4px 0; border:0; border-radius:0; border-bottom:2px solid transparent;
+  position:relative; justify-content:flex-start; gap:2px; padding:5px 0 11px;
+  border:0; border-radius:0; color:var(--foreground); font-size:15px; line-height:1.15;
 }
+.${P}-explore-nav[data-compact] button>svg { flex:none; }
 .${P}-explore-nav[data-compact] button[aria-pressed="true"] {
-  background:transparent; border-bottom-color:var(--menu-tab-line);
+  background:transparent;
+}
+.${P}-explore-nav[data-compact] button[aria-pressed="true"]::after {
+  content:""; position:absolute; inset-inline:1px; bottom:3px; height:3px;
+  background:var(--menu-selected-ink,var(--menu-tab-line));
 }
 .${P}-home-full[data-mobile="true"] .${P}-room { margin:0; padding:0 0 var(--villages-exploration-inset,0px); box-sizing:border-box; flex-direction:column; }
 .${P}-home-full[data-mobile="true"] .${P}-home-map-viewport { width:100%; height:auto; min-height:0; flex:1 1 0; }

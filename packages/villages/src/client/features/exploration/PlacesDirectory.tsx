@@ -295,7 +295,7 @@ export function PlacesDirectory({
           disabled={(view !== "venues" && loading) || !pagination.previousCursor}
           onClick={() => turnPage(pagination.previousCursor)}
         >
-          {mobile ? <span aria-hidden="true">←</span> : "Previous"}
+          {mobile ? <PagingArrow previous /> : "Previous"}
         </button>
         <button
           type="button"
@@ -303,8 +303,13 @@ export function PlacesDirectory({
           disabled={(view !== "venues" && loading) || !pagination.nextCursor}
           onClick={() => turnPage(pagination.nextCursor)}
         >
-          {!mobile && "Next "}
-          <span aria-hidden="true">→</span>
+          {mobile ? (
+            <PagingArrow />
+          ) : (
+            <>
+              Next <span aria-hidden="true">→</span>
+            </>
+          )}
         </button>
       </div>
     </>
@@ -533,6 +538,27 @@ export function PlacesDirectory({
         </footer>
       )}
     </section>
+  );
+}
+
+function PagingArrow({ previous = false }: { previous?: boolean }) {
+  return (
+    <span aria-hidden="true">
+      <svg
+        className="mari-rgb-static-icon"
+        viewBox="0 0 24 24"
+        width="22"
+        height="22"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        focusable="false"
+      >
+        <path d="M3.5 12h17M14 6l6.5 6-6.5 6" transform={previous ? "rotate(180 12 12)" : undefined} />
+      </svg>
+    </span>
   );
 }
 
