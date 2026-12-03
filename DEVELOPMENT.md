@@ -14,6 +14,16 @@ Before any audit, review, investigation or implementation that depends on curren
 4. Apply the [preview and acceptance rule](AGENTS.md). CI validates the combined merge candidate. Resolve failures and conflicts, then merge with the owner's approval once required checks and any applicable acceptance are complete. Use a final summary for the merge commit rather than a list of intermediate commit titles. Main promotion is a separate explicit decision.
 5. Confirm the PR is merged and the review targets the owned checkout before reporting source delivery. Complete each independent change without waiting for other work in the request. Report deployment separately, including any deferral; verify the installed package before claiming deployment. Release and housekeeping remain separate outcomes.
 
+### GM gameplay review
+
+Apply this gate when a feature changes what the Scene GM can choose or must express. Keep the normal Send flow. Start with the concrete saved outcome and its authority. Reuse the existing reply form wherever it can express the outcome. Add a new form or distinction only for a consequential difference that the existing contract cannot express. Keep freeform speech and narration. Use current captured facts and eligible choices. Let the character ask or defer when intent is unclear. Keep game authority out of prose, keyword lists, stock lines, and model-specific branches.
+
+The feature PR shows one representative fitted GM request before and after, with private material removed. Explain what the game saves, which existing choices the feature reuses, what it adds or removes, and the change in required context size using the same Scene conditions. Review the choices together with their nearest neighbors. Simplify overlapping paths before expanding the shared prompt.
+
+Add or extend a provider-free regression through ordinary Send when a change adds a choice, alters one, or changes how the GM expresses it. Put the new behavior beside the closest existing gameplay choice. Exercise the valid outcome and an irrelevant, ambiguous, unavailable, or stale one as appropriate. Check the fitted choices, one GM request, what the player reads, saved consequences and witnesses, and what reaches the next Scene's recall. The existing CI inventory runs these assertions. [The mixed proposal regression](tests/villages-scene-pending-proposals.regression.ts) is an example.
+
+When a feature materially expands the choices the GM must interpret, compare a small representative sample of natural turns with the current baseline before merging. Record first-Send publication, missed or wrong consequences, and cost per delivered turn, including held attempts. Obtain separate authorization for paid calls where needed. CI verifies the contracts with scripted replies. Review and live evidence establish whether the choices are clear enough in play. Simplify or narrow the change if the evidence shows avoidable holds, wrong consequences, or wasted requests.
+
 ### Staging turns
 
 Use the GitHub PR label `staging-turn` to coordinate final validation and merging across sessions. This is an advisory convention; the strict current-base ruleset and required checks remain the final merge safeguards.
