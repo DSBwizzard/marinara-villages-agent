@@ -173,11 +173,11 @@ export const EXPLORATION_STYLES = `
 }
 .${P}-home-full[data-mobile="true"] .${P}-map-point { box-shadow:0 0 0 2px var(--explore-panel); }
 .${P}-explore-nav[data-compact] {
-  min-height:var(--menu-bottom-nav-height); background:var(--menu-bottom-nav-surface,var(--popover)); border-color:var(--border);
+  min-height:var(--menu-bottom-nav-height); background:var(--menu-bottom-nav-surface,var(--popover)); border-top:1px solid var(--border);
 }
 .${P}-explore-nav[data-compact] button {
   position:relative; justify-content:flex-start; gap:2px; padding:5px 0 11px;
-  border:0; border-radius:0; color:var(--foreground); font-size:15px; line-height:1.15;
+  border:0; border-radius:0; color:var(--foreground); font-size:14px; line-height:1.2;
 }
 .${P}-explore-nav[data-compact] button>svg { flex:none; }
 .${P}-explore-nav[data-compact] button[aria-pressed="true"] {

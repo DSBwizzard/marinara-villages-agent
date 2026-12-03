@@ -307,13 +307,15 @@ await withBrowser(browser, async () => {
       const locationsHeading = places.getByRole("heading", { name: "Locations", exact: true });
       await expect(locationsHeading.locator("..")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       const locationsPlacement = await placement(locationsHeading);
-      await page
-        .getByRole("navigation", { name: "Village exploration" })
-        .getByRole("button", { name: "People", exact: true })
-        .click();
+      const navigation = page.getByRole("navigation", { name: "Village exploration" });
+      await expect(navigation).toHaveCSS("border-top-width", "1px");
+      const navigationBounds = await navigation.boundingBox();
+      await navigation.getByRole("button", { name: "People", exact: true }).click();
       const peopleHeading = page.getByRole("heading", { name: "People", exact: true });
       await expect(peopleHeading).toBeVisible();
       assert.deepEqual(locationsPlacement, await placement(peopleHeading));
+      await expect(navigation).toHaveCSS("border-top-width", "1px");
+      assert.deepEqual(await navigation.boundingBox(), navigationBounds);
     } else await expect(cafe).toBeVisible();
     await expect(page.getByRole("button", { name: /Lobby.*Workplace/ })).toHaveCount(0);
     assert.equal(
