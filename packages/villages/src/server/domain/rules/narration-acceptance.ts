@@ -1,3 +1,4 @@
+import { encounterBeats } from "../models/scene-model.js";
 import type { ContinuityWrite } from "../models/continuity-model.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import type { ContinuityCollection, ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
@@ -249,6 +250,29 @@ export function acceptNarrationContinuity(
     ],
     native: Object.fromEntries(Object.entries(native.receipts).map(([id, receipt]) => ["native:" + id, receipt])),
   };
+  if (readset.automaticTrespass === 2) {
+    const encounter = readset.source.scene.trespassReaction;
+    const participants = new Set([...(encounter?.witnesses ?? []), ...(encounter?.intruders ?? [])]);
+    const resolutions = reply.segments.filter((segment, index) => {
+      const line = source.lines[index];
+      if (!encounter || encounter.id !== submissionId || line.contactHidden || !line.heardBy?.includes("player"))
+        return false;
+      if (segment.id === encounterBeats.quiet) return segment.kind === "narration" && !segment.actors?.length;
+      if (segment.id !== encounterBeats.response) return false;
+      if (segment.kind === "dialogue") return participants.has(segment.speakerId) && segment.speakerId !== "player";
+      return !!segment.actors?.length && segment.actors.every((actor) => participants.has(actor) && actor !== "player");
+    });
+    if (resolutions.length !== 1)
+      return {
+        held: true as const,
+        rejected: [
+          { id: "encounter", reason: "The encounter needs an observable outcome for the admitted participants." },
+        ],
+        usableIds: [],
+        acceptedIds: [],
+        episode: undefined,
+      };
+  }
   if (
     readset.taggedSceneReply &&
     !(
@@ -1273,10 +1297,11 @@ export function acceptNarrationContinuity(
         .map((row) => ({ holder: source.actors.find((actor) => actor.id === row.npc.id)!, ids: row.offered })),
     ],
     commandReceipts,
-    ...(sceneEffects.length || nameReceipts.length
+    ...(sceneEffects.length || nameReceipts.length || readset.automaticTrespass === 2
       ? {
           sceneDelta: {
             expectedRevision: readset.sceneRevision,
+            ...(readset.automaticTrespass === 2 ? { trespassReactionId: submissionId } : {}),
             contactEndedIds: [...new Set(sceneEffects.flatMap((effect) => effect.contactEndedIds))],
             ...(sceneEffects.some((effect) => effect.closed) ? { closed: true as const } : {}),
             receiptIds: [...sceneEffects.map((effect) => native.receipts[effect.effectId].id), ...nameReceipts],

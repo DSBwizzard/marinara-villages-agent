@@ -1,3 +1,4 @@
+import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { fixture } from "./fixtures/villages-resident-world.fixture.js";
@@ -539,6 +540,17 @@ for (const consent of ["yes", "request-only", "other-speaker", "private", "withd
   queueTrespassReaction(f.scene, true);
   const first = f.scene.trespassReaction!;
   assert.ok(first);
+  const changed = structuredClone(f.scene);
+  changed.accompanying = [{ characterId: "c", zoneId: "common" }];
+  settleTrespassReaction(changed, first.id);
+  queueTrespassReaction(changed, true);
+  assert(
+    changed.trespassReaction?.witnesses.includes("c"),
+    "The original response cannot cover an arrival after admission",
+  );
+  const later = structuredClone(changed);
+  settleTrespassReaction(changed, first.id);
+  assert.deepEqual(changed, later, "Replay of a resolved encounter cannot settle a different queue");
   assert.deepEqual(first.witnesses, ["a", "b"]);
   queueTrespassReaction(f.scene, true);
   assert.equal(f.scene.trespassReaction!.id, first.id);
@@ -581,8 +593,13 @@ for (const consent of ["yes", "request-only", "other-speaker", "private", "withd
 }
 
 for (const scenario of [
+  "unaddressed",
+  "ordinary-id",
+  "unattributed",
+  "gesture",
   "success",
   "dependent-perspective",
+  "quiet",
   "off",
   "failure",
   "recover-pending",
@@ -639,13 +656,28 @@ for (const scenario of [
   }
   host.model.chatComplete = async (messages) => {
     calls++;
+    if (scenario === "ordinary-id") {
+      assert.doesNotMatch(JSON.stringify(messages), /Automatic trespass encounter/);
+      return { content: "[mara]: Lovely weather.", finishReason: "stop" };
+    }
     assert.match(JSON.stringify(messages), /Automatic trespass encounter/);
+    if (scenario === "unattributed")
+      return { content: "Narration [encounter response]: A spoke clicks against the frame.", finishReason: "stop" };
+    if (scenario === "gesture")
+      return { content: "Narration [actors mara] [encounter response]: Mara raises an eyebrow.", finishReason: "stop" };
     if (scenario === "failure") throw Error("Synthetic uncertain provider response");
+    if (scenario === "unaddressed") return { content: "[mara]: The afternoon went quickly.", finishReason: "stop" };
+    if (scenario === "quiet" || scenario.startsWith("recover-"))
+      return {
+        content: "Narration [encounter quiet] The wheel keeps turning behind the screen.",
+        finishReason: "stop",
+      };
     return {
       content: JSON.stringify({
         segments: [
           {
             id: "response",
+            encounter: "response",
             kind: "dialogue",
             speakerId: "mara",
             text: scenario === "ban" ? "You are banned from this room. Leave." : "What are you doing here?",
@@ -715,6 +747,37 @@ for (const scenario of [
     }
     const reaction = scene.trespassReactionId;
     assert.ok(reaction);
+    const repository = createVillageRepository(() => host.documents as never);
+    const beforeReaction = await repository.readAuthority({ memories: true });
+    if (scenario === "ordinary-id") {
+      const versions = { sessionId: scene.id, expectedSceneRevision: scene.sceneRevision };
+      for (const [route, details] of [
+        ["/rooms/turn", { submissionId: reaction, mode: "chat", ...sceneChatDraft('"Good afternoon."') }],
+        ["/rooms/leave", { submissionId: reaction, message: "Good afternoon." }],
+        ["/rooms/zone", { operationId: reaction, zoneId: "exterior" }],
+      ] as const) {
+        const rejected = await request(route, { ...versions, ...details });
+        assert.equal(rejected.statusCode, 400, rejected.body);
+        assert.equal(host.scene().trespassReaction?.id, reaction);
+      }
+      assert.equal(calls, 0);
+      response = await request("/rooms/turn", {
+        sessionId: scene.id,
+        submissionId: "ordinary-chat",
+        expectedSceneRevision: scene.sceneRevision,
+        mode: "chat",
+        ...sceneChatDraft('"Beautiful day, Mara."'),
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      const saved = await repository.readAuthority({ memories: true });
+      assert.equal(
+        saved.episodes.records.find((row) => row.submissionId === reaction)?.sceneDelta?.trespassReactionId,
+        undefined,
+      );
+      assert.equal((await request("/rooms/active")).json().session.trespassReactionId, undefined);
+      assert.equal(calls, 1);
+      continue;
+    }
     response = await request("/rooms/react", {
       sessionId: scene.id,
       reactionId: reaction,
@@ -738,6 +801,13 @@ for (const scenario of [
       }
       assert.equal(response.statusCode, 200, response.body);
       assert.equal(calls, 1, "Recover the purchased reply without another call");
+      assert.equal(host.scene().trespassReaction, undefined);
+      assert.equal(host.scene().trespassEncounterKeys?.length, 1);
+      const saved = await repository.readAuthority({ memories: true });
+      assert.equal(
+        saved.episodes.records.find((row) => row.submissionId === reaction)?.sceneDelta?.trespassReactionId,
+        reaction,
+      );
       assert.equal(host.scene().submissions.length, 1);
       assert.equal(host.scene().submissions[0].acceptance.status, "applied");
     } else if (scenario === "ban") {
@@ -752,6 +822,23 @@ for (const scenario of [
         .settings.venues.find((v: any) => v.id === "mill")
         .zones.find((z: any) => z.id === "common");
       assert.equal(common.accessView.decision.reason, "banned", "A witnessed authorized ban survives Conclude");
+    } else if (scenario === "gesture") {
+      assert.equal(response.statusCode, 200, response.body);
+      const saved = await repository.readAuthority({ memories: true });
+      const episode = saved.episodes.records.find((row) => row.submissionId === reaction)!;
+      assert.equal(episode.sceneDelta?.trespassReactionId, reaction);
+      assert(episode.segments.some((beat) => beat.performedBy === "mara" && beat.heardBy.includes("player")));
+    } else if (scenario === "quiet") {
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.json().session.trespassReactionId, undefined);
+      assert.equal(host.scene().submissions[0].acceptance.status, "applied");
+      assert.equal(host.scene().lines.at(-1)!.content, "The wheel keeps turning behind the screen.");
+      const saved = await repository.readAuthority({ memories: true });
+      assert.deepEqual(saved.venues[0].access!.bans, beforeReaction.venues[0].access!.bans);
+      assert.deepEqual(
+        saved.continuity.versions.filter((v) => v.class === "perspective"),
+        beforeReaction.continuity.versions.filter((v) => v.class === "perspective"),
+      );
     } else if (scenario === "success") {
       assert.equal(response.statusCode, 200, response.body);
       const acceptance = host.scene().submissions[0]!.acceptance;
@@ -773,6 +860,15 @@ for (const scenario of [
       assert.equal(calls, 1);
     } else {
       assert.ok(response.statusCode >= 400);
+      if (scenario === "unaddressed" || scenario === "unattributed") {
+        const saved = await repository.readAuthority({ memories: true });
+        assert.deepEqual(saved.episodes.records, beforeReaction.episodes.records);
+        assert.equal(host.scene().trespassEncounterKeys?.length ?? 0, 0);
+        assert.equal(
+          host.scene().lines.some((line) => line.content === "The afternoon went quickly."),
+          false,
+        );
+      }
       scene = (await request("/rooms/active")).json().session;
       assert.equal(scene.zoneId, "common");
       assert.equal(scene.trespassReactionId, undefined);

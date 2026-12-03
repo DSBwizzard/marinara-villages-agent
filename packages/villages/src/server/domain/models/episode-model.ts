@@ -88,6 +88,12 @@ export type AcceptedEpisode = {
   room?: Extract<import("./continuity-model.js").ContinuityHolder, { kind: "room" }>;
   /** Generated provenance is private to the holder who received that context. */
   holderDependencies?: Record<string, Record<string, string[]>>;
-  sceneDelta?: { expectedRevision: number; contactEndedIds: string[]; closed?: true; receiptIds: string[] };
+  sceneDelta?: {
+    trespassReactionId?: string;
+    expectedRevision: number;
+    contactEndedIds: string[];
+    closed?: true;
+    receiptIds: string[];
+  };
 };
 export type EpisodeCollection = { format: 1; revision: number; records: AcceptedEpisode[] };

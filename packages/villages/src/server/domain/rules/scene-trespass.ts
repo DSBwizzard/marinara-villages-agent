@@ -1,4 +1,4 @@
-import type { VenueScene } from "../models/scene-model.js";
+import { trespassReactionIdPattern, type VenueScene } from "../models/scene-model.js";
 import { memoryHash } from "./memory-integrity.js";
 import { contactPosition } from "./venue-contact.js";
 import { z } from "zod";
@@ -114,7 +114,7 @@ const fields = z.object({
   trespassEncounterKeys: z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
   trespassReaction: z
     .object({
-      id: z.string().regex(/^trespass-[a-f0-9]{64}$/),
+      id: z.string().regex(trespassReactionIdPattern),
       key: z.string().regex(/^[a-f0-9]{64}$/),
       zoneId: id,
       intruders: ids.min(1),
@@ -174,8 +174,9 @@ export function queueTrespassReaction(scene: VenueScene, enabled: boolean) {
 }
 
 /** A normal reply can already address the encounter, so it must not cause another automatic reply. */
-export function settleTrespassReaction(scene: VenueScene) {
-  const encounter = trespassEncounter(scene);
+export function settleTrespassReaction(scene: VenueScene, reactionId?: string) {
+  if (reactionId && scene.trespassReaction?.id !== reactionId) return;
+  const encounter = reactionId ? undefined : trespassEncounter(scene);
   const seen = [
     ...(scene.trespassReaction ? encounterPairs(scene.trespassReaction) : []),
     ...(encounter ? encounterPairs(encounter) : []),

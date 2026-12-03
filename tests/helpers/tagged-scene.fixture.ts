@@ -29,7 +29,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       : raw.segments.findIndex((row: any, i: number) => (row.id ?? "segment-" + i) === id);
   const rename = (id: unknown) => {
     const i = index(id);
-    return i < 0 ? id : "beat-" + (i + 1);
+    return i < 0 ? id : raw.segments[i].encounter ? "encounter-" + raw.segments[i].encounter : "beat-" + (i + 1);
   };
   const source = (proposal: any) => ({
     ...proposal,
@@ -115,7 +115,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       ["sound", "staging", "expression", "look"].flatMap((key) => (line[key] === undefined ? [] : [[key, line[key]]])),
     );
     return [
-      `${spokenMark}: ${line.offerAppointment ? "" : line.text.replace(/\r?\n/gu, " ")}`,
+      `${spokenMark}${line.encounter ? " [encounter " + line.encounter + "]" : ""}: ${line.offerAppointment ? "" : line.text.replace(/\r?\n/gu, " ")}`,
       ...(Object.keys(cue).length ? ["[cue]: " + JSON.stringify(cue)] : []),
       ...commands.map(({ at: _at, ...row }: any) => "[command]: " + JSON.stringify(source(row))),
       ...bound.map((row: any) => "[keep]: " + JSON.stringify(source(row))),

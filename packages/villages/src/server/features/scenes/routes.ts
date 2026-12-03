@@ -1,3 +1,4 @@
+import { trespassReactionIdPattern } from "../../domain/models/scene-model.js";
 import { validSceneComposition, validSceneSayLength } from "../../../shared/helpers/scene-composer.js";
 import { villagesDebugAgentsEnabled } from "../../adapters/engine/runtime-host.js";
 import {
@@ -38,6 +39,12 @@ import { sceneAppointmentChoices } from "../../domain/rules/agenda-overview.js";
 import { readVenueVisit } from "./archive.js";
 import { sceneQueries } from "./services.js";
 import type { FastifyInstance } from "fastify";
+
+function readPlayerOperationId(value: unknown) {
+  const id = readSubmissionId(value);
+  if (trespassReactionIdPattern.test(id)) throw badRequest("This request ID belongs to a Scene encounter.");
+  return id;
+}
 
 export function registerSceneEntryRoutes(engine: FastifyInstance) {
   const app = engine;
@@ -172,7 +179,7 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
           readPlaceId(request.body?.zoneId),
           readSceneRevision(request.body?.expectedSceneRevision),
           request.body?.retryOfAttemptId,
-          request.body?.operationId === undefined ? undefined : readSubmissionId(request.body.operationId),
+          request.body?.operationId === undefined ? undefined : readPlayerOperationId(request.body.operationId),
           request.body?.trespass === true,
           readMovementCompanions(request.body?.companions),
           request.body?.follow === true,
@@ -377,7 +384,7 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
               },
             }
           : {}),
-        submissionId: readSubmissionId(request.body?.submissionId),
+        submissionId: readPlayerOperationId(request.body?.submissionId),
         expectedSceneRevision: readSceneRevision(request.body?.expectedSceneRevision),
         retryOfAttemptId: request.body?.retryOfAttemptId,
         replaceOfOperationId:
@@ -402,7 +409,7 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
     try {
       return await leaveVenueSession(
         readChatId(request.body?.sessionId),
-        readSubmissionId(request.body?.submissionId),
+        readPlayerOperationId(request.body?.submissionId),
         typeof request.body?.message === "string" ? request.body.message : "",
         readSceneRevision(request.body?.expectedSceneRevision),
         request.body?.retryOfAttemptId,

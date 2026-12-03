@@ -124,6 +124,7 @@ export function readSceneJsonIssue(value: unknown): SceneJsonIssue | undefined {
 
 export const sceneReplyIssues = {
   no_playable_lines: "no usable narration or dialogue",
+  missing_encounter_response: "the trespass encounter needs one observable response or a quiet outcome",
   fenced_reply: "the reply starts with a code fence",
   structured_reply: "the reply contains unrecognized markup or structured data",
   unknown_speaker: "dialogue uses a speaker the Scene did not admit",

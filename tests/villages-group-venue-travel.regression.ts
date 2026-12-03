@@ -10,6 +10,7 @@ import { liveSceneEncounterConflicts } from "../packages/villages/src/server/dom
 import { sceneLocationContext } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { fixtureSceneState } from "./helpers/village-storage.fixture.js";
 import { outingPartyFits, type outingPresence } from "../packages/villages/src/server/domain/rules/venue-outing.js";
+import { ZonedDate } from "../packages/villages/src/shared/helpers/zoned-date.js";
 import { activeOuting } from "../packages/villages/src/server/domain/rules/outing-presence.js";
 import { followingMovementParty } from "../packages/villages/src/server/domain/rules/resident-movement.js";
 
@@ -274,8 +275,8 @@ for (const scenario of [
         assert.equal(saved.placeId, "mill");
       }
       const world = await repository.readAuthority({ memories: true });
-      const moment = new Date();
-      const presence = villagePresence(world, moment.getUTCHours() * 60 + moment.getUTCMinutes(), moment);
+      const moment = new ZonedDate(world.residentPlans.outings!.mara.from, world.timeZone);
+      const presence = villagePresence(world, moment.getHours() * 60 + moment.getMinutes(), moment);
       assert.equal(presence.get("mara")?.id, "orchard");
       assert.equal(presence.get("leo")?.id, group === "player" && scenario !== "bystander" ? "mill" : "orchard");
       if (scenario === "bystander") {

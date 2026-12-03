@@ -1041,8 +1041,10 @@ export function createSceneWriting({
           ? {}
           : { source: { ...readset.source, ...sceneCompositionFields(inputComposition) } }),
         ...(scene.visitorIntroduction ? { visitorIntroductionFarewell: 2 as const } : { sceneFollowing: 2 as const }),
-        ...(!scene.visitorIntroduction && scene.trespassReaction?.id === venueOperationId()
-          ? { automaticTrespass: true as const }
+        ...(!scene.visitorIntroduction &&
+        scene.contactGeneration?.trespassReactionId &&
+        scene.contactGeneration.trespassReactionId === scene.trespassReaction?.id
+          ? { automaticTrespass: 2 as const }
           : {}),
         ...(!nativeCommands ? { retryEpisodeRevision: authority.episodes.revision } : {}),
         ...(freshReply || taggedReply ? { strictSceneReply: true as const } : {}),

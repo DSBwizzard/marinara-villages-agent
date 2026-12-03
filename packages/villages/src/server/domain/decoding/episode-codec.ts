@@ -1,3 +1,4 @@
+import { trespassReactionIdPattern } from "../models/scene-model.js";
 import { z } from "zod";
 import type { AcceptedEpisode, EpisodeCollection } from "../models/episode-model.js";
 import { continuityEvidenceSchema, continuityHolderSchema } from "./continuity-codec.js";
@@ -188,7 +189,8 @@ const episode = z
         expectedRevision: z.number().int().nonnegative().safe(),
         contactEndedIds: ids.max(32),
         closed: z.literal(true).optional(),
-        receiptIds: ids.min(1).max(16),
+        trespassReactionId: z.string().regex(trespassReactionIdPattern).optional(),
+        receiptIds: ids.max(16),
       })
       .strict()
       .optional(),
@@ -290,6 +292,9 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
     const delta = value.sceneDelta;
     memoryRequire(
       value.sceneId &&
+        (delta.trespassReactionId !== undefined
+          ? delta.trespassReactionId === value.submissionId
+          : delta.receiptIds.length > 0) &&
         delta.contactEndedIds.every((id) => cast.has(id)) &&
         delta.receiptIds.every((id) =>
           value.commandReceipts.some((receipt) => receipt.id === id && sceneControl(receipt)),

@@ -4,6 +4,9 @@ import type { ResponseDiagnostics } from "../rules/response-diagnostics.js";
 import type { DoorwayContact } from "../rules/venue-contact.js";
 import type { VenueOperation, VenueRequestMetrics } from "./operation-model.js";
 
+export const trespassReactionIdPattern = /^trespass-[a-f0-9]{64}$/u;
+export const encounterBeats = { quiet: "encounter-quiet", response: "encounter-response" } as const;
+
 export type VenueLine = {
   agendaDetail?: string;
   id: string;
@@ -146,6 +149,7 @@ export type VenueScene = {
     hearing?: "direct" | "connected";
     venue?: import("./world.js").VillageVenue;
     instruction: string;
+    trespassReactionId?: string;
     contactKind?: "call" | "knock";
     localIds: string[];
     remoteIds: string[];

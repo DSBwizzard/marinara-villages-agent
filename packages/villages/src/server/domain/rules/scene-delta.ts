@@ -10,7 +10,11 @@ import { settleTrespassReaction } from "./scene-trespass.js";
 /** Applied with the saved turn's receipt; a lost acknowledgement reuses this canonical result. */
 export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpisode) {
   const delta = episode.sceneDelta;
-  if (!delta) return recordDoorwayAnswers(scene, episode);
+  if (!delta) {
+    recordDoorwayAnswers(scene, episode);
+    if (scene.trespassReaction) settleTrespassReaction(scene);
+    return;
+  }
   memoryRequire(
     scene.id === episode.sceneId &&
       scene.villageSeed === episode.seed &&
@@ -113,7 +117,7 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
     scene.endedAt = episode.acceptedAt;
     scene.endReason = "scene";
   }
-  settleTrespassReaction(scene);
+  settleTrespassReaction(scene, delta.trespassReactionId);
 }
 
 function recordDoorwayAnswers(scene: VenueScene, episode: AcceptedEpisode) {

@@ -5,7 +5,7 @@ import { parseSceneObject } from "./scene-json-syntax.js";
 const headerStart = /^(Narration!?|\[[^[\]]+\])((?:\s*\[[^[\]]+\])*)/iu;
 const decisionWord = /^(enter|return|follow|grant-entry|action)\s+(\S.*)$/iu;
 const metaWord =
-  /^(actors|scene|whisper|to|shout|aside|work|appointment|agenda|introduce|remember|farewell|name)(?:\s+(.+))?$/iu;
+  /^(actors|scene|whisper|to|shout|aside|work|appointment|agenda|introduce|remember|farewell|encounter|name)(?:\s+(.+))?$/iu;
 
 function sceneHeader(line: string, actorIds: ReadonlySet<string>) {
   line = line.replace(/^(keep|cue|command)\s*([:：])(?=\s*(?:\{|$))/iu, "[$1]$2");

@@ -1,3 +1,4 @@
+import { encounterBeats } from "../models/scene-model.js";
 import { asRecord } from "./coerce.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import { agendaEvidence, agendaWindow } from "../decoding/agenda-codec.js";
@@ -270,6 +271,20 @@ export function decodeTaggedSceneReply(
         ? line.replace(/^(\[enter [1-9]\d?\])[ \t]+(?=[^\s\[:])/iu, "$1: ")
         : line;
     const taggedHeader = /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(headerLine);
+    let encounterBeat: string | undefined;
+    if (taggedHeader && readset.automaticTrespass === 2) {
+      taggedHeader[3] = taggedHeader[3].replace(/\s*\[encounter\s+(quiet|response)\]/giu, (_, outcome: string) => {
+        if (encounterBeat || positions.some((id) => id === encounterBeats.quiet || id === encounterBeats.response))
+          encounterBeat = "duplicate";
+        else encounterBeat = outcome.toLowerCase() === "quiet" ? encounterBeats.quiet : encounterBeats.response;
+        return "";
+      });
+      if (
+        encounterBeat &&
+        (encounterBeat === "duplicate" || (encounterBeat === encounterBeats.quiet && taggedHeader[1] === undefined))
+      )
+        return { value: null, issue: "missing_encounter_response" };
+    }
     // Scope-only narration uses the same actor and witness checks as its full header.
     if (readset.normalizedSceneHeaders && taggedHeader?.[2] && !taggedHeader[3]) {
       const label = taggedHeader[2];
@@ -740,9 +755,9 @@ export function decodeTaggedSceneReply(
       if (positions.includes(MARI_FAREWELL_BEAT)) return { value: null, issue: "invalid_dialogue_tag" };
       meta.pop();
     }
-    const id = startsFarewell ? MARI_FAREWELL_BEAT : "beat-" + (positions.length + 1);
+    const id = encounterBeat ?? (startsFarewell ? MARI_FAREWELL_BEAT : "beat-" + (positions.length + 1));
     positions.push(id);
-    if (declaresDecision) requiredDecisionBeats.push(id);
+    if (declaresDecision || encounterBeat) requiredDecisionBeats.push(id);
     const introduction = !!readset.explicitNpcIntroduction && meta.includes("introduce");
     const appointment = !!readset.explicitSceneEvidence && meta.includes("appointment");
     const work = !!readset.explicitSceneEvidence && meta.includes("work");
@@ -1161,6 +1176,11 @@ export function decodeTaggedSceneReply(
     for (const { beat } of residentTripBeats) bind(beat, effectId);
   }
   const playable = authoritative ? segments.filter(({ text }) => text.length > 0) : segments;
+  if (
+    readset.automaticTrespass === 2 &&
+    !playable.some(({ id }) => id === encounterBeats.quiet || id === encounterBeats.response)
+  )
+    return { value: null, issue: "missing_encounter_response" };
   if (requiredDecisionBeats.some((id) => !playable.some((beat) => beat.id === id)))
     return { value: null, issue: "invalid_action_option" };
   if (!playable.length) {

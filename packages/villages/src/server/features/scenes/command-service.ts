@@ -9,7 +9,6 @@ import {
   prepareMovementParty,
   queueTrespassReaction,
   readMovementCompanions,
-  settleTrespassReaction,
   trespassEncounter,
 } from "../../domain/rules/scene-trespass.js";
 import { recordSceneFollowup } from "../../domain/rules/activity-followup.js";
@@ -1642,10 +1641,11 @@ export function createSceneCommands({
       const reaction = admitted.trespassReaction;
       if (reaction?.id !== input.trespassReaction || trespassEncounter(admitted)?.key !== reaction.key)
         throw conflict("That trespass encounter changed. Review the Scene.");
+      admitted.contactGeneration!.trespassReactionId = reaction.id;
       admitted.contactGeneration!.instruction +=
         "\nAutomatic trespass encounter: " +
         JSON.stringify({ intruders: reaction.intruders, witnesses: reaction.witnesses }) +
-        ". Write one brief response grounded in established visibility, cover, distractions, each character's knowledge and motives. These are currently co-located observers, not proven eyewitnesses to the crossing; later arrivals can observe current presence only. Unauthorized presence is not proof that anyone noticed or knows entry is unauthorized. Accomplices may cover for someone. Do not invent voluntary player speech or actions. Preserve privacy; no remote or universal awareness. Actual warnings, reports or access decisions need ordinary witnessed evidence and current authority. End with room for the player to respond or Conclude normally.";
+        ". Write one brief response grounded in established visibility, cover, distractions, each character's knowledge and motives. These are currently co-located observers, not proven eyewitnesses to the crossing; later arrivals can observe current presence only. Unauthorized presence is not proof that anyone noticed or knows entry is unauthorized. Accomplices may cover for someone. Do not invent voluntary player speech or actions. Preserve privacy; no remote or universal awareness. Mark exactly one visible beat that resolves this encounter. Use [resident-id] [encounter response] on their spoken reaction, Narration [actors resident-id] [encounter response] on a named participant reacting visibly, or Narration [encounter quiet] when nobody visibly responds. The quiet outcome gives nobody knowledge of the trespass. Actual warnings, reports or access decisions need ordinary witnessed evidence and current authority. End with room for the player to respond or Conclude normally.";
     }
     if (input.mode === "contact" && input.contact && admitted.contactGeneration)
       admitted.contactGeneration.instruction =
@@ -1657,14 +1657,12 @@ export function createSceneCommands({
           delivery: input.contact.delivery,
         }) +
         ". Resolve the authored submission naturally; do not invent success or voluntary player speech.";
-    let published = await publishNarration(
+    const published = await publishNarration(
       admitted,
       input,
       input.mode === "leave" ? "leave" : "chat",
       venueOperationSignal(),
     );
-    if (published.trespassReaction)
-      published = await changeSession(published.id, (saved) => settleTrespassReaction(saved));
     if (published.status === "closed") await finishClosedScene(published);
     const turn = published.submissions.find((turn) => turn.id === input.submissionId)!;
     return { session: published, recordEvents: await visibleNoticeEvents(published, sceneTurnNotices(turn)) };
