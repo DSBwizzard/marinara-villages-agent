@@ -1,5 +1,5 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArtworkImage } from "../../shared/ArtworkImage.js";
 import { VillageIcon } from "../../shared/VillageIcon.js";
 import type {
@@ -25,6 +25,10 @@ const kinds = [
   ["other", "Other locations"],
 ] as const;
 const venuesPerPage = 4;
+const phoneTabs = [
+  ["venues", "Venues"],
+  ["other", "Other places"],
+] as const;
 
 export function PlacesDirectory({
   snapshot,
@@ -68,8 +72,9 @@ export function PlacesDirectory({
   const [refresh, setRefresh] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const exploreAction = useRef<HTMLButtonElement>(null);
   const [phoneView, setPhoneView] = useState<"venues" | "other" | "explore">("venues");
-  const browsePosition = useRef<{ mapId: string; cursor: string; top: number } | null>(null);
+  const [venuePage, setVenuePage] = useState({ mapId, offset: 0 });
   const view = mobile ? phoneView : "desktop";
   const query = view === "desktop" ? search : "";
   const scope = view === "desktop" ? filterMap : view === "venues" ? mapId : "";
@@ -89,22 +94,17 @@ export function PlacesDirectory({
         : [],
     [mobile, snapshot.settings.venues, mapId],
   );
-  const venueCursor =
-    view === "venues" ? cursor : browsePosition.current?.mapId === mapId ? browsePosition.current.cursor : "";
   const venueOffset = Math.min(
-    Number(venueCursor),
+    venuePage.mapId === mapId ? venuePage.offset : 0,
     Math.max(0, Math.ceil(venues.length / venuesPerPage) - 1) * venuesPerPage,
   );
   const pagination =
     view === "venues"
       ? {
-          total: venues.length,
-          offset: venueOffset,
-          count: Math.min(venuesPerPage, venues.length - venueOffset),
           previousCursor: venueOffset > 0 ? String(venueOffset - venuesPerPage) : null,
           nextCursor: venueOffset + venuesPerPage < venues.length ? String(venueOffset + venuesPerPage) : null,
         }
-      : page && { ...page, count: page.items.length };
+      : page;
   useEffect(() => {
     owner.mounted = true;
     return () => {
@@ -115,11 +115,6 @@ export function PlacesDirectory({
   useEffect(() => {
     owner.navigation++;
   }, [active, key, owner]);
-  useLayoutEffect(() => {
-    if (view !== "venues" || !browsePosition.current) return;
-    if (browsePosition.current.mapId === mapId) scroll.current?.scrollTo({ top: browsePosition.current.top });
-    browsePosition.current = null;
-  }, [view, mapId]);
   useEffect(() => {
     if (!active || view === "explore" || view === "venues") return;
     let current = true;
@@ -154,18 +149,19 @@ export function PlacesDirectory({
     if (scroll.current) scroll.current.scrollTop = 0;
   };
   const enterPhoneView = (next: typeof phoneView) => {
-    if (view === "venues") browsePosition.current = { mapId, cursor, top: scroll.current?.scrollTop ?? 0 };
+    if (next === view) return;
+    owner.navigation++;
     setPhoneView(next);
     setError("");
     setExploreError("");
-    const restore = next === "venues" && browsePosition.current?.mapId === mapId ? browsePosition.current : null;
-    setPaging({ view: next, scope: next === "venues" ? mapId : "", cursor: restore?.cursor ?? "" });
     scroll.current?.scrollTo({ top: 0 });
-    requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
+    if (next === "explore") requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
+    else if (view === "explore") requestAnimationFrame(() => exploreAction.current?.focus({ preventScroll: true }));
   };
   const turnPage = (value: string | null) => {
     if (value === null) return;
-    setPaging({ view, scope, cursor: value });
+    if (view === "venues") setVenuePage({ mapId, offset: Number(value) });
+    else setPaging({ view, scope, cursor: value });
     if (scroll.current) scroll.current.scrollTop = 0;
   };
   const select = async (place: PlaceSummary) => {
@@ -291,26 +287,38 @@ export function PlacesDirectory({
   );
   const pageControls = pagination && (pagination.previousCursor || pagination.nextCursor) && (
     <>
-      <span>{`${pagination.offset + 1}–${pagination.offset + pagination.count} of ${pagination.total}`}</span>
+      {!mobile && page && <span>{`${page.offset + 1}–${page.offset + page.items.length} of ${page.total}`}</span>}
       <div>
         <button
           type="button"
+          aria-label="Previous"
           disabled={(view !== "venues" && loading) || !pagination.previousCursor}
           onClick={() => turnPage(pagination.previousCursor)}
         >
-          Previous
+          {mobile ? <PagingArrow previous /> : "Previous"}
         </button>
         <button
           type="button"
+          aria-label="Next"
           disabled={(view !== "venues" && loading) || !pagination.nextCursor}
           onClick={() => turnPage(pagination.nextCursor)}
         >
-          Next <span aria-hidden="true">→</span>
+          {mobile ? (
+            <PagingArrow />
+          ) : (
+            <>
+              Next <span aria-hidden="true">→</span>
+            </>
+          )}
         </button>
       </div>
     </>
   );
-  const returnFromPhoneView = () => enterPhoneView("venues");
+  const phonePager = mobile && pageControls && (
+    <nav className={P + "-locations-pagination"} aria-label="Location pages">
+      {pageControls}
+    </nav>
+  );
   return (
     <section
       className={P + "-locations-directory"}
@@ -321,7 +329,7 @@ export function PlacesDirectory({
         if (mobile && view !== "venues") {
           event.preventDefault();
           event.stopPropagation();
-          returnFromPhoneView();
+          enterPhoneView(view === "explore" ? "other" : "venues");
         } else if (mobile && inScene) {
           event.stopPropagation();
           onReturnToScene?.();
@@ -334,29 +342,45 @@ export function PlacesDirectory({
       }}
     >
       <style>{LOCATIONS_DIRECTORY_STYLES}</style>
-      {mobile && (
-        <header className={P + "-locations-phone-header"}>
-          {view === "venues" ? (
-            <StorybookHeading ref={heading} tabIndex={-1}>
-              Locations
-            </StorybookHeading>
-          ) : (
-            <>
+      {mobile &&
+        (view === "explore" ? (
+          <header className={P + "-locations-phone-header"}>
+            <button
+              type="button"
+              className={P + "-locations-back"}
+              aria-label="Back to Other places"
+              onClick={() => enterPhoneView("other")}
+            >
+              ←
+            </button>
+            <h1 ref={heading} tabIndex={-1}>
+              Explore somewhere new
+            </h1>
+          </header>
+        ) : (
+          <>
+            <header className={P + "-directory-head"}>
+              <StorybookHeading>Locations</StorybookHeading>
+            </header>
+            <nav className={P + "-locations-phone-tabs"} aria-label="Location sections">
+              {phoneTabs.map(([tab, label]) => (
+                <button key={tab} type="button" aria-pressed={view === tab} onClick={() => enterPhoneView(tab)}>
+                  {label}
+                </button>
+              ))}
+            </nav>
+            {view === "other" && (
               <button
+                ref={exploreAction}
                 type="button"
-                className={P + "-locations-back"}
-                aria-label="Back to Locations"
-                onClick={returnFromPhoneView}
+                className={P + "-locations-phone-explore"}
+                onClick={() => enterPhoneView("explore")}
               >
-                ←
+                Explore somewhere new <span aria-hidden="true">→</span>
               </button>
-              <h1 ref={heading} tabIndex={-1}>
-                {view === "explore" ? "Explore somewhere new" : "Other locations"}
-              </h1>
-            </>
-          )}
-        </header>
-      )}
+            )}
+          </>
+        ))}
       <div ref={scroll} className={P + "-locations-scroll"}>
         {!mobile && (
           <>
@@ -490,17 +514,7 @@ export function PlacesDirectory({
             );
           })}
 
-        {mobile && pageControls && <footer className={P + "-locations-pagination"}>{pageControls}</footer>}
-        {view === "venues" && (
-          <div className={P + "-locations-links"}>
-            <button type="button" onClick={() => enterPhoneView("other")}>
-              Other locations <span aria-hidden="true">›</span>
-            </button>
-            <button type="button" onClick={() => enterPhoneView("explore")}>
-              Explore somewhere new <span aria-hidden="true">›</span>
-            </button>
-          </div>
-        )}
+        {phonePager}
       </div>
       {mobile && inScene && (
         <button type="button" className={P + "-locations-scene-return"} onClick={onReturnToScene}>
@@ -523,6 +537,27 @@ export function PlacesDirectory({
         </footer>
       )}
     </section>
+  );
+}
+
+function PagingArrow({ previous = false }: { previous?: boolean }) {
+  return (
+    <span aria-hidden="true">
+      <svg
+        className="mari-rgb-static-icon"
+        viewBox="0 0 24 24"
+        width="22"
+        height="22"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        focusable="false"
+      >
+        <path d="M3.5 12h17M14 6l6.5 6-6.5 6" transform={previous ? "rotate(180 12 12)" : undefined} />
+      </svg>
+    </span>
   );
 }
 
