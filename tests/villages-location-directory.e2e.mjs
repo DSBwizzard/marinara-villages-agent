@@ -69,7 +69,7 @@ await withBrowser(browser, async () => {
           url: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='32'%20height='24'/%3E",
         };
         snapshot.settings.venues.push(
-          ...Array.from({ length: 6 }, (_, n) => ({
+          ...Array.from({ length: 4 }, (_, n) => ({
             ...snapshot.settings.venues[0],
             id: "additional:" + n,
             name: "Yard " + n,
@@ -81,7 +81,7 @@ await withBrowser(browser, async () => {
             presentation: { ...snapshot.settings.venues[0].presentation, mapId: "ice" },
           },
         );
-        const yard = snapshot.settings.venues.find((venue) => venue.id === "additional:5");
+        const yard = snapshot.settings.venues.find((venue) => venue.id === "additional:3");
         yard.zones = structuredClone(yard.zones);
         yard.zones.find((zone) => zone.kind === "exterior").image = { id: "yard-entrance", url: "/yard-entrance.svg" };
       }
@@ -196,19 +196,25 @@ await withBrowser(browser, async () => {
         for (const tile of await tiles.all()) await expect(tile).toBeInViewport({ ratio: 1 });
         await expect(next).toBeInViewport({ ratio: 1 });
         await page.setViewportSize({ width, height: 640 });
+        const pagerPosition = await pager.boundingBox();
+        for (const button of [previous, next]) {
+          await expect(button).toHaveCSS("height", "44px");
+          await expect(button.locator("span")).toHaveCSS("height", "32px");
+        }
         await page.screenshot({ path: ".build-tmp/location-directory/phone-day.png" });
         await page.evaluate(() => window.setNight(true));
         await expect(greenhouse).toHaveCSS("background-color", "rgba(150, 155, 126, 0.69)");
         await page.screenshot({ path: ".build-tmp/location-directory/phone-night.png" });
-        const nextEntrance = directory.locator('[data-exploration-row="additional:5"] img');
+        const nextEntrance = directory.locator('[data-exploration-row="additional:3"] img');
         await expect(nextEntrance).toHaveCSS("opacity", "1");
         await expect(nextEntrance).toBeHidden();
         const decoded = await nextEntrance.elementHandle();
         await next.click();
-        await expect(directory.getByRole("button", { name: "Yard 5, Venue", exact: true })).toBeVisible();
+        await expect(directory.getByRole("button", { name: "Yard 3, Venue", exact: true })).toBeVisible();
         await expect(next).toBeDisabled();
         await expect(previous).toBeEnabled();
-        await expect(tiles).toHaveCount(4);
+        await expect(tiles).toHaveCount(2);
+        assert.deepEqual(await pager.boundingBox(), pagerPosition, "A partially filled page keeps the arrows in place");
         await expect(nextEntrance).toBeVisible();
         assert(await nextEntrance.evaluate((image, original) => image === original, decoded));
         assert.equal(paths.length, 0, "Mobile Venue pages use the already-loaded Village");

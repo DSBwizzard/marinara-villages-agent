@@ -86,13 +86,16 @@ export const LOCATIONS_DIRECTORY_STYLES = `
 .${P}-locations-group[data-tiles] li{display:flex;min-width:0;border:0}
 .${P}-locations-group[data-tiles] li>button{display:flex;flex-direction:column;width:100%;gap:0;overflow:hidden;padding:0;margin:0;border:1px solid var(--menu-card-line,var(--border));border-radius:8px;background:var(--menu-card,var(--popover));text-align:center}
 .${P}-desk-workspace[data-theme="night"] .${P}-locations-group[data-tiles] li>button{background:${STORYBOOK_VILLAGER_CARD}}
-.${P}-locations-tile-art{display:grid;position:relative;place-items:center;flex:none;width:100%;aspect-ratio:2/1;max-height:max(42px,calc(50cqh - 108px));overflow:hidden;background:var(--muted);color:var(--muted-foreground)}
+.${P}-locations-tile-art{display:grid;position:relative;place-items:center;flex:none;width:100%;aspect-ratio:2/1;max-height:max(42px,calc(50cqh - 86px));overflow:hidden;background:var(--muted);color:var(--muted-foreground)}
 .${P}-desk-workspace[data-theme="night"] .${P}-locations-tile-art{background:transparent;color:inherit}
 .${P}-locations-tile-art>img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover}
 .${P}-locations-tile-art>svg{width:30px;height:30px}
 .${P}-locations-group[data-tiles] li>button>strong{display:grid;place-content:center;flex:1;width:100%;min-height:38px;padding:7px;font-size:clamp(15px,4.4cqw,18px);line-height:1.2;font-weight:600;overflow-wrap:anywhere}
 .${P}-locations-directory .${P}-locations-scene-return{flex:none;align-self:start;margin:0 12px 6px}
 .${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-pagination{justify-content:center;padding:0;border-top:0}
+.${P}-locations-directory[data-view="venues"]>.${P}-locations-pagination{margin-bottom:10px}
 .${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-pagination>div{margin:0;gap:8px}
-.${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-pagination button{min-width:44px;padding:4px 8px;font-size:20px;line-height:1}
+.${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-pagination button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;background:transparent;color:inherit;font-size:20px;line-height:1}
+.${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-pagination button>span{display:grid;place-items:center;width:100%;height:32px;border:1px solid var(--menu-field-border,var(--border));border-radius:6px;background:var(--secondary)}
+.${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-pagination button:last-child>span{background:var(--primary);color:var(--primary-foreground)}
 `;

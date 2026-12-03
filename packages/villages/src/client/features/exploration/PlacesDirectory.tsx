@@ -309,6 +309,11 @@ export function PlacesDirectory({
       </div>
     </>
   );
+  const phonePager = mobile && pageControls && (
+    <nav className={P + "-locations-pagination"} aria-label="Location pages">
+      {pageControls}
+    </nav>
+  );
   return (
     <section
       className={P + "-locations-directory"}
@@ -504,12 +509,9 @@ export function PlacesDirectory({
             );
           })}
 
-        {mobile && pageControls && (
-          <nav className={P + "-locations-pagination"} aria-label="Location pages">
-            {pageControls}
-          </nav>
-        )}
+        {view === "other" && phonePager}
       </div>
+      {view === "venues" && phonePager}
       {mobile && inScene && (
         <button type="button" className={P + "-locations-scene-return"} onClick={onReturnToScene}>
           Return to Scene
