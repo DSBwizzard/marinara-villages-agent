@@ -35,11 +35,14 @@ assert.deepEqual(disabled.inactive.private, residence.privateSpaces);
 const entranceOnly = includeFoundingZone(disabled.venue, disabled.inactive, false, false);
 assert.equal(entranceOnly.problem, "");
 assert.equal(entranceOnly.venue.layout, "exterior");
-assert.deepEqual(foundingVenueIssues([entranceOnly.venue]), []);
-assert.doesNotThrow(() => parsePlace(entranceOnly.venue, true));
+assert.deepEqual(
+  foundingVenueIssues([entranceOnly.venue]).map((issue) => issue.field),
+  ["layout"],
+);
+const legacyVenue = parsePlace(entranceOnly.venue);
 for (const activity of ["sleep", "eat", "work"])
   assert.equal(
-    chooseAgendaZone(parsePlace(entranceOnly.venue, true) as any, "player", { activity }).id,
+    chooseAgendaZone(legacyVenue, "player", { activity }).id,
     "exterior",
     "Entrance-only Venues remain usable without inventing Zones",
   );
@@ -62,11 +65,6 @@ for (const layout of ["common", "private", "both"] as const) {
     layout === "private" ? undefined : "Meals",
   );
 }
-assert.doesNotThrow(() => parsePlace({ ...residence, layout: "exterior", spaces: [], privateSpaces: [] }, true));
-assert.doesNotThrow(
-  () => parsePlace({ ...residence, layout: "exterior", spaces: [], privateSpaces: [] }, false),
-  "existing map editing remains compatible",
-);
 assert.throws(
   () => parsePlace({ ...residence, spaces: [{ ...residence.spaces![0], purpose: "" }] }, true),
   /name and purpose/,
@@ -87,7 +85,6 @@ community.spaces![0] = {
 const parsedPark = parsePlace(community, true);
 assert.deepEqual(parsedPark.access?.managerIds, [], "Unclaimed infrastructure keeps Nobody as its recorded operator");
 assert.equal(parsedPark.zones?.find((zone) => zone.id === "common:base")?.access?.mode, "public");
-assert.doesNotThrow(() => parsePlace({ ...community, layout: "exterior", spaces: [], privateSpaces: [] }, true));
 const restricted = parsePlace(
   {
     ...community,

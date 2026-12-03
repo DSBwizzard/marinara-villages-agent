@@ -578,6 +578,47 @@ try {
   );
   assert.equal(new Set(greetings.flatMap((episode) => episode.continuityVersionIds)).size, 2);
 
+  const emptyVenue = village.venues[1]!;
+  const emptyZone = emptyVenue.zones!.find((zone) => zone.kind !== "exterior")!;
+  const emptyVisit = (await request("/rooms", { venueId: emptyVenue.id, zoneId: "exterior" })).session;
+  assert.equal(emptyVisit.status, "active");
+  const emptyRecord = records.get("villages-venue-visit-" + emptyVisit.id)!;
+  emptyRecord.data = { ...emptyRecord.data, visitEvent: "waiting" };
+  await restart();
+  await setSpontaneousEvents(true);
+  const beforeEmpty = completions;
+  const movedEmpty = (
+    await request("/rooms/zone", {
+      sessionId: emptyVisit.id,
+      zoneId: emptyZone.id,
+      expectedSceneRevision: emptyVisit.sceneRevision,
+    })
+  ).session;
+  assert.equal(movedEmpty.visitEventOpening, true);
+  assert.deepEqual(movedEmpty.activeIds, []);
+  assert.equal(completions, beforeEmpty, "Movement commits before the GM call");
+  answer = { content: "Narration: A loose awning snaps in the wind.", finishReason: "stop" };
+  const greetedEmpty = (await request("/rooms/greet", { sessionId: emptyVisit.id })).session;
+  assert.equal(greetedEmpty.status, "active");
+  assert.match(lastPrompt, /observable local development even if the Zone is empty/);
+  assert.match(JSON.stringify(greetedEmpty.lines), /loose awning snaps in the wind/);
+  await request("/rooms/greet", { sessionId: emptyVisit.id });
+  assert.equal(completions, beforeEmpty + 1, "Replaying an empty-Zone opening cannot generate twice");
+  await request("/rooms/end", { sessionId: emptyVisit.id, expectedSceneRevision: greetedEmpty.sceneRevision });
+  await setSpontaneousEvents(false);
+
+  const displaced = (await request("/rooms", { venueId: emptyVenue.id, zoneId: "exterior" })).session;
+  const displacedRecord = records.get("villages-venue-visit-" + displaced.id)!;
+  displacedRecord.data = { ...displacedRecord.data, status: "opening", visitEvent: "opening" };
+  await restart();
+  await setSpontaneousEvents(true);
+  const beforeDisplaced = completions;
+  const greetedDisplaced = (await request("/rooms/greet", { sessionId: displaced.id })).session;
+  assert.equal(greetedDisplaced.status, "active");
+  assert.equal(completions, beforeDisplaced, "An unstarted Move event cannot dispatch after return to Entrance");
+  await request("/rooms/end", { sessionId: displaced.id, expectedSceneRevision: greetedDisplaced.sceneRevision });
+  await setSpontaneousEvents(false);
+
   const arrivalAtEntrance = (await request("/rooms", { venueId: placeId, zoneId: "exterior" })).session;
   const entranceRecord = records.get("villages-venue-visit-" + arrivalAtEntrance.id)!;
   entranceRecord.data = { ...entranceRecord.data, status: "opening", visitEvent: "place" };

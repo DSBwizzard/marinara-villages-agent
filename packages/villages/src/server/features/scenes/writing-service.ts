@@ -523,7 +523,7 @@ export function createSceneWriting({
               ? `Begin a new moment rooted in the current time, Zone and observable circumstances. ${
                   scene.visitEvent === "place"
                     ? "Let a plausible local development give the player something to notice or react to. The place can initiate this even when nobody is present."
-                    : "Let a present resident initiate from their own activity, desire or commitment, or let an observable local development draw the player's attention."
+                    : "Let a present resident initiate from their own activity, desire or commitment, or show an observable local development even if the Zone is empty. Use only supplied actor IDs in headers. Introduce any one-off passerby by description and keep their action and words together in plain Narration."
                 } Show one brief beat. Respect current attendance and hearing. The player chooses whether to engage. Keep any lasting result subject to ordinary evidence and native authority.`
               : "Open the Scene from established presence and give the player a natural opening. The player supplies any voluntary action or speech. Agenda entries and existing offers are context. Do not echo them as keeps. Keep tentative invitations in dialogue. Link a definite decision to its eligible action."
           : mode === "leave"

@@ -21,6 +21,8 @@ A Location can host ordinary activity and retain supported nonstructural changes
 
 After an admitted visit, **Add as Venue** admits the saved Location and selects an ordinary map position. Venue Classes are removed. Prepared locations enter directly on their first Visit; their layout and supporting identities stay intact. Admission is one server transaction with current world, Location and map revisions, request replay protection and a capacity check. Conclude the current Scene first. A reported or unvisited destination cannot be admitted.
 
+Every new Venue needs Entrance and at least one other Zone. Add a Zone through REPAIR before admitting an Entrance-only Location. Saved Entrance-only Venues remain usable and can gain another Zone through REPAIR.
+
 Promotion keeps the same location, Zone and supporting-character IDs, access and history. It adds eligibility for ordinary Venue mechanics without assigning ownership, jobs or housing, revealing private interiors or resetting conditions.
 
 A Village can have 16 Venues. Each admission uses one slot. Locations without Venue status use none. No gameplay cap is imposed on stored Locations. The list returns 50 records per page. Narrative Locations have no separate map layer or marker editor; admitted Venues use the ordinary map controls. Prompts receive bounded relevant summaries, never the entire Location library.

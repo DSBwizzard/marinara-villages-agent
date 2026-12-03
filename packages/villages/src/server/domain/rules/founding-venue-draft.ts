@@ -97,7 +97,8 @@ export function parseFoundingVenueDraft(
     if (!value || value.length > max) throw badRequest(`Complete the Venue draft's ${key}.`);
     return value;
   };
-  if (!Array.isArray(row.zones) || row.zones.length > 6) throw badRequest("The Venue draft has at most six Zones.");
+  if (!Array.isArray(row.zones) || row.zones.length < 1 || row.zones.length > 6)
+    throw badRequest("A Venue draft needs one to six Zones besides Entrance.");
   const existing = source.zones!.filter((zone) => zone.kind !== "exterior");
   const returned = row.zones.map(asRecord);
   const ids = returned.map((zone) => asTrimmedString(zone.id));
