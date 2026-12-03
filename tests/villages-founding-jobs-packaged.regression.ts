@@ -36,7 +36,6 @@ const world = coerceVillageState({
   seed: "founding-http",
   name: "Synthetic place",
   setting: "Shared converted rooms",
-  backgroundPace: "off",
   timeZone: "UTC",
   setupAt: now,
   foundedAt: now,

@@ -146,7 +146,7 @@ export function socialPlanCandidates(
 ): SocialPlan[] {
   now = localDate(village, now);
   const dateKey = agendaDateKey(now);
-  if (village.backgroundPace === "off" || village.residentPlans.selectedDate >= dateKey) return [];
+  if (village.residentPlans.selectedDate >= dateKey) return [];
   const projected = {
     ...village,
     villagers: village.villagers.map((resident) => ({
@@ -235,7 +235,6 @@ export function reconcileSocialPlans(village: VillageState, now = new Date()): b
     if (
       plan.dateKey !== agendaDateKey(now) ||
       plan.endMinute <= minute ||
-      (village.backgroundPace === "off" && !plan.followThrough) ||
       !socialPlanValid(village, plan, now, false)
     ) {
       plans[index] = { ...plan, status: "cancelled" };
@@ -304,9 +303,7 @@ export function acceptSocialPlan(
     "the Villagers' willingness to plan a casual meetup changed",
   );
   memoryRequire(
-    village.residentPlans.selectedDate < plan.dateKey &&
-      village.backgroundPace !== "off" &&
-      socialPlanValid(village, plan, now),
+    village.residentPlans.selectedDate < plan.dateKey && socialPlanValid(village, plan, now),
     "free-time plan authority changed",
   );
   village.residentPlans.plans = [

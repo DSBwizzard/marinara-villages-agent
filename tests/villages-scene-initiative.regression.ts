@@ -98,7 +98,6 @@ for (const { id, input, review } of cases) {
       setupAt: before,
       foundedAt: before,
       timeZone: "UTC",
-      backgroundPace: development ? "balanced" : "off",
     });
     world.venues = [garden];
     if (deadline)

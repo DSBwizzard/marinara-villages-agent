@@ -111,7 +111,7 @@ async function main() {
   paused.retryWith((state) => {
     state.returnCatchup!.batch!.status = "running";
   });
-  await assert.rejects(pace.setVillageBackgroundPace("off"), /Wait for Village catch-up/);
+  await assert.rejects(pace.setVillageBackgroundPace("lively"), /Wait for Village catch-up/);
   assert.equal(paused.state.backgroundPace, "quiet", "a concurrent Retry keeps its admitted Pace");
   assert.equal(schedulerWakes, 0);
 

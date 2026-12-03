@@ -454,7 +454,7 @@ await runCase("weekly-agenda/return-refresh", async () => {
       await eventually(async () => (await status()) === null);
       assert.deepEqual([...requests].sort(), ["Fenn", "Mara", "Mara"]);
       const state = fixtureVillageState(host.records.get("villages-village").data, host.records);
-      assert.equal(state.backgroundPace, "off");
+      assert.equal(state.backgroundPace, "balanced");
       for (const resident of state.villagers) {
         assert.equal(resident.agenda?.weeklyFrom, "2026-11-10");
         assert.equal(resident.agenda?.weeklyThrough, "2026-11-16");

@@ -1,3 +1,4 @@
+import { VILLAGE_BACKGROUND_PACES } from "../../../shared/helpers/activity-policy.js";
 import { observedZone } from "./zone-observation.js";
 import type { VenueScene } from "../models/scene-model.js";
 import {
@@ -207,7 +208,7 @@ export function villageSettings(
     ].filter((row) => row.entries.length),
     backgroundPace: village.backgroundPace,
     narrativeConsequence: village.narrativeConsequence ?? "gentle",
-    backgroundPaces: ["off", "quiet", "balanced", "lively"],
+    backgroundPaces: VILLAGE_BACKGROUND_PACES,
     characterSpeechColors: village.characterSpeechColors,
     menuAppearance: village.menuAppearance ?? "auto",
     lorebookChipsEnabled: village.lorebookChipsEnabled !== false,

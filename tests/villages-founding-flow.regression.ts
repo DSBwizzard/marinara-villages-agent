@@ -391,7 +391,6 @@ async function foundingConnectionOwnership() {
         seed: "equal-founding-seed",
         name: label,
         setting: "Quiet harbor",
-        backgroundPace: "off",
         setupAt: new Date().toISOString(),
         foundedAt: new Date().toISOString(),
         selectedLorebookIds: ["visual"],

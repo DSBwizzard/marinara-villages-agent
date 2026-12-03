@@ -102,7 +102,6 @@ const village = coerceVillageState({
   seed: "packaged-zone-events",
   foundedAt: at,
   setupAt: at,
-  backgroundPace: "off",
   automaticZonePictures: false,
   timeZone: "UTC",
   playerPersonaId: "persona",
