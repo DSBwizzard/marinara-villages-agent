@@ -69,7 +69,7 @@ await withBrowser(browser, async () => {
           url: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='32'%20height='24'/%3E",
         };
         snapshot.settings.venues.push(
-          ...Array.from({ length: 6 }, (_, n) => ({
+          ...Array.from({ length: 4 }, (_, n) => ({
             ...snapshot.settings.venues[0],
             id: "additional:" + n,
             name: "Yard " + n,
@@ -81,7 +81,7 @@ await withBrowser(browser, async () => {
             presentation: { ...snapshot.settings.venues[0].presentation, mapId: "ice" },
           },
         );
-        const yard = snapshot.settings.venues.find((venue) => venue.id === "additional:5");
+        const yard = snapshot.settings.venues.find((venue) => venue.id === "additional:3");
         yard.zones = structuredClone(yard.zones);
         yard.zones.find((zone) => zone.kind === "exterior").image = { id: "yard-entrance", url: "/yard-entrance.svg" };
       }
@@ -165,8 +165,18 @@ await withBrowser(browser, async () => {
         const greenhouse = directory.getByRole("button", { name: "Greenhouse Row, Venue", exact: true });
         const commons = directory.getByRole("button", { name: "Window Commons, Venue", exact: true });
         const ice = directory.getByRole("button", { name: "Ice Pavilion, Venue", exact: true });
+        const sections = directory.getByRole("navigation", { name: "Location sections" });
+        const venues = sections.getByRole("button", { name: "Venues", exact: true });
+        const other = sections.getByRole("button", { name: "Other places", exact: true });
+        const pager = directory.getByRole("navigation", { name: "Location pages" });
+        const previous = pager.getByRole("button", { name: "Previous", exact: true });
+        const next = pager.getByRole("button", { name: "Next", exact: true });
+        const explore = directory.getByRole("button", { name: "Explore somewhere new", exact: true });
         await expect(directory.getByRole("heading", { name: "The Shoreline Terraces", exact: true })).toBeVisible();
-        await expect(directory.getByText("1–4 of 8", { exact: true })).toBeVisible();
+        await expect(venues).toHaveAttribute("aria-pressed", "true");
+        await expect(explore).toHaveCount(0);
+        await expect(directory.getByText(/\d+–\d+ of \d+/)).toHaveCount(0);
+        await expect(previous).toBeDisabled();
         await expect(tiles).toHaveCount(4);
         await expect(tiles.last()).toBeInViewport({ ratio: 1 });
         await expect(ice).toHaveCount(0);
@@ -180,38 +190,71 @@ await withBrowser(browser, async () => {
         await expect(search).toHaveCount(0);
         await expect(directory.getByRole("button", { name: /^(?:Map|Filters|Find)$/ })).toHaveCount(0);
         await expect(page.locator("[data-desk]")).toHaveCSS("background-image", /url\("blob:/);
+        await page.setViewportSize({ width: 390, height: 520 });
+        await expect(other).toBeInViewport({ ratio: 1 });
+        for (const tile of await tiles.all()) await expect(tile).toBeInViewport({ ratio: 1 });
+        await expect(next).toBeInViewport({ ratio: 1 });
+        await page.setViewportSize({ width, height: 640 });
+        const pagerPosition = await pager.boundingBox();
+        const lastCard = await tiles.last().boundingBox();
+        const arrowFace = await next.locator("span").boundingBox();
+        assert(lastCard && arrowFace);
+        assert.ok(Math.abs(arrowFace.y - lastCard.y - lastCard.height - 14) < 1, "The pager is just below the cards");
+        for (const button of [previous, next]) {
+          await expect(button).toHaveCSS("height", "44px");
+          const face = button.locator("span");
+          await expect(face).toHaveCSS("height", "32px");
+          await expect(face).toHaveCSS("width", "42px");
+          const icon = await face.locator("svg").boundingBox();
+          const frame = await face.boundingBox();
+          assert(icon && frame);
+          assert.equal(icon.x + icon.width / 2, frame.x + frame.width / 2);
+          assert.equal(icon.y + icon.height / 2, frame.y + frame.height / 2);
+        }
         await page.screenshot({ path: ".build-tmp/location-directory/phone-day.png" });
         await page.evaluate(() => window.setNight(true));
         await expect(greenhouse).toHaveCSS("background-color", "rgba(150, 155, 126, 0.69)");
         await page.screenshot({ path: ".build-tmp/location-directory/phone-night.png" });
-        const nextEntrance = directory.locator('[data-exploration-row="additional:5"] img');
+        const nextEntrance = directory.locator('[data-exploration-row="additional:3"] img');
         await expect(nextEntrance).toHaveCSS("opacity", "1");
         await expect(nextEntrance).toBeHidden();
         const decoded = await nextEntrance.elementHandle();
-        await directory.getByRole("button", { name: "Next", exact: true }).click();
-        await expect(directory.getByRole("button", { name: "Yard 5, Venue", exact: true })).toBeVisible();
-        await expect(directory.getByText("5–8 of 8", { exact: true })).toBeVisible();
-        await expect(tiles).toHaveCount(4);
+        await next.click();
+        await expect(directory.getByRole("button", { name: "Yard 3, Venue", exact: true })).toBeVisible();
+        await expect(next).toBeDisabled();
+        await expect(previous).toBeEnabled();
+        await expect(tiles).toHaveCount(2);
+        assert.deepEqual(await pager.boundingBox(), pagerPosition, "A partially filled page keeps the arrows in place");
         await expect(nextEntrance).toBeVisible();
         assert(await nextEntrance.evaluate((image, original) => image === original, decoded));
         assert.equal(paths.length, 0, "Mobile Venue pages use the already-loaded Village");
-        await directory.getByRole("button", { name: "Other locations", exact: true }).click();
-        await expect(directory.getByRole("button", { name: "Archive 00", exact: true })).toBeVisible();
-        await expect(directory.getByRole("button", { name: /, Venue$/ })).toHaveCount(0);
-        await directory.getByRole("button", { name: "Back to Locations", exact: true }).click();
-        await expect(directory.getByRole("heading", { name: "Locations", exact: true })).toBeFocused();
-        await expect(directory.getByText("5–8 of 8", { exact: true })).toBeVisible();
-        await page.evaluate(() => window.setMapId("ice"));
-        await expect(directory.getByRole("heading", { name: "Outer Icefields", exact: true })).toBeVisible();
-        await expect(ice).toBeVisible();
-        await expect(tiles).toHaveCount(1);
+        await other.click();
+        await expect(other).toHaveAttribute("aria-pressed", "true");
+        const firstPlace = directory.getByRole("button", { name: "Archive 00", exact: true });
+        await expect(firstPlace).toBeVisible();
+        await expect(explore).toBeInViewport({ ratio: 1 });
+        assert((await explore.boundingBox()).y < (await firstPlace.boundingBox()).y);
+        await expect(tiles).toHaveCount(0);
         assert.deepEqual(
           paths.map((path) => new URLSearchParams(path.split("?")[1]).get("kind")),
           ["other"],
         );
-        await directory.getByRole("button", { name: "Explore somewhere new", exact: true }).click();
-        await expect(directory.getByRole("textbox", { name: "New location" })).toBeVisible();
+        await explore.click();
+        const intent = directory.getByRole("textbox", { name: "New location" });
+        await expect(intent).toBeVisible();
+        await expect(intent).not.toBeFocused();
         assert.equal(explorations.length, 0, "Opening Explore never starts a request");
+        await directory.getByRole("button", { name: "Back to Other places", exact: true }).click();
+        await expect(explore).toBeFocused();
+        await expect(other).toHaveAttribute("aria-pressed", "true");
+        await venues.click();
+        await expect(next).toBeDisabled();
+        await expect(nextEntrance).toBeVisible();
+        await page.evaluate(() => window.setMapId("ice"));
+        await expect(directory.getByRole("heading", { name: "Outer Icefields", exact: true })).toBeVisible();
+        await expect(ice).toBeVisible();
+        await expect(tiles).toHaveCount(1);
+        await expect(pager).toHaveCount(0);
         await page.close();
         return;
       }
