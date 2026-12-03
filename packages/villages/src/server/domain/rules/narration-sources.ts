@@ -760,12 +760,16 @@ export function bindNarrationSource(
   if ("input" in ref) {
     const composition = sceneInputComposition(context);
     const selected = exactInputSpan({ text: ref.input, occurrence: ref.occurrence }, context.input);
-    const spoken =
-      composition !== undefined && ref.ground?.kind === "spoken"
-        ? sceneDraftSpeech(context.input, composition).find(
-            (line) => selected.start >= line.start && selected.end <= line.end,
-          )
-        : undefined;
+    const submitted =
+      composition !== undefined && ref.ground?.kind === "spoken" ? sceneDraftSpeech(context.input, composition) : [];
+    const spokenIndex = submitted.findIndex((line) => selected.start >= line.start && selected.end <= line.end);
+    const spoken = submitted[spokenIndex];
+    const addressed =
+      spoken && !context.rememberFor
+        ? (context.scene.pendingNpcAdmissions ?? [])
+            .filter((row) => row.firstContact?.spoken.includes(spokenIndex + 1))
+            .map((row) => row.npc.id)
+        : [];
     // An excerpt locates the utterance. Its qualifications and captured audience travel with it.
     const span = spoken ?? selected;
     const moment = inputMoment(
@@ -812,7 +816,7 @@ export function bindNarrationSource(
           "whisper target is not local",
         );
       for (const actorId of ground.to) {
-        const actorZone = position(context, actorId, moment);
+        const actorZone = addressed.includes(actorId) ? origin : position(context, actorId, moment);
         const doorway =
           ground.kind === "spoken" &&
           ground.delivery !== "whisper" &&
@@ -833,7 +837,7 @@ export function bindNarrationSource(
       }
       source.kind = ground.kind === "spoken" ? "speech" : "observation";
       if (composition !== undefined && ground.kind === "spoken" && !context.rememberFor)
-        source.perceptions = spokenListeners(context, moment).map((actorId) => ({
+        source.perceptions = [...new Set([...spokenListeners(context, moment), ...addressed])].map((actorId) => ({
           actorId,
           channel: "words",
           text: span.text,

@@ -1257,7 +1257,11 @@ export function acceptNarrationContinuity(
   }
   const versions = continuity.versions.slice(state.continuity.versions.length);
   const holderDependencies: NonNullable<AcceptedEpisode["holderDependencies"]> = {};
-  for (const holder of holders) {
+  // First-contact listeners join after dispatch and also need Repair ancestry for their replies.
+  const firstContacts = new Map(
+    native.admissions.filter((row) => row.firstContact).map((row) => [row.npc.id, row.segment]),
+  );
+  for (const holder of [...holders, ...source.actors.filter((actor) => firstContacts.has(actor.id))]) {
     const key = continuityHolderKey(holder),
       units = [
         ...new Set([
@@ -1275,7 +1279,7 @@ export function acceptNarrationContinuity(
       continue;
     const witnessed: string[] = [];
     holderDependencies[key] = Object.fromEntries(
-      source.lines.map((line) => {
+      source.lines.slice(holder.kind === "actor" ? (firstContacts.get(holder.id) ?? 0) : 0).map((line) => {
         const antecedents = [...units, ...witnessed];
         if (
           holder.kind === "actor" &&

@@ -1,4 +1,4 @@
-// Test cases: npc-admission/desire-memory, npc-admission/identity, npc-admission/references, npc-admission/existing, npc-admission/fences, npc-admission/native, npc-admission/returning, npc-admission/late-arrival, npc-admission/authority, npc-admission/moving-arrival, npc-admission/unused-context, npc-admission/name, npc-admission/improvised, npc-admission/compact, npc-admission/passerby, npc-admission/improvised-limit, npc-admission/improvised-collision, npc-admission/premature-action, npc-admission/directory, npc-admission/overview-eligibility, npc-admission/ordinary-references, npc-admission/tagged-turn
+// Test cases: npc-admission/desire-memory, npc-admission/identity, npc-admission/references, npc-admission/existing, npc-admission/fences, npc-admission/native, npc-admission/returning, npc-admission/late-arrival, npc-admission/authority, npc-admission/moving-arrival, npc-admission/unused-context, npc-admission/name, npc-admission/improvised, npc-admission/compact, npc-admission/passerby, npc-admission/improvised-limit, npc-admission/improvised-collision, npc-admission/premature-action, npc-admission/directory, npc-admission/overview-eligibility, npc-admission/ordinary-references, npc-admission/tagged-turn, npc-admission/first-contact-validation
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -1565,4 +1565,28 @@ await runCase("npc-admission/overview-eligibility", () => {
   );
   assert.equal(npcEncounterIndex(f.state).size, 0, "protected encounters cannot unlock authored profiles");
   assert.equal(readNpcPeople(f.state, { scope: villageWorldScope(f.state), query: "Tomas" }).items.length, 0);
+});
+
+await runCase("npc-admission/first-contact-validation", () => {
+  for (const [scope, numbers] of [
+    ["ordinary", [2]],
+    ["ordinary", [1, 1]],
+    ["late", [1]],
+    ["existing", [1]],
+  ] as const) {
+    const f = fixture();
+    const raw = rawArrival();
+    if (scope !== "existing") {
+      delete raw.commands[0].existingId;
+      Object.assign(raw.commands[0], { name: "Vera", label: "Vendor", characterization: "A seller." });
+    }
+    raw.commands[0].firstContact = numbers;
+    const input = '"Hello." I hope nobody knows.';
+    const pub = f.publication(raw, input, "invalid-first-contact");
+    Object.assign(pub.readset, { taggedSceneReply: true, ...(scope === "late" ? {} : { npcFirstContact: true }) });
+    pub.readset.source.composition = [{ kind: "say", end: input.length }];
+    const before = memoryHash(f.state);
+    assert(acceptNarration(f.state, pub, "rejected-first-contact", at).held, scope);
+    assert.equal(memoryHash(f.state), before);
+  }
 });

@@ -1,4 +1,6 @@
-// Test cases: packaged-scene/ordinary, packaged-scene/invitation, packaged-scene/revoked, packaged-scene/refused, packaged-scene/banned, packaged-scene/escort-ban, packaged-scene/strict-reply, packaged-scene/narration-and-speech
+// Test cases: packaged-scene/ordinary, packaged-scene/invitation, packaged-scene/revoked, packaged-scene/refused, packaged-scene/banned, packaged-scene/escort-ban, packaged-scene/strict-reply, packaged-scene/narration-and-speech, packaged-scene/first-contact
+import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
+import { readAcceptedEpisode } from "../packages/villages/src/server/domain/decoding/episode-codec.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -10,6 +12,7 @@ import {
   initializeVenueAccess,
 } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
+import { generationActorViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 
 for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned", "escort-ban"])
@@ -393,6 +396,128 @@ await runCase("packaged-scene/strict-reply", async () => {
     assert(
       !Object.keys(host.scene().operation?.checkpoints ?? {}).some((key) => key.startsWith("writing-completion:")),
     );
+  } finally {
+    await host.stop();
+  }
+});
+
+await runCase("packaged-scene/first-contact", async () => {
+  const host = await packagedSceneServer({ rawCompletion: true });
+  const early = "Keep the letter, Mara.";
+  const greeting = "Morning. Have you seen the courier?";
+  const question = "Which bunch is freshest?";
+  let calls = 0;
+  host.model.chatComplete = async (messages) => {
+    calls++;
+    const reminder = messages.at(-1)!.content;
+    if (calls === 1) return { content: '[mara]: {"words":"I will."}', finishReason: "stop" };
+    if (calls === 3) return { content: '[Vendor]: {"words":"The small bunch."}', finishReason: "stop" };
+    assert(reminder.includes("firstContact:[N]"));
+    return {
+      content: [
+        '[command]: {"type":"npc.admit","localKey":"new:seller","name":"Emil","label":"Vendor","characterization":"A greens seller.","firstContact":[2,3],"line":"The greens seller looks up from his crates."}',
+        '[npc:new:seller]: {"words":"The courier went east."}',
+        "Narration [actors npc:new:seller]: He points to a small bunch.",
+        '[keep]: {"class":"information","for":["npc:new:seller"],"source":[{"spoken":2}]}',
+      ].join("\n"),
+      finishReason: "stop",
+    };
+  };
+  try {
+    await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    const request = (id: string, draft: ReturnType<typeof sceneDraftMessage>) => ({
+      method: "POST" as const,
+      url: "/api/villages/rooms/turn",
+      payload: {
+        sessionId: "browser",
+        mode: "chat",
+        submissionId: id,
+        expectedSceneRevision: host.scene().sceneRevision,
+        ...draft,
+      },
+    });
+    const before = await host.app.inject(
+      request("before-first-contact", sceneChatDraft('"Earlier, we hid the letter."')),
+    );
+    assert.equal(before.statusCode, 200, before.body);
+    const turn = request(
+      "meet-the-seller",
+      sceneDraftMessage([
+        { kind: "say", text: JSON.stringify(early) + " I wonder about the key." },
+        { kind: "do", text: 'I fold the note labeled "for no one".' },
+        { kind: "say", text: JSON.stringify(greeting) + " " + JSON.stringify(question) },
+      ]),
+    );
+    for (const reply of [await host.app.inject(turn), await host.app.inject(turn)])
+      assert.equal(reply.statusCode, 200, reply.body);
+    assert.equal(calls, 2);
+    const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
+    const ep = readAcceptedEpisode(world.episodes.records.at(-1)!, world.seed);
+    const receipt = ep.commandReceipts.find((r) => r.admission)!;
+    const actor = continuityActor(world, receipt.targetId)!;
+    const seen = actorEpisodeView(ep, world.continuity, actor, world.episodes)!;
+    assert.deepEqual(
+      seen.input.map((line) => line.text),
+      [greeting, question],
+    );
+    assert.equal(ep.segments[1].speakerId, actor.id);
+    assert.equal(ep.segments[2].performedBy, actor.id);
+    assert.equal(ep.rejectedEffects, undefined);
+    assert.equal(actorEpisodeView(world.episodes.records.at(-2)!, world.continuity, actor, world.episodes), null);
+    assert.deepEqual(
+      actorEpisodeView(ep, world.continuity, continuityActor(world, "mara")!, world.episodes)!.input.map(
+        (line) => line.text,
+      ),
+      [early, greeting, question],
+    );
+    const tampered = structuredClone(ep);
+    tampered.commandReceipts.find((r) => r.admission)!.admission!.firstContact!.spoken = [1, 3];
+    assert.throws(() => readAcceptedEpisode(tampered, world.seed), /committed receipt/);
+    const wrongWitness = structuredClone(ep);
+    const unaddressed = wrongWitness.grounding.find((source) => source.unitId === "input" && source.excerpt === early)!;
+    unaddressed.perceptions.push({ actorId: actor.id, channel: "words", text: early });
+    assert.throws(() => readAcceptedEpisode(wrongWitness, world.seed), /precedes its admitted introduction/);
+    const next = await host.app.inject(request("already-present", sceneChatDraft('"Would you keep one for me?"')));
+    assert.equal(next.statusCode, 200, next.body);
+    const later = fixtureVillageState(host.records.get("villages-village").data, host.records);
+    const last = later.episodes.records.at(-1)!;
+    assert.equal(last.commandReceipts.filter((r) => r.admission).length, 0);
+    assert.deepEqual(
+      actorEpisodeView(last, later.continuity, actor, later.episodes)!.input.map((line) => line.text),
+      ["Would you keep one for me?"],
+    );
+    assert.equal(calls, 3);
+    const memories = (state: typeof world) =>
+      generationActorViews(state.continuity, state.episodes, [actor], state.foundedAt).map((row) => row.version.text);
+    assert(memories(world).some((text) => text.includes(greeting)));
+    const repair = async (path: string, payload?: Record<string, unknown>) => {
+      const res = await host.app.inject({
+        method: payload ? "POST" : "GET",
+        url: "/api/villages" + path,
+        ...(payload ? { payload } : {}),
+      });
+      assert.equal(res.statusCode, 200, res.body);
+      return res.json();
+    };
+    await repair("/rooms/end", { sessionId: "browser", expectedSceneRevision: host.scene().sceneRevision });
+    const options = await repair("/repair/records?topic=world&section=scenes");
+    const target = options.records.find((row: { summary: string }) => row.summary === greeting);
+    assert(target);
+    const review = await repair("/repair/review", {
+      recordId: target.id,
+      action: "correct",
+      operationId: "correct-first-contact",
+      values: { text: "I asked about the post instead." },
+      knowers: [],
+      expectedRecord: target.token,
+    });
+    await repair("/repair/apply", { id: review.id, token: review.token });
+    const repaired = fixtureVillageState(host.records.get("villages-village").data, host.records);
+    const recall = actorEpisodeView(ep, repaired.continuity, actor, repaired.episodes)!;
+    assert(!recall.input.some((row) => row.text === greeting));
+    assert(recall.input.some((row) => row.text === question));
+    assert(!recall.segments.some((row) => row.text === ep.segments[1].content));
+    assert(!memories(repaired).some((text) => text.includes(greeting)));
   } finally {
     await host.stop();
   }

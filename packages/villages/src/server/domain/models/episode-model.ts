@@ -1,6 +1,12 @@
 import type { ContinuityEvidence } from "./continuity-model.js";
 import type { VenueLine } from "./scene-model.js";
 
+export type NpcFirstContact = {
+  operationId: string;
+  composition: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
+  spoken: number[];
+};
+
 export type AcceptedEpisode = {
   format: 1;
   id: string;
@@ -69,7 +75,12 @@ export type AcceptedEpisode = {
       trespass?: import("../../../shared/helpers/venue-access.js").TrespassReason;
     };
     departure?: { actorId: string; from: string; segment: number; path: string[] };
-    admission?: { npc: import("./places.js").NpcIdentity; zoneId: string; segment: number };
+    admission?: {
+      npc: import("./places.js").NpcIdentity;
+      zoneId: string;
+      segment: number;
+      firstContact?: NpcFirstContact;
+    };
     circumstance?: { summary: string; status: "active" | "resolved" };
     conditionDamage?: { conditionId: string; entries: string[] }[];
     repairEntries?: string[];

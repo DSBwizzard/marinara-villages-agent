@@ -4,6 +4,7 @@ import { asRecord } from "./coerce.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import { agendaEvidence, agendaWindow } from "../decoding/agenda-codec.js";
 import { venueWorkSchema, workTime } from "../../../shared/helpers/venue-work.js";
+import { mapNpcReferences } from "./npc-participation.js";
 import { npcNameKey } from "./npc-index.js";
 import {
   MAX_NARRATION_SEGMENTS,
@@ -218,6 +219,12 @@ export function decodeTaggedSceneReply(
   };
   const knownNames = new Map(Object.entries(readset.npcSpeakerNames ?? {}));
   const newcomers = new Map<string, string>();
+  // A response-local key can also be written with the NPC namespace after its declaration.
+  const actorReference = (id: string) => {
+    if (readset.normalizedSceneHeaders !== 2 || !id.startsWith("npc:new:") || !newcomers.has(id.slice(4))) return id;
+    const key = aliasKey(id);
+    return capturedIdentities.has(key) || aliases.has(key) || ambiguous.has(key) || speakers.has(id) ? id : id.slice(4);
+  };
   const arrivalZones = new Map<string, string>();
   const ids = new Set(["scene-visit"]);
   const granted = new Set<number>();
@@ -257,7 +264,9 @@ export function decodeTaggedSceneReply(
   const parsePrivateRecord = (text: string) => {
     const record = modelJsonWithinBounds(text) ? parseSceneObject(text) : null;
     if (!record) issue = "invalid_private_record";
-    return record;
+    return record && newcomers.size && readset.normalizedSceneHeaders === 2
+      ? mapNpcReferences(record, actorReference)
+      : record;
   };
   const bind = (beat: Beat, id: string) => {
     beat.requires = [...beat.requires.filter((value) => value !== "missing-" + beat.id && value !== id), id];
@@ -808,7 +817,10 @@ export function decodeTaggedSceneReply(
       continue;
     }
     if (pendingCrossing) {
-      const actors = meta.length === 1 && meta[0].startsWith("actors ") ? meta[0].slice(7).trim().split(/\s+/u) : [];
+      const actors =
+        meta.length === 1 && meta[0].startsWith("actors ")
+          ? meta[0].slice(7).trim().split(/\s+/u).map(actorReference)
+          : [];
       const movers = new Set(commands.filter(({ at }) => at === pendingCrossing.id).map(({ who }) => who));
       if (
         narration !== "" ||
@@ -927,7 +939,7 @@ export function decodeTaggedSceneReply(
         continue;
       }
       const handles = readset.explicitNpcIntroduction
-        ? [...text.matchAll(privateNpcHandle)].map((part) => part[1])
+        ? [...text.matchAll(privateNpcHandle)].map((part) => actorReference(part[1]))
         : [];
       if (handles.some((actor) => !speakers.has(actor) && !newcomers.has(actor))) {
         issue = "unknown_speaker";
@@ -936,7 +948,7 @@ export function decodeTaggedSceneReply(
       const setting =
         (readset.groundedEntrance || readset.normalizedSceneHeaders) && meta.length === 1 && meta[0] === "scene";
       const actors = meta[0]?.startsWith("actors ")
-        ? meta[0].slice(7).trim().split(/\s+/u)
+        ? meta[0].slice(7).trim().split(/\s+/u).map(actorReference)
         : !setting && readset.namedSpeechActions && meta.length === 1 && speakers.has(meta[0])
           ? [meta[0]]
           : [];
@@ -981,7 +993,7 @@ export function decodeTaggedSceneReply(
         ongoingNarration = anchor;
       if (nativeAnchor) nativeAnchors.add(anchor);
     } else {
-      const token = markedSpeaker ? speaker.slice(1) : speaker;
+      const token = actorReference(markedSpeaker ? speaker.slice(1) : speaker);
       const action = reserved === "action" ? numberedDecision.exec(speaker.trim()) : null;
       const choice = action ? readset.sceneSpeechActions?.[Number(action[2]) - 1] : undefined;
       const modifier = action?.[3]?.toLowerCase();
@@ -1051,8 +1063,9 @@ export function decodeTaggedSceneReply(
       let valid = true;
       for (const tag of meta) {
         const index = tag.indexOf(" ");
-        const kind = index < 0 ? tag : tag.slice(0, index),
-          target = tag.slice(index + 1).trim();
+        const kind = index < 0 ? tag : tag.slice(0, index);
+        const value = tag.slice(index + 1).trim();
+        const target = kind === "whisper" || kind === "to" ? actorReference(value) : value;
         if (kind === "trip") {
           const option = /^[1-9]\d*$/u.test(target) ? readset.sceneSpeechActions?.[Number(target) - 1] : undefined;
           if (

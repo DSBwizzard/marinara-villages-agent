@@ -50,7 +50,14 @@ const base = {
 };
 export const nativeCommand = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("circumstance"), ...narrationCircumstanceFields }).strict(),
-  z.object({ ...base, type: z.literal("npc.admit"), ...npcAdmissionFields }).strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal("npc.admit"),
+      ...npcAdmissionFields,
+      firstContact: z.array(z.number().int().positive()).min(1).max(1024).optional(),
+    })
+    .strict(),
   z.object({ ...base, type: z.literal("npc.introduce"), who: id, name: z.string().trim().min(1).max(100) }).strict(),
   z.object({ ...base, type: z.literal("contact.end"), who: id }).strict(),
   z.object({ ...base, type: z.literal("scene.end") }).strict(),

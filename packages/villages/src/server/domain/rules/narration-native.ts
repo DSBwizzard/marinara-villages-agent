@@ -1,7 +1,7 @@
 import type { VillageState } from "../models/world.js";
 import { residentTrip } from "./resident-trip.js";
 import type { NarrationReadset } from "../models/narration-model.js";
-import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
+import { sceneDraftSpeech, sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { npcNameKey } from "./npc-index.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
@@ -152,6 +152,24 @@ export function prepareNarrationNative(
         intro.text,
         fitted?.npc,
       );
+      if (command.firstContact) {
+        const composition = readset.source.composition;
+        memoryRequire(
+          readset.npcFirstContact &&
+            !command.existingId &&
+            composition &&
+            !crossings.length &&
+            arrival.zoneId === readset.source.scene.zoneId,
+          "first contact needs a new local NPC during ordinary speech",
+        );
+        const spoken = sceneDraftSpeech(readset.source.input, composition);
+        memoryRequire(
+          command.firstContact.every((n) => spoken[n - 1]) &&
+            new Set(command.firstContact).size === command.firstContact.length,
+          "first contact must cite distinct submitted speech",
+        );
+        arrival.firstContact = { operationId: readset.source.operationId, composition, spoken: command.firstContact };
+      }
       memoryRequire(!actors.some((actor) => actor.id === arrival.npc.id), "NPC identity is already in this reply");
       memoryRequire(
         !rawSegments.slice(0, segment).some((value) => {
@@ -411,7 +429,12 @@ export function prepareNarrationNative(
           text: arrival.source,
           witnesses: narrationWitnesses(sources),
           observedBy: narrationWitnesses(sources, ["sight"]),
-          admission: { npc: arrival.npc, zoneId: arrival.zoneId, segment: arrival.segment },
+          admission: {
+            npc: arrival.npc,
+            zoneId: arrival.zoneId,
+            segment: arrival.segment,
+            ...(arrival.firstContact ? { firstContact: arrival.firstContact } : {}),
+          },
         },
         sources,
         admission: arrival,

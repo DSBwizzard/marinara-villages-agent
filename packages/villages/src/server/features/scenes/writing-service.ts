@@ -514,6 +514,7 @@ export function createSceneWriting({
     const memoryResident = JSON.stringify(requestedMemory?.recipientId ?? "resident-id");
     const memoryKeep = `{"id":"remember-fact","for":[${memoryResident}],"class":"information","text":"Player said: <exact submitted words>","source":[{"input":"<exact submitted words>","ground":{"kind":"spoken","delivery":"whisper","targetId":${memoryResident},"to":[${memoryResident}],"at":"start"}}]}`;
     const npcIntroduction = !context.codeRequestedMemory && !scene.visitorIntroduction;
+    const npcFirstContact = npcIntroduction && classifyProposals && Array.isArray(inputComposition) && spoken > 0;
     const scheduledCast = village.villagers.some(
       (resident) => resident.agenda && selectedIds.includes(resident.characterId),
     );
@@ -703,7 +704,7 @@ export function createSceneWriting({
         !npcIntroduction
           ? ""
           : tagged
-            ? 'A candidate is absent until admitted. Only a listed NPC candidate can arrive as an existing person. Use the arrival form on their entry. For a new arrival use [command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","label":"Baker","characterization":"A baker.","line":"<your visible arrival prose>"}. For an npcArrivalCandidate use existingId and line. After arrival, use [their-id]: {"words":"<audible words>"} for speech and Narration [actors their-id]: for ordinary gestures, using the supplied ID or the new localKey. Keep IDs outside the prose.'
+            ? 'Register an identifiable local person when first showing them present, even silently. A passing mention or anonymous crowd needs no admission. For a known candidate use their listed arrival. For a new person use [command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","label":"Baker","characterization":"A baker.","line":"<your visible arrival prose>"}. Use that same localKey in later references: [new:baker]: {"words":"<audible words>"} or Narration [actors new:baker]: <gesture>. Keep IDs outside prose.'
             : nativeCommands
               ? NARRATION_NATIVE
               : narrationNpcCommands(positions),
@@ -962,10 +963,13 @@ export function createSceneWriting({
             JSON.stringify(composition) +
             (spoken
               ? initialListeners.length
-                ? '.\nOnly a resident who heard the player can respond to those words or cite them in a keep, e.g. "source":[{"spoken":1}].'
-                : ".\nNobody in the current cast heard these words. Continue from what is happening in the room or the resident’s own initiative."
+                ? '.\nOnly a listener can respond to those words or cite them in a keep, e.g. "source":[{"spoken":1}].'
+                : ".\nNobody in the captured cast heard these words."
               : ".\nThis submission contains no player speech to cite.") +
-            " Any crossing or arrival you author happens after this submission. An attempt is what the player tries. Private text guides this reply only. Use it to choose observable details. Keep the thought itself, including paraphrases, out of shared narration. Single quotes inside it are private too. A resident needs their own evidence to mention, hint at, or react to the underlying secret. A Do attempt alone is not proof of a completed action.\n"
+            (npcFirstContact
+              ? " If the player addresses someone already here who becomes a new NPC in this reply, add firstContact:[N] to their npc.admit. Cite only the numbered spoken lines addressed to them. They may answer those immediately. "
+              : "") +
+            " Other crossings and arrivals you author happen after this submission. An attempt is what the player tries. Private text guides this reply only. Use it to choose observable details. Keep the thought itself, including paraphrases, out of shared narration. Single quotes inside it are private too. A resident needs their own evidence to mention, hint at, or react to the underlying secret. A Do attempt alone is not proof of a completed action.\n"
           : "") +
         (!tagged && canInviteForVisit
           ? 'Start with "visit" when the reply grants entry to any listed Zone, followed by "segments". Otherwise start with "segments".\n'
@@ -1100,6 +1104,7 @@ export function createSceneWriting({
               orderedSceneBeats: 2 as const,
               ...(decisionBeats ? { decisionBeats: true as const, namedSpeechActions: true as const } : {}),
               explicitNpcIntroduction: true as const,
+              ...(npcFirstContact ? { npcFirstContact: true as const } : {}),
             }
           : {}),
         ...(tagged && !requestedMemory && readset.repairs.length ? { terminalSceneRepair: true as const } : {}),

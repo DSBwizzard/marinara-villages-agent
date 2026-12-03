@@ -1,11 +1,13 @@
 import { trespassReactionIdPattern } from "../models/scene-model.js";
 import { z } from "zod";
+import { MAX_SCENE_PARTS, validSceneComposition, sceneDraftSpeech } from "../../../shared/helpers/scene-composer.js";
 import type { AcceptedEpisode, EpisodeCollection } from "../models/episode-model.js";
 import { continuityEvidenceSchema, continuityHolderSchema } from "./continuity-codec.js";
 import { readSceneLines } from "../rules/scene-transcript.js";
 import { continuityHolderKey, continuitySourceUnit, continuityVersionUnit } from "../rules/continuity.js";
 import type { ContinuityHolder } from "../models/continuity-model.js";
 import {
+  sceneEpisodeId,
   nativeReceiptSupportsRoom,
   episodeContextActors,
   episodeContextRooms,
@@ -141,6 +143,17 @@ const episode = z
                 }),
                 zoneId: id,
                 segment: z.number().int().min(0).max(23),
+                firstContact: z
+                  .object({
+                    operationId: id,
+                    composition: z
+                      .array(z.object({ kind: z.enum(["say", "do"]), end: z.number().int().positive() }).strict())
+                      .min(1)
+                      .max(MAX_SCENE_PARTS),
+                    spoken: z.array(z.number().int().positive()).min(1).max(1024),
+                  })
+                  .strict()
+                  .optional(),
               })
               .strict()
               .optional(),
@@ -759,14 +772,48 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         ),
       "NPC appeared before its admitted introduction",
     );
+    const contact = admission.firstContact;
+    const addressed = new Set<string>();
+    if (contact) {
+      memoryRequire(
+        value.inputForReplyOnly &&
+          admission.zoneId === cast.get("player")?.zoneId &&
+          value.sceneId &&
+          sceneEpisodeId(seed, value.sceneId, contact.operationId) === value.id &&
+          admission.npc.source?.startsWith("scene:" + value.sceneId + ":" + contact.operationId + ":new:") &&
+          validSceneComposition(value.privateInput, contact.composition),
+        "invalid first-contact submission",
+      );
+      const spoken = sceneDraftSpeech(value.privateInput, contact.composition);
+      for (const n of contact.spoken) {
+        const span = spoken[n - 1];
+        memoryRequire(span && !addressed.has(span.start + ":" + span.end), "invalid first-contact speech reference");
+        addressed.add(span.start + ":" + span.end);
+      }
+    }
+    const heardAtContact = new Set<string>();
     for (const source of value.grounding) {
       if (source.kind === "knowledge" || source.kind === "self" || source.kind === "native") continue;
+      const range = source.range && source.range.start + ":" + source.range.end;
+      const direct =
+        range &&
+        addressed.has(range) &&
+        source.unitId === "input" &&
+        source.kind === "speech" &&
+        source.actorId === "player" &&
+        source.moment?.index === 0 &&
+        source.moment.side === "before" &&
+        source.perceptions.some((p) => p.actorId === id && p.channel === "words");
+      if (direct) heardAtContact.add(range);
       memoryRequire(
         (!source.positions?.[id] || after(source.moment)) &&
-          ((source.actorId !== id && !source.perceptions.some((row) => row.actorId === id)) || after(source.moment)),
+          ((source.actorId !== id && !source.perceptions.some((row) => row.actorId === id)) ||
+            after(source.moment) ||
+            direct),
         "NPC source precedes its admitted introduction",
       );
     }
+    memoryRequire(heardAtContact.size === addressed.size, "first contact lost its addressed speech");
     for (const receipt of value.commandReceipts) {
       if (receipt.admission === admission || !receipt.witnesses.includes(id)) continue;
       const dependencies = value.dependencies["native:" + receipt.id] ?? [],

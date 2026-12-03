@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { NpcFirstContact } from "../models/episode-model.js";
 import type { ContinuityEvidence } from "../models/continuity-model.js";
 import type { NpcIdentity } from "../models/places.js";
 import type { VenueLine, VenueScene, VenueReplyLine } from "../models/scene-model.js";
@@ -8,7 +9,14 @@ import { findLocation, findNpc, readNpc } from "./places.js";
 import { assertDistinctNpcName } from "./npc-cast.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 
-export type NpcAdmission = { localKey: string; npc: NpcIdentity; segment: number; zoneId: string; source: string };
+export type NpcAdmission = {
+  localKey: string;
+  npc: NpcIdentity;
+  segment: number;
+  zoneId: string;
+  source: string;
+  firstContact?: NpcFirstContact;
+};
 export const npcAdmissionFields = {
   localKey: z.string().regex(/^new:[a-z0-9-]{1,60}$/),
   existingId: z.string().min(1).max(160).optional(),
@@ -128,8 +136,15 @@ export function bindNpcReferences(
   raw: Record<string, unknown>,
   admissions: readonly NpcAdmission[],
 ): Record<string, unknown> {
-  const refs = new Map(admissions.map((row) => [row.localKey, row.npc.id])),
-    bound = structuredClone(raw);
+  const refs = new Map(admissions.map((row) => [row.localKey, row.npc.id]));
+  return mapNpcReferences(raw, (id) => refs.get(id) ?? id);
+}
+
+export function mapNpcReferences(
+  raw: Record<string, unknown>,
+  resolve: (id: string) => string,
+): Record<string, unknown> {
+  const bound = structuredClone(raw);
   const actorFields = new Set([
     "sourceId",
     "by",
@@ -174,12 +189,13 @@ export function bindNpcReferences(
     if (!value || typeof value !== "object") return;
     for (const [key, field] of Object.entries(value)) {
       const row = value as Record<string, unknown>;
-      if (actorFields.has(key) && typeof field === "string") row[key] = refs.get(field) ?? field;
-      else if (actorLists.has(key) && Array.isArray(field)) row[key] = field.map((id) => refs.get(String(id)) ?? id);
+      if (actorFields.has(key) && typeof field === "string") row[key] = resolve(field);
+      else if (actorLists.has(key) && Array.isArray(field))
+        row[key] = field.map((id) => (typeof id === "string" ? resolve(id) : id));
       else if (key === "learners" && field && typeof field === "object" && !Array.isArray(field)) {
         const learners: Record<string, unknown> = {};
         for (const [id, learning] of Object.entries(field)) {
-          const bound = refs.get(id) ?? id;
+          const bound = resolve(id);
           if (Object.hasOwn(learners, bound)) throw badGateway("Duplicate supporting character learner.");
           learners[bound] = learning;
           bind(learning);
