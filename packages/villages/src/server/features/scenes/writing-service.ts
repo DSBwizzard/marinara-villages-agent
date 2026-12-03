@@ -967,7 +967,7 @@ export function createSceneWriting({
                 : ".\nNobody in the captured cast heard these words."
               : ".\nThis submission contains no player speech to cite.") +
             (npcFirstContact
-              ? " If the player addresses someone already here who becomes a new NPC in this reply, add firstContact:[N] to their npc.admit. Cite only the numbered spoken lines addressed to them. They may answer those immediately. "
+              ? " If the player addresses someone already here who becomes a new NPC in this reply, add firstContact:[N] to their npc.admit. N is the first numbered utterance addressed to them. They hear ordinary speech from that point onward. "
               : "") +
             " Other crossings and arrivals you author happen after this submission. An attempt is what the player tries. Private text guides this reply only. Use it to choose observable details. Keep the thought itself, including paraphrases, out of shared narration. Single quotes inside it are private too. A resident needs their own evidence to mention, hint at, or react to the underlying secret. A Do attempt alone is not proof of a completed action.\n"
           : "") +
@@ -1104,7 +1104,7 @@ export function createSceneWriting({
               orderedSceneBeats: 2 as const,
               ...(decisionBeats ? { decisionBeats: true as const, namedSpeechActions: true as const } : {}),
               explicitNpcIntroduction: true as const,
-              ...(npcFirstContact ? { npcFirstContact: true as const } : {}),
+              ...(npcFirstContact ? { npcFirstContact: 2 as const } : {}),
             }
           : {}),
         ...(tagged && !requestedMemory && readset.repairs.length ? { terminalSceneRepair: true as const } : {}),

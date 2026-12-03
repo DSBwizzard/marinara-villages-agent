@@ -168,7 +168,11 @@ export function prepareNarrationNative(
             new Set(command.firstContact).size === command.firstContact.length,
           "first contact must cite distinct submitted speech",
         );
-        arrival.firstContact = { operationId: readset.source.operationId, composition, spoken: command.firstContact };
+        const heard =
+          readset.npcFirstContact === 2
+            ? spoken.map((_, index) => index + 1).slice(Math.min(...command.firstContact) - 1)
+            : command.firstContact;
+        arrival.firstContact = { operationId: readset.source.operationId, composition, spoken: heard };
       }
       memoryRequire(!actors.some((actor) => actor.id === arrival.npc.id), "NPC identity is already in this reply");
       memoryRequire(

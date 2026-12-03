@@ -406,16 +406,17 @@ await runCase("packaged-scene/first-contact", async () => {
   const early = "Keep the letter, Mara.";
   const greeting = "Morning. Have you seen the courier?";
   const question = "Which bunch is freshest?";
+  const overheard = "Mara, could you take the basket?";
   let calls = 0;
   host.model.chatComplete = async (messages) => {
     calls++;
     const reminder = messages.at(-1)!.content;
     if (calls === 1) return { content: '[mara]: {"words":"I will."}', finishReason: "stop" };
     if (calls === 3) return { content: '[Vendor]: {"words":"The small bunch."}', finishReason: "stop" };
-    assert(reminder.includes("firstContact:[N]"));
+    assert(reminder.includes("N is the first numbered utterance addressed to them"));
     return {
       content: [
-        '[command]: {"type":"npc.admit","localKey":"new:seller","name":"Emil","label":"Vendor","characterization":"A greens seller.","firstContact":[2,3],"line":"The greens seller looks up from his crates."}',
+        '[command]: {"type":"npc.admit","localKey":"new:seller","name":"Emil","label":"Vendor","characterization":"A greens seller.","firstContact":[2],"line":"The greens seller looks up from his crates."}',
         '[npc:new:seller]: {"words":"The courier went east."}',
         "Narration [actors npc:new:seller]: He points to a small bunch.",
         '[keep]: {"class":"information","for":["npc:new:seller"],"source":[{"spoken":2}]}',
@@ -445,7 +446,9 @@ await runCase("packaged-scene/first-contact", async () => {
       sceneDraftMessage([
         { kind: "say", text: JSON.stringify(early) + " I wonder about the key." },
         { kind: "do", text: 'I fold the note labeled "for no one".' },
-        { kind: "say", text: JSON.stringify(greeting) + " " + JSON.stringify(question) },
+        { kind: "say", text: JSON.stringify(greeting) + " I hope this works." },
+        { kind: "do", text: "I straighten my coat." },
+        { kind: "say", text: JSON.stringify(question) + " " + JSON.stringify(overheard) },
       ]),
     );
     for (const reply of [await host.app.inject(turn), await host.app.inject(turn)])
@@ -458,7 +461,7 @@ await runCase("packaged-scene/first-contact", async () => {
     const seen = actorEpisodeView(ep, world.continuity, actor, world.episodes)!;
     assert.deepEqual(
       seen.input.map((line) => line.text),
-      [greeting, question],
+      [greeting, question, overheard],
     );
     assert.equal(ep.segments[1].speakerId, actor.id);
     assert.equal(ep.segments[2].performedBy, actor.id);
@@ -468,7 +471,7 @@ await runCase("packaged-scene/first-contact", async () => {
       actorEpisodeView(ep, world.continuity, continuityActor(world, "mara")!, world.episodes)!.input.map(
         (line) => line.text,
       ),
-      [early, greeting, question],
+      [early, greeting, question, overheard],
     );
     const tampered = structuredClone(ep);
     tampered.commandReceipts.find((r) => r.admission)!.admission!.firstContact!.spoken = [1, 3];

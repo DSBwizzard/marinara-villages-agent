@@ -60,7 +60,7 @@ export type NarrationReadset = {
   terminalSceneRepair?: true;
   npcSpeakerNames?: Record<string, string>;
   explicitNpcIntroduction?: true;
-  npcFirstContact?: true;
+  npcFirstContact?: true | 2;
   relaxedNarrationProse?: true;
   explicitSceneEvidence?: true;
   compactSceneDecisions?: true;
