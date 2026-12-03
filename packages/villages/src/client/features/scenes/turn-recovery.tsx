@@ -307,7 +307,8 @@ export function useTurnRecovery(ports: {
       }
       if (
         operation?.id === pending.submissionId &&
-        (operation.acceptance === "abandoned" ||
+        (operation.stage === "draft" ||
+          operation.acceptance === "abandoned" ||
           operation.status === "interrupted" ||
           (operation.status === "complete" && !!operation.error))
       ) {

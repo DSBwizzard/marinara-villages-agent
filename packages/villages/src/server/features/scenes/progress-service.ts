@@ -334,7 +334,7 @@ export function createSceneProgress({
           String(bookkeepingError),
         );
       }
-      if (marker && validationFailure === error) {
+      if ((marker || turn.mode === "chat") && validationFailure === error) {
         if (error instanceof ZodError)
           throw sceneReplyFailure(turn, "The reply used an invalid format.", { issues: error.issues });
         if (error instanceof VillagesRequestError && error.statusCode === 502)

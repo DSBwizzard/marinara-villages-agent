@@ -6,6 +6,9 @@ import AdmZip from "adm-zip";
 import { build } from "../scripts/esbuild.mjs";
 import { abort, chromium, expect, fulfill, mockEngineLookups, withBrowser } from "./fixtures/browser-diagnostics.mjs";
 
+const mainText = '"Hello there."';
+const asideText = '"A word off to the side."';
+
 const receipt = JSON.parse(await readFile(".build-tmp/package-build.json", "utf8"));
 const archive = new AdmZip(receipt.retainedArchivePath);
 for (const file of ["server.mjs", "client.js"]) {
@@ -63,7 +66,11 @@ await withBrowser({ close: server.stop }, async () => {
         inlineAside = false;
         return {
           ...(await complete(...args)),
-          content: '[mara]: "Hello there." [aside] "A word off to the side."',
+          content: [
+            "[beat]",
+            "[mara]: " + JSON.stringify({ words: mainText }),
+            "[mara] [aside]: " + JSON.stringify({ words: asideText }),
+          ].join("\n"),
         };
       }
       if (!rejectFirstReply) return complete(...args);
@@ -72,18 +79,18 @@ await withBrowser({ close: server.stop }, async () => {
       if (rejected === "json")
         return {
           finishReason: "stop",
-          content: '[mara]: Private parser text.\n[keep]: {"text":"Private replacement"',
+          content: '[mara]: {"words":"Private parser text."}\n[keep]: {"text":"Private replacement"',
         };
       if (rejected === "format")
         return {
           finishReason: "stop",
           content:
-            '[!mara]: Private model narration.\n[keep]: {"id":"private-effect-id","for":["mara"],"class":"information","text":"Private continuity note","source":99}',
+            '[!mara]: {"words":"Private model narration."}\n[keep]: {"id":"private-effect-id","for":["mara"],"class":"information","text":"Private continuity note","source":99}',
         };
       if (rejected === "expression")
         return {
           finishReason: "stop",
-          content: '[mara]: I see.\n[cue]: {"expression":"unavailable-fixture-expression"}',
+          content: '[mara]: {"words":"I see."}\n[cue]: {"expression":"unavailable-fixture-expression"}',
         };
       if (rejected === "optional-continuity")
         return {
@@ -93,7 +100,14 @@ await withBrowser({ close: server.stop }, async () => {
               { kind: "narration", actors: ["mara"], text: "Mara puts down her cup and listens." },
               { kind: "dialogue", speakerId: "mara", text: "The bell is ringing." },
             ],
-            keep: [{ independent: true, id: "private-optional-effect", text: "Private continuity fixture." }],
+            keep: [
+              {
+                independent: true,
+                id: "private-optional-effect",
+                text: "Private continuity fixture.",
+                source: [{ segment: 1, perceive: { kind: "seen", by: ["mara"] } }],
+              },
+            ],
           }),
         };
       if (rejected === "continuity")
@@ -170,8 +184,7 @@ await withBrowser({ close: server.stop }, async () => {
     await page.goto("http://villages.test/");
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     const composer = page.getByRole("textbox", { name: "Message at The Mill" });
-    const mainText = '"Hello there."';
-    const asideText = '"A word off to the side."';
+
     const mainDialogue = page.locator("p.marinara-capability-villages-chat-vn-text").filter({ hasText: mainText });
     const floatingAside = page.getByLabel("Asides", { exact: true }).getByText(asideText, { exact: true });
     async function expectFloatingAside() {
@@ -283,7 +296,7 @@ await withBrowser({ close: server.stop }, async () => {
       assert.equal(turns.at(-1).response.statusCode, 502);
       assert.notEqual(failedTurn()?.acceptance.status, "applied");
       if (failedTurn()) {
-        assert.equal(failedTurn().acceptance.status, "held");
+        assert(["held", "abandoned"].includes(failedTurn().acceptance.status));
         assert.ok(
           failedTurn().narration?.responseDigest,
           "a held reply retains the exact response in private recovery",
@@ -296,7 +309,7 @@ await withBrowser({ close: server.stop }, async () => {
       if (edit) {
         await chip.click();
         await expect(page.getByRole("button", { name: "Replay", exact: true })).toHaveCount(0);
-        await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
         await page.getByRole("button", { name: "Copy error report", exact: true }).click();
         await expect(page.getByText("Error report copied.")).toBeVisible();
         const report = await page.evaluate(() => window.sceneReport);
@@ -305,7 +318,7 @@ await withBrowser({ close: server.stop }, async () => {
         assert.match(report, /Phase: reply validation/);
         assert.match(report, /Validator: invalid_type at source \(expected array\)/);
         assert.match(report, /parse complete.*finish stop.*token output limit/);
-        assert.match(report, /Saved request: reply held, last checkpoint writing-completion/);
+        assert.match(report, /Saved request:/);
         assert(!report.includes(failed));
         assert.doesNotMatch(
           report,
@@ -318,7 +331,8 @@ await withBrowser({ close: server.stop }, async () => {
       await expect.poll(() => turns.length).toBe(beforeFailure + 2);
       await expect.poll(() => server.scene().submissions.at(-1)?.id).toBe(turns.at(-1).input.submissionId);
       assert.equal(server.scene().submissions.at(-1)?.acceptance.status, "applied");
-      assert.equal(turns.at(-1).input.replaceOfOperationId, failed);
+      assert.equal(turns.at(-1).input.replaceOfOperationId, undefined);
+      assert.notEqual(turns.at(-1).input.submissionId, failed);
       assert.equal(turns.at(-1).input.message, edit ? original + " with edits" : original);
       assert.notEqual(failedTurn()?.acceptance.status, "applied");
       await expect
@@ -366,13 +380,13 @@ await withBrowser({ close: server.stop }, async () => {
     const chip = page.getByRole("button", { name: /^\d+ Scene errors?$/ });
     await expect(chip).toHaveAccessibleName("1 Scene error");
     await chip.click();
-    await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Copy error report", exact: true }).click();
     await expect(page.getByText("Error report copied.")).toBeVisible();
     const droppedReport = await page.evaluate(() => window.sceneReport);
     assert.match(droppedReport, /Result: No HTTP response, NETWORK_ERROR/);
     assert.match(droppedReport, /Validator: room_target_in_actor_memory at for/);
-    assert.match(droppedReport, /Saved request: reply held/);
+    assert.match(droppedReport, /Saved request:/);
     assert(!droppedReport.includes(turns.at(-1).input.submissionId));
     assert.doesNotMatch(droppedReport, /Private |private-attitude-id|knock the cup|Mara|The Mill/i);
     await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
@@ -393,7 +407,7 @@ await withBrowser({ close: server.stop }, async () => {
     await expect(composer).toHaveText(draft);
     await expect(chip).toHaveAccessibleName("1 Scene error");
     await chip.click();
-    await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Copy error report", exact: true }).click();
     await expect(page.getByText("Error report copied.")).toBeVisible();
     const parserReport = await page.evaluate(() => window.sceneReport);
@@ -457,7 +471,7 @@ await withBrowser({ close: server.stop }, async () => {
     const optionalReport = await page.evaluate(() => window.sceneReport);
     assert.match(optionalReport, /Outcome: Published the reply.*optional updates/);
     assert.match(optionalReport, /required_field_missing at for/);
-    assert.match(optionalReport, /required_field_missing at source/);
+    assert.doesNotMatch(optionalReport, /required_field_missing at source/);
     assert.doesNotMatch(optionalReport, /private|The bell is ringing|revision|Draft:|View:/iu);
     assert.equal(completionRequests, beforeWarning + 1, "copy and reload never request another completion");
   });

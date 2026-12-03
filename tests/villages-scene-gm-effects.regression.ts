@@ -61,8 +61,8 @@ await runCase("gm-effects/provider-reply", async () => {
     content:
       ++calls === 1
         ? [
-            "[mara]: I'll tell you why I prefer this spot.",
-            "[mara]: " + note,
+            '[mara]: {"words":"I\'ll tell you why I prefer this spot."}',
+            "[mara]: " + JSON.stringify({ words: note }),
             "[keep]: " + JSON.stringify(keep[0]),
             '[keep]: {"class":"experience","for":["mara"],"text":"Private malformed field","source":[{"spoken":999}]}',
           ].join("\n")
@@ -76,8 +76,10 @@ await runCase("gm-effects/provider-reply", async () => {
     finishReason: "stop",
     usage: { inputTokens: 10, outputTokens: 10 },
   });
-  const send = (submissionId: string) =>
-    host.app.inject({
+  const send = async (submissionId: string) => {
+    const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    assert.equal(active.statusCode, 200, active.body);
+    return host.app.inject({
       method: "POST",
       url: "/api/villages/rooms/turn",
       payload: {
@@ -86,12 +88,10 @@ await runCase("gm-effects/provider-reply", async () => {
         ...sceneChatDraft("What do you like about the window?"),
         mode: "chat",
         targetId: "",
-        expectedSceneRevision: host.scene().sceneRevision,
-        ...(host.scene().operation?.status === "interrupted"
-          ? { replaceOfOperationId: host.scene().operation!.id, retryOfAttemptId: host.scene().operation!.attemptId }
-          : {}),
+        expectedSceneRevision: active.json().session.sceneRevision,
       },
     });
+  };
   try {
     const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
     assert.equal(active.statusCode, 200, active.body);
@@ -148,10 +148,15 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     return {
       content:
         response === 1
-          ? `[mara] ${wish}\n[KEEP]\n${JSON.stringify({ owner: "mara", class: "desire", text: wish }, null, 2)}`
+          ? "[mara] " +
+            JSON.stringify({ words: wish }) +
+            "\n[KEEP]" +
+            "\n" +
+            JSON.stringify({ owner: "mara", class: "desire", text: wish }, null, 2)
           : response === 2
-            ? '[!mara]: I’ll remember where you like to sit.\n[keep]: {"for":["mara"],"class":"information","text":"I like to sit near the window.","source":[{"input":"I like to sit near the window.","ground":{"kind":"spoken","to":["mara"]}}]}'
-            : "[mara]: That sounds pleasant.",
+            ? '[!mara]: {"words":"I’ll remember where you like to sit."}' +
+              '\n[keep]: {"for":["mara"],"class":"information","text":"I like to sit near the window.","source":[{"input":"I like to sit near the window.","ground":{"kind":"spoken","to":["mara"]}}]}'
+            : '[mara]: {"words":"That sounds pleasant."}',
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };

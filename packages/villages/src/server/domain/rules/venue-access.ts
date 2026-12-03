@@ -327,6 +327,15 @@ function nextOpening(hours: NonNullable<VenueAccessState["visitorHours"]>, at: D
   const first = openings.sort((a, b) => a.offset - b.offset || a.start.localeCompare(b.start))[0];
   return first ? (first.offset ? `${first.day} ${first.start}` : first.start) : undefined;
 }
+/** Public visiting hours describe the schedule even when an individual has a separate grant. */
+export function scheduledPublicHours(venue: VillageVenue, zone: VillageVenueZone, at: Date) {
+  if (zone.kind === "exterior" || zone.access?.mode !== "public") return;
+  const hours = effectiveHours(venue, zone);
+  if (!hours) return;
+  return withinVisitorHours(hours, at)
+    ? { status: "open" as const }
+    : { status: "closed" as const, nextOpening: nextOpening(hours, at) };
+}
 export type AccessContext = {
   environment?: import("../models/narrative-model.js").NarrativeState;
   at?: Date;

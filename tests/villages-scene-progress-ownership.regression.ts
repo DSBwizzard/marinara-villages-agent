@@ -118,7 +118,7 @@ await runCase("scene-narration/fresh-reply", async () => {
     assert.equal(narrationBlocker(f.scenes.get(scene.id)!), null);
   }
 });
-function fixture(seed = "world", traveler = false) {
+function fixture(seed = "world", traveler = false, villager = false) {
   const world = { ...defaultVillageState(), seed, setupAt: at, foundedAt: at };
   const place = establishPlace(
     world,
@@ -135,8 +135,16 @@ function fixture(seed = "world", traveler = false) {
     at,
     true,
   );
-  const actorId = Object.keys(world.worldPlaces.npcs)[0],
-    scenes = new Map<string, VenueScene>();
+  const actorId = villager ? "villager:mara" : Object.keys(world.worldPlaces.npcs)[0];
+  if (villager)
+    world.villagers.push({
+      characterId: actorId,
+      incarnation: "mara-one",
+      letterFontId: "caveat",
+      addedAt: at,
+      cardSnapshot: { id: actorId, name: "Mara", capturedAt: at, revision: 1, sourceStatus: "available", tags: [] },
+    });
+  const scenes = new Map<string, VenueScene>();
   const owners: unknown[] = [],
     calls: string[] = [];
   const entered = Promise.withResolvers<void>(),
@@ -1253,7 +1261,7 @@ await runCase("scene-narration/lost-ack", async () => {
 
 await runCase("scene-narration/accepted-notices", async () => {
   for (const preference of ["follow", "unfollow", "forget"] as const) {
-    const f = fixture();
+    const f = fixture("world", false, true);
     const text = "I want a quiet studio of my own.";
     const raw = {
       segments: [{ kind: "dialogue", id: "wish", speakerId: f.actorId, text }],
@@ -1549,7 +1557,9 @@ await runCase("scene-narration/connected-turn", async () => {
         content:
           "[!" +
           f.actorId +
-          "]: I will remember that you are learning weaving.\n[keep]: " +
+          "]: " +
+          JSON.stringify({ words: "I will remember that you are learning weaving." }) +
+          "\n[keep]: " +
           JSON.stringify({
             id: "remember",
             for: [f.actorId],
@@ -1686,7 +1696,14 @@ await runCase("scene-narration/saved-changes", async () => {
   assert.equal(held.processingSummary.failed, 1);
   assert.equal(held.unresolved[0].status, "held");
   assert(!JSON.stringify(held).includes("incarnation"), "ordinary feed omits private validation diagnostics");
-  assert((await changes.readSceneErrorDetails("scene")).errors.some((row) => row.details.includes("incarnation")));
+  const details = (await changes.readSceneErrorDetails("scene")).errors;
+  assert(
+    details.some((row) =>
+      JSON.parse(row.details).diagnostic?.checks?.some(
+        (check: { code: string }) => check.code === "scene_actor_changed",
+      ),
+    ),
+  );
   f.world.worldPlaces.npcs[f.actorId].disabled = false;
   const replayed = await changes.replaySceneChanges("scene");
   assert.equal(replayed.processingSummary.failed, 0);

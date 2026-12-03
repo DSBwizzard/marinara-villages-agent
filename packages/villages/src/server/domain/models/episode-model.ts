@@ -1,6 +1,12 @@
 import type { ContinuityEvidence } from "./continuity-model.js";
 import type { VenueLine } from "./scene-model.js";
 
+export type NpcFirstContact = {
+  operationId: string;
+  composition: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
+  spoken: number[];
+};
+
 export type AcceptedEpisode = {
   format: 1;
   id: string;
@@ -57,6 +63,7 @@ export type AcceptedEpisode = {
     observedBy?: string[];
     endedContacts?: string[];
     movementAgreement?: import("../rules/scene-trespass.js").MovementAgreement & { agrees: boolean; segment: number };
+    outing?: { actors: string[]; from: string; fromZone: string; venueId: string };
     movement?: {
       actorId: string;
       from: string;
@@ -68,7 +75,12 @@ export type AcceptedEpisode = {
       trespass?: import("../../../shared/helpers/venue-access.js").TrespassReason;
     };
     departure?: { actorId: string; from: string; segment: number; path: string[] };
-    admission?: { npc: import("./places.js").NpcIdentity; zoneId: string; segment: number };
+    admission?: {
+      npc: import("./places.js").NpcIdentity;
+      zoneId: string;
+      segment: number;
+      firstContact?: NpcFirstContact;
+    };
     circumstance?: { summary: string; status: "active" | "resolved" };
     conditionDamage?: { conditionId: string; entries: string[] }[];
     repairEntries?: string[];
@@ -87,6 +99,12 @@ export type AcceptedEpisode = {
   room?: Extract<import("./continuity-model.js").ContinuityHolder, { kind: "room" }>;
   /** Generated provenance is private to the holder who received that context. */
   holderDependencies?: Record<string, Record<string, string[]>>;
-  sceneDelta?: { expectedRevision: number; contactEndedIds: string[]; closed?: true; receiptIds: string[] };
+  sceneDelta?: {
+    trespassReactionId?: string;
+    expectedRevision: number;
+    contactEndedIds: string[];
+    closed?: true;
+    receiptIds: string[];
+  };
 };
 export type EpisodeCollection = { format: 1; revision: number; records: AcceptedEpisode[] };

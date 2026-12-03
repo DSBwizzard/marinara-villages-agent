@@ -3,6 +3,25 @@ import type { ContinuityEvidence, ContinuityHolder, ContinuityVersion } from "..
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { continuityHolderKey, continuitySourceUnit } from "./continuity.js";
 
+/** A visible arrival needs the accepted arrival or crossing and the sight on its own beat. */
+export function witnessedNpcArrivals(episode: AcceptedEpisode) {
+  return episode.commandReceipts.flatMap((receipt) => {
+    const id = receipt.admission?.npc.id ?? receipt.movement?.actorId;
+    const index = receipt.admission?.segment ?? receipt.movement?.segment;
+    if (!id?.startsWith("npc:") || index === undefined || !receipt.witnesses.includes("player")) return [];
+    const line = episode.segments[index];
+    if (!line || line.contactHidden || !line.physicalIdsAfter?.includes(id)) return [];
+    const dependencies = episode.dependencies["native:" + receipt.id] ?? [];
+    const source = episode.grounding.find(
+      (row) =>
+        row.kind === "observation" &&
+        row.unitId === line.id &&
+        dependencies.includes(continuitySourceUnit(row)) &&
+        row.perceptions.some((p) => p.actorId === "player" && p.channel === "sight" && p.text === line.content),
+    );
+    return source ? [{ id, source }] : [];
+  });
+}
 export const nativeEpisodeId = (seed: string, receiptId: string) =>
   "native-" + memoryHash([seed, receiptId]).slice(0, 32);
 export const sceneEpisodeId = (seed: string, sceneId: string, operationId: string) =>

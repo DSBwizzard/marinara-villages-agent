@@ -1,6 +1,7 @@
 import type { VillagePlaceView, VillageState, VillageVillager } from "../models/world.js";
 import { findLocation } from "./places.js";
 import { agendaAt } from "./agenda-plan.js";
+import { activeOuting } from "./outing-presence.js";
 import { badRequest, conflict } from "./errors.js";
 import { homeBuildingOptions } from "./prompt-preset.js";
 import { MAX_ZONE_VILLAGERS, venueResidentIds } from "./venue-model.js";
@@ -21,6 +22,16 @@ function preferredVillagerPlace(
   }).minuteOfDay,
   at = new Date(),
 ): VillagePlaceView | null {
+  const outing = activeOuting(village, villager, at);
+  if (outing)
+    return {
+      id: outing.venue.id,
+      name: outing.venue.name,
+      image: outing.venue.presentation.image,
+      kind: "venue",
+      zoneId: outing.zone.id,
+      zoneName: outing.zone.name,
+    };
   const agenda = agendaAt(villager.agenda, minuteOfDay, at);
   const venueId = agenda?.venueId ?? "";
   // Resolve the saved location against current Places, then fall back if it was removed.

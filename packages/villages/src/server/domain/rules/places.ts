@@ -235,7 +235,7 @@ export function hasAssociatedNpc(state: VillageState, placeId: string): boolean 
 
 export function npcProfile(npc: NpcIdentity): string {
   return [
-    `${npc.name} (${npc.id}, display label: ${npc.label || npc.name}): ${npc.characterization}`,
+    `${npc.name} (${npc.id}, role: ${npc.label || npc.name}): ${npc.characterization}`,
     npc.appearance ? `Appearance: ${npc.appearance}` : "",
     npc.facts.length ? `Facts: ${npc.facts.join("; ")}` : "",
     npc.associations.length

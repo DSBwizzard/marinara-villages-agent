@@ -9,6 +9,7 @@ export type ResidentNarrationCapture = {
   };
   actors: { id: string; incarnation: string; zoneId: string }[];
   nativeFingerprint: string;
+  outingVenues?: { id: string; name: string }[];
   protectionFingerprint: string;
   historical?: true;
   calendar: ReturnType<typeof import("../rules/scene-calendar.js").capturedSceneCalendar>;

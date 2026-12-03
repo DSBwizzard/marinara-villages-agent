@@ -1,4 +1,5 @@
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { activeOuting } from "./outing-presence.js";
 import type { ResidentPlanningOpportunity, VillageState } from "../models/world.js";
 import { agendaBlocksFor } from "./agenda-week.js";
 
@@ -83,6 +84,10 @@ export function returnCatchupOpportunities(
       previousMinute = minute;
     }
     boundaries.push(nextDay.getTime());
+    for (const outing of Object.values(captured.residentPlans.outings ?? {}))
+      for (const time of [Date.parse(outing.from), Date.parse(outing.until)])
+        if (time > day.getTime() && time < nextDay.getTime() && !boundaries.includes(time)) boundaries.push(time);
+    boundaries.sort((a, b) => a - b);
     for (let index = 0; index + 1 < boundaries.length; index++) {
       const left = Math.max(windowStart, boundaries[index]!),
         right = Math.min(end, boundaries[index + 1]!);
@@ -93,19 +98,20 @@ export function returnCatchupOpportunities(
       const groups = new Map<string, string[]>();
       for (const { resident, blocks } of schedules) {
         const block = blocks.find((row) => row.startMinute <= minute && row.endMinute > minute);
-        if (!block) {
+        const outing = activeOuting(projected, resident, at);
+        if (!block && !outing) {
           omissions.add("Some intervals had no saved resident routine.");
           continue;
         }
-        if (restingAgendaBlock(block)) {
+        if (!outing && restingAgendaBlock(block ?? null)) {
           omissions.add("Sleeping intervals were skipped.");
           continue;
         }
-        if (!block.venueId) {
+        if (!outing && !block?.venueId) {
           omissions.add("Some routines did not identify a Venue for an encounter.");
           continue;
         }
-        const venue = captured.venues.find((row) => row.id === block.venueId);
+        const venue = outing?.venue ?? captured.venues.find((row) => row.id === block?.venueId);
         if (!venue) {
           omissions.add("Some scheduled Venues were unavailable.");
           continue;
@@ -115,7 +121,7 @@ export function returnCatchupOpportunities(
           !place ||
           place.id !== venue.id ||
           !place.zoneId ||
-          (block.zoneId && block.zoneId !== place.zoneId) ||
+          (!outing && block?.zoneId && block.zoneId !== place.zoneId) ||
           !canEnter(projected, venue.id, place.zoneId, resident.characterId, at)
         ) {
           omissions.add("Some scheduled Zones could not be verified or entered.");

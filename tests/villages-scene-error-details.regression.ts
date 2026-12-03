@@ -37,7 +37,7 @@ function scene(count = 1, reason = "A required cited source was not supplied.") 
       targetId: "",
       at,
       requestFingerprint: memoryHash([index]),
-      acceptance: { status: "applied", rejected: [{ id: "optional", reason }] },
+      acceptance: { status: "applied", rejected: [{ id: "PRIVATE MODEL EFFECT ID", reason }] },
       episodeId: "episode-" + index,
       progressProcessedAt: at,
     })),
@@ -49,7 +49,9 @@ const current = scene(),
 assert(
   report.errors.some(
     (row) =>
-      row.id === sceneChangeDiagnosticId(current.submissions[0]) && row.details.includes("required cited source"),
+      row.id === sceneChangeDiagnosticId(current.submissions[0]) &&
+      JSON.parse(row.details).diagnostic.rejected === 1 &&
+      !row.details.includes("required cited source"),
   ),
 );
 assert.deepEqual(current, before, "reading saved diagnostics never changes gameplay or purchased evidence");
