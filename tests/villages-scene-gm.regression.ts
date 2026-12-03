@@ -409,6 +409,9 @@ await runCase("packaged-scene/first-contact", async () => {
   const greeting = "Morning. Have you seen the courier?";
   const question = "Which bunch is freshest?";
   const overheard = "Mara, could you take the basket?";
+  const preferenceQuestion = "Which bunch would you pick for yourself?";
+  const preference = "I like the small, peppery leaves for lunch.";
+  const inventedPreference = "I want the whole stall to myself.";
   let calls = 0;
   host.model.chatComplete = async (messages) => {
     calls++;
@@ -419,7 +422,17 @@ await runCase("packaged-scene/first-contact", async () => {
       assert(reminder.includes("Speech headers here:") && reminder.includes("[Emil]:"));
       const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
       const seller = Object.values(world.worldPlaces.npcs).find((npc) => npc.name === "Emil")!;
-      return { content: "[name=" + seller.id.slice(4) + ']: {"words":"The small bunch."}', finishReason: "stop" };
+      assert(reminder.includes("{spoken:N} cites the player’s utterance"));
+      assert(messages.some(({ content }) => content.includes("omit source to cite that answer")));
+      const desire = { owner: seller.id, for: [seller.id], class: "desire" };
+      return {
+        content: [
+          "[name=" + seller.id.slice(4) + "]: " + JSON.stringify({ words: preference }),
+          "[keep]: " + JSON.stringify({ ...desire, text: preference }),
+          "[keep]: " + JSON.stringify({ ...desire, text: inventedPreference, source: [{ spoken: 1 }] }),
+        ].join("\n"),
+        finishReason: "stop",
+      };
     }
     assert(messages.some(({ content }) => content.includes("In player-facing narration you may name an NPC")));
     assert(reminder.includes("N is the first numbered utterance addressed to them"));
@@ -516,7 +529,7 @@ await runCase("packaged-scene/first-contact", async () => {
     const unaddressed = wrongWitness.grounding.find((source) => source.unitId === "input" && source.excerpt === early)!;
     unaddressed.perceptions.push({ actorId: actor.id, channel: "words", text: early });
     assert.throws(() => readAcceptedEpisode(wrongWitness, world.seed), /precedes its admitted introduction/);
-    const next = await host.app.inject(request("already-present", sceneChatDraft('"Would you keep one for me?"')));
+    const next = await host.app.inject(request("already-present", sceneChatDraft(JSON.stringify(preferenceQuestion))));
     assert.equal(next.statusCode, 200, next.body);
     const later = fixtureVillageState(host.records.get("villages-village").data, host.records);
     const last = later.episodes.records.at(-1)!;
@@ -526,8 +539,22 @@ await runCase("packaged-scene/first-contact", async () => {
     assert.equal(last.segments.find((line) => line.speakerId === actor.id)?.name, "Emil");
     assert.deepEqual(
       actorEpisodeView(last, later.continuity, actor, later.episodes)!.input.map((line) => line.text),
-      ["Would you keep one for me?"],
+      [preferenceQuestion],
     );
+    assert.deepEqual(
+      last.rejectedEffects?.map((effect) => effect.reason),
+      ["Memory: private state needs its owner's evidence"],
+    );
+    const recalledBy = (id: string) =>
+      generationActorViews(later.continuity, later.episodes, [continuityActor(later, id)!], later.foundedAt);
+    assert(recalledBy(actor.id).some(({ version }) => version.class === "motivation" && version.text === preference));
+    for (const id of [actor.id, "mara", "player"])
+      assert(!recalledBy(id).some(({ version }) => version.text === inventedPreference));
+    for (const id of ["mara", "player"]) {
+      const heard = actorEpisodeView(last, later.continuity, continuityActor(later, id)!, later.episodes);
+      assert(heard?.segments.some((part) => part.text === preference));
+      assert(!recalledBy(id).some(({ version }) => version.class === "motivation" && version.text === preference));
+    }
     assert.equal(calls, 3);
     const memories = (state: typeof world) =>
       generationActorViews(state.continuity, state.episodes, [actor], state.foundedAt).map((row) => row.version.text);
