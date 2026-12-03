@@ -40,6 +40,7 @@ import { readModelJsonObject } from "../../domain/rules/json-reply.js";
 import { fittedNarrationReadset, narrationContinuityContext } from "../../domain/rules/narration-context.js";
 import { narrationCircumstancePrompt } from "../../domain/rules/narration-circumstance.js";
 import { venueWritingDirection } from "../../domain/rules/narration-style.js";
+import { unfamiliarNpcLabel } from "../../domain/rules/npc-participation.js";
 import { findLocation, findNpc, npcProfile } from "../../domain/rules/places.js";
 import { worldCharacterReferences } from "../../domain/rules/npc-cast.js";
 import { findCardCharacter, introductoryVisitorStay, visitorLodging } from "../../domain/rules/visitors.js";
@@ -86,7 +87,11 @@ import {
 } from "../../domain/rules/venue-outing.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
 import { capturedSceneCalendar } from "../../domain/rules/scene-calendar.js";
-import { decodeTaggedSceneReply, TAGGED_SCENE_FORMAT } from "../../domain/rules/tagged-scene-reply.js";
+import {
+  decodeTaggedSceneReply,
+  sceneSpeakerDirectory,
+  TAGGED_SCENE_FORMAT,
+} from "../../domain/rules/tagged-scene-reply.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { ContinuityEvidence } from "../../domain/models/continuity-model.js";
 
@@ -563,6 +568,13 @@ export function createSceneWriting({
       mapId: venue.presentation.mapId,
       query: `${venue.name}\n${input}`,
     }).filter((person) => !selectedIds.includes(person.id));
+    const directory = sceneSpeakerDirectory(scene, npcSpeakerNames, context.npcCandidates);
+    for (const resident of location.residents) {
+      const npc = findNpc(village, resident.characterId);
+      if (npc) resident.name = context.metNpcIds.includes(npc.id) ? npc.name : unfamiliarNpcLabel(npc);
+    }
+    const speechHeader = (id: string) =>
+      directory.preferred(id, location.residents.find((p) => p.characterId === id)?.name);
     const playerZone = location.player.zone;
     const visibleSpeakers = speakers.filter((id) => contactPosition(scene, id) === scene.zoneId);
     const adjacentSpeakers = speakers.filter((id) => neighbors.includes(contactPosition(scene, id)));
@@ -998,14 +1010,14 @@ export function createSceneWriting({
                 ? "Use a header for each spoken or visible part. Narration [scene]: describes observable surroundings. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
                 : "Plain prose is enough for narration alone. Use Narration: for narration mixed with speech or effects. ") +
               (visibleSpeakers.length
-                ? "Speech headers here: " + visibleSpeakers.map((id) => `[${id}]:`).join(", ") + ". "
+                ? "Speech headers here: " + visibleSpeakers.map((id) => `[${speechHeader(id)}]:`).join(", ") + ". "
                 : "") +
               'After every speech header, including a decision spoken aloud, write {"words":"<only the words actually heard>"}. Keep the existing terms and line fields for Agenda, Work and appointment records. Group related parts with [beat]. The player supplies their own speech. Use Narration [actors id]: for an act the player sees, including the outcome of a player attempt. Before any crossing, eligible actors are ' +
               JSON.stringify(["player", ...visibleSpeakers]) +
               ". " +
               (adjacentSpeakers.length
                 ? "For voices in a directly connected Zone use their ordinary speaker header: " +
-                  adjacentSpeakers.map((id) => "[" + id + ']: {"words":"<audible words>"}').join(", ") +
+                  adjacentSpeakers.map((id) => "[" + speechHeader(id) + ']: {"words":"<audible words>"}').join(", ") +
                   ". For the tone or direction of a voice, use " +
                   (groundedEntrance ? "Narration [scene]:" : "Narration:") +
                   " from the player’s position. Use the speaker header for the words. Across Zones neither side sees the other’s actions. " +

@@ -380,6 +380,74 @@ await runCase("scene-text/header-format", () => {
   const parse = (value: string) => decodeTaggedSceneReply(value, captured);
   const current = (raw: string) =>
     decodeTaggedSceneReply(raw, { ...captured, normalizedSceneHeaders: 2, orderedSceneBeats: 2 });
+  {
+    const opaque = "d751".repeat(16);
+    const id = "npc:" + opaque;
+    const seller = { characterId: id, name: "Vendor", doing: "At work" };
+    const activeScene = {
+      ...scene,
+      activeIds: [...scene.activeIds, id],
+      participants: [...scene.participants, seller],
+      contactGeneration: { ...scene.contactGeneration, actorIds: [...scene.contactGeneration!.actorIds!, id] },
+    };
+    const options = {
+      ...captured,
+      normalizedSceneHeaders: 2,
+      orderedSceneBeats: 2,
+      source: { scene: activeScene },
+      npcSpeakerNames: { [id]: "Emil" },
+    };
+    const line = (speaker: string) => "[" + speaker + ']: {"words":"The label says name=Emil."}';
+    const decode = (speaker: string, data = options) => decodeTaggedSceneReply(line(speaker), data as typeof captured);
+    const saved = decode(id);
+    assert(saved.value);
+    for (const speaker of ["Emil", "name=" + opaque, "id=" + id, "name=Emil"]) assert.deepEqual(decode(speaker), saved);
+    assert.equal(decode("name=" + opaque.slice(1)).issue, "unknown_speaker");
+    for (const display of ["Emil", "Emil Rye"]) {
+      const actions = {
+        ...options,
+        npcSpeakerNames: { [id]: display },
+        sceneSpeechActions: [{ kind: "follow", actorId: id, agrees: true }],
+      };
+      const qualified = (header: string) =>
+        decodeTaggedSceneReply(header + ': {"words":"Count me in."}', actions as typeof captured);
+      const separate = qualified("[" + id + "] [follow 1]");
+      assert(separate.value, separate.issue);
+      assert.deepEqual(qualified("[" + display + " follow 1]"), separate);
+      assert.deepEqual(qualified("[" + display + " whisper player]"), qualified("[" + id + "] [whisper player]"));
+    }
+    const collision = {
+      ...options,
+      source: {
+        scene: {
+          ...activeScene,
+          participants: [...activeScene.participants, { ...seller, characterId: "offstage", name: opaque }],
+        },
+      },
+    };
+    assert.equal(decode("name=" + opaque, collision).issue, "unknown_speaker");
+    const otherEmil = {
+      ...options,
+      source: {
+        scene: {
+          ...activeScene,
+          participants: [...activeScene.participants, { ...seller, characterId: "offstage", name: "Emil" }],
+        },
+      },
+    };
+    assert.equal(decode("Emil", otherEmil).issue, "unknown_speaker");
+    assert.deepEqual(decode(id, otherEmil), saved);
+    const absent = {
+      ...options,
+      source: {
+        scene: {
+          ...activeScene,
+          contactGeneration: { ...activeScene.contactGeneration, actorIds: scene.contactGeneration!.actorIds! },
+        },
+      },
+    };
+    assert.equal(decode("name=" + opaque, absent).issue, "unknown_speaker");
+  }
   for (const [tag, body] of [
     ["follow 1", '{"words":"Count me in."}'],
     ["follow 1 gesture", "Lane reaches for a coat."],

@@ -300,7 +300,10 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
                 !zone.closed && zone.accessView?.decision.allowed === true && zone.accessView.reachable !== false,
               status: zoneAccessLabel(zone, venue, true),
               canTrespass: !!zone.accessView?.canTrespass,
-              companions: zone.accessView?.companions,
+              companions: zone.accessView?.companions?.map((person) => ({
+                ...person,
+                name: room.participants.find((p) => p.characterId === person.id)?.name ?? person.name,
+              })),
               automaticReactions: snapshot.settings.spontaneousEvents,
             }));
           })()}

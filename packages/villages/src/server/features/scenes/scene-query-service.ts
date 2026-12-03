@@ -311,23 +311,24 @@ export function createSceneQueryService({ readSession, readVillageState, village
       string,
       ReturnType<typeof import("../../domain/rules/scene-attendance.js").captureSceneAttendance>
     >();
+    const publicName = (id: string, previous: string) => {
+      const label = labels.get(id);
+      return label ? (Number.isFinite(label.from) ? label.name : label.role) : previous;
+    };
+    const authority = publicSceneAuthority(
+      scene,
+      describeSceneReplyValidation,
+      world && villageWorldScope(world) === owner.scope
+        ? visits.filter((event) => usableSceneVisit(world, scene, event, visitTime, attendance))
+        : [],
+    );
     return {
-      ...publicSceneAuthority(
-        scene,
-        describeSceneReplyValidation,
-        world && villageWorldScope(world) === owner.scope
-          ? visits.filter((event) => usableSceneVisit(world, scene, event, visitTime, attendance))
-          : [],
-      ),
+      ...authority,
+      movementCompanions: authority.movementCompanions.map((p) => ({ ...p, name: publicName(p.id, p.name) })),
       ...(active ? { liveReplyId: reply.id } : {}),
       lines: active ? currentLines : lines,
       playback,
-      participants: labels.size
-        ? people.map((person) => {
-            const label = labels.get(person.characterId);
-            return label ? { ...person, name: Number.isFinite(label.from) ? label.name : label.role } : person;
-          })
-        : people,
+      participants: people.map((p) => ({ ...p, name: publicName(p.characterId, p.name) })),
       operation: operationSummary(scene.operation),
       ...(retryStart ? { retryStart } : {}),
     };

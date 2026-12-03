@@ -15,7 +15,7 @@ import {
 } from "./narration-contract.js";
 import { nativeCommand } from "./narration-command-contract.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
-import { nestedSceneEnvelope, sceneQualifier, sceneReplyLines } from "./scene-reply-lines.js";
+import { nestedSceneEnvelope, isSceneQualifier, sceneQualifier, sceneReplyLines } from "./scene-reply-lines.js";
 import { MODEL_JSON_MAX_CHARACTERS, modelJsonWithinBounds } from "./json-reply.js";
 import { bindSceneSourcePositions } from "./narration-sources.js";
 import { isPlayerVisitInvitation, numberedVisitCommand } from "./scene-visit-speech.js";
@@ -135,6 +135,97 @@ function plainNarration(
   };
 }
 
+export function sceneSpeakerDirectory(
+  scene: NarrationReadset["source"]["scene"],
+  names: NarrationReadset["npcSpeakerNames"],
+  candidates: readonly Pick<NarrationReadset["npcCandidates"][number], "npc">[],
+  aliasKey: (s: string) => string = npcNameKey,
+  requireUniqueIdentity = true,
+) {
+  const speakers = new Set(scene.contactGeneration?.actorIds ?? scene.activeIds);
+  const aliases = new Map<string, { id: string; name?: string; identity: string }>();
+  const ambiguous = new Set<string>();
+  // An unavailable person's full name can shadow a shorthand without authorizing them to speak.
+  const identities = [
+    ...scene.participants.map((p) => [p.characterId, p.name]),
+    ...(scene.sceneAttendance?.occupants ?? []).map((p) => [p.characterId, p.name]),
+    ...Object.entries(names ?? {}),
+    ...candidates.flatMap(({ npc }) => [
+      [npc.id, npc.name],
+      [npc.id, npc.label],
+    ]),
+  ];
+  const capturedIdentities = new Map<string, Set<string>>();
+  for (const [id, label] of identities) {
+    for (const value of [id, label]) {
+      const key = aliasKey(value);
+      const owners = capturedIdentities.get(key) ?? new Set<string>();
+      owners.add(id);
+      capturedIdentities.set(key, owners);
+    }
+  }
+  const belongsOnlyTo = (value: string, id: string) => {
+    const owners = capturedIdentities.get(aliasKey(value));
+    return !owners || (owners.size === 1 && owners.has(id));
+  };
+  const addAlias = (label: string, id: string, name?: string, identity = id) => {
+    const key = aliasKey(label);
+    const previous = aliases.get(key);
+    if (!key || (previous && previous.id !== id)) ambiguous.add(key);
+    else if (!previous || name) aliases.set(key, { id, name, identity });
+  };
+  for (const { characterId, name } of scene.participants) {
+    if (!speakers.has(characterId)) continue;
+    addAlias(name, characterId);
+    const npcName = names?.[characterId];
+    if (npcName) addAlias(npcName, characterId, npcName);
+  }
+  const resolveAlias = (alias: string) => {
+    const key = aliasKey(alias);
+    const match = aliases.get(key);
+    return match && !ambiguous.has(key) && (!requireUniqueIdentity || belongsOnlyTo(alias, match.identity))
+      ? match
+      : undefined;
+  };
+  const preferred = (id: string, display: string | undefined) => {
+    if (
+      !display ||
+      display.length >= id.length ||
+      !/^[\p{L}][\p{L}\p{M}'’ -]*$/u.test(display) ||
+      controlPrefix.test(display) ||
+      namedActionPrefix.test(display) ||
+      /^(?:beat|proposals?|return|enter|remember|narration|player)(?: |$)/iu.test(display)
+    )
+      return id;
+    return resolveAlias(display)?.id === id ? display : id;
+  };
+  // Attribute syntax is confined to a bracketed speaker header. A full opaque payload
+  // can identify its captured NPC only if no other captured identity claims that value.
+  const attributed = (token: string) => {
+    if (speakers.has(token) || capturedIdentities.has(aliasKey(token)) || aliases.has(aliasKey(token))) return token;
+    const match = /^(?:name|id)\s*=\s*(.+)$/iu.exec(token);
+    if (!match) return token;
+    const value = match[1].trim();
+    const identity = (ref: string) => (speakers.has(ref) ? { id: ref, identity: ref } : resolveAlias(ref));
+    const exact = identity(value);
+    const opaque = /^[0-9a-f]{64}$/u.test(value) ? identity("npc:" + value) : undefined;
+    if (exact && opaque && exact.identity !== opaque.identity) return token;
+    const resolved = exact ?? opaque;
+    return resolved && belongsOnlyTo(value, resolved.identity) ? resolved.id : token;
+  };
+  return {
+    speakers,
+    aliases,
+    ambiguous,
+    capturedIdentities,
+    addAlias,
+    resolveAlias,
+    preferred,
+    attributed,
+    belongsOnlyTo,
+  };
+}
+
 /** Explicit controls and speaker labels never become untagged narration. */
 export function decodeTaggedSceneReply(
   content: string,
@@ -169,38 +260,14 @@ export function decodeTaggedSceneReply(
   const aliasKey = readset.explicitNpcIntroduction
     ? npcNameKey
     : (label: string) => label.normalize("NFKC").trim().toLowerCase();
-  const speakers = new Set(scene.contactGeneration?.actorIds ?? scene.activeIds);
-  const aliases = new Map<string, { id: string; name?: string }>();
-  const ambiguous = new Set<string>();
-  // An unavailable person's full name can shadow a shorthand without authorizing them to speak.
-  const capturedIdentities = new Set(
-    [
-      ...[...scene.participants, ...(scene.sceneAttendance?.occupants ?? [])].flatMap((person) => [
-        person.characterId,
-        person.name,
-      ]),
-      ...Object.entries(readset.npcSpeakerNames ?? {}).flat(),
-      ...readset.npcCandidates.flatMap(({ npc }) => [npc.id, npc.name, npc.label]),
-    ]
-      .filter((name): name is string => !!name)
-      .map(aliasKey),
-  );
-  const addAlias = (label: string, id: string, name?: string) => {
-    const key = aliasKey(label);
-    const previous = aliases.get(key);
-    if (!key || (previous && previous.id !== id)) ambiguous.add(key);
-    else if (!previous || name) aliases.set(key, { id, name });
-  };
-  for (const { characterId, name } of scene.participants) {
-    if (!speakers.has(characterId)) continue;
-    addAlias(name, characterId);
-    const npcName = readset.npcSpeakerNames?.[characterId];
-    if (npcName) addAlias(npcName, characterId, npcName);
-  }
-  const resolveAlias = (alias: string) => {
-    const key = aliasKey(alias);
-    return ambiguous.has(key) ? undefined : aliases.get(key);
-  };
+  const { speakers, aliases, ambiguous, capturedIdentities, addAlias, resolveAlias, attributed, belongsOnlyTo } =
+    sceneSpeakerDirectory(
+      scene,
+      readset.npcSpeakerNames,
+      readset.npcCandidates,
+      aliasKey,
+      readset.normalizedSceneHeaders === 2,
+    );
   const isArrivalHeader = (label: string) =>
     !!readset.sceneArrivals &&
     /^enter(?:\s|:|\]|$)/iu.test(label) &&
@@ -279,11 +346,13 @@ export function decodeTaggedSceneReply(
     if (candidate && !newcomers.has(candidate.id)) newcomers.set(candidate.id, id);
     if (readset.groundedEntrance) arrivalZones.set(id, positionAtBeat("player"));
     if (!readset.npcSpeakerNames) return;
+    addAlias(effect.localKey, effect.localKey, undefined, candidate?.id);
+    if (candidate) addAlias(candidate.id, effect.localKey, undefined, candidate.id);
     const label = candidate?.label ?? effect.label;
     const name = candidate?.name ?? effect.name;
-    if (typeof label === "string") addAlias(label, effect.localKey);
+    if (typeof label === "string") addAlias(label, effect.localKey, undefined, candidate?.id);
     if (typeof name === "string") {
-      addAlias(name, effect.localKey, name);
+      addAlias(name, effect.localKey, name, candidate?.id);
       knownNames.set(effect.localKey, name);
       if (candidate) knownNames.set(candidate.id, name);
     }
@@ -313,23 +382,34 @@ export function decodeTaggedSceneReply(
         ? line.replace(/^(\[enter [1-9]\d?\])[ \t]+(?=[^\s\[:])/iu, "$1: ")
         : line;
     const taggedHeader = /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(headerLine);
+    if (readset.normalizedSceneHeaders === 2 && taggedHeader?.[2]) {
+      const marked = taggedHeader[2].startsWith("!");
+      const token = marked ? taggedHeader[2].slice(1) : taggedHeader[2];
+      taggedHeader[2] = (marked ? "!" : "") + attributed(token);
+    }
     // A known actor and a qualifier may share brackets. The usual qualifier and authority checks still run.
     if (readset.normalizedSceneHeaders === 2 && taggedHeader?.[2]) {
       const label = taggedHeader[2];
       const fullActor = label.startsWith("!") ? label.slice(1) : label;
-      const combined = /^(!?)(\S+)[ \t]+(.+)$/u.exec(label);
       if (
-        combined &&
-        speakers.has(combined[2]) &&
         !speakers.has(fullActor) &&
         !capturedIdentities.has(aliasKey(fullActor)) &&
         !aliases.has(aliasKey(fullActor)) &&
         !ambiguous.has(aliasKey(fullActor)) &&
-        !reservedControl(label) &&
-        !/^(?:return|proposal|proposals|scene|actors|enter)$/iu.test(combined[2])
+        !reservedControl(label)
       ) {
-        taggedHeader[2] = combined[1] + combined[2];
-        taggedHeader[3] = sceneQualifier(combined[3]) + taggedHeader[3];
+        // Prefer a complete captured name, including spaces, before a real qualifier.
+        for (const boundary of [...fullActor.slice(0, 161).matchAll(/[ \t]+/gu)].reverse()) {
+          const actor = fullActor.slice(0, boundary.index);
+          const qualifier = fullActor.slice(boundary.index).trimStart();
+          if (!isSceneQualifier(qualifier) || /^(?:return|proposal|proposals|scene|actors|enter)$/iu.test(actor))
+            continue;
+          const who = speakers.has(actor) ? actor : resolveAlias(actor)?.id;
+          if (!who || !speakers.has(who) || !belongsOnlyTo(actor, who)) continue;
+          taggedHeader[2] = (label.startsWith("!") ? "!" : "") + who;
+          taggedHeader[3] = sceneQualifier(qualifier) + taggedHeader[3];
+          break;
+        }
       }
     }
     let proposalAnswer: { number: number; answer: ProposalAnswer } | undefined;

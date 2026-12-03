@@ -7,6 +7,9 @@ const decisionWord = /^(enter|return|follow|grant-entry|action)\s+(\S.*)$/iu;
 const metaWord =
   /^(actors|scene|whisper|to|shout|aside|work|appointment|agenda|introduce|remember|farewell|encounter|name)(?:\s+(.+))?$/iu;
 
+export const isSceneQualifier = (value: string) =>
+  metaWord.test(value) || decisionWord.test(value) || /^trip\s+[1-9]\d*$/iu.test(value);
+
 export function sceneQualifier(raw: string, preserveActorId = false) {
   const tag = raw.trim();
   const parts = metaWord.exec(tag);

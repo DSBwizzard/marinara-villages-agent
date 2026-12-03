@@ -238,6 +238,20 @@ await runCase("npc-admission/tagged-turn", () => {
     };
     assert(captured.npcCandidates.some((row) => row.npc.id === id && row.met));
     const entrance = { ...captured, groundedEntrance: true as const };
+    const modern = {
+      ...entrance,
+      normalizedSceneHeaders: 2 as const,
+      orderedSceneBeats: 2 as const,
+      decisionBeats: true as const,
+    };
+    const arrival = "[return " + id + "]: The host comes through the door.\n";
+    const words = ' [whisper player]: {"words":"Good morning."}';
+    const reference = decodeTaggedSceneReply(arrival + "[" + f.existing.name + "]" + words, modern);
+    assert(reference.value, reference.issue);
+    for (const spelling of ["name=" + f.existing.name, "id=" + id]) {
+      assert.deepEqual(decodeTaggedSceneReply(arrival + "[" + spelling + "]" + words, modern), reference);
+      assert.equal(decodeTaggedSceneReply("[" + spelling + "]" + words, modern).value, null);
+    }
     assert.equal(decodeTaggedSceneReply(`[return ${id}]: Someone calls to [npc:private].`, entrance).value, null);
     assert.deepEqual(
       (

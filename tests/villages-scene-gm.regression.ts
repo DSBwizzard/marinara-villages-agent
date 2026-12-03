@@ -416,7 +416,10 @@ await runCase("packaged-scene/first-contact", async () => {
     if (calls === 1) return { content: '[mara]: {"words":"I will."}', finishReason: "stop" };
     if (calls === 3) {
       assert(messages.some(({ content }) => content.includes("Met by player.")));
-      return { content: '[Vendor]: {"words":"The small bunch."}', finishReason: "stop" };
+      assert(reminder.includes("Speech headers here:") && reminder.includes("[Emil]:"));
+      const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
+      const seller = Object.values(world.worldPlaces.npcs).find((npc) => npc.name === "Emil")!;
+      return { content: "[name=" + seller.id.slice(4) + ']: {"words":"The small bunch."}', finishReason: "stop" };
     }
     assert(messages.some(({ content }) => content.includes("In player-facing narration you may name an NPC")));
     assert(reminder.includes("N is the first numbered utterance addressed to them"));
