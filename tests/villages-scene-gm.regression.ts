@@ -275,6 +275,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
 await runCase("packaged-scene/narration-and-speech", async () => {
   const host = await packagedSceneServer();
   const action = "Mara sets her cup down and lowers her voice.";
+  const ambient = "She turns the cup once on its saucer.";
   const speech = "I read “Please wait here” on the sign.";
   const whisper = "I think someone is waiting.";
   const thought = "*I wonder if I should leave.*";
@@ -288,6 +289,7 @@ await runCase("packaged-scene/narration-and-speech", async () => {
       content: [
         `Narration [actors mara]: ${action}`,
         "[mara]: " + JSON.stringify({ words: speech }),
+        ambient,
         "[mara] [whisper player]: " + JSON.stringify({ words: whisper }),
         '[keep]: {"for":["unadmitted"],"class":"information","text":"An invalid optional update."}',
       ].join("\n"),
@@ -313,6 +315,7 @@ await runCase("packaged-scene/narration-and-speech", async () => {
     const expected = [
       ["narration", "__venue_scene__", action],
       ["dialogue", "mara", speech],
+      ["narration", "__venue_scene__", ambient],
       ["whisper", "mara", whisper],
     ];
     const turn = host.scene().submissions.at(-1)!;
@@ -325,13 +328,19 @@ await runCase("packaged-scene/narration-and-speech", async () => {
       expected,
     );
     assert.deepEqual(
-      episode.segments.slice(1).map(({ zoneId, heardBy }) => [zoneId, heardBy]),
+      episode.segments.filter((line) => line.kind !== "narration").map(({ zoneId, heardBy }) => [zoneId, heardBy]),
       [
         ["common", ["mara", "player"]],
         ["common", ["mara", "player"]],
       ],
     );
     assert.deepEqual(episode.commandReceipts, []);
+    assert.equal(episode.segments[0].performedBy, "mara");
+    const anonymous = episode.segments[2];
+    assert.equal(anonymous.performedBy, undefined);
+    const sight = episode.grounding.find((row) => row.unitId === anonymous.id && row.kind === "observation")!;
+    assert(sight && !sight.actorId);
+    assert.deepEqual(sight.perceptions.map((p) => p.actorId).sort(), ["mara", "player"]);
     const recall = actorEpisodeView(episode, world.continuity, continuityActor(world, "mara")!, world.episodes)!;
     assert.deepEqual(recall.input, []);
     assert.deepEqual(
@@ -339,6 +348,7 @@ await runCase("packaged-scene/narration-and-speech", async () => {
       [
         ["sight", action],
         ["words", speech],
+        ["sight", ambient],
         ["words", whisper],
       ],
     );

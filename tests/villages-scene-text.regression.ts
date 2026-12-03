@@ -866,6 +866,36 @@ await runCase("scene-text/declared-words", () => {
     ].map((words) => JSON.stringify({ words })),
   ])
     assert.equal(parse("[reserved]: " + invalid).value, null, invalid);
+  const spoken = '[reserved]: {"words":"Here you go."}';
+  const reply = '[outgoing]: {"words":"Thanks."}';
+  const action = "He takes the parcel.";
+  const addressed = parse('[reserved] [to outgoing]: {"words":"Catch."}\n' + action);
+  assert(addressed.value, addressed.issue);
+  for (const gap of ["\n", "\n\n"]) {
+    const result = parse([spoken, action, reply, '[keep]: {"for":["reserved"],"source":[{"segment":2}]}'].join(gap));
+    assert(result.value, result.issue);
+    const decoded = readNarrationReply(result.value, actors);
+    assert.deepEqual(
+      decoded.segments.map(({ kind, text }) => [kind, text]),
+      [
+        ["dialogue", "Here you go."],
+        ["narration", action],
+        ["dialogue", "Thanks."],
+      ],
+    );
+    const ambient = decoded.segments[1];
+    assert(ambient.kind === "narration" && !ambient.actors && ambient.afterSpeech === decoded.segments[0].id);
+    assert.deepEqual((result.value.keep as { source: unknown }[])[0].source, [{ segment: decoded.segments[2].id }]);
+  }
+  for (const raw of [
+    spoken + "\n" + "She says “yes”.",
+    spoken + "\n" + action + "\n" + "She says “yes”.",
+    '[reserved] [whisper outgoing]: {"words":"A secret."}\n' + action,
+    spoken + "\n[cue]: {}\n" + action,
+    '[!reserved]: {"words":"Come in."}\n' + action,
+    spoken + '\n[keep]: {"text":"unfinished"\n' + action,
+  ])
+    assert.equal(parse(raw).value, null, raw);
   for (const grouped of [false, true]) {
     const playback = (withHidden: boolean) => {
       const raw = [

@@ -3,7 +3,7 @@ import type { VillageState } from "../models/world.js";
 import { continuityActor } from "./continuity-actors.js";
 import { continuityHolderKey, continuitySourceUnit, protectContinuity } from "./continuity.js";
 import { sceneInputLineId } from "./scene-input.js";
-import { episodeSpeechEvidence, witnessedNpcArrivals } from "./episode-sources.js";
+import { episodeSpeechEvidence } from "./episode-sources.js";
 import { badRequest, notFound } from "./errors.js";
 import { memoryHash } from "./memory-integrity.js";
 import { addRepairMemory } from "./repair-memory.js";
@@ -27,18 +27,17 @@ function playerUtterances(episode: AcceptedEpisode) {
 }
 
 function witnessedLines(episode: AcceptedEpisode) {
-  const arrivals = witnessedNpcArrivals(episode);
   return [
     ...episode.segments.flatMap((line) => {
       const { id, name, content } = line;
       const speech = episodeSpeechEvidence(episode, id);
       const sources = speech
         ? [speech]
-        : line.kind === "narration" && line.performedBy && !line.contactHidden
+        : line.kind === "narration" && !line.contactHidden
           ? episode.grounding.filter(
               (row) => row.kind === "observation" && row.unitId === id && row.fingerprint === memoryHash(line),
             )
-          : arrivals.filter(({ source }) => source.unitId === id).map(({ source }) => source);
+          : [];
       const witnesses = sources.flatMap((row) =>
         row.perceptions
           .filter((p) => p.channel === (speech ? "words" : "sight") && p.text === content)

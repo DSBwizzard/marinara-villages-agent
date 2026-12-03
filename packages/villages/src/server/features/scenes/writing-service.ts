@@ -1007,12 +1007,12 @@ export function createSceneWriting({
           ? `Start the farewell with [${PROFESSOR_MARI_ID}] [farewell]: {"words":"<her farewell>"}. The game inserts the tutorial before that line. Give only Mari’s ordinary speech and optional arrival narration or cues.`
           : tagged
             ? (groundedEntrance
-                ? "Use a header for each spoken or visible part. Narration [scene]: describes observable surroundings. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
-                : "Plain prose is enough for narration alone. Use Narration: for narration mixed with speech or effects. ") +
+                ? "Label speech and attributed actions. Narration [scene]: describes observable surroundings. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
+                : "Plain prose can stand alone or follow local public speech as visible narration. ") +
               (visibleSpeakers.length
                 ? "Speech headers here: " + visibleSpeakers.map((id) => `[${speechHeader(id)}]:`).join(", ") + ". "
                 : "") +
-              'After every speech header, including a decision spoken aloud, write {"words":"<only the words actually heard>"}. Keep the existing terms and line fields for Agenda, Work and appointment records. Group related parts with [beat]. The player supplies their own speech. Use Narration [actors id]: for an act the player sees, including the outcome of a player attempt. Before any crossing, eligible actors are ' +
+              'After every speech header, including a decision spoken aloud, write {"words":"<only the words actually heard>"}. Keep the existing terms and line fields for Agenda, Work and appointment records. Group related parts with [beat]. The player supplies their own speech. When it matters who acted, use Narration [actors id]: for the visible result, including a player attempt. Before any crossing, eligible actors are ' +
               JSON.stringify(["player", ...visibleSpeakers]) +
               ". " +
               (adjacentSpeakers.length
