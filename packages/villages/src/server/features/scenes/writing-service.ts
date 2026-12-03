@@ -391,7 +391,7 @@ export function createSceneWriting({
     const requestedMemory = context.requestedMemory;
     const memoryResident = JSON.stringify(requestedMemory?.recipientId ?? "resident-id");
     const memoryKeep = `{"id":"remember-fact","for":[${memoryResident}],"class":"information","text":"Player said: <exact submitted words>","source":[{"input":"<exact submitted words>","ground":{"kind":"spoken","delivery":"whisper","targetId":${memoryResident},"to":[${memoryResident}],"at":"start"}}]}`;
-    const npcIntroduction = !context.codeRequestedMemory && !scene.visitorIntroduction;
+    const npcIntroduction = !context.codeRequestedMemory && !scene.visitorIntroduction && !spontaneousOpening;
     const scheduledCast = village.villagers.some(
       (resident) => resident.agenda && selectedIds.includes(resident.characterId),
     );
@@ -431,11 +431,13 @@ export function createSceneWriting({
     const agendaDestinations = agendaVenues.flatMap(({ name, zones }) => zones.map((zone) => [name, zone.name]));
     const agendaContext = "agenda-context";
     const location = sceneLocationContext(scene, venue, selectedIds, activities, authority);
-    const otherPeople = worldCharacterReferences(village, {
-      placeId: scene.placeId,
-      mapId: venue.presentation.mapId,
-      query: `${venue.name}\n${input}`,
-    }).filter((person) => !selectedIds.includes(person.id));
+    const otherPeople = spontaneousOpening
+      ? []
+      : worldCharacterReferences(village, {
+          placeId: scene.placeId,
+          mapId: venue.presentation.mapId,
+          query: `${venue.name}\n${input}`,
+        }).filter((person) => !selectedIds.includes(person.id));
     const playerZone = location.player.zone;
     const speakers = selectedIds.filter((id) => id !== "player");
     const visibleSpeakers = speakers.filter((id) => contactPosition(scene, id) === scene.zoneId);
@@ -454,7 +456,8 @@ export function createSceneWriting({
     const attendanceDirection =
       "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use current positions for each beat. " +
       (!nativeCommands && !speakers.length
-        ? "No established speaker is present. Ground arrivals in the current place and input. "
+        ? "No established speaker is present. " +
+          (spontaneousOpening ? "" : "Ground arrivals in the current place and input. ")
         : "");
     const openOffers = context.parts.flatMap(({ openOffer, block }) =>
       openOffer && block.evidenceId ? [block.evidenceId] : [],
@@ -519,12 +522,12 @@ export function createSceneWriting({
               "Elapsed time does not establish that the player was absent or what happened in the interval. " +
               "Do not explain the Visitor topic, ask the player a question, reveal GM-only context or unseen details, invent Village history, repeat a stock joke, end the Scene, move anyone, or propose lasting changes. " +
               "Do not supply the player's actions, thoughts or speech."
-            : scene.visitEvent
-              ? `Begin a new moment rooted in the current time, Zone and observable circumstances. ${
-                  scene.visitEvent === "place"
-                    ? "Let a plausible local development give the player something to notice or react to. The place can initiate this even when nobody is present."
-                    : "Let a present resident initiate from their own activity, desire or commitment, or let an observable local development draw the player's attention."
-                } Show one brief beat. Respect current attendance and hearing. The player chooses whether to engage. Keep any lasting result subject to ordinary evidence and native authority.`
+            : spontaneousOpening
+              ? "Write one brief, self-contained event that gives the player something concrete to react to now. " +
+                "A present character can act from their own activity, desire or commitment. An observable local development can happen even if the Zone is empty. " +
+                "Use the supplied time, place and circumstances. Use only present characters with supplied IDs. Give the person or event a clear introduction before referring back to them. " +
+                "Skip scenery recaps and invented passersby. If there is no worthwhile event here, reply with exactly [quiet]. " +
+                "Respect current attendance and hearing. The player chooses whether to engage. Keep any lasting result subject to ordinary evidence and native authority."
               : "Open the Scene from established presence and give the player a natural opening. The player supplies any voluntary action or speech. Agenda entries and existing offers are context. Do not echo them as keeps. Keep tentative invitations in dialogue. Link a definite decision to its eligible action."
           : mode === "leave"
             ? "Respond to the submitted departure from the current Zone and close when it is complete. End before the player arrives anywhere else. Any goodbye from the player comes from their submission."
@@ -911,6 +914,7 @@ export function createSceneWriting({
           : {}),
         ...(!nativeCommands ? { retryEpisodeRevision: authority.episodes.revision } : {}),
         ...(freshReply || taggedReply ? { strictSceneReply: true as const } : {}),
+        ...(spontaneousOpening ? { spontaneousOpening: true as const } : {}),
         ...(taggedReply
           ? {
               taggedSceneReply: true as const,
@@ -1052,6 +1056,15 @@ export function createSceneWriting({
         tagged && ["stop", "end_turn"].includes(completion.finishReason ?? "")
           ? decodeTaggedSceneReply(completion.content ?? "", request.readset)
           : undefined;
+      if (
+        mode === "greet" &&
+        request.readset.spontaneousOpening &&
+        taggedReply &&
+        (completion.content?.trim() === "[quiet]" ||
+          taggedReply.issue === "unknown_speaker" ||
+          taggedReply.issue === "invalid_dialogue_tag")
+      )
+        return { quiet: true as const, readset: request.readset };
       const parsed = tagged
         ? {
             value: taggedReply?.value ?? null,
@@ -1242,4 +1255,4 @@ export function createSceneWriting({
   return { prepareVenueTurnMessages, generate };
 }
 export type SceneWriting = ReturnType<typeof createSceneWriting>;
-export type SceneReply = Awaited<ReturnType<SceneWriting["generate"]>>;
+export type SceneReply = Extract<Awaited<ReturnType<SceneWriting["generate"]>>, { raw: Record<string, unknown> }>;

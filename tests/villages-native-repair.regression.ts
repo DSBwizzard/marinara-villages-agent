@@ -1513,6 +1513,11 @@ await runCase("native-repair/physical-environment", async () => {
     await f.api.apply(review.id, review.token);
   };
   const venue = (await f.read()).venues[0]!;
+  const lastZone = venue.zones!.find((zone) => zone.kind !== "exterior")!;
+  await assert.rejects(
+    apply(repairId("archive-zone", venue.id, lastZone.id), "remove-last", {}, "archive"),
+    /unavailable/,
+  );
   await apply(
     repairId("new-zone", venue.id),
     "add-zone",

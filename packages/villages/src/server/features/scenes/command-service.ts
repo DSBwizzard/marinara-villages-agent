@@ -64,17 +64,9 @@ import { narrationBlocker } from "../../domain/rules/scene-submissions.js";
 import { sceneTravelOffer, sceneTurnNotices } from "../../domain/rules/scene-public.js";
 import { visibleSceneNotices } from "../../domain/rules/narration-notices.js";
 import { zoneEventScene } from "../../domain/rules/zone-events.js";
-import { activeNarrativeConditions } from "../../domain/rules/narrative-environment.js";
+import { environmentObservations } from "../../domain/rules/narrative-environment.js";
 
 const VISIT_ROLL_COOLDOWN = 5 * 60_000;
-function visitEventHere(state: VillageState, placeId: string, zoneId: string, occupants: number, at: string) {
-  return (
-    occupants > 0 ||
-    activeNarrativeConditions(state.narrative, at).some(
-      (condition) => condition.venueId === placeId && condition.zoneId === zoneId,
-    )
-  );
-}
 
 export interface SceneCommandPorts {
   activityChanged?(): void;
@@ -247,7 +239,7 @@ export function createSceneCommands({
       );
       assertVenueOwnership();
       signal?.throwIfAborted();
-      await changeSession(scene.id, (saved) => {
+      const recorded = await changeSession(scene.id, (saved) => {
         assertVenueOwnership(saved);
         signal?.throwIfAborted();
         const existing = saved.submissions.find((turn) => turn.id === input.submissionId);
@@ -258,6 +250,11 @@ export function createSceneCommands({
         }
         if (saved.sceneRevision !== generated.readset.sceneRevision)
           throw conflict("The Scene changed before the reply could be saved.");
+        if (!("raw" in generated)) {
+          saved.status = "active";
+          delete saved.visitEvent;
+          return;
+        }
         saved.submissions.push({
           id: input.submissionId,
           message: input.message,
@@ -278,6 +275,7 @@ export function createSceneCommands({
           activeIdsAtTurn: [...generated.readset.source.scene.activeIds],
         });
       });
+      if (!("raw" in generated)) return recorded;
     }
     await processSavedExchange(scene.id, input.submissionId, false);
     const published = await readSession(scene.id),
@@ -528,9 +526,9 @@ export function createSceneCommands({
       }
       visitEvent =
         session.visitEvent === "waiting" && state.spontaneousEvents && !session.submissions.length
-          ? visitEventHere(state, venue.id, zone.id, people.length, accessAt.toISOString())
-            ? "opening"
-            : "waiting"
+          ? zone.kind === "exterior"
+            ? "waiting"
+            : "opening"
           : undefined;
     });
     if (
@@ -1012,6 +1010,8 @@ export function createSceneCommands({
     const authoredOpening = introduction || gathering || !!discovery || hasAssociatedNpc(village, placeId);
     let visitEvent: VenueScene["visitEvent"];
     if (!travel && !authoredOpening && village.spontaneousEvents) {
+      const entrance = zone.kind === "exterior";
+      const canMove = place.zones?.some((candidate) => candidate.kind !== "exterior");
       const at = Date.parse(sceneAttendance.capturedAt);
       let roll: ReturnType<typeof rollVisitEvent> | undefined;
       await mutateVillageStateWithoutPlaces((state) => {
@@ -1025,11 +1025,15 @@ export function createSceneCommands({
           [placeId]: at,
         };
         roll ??= rollVisitEvent();
-        if (roll === "place") visitEvent = "place";
-        if (roll === "local")
-          visitEvent = visitEventHere(state, placeId, zone.id, participants.length, sceneAttendance.capturedAt)
-            ? "opening"
-            : "waiting";
+        if (
+          entrance &&
+          (roll === "place" ||
+            (roll === "local" &&
+              (participants.length ||
+                environmentObservations(state.narrative, sceneAttendance.capturedAt, placeId, zone.id).length)))
+        )
+          visitEvent = "place";
+        else if (roll === "local" && canMove) visitEvent = "waiting";
       });
     }
     const session: VenueScene = {
@@ -1053,7 +1057,7 @@ export function createSceneCommands({
       endedAt: "",
       lastActivityAt: villageNow().toISOString(),
       endReason: "",
-      status: !travel && (authoredOpening || visitEvent === "opening" || visitEvent === "place") ? "opening" : "active",
+      status: !travel && (authoredOpening || visitEvent === "place") ? "opening" : "active",
       // Pending entry cannot put the private cast into the playback index.
       participants: initialPermissionId ? [] : participants,
       sceneAttendance,
@@ -1204,16 +1208,11 @@ export function createSceneCommands({
       !Object.keys(session.operation?.attempts ?? {}).length
     ) {
       const village = await readVillageStateWithoutPlaces();
+      const lastMove = session.navigationReceipts?.at(-1);
       if (
         !village.spontaneousEvents ||
-        (session.visitEvent !== "place" &&
-          !visitEventHere(
-            village,
-            session.placeId,
-            requireSceneZoneId(session),
-            session.activeIds.length,
-            villageNow().toISOString(),
-          ))
+        (session.visitEvent === "opening" &&
+          (session.zoneId === "exterior" || (lastMove && lastMove.destinationZoneId !== session.zoneId)))
       )
         return changeSession(id, (saved) => {
           saved.status = "active";
