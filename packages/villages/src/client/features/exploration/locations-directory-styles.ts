@@ -51,7 +51,6 @@ export const LOCATIONS_DIRECTORY_STYLES = `
 @container village-desk (max-width:1000px){.${P}-locations-discover{flex-direction:column;align-items:stretch;gap:8px}}
 @container village-desk (max-width:700px){
  .${P}-locations-header{margin-bottom:10px}.${P}-locations-header .${P}-storybook-heading{font-size:32px}
- .${P}-locations-header .${P}-directory-flourish{display:none}
  .${P}-locations-map-filter{margin-bottom:12px}.${P}-locations-map-filter select{font-size:16px;min-height:40px}
  .${P}-locations-filters{gap:2px;margin-bottom:14px}.${P}-locations-filters button{flex-wrap:wrap;column-gap:6px;padding:6px 3px;font-size:15px;line-height:1.2}
  .${P}-locations-discover{padding:10px 12px;margin-bottom:16px;gap:6px;font-size:16px}
@@ -66,7 +65,7 @@ export const LOCATIONS_DIRECTORY_STYLES = `
 .${P}-locations-phone-header{display:flex;align-items:center;gap:8px;flex:none;min-height:56px;padding:6px 12px;background:var(--explore-chrome,var(--popover));border-bottom:1px solid var(--border)}
 .${P}-locations-phone-header h1{flex:1;min-width:0;margin:0;font:600 clamp(20px,6cqw,26px)/1.2 var(--menu-font,Georgia,serif);overflow-wrap:anywhere}
 .${P}-locations-directory[data-view="venues"] .${P}-locations-phone-header{background:color-mix(in srgb,var(--menu-mobile-rail,#4e3044b0),transparent 25%)}
-.${P}-locations-phone-header .${P}-storybook-heading{font-size:clamp(23px,6.8cqw,30px);gap:8px}
+.${P}-locations-phone-header .${P}-storybook-heading{font-size:clamp(23px,6.8cqw,30px)}
 .${P}-locations-phone-header button,.${P}-locations-links button,.${P}-locations-directory .${P}-locations-scene-return{border:1px solid var(--border);border-radius:6px;background:var(--popover);font:inherit;color:inherit;padding:5px 10px}
 .${P}-locations-phone-header .${P}-locations-back{flex:none;width:44px;border:0;background:transparent;padding:0}
 .${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-group{margin:0 0 12px}
