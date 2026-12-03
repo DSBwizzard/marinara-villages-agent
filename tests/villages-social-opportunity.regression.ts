@@ -207,16 +207,7 @@ assert.equal(empty.returnCatchup?.batch?.status, "completed", "No grounded oppor
 discoverReturnBatch(empty, afterTwoHours, "duplicate-empty-return");
 assert.equal(empty.returnCatchup?.batch?.id, "empty-return", "Repeated discovery cannot duplicate an absence.");
 assert.equal(empty.returnCatchup?.history, undefined);
-const off = {
-  ...defaultVillageState(),
-  ...structuredClone(savedCapture.world),
-  setupAt: now.toISOString(),
-  backgroundPace: "off" as const,
-};
-recordReturnVisibility(off, now);
-discoverReturnBatch(off, afterTwoHours, "off-return");
-assert.equal(off.returnCatchup?.batch?.status, "completed", "Disabled activity creates no queued model work.");
-const boundedHistory = structuredClone(off);
+const boundedHistory = structuredClone(empty);
 for (let index = 1; index <= 23; index++) {
   const departure = new Date(now.getTime() + index * 2 * 3_600_000);
   recordReturnVisibility(boundedHistory, departure);

@@ -668,7 +668,6 @@ export function createWeeklyAgenda(ports: {
             ),
           ));
       return (
-        (coverage || input.weekActionId !== undefined || state.backgroundPace !== "off") &&
         !calendarReplay(state, now) &&
         (today < input.start ||
           (coverage && today <= input.end) ||

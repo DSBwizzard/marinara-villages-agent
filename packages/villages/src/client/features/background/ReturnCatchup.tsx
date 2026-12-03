@@ -193,21 +193,6 @@ export function ReturnCatchup({
       setBusy(false);
     }
   };
-  const recoverDeparture = async () => {
-    if (!batch) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      await request("/repair/catchup/departure", {
-        method: "POST",
-        body: JSON.stringify({ batchId: batch.id, operationId: createVillagesClientId() }),
-      });
-    } catch (cause) {
-      setError(requestNotice(cause, "catchup", messageFrom(cause, "Couldn’t recover the saved departure.")));
-    } finally {
-      setBusy(false);
-    }
-  };
   const retryAgenda = async () => {
     const { failure } = agenda ?? {};
     if (!failure) {
@@ -244,21 +229,21 @@ export function ReturnCatchup({
   const checking = returnCheck.returning || agenda === undefined;
   const activeBatch = batch && !["completed", "cancelled"].includes(batch.status);
   const modal = enabled && !recovery && (checking || !!activeBatch || waiting);
-  const reviewPaused = batch?.status === "failed" || batch?.issue === "pace";
+  const reviewPaused = batch?.status === "failed";
   const agendaWaiting = activeBatch && !agenda?.working && !agenda?.failure && !agenda?.automaticRetryReason;
   const agendaPaused = !!agenda?.failure || (!!agenda?.admissionPending && !agendaWaiting);
+  const recoveringDeparture = batch?.issue === "authority" && batch.status === "running";
+  const title = batch?.issue === "authority" && batch.status === "failed" ? "Catch-up blocked" : "Catching up...";
   const reviewMessage =
     batch?.issue === "authority"
-      ? "The saved departure needs recovery."
+      ? (batch.failureMessage ?? "Villages couldn’t recover the saved departure.")
       : batch?.issue === "review"
         ? "The saved catch-up evidence needs review."
-        : batch?.issue === "pace"
-          ? "Turn on Background Pace in General Preferences to resume catch-up."
-          : batch?.issue === "preparation"
-            ? "Couldn’t start catch-up."
-            : batch?.issue === "generation"
-              ? (batch.failureMessage ?? supportReason(batch.diagnostic) ?? "Couldn’t finish an activity request.")
-              : undefined;
+        : batch?.issue === "preparation"
+          ? "Couldn’t start catch-up."
+          : batch?.issue === "generation"
+            ? (batch.failureMessage ?? supportReason(batch.diagnostic) ?? "Couldn’t finish an activity request.")
+            : undefined;
   const plans = agenda ? (
     <>
       <strong>
@@ -422,7 +407,7 @@ export function ReturnCatchup({
         ) : null}
         {modal ? (
           <ModalDialog
-            title="Catching up..."
+            title={title}
             scope={host.current?.parentElement ?? undefined}
             onClose={() => void 0}
             dismissible={false}
@@ -431,7 +416,7 @@ export function ReturnCatchup({
             compact
             className="villages-catchup-card"
           >
-            <h2>Catching up...</h2>
+            <h2>{title}</h2>
             <ul className="villages-catchup-tasks" aria-label="Catch-up tasks">
               {settlingScene || returnCheck.returnProblem || (checking && !batch && !waiting) ? (
                 <TaskRow
@@ -494,36 +479,26 @@ export function ReturnCatchup({
                           <p className="villages-catchup-reason">{batch.automaticRetryReason}</p>
                         </div>
                       ) : null}
-                      {reviewMessage ? (
+                      {recoveringDeparture ? (
+                        <p role="status" className="villages-catchup-reason">
+                          Looking for a matching checkpoint…
+                        </p>
+                      ) : reviewMessage ? (
                         <div>
-                          <strong>Catch-up paused</strong>
-                          {batch.issue === "pace" ? (
-                            <p className="villages-catchup-reason">{reviewMessage}</p>
-                          ) : (
-                            <ErrorNotice
-                              action="catchup"
-                              diagnostic={batch.diagnostic}
-                              outcome={batch.savedWork ? "held" : undefined}
-                              message={reviewMessage}
-                              className="villages-catchup-reason"
-                            />
-                          )}
+                          {batch.issue === "authority" ? null : <strong>Catch-up paused</strong>}
+                          <ErrorNotice
+                            action="catchup"
+                            diagnostic={batch.diagnostic}
+                            outcome={batch.savedWork ? "held" : undefined}
+                            message={reviewMessage}
+                            className="villages-catchup-reason"
+                          />
                         </div>
                       ) : null}
                       {batch.issue === "generation" ? (
                         <p className="villages-catchup-reason">
                           Retry may make an additional model request and incur a cost.
                         </p>
-                      ) : null}
-                      {batch.issue === "authority" ? (
-                        <button
-                          className="villages-catchup-button"
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void recoverDeparture()}
-                        >
-                          Recover departure
-                        </button>
                       ) : null}
                       {batch.issue === "generation" || batch.issue === "preparation" ? (
                         <button
@@ -604,14 +579,16 @@ export function ReturnCatchup({
               ) : null}
             </ul>
             {error ? <ErrorNotice action="catchup" message={error} className="villages-catchup-reason" /> : null}
-            <div className="villages-catchup-actions">
-              <button className="villages-catchup-button" type="button" onClick={openConnections}>
-                Settings
-              </button>
-              <button className="villages-catchup-button" type="button" data-repair onClick={openRepair}>
-                REPAIR
-              </button>
-            </div>
+            {batch?.issue === "authority" ? null : (
+              <div className="villages-catchup-actions">
+                <button className="villages-catchup-button" type="button" onClick={openConnections}>
+                  Settings
+                </button>
+                <button className="villages-catchup-button" type="button" data-repair onClick={openRepair}>
+                  REPAIR
+                </button>
+              </div>
+            )}
           </ModalDialog>
         ) : null}
       </div>

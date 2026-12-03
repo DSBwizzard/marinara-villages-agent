@@ -231,7 +231,7 @@ export function createNarrative(ports: Ports) {
       return { quiet: false, development: readNarrativeDevelopment(result.development, input.grant) };
     },
     valid(state, input) {
-      if (input.version !== 2 || (!input.catchupBatchId && state.backgroundPace === "off")) return false;
+      if (input.version !== 2) return false;
       if (state.narrative?.receipts.some((row) => row.id === input.grant.id && row.rejected)) return false;
       const grant = input.grant as NarrativeAdmission;
       const claimed = state.narrative?.claims?.some((row) => row.id === grant.id);

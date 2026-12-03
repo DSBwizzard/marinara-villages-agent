@@ -264,7 +264,7 @@ export function createSceneRetry(ports: RetryPorts) {
       live.sceneRevision,
       undefined,
       async () => {
-        publication = await ports.generate(
+        const generated = await ports.generate(
           live,
           admitted.turn.message,
           "chat",
@@ -287,6 +287,8 @@ export function createSceneRetry(ports: RetryPorts) {
               ),
           },
         );
+        if (!("raw" in generated)) unavailable("The alternate reply contained no narration. Your reply is kept.");
+        publication = generated;
         return { saved: true, replacedNoticeIds: (admitted.turn.recordEvents ?? []).map((event) => event.id) };
       },
       {

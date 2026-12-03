@@ -137,6 +137,7 @@ import { configureTownMapReview, prepareVillageMap } from "../features/media/tow
 import { createNarrative } from "../features/narrative/narrative-service.js";
 
 import { createRepairService } from "../features/repair/repair-service.js";
+import { createDepartureRecovery } from "../features/repair/departure-recovery.js";
 import { configureRepairs } from "../features/repair/repair.js";
 import {
   configureRetainedStorageCleanup,
@@ -949,12 +950,14 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     rollActiveAgendas,
   });
   const releaseWorldCoordination = configureWorldCoordination(worldCoordination);
-  const releaseRepairs = configureRepairs(
-    createRepairService({
-      gate: repairGate(),
-      repository: villageRepository,
-      replaySaved: replaySceneChanges,
-    }),
+  const repair = createRepairService({
+    gate: repairGate(),
+    repository: villageRepository,
+    replaySaved: replaySceneChanges,
+  });
+  const releaseRepairs = configureRepairs(repair);
+  const departureRecovery = createDepartureRecovery(repairGate(), repair.recoverDeparture, (error) =>
+    runtimeDebug("automatic departure recovery failed", { error: String(error) }),
   );
   const retainedCleanup = createRetainedStorageCleanup(
     repairGate(),
@@ -1023,6 +1026,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     stillSettled: returnSceneStillSettled,
     queueStartingHistory: startingTies.queue,
     readScene: readReturnScene,
+    recoverDeparture: departureRecovery.request,
 
     hasPresence: hasVillagePresence,
     now: villageNow,
@@ -1063,6 +1067,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
   const releaseGraph = () => {
     releaseRetainedCleanup();
     retainedCleanup.dispose();
+    departureRecovery.dispose();
     releaseRepairs();
     releaseSettings();
     releaseFoundingSetup();

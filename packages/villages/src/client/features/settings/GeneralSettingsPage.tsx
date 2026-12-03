@@ -56,7 +56,7 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
                 <span>Spontaneous events</span>
               </label>
               <p id={`${ELEMENT_TAG}-spontaneous-events-cost`} className={`${ELEMENT_TAG}-empty`}>
-                Visits may use one GM call for a surprise opening.
+                A visit may use one GM call for an event at Entrance or after your first Move.
               </p>
             </div>
           ) : null}

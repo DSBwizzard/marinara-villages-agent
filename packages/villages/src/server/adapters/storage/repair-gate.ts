@@ -255,13 +255,13 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
             await admission.maintenance.done;
           requireAlive();
           if (admission.exclusive && !(context.getStore()?.administrative && admission.exclusive === activation))
-            throw conflict("REPAIR is saving. Try again after it finishes.");
+            throw conflict("REPAIR is saving. Try again after it finishes.", "STORAGE_SETTLING");
           const observedEpoch = admission.epoch,
             row = await raw.getById(PACKAGE, CONTROL);
           requireAlive();
           if (observedEpoch !== admission.epoch || admission.maintenance) continue;
           if (admission.exclusive && !(context.getStore()?.administrative && admission.exclusive === activation))
-            throw conflict("REPAIR is saving. Try again after it finishes.");
+            throw conflict("REPAIR is saving. Try again after it finishes.", "STORAGE_SETTLING");
           const saved = row?.data as Control | undefined;
           if (row && (saved?.version !== 3 || !Number.isSafeInteger(saved.epoch) || saved.epoch < 0))
             throw conflict("The repair recovery record is invalid.");
@@ -462,7 +462,10 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
       return true;
     },
   };
-  async function alone<T>(fn: () => Promise<T>, mode: "repair" | "cleanup" | "scene-retry" = "repair") {
+  async function alone<T>(
+    fn: () => Promise<T>,
+    mode: "repair" | "cleanup" | "scene-retry" | "departure-recovery" = "repair",
+  ) {
     await ensureReady();
     while (
       readyEpoch !== admission.epoch ||
@@ -483,13 +486,11 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
           "Other Village work is saving. Try Retry again shortly.",
           "SCENE_RETRY_BUSY",
         );
+      if (mode === "departure-recovery") throw conflict("Earlier Village work is still settling.", "STORAGE_SETTLING");
       throw conflict("Other Village work is active. Let it finish, then try REPAIR again.");
     }
     admission.exclusive = activation;
-    let cleanup: RepairAdmission["maintenance"] = null;
-    if (mode === "cleanup") {
-      cleanup = beginMaintenance();
-    }
+    const maintenance = mode === "cleanup" || mode === "departure-recovery" ? beginMaintenance() : null;
     const inventory: PageInventory = { active: true };
     try {
       return await context.run({ epoch: admission.epoch, administrative: true, inventory }, fn);
@@ -497,9 +498,9 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
       inventory.active = false;
       inventory.pages = undefined;
       if (admission.exclusive === activation) admission.exclusive = null;
-      if (cleanup) {
-        if (admission.maintenance === cleanup) admission.maintenance = null;
-        cleanup.finish();
+      if (maintenance) {
+        if (admission.maintenance === maintenance) admission.maintenance = null;
+        maintenance.finish();
       }
       notifyIdle();
     }
@@ -581,6 +582,14 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
       await publish(id, transaction);
     });
   }
+  async function commitDepartureRecovery<T>(id: string, plan: () => Promise<T>): Promise<T> {
+    return alone(async () => {
+      const { value, transaction } = await stage(plan);
+      requireAlive();
+      if (transaction.writes.length) await publish(id, transaction);
+      return value;
+    }, "departure-recovery");
+  }
   async function commitSceneRetry(id: string, plan: () => Promise<void>, signal?: AbortSignal) {
     for (const wait of [0, 30, 70, 150, 300]) {
       if (wait) await delay(wait, undefined, { signal });
@@ -613,6 +622,7 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
     simulate,
     commit,
     commitSceneRetry,
+    commitDepartureRecovery,
     outside: <T>(work: () => T) => context.exit(work),
     alone,
     raw,

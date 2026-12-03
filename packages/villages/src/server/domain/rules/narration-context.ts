@@ -194,7 +194,7 @@ export function narrationContinuityContext(
       ({ id }) => !actorIds.includes(id),
     );
   const arrivalLimit = 4;
-  const shortlist = npcArrivals().slice(0, arrivalLimit);
+  const shortlist = scene.status === "opening" && scene.visitEvent ? [] : npcArrivals().slice(0, arrivalLimit);
   const metNpcs = distinguishNpcMeetings && shortlist.length ? npcEncounterIndex(state) : undefined;
   if (metNpcs && shortlist.every(({ id }) => metNpcs.has(id))) {
     const unfamiliar = npcArrivals([...metNpcs.keys()])[0];

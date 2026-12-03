@@ -32,6 +32,9 @@ const host = await packagedSceneServer({
         {
           name,
           description: "An existing location.",
+          ...(id === "promoted"
+            ? { zones: [{ id: "shelter", name: "Shelter", kind: "public", description: "A covered bench." }] }
+            : {}),
           people: [{ ref: "keeper", name: "Keeper of " + name, characterization: "A careful local keeper." }],
         },
         id,

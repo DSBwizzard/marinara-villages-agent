@@ -32,7 +32,6 @@ export async function packagedSceneServer(
     setupAt: now,
     foundedAt: now,
     timeZone: "UTC",
-    backgroundPace: "off",
     playerPersonaId: "persona",
     playerPersonaName: "Player",
   });

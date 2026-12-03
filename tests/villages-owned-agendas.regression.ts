@@ -90,7 +90,6 @@ const raw = {
 
   seed: "owned-test",
   setting: "Quiet valley",
-  backgroundPace: "off",
   selectedLorebookIds: [],
   venues: [...[], ...sharedVenuesFixture()],
   villagers: [
@@ -707,7 +706,6 @@ async function main() {
     assert.ok(agendaBlocksFor((await readVillageState({ memories: true })).villagers[0]!.agenda!, next).length);
     await mutateVillageState((value) => {
       value.villagers[0]!.agenda = null;
-      value.backgroundPace = "off";
       value.setupAt = today.toISOString();
     });
     await reconcileVillage({ now: today });

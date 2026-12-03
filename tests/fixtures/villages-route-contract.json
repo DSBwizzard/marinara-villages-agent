@@ -607,10 +607,6 @@
     },
     {
       "method": "post",
-      "path": "/repair/catchup/departure"
-    },
-    {
-      "method": "post",
       "path": "/repair/restore"
     },
     {
