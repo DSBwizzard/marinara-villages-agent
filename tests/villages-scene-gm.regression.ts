@@ -273,6 +273,10 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
   });
 
 await runCase("packaged-scene/narration-and-speech", async () => {
+  for (const header of ["", "Narration: "]) await checkNarrationAndSpeech(header);
+});
+
+async function checkNarrationAndSpeech(ambientHeader: string) {
   const host = await packagedSceneServer();
   const action = "Mara sets her cup down and lowers her voice.";
   const ambient = "She turns the cup once on its saucer.";
@@ -289,7 +293,7 @@ await runCase("packaged-scene/narration-and-speech", async () => {
       content: [
         `Narration [actors mara]: ${action}`,
         "[mara]: " + JSON.stringify({ words: speech }),
-        ambient,
+        ambientHeader + ambient,
         "[mara] [whisper player]: " + JSON.stringify({ words: whisper }),
         '[keep]: {"for":["unadmitted"],"class":"information","text":"An invalid optional update."}',
       ].join("\n"),
@@ -369,7 +373,7 @@ await runCase("packaged-scene/narration-and-speech", async () => {
   } finally {
     await host.stop();
   }
-});
+}
 
 await runCase("packaged-scene/strict-reply", async () => {
   const host = await packagedSceneServer();

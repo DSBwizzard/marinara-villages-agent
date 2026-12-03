@@ -869,6 +869,30 @@ await runCase("scene-text/declared-words", () => {
   const spoken = '[reserved]: {"words":"Here you go."}';
   const reply = '[outgoing]: {"words":"Thanks."}';
   const action = "He takes the parcel.";
+  for (const prefix of ["", "Narration: ", "Narration [scene]: "]) {
+    const parsed = parse(spoken + "\n" + prefix + action);
+    assert(parsed.value, parsed.issue);
+    const parts = readNarrationReply(parsed.value, actors).segments;
+    assert(parts[1].kind === "narration" && parts[1].afterSpeech === parts[0].id && !parts[1].actors);
+  }
+  for (const prefix of ["", "Narration: ", "Narration [scene]: "]) {
+    const atEntrance = decodeTaggedSceneReply([spoken, prefix + action].join("\n"), {
+      ...readset,
+      groundedEntrance: true,
+    });
+    assert(atEntrance.value, atEntrance.issue);
+    assert.equal(readNarrationReply(atEntrance.value, actors).segments.length, 2);
+  }
+  const emptyCue = parse([spoken, "Narration: " + action, '[cue]: {"staging":[]}'].join("\n"));
+  assert(emptyCue.value, emptyCue.issue);
+  const emptyPart = readNarrationReply(emptyCue.value, actors).segments[1];
+  assert(emptyPart.kind === "narration" && emptyPart.afterSpeech);
+  const withCue = parse(
+    spoken + "\nNarration: The cup rings.\n" + '[cue]: {"sound":{"sourceId":"reserved","text":"A ring.","loud":true}}',
+  );
+  assert(withCue.value, withCue.issue);
+  const cued = readNarrationReply(withCue.value, actors).segments[1];
+  assert(cued.kind === "narration" && cued.sound && !cued.afterSpeech);
   const addressed = parse('[reserved] [to outgoing]: {"words":"Catch."}\n' + action);
   assert(addressed.value, addressed.issue);
   for (const gap of ["\n", "\n\n"]) {

@@ -1053,7 +1053,13 @@ export function decodeTaggedSceneReply(
           ? [meta[0]]
           : [];
       const nativeAnchor = readset.groundedEntrance && narration === "!" && !meta.length;
-      if (readset.groundedEntrance && !setting && !nativeAnchor && !actors.length) {
+      if (
+        readset.groundedEntrance &&
+        !setting &&
+        !nativeAnchor &&
+        !actors.length &&
+        !(previousSpeech && !meta.length)
+      ) {
         if (authoredDecisions && meta.length) return { value: null, issue: "invalid_dialogue_tag" };
         continue;
       }
@@ -1089,8 +1095,10 @@ export function decodeTaggedSceneReply(
         !actors.length &&
         !handles.length &&
         !requirements.length
-      )
+      ) {
+        if (previousSpeech) anchor.afterSpeech = previousSpeech.id;
         ongoingNarration = anchor;
+      }
       if (nativeAnchor) nativeAnchors.add(anchor);
     } else {
       const token = actorReference(markedSpeaker ? speaker.slice(1) : speaker);
@@ -1530,7 +1538,17 @@ export function decodeTaggedSceneReply(
   }
   // Bind positional citations before any invalid beat can be removed or change a later line's number.
   if (readset.orderedSceneBeats) {
-    for (const part of playable) part.readingBeat = readingGroups.get(part.id) ?? part.id;
+    for (const part of playable) {
+      // A labeled part can acquire an explicit cue or native effect with its own routing.
+      if (
+        part.afterSpeech &&
+        (part.sound ||
+          (part.staging !== undefined && !(Array.isArray(part.staging) && part.staging.length === 0)) ||
+          part.requires.length)
+      )
+        delete part.afterSpeech;
+      part.readingBeat = readingGroups.get(part.id) ?? part.id;
+    }
     for (const part of preface) part.readingBeat = "surroundings";
   }
   const raw = bindSceneSourcePositions(
