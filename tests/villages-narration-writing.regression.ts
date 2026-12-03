@@ -327,7 +327,7 @@ await runCase("narration-writing/wait-for-absent-villager", async () => {
   f.scene.participants = [];
   f.scene.sceneAttendance!.occupants = [];
   const input = "I wait for Mara outside.";
-  f.respondWith("[return " + f.id + "]: Mara arrives.\n[" + f.id + "]: Hello.");
+  f.respondWith("[return " + f.id + "]: Mara arrives." + "\n[" + f.id + "]: " + JSON.stringify({ words: "Hello." }));
   await assert.rejects(f.writing.generate(f.scene, input, "chat"), (error: any) => {
     assert.equal(error.failure?.responseDiagnostics?.replyIssue, "invalid_action_option");
     return true;
@@ -376,9 +376,9 @@ await runCase("narration-writing/new-encounter", async () => {
       "Narration: The market is busy.",
       "Narration!: Someone steps out from behind a cart.",
       "[command]: " + JSON.stringify({ type: "npc.admit", ...person }),
-      "[" + speaker + "]: Good afternoon.",
+      "[" + speaker + "]: " + JSON.stringify({ words: "Good afternoon." }),
     ].join("\n");
-  const known = await turn("met-mara", '"Hello!"', "[Mara]: Hello.");
+  const known = await turn("met-mara", '"Hello!"', '[Mara]: {"words":"Hello."}');
   assert(!known.result.held);
   assert(npcEncounterIndex(f.state).has(f.id));
 
@@ -418,7 +418,11 @@ await runCase("narration-writing/new-encounter", async () => {
     f.scene.sceneAttendance!.occupants.push({ characterId: id, name, doing: "Shopping", zoneId: "parlor" });
   }
   f.state.worldPlaces.revision++;
-  const greetings = await turn("met-shoppers", "I greet the people nearby.", "[Hale]: Hi.\n[Brea]: Morning.");
+  const greetings = await turn(
+    "met-shoppers",
+    "I greet the people nearby.",
+    '[Hale]: {"words":"Hi."}' + '\n[Brea]: {"words":"Morning."}',
+  );
   assert(!greetings.result.held);
   assert.equal(npcEncounterIndex(f.state).size, 4);
   f.scene.activeIds = [];
@@ -459,7 +463,7 @@ await runCase("narration-writing/new-encounter", async () => {
   const returning = await turn(
     "returning",
     "I look for Mara.",
-    "[return " + f.id + "]: Mara walks up to the cart.\n[" + f.id + "]: Morning.",
+    "[return " + f.id + "]: Mara walks up to the cart." + "\n[" + f.id + "]: " + JSON.stringify({ words: "Morning." }),
   );
   assert(!returning.result.held);
   assert(returning.publication.readset.npcCandidates.some(({ npc }) => npc.id === f.id));
@@ -695,8 +699,10 @@ await runCase("narration-writing/departed-speaker", async () => {
   );
   assert(decodeTaggedSceneReply("Narration: The shutters rattle in the wind.", opening.readset).value);
   assert.equal(
-    decodeTaggedSceneReply(`Narration [scene]: The counter is empty.\n[${f.id}]: We're open.`, publication.readset)
-      .issue,
+    decodeTaggedSceneReply(
+      "Narration [scene]: The counter is empty." + "\n[" + f.id + "]: " + JSON.stringify({ words: "We're open." }),
+      publication.readset,
+    ).issue,
     "unknown_speaker",
   );
   assert(
@@ -802,7 +808,7 @@ await runCase("narration-writing/single-request", async () => {
 
   const deepSeek = fixture(undefined, "deepseek-flash");
   const fresh = fixture(undefined, "deepseek-flash");
-  fresh.respondWith(`[${fresh.id}]: Listen to the rain on the glass.`);
+  fresh.respondWith("[" + fresh.id + "]: " + JSON.stringify({ words: "Listen to the rain on the glass." }));
   const tagged = await fresh.writing.generate(fresh.scene, input, "chat", undefined, undefined, undefined, true);
   const taggedPrompt = fresh
     .messages()
@@ -1946,6 +1952,8 @@ await runCase("narration-writing/long-followup", async () => {
   assert.equal(recalled.length, 1);
   assert.match(JSON.stringify(recalled), /brass astrolabe belongs to the ferryman/);
   assert.equal(recalled[0].interaction.segments, undefined);
+  assert.equal(recalled[0].interaction.historyLines[0].playerTranscriptLabel, "Mara");
+  assert.equal(recalled[0].interaction.historyLines[0].pastSpeaker, f.id);
   const { witnessedWords } = recalled[0].interaction.historyLines[0];
   assert.match(witnessedWords.ref, /^h:\d+\.\d+$/u);
   const evidence = callback.readset.source.historical[witnessedWords.ref];
@@ -2085,7 +2093,13 @@ await runCase("narration-writing/history-prefix", async () => {
     }));
     if (count === 1) {
       segments[0].content = quote;
-      segments.push({ ...segments[0], id: "private-ferry-line", content: privateLine, heardBy: [f.id] });
+      segments.push({
+        ...segments[0],
+        id: "private-ferry-line",
+        name: "Private ferry identity",
+        content: privateLine,
+        heardBy: [f.id],
+      });
     }
     if (count === 2)
       segments.unshift({
@@ -2124,6 +2138,7 @@ await runCase("narration-writing/history-prefix", async () => {
     f.nextOperation("after-" + id);
     const request = await f.writing.prepareVenueTurnMessages(f.scene, keyword, "chat");
     if (count === 1) {
+      assert.ok(!JSON.stringify(request.fitted.messages).includes("Private ferry identity"));
       const packet = request.fitted.messages
         .flatMap((row) => row.content.split("\n"))
         .find((row) => row.startsWith('{"calendar":'));
@@ -2165,6 +2180,8 @@ await runCase("narration-writing/history-prefix", async () => {
       const [narration, dialogue] = JSON.parse(active.at(-1)!).interaction.historyLines;
       assert.equal(narration.gmOnlyText, "Rain taps the window.");
       assert.equal(narration.witnessedWords, undefined);
+      assert.equal(narration.playerTranscriptLabel, undefined);
+      assert.equal(dialogue.playerTranscriptLabel, "Mara");
       assert(dialogue.witnessedWords.ref && !dialogue.witnessedWords.by);
     }
     if (count === 13) assert.deepEqual(active, previous, "an oversized exchange leaves the previous window available");

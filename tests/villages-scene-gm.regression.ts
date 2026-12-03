@@ -282,8 +282,8 @@ await runCase("packaged-scene/narration-and-speech", async () => {
       finishReason: "stop",
       content: [
         `Narration [actors mara]: ${action}`,
-        `[mara]: ${speech}`,
-        `[mara] [whisper player]: ${whisper}`,
+        "[mara]: " + JSON.stringify({ words: speech }),
+        "[mara] [whisper player]: " + JSON.stringify({ words: whisper }),
         '[keep]: {"for":["unadmitted"],"class":"information","text":"An invalid optional update."}',
       ].join("\n"),
     };

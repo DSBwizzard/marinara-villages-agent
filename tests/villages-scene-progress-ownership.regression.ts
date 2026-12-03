@@ -1557,7 +1557,9 @@ await runCase("scene-narration/connected-turn", async () => {
         content:
           "[!" +
           f.actorId +
-          "]: I will remember that you are learning weaving.\n[keep]: " +
+          "]: " +
+          JSON.stringify({ words: "I will remember that you are learning weaving." }) +
+          "\n[keep]: " +
           JSON.stringify({
             id: "remember",
             for: [f.actorId],

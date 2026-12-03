@@ -342,7 +342,7 @@ export function narrationContinuityContext(
         transcript ? contextScopes : new Map(contextScopes),
         () => `h:${exchangeNumber}.${++localAlias}`,
       ),
-      compact = compactSceneExchange(interaction, recall.sources, exchangeNumber, transcript);
+      compact = compactSceneExchange(interaction, recall.sources, exchangeNumber, transcript, episode.segments);
     const text = JSON.stringify({
       interaction: transcript ? compact.exchange : { ...compact.exchange, at: interaction.at },
       ...(transcript ? {} : { earlierRecall: true }),
