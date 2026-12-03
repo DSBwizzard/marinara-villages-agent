@@ -20,6 +20,7 @@ export type VenueLine = {
   heardBy: string[];
   /** Sole identified performer of a witnessed narration beat. */
   performedBy?: string;
+  narratorOnly?: true;
   /** Server-routed acoustic view without the accompanying visuals or private speech. */
   soundOnly?: { characterIds: string[]; player: boolean; text: string };
   zoneId?: string;
@@ -182,6 +183,7 @@ export type ActiveVenue = { sessionId: string; placeId: string; playbackSceneId?
 export type GreetingTrace = (stage: string, elapsedMs: number, detail?: string) => void;
 export type VenueReplyLine = {
   performedBy?: string;
+  narratorOnly?: true;
   zoneId?: string;
   soundOnly?: VenueLine["soundOnly"];
   attentionEvidence?: boolean;

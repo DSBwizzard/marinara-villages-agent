@@ -722,6 +722,7 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       );
     }
     if (line) {
+      memoryRequire(!line.narratorOnly, "narrator impression cannot have witnessed evidence");
       if (source.kind === "observation" && source.actorId)
         memoryRequire(
           line.performedBy === source.actorId &&

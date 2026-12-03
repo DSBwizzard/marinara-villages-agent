@@ -150,6 +150,7 @@ function projectActorEpisode(
       : [];
   });
   const segments = episode.segments.flatMap((line) => {
+    if (line.narratorOnly) return [];
     const withheld = protectedUnit(episode, line.id, blocked);
     if (line.kind === "narration" || withheld) {
       const sources = episode.grounding.filter(
@@ -372,7 +373,11 @@ function projectGmEpisode(
           id: line.id,
           speakerId: full.length || narrator ? line.speakerId : "__venue_scene__",
           kind: line.kind,
-          ...(full.length ? { text: line.content } : narrator ? { gmOnlyText: line.content } : {}),
+          ...(full.length
+            ? { text: line.content }
+            : narrator
+              ? { gmOnlyText: line.content, ...(line.narratorOnly ? { impression: true as const } : {}) }
+              : {}),
           perceivedBy: Object.fromEntries(full.map((row) => [row.for, row.channel])),
           projections: perceived.filter((row) => !full.includes(row)),
         },

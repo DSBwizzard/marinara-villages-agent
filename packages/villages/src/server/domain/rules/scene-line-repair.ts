@@ -33,7 +33,7 @@ function witnessedLines(episode: AcceptedEpisode) {
       const speech = episodeSpeechEvidence(episode, id);
       const sources = speech
         ? [speech]
-        : line.kind === "narration" && !line.contactHidden
+        : line.kind === "narration" && !line.contactHidden && !line.narratorOnly
           ? episode.grounding.filter(
               (row) => row.kind === "observation" && row.unitId === id && row.fingerprint === memoryHash(line),
             )

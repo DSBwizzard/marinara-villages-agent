@@ -164,6 +164,7 @@ function fixture(owner: string) {
 }
 
 for (const [reason, code, field = "source"] of [
+  ["narrator impressions cannot establish facts", "continuity_evidence_not_witnessed"],
   ["private state needs its owner's evidence", "missing_private_state_evidence"],
   ["relationship change needs a current experienced event", "missing_relationship_event"],
   [

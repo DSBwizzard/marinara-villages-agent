@@ -53,6 +53,20 @@ export function readSceneLines(value: unknown, participantIds: ReadonlySet<strin
           if (canonical) return canonical;
           const row = asRecord(value);
           memoryRequire(!Object.hasOwn(row, "speechSource"), "unsupported Scene speech metadata");
+          if (row.narratorOnly === true)
+            memoryRequire(
+              row.kind === "narration" &&
+                row.role === "assistant" &&
+                row.speakerId === "__venue_scene__" &&
+                Array.isArray(row.heardBy) &&
+                row.heardBy.length === 1 &&
+                row.heardBy[0] === "player" &&
+                !row.performedBy &&
+                !row.soundOnly &&
+                !row.physicalIdsAfter &&
+                !row.contactHidden,
+              "Narrator impression has a witnessed outcome",
+            );
           if (row.kind === "input") {
             memoryRequire(
               row.role === "user" &&
@@ -109,6 +123,7 @@ export function readSceneLines(value: unknown, participantIds: ReadonlySet<strin
             (row.performedBy === "player" || participantIds.has(row.performedBy))
               ? { performedBy: row.performedBy }
               : {}),
+            ...(row.narratorOnly === true ? { narratorOnly: true as const } : {}),
             ...(row.contactHidden === true ? { contactHidden: true } : {}),
             ...(row.presenceChange === true ? { presenceChange: true as const } : {}),
             ...(row.attentionEvidence === true ? { attentionEvidence: true } : {}),

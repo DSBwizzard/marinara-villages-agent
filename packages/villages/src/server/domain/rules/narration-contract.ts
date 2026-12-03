@@ -111,6 +111,7 @@ const segment = z.discriminatedUnion("kind", [
       text: segmentText,
       readingBeat: label.optional(),
       afterSpeech: label.optional(),
+      narratorOnly: z.literal(true).optional(),
       actors: ids.optional(),
       id: label.optional(),
       sound: z
@@ -151,6 +152,15 @@ export function readNarrationReply(raw: unknown, actors: string[]) {
         "whisper needs its actual target",
       );
     }
+    if (row.kind === "narration" && row.narratorOnly)
+      memoryRequire(
+        !row.actors &&
+          !row.afterSpeech &&
+          !row.sound &&
+          (row.staging === undefined || (Array.isArray(row.staging) && !row.staging.length)) &&
+          !row.requires?.length,
+        "Narrator impressions cannot perform actions or supply effects",
+      );
     if (row.kind === "narration")
       memoryRequire(
         (row.actors ?? []).every((id) => id === "player" || actors.includes(id)),

@@ -1008,11 +1008,11 @@ export function createSceneWriting({
           : tagged
             ? (groundedEntrance
                 ? "Label speech and attributed actions. Narration [scene]: describes observable surroundings. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
-                : "Plain prose can stand alone or follow local public speech as visible narration. ") +
+                : "Plain visible paragraphs may open, continue or close the Scene. ") +
               (visibleSpeakers.length
                 ? "Speech headers here: " + visibleSpeakers.map((id) => `[${speechHeader(id)}]:`).join(", ") + ". "
                 : "") +
-              'After every speech header, including a decision spoken aloud, write {"words":"<only the words actually heard>"}. Keep the existing terms and line fields for Agenda, Work and appointment records. Group related parts with [beat]. The player supplies their own speech. When it matters who acted, use Narration [actors id]: for the visible result, including a player attempt. Before any crossing, eligible actors are ' +
+              'After every speech header, including a decision spoken aloud, write {"words":"<only the words actually heard>"}. Keep the existing terms and line fields for Agenda, Work and appointment records. Group related parts with [beat]. The player supplies their own speech. Separate observable details from private interpretations. Use Narration [impression]: for player-facing interpretation, never as evidence. When it matters who acted, use Narration [actors id]: for the visible result, including a player attempt. Before any crossing, eligible actors are ' +
               JSON.stringify(["player", ...visibleSpeakers]) +
               ". " +
               (adjacentSpeakers.length
@@ -1117,6 +1117,7 @@ export function createSceneWriting({
               privateRelationshipAudience: true as const,
               authoritativeSceneBeats: true as const,
               orderedSceneBeats: 2 as const,
+              ...(!scene.visitorIntroduction ? { witnessedSceneNarration: true as const } : {}),
               ...(decisionBeats ? { decisionBeats: true as const, namedSpeechActions: true as const } : {}),
               explicitNpcIntroduction: true as const,
               ...(npcFirstContact ? { npcFirstContact: 2 as const } : {}),

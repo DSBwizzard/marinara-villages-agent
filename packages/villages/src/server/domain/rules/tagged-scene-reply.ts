@@ -25,7 +25,7 @@ import { contactPosition } from "./venue-contact.js";
 import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
 
 export const TAGGED_SCENE_FORMAT = [
-  "Use the turn's supplied narration and speech headers. After local public speech, a separate plain paragraph is visible narration. Label any part you need to cite; number only labeled parts. A unique displayed speaker name also works in brackets. Omit code fences.",
+  "Use the turn's supplied narration and speech headers. Use Narration: for visible prose anywhere. A plain paragraph can open, continue visible narration or follow local ordinary speech. Use the header to restart after private records, impressions, asides, decisions, whispers or distant voices. Label any part you need to cite; number only labeled parts. A unique displayed speaker name also works in brackets. Omit code fences.",
   "Write as much or as little as the moment calls for. Each part is either the named speaker’s actual words or visible narration, in any order. Use a speaker header for audible words. A speaker’s body is a JSON object with a single words field containing only what a listener could transcribe. Use narration for everything a witness would have to see. Quotation marks inside words belong to the speaker. To read several parts in one beat, put [beat] on a line before them. The next [beat] starts another. A single part needs no marker. Write narration in ordinary type, with italics for emphasis.",
   "For a whisper add [whisper recipient-id] before the colon, substituting the actual recipient. Use [shout] for a shout. For a floating aside, group it with its main utterance using [beat] and give it a separate speaker header with [aside].",
   "Use a decision's dedicated speech header when supplied. That single line speaks and records the decision. For other lasting proposals use [keep]: {…} or [command]: {…}. These lines are private. Mark dependent speech with ! immediately inside its opening bracket, or use Narration!: for dependent narration, directly before the proposal.",
@@ -321,6 +321,7 @@ export function decodeTaggedSceneReply(
   let anchor: Beat | undefined;
   let ongoingNarration: Beat | undefined;
   let localPublicSpeech: Beat | undefined;
+  let plainVisible = readset.witnessedSceneNarration === true;
   const unnumberedNarration = new Set<string>();
   let leadingLines = 0;
   let readingGroup: string | undefined;
@@ -381,6 +382,8 @@ export function decodeTaggedSceneReply(
     // Reading-step markers change playback grouping only.
     const previousSpeech = localPublicSpeech;
     localPublicSpeech = undefined;
+    const mayStartVisible = plainVisible;
+    plainVisible = false;
     const pendingCrossing =
       readset.groundedEntrance && anchor && anchor === crossingAnchor && !anchor.text ? anchor : undefined;
     const headerLine =
@@ -585,7 +588,10 @@ export function decodeTaggedSceneReply(
       if (malformed === "action") issue = "invalid_action_option";
       if (authoredDecisions && readset.normalizedSceneHeaders && line.startsWith("["))
         return { value: null, issue: "invalid_dialogue_tag" };
-      if (previousSpeech) {
+      if (
+        previousSpeech ||
+        (mayStartVisible && !previousNarration && (readingGroup || positions.length || segments.length))
+      ) {
         // A closed public words record ends speech. Plain prose has no performer or decision anchor.
         const plain = plainNarration(line, false, () => false);
         if (!plain.narration?.length || unmarkedQuotation.test(line))
@@ -594,7 +600,13 @@ export function decodeTaggedSceneReply(
         const id = "ambient-" + (index + 1);
         unnumberedNarration.add(id);
         if (readingGroup) readingGroups.set(id, readingGroup);
-        ongoingNarration = { id, kind: "narration", text: line, afterSpeech: previousSpeech.id, requires: [] };
+        ongoingNarration = {
+          id,
+          kind: "narration",
+          text: line,
+          ...(previousSpeech ? { afterSpeech: previousSpeech.id } : {}),
+          requires: [],
+        };
         segments.push(ongoingNarration);
         anchor = undefined;
         continue;
@@ -609,7 +621,11 @@ export function decodeTaggedSceneReply(
         ongoingNarration = previousNarration;
         continue;
       }
-      if (readingGroup || (readset.orderedSceneBeats && positions.length))
+      if (
+        (readset.witnessedSceneNarration && index !== leadingLines) ||
+        readingGroup ||
+        (readset.orderedSceneBeats && positions.length)
+      )
         return { value: null, issue: "invalid_dialogue_tag" };
       if (pendingCrossing) break;
       if (index === leadingLines) leadingLines++;
@@ -1033,6 +1049,18 @@ export function decodeTaggedSceneReply(
       segments.push(anchor);
       continue;
     }
+    if (readset.witnessedSceneNarration && meta.includes("impression")) {
+      if (
+        narration !== "" ||
+        meta.length !== 1 ||
+        !text.trim() ||
+        text.match(privateNpcHandle) ||
+        nestedSceneEnvelope(text)
+      )
+        return { value: null, issue: "invalid_dialogue_tag" };
+      segments.push({ id, kind: "narration", narratorOnly: true, text, requires: [] });
+      continue;
+    }
     if (narration !== undefined) {
       if (introduction || decisionTag) continue;
       if (readset.explicitNpcIntroduction && /^\[[^\]\r\n]+\]\s*:/u.test(text)) {
@@ -1059,7 +1087,7 @@ export function decodeTaggedSceneReply(
         !setting &&
         !nativeAnchor &&
         !actors.length &&
-        !(previousSpeech && !meta.length)
+        !((previousSpeech || readset.witnessedSceneNarration) && !meta.length)
       ) {
         if (authoredDecisions && meta.length) return { value: null, issue: "invalid_dialogue_tag" };
         continue;
@@ -1396,6 +1424,8 @@ export function decodeTaggedSceneReply(
       }
     }
     if (anchor) segments.push(anchor);
+    plainVisible =
+      !!readset.witnessedSceneNarration && anchor?.kind === "narration" && !marked && !anchor.requires.length;
     if (
       hasWords &&
       anchor?.kind === "dialogue" &&
@@ -1505,7 +1535,8 @@ export function decodeTaggedSceneReply(
   if (requiredDecisionBeats.some((id) => !playable.some((beat) => beat.id === id)))
     return { value: null, issue: "invalid_action_option" };
   if (!playable.length) {
-    if (readset.groundedEntrance) return { value: null, issue: issue ?? "no_playable_lines" };
+    if (readset.groundedEntrance && !readset.witnessedSceneNarration)
+      return { value: null, issue: issue ?? "no_playable_lines" };
     const plain = plainNarration(
       otherTopic ? lines.filter((line) => !/^\[proposals\]\s*:/iu.test(line)).join("\n") : content,
       readset.relaxedNarrationProse === true,
@@ -1527,7 +1558,7 @@ export function decodeTaggedSceneReply(
   // The writer numbers tagged beats. Keep prefatory surroundings out of that index and away from action anchors.
   let preface: Beat[] = [];
   if (readset.orderedSceneBeats && leadingLines) {
-    if (readset.groundedEntrance || readset.visitorIntroductionFarewell)
+    if ((readset.groundedEntrance && !readset.witnessedSceneNarration) || readset.visitorIntroductionFarewell)
       return { value: null, issue: "invalid_dialogue_tag" };
     // Direct quotation in an unmarked preface has no established speaker.
     if (lines.slice(0, leadingLines).some((line) => unmarkedQuotation.test(line)))

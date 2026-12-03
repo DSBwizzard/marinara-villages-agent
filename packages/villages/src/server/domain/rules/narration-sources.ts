@@ -26,6 +26,7 @@ import { sceneVisitCommand } from "./scene-visit-speech.js";
 export const SCENE_ATTEMPT_NOT_OBSERVED = "an attempted action needs an observable result to support a Memory";
 export const SCENE_PRIVATE_INPUT_NOT_EVIDENCE = "unspoken player input is available only while writing the reply";
 export const UNKNOWN_SPOKEN_LINE = "the submission has no such spoken line";
+export const SCENE_IMPRESSION_NOT_EVIDENCE = "narrator impressions cannot establish facts";
 export const UNKNOWN_SCENE_LINE = "segment source was not supplied";
 
 /** A complete native outcome is known only to holders who perceived every material proof. */
@@ -662,7 +663,7 @@ function inputMoment(value: Extract<NarrationSource, { input: string }>, context
   const label = "before" in at ? at.before : at.after;
   const id = Object.hasOwn(context.labels, label) && context.labels[label];
   const index = context.lines.findIndex((line) => line.id === id);
-  memoryRequire(index >= 0, "input moment label was not supplied");
+  memoryRequire(index >= 0 && !context.lines[index].narratorOnly, "input moment label was not supplied");
   return { index, side: "before" in at ? ("before" as const) : ("after" as const) };
 }
 
@@ -904,6 +905,7 @@ export function bindNarrationSegment(
   const index = context.lines.findIndex((line) => line.id === id),
     line = context.lines[index];
   memoryRequire(line && line.role === "assistant" && line.speakerId !== "player", UNKNOWN_SCENE_LINE);
+  memoryRequire(!line.narratorOnly, SCENE_IMPRESSION_NOT_EVIDENCE);
   if (owner?.holder.kind === "room")
     memoryRequire(
       owner.holder.placeId === context.room?.placeId && owner.holder.zoneId === line.zoneId,

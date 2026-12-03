@@ -49,7 +49,14 @@ export function narrationLines(
   const ids = reply.segments.map((row) => narrationLineId(episodeId, row.id));
   const lines: VenueReplyLine[] = reply.segments.map((row) =>
     row.kind === "narration"
-      ? { kind: "narration", speakerId: "__venue_scene__", content: row.text, heardBy: [], staging: row.staging }
+      ? {
+          kind: "narration",
+          speakerId: "__venue_scene__",
+          content: row.text,
+          heardBy: [],
+          staging: row.staging,
+          ...(row.narratorOnly ? { narratorOnly: true as const } : {}),
+        }
       : {
           kind: row.delivery === "whisper" ? "whisper" : row.presentation === "aside" ? "side" : "dialogue",
           speakerId: row.speakerId,

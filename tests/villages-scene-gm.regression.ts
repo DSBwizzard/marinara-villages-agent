@@ -1,5 +1,7 @@
 // Test cases: packaged-scene/ordinary, packaged-scene/invitation, packaged-scene/revoked, packaged-scene/refused, packaged-scene/banned, packaged-scene/escort-ban, packaged-scene/strict-reply, packaged-scene/narration-and-speech, packaged-scene/first-contact
 import { createSceneQueryService } from "../packages/villages/src/server/features/scenes/scene-query-service.js";
+import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
+import { repairableSceneLines } from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
 import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { readAcceptedEpisode } from "../packages/villages/src/server/domain/decoding/episode-codec.js";
@@ -13,7 +15,7 @@ import {
   applyAccessCommand,
   initializeVenueAccess,
 } from "../packages/villages/src/server/domain/rules/venue-access.js";
-import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
+import { actorEpisodeView, gmEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { generationActorViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 
@@ -278,6 +280,8 @@ await runCase("packaged-scene/narration-and-speech", async () => {
 
 async function checkNarrationAndSpeech(ambientHeader: string) {
   const host = await packagedSceneServer();
+  const opening = "A wedge of cheese lands on the board.";
+  const impression = "Perhaps she missed the old kitchen.";
   const action = "Mara sets her cup down and lowers her voice.";
   const ambient = "She turns the cup once on its saucer.";
   const speech = "I read “Please wait here” on the sign.";
@@ -291,11 +295,14 @@ async function checkNarrationAndSpeech(ambientHeader: string) {
     return {
       finishReason: "stop",
       content: [
+        opening,
+        "[beat]",
+        "Narration [impression]: " + impression,
         `Narration [actors mara]: ${action}`,
         "[mara]: " + JSON.stringify({ words: speech }),
         ambientHeader + ambient,
         "[mara] [whisper player]: " + JSON.stringify({ words: whisper }),
-        '[keep]: {"for":["unadmitted"],"class":"information","text":"An invalid optional update."}',
+        '[keep]: {"for":["mara"],"class":"information","source":[{"segment":1,"perceive":{"kind":"seen"}}]}',
       ].join("\n"),
     };
   };
@@ -317,6 +324,8 @@ async function checkNarrationAndSpeech(ambientHeader: string) {
     const response = await host.app.inject(request);
     assert.equal(response.statusCode, 200, response.body);
     const expected = [
+      ["narration", "__venue_scene__", opening],
+      ["narration", "__venue_scene__", impression],
       ["narration", "__venue_scene__", action],
       ["dialogue", "mara", speech],
       ["narration", "__venue_scene__", ambient],
@@ -339,17 +348,46 @@ async function checkNarrationAndSpeech(ambientHeader: string) {
       ],
     );
     assert.deepEqual(episode.commandReceipts, []);
-    assert.equal(episode.segments[0].performedBy, "mara");
-    const anonymous = episode.segments[2];
+    assert.equal(episode.segments[2].performedBy, "mara");
+    const narrator = episode.segments[1];
+    assert(narrator.narratorOnly && !narrator.performedBy);
+    assert.deepEqual(narrator.heardBy, ["player"]);
+    assert(!episode.grounding.some((proof) => proof.unitId === narrator.id));
+    const gm = gmEpisodeView(episode, world.continuity, [continuityActor(world, "mara")!], world.episodes);
+    const privateLine = gm?.segments.find((row) => row.id === narrator.id);
+    assert(privateLine?.gmOnlyText === impression && privateLine.impression && !privateLine.text);
+    assert.deepEqual(privateLine.perceivedBy, {});
+    const repair = repairableSceneLines(world, episode.sceneId!, [episode]);
+    assert(repair.some(({ line }) => line.content === opening));
+    assert(!repair.some(({ line }) => line.content === impression));
+    assert(episode.rejectedEffects?.some((effect) => effect.reason.includes("impressions cannot establish facts")));
+    assert(
+      !actorEpisodeView(episode, world.continuity, continuityActor(world, "player")!, world.episodes)?.segments.some(
+        (row) => row.text === impression,
+      ),
+    );
+    const anonymous = episode.segments[4];
     assert.equal(anonymous.performedBy, undefined);
     const sight = episode.grounding.find((row) => row.unitId === anonymous.id && row.kind === "observation")!;
     assert(sight && !sight.actorId);
+    const forged = structuredClone(episode);
+    forged.grounding.push({
+      ...sight,
+      id: "forged-impression-sight",
+      unitId: narrator.id,
+      excerpt: impression,
+      fingerprint: memoryHash(narrator),
+      moment: { index: 1, side: "after" },
+      perceptions: [{ actorId: "player", channel: "sight", text: impression }],
+    });
+    assert.throws(() => readAcceptedEpisode(forged, world.seed), /impression cannot have witnessed evidence/);
     assert.deepEqual(sight.perceptions.map((p) => p.actorId).sort(), ["mara", "player"]);
     const recall = actorEpisodeView(episode, world.continuity, continuityActor(world, "mara")!, world.episodes)!;
     assert.deepEqual(recall.input, []);
     assert.deepEqual(
       recall.segments.map(({ channel, text }) => [channel, text]),
       [
+        ["sight", opening],
         ["sight", action],
         ["words", speech],
         ["sight", ambient],

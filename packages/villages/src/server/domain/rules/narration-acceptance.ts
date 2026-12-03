@@ -1231,7 +1231,9 @@ export function acceptNarrationContinuity(
     for (const [index, line] of source.lines.entries()) {
       const part = reply.segments[index];
       if (line.kind !== "narration" || part.kind !== "narration" || line.contactHidden) continue;
-      if (!line.performedBy && !(readset.orderedSceneBeats === 2 && part.afterSpeech)) continue;
+      if (line.narratorOnly) continue;
+      const visible = readset.witnessedSceneNarration && !part.sound && !part.requires?.length && !line.presenceChange;
+      if (!line.performedBy && !visible && !(readset.orderedSceneBeats === 2 && part.afterSpeech)) continue;
       const segment = part.id;
       const seen = bindNarrationSource({ segment, perceive: { kind: "seen" } }, source);
       actionWitnesses.set(line.id, new Set(seen.perceptions.map((p) => p.actorId)));

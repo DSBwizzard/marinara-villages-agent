@@ -210,6 +210,11 @@ export function routeZoneEvents(
     )
       line.physicalIdsAfter = inZones([playerZone], index);
     const row = asRecord(segments[index]);
+    if (line.narratorOnly) {
+      line.zoneId = playerZone;
+      line.heardBy = ["player"];
+      return;
+    }
     const actor = line.speakerId;
     const priorSpeech = row.afterSpeech === undefined ? undefined : lines[index - 1];
     if (

@@ -102,6 +102,7 @@ export function prepareNarrationNative(
         intro = rawSegments[segment] as Record<string, unknown> | undefined;
       memoryRequire(
         intro?.kind === "narration" &&
+          !intro.narratorOnly &&
           typeof intro.text === "string" &&
           admissions.length < 4 &&
           !admissions.some((row) => row.localKey === command.localKey),
@@ -257,7 +258,11 @@ export function prepareNarrationNative(
           command.type === "scene.end" && readset.playerNavigation === "conclude"
             ? reply.segments.length - 1
             : reply.segments.findIndex((line) => line.id === command.at);
-        memoryRequire(segment >= 0, "native command needs its actual supplied segment");
+        const at = reply.segments[segment];
+        memoryRequire(
+          at && !(at.kind === "narration" && at.narratorOnly),
+          "native command needs its actual supplied segment",
+        );
         if (command.type === "circumstance" && command.situation) {
           const damage = new Set(command.conditions?.flatMap((row) => row.roomKeeps ?? []));
           const required = [...new Set([...effect.requires, ...damage])];
