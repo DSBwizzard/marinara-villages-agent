@@ -64,13 +64,14 @@ import { narrationBlocker } from "../../domain/rules/scene-submissions.js";
 import { sceneTravelOffer, sceneTurnNotices } from "../../domain/rules/scene-public.js";
 import { visibleSceneNotices } from "../../domain/rules/narration-notices.js";
 import { zoneEventScene } from "../../domain/rules/zone-events.js";
+import { environmentObservations } from "../../domain/rules/narrative-environment.js";
 
 const VISIT_ROLL_COOLDOWN = 5 * 60_000;
 
 export interface SceneCommandPorts {
   activityChanged?(): void;
   preparePlace: typeof import("../places/services.js").generatePlace;
-  rollVisitEvent?: () => "local" | "quiet";
+  rollVisitEvent?: () => "local" | "place" | "quiet";
   retry?: ReturnType<typeof import("./retry-service.js").createSceneRetry>;
   generate: typeof import("./writing.js").generate;
   processSavedExchange: typeof import("./progress.js").processSavedExchange;
@@ -136,7 +137,10 @@ export interface SceneCommandPorts {
 export function createSceneCommands({
   activityChanged,
   preparePlace,
-  rollVisitEvent = () => (randomInt(9) < 2 ? "local" : "quiet"),
+  rollVisitEvent = () => {
+    const roll = randomInt(9);
+    return roll === 0 ? "place" : roll < 3 ? "local" : "quiet";
+  },
   retry,
   generate,
   processSavedExchange,
@@ -235,7 +239,7 @@ export function createSceneCommands({
       );
       assertVenueOwnership();
       signal?.throwIfAborted();
-      await changeSession(scene.id, (saved) => {
+      const recorded = await changeSession(scene.id, (saved) => {
         assertVenueOwnership(saved);
         signal?.throwIfAborted();
         const existing = saved.submissions.find((turn) => turn.id === input.submissionId);
@@ -246,6 +250,11 @@ export function createSceneCommands({
         }
         if (saved.sceneRevision !== generated.readset.sceneRevision)
           throw conflict("The Scene changed before the reply could be saved.");
+        if (!("raw" in generated)) {
+          saved.status = "active";
+          delete saved.visitEvent;
+          return;
+        }
         saved.submissions.push({
           id: input.submissionId,
           message: input.message,
@@ -266,6 +275,7 @@ export function createSceneCommands({
           activeIdsAtTurn: [...generated.readset.source.scene.activeIds],
         });
       });
+      if (!("raw" in generated)) return recorded;
     }
     await processSavedExchange(scene.id, input.submissionId, false);
     const published = await readSession(scene.id),
@@ -999,12 +1009,9 @@ export function createSceneCommands({
       throw conflict("Five residents occupy this Zone. Edit their agendas before starting a Scene.");
     const authoredOpening = introduction || gathering || !!discovery || hasAssociatedNpc(village, placeId);
     let visitEvent: VenueScene["visitEvent"];
-    if (
-      !travel &&
-      !authoredOpening &&
-      village.spontaneousEvents &&
-      place.zones?.some((candidate) => candidate.kind !== "exterior")
-    ) {
+    if (!travel && !authoredOpening && village.spontaneousEvents) {
+      const entrance = zone.kind === "exterior";
+      const canMove = place.zones?.some((candidate) => candidate.kind !== "exterior");
       const at = Date.parse(sceneAttendance.capturedAt);
       let roll: ReturnType<typeof rollVisitEvent> | undefined;
       await mutateVillageStateWithoutPlaces((state) => {
@@ -1018,7 +1025,15 @@ export function createSceneCommands({
           [placeId]: at,
         };
         roll ??= rollVisitEvent();
-        if (roll === "local") visitEvent = "waiting";
+        if (
+          entrance &&
+          (roll === "place" ||
+            (roll === "local" &&
+              (participants.length ||
+                environmentObservations(state.narrative, sceneAttendance.capturedAt, placeId, zone.id).length)))
+        )
+          visitEvent = "place";
+        else if (roll === "local" && canMove) visitEvent = "waiting";
       });
     }
     const session: VenueScene = {
@@ -1042,7 +1057,7 @@ export function createSceneCommands({
       endedAt: "",
       lastActivityAt: villageNow().toISOString(),
       endReason: "",
-      status: !travel && authoredOpening ? "opening" : "active",
+      status: !travel && (authoredOpening || visitEvent === "place") ? "opening" : "active",
       // Pending entry cannot put the private cast into the playback index.
       participants: initialPermissionId ? [] : participants,
       sceneAttendance,

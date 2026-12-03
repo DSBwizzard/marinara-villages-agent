@@ -333,7 +333,7 @@ export function decodeTaggedSceneReply(
     const [, narration, speaker, tags, body] = header;
     const meta = [...(tags ?? "").matchAll(/\[([^\]]+)\]/gu)].map((part) => part[1]);
     const misplacedScope =
-      readset.groundedEntrance && narration !== undefined && !meta.length
+      (readset.groundedEntrance || readset.spontaneousOpening) && narration !== undefined && !meta.length
         ? /^\[(scene|actors [^\]\r\n]+)\]\s*:\s*(.*)$/u.exec(body)
         : null;
     if (misplacedScope) meta.push(misplacedScope[1]);
@@ -489,6 +489,8 @@ export function decodeTaggedSceneReply(
       if (authoredDecisions && control === "keep" && invalid && proposal && isSceneDecisionKeep(proposal))
         return { value: null, issue: "invalid_private_record" };
       const effect: Record<string, unknown> = proposal && !invalid ? { ...proposal, id } : { id };
+      if (readset.spontaneousOpening && control === "command" && effect.type === "npc.admit")
+        return { value: null, issue: "unknown_speaker" };
       const crossing = control === "command" && (effect.type === "move" || effect.type === "depart");
       if (pendingCrossing && !crossing) {
         if (authoredDecisions) return { value: null, issue: "invalid_action_option" };
@@ -691,6 +693,7 @@ export function decodeTaggedSceneReply(
     marked = narration === "!" || markedSpeaker || decisionTag;
     const requirements = marked ? ["missing-" + id] : [];
     if (returnId) {
+      if (readset.spontaneousOpening) return { value: null, issue: "unknown_speaker" };
       const candidate = readset.npcCandidates.find((entry) => entry.npc.id === returnId && entry.met);
       const effectId = "arrival-" + id;
       if (
@@ -729,6 +732,7 @@ export function decodeTaggedSceneReply(
     if (narration !== undefined) {
       if (introduction || decisionTag) continue;
       if (readset.explicitNpcIntroduction && /^\[[^\]\r\n]+\]\s*:/u.test(text)) {
+        if (readset.spontaneousOpening) return { value: null, issue: "unknown_speaker" };
         issue = "invalid_dialogue_tag";
         continue;
       }
@@ -736,6 +740,7 @@ export function decodeTaggedSceneReply(
         ? [...text.matchAll(privateNpcHandle)].map((part) => part[1])
         : [];
       if (handles.some((actor) => !speakers.has(actor) && !newcomers.has(actor))) {
+        if (readset.spontaneousOpening) return { value: null, issue: "unknown_speaker" };
         issue = "unknown_speaker";
         continue;
       }
@@ -744,7 +749,10 @@ export function decodeTaggedSceneReply(
         : readset.namedSpeechActions && meta.length === 1 && speakers.has(meta[0])
           ? [meta[0]]
           : [];
-      const setting = readset.groundedEntrance && meta.length === 1 && meta[0] === "scene";
+      if (readset.spontaneousOpening && actors.some((actor) => !speakers.has(actor)))
+        return { value: null, issue: "unknown_speaker" };
+      const setting =
+        (readset.groundedEntrance || readset.spontaneousOpening) && meta.length === 1 && meta[0] === "scene";
       const nativeAnchor = readset.groundedEntrance && narration === "!" && !meta.length;
       if (readset.groundedEntrance && !setting && !nativeAnchor && !actors.length) {
         if (authoredDecisions && meta.length) return { value: null, issue: "invalid_dialogue_tag" };
@@ -758,8 +766,10 @@ export function decodeTaggedSceneReply(
           actors.length > 32 ||
           new Set(actors).size !== actors.length ||
           !actors.every((actor) => actor === "player" || speakers.has(actor) || newcomers.has(actor)))
-      )
+      ) {
+        if (readset.spontaneousOpening) return { value: null, issue: "invalid_dialogue_tag" };
         continue;
+      }
       // A rejected crossing also drops later beats that assumed its tentative position.
       if (
         readset.groundedEntrance &&
