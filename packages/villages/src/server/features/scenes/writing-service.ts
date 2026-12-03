@@ -993,13 +993,15 @@ export function createSceneWriting({
               (visibleSpeakers.length
                 ? "Speech headers here: " + visibleSpeakers.map((id) => `[${id}]:`).join(", ") + ". "
                 : "") +
-              'After every speech header, including a decision spoken aloud, write {"words":"<only the words actually heard>"}. Keep the existing terms and line fields for Agenda, Work and appointment records. Put visible behavior on its own narration part. Group whichever parts belong together with [beat]. The player supplies their own speech. For visible actions before any crossing, eligible actors are ' +
+              'After every speech header, including a decision spoken aloud, write {"words":"<only the words actually heard>"}. Keep the existing terms and line fields for Agenda, Work and appointment records. Group related parts with [beat]. The player supplies their own speech. Use Narration [actors id]: for an act the player sees, including the outcome of a player attempt. Before any crossing, eligible actors are ' +
               JSON.stringify(["player", ...visibleSpeakers]) +
               ". " +
               (adjacentSpeakers.length
                 ? "For voices in a directly connected Zone use their ordinary speaker header: " +
                   adjacentSpeakers.map((id) => "[" + id + ']: {"words":"<audible words>"}').join(", ") +
-                  ". Their words are audible. Keep their gestures and other unseen actions offscreen. " +
+                  ". For the tone or direction of a voice, use " +
+                  (groundedEntrance ? "Narration [scene]:" : "Narration:") +
+                  " from the player’s position. Use the speaker header for the words. Across Zones neither side sees the other’s actions. " +
                   (spoken
                     ? "Of the current cast, these residents heard the player's submitted speech before any arrival: " +
                       JSON.stringify(initialListeners) +
