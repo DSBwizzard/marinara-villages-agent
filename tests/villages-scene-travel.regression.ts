@@ -785,8 +785,8 @@ await runCase("scene-travel/local-permission", async () => {
       assert(option, "The actual fitted reply includes the host's same-Venue invitation option");
       assert.match(
         messages.at(-1)!.content,
-        /each lasting change on its own tag line/,
-        "The final reminder uses one proposal line per change",
+        /numbered decision on the part that expresses it/,
+        "The final reminder keeps a numbered decision on its witnessed part",
       );
       if (mode === "unrelated")
         assert(

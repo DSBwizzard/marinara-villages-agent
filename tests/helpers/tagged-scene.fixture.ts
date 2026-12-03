@@ -7,7 +7,11 @@ export function sceneChatDraft(message: string, kind: "say" | "do" = "say") {
 /** Retain the same proposals in packaged fixtures when the active prompt asks for tagged text. */
 export function sceneFixtureText(messages: { content: string }[], content: string) {
   const reminder = messages.at(-1)?.content ?? "";
-  if (!reminder.includes("Put each lasting change on its own tag line.")) return content;
+  if (
+    !reminder.includes("After every speech header") &&
+    !reminder.includes("Put each lasting change on its own tag line.")
+  )
+    return content;
   const entrance = reminder.includes("Narration [scene]:");
   const visits = JSON.parse(
     reminder

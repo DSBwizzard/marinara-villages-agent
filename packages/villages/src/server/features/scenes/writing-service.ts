@@ -1013,7 +1013,7 @@ export function createSceneWriting({
                     .join(", ") +
                   ". They are inside from this beat onward. If they stay on their own side of the doorway, use audible speech or surroundings instead. "
                 : "") +
-              "Put each lasting change on its own tag line." +
+              "Put a numbered decision on the part that expresses it. Write [keep], [command] and [cue] as separate records when needed." +
               (decisionBeats && canOfferAppointment
                 ? " For a new offer, use the owner's [appointment] header with the terms and line. An existing confirmed date can be mentioned in ordinary speech. Future plans with supporting NPCs stay informal."
                 : "") +
@@ -1036,7 +1036,7 @@ export function createSceneWriting({
                     : "")
                 : "") +
               (followingOptions.length
-                ? "\nFor player company use [follow N]: with the spoken words record. For silent ordinary agreement use [follow N gesture]: with that resident's visible gesture. Trespass requires spoken consent. Local company ends at this Venue. Choose a named destination for Venue travel, or multiStop for explicit open-ended company. Following grants no access. Leave the crossing to Move."
+                ? '\nFor company use [follow N]: {"words":"<their actual answer>"} in place of the speaker header, or [follow N gesture]: <their visible agreement>. The number belongs on that part, even when someone else speaks afterward. Trespass requires spoken consent. Local company ends at this Venue. Choose a named destination for Venue travel, or multiStop for explicit open-ended company. Following grants no access. Leave the crossing to Move.'
                 : "")
             : 'Return "segments" and any "keep" or "commands" in one JSON object.'),
     );
