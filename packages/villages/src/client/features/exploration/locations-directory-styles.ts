@@ -64,10 +64,11 @@ export const LOCATIONS_DIRECTORY_STYLES = `
 }
 .${P}-locations-directory:not([data-view="desktop"]) .${P}-locations-scroll{padding:12px;scrollbar-gutter:auto}
 .${P}-locations-directory[data-view="venues"] .${P}-locations-scroll{container-type:size;padding-block:0 8px}
-.${P}-locations-directory:not([data-view="desktop"])>.${P}-directory-head{margin-bottom:6px}
-.${P}-locations-phone-tabs{display:flex;flex:none;margin:0 12px 8px;border-bottom:1px solid var(--border)}
-.${P}-locations-phone-tabs button{flex:1;min-width:0;padding:4px 6px;border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;font-size:18px;overflow-wrap:anywhere}
-.${P}-locations-phone-tabs button[aria-pressed="true"]{border-bottom-color:var(--menu-tab-line);font-weight:600}
+.${P}-locations-directory:not([data-view="desktop"])>.${P}-directory-head{margin-bottom:8px}
+.${P}-locations-phone-tabs{display:flex;flex:none;margin:0 16px 12px;border-bottom:1px solid var(--border)}
+.${P}-locations-phone-tabs button{position:relative;flex:1;min-width:0;padding:4px 6px 7px;border:0;border-radius:0;background:transparent;font-size:18px;overflow-wrap:anywhere}
+.${P}-locations-phone-tabs button[aria-pressed="true"]{font-weight:600}
+.${P}-locations-phone-tabs button[aria-pressed="true"]::after{content:"";position:absolute;inset-inline:11%;bottom:-1px;height:3px;background:var(--menu-selected-ink,var(--menu-tab-line))}
 .${P}-locations-directory .${P}-locations-phone-explore{display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;margin:0 12px;padding:7px 12px;border:1px solid var(--menu-field-border,var(--border));border-radius:7px;background:var(--primary);color:var(--primary-foreground);text-align:start}
 .${P}-locations-phone-header{display:flex;align-items:center;gap:8px;flex:none;min-height:56px;padding:6px 12px;background:var(--explore-chrome,var(--popover));border-bottom:1px solid var(--border)}
 .${P}-locations-phone-header h1{flex:1;min-width:0;margin:0;font:600 clamp(20px,6cqw,26px)/1.2 var(--menu-font,Georgia,serif);overflow-wrap:anywhere}
