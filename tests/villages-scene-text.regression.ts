@@ -762,6 +762,12 @@ await runCase("scene-text/ambient-opening", () => {
     assert.equal(saved.source[0].segment, reference === 2 ? "beat-2" : "unresolved-source");
   }
   assert.equal(decodeTaggedSceneReply(prefix + answer, { ...readset, groundedEntrance: true }).value, null);
+  const capturedEntrance = { ...readset, groundedEntrance: true as const, witnessedSceneNarration: true as const };
+  assert(decodeTaggedSceneReply(prefix + answer, capturedEntrance).value);
+  const entrance = { ...capturedEntrance, groundedEntrance: 2 as const };
+  for (const prose of [prefix + answer, "Narration: Rain beads on the window.", "[beat]\nRain falls."]) {
+    assert.equal(decodeTaggedSceneReply(prose, entrance).issue, "missing_entrance_viewpoint");
+  }
   assert.equal(decodeTaggedSceneReply("Unknown: Hello.\n" + answer, readset).value, null);
   assert.equal(decodeTaggedSceneReply('Unknown — "Hello."\n' + answer, readset).value, null);
 });

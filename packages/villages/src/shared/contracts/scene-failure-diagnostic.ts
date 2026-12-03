@@ -131,6 +131,7 @@ export const sceneReplyIssues = {
   unknown_speaker: "dialogue uses a speaker the Scene did not admit",
   missing_spoken_part: "the speaker line did not identify the words that were actually spoken",
   invalid_dialogue_tag: "a dialogue tag or recipient was invalid",
+  missing_entrance_viewpoint: "the reply did not identify the viewpoint of narration at the entrance",
   invalid_action_option: "a Scene action was unavailable or used an invalid header",
   invalid_private_record: "a private record was malformed",
   unknown_update_kind: "the GM proposed an unknown kind of Scene update",

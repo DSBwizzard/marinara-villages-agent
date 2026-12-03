@@ -57,7 +57,7 @@ export type NarrationReadset = {
   narrationSpriteTarget?: true;
   privateRelationshipAudience?: true;
   authoritativeSceneBeats?: true;
-  groundedEntrance?: true;
+  groundedEntrance?: true | 2;
   terminalSceneRepair?: true;
   metNpcIds?: string[];
   npcSpeakerNames?: Record<string, string>;

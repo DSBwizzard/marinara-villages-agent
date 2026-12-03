@@ -1007,7 +1007,7 @@ export function createSceneWriting({
           ? `Start the farewell with [${PROFESSOR_MARI_ID}] [farewell]: {"words":"<her farewell>"}. The game inserts the tutorial before that line. Give only Mari’s ordinary speech and optional arrival narration or cues.`
           : tagged
             ? (groundedEntrance
-                ? "Label speech and attributed actions. Narration [scene]: describes observable surroundings. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
+                ? "This entrance requires a viewpoint for every visible part, even after speech or a reading break. Use Narration [scene]: for what the player can see from this side. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
                 : "Plain visible paragraphs may open, continue or close the Scene. ") +
               (visibleSpeakers.length
                 ? "Speech headers here: " + visibleSpeakers.map((id) => `[${speechHeader(id)}]:`).join(", ") + ". "
@@ -1124,7 +1124,7 @@ export function createSceneWriting({
             }
           : {}),
         ...(tagged && !requestedMemory && readset.repairs.length ? { terminalSceneRepair: true as const } : {}),
-        ...(groundedEntrance ? { groundedEntrance: true as const } : {}),
+        ...(groundedEntrance ? { groundedEntrance: 2 as const } : {}),
         ...(tagged
           ? {
               npcSpeakerNames,

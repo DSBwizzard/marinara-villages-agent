@@ -648,14 +648,48 @@ try {
     "terrace",
   );
 
+  assert.match(JSON.stringify(untagged), /missing_entrance_viewpoint/);
+
   const unbound = await entranceTurn(
     "entrance-unbound",
     "I tap the window and wait.",
     "Narration [scene]: The tap makes the glass rattle once.\nNarration: Aqua opens the door and stands beside you.",
+    false,
+    502,
   );
-  assert.deepEqual(unbound.activeIds, []);
-  assert.match(JSON.stringify(unbound.lines), /The tap makes the glass rattle once/);
-  assert.doesNotMatch(JSON.stringify(unbound.lines), /Aqua/);
+  assert.match(JSON.stringify(unbound), /missing_entrance_viewpoint/);
+  assert.equal(episodeOf("entrance-unbound"), undefined);
+  assert.deepEqual(savedEntrance().activeIds, []);
+  const visible = await entranceTurn("entrance-visible", "I wait by the window.", "[scene]: Rain beads on the glass.");
+  assert.match(JSON.stringify(visible.lines), /Rain beads on the glass/);
+  const weather = episodeOf("entrance-visible")!;
+  const observed = weather.grounding.find(
+    (record) => record.unitId === weather.segments[0].id && record.kind === "observation",
+  );
+  assert.deepEqual(
+    observed?.perceptions.map(({ actorId }) => actorId),
+    ["player"],
+  );
+  assert.equal(observed?.actorId, undefined);
+  assert.deepEqual(weather.commandReceipts, []);
+  const roomUpdate = '[keep]: {"id":"note","for":"room","text":"Rain pools beneath the window."}';
+  const unscopedRoom = await entranceTurn(
+    "entrance-unscoped-room",
+    "I check the windowsill.",
+    "Narration!: Rain pools beneath the window.\n" + roomUpdate,
+    false,
+    502,
+  );
+  assert.match(JSON.stringify(unscopedRoom), /missing_entrance_viewpoint/);
+  assert.equal(episodeOf("entrance-unscoped-room"), undefined);
+  await entranceTurn(
+    "entrance-scoped-room",
+    "I check the ground outside.",
+    "Narration! [scene]: Rain pools beneath the window.\n" + roomUpdate,
+  );
+  const roomFact = episodeOf("entrance-scoped-room")!;
+  assert(roomFact.continuityVersionIds.length);
+  assert.deepEqual(roomFact.commandReceipts, []);
   const cue = await entranceTurn(
     "entrance-cue",
     "Did anybody notice?",
@@ -810,12 +844,25 @@ try {
       ?.performedBy,
     shopkeeper,
   );
+  const unsupportedDeparture = await entranceTurn(
+    "entrance-npc-ungrounded-departure",
+    "I raise the parcel.",
+    [
+      "Mera: " + JSON.stringify({ words: "Let me see." }),
+      "[beat]",
+      "The shopkeeper slips behind the chained door.",
+    ].join("\n"),
+    false,
+    502,
+  );
+  assert.match(JSON.stringify(unsupportedDeparture), /missing_entrance_viewpoint/);
+  assert.equal(episodeOf("entrance-npc-ungrounded-departure"), undefined);
+  assert.deepEqual(savedEntrance().activeIds, [shopkeeper]);
   const stillOutside = await entranceTurn(
     "entrance-npc-follow-up",
     "I raise the parcel toward the glass, keeping my feet outside.",
     [
       "Narration [scene]: The parcel catches the light from the window.",
-      "Narration: The shopkeeper slips behind the chained door.",
       `Narration: [actors ${shopkeeper}]: She looks at the parcel, then at your face, and doesn't reach for it. Her cloth goes into her apron pocket.`,
       "Mera: " + JSON.stringify({ words: "That's not from my shelves." }),
     ].join("\n"),

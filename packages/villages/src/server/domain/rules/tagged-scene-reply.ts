@@ -25,7 +25,7 @@ import { contactPosition } from "./venue-contact.js";
 import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
 
 export const TAGGED_SCENE_FORMAT = [
-  "Use the turn's supplied narration and speech headers. Use Narration: for visible prose anywhere. A plain paragraph can open, continue visible narration or follow local ordinary speech. Use the header to restart after private records, impressions, asides, decisions, whispers or distant voices. Label any part you need to cite; number only labeled parts. A unique displayed speaker name also works in brackets. Omit code fences.",
+  "Use the turn's supplied narration and speech headers. When the turn requires an entrance viewpoint, scope each visible part to the scene, present actors or its crossing. Elsewhere, use Narration: or a plain paragraph to open, continue visible narration or follow local ordinary speech. Use the header to restart after private records, impressions, asides, decisions, whispers or distant voices. Label any part you need to cite; number only labeled parts. A unique displayed speaker name also works in brackets. Omit code fences.",
   "Write as much or as little as the moment calls for. Each part is either the named speaker’s actual words or visible narration, in any order. Use a speaker header for audible words. A speaker’s body is a JSON object with a single words field containing only what a listener could transcribe. Use narration for everything a witness would have to see. Quotation marks inside words belong to the speaker. To read several parts in one beat, put [beat] on a line before them. The next [beat] starts another. A single part needs no marker. Write narration in ordinary type, with italics for emphasis.",
   "For a whisper add [whisper recipient-id] before the colon, substituting the actual recipient. Use [shout] for a shout. For a floating aside, group it with its main utterance using [beat] and give it a separate speaker header with [aside].",
   "Use a decision's dedicated speech header when supplied. That single line speaks and records the decision. For other lasting proposals use [keep]: {…} or [command]: {…}. These lines are private. Mark dependent speech with ! immediately inside its opening bracket, or use Narration!: for dependent narration, directly before the proposal.",
@@ -321,6 +321,7 @@ export function decodeTaggedSceneReply(
   let anchor: Beat | undefined;
   let ongoingNarration: Beat | undefined;
   let localPublicSpeech: Beat | undefined;
+  const requireEntranceViewpoint = readset.groundedEntrance === 2;
   let plainVisible = readset.witnessedSceneNarration === true;
   const unnumberedNarration = new Set<string>();
   let leadingLines = 0;
@@ -588,6 +589,7 @@ export function decodeTaggedSceneReply(
       if (malformed === "action") issue = "invalid_action_option";
       if (authoredDecisions && readset.normalizedSceneHeaders && line.startsWith("["))
         return { value: null, issue: "invalid_dialogue_tag" };
+      if (requireEntranceViewpoint) return { value: null, issue: "missing_entrance_viewpoint" };
       if (
         previousSpeech ||
         (mayStartVisible && !previousNarration && (readingGroup || positions.length || segments.length))
@@ -1082,6 +1084,8 @@ export function decodeTaggedSceneReply(
           ? [meta[0]]
           : [];
       const nativeAnchor = readset.groundedEntrance && narration === "!" && !meta.length;
+      if (requireEntranceViewpoint && !meta.length && !nativeAnchor)
+        return { value: null, issue: "missing_entrance_viewpoint" };
       if (
         readset.groundedEntrance &&
         !setting &&
@@ -1526,6 +1530,20 @@ export function decodeTaggedSceneReply(
     });
     for (const { beat } of residentTripBeats) bind(beat, effectId);
   }
+  if (
+    requireEntranceViewpoint &&
+    [...nativeAnchors].some(
+      (beat) =>
+        !commands.some(
+          (cmd) =>
+            cmd.at === beat.id &&
+            typeof cmd.id === "string" &&
+            beat.requires.includes(cmd.id) &&
+            (cmd.type === "move" || cmd.type === "depart" || cmd.type === "npc.admit"),
+        ),
+    )
+  )
+    return { value: null, issue: "missing_entrance_viewpoint" };
   const playable = authoritative ? segments.filter(({ text }) => text.length > 0) : segments;
   if (
     readset.automaticTrespass === 2 &&
@@ -1535,7 +1553,7 @@ export function decodeTaggedSceneReply(
   if (requiredDecisionBeats.some((id) => !playable.some((beat) => beat.id === id)))
     return { value: null, issue: "invalid_action_option" };
   if (!playable.length) {
-    if (readset.groundedEntrance && !readset.witnessedSceneNarration)
+    if (requireEntranceViewpoint || (readset.groundedEntrance && !readset.witnessedSceneNarration))
       return { value: null, issue: issue ?? "no_playable_lines" };
     const plain = plainNarration(
       otherTopic ? lines.filter((line) => !/^\[proposals\]\s*:/iu.test(line)).join("\n") : content,
