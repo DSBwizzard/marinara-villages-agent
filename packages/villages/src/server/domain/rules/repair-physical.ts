@@ -114,7 +114,7 @@ export function physicalRepairRecords(
             ],
             zone.id,
           ),
-          ...(zone.kind === "exterior"
+          ...(zone.kind === "exterior" || (kind === "venue" && venueZones(venue).length <= 2)
             ? []
             : [
                 record(["archive-zone", venue.id, zone.id], "Remove Zone", [], zone.id, [
@@ -225,6 +225,8 @@ export function applyPhysicalRepair(
           venue.zones = next;
         } else {
           if (zone!.kind === "exterior") throw badRequest("Keep the Entrance.");
+          if (state.venues.includes(venue) && zones.length <= 2)
+            throw conflict("Keep at least one Zone besides Entrance.");
           if (
             Object.values(venue.destinations ?? {}).some((d) => [d.home, d.sleep, d.work].includes(zoneId)) ||
             venue.access?.work?.some((work) => work.accessZoneIds.includes(zoneId!)) ||

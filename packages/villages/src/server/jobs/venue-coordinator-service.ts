@@ -714,12 +714,25 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
             prior?.status === "complete" &&
             !!prior.error &&
             Object.values(prior.attempts).some((attempt) => attempt.status === "rejected");
+          // A quiet opening commits in the Scene without publishing a greeting submission.
+          const settledVisitGreeting =
+            kind === "greet" &&
+            id === "greeting" &&
+            prior?.kind === "greet" &&
+            prior.sceneRevision + 1 === sceneRevision(data) &&
+            prior.snapshot?.status === "opening" &&
+            (prior.snapshot.visitEvent === "place" || prior.snapshot.visitEvent === "opening") &&
+            prior.snapshot.zoneId === data.zoneId &&
+            data.status === "active" &&
+            data.visitEvent === undefined &&
+            !submissions.length;
           if (
             (options.recovery || recoveringTurn || rejectedTerminal) &&
             prior?.id === id &&
             (prior.status !== "complete" || rejectedTerminal) &&
             prior.sceneRevision !== sceneRevision(data) &&
             !(kind === "close" && data.status === "closed") &&
+            !settledVisitGreeting &&
             !submissions.some((turn) => turn.id === id) &&
             !(data.navigationReceipts as { id: string }[] | undefined)?.some((receipt) => receipt.id === id)
           )

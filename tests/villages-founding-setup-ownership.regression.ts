@@ -242,7 +242,7 @@ for (const invalid of ["missing-purpose", "layout-mismatch"]) {
     await server.close();
   }
 }
-// Founding rejects homes without sleeping destinations and a Community without usable common space.
+// Founding rejects a single Entrance-only Venue even when the rest of the plan is usable.
 {
   const api = fixture("Entrance-only"),
     server = Fastify();
@@ -250,9 +250,10 @@ for (const invalid of ["missing-purpose", "layout-mismatch"]) {
   registerFoundingRoutes(server);
   try {
     const payload = input("Entrance-only");
-    for (const venue of payload.venues) Object.assign(venue, { layout: "exterior", spaces: [], privateSpaces: [] });
+    Object.assign(payload.venues.at(-1)!, { layout: "exterior", spaces: [], privateSpaces: [] });
     const response = await server.inject({ method: "POST", url: "/setup", payload });
     assert.equal(response.statusCode, 400, response.body);
+    assert.match(response.body, /at least one Zone besides Entrance/);
     assert.equal(api.state.setupAt, "");
     assert.ok(
       !api.calls.some((call) => ["propose", "names", "descriptions"].includes(call)),

@@ -190,6 +190,8 @@ const episodeOf = (id: string) =>
 type Fault = { id: string; owner: "outbox" | "world"; time: "before" | "after" };
 let fault: Fault | undefined;
 let failGatheringCompletion = false;
+let captureQuietCommitFor = "";
+let quietCommit: typeof records | undefined;
 const clone = structuredClone;
 const documents = {
   getById: async (_package: string, id: string) => clone(records.get(id) ?? null),
@@ -228,6 +230,15 @@ const documents = {
     }
     if (injected?.time === "before") throw Error("Injected failure before " + injected.owner + " save");
     records.set(input.id, row);
+    if (
+      input.id === captureQuietCommitFor &&
+      prior.data.status === "opening" &&
+      row.data.status === "active" &&
+      row.data.operation?.status === "running"
+    ) {
+      quietCommit = clone(records);
+      captureQuietCommitFor = "";
+    }
     if (injected?.time === "after") throw Error("Injected acknowledgement loss after " + injected.owner + " save");
     return clone(row);
   },
@@ -257,9 +268,10 @@ const model = {
       assert.match(prompt, /Contact context: .*"boundaryZoneId":"kitchen"/u);
       assert.doesNotMatch(prompt, /"kind":"knock"|doorway contact/iu);
     }
-    if (prompt.includes("The place can initiate this even when nobody is present.")) {
+    if (prompt.includes("reply with exactly [quiet]")) {
       assert.match(messages.at(-1)!.content, /Use Narration: text/);
       assert.doesNotMatch(messages.at(-1)!.content, /one JSON object/);
+      assert.doesNotMatch(prompt, /npcReturnCandidate|npcArrivalCandidate|new:baker/);
       assert.equal(options?.responseFormat, undefined);
     }
     assert(answer, "Only an explicitly supplied synthetic response may dispatch");
@@ -577,6 +589,80 @@ try {
   );
   assert.equal(new Set(greetings.flatMap((episode) => episode.continuityVersionIds)).size, 2);
 
+  const emptyVenue = village.venues[1]!;
+  const emptyZone = emptyVenue.zones!.find((zone) => zone.kind !== "exterior")!;
+  const emptyVisit = (await request("/rooms", { venueId: emptyVenue.id, zoneId: "exterior" })).session;
+  assert.equal(emptyVisit.status, "active");
+  const emptyRecord = records.get("villages-venue-visit-" + emptyVisit.id)!;
+  emptyRecord.data = { ...emptyRecord.data, visitEvent: "waiting" };
+  await restart();
+  await setSpontaneousEvents(true);
+  const beforeEmpty = completions;
+  const movedEmpty = (
+    await request("/rooms/zone", {
+      sessionId: emptyVisit.id,
+      zoneId: emptyZone.id,
+      expectedSceneRevision: emptyVisit.sceneRevision,
+    })
+  ).session;
+  assert.equal(movedEmpty.visitEventOpening, true);
+  assert.deepEqual(movedEmpty.activeIds, []);
+  assert.equal(completions, beforeEmpty, "Movement commits before the GM call");
+  answer = { content: "Narration: A loose awning snaps in the wind.", finishReason: "stop" };
+  const greetedEmpty = (await request("/rooms/greet", { sessionId: emptyVisit.id })).session;
+  assert.equal(greetedEmpty.status, "active");
+  assert.match(lastPrompt, /observable local development can happen even if the Zone is empty/);
+  assert.match(JSON.stringify(greetedEmpty.lines), /loose awning snaps in the wind/);
+  await request("/rooms/greet", { sessionId: emptyVisit.id });
+  assert.equal(completions, beforeEmpty + 1, "Replaying an empty-Zone opening cannot generate twice");
+  await request("/rooms/end", { sessionId: emptyVisit.id, expectedSceneRevision: greetedEmpty.sceneRevision });
+  await setSpontaneousEvents(false);
+
+  const displaced = (await request("/rooms", { venueId: emptyVenue.id, zoneId: "exterior" })).session;
+  const displacedRecord = records.get("villages-venue-visit-" + displaced.id)!;
+  displacedRecord.data = { ...displacedRecord.data, status: "opening", visitEvent: "opening" };
+  await restart();
+  await setSpontaneousEvents(true);
+  const beforeDisplaced = completions;
+  const greetedDisplaced = (await request("/rooms/greet", { sessionId: displaced.id })).session;
+  assert.equal(greetedDisplaced.status, "active");
+  assert.equal(completions, beforeDisplaced, "An unstarted Move event cannot dispatch after return to Entrance");
+  await request("/rooms/end", { sessionId: displaced.id, expectedSceneRevision: greetedDisplaced.sceneRevision });
+  await setSpontaneousEvents(false);
+
+  for (const content of [
+    "[quiet]",
+    "Narration: The square is still waking.\n\n" +
+      "Narration [actors passerby-rat]: A hooded baker hurries past the entrance.\n\n" +
+      'Narration [actors passerby-rat]: "Mind the middle stones."\n\n' +
+      "Narration: She is already past you.",
+    "Narration: [actors passerby-rat]: A hooded baker hurries by.\nNarration: She is already past you.",
+    "Narration!: A baker approaches.\n" +
+      '[command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","characterization":"A baker."}\n' +
+      "[new:baker]: Mind the middle stones.",
+  ]) {
+    const visit = (await request("/rooms", { venueId: emptyVenue.id, zoneId: "exterior" })).session;
+    const recordId = "villages-venue-visit-" + visit.id;
+    const record = records.get(recordId)!;
+    record.data = { ...record.data, status: "opening", visitEvent: "place" };
+    await restart();
+    await setSpontaneousEvents(true);
+    answer = { content, finishReason: "stop" };
+    const before = completions;
+    if (content === "[quiet]") captureQuietCommitFor = recordId;
+    const settled = (await request("/rooms/greet", { sessionId: visit.id })).session;
+    assert.equal(settled.status, "active");
+    assert.deepEqual(settled.lines, [], "A quiet or ungrounded opening leaves no partial narration");
+    if (content === "[quiet]") assert(quietCommit, "Capture the saved outcome before coordinator completion");
+    await restart(quietCommit);
+    quietCommit = undefined;
+    assert.equal(records.get(recordId)!.data.operation?.status, "complete");
+    const resumed = (await request("/rooms/greet", { sessionId: visit.id })).session;
+    assert.equal(completions, before + 1, "A settled quiet result cannot dispatch again after restart");
+    await request("/rooms/end", { sessionId: visit.id, expectedSceneRevision: resumed.sceneRevision });
+    await setSpontaneousEvents(false);
+  }
+
   const arrivalAtEntrance = (await request("/rooms", { venueId: placeId, zoneId: "exterior" })).session;
   const entranceRecord = records.get("villages-venue-visit-" + arrivalAtEntrance.id)!;
   entranceRecord.data = { ...entranceRecord.data, status: "opening", visitEvent: "place" };
@@ -595,13 +681,13 @@ try {
   assert.equal(readyEntrance.visitEventOpening, true);
   assert.deepEqual(readyEntrance.activeIds, []);
   answer = {
-    content: "A gust rattles the shutters.",
+    content: "A loose cart rolls down the approach and wedges across the gate.",
     finishReason: "stop",
   };
   const greetedEntrance = (await request("/rooms/greet", { sessionId: placeArrival.id })).session;
   assert.equal(greetedEntrance.status, "active");
   assert.equal(completions, beforeDisabled + 1);
-  assert.match(JSON.stringify(greetedEntrance.lines), /gust rattles the shutters/);
+  assert.match(JSON.stringify(greetedEntrance.lines), /loose cart rolls down the approach/);
   assert.equal(greetedEntrance.zoneId, "exterior");
   await request("/rooms/greet", { sessionId: placeArrival.id });
   assert.equal(completions, beforeDisabled + 1, "the saved opening never dispatches again");

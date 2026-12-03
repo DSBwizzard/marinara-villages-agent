@@ -102,6 +102,18 @@ assert.throws(() =>
 );
 const { admitLocation } = await import("../packages/villages/src/server/domain/rules/place-admission.js");
 state.setupAt = "2026-11-03T12:00:00.000Z";
+const lookout = establishPlace(
+  state,
+  { name: "Lookout", description: "An open ledge." },
+  "place:lookout",
+  "map",
+  "test",
+  state.setupAt,
+  true,
+);
+lookout.visited = true;
+assert.throws(() => admitLocation(state, lookout.id), /at least one Zone besides Entrance/);
+assert.equal(state.worldPlaces.places[lookout.id], lookout, "A rejected promotion preserves the Location");
 assert.throws(() => admitLocation(state, place.id), /Visit/);
 assert.equal(state.venues.length, 0);
 place.visited = true;

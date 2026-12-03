@@ -16,9 +16,11 @@ export function admitLocation(state: VillageState, id: string): void {
     throw conflict("Visit and verify this Place before adding it as a Venue.");
   if (state.venues.some((venue) => venue.id === id)) throw conflict("This Place is already a Venue.");
   assertCanAddVillageVenue(state);
+  const zones = (place.location.zones ?? []).filter((zone) => zone.kind !== "exterior");
+  if (!zones.length) throw conflict("Add at least one Zone besides Entrance before making this Location a Venue.");
   validateLayoutZones(
     place.location,
-    (place.location.zones ?? []).filter((zone) => zone.kind !== "exterior").map((zone) => ({ ...zone })),
+    zones.map((zone) => ({ ...zone })),
     state,
   );
   state.venues.push(place.location);
