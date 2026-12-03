@@ -87,8 +87,8 @@ await withBrowser(browser, async () => {
         },
       ];
       const portraits = { mara: { url: image("#996655"), crop: null } };
-      let failRead = true,
-        readCommands = 0;
+      const missedHold = name === "desktop";
+      let readCommands = 0;
       const page = await browser.newPage({ viewport: { width, height } });
       await page.route("http://mailbox.test/", (route) =>
         fulfill(route, {
@@ -117,8 +117,15 @@ await withBrowser(browser, async () => {
         assert.equal(body?.scope ?? url.searchParams.get("scope"), snapshot.worldScope);
         if (url.pathname.endsWith("/read")) {
           readCommands++;
-          if (failRead) {
-            failRead = false;
+          if (readCommands === 1) {
+            if (missedHold)
+              return fulfill(route, {
+                status: 409,
+                json: {
+                  error: "The Village is still checking your return.",
+                  supportDiagnostic: { code: "WORLD_ACTION_BLOCKED" },
+                },
+              });
             return fulfill(route, { status: 503, json: { error: "Read publication failed" } });
           }
           readDeliveredLetter(state, "letter", later);
@@ -145,12 +152,15 @@ await withBrowser(browser, async () => {
       await show();
       const mail = page.getByRole("dialog", { name: "Mailbox", exact: true });
       await mail.locator(".villages-letter-row").first().click();
-      await expect(mail.getByRole("button", { name: "Retry reading" })).toBeVisible();
+      const retry = mail.getByRole("button", { name: "Retry reading" });
+      if (missedHold) await expect(mail.getByRole("status")).toHaveText("Opening letter…");
+      else await expect(retry).toBeVisible();
       await expect(
         mail.getByLabel("Personal mail").getByText("I planted the café garden. 🌼", { exact: true }),
       ).toHaveCount(0);
       assert.equal(state.mailbox.messages.letter.readAt, undefined);
-      await mail.getByRole("button", { name: "Retry reading" }).click();
+      if (missedHold) await expect(retry).toHaveCount(0);
+      else await retry.click();
       await expect(
         mail.getByLabel("Personal mail").getByText("I planted the café garden. 🌼", { exact: true }),
       ).toBeVisible();
