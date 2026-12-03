@@ -14,7 +14,7 @@ import {
 } from "./narration-contract.js";
 import { nativeCommand } from "./narration-command-contract.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
-import { sceneReplyLines } from "./scene-reply-lines.js";
+import { nestedSceneEnvelope, sceneReplyLines } from "./scene-reply-lines.js";
 import { MODEL_JSON_MAX_CHARACTERS, modelJsonWithinBounds } from "./json-reply.js";
 import { bindSceneSourcePositions } from "./narration-sources.js";
 import { isPlayerVisitInvitation, numberedVisitCommand } from "./scene-visit-speech.js";
@@ -25,8 +25,8 @@ import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js
 
 export const TAGGED_SCENE_FORMAT = [
   "Use the turn's supplied narration and speech headers. Otherwise use plain prose for standalone narration or Narration: when mixing beats. A unique displayed speaker name also works in brackets. Omit code fences.",
-  "Write as much or as little as the moment calls for. Each part is either the named speaker’s actual words or visible narration, in any order. Use its supplied header on each line. Quotation marks are part of the prose. To read several parts in one beat, put [beat] on a line before them. The next [beat] starts another. A single part needs no marker. Write narration in ordinary type, with italics for emphasis.",
-  "For a whisper add [whisper recipient-id] before the colon, substituting the actual recipient. Use [shout] for a shout. Put an aside immediately after its main utterance, repeating the same speaker's header with [aside] before the colon.",
+  "Write as much or as little as the moment calls for. Each part is either the named speaker’s actual words or visible narration, in any order. Use its supplied header on each line. A speaker’s body is a JSON object with a single words field containing only what a listener could transcribe. Use narration for everything a witness would have to see. Quotation marks inside words belong to the speaker. To read several parts in one beat, put [beat] on a line before them. The next [beat] starts another. A single part needs no marker. Write narration in ordinary type, with italics for emphasis.",
+  "For a whisper add [whisper recipient-id] before the colon, substituting the actual recipient. Use [shout] for a shout. For a floating aside, group it with its main utterance using [beat] and give it a separate speaker header with [aside].",
   "Use a decision's dedicated speech header when supplied. That single line speaks and records the decision. For other lasting proposals use [keep]: {…} or [command]: {…}. These lines are private. Mark dependent speech with ! immediately inside its opening bracket, or use Narration!: for dependent narration, directly before the proposal.",
   "The preceding beat anchors a proposal and supplies its default evidence. When a keep depends on a different event, give its source explicitly.",
   "Do not repeat an outcome in other prose. Player movement and Village time come from the game. Show what people attempt and how they react.",
@@ -71,6 +71,14 @@ function quotedPassages(text: string) {
   if (end === text.length && parts.length >= 3) return parts;
 }
 const privateNpcHandle = /\[((?:npc|new):[A-Za-z0-9_.:-]+)\]/gu;
+
+// A decoded spoken part is public prose. Protocol handles and new record boundaries are never dialogue.
+function publicSpokenPart(text: string) {
+  return (
+    !!text.trim() && !/[\r\n\u2028\u2029]/u.test(text) && !text.match(privateNpcHandle) && !nestedSceneEnvelope(text)
+  );
+}
+
 const npcHandle = /^(?:npc|new):[A-Za-z0-9_.:-]+$/u;
 const agendaTerms = agendaEvidence.omit({ actorId: true, kind: true, available: true });
 type Beat = { id: string; kind: "narration" | "dialogue"; text: string; requires: string[] } & Record<string, unknown>;
@@ -477,7 +485,7 @@ export function decodeTaggedSceneReply(
     const nestedIntroduction =
       readset.explicitNpcIntroduction && speaker && !meta.length && body.startsWith(introductionTag);
     if (nestedIntroduction) meta.push("introduce");
-    const text = nestedIntroduction ? body.slice(introductionTag.length).trimStart() : (misplacedScope?.[2] ?? body);
+    let text = nestedIntroduction ? body.slice(introductionTag.length).trimStart() : (misplacedScope?.[2] ?? body);
     const control = speaker?.trim().toLowerCase();
     const reserved = taggedHeader ? reservedControl(speaker ?? "") : undefined;
     const declaresDecision =
@@ -812,10 +820,27 @@ export function decodeTaggedSceneReply(
     const returnId = readset.explicitNpcIntroduction && speaker?.startsWith("return ") && speaker.slice(7);
     const gameSpeech = authoritative && !authoredDecisions && (introduction || reserved === "action");
     const emptyAnchor = authoritative && narration === "!" && !text;
-    if (authoredDecisions && !decisionTag && text.startsWith("{")) return { value: null, issue: "unknown_update_kind" };
+    const spokenRecord =
+      readset.orderedSceneBeats === 2 &&
+      narration === undefined &&
+      !decisionTag &&
+      !returnId &&
+      !(reserved === "action" && numberedDecision.exec(speaker.trim())?.[3]?.toLowerCase() === "gesture");
+    let hasWords = false;
+    if (spokenRecord && text.startsWith("{")) {
+      const record = modelJsonWithinBounds(text) ? parseSceneObject(text) : null;
+      if (record && Object.keys(record).length === 1 && typeof record.words === "string") {
+        if (!publicSpokenPart(record.words)) return { value: null, issue: "missing_spoken_part" };
+        text = record.words;
+        hasWords = true;
+      }
+    }
+    if (authoredDecisions && !decisionTag && !hasWords && text.startsWith("{"))
+      return { value: null, issue: "unknown_update_kind" };
     if (
       (!text && !(introduction && !authoredDecisions) && !decisionTag && !returnId && !gameSpeech && !emptyAnchor) ||
-      (!gameSpeech && (text.length > NARRATION_SEGMENT_CHARACTERS || (!decisionTag && /^[{`]/u.test(text))))
+      (!gameSpeech &&
+        (text.length > NARRATION_SEGMENT_CHARACTERS || (!hasWords && !decisionTag && /^[{`]/u.test(text))))
     ) {
       if (authoredDecisions)
         return {
@@ -1041,12 +1066,15 @@ export function decodeTaggedSceneReply(
         issue = "invalid_dialogue_tag";
         continue;
       }
+      if (spokenRecord && !hasWords) return { value: null, issue: "missing_spoken_part" };
       if (!readset.explicitNpcIntroduction && alias?.name && !beat.speakerLabel) beat.speakerLabel = alias.name;
       if ((appointment && (text || readset.compactSceneDecisions)) || work || agenda) {
         if (appointment) beat.compactAppointment = true;
         // These beats own their effect and exact spoken evidence.
         const record = text ? parsePrivateRecord(text) : null;
         const { line: authoredLine, ...termsRecord } = record ?? {};
+        if (readset.orderedSceneBeats === 2 && typeof authoredLine === "string" && !publicSpokenPart(authoredLine))
+          return { value: null, issue: "missing_spoken_part" };
         const line =
           typeof authoredLine === "string" &&
           authoredLine.trim().length > 0 &&

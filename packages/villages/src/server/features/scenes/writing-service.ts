@@ -602,7 +602,7 @@ export function createSceneWriting({
       ]),
       format: blocksFor([
         scene.visitorIntroduction
-          ? `Use one typed part per line, in any order. A standalone [beat] groups following parts as one reading step until the next [beat]. Use [${PROFESSOR_MARI_ID}]: spoken text for Mari's dialogue. Mark the first line of her farewell as [${PROFESSOR_MARI_ID}] [farewell]: spoken text. Use Narration: text for an optional visible arrival beat. Omit code fences.`
+          ? `Use one typed part per line, in any order. A standalone [beat] groups following parts as one reading step until the next [beat]. Use [${PROFESSOR_MARI_ID}]: {"words":"<Mari’s audible words>"} for her dialogue. Mark the first line of her farewell as [${PROFESSOR_MARI_ID}] [farewell]: {"words":"<her farewell>"}. Use Narration: text for an optional visible arrival beat. Omit code fences.`
           : TAGGED_SCENE_FORMAT,
         pendingProposals.length
           ? "Open resident proposals " +
@@ -618,7 +618,7 @@ export function createSceneWriting({
                     : [p.refs[0], ...(p.canAgree ? [] : ["slot unavailable"])]),
               ]),
             ) +
-            ". Decide privately whether this exchange discusses a listed proposal. For each one addressed, use [proposal N agree], [proposal N decline], [proposal N question], or [proposal N defer] followed by a colon and that resident's own natural words. This line is the answer. Use question or defer for conditions or undecided terms. If none are addressed, include [proposals]: other and continue normally. The player decides for themselves."
+            ". Decide privately whether this exchange discusses a listed proposal. For each one addressed, use [proposal N agree], [proposal N decline], [proposal N question], or [proposal N defer] followed by a colon and the spoken words record. This line is the answer. Use question or defer for conditions or undecided terms. If none are addressed, include [proposals]: other and continue normally. The player decides for themselves."
           : "",
         tagged
           ? 'Use [keep] after its evidence. Supporting NPCs remember personal desires as their own motives. Others remember what they saw or heard. For a Villager Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} List only actual knowers, and keep only meaningful changes. Use supplied IDs to revise or close existing meanings. A promise alone does not fulfill a Wish. Private evidence cannot teach another person. Room facts use for:"room". Follow supplied Forget and Correct protections.'
@@ -703,13 +703,13 @@ export function createSceneWriting({
         !npcIntroduction
           ? ""
           : tagged
-            ? 'A candidate is absent until admitted. Only a listed NPC candidate can arrive as an existing person. Use the arrival form on their entry. For a new arrival use [command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","label":"Baker","characterization":"A baker.","line":"<your visible arrival prose>"}. For an npcArrivalCandidate use existingId and line. After arrival, use [their-id]: for speech and Narration [actors their-id]: for ordinary gestures, using the supplied ID or the new localKey. Keep IDs outside the prose.'
+            ? 'A candidate is absent until admitted. Only a listed NPC candidate can arrive as an existing person. Use the arrival form on their entry. For a new arrival use [command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","label":"Baker","characterization":"A baker.","line":"<your visible arrival prose>"}. For an npcArrivalCandidate use existingId and line. After arrival, use [their-id]: {"words":"<audible words>"} for speech and Narration [actors their-id]: for ordinary gestures, using the supplied ID or the new localKey. Keep IDs outside the prose.'
             : nativeCommands
               ? NARRATION_NATIVE
               : narrationNpcCommands(positions),
         followingOptions.length
           ? tagged
-            ? 'The game moves followers after a recorded decision. For explicit outing-wide sneaking consent, write the resident’s own words in [!resident-id]: followed by [command]: {"type":"move.decide","who":"resident-id","agrees":true,"trespass":true}.'
+            ? 'The game moves followers after a recorded decision. For explicit outing-wide sneaking consent, write [!resident-id]: {"words":"<resident’s own consent>"} followed by [command]: {"type":"move.decide","who":"resident-id","agrees":true,"trespass":true}.'
             : "Agreement to accompany: dialogue follow:{agrees:true}, also on spoken asides. Memory alone does not enable following. trespass:true needs explicit outing-wide sneaking consent. Omit to for ongoing following; to limits one adjacent crossing. agrees:false stops. Questions/conditions grant no consent. Use one form per decision. Observed following uses native move.decide with player-seen evidence."
           : "",
         mode === "leave"
@@ -985,20 +985,20 @@ export function createSceneWriting({
             ". Keep their actions and speech on this side even if the player addresses a door or window. Leave unseen reactions offscreen. An adjacent resident can answer in an ordinary voice while staying in their Zone.\n"
           : "") +
         (scene.visitorIntroduction
-          ? `Start the farewell with [${PROFESSOR_MARI_ID}] [farewell]: text. The game inserts the tutorial before that line. Give only Mari’s ordinary speech and optional arrival narration or cues.`
+          ? `Start the farewell with [${PROFESSOR_MARI_ID}] [farewell]: {"words":"<her farewell>"}. The game inserts the tutorial before that line. Give only Mari’s ordinary speech and optional arrival narration or cues.`
           : tagged
             ? (groundedEntrance
-                ? "Use a header for every beat. Narration [scene]: describes observable surroundings. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
+                ? "Use a header for each spoken or visible part. Narration [scene]: describes observable surroundings. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
                 : "Plain prose is enough for narration alone. Use Narration: for narration mixed with speech or effects. ") +
               (visibleSpeakers.length
                 ? "Speech headers here: " + visibleSpeakers.map((id) => `[${id}]:`).join(", ") + ". "
                 : "") +
-              "Write only the resident's spoken words after their header. The player supplies their own speech. For visible actions before any crossing, eligible actors are " +
+              'After every speech header, including a decision spoken aloud, write {"words":"<only the words actually heard>"}. Keep the existing terms and line fields for Agenda, Work and appointment records. Put visible behavior on its own narration part. Group whichever parts belong together with [beat]. The player supplies their own speech. For visible actions before any crossing, eligible actors are ' +
               JSON.stringify(["player", ...visibleSpeakers]) +
               ". " +
               (adjacentSpeakers.length
                 ? "For voices in a directly connected Zone use their ordinary speaker header: " +
-                  adjacentSpeakers.map((id) => "[" + id + "]: <spoken words>").join(", ") +
+                  adjacentSpeakers.map((id) => "[" + id + ']: {"words":"<audible words>"}').join(", ") +
                   ". Their words are audible. Keep their gestures and other unseen actions offscreen. " +
                   (spoken
                     ? "Of the current cast, these residents heard the player's submitted speech before any arrival: " +
@@ -1036,7 +1036,7 @@ export function createSceneWriting({
                     : "")
                 : "") +
               (followingOptions.length
-                ? "\nFor player company use [follow N]: with the resident's own deciding words. For silent ordinary agreement use [follow N gesture]: with that resident's visible gesture. Trespass requires spoken consent. Local company ends at this Venue. Choose a named destination for Venue travel, or multiStop for explicit open-ended company. Following grants no access. Leave the crossing to Move."
+                ? "\nFor player company use [follow N]: with the spoken words record. For silent ordinary agreement use [follow N gesture]: with that resident's visible gesture. Trespass requires spoken consent. Local company ends at this Venue. Choose a named destination for Venue travel, or multiStop for explicit open-ended company. Following grants no access. Leave the crossing to Move."
                 : "")
             : 'Return "segments" and any "keep" or "commands" in one JSON object.'),
     );
@@ -1095,7 +1095,7 @@ export function createSceneWriting({
               narrationSpriteTarget: true as const,
               privateRelationshipAudience: true as const,
               authoritativeSceneBeats: true as const,
-              orderedSceneBeats: true as const,
+              orderedSceneBeats: 2 as const,
               ...(decisionBeats ? { decisionBeats: true as const, namedSpeechActions: true as const } : {}),
               explicitNpcIntroduction: true as const,
             }

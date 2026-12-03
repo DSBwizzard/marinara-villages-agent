@@ -658,7 +658,7 @@ for (const scenario of [
     calls++;
     if (scenario === "ordinary-id") {
       assert.doesNotMatch(JSON.stringify(messages), /Automatic trespass encounter/);
-      return { content: "[mara]: Lovely weather.", finishReason: "stop" };
+      return { content: '[mara]: {"words":"Lovely weather."}', finishReason: "stop" };
     }
     assert.match(JSON.stringify(messages), /Automatic trespass encounter/);
     if (scenario === "unattributed")
@@ -666,7 +666,8 @@ for (const scenario of [
     if (scenario === "gesture")
       return { content: "Narration [actors mara] [encounter response]: Mara raises an eyebrow.", finishReason: "stop" };
     if (scenario === "failure") throw Error("Synthetic uncertain provider response");
-    if (scenario === "unaddressed") return { content: "[mara]: The afternoon went quickly.", finishReason: "stop" };
+    if (scenario === "unaddressed")
+      return { content: '[mara]: {"words":"The afternoon went quickly."}', finishReason: "stop" };
     if (scenario === "quiet" || scenario.startsWith("recover-"))
       return {
         content: "Narration [encounter quiet] The wheel keeps turning behind the screen.",
@@ -935,7 +936,11 @@ for (const select of [true, false]) {
       );
     assert(follow, "This resident has an admitted action for that crossing");
     return {
-      content: `[follow ${follow[0]}]: I'll cross into the Common without permission with you.`,
+      content:
+        "[follow " +
+        follow[0] +
+        "]: " +
+        JSON.stringify({ words: "I'll cross into the Common without permission with you." }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -1064,8 +1069,9 @@ for (const scenario of ["ordinary", "sneaking", "staying", "escorted"]) {
     return {
       content:
         scenario === "sneaking"
-          ? `[!mara]: I'll sneak around this place with you for this outing.\n[command]: {"type":"move.decide","who":"mara","agrees":true,"trespass":true}`
-          : `[follow ${follow[0]}]: I'll come with you.`,
+          ? '[!mara]: {"words":"I\'ll sneak around this place with you for this outing."}' +
+            '\n[command]: {"type":"move.decide","who":"mara","agrees":true,"trespass":true}'
+          : "[follow " + follow[0] + "]: " + JSON.stringify({ words: "I'll come with you." }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };

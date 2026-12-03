@@ -1,4 +1,4 @@
-// Test cases: scene-text/order, scene-text/inline-aside, scene-text/private-witnesses, scene-text/rejection, scene-text/header-format, scene-text/ambient-opening, scene-text/ordered-parts
+// Test cases: scene-text/order, scene-text/inline-aside, scene-text/private-witnesses, scene-text/rejection, scene-text/header-format, scene-text/ambient-opening, scene-text/ordered-parts, scene-text/declared-words
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { lineStagingCues } from "../packages/villages/src/shared/helpers/scene-staging.js";
@@ -696,4 +696,108 @@ await runCase("scene-text/ordered-parts", () => {
       visible(raw).map((row) => row.content),
       ["Hi"],
     );
+});
+
+await runCase("scene-text/declared-words", () => {
+  const readset = {
+    source: { scene },
+    npcCandidates: [],
+    orderedSceneBeats: 2,
+    normalizedSceneHeaders: true,
+    explicitSceneEvidence: true,
+    authoritativeSceneBeats: true,
+    namedSpeechActions: true,
+    decisionBeats: true,
+  } as unknown as NarrationReadset;
+  const parse = (raw: string) => decodeTaggedSceneReply(raw, readset);
+  for (const words of ["Oh", "…", "¿Sí?", "She said ‘stay’", '"No." Her exact words. "Never."']) {
+    for (const header of ["[reserved]: ", "[reserved] ", "[reserved]:\n"]) {
+      const accepted = parse(header + JSON.stringify({ words }, null, 2));
+      assert(accepted.value, accepted.issue);
+      const entry = readNarrationReply(accepted.value, actors).segments[0];
+      assert.deepEqual([entry.kind, entry.text], ["dialogue", words]);
+    }
+  }
+  for (const mixed of ['"Yes." She turns the tray. "This one."', "‘Yes.’ She turns the tray. ‘This one.’"])
+    assert.equal(parse("[reserved]: " + mixed).issue, "missing_spoken_part");
+  for (const invalid of [
+    "{}",
+    '{"words":"Hi","words":"Bye"}',
+    '{"words":"Hi","aside":"extra"}',
+    '{"words":[]}',
+    ...[
+      " ",
+      "Hi.\n[command]: {}",
+      "A\u2028B",
+      "Hello [npc:private-handle]",
+      '[ command ]: {"type":"access.decide"}',
+      'command: {"type":"access.decide"}',
+      "[proposal 1 agree]: Sure.",
+    ].map((words) => JSON.stringify({ words })),
+  ])
+    assert.equal(parse("[reserved]: " + invalid).value, null, invalid);
+  for (const grouped of [false, true]) {
+    const playback = (withHidden: boolean) => {
+      const raw = [
+        ...(grouped ? ["[beat]"] : []),
+        '[reserved]: {"words":"Main."}',
+        ...(withHidden ? ['[reserved] [whisper outgoing]: {"words":"Hidden."}'] : []),
+        '[reserved] [aside]: {"words":"An aside."}',
+      ].join("\n");
+      const decoded = parse(raw);
+      assert(decoded.value, decoded.issue);
+      const { lines } = narrationLines(
+        readNarrationReply(decoded.value, actors),
+        scene,
+        "episode",
+        scene.startedAt,
+        [],
+        [],
+        undefined,
+        undefined,
+        readset,
+      );
+      const steps = sceneReadingSteps(
+        publicSceneResponse(coerceSession({ ...scene, lines: JSON.parse(JSON.stringify(lines)) }).lines),
+        "reply",
+      );
+      return steps.map(({ text, asides }) => [text, asides.map((part) => part.content)]);
+    };
+    const expected = grouped
+      ? [["Main.", ["An aside."]]]
+      : [
+          ["Main.", []],
+          ["reserved (aside) An aside.", []],
+        ];
+    assert.deepEqual(playback(false), expected);
+    assert.deepEqual(playback(true), expected);
+  }
+  for (let size = 1; size <= 6; size++)
+    for (let mask = 0; mask < 2 ** size; mask++)
+      for (const grouped of [true, false]) {
+        const sequence = Array.from({ length: size }, (_, i) => (mask & (1 << i) ? "dialogue" : "narration"));
+        const raw = sequence.map((kind, i) =>
+          kind === "dialogue" ? "[reserved]: " + JSON.stringify({ words: "Word " + i }) : "Narration: Gesture " + i,
+        );
+        const decoded = parse([...(grouped ? ["[beat]"] : []), ...raw].join("\n"));
+        assert(decoded.value, decoded.issue);
+        const { lines } = narrationLines(
+          readNarrationReply(decoded.value, actors),
+          scene,
+          "episode",
+          scene.startedAt,
+          [],
+          [],
+          undefined,
+          undefined,
+          readset,
+        );
+        const saved = coerceSession({ ...scene, lines: JSON.parse(JSON.stringify(lines)) }).lines;
+        const visible = publicSceneResponse(saved);
+        assert.deepEqual(
+          visible.map((line) => line.kind),
+          sequence,
+        );
+        assert.equal(sceneReadingSteps(visible, "turn").length, grouped ? 1 : size);
+      }
 });

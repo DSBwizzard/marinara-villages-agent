@@ -1057,7 +1057,7 @@ await runCase("weekly-agenda/composed-evidence", async () => {
       ];
       return {
         content: [
-          "[mara]: " + spokenLine,
+          "[mara]: " + JSON.stringify({ words: spokenLine }),
           "[keep]: " + JSON.stringify({ id: "source-backed", for: ["player"], class: "information", text: secret }),
           "[keep]: " +
             JSON.stringify({ ...perspective, id: "unsupported-score", source: ["self"], text: "She feels flattered." }),
@@ -1092,7 +1092,7 @@ await runCase("weekly-agenda/composed-evidence", async () => {
     }
     assert(!prompt.includes(secret), "a later GM request does not receive the previous private thought");
     assert(prompt.includes(quote), "the later GM request receives the witnessed greeting");
-    return { content: "[mara]: I can show you the way.", finishReason: "stop" };
+    return { content: '[mara]: {"words":"I can show you the way."}', finishReason: "stop" };
   };
   try {
     assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
@@ -1189,8 +1189,8 @@ await runCase("weekly-agenda/held-decision", async () => {
     return {
       content:
         calls === 1
-          ? "[mara]: That would be lovely.\n[action 9000]: Come through."
-          : "[mara]: The kitchen is still locked.",
+          ? '[mara]: {"words":"That would be lovely."}' + '\n[action 9000]: {"words":"Come through."}'
+          : '[mara]: {"words":"The kitchen is still locked."}',
       finishReason: "stop",
     };
   };
@@ -1361,7 +1361,8 @@ await runCase("weekly-agenda/scene-line-repair", async () => {
     const message = '"' + denial + '" I keep my suspicions to myself. "Goodbye."';
     host.model.chatComplete = async () => ({
       content:
-        "[mara]: Hello there.\n[keep]: " +
+        '[mara]: {"words":"Hello there."}' +
+        "\n[keep]: " +
         JSON.stringify({
           for: ["mara"],
           class: "information",
@@ -1482,7 +1483,7 @@ await runCase("weekly-agenda/full-memory", async () => {
   const input = '"' + opening + '"';
   const response =
     "[mara]: " +
-    answer +
+    JSON.stringify({ words: answer }) +
     "\n[keep]: " +
     JSON.stringify({
       for: ["mara", "player"],
@@ -1579,7 +1580,7 @@ await runCase("weekly-agenda/no-bookable-window", async () => {
     );
     assert(!packet.includes("[appointment]:"), "a full calendar keeps its facts without advertising a booking form");
     return {
-      content: "[mara]: I can show you the machinery while I work.",
+      content: '[mara]: {"words":"I can show you the machinery while I work."}',
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };

@@ -106,7 +106,7 @@ for (const scenario of [
       );
       if (scenario === "full") {
         assert.equal(destination, undefined, "a full Entrance cannot be offered for company");
-        return { content: "[mara]: I can stay and talk awhile.", finishReason: "stop" };
+        return { content: '[mara]: {"words":"I can stay and talk awhile."}', finishReason: "stop" };
       }
       assert(destination);
       const option = (id: string) => destination[menu.speakers.indexOf(id) + 1];
@@ -125,7 +125,15 @@ for (const scenario of [
         assert(!outingPartyFits(presence, "orchard", ["mara"], "leo"));
         assert.equal(menu.newCompanionLimits[menu.destinations.indexOf(destination)], 1);
         return {
-          content: "[follow " + mara + "]: I'll pick apples with you.\n[follow " + leo + "]: I'll come along too.",
+          content:
+            "[follow " +
+            mara +
+            "]: " +
+            JSON.stringify({ words: "I'll pick apples with you." }) +
+            "\n[follow " +
+            leo +
+            "]: " +
+            JSON.stringify({ words: "I'll come along too." }),
           finishReason: "stop",
         };
       }
@@ -142,25 +150,37 @@ for (const scenario of [
       return {
         content:
           scenario === "trip-overflow"
-            ? Array.from({ length: 24 }, (_, i) => "[mara]: Remark " + i + ".").join("\n") +
+            ? Array.from({ length: 24 }, (_, i) => "[mara]: " + JSON.stringify({ words: "Remark " + i + "." })).join(
+                "\n",
+              ) +
               "\n[mara] [trip " +
               mara +
-              "]: Shall we go, Leo?\n[leo] [trip " +
+              "]: " +
+              JSON.stringify({ words: "Shall we go, Leo?" }) +
+              "\n[leo] [trip " +
               leo +
-              "]: I'll come."
+              "]: " +
+              JSON.stringify({ words: "I'll come." })
             : scenario === "blocked-header"
               ? "[follow " + mara + "]:\nNarration: They disappear through the entrance together."
               : group === "player"
                 ? scenario === "gesture"
                   ? "[follow " + mara + " gesture]: Mara nods and reaches for her basket."
-                  : "[scene]: Rain dots the window.\n[actors mara]: Mara picks up her basket.\n[mara] [follow " +
+                  : "[scene]: Rain dots the window." +
+                    "\n[actors mara]: Mara picks up her basket." +
+                    "\n[mara] [follow " +
                     mara +
-                    "]: Apples straight from the tree? Count me in."
+                    "]: " +
+                    JSON.stringify({ words: "Apples straight from the tree? Count me in." })
                 : "[mara] [trip " +
                   mara +
-                  "]: Let's see how the harvest is coming, Leo.\n[leo] [trip " +
+                  "]: " +
+                  JSON.stringify({ words: "Let's see how the harvest is coming, Leo." }) +
+                  "\n[leo] [trip " +
                   (leo ?? mara) +
-                  "]: I'll bring my basket, Mara.\nNarration: They disappear through the entrance together.",
+                  "]: " +
+                  JSON.stringify({ words: "I'll bring my basket, Mara." }) +
+                  "\nNarration: They disappear through the entrance together.",
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
       };

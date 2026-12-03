@@ -669,7 +669,7 @@ try {
   const audible = await entranceTurn(
     "entrance-ordinary",
     "I listen at the entrance.",
-    "[aqua]: The tide will turn soon.",
+    '[aqua]: {"words":"The tide will turn soon."}',
   );
   assert(audible.lines.some((line: { content: string }) => line.content === "The tide will turn soon."));
   assert(episodeOf("entrance-ordinary")!.segments[0].heardBy.includes("player"));
@@ -678,7 +678,9 @@ try {
   const offstage = await entranceTurn(
     "entrance-offstage",
     "I listen for movement.",
-    'Narration!: Distant Resident saunters up to you.\n[command]: {"type":"move","who":"distant","to":"exterior"}\n[distant]: You found me.',
+    "Narration!: Distant Resident saunters up to you." +
+      '\n[command]: {"type":"move","who":"distant","to":"exterior"}' +
+      '\n[distant]: {"words":"You found me."}',
     false,
     502,
   );
@@ -693,7 +695,7 @@ try {
       "Narration!: Aqua pushes past the threshold and stands next to you.",
       '[command]: {"type":"move","who":"aqua","to":"exterior","trespass":true}',
       "Narration [actors aqua]: Aqua shakes rain from an umbrella beside you.",
-      "[aqua]: I made it.",
+      '[aqua]: {"words":"I made it."}',
     ].join("\n"),
     false,
     502,
@@ -709,7 +711,7 @@ try {
       "Narration!:",
       '[command]: {"type":"move","who":"aqua","to":"exterior"}',
       "Narration [actors distant]: Distant Resident stops beside you.",
-      "[aqua]: I can talk out here.",
+      '[aqua]: {"words":"I can talk out here."}',
     ].join("\n"),
     false,
     502,
@@ -721,7 +723,9 @@ try {
   const contactAnswer = await entranceTurn(
     "entrance-contact-answer",
     'I call toward the terrace, "Is anyone there?"',
-    "Narration [scene]: The terrace falls quiet.\nNarration [actors aqua]: Aqua joins you at the entrance.\n[aqua] [to player]: I hear you from here.",
+    "Narration [scene]: The terrace falls quiet." +
+      "\nNarration [actors aqua]: Aqua joins you at the entrance." +
+      '\n[aqua] [to player]: {"words":"I hear you from here."}',
     true,
   );
   assert.match(JSON.stringify(contactAnswer.lines), /I hear you from here/);
@@ -733,7 +737,7 @@ try {
   const continuedAnswer = await entranceTurn(
     "entrance-contact-continues",
     'I ask, "Can you still hear me?"',
-    "Narration [actors aqua]: Aqua sits beside you.\n[aqua] [to player]: Yes, from the terrace.",
+    "Narration [actors aqua]: Aqua sits beside you." + '\n[aqua] [to player]: {"words":"Yes, from the terrace."}',
   );
   assert.doesNotMatch(JSON.stringify(continuedAnswer.lines), /Aqua sits beside you/);
   assert.match(JSON.stringify(continuedAnswer.lines), /Yes, from the terrace/);
@@ -752,10 +756,10 @@ try {
     "entrance-crossing",
     "I wait beside the entrance.",
     [
-      "[aqua]: Words from before the crossing.",
+      '[aqua]: {"words":"Words from before the crossing."}',
       "Narration!: Aqua rounds the corner of the terrace and stops beside the entrance post.",
       '[command]: {"type":"move","who":"aqua","to":"exterior"}',
-      "[aqua]: I can talk out here.",
+      '[aqua]: {"words":"I can talk out here."}',
       "Narration [actors aqua]: Aqua brushes dust from a sleeve.",
     ].join("\n"),
   );
@@ -795,7 +799,7 @@ try {
     [
       '[command]: {"type":"npc.admit","localKey":"new:keeper","name":"Mera","label":"Shopkeeper","characterization":"A shopkeeper finishing her work.","line":"A shopkeeper comes around from the side of the building and stops by the window."}',
       "Narration [actors new:keeper]: She folds the cloth over her arm.",
-      "[new:keeper]: We shut at six.",
+      '[new:keeper]: {"words":"We shut at six."}',
     ].join("\n"),
   );
   assert.equal(admittedShopkeeper.activeIds.length, 1);
@@ -813,7 +817,7 @@ try {
       "Narration [scene]: The parcel catches the light from the window.",
       "Narration: The shopkeeper slips behind the chained door.",
       `Narration: [actors ${shopkeeper}]: She looks at the parcel, then at your face, and doesn't reach for it. Her cloth goes into her apron pocket.`,
-      "Mera: That's not from my shelves.",
+      "Mera: " + JSON.stringify({ words: "That's not from my shelves." }),
     ].join("\n"),
   );
   assert.equal(stillOutside.zoneId, "exterior");
@@ -872,7 +876,7 @@ try {
   answer = {
     content: [
       "Narration: " + observation,
-      "[aqua]: Easy there.",
+      '[aqua]: {"words":"Easy there."}',
       '[keep]: {"id":"observed","for":["aqua"],"class":"experience","source":[{"segment":1,"perceive":{"kind":"seen","by":["aqua"]}}]}',
       "[keep]: " +
         JSON.stringify({

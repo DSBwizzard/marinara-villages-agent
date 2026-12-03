@@ -6,6 +6,9 @@ import AdmZip from "adm-zip";
 import { build } from "../scripts/esbuild.mjs";
 import { abort, chromium, expect, fulfill, mockEngineLookups, withBrowser } from "./fixtures/browser-diagnostics.mjs";
 
+const mainText = '"Hello there."';
+const asideText = '"A word off to the side."';
+
 const receipt = JSON.parse(await readFile(".build-tmp/package-build.json", "utf8"));
 const archive = new AdmZip(receipt.retainedArchivePath);
 for (const file of ["server.mjs", "client.js"]) {
@@ -63,7 +66,11 @@ await withBrowser({ close: server.stop }, async () => {
         inlineAside = false;
         return {
           ...(await complete(...args)),
-          content: '[mara]: "Hello there." [aside] "A word off to the side."',
+          content: [
+            "[beat]",
+            "[mara]: " + JSON.stringify({ words: mainText }),
+            "[mara] [aside]: " + JSON.stringify({ words: asideText }),
+          ].join("\n"),
         };
       }
       if (!rejectFirstReply) return complete(...args);
@@ -72,18 +79,18 @@ await withBrowser({ close: server.stop }, async () => {
       if (rejected === "json")
         return {
           finishReason: "stop",
-          content: '[mara]: Private parser text.\n[keep]: {"text":"Private replacement"',
+          content: '[mara]: {"words":"Private parser text."}\n[keep]: {"text":"Private replacement"',
         };
       if (rejected === "format")
         return {
           finishReason: "stop",
           content:
-            '[!mara]: Private model narration.\n[keep]: {"id":"private-effect-id","for":["mara"],"class":"information","text":"Private continuity note","source":99}',
+            '[!mara]: {"words":"Private model narration."}\n[keep]: {"id":"private-effect-id","for":["mara"],"class":"information","text":"Private continuity note","source":99}',
         };
       if (rejected === "expression")
         return {
           finishReason: "stop",
-          content: '[mara]: I see.\n[cue]: {"expression":"unavailable-fixture-expression"}',
+          content: '[mara]: {"words":"I see."}\n[cue]: {"expression":"unavailable-fixture-expression"}',
         };
       if (rejected === "optional-continuity")
         return {
@@ -177,8 +184,7 @@ await withBrowser({ close: server.stop }, async () => {
     await page.goto("http://villages.test/");
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     const composer = page.getByRole("textbox", { name: "Message at The Mill" });
-    const mainText = '"Hello there."';
-    const asideText = '"A word off to the side."';
+
     const mainDialogue = page.locator("p.marinara-capability-villages-chat-vn-text").filter({ hasText: mainText });
     const floatingAside = page.getByLabel("Asides", { exact: true }).getByText(asideText, { exact: true });
     async function expectFloatingAside() {

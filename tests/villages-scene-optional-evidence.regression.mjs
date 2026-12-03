@@ -7,7 +7,7 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import { sceneAppointmentChoices } from "../packages/villages/src/server/domain/rules/agenda-overview.ts";
 import { runCase } from "../scripts/test-cases.mjs";
 
-const spoken = "[mara]: The kettle is blue.";
+const spoken = '[mara]: {"words":"The kettle is blue."}';
 const action = "Narration [actors player]: You set the kettle on the bench.";
 const secret = "I hid the silver token.";
 const reported = "Mara believes the player hid the silver token.";
@@ -27,7 +27,7 @@ async function exchange(lines, check, follow, options = {}) {
     h.model.chatComplete = async (messages) => {
       calls++;
       prompt = messages.map((m) => m.content).join("\n");
-      return { content: calls === 1 ? lines.join("\n") : "[mara]: Good afternoon.", finishReason: "stop" };
+      return { content: calls === 1 ? lines.join("\n") : '[mara]: {"words":"Good afternoon."}', finishReason: "stop" };
     };
     const turn = (id, text) =>
       api("POST", "/rooms/turn", {
@@ -74,26 +74,21 @@ await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
     ["‘I’ll walk.’ That was his exact warning. ‘Wait outside.’", true],
   ]) {
     await exchange(
-      ["[mara]: " + passage],
+      ["[mara]: " + JSON.stringify({ words: passage })],
       async ({ episode, session, versions, api, world }) => {
         assert.equal(episode.segments.length, 1);
         const [line] = episode.segments;
-        assert.equal(line.kind, "narration");
+        assert.equal(line.kind, "dialogue");
         assert.equal(line.content, passage);
-        assert.equal(line.heardBy.includes("player"), !adjacent);
+        assert.ok(line.heardBy.includes("player"));
         assert.ok(line.heardBy.includes("mara"));
-        assert.equal(
-          session.lines.some((row) => row.content.includes(passage)),
-          !adjacent,
-        );
+        assert.ok(session.lines.some((row) => row.content === passage));
         assert.deepEqual(versions, []);
         const history = await api("GET", "/rooms/" + session.id + "/history?scope=" + session.playback.scope);
         assert.equal(history.statusCode, 200, history.body);
-        assert.equal(JSON.stringify(history.json()).includes("exact warning"), !adjacent);
+        assert.ok(JSON.stringify(history.json()).includes("exact warning"));
         const view = actorEpisodeView(episode, world.continuity, continuityActor(world, "player"), world.episodes);
-        assert.ok(view);
-        assert.ok(!view.segments.some((row) => row.channel === "words" && row.text.includes("exact warning")));
-        if (adjacent) assert.ok(!JSON.stringify(view).includes("exact warning"));
+        assert.ok(view?.segments.some((row) => row.channel === "words" && row.text === passage));
       },
       undefined,
       adjacent
@@ -108,12 +103,20 @@ await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
     );
   }
   await exchange(
-    ['[mara]: "Evening." A sleeve catches on the latch. "Sit down."', '[mara]: I call it "my place".'],
+    [
+      ...[
+        "[beat]",
+        '[mara]: {"words":"Evening."}',
+        "Narration: A sleeve catches on the latch.",
+        '[mara]: {"words":"Sit down."}',
+      ],
+      '[mara]: {"words":"I call it \\"my place\\"."}',
+    ],
     ({ episode, session }) => {
       const expected = [
-        ["dialogue", '"Evening."'],
+        ["dialogue", "Evening."],
         ["narration", "A sleeve catches on the latch."],
-        ["dialogue", '"Sit down."'],
+        ["dialogue", "Sit down."],
         ["dialogue", 'I call it "my place".'],
       ];
       assert.deepEqual(
@@ -129,18 +132,28 @@ await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
   );
   await exchange(
     [
-      '[mara]: "Evening." A sleeve catches on the latch. "Sit down."',
-      note({ ...fact, source: [{ segment: 1 }] }),
-      note({ ...fact, source: [{ segment: 3 }] }),
+      ...[
+        "[beat]",
+        '[mara]: {"words":"Evening."}',
+        "Narration: A sleeve catches on the latch.",
+        '[mara]: {"words":"Sit down."}',
+      ],
+      note({ ...fact, source: [{ segment: 8 }] }),
+      note({ ...fact, source: [{ segment: 9 }] }),
       note({ ...fact, source: [{ quote: "Words that were never spoken.", speakerId: "mara" }] }),
       note({ ...fact, source: ["beat-1-part-1"] }),
       spoken,
-      note({ ...fact, source: [{ segment: 2 }] }),
+      note({ ...fact, source: [{ segment: 4 }] }),
     ],
     ({ episode, versions, session }) => {
       assert.equal(episode.segments.length, 4);
       assert.equal(episode.rejectedEffects.length, 4);
-      assert.equal(session.replyWarningDiagnostic.checks[0]?.code, "unknown_scene_line");
+      assert.ok(
+        session.replyWarningDiagnostic.checks.some(
+          (check) => check.code === "invalid_union" && check.path?.includes("source"),
+        ),
+        JSON.stringify(session.replyWarningDiagnostic.checks),
+      );
       assert.deepEqual(
         versions.map((change) => change.text),
         ["The kettle is blue."],
@@ -273,7 +286,7 @@ await runCase("optional-updates/unknown-kind-retry", async () => {
     ['[booking]: {"time":720}', "unknown_update_kind"],
     ['[mara] [booking]: {"time":720}', "unknown_update_kind"],
     ["[reserve 3]: See you then.", "unknown_speaker"],
-    ["[mara] [unlisted]: See you then.", "invalid_dialogue_tag"],
+    ['[mara] [unlisted]: {"words":"See you then."}', "invalid_dialogue_tag"],
     ['[keep]: {"class":"unknown-kind",}', "invalid_private_record"],
     ['keep: {"class":"unknown-kind"}', "unknown_update_kind"],
     ['{"class":"unknown-kind"}', "invalid_private_record"],
@@ -286,7 +299,10 @@ await runCase("optional-updates/unknown-kind-retry", async () => {
       await api("GET", "/rooms/active");
       let calls = 0;
       host.model.chatComplete = async () => ({
-        content: ++calls === 1 ? "[mara]: We'll meet at dawn.\n" + update : "[mara]: I can help you now.",
+        content:
+          ++calls === 1
+            ? '[mara]: {"words":"We\'ll meet at dawn."}' + "\n" + update
+            : '[mara]: {"words":"I can help you now."}',
         finishReason: "stop",
       });
       const draft = sceneDraftMessage([
@@ -373,7 +389,10 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     { relationship: { romance: "grows", answer: "I feel respected." } },
   ])
     await exchange(
-      [`[${baker}]: Bring the kettle closer.`, note({ ...npcPerspective, ...extra })],
+      [
+        "[" + baker + "]: " + JSON.stringify({ words: "Bring the kettle closer." }),
+        note({ ...npcPerspective, ...extra }),
+      ],
       ({ episode, continuity, versions }) => {
         assert.deepEqual(episode.rejectedEffects ?? [], []);
         assert.equal(versions.length, 1);
@@ -405,7 +424,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     );
   await exchange(
     [
-      "[mara] [whisper player]: Leave the back door unlocked.",
+      '[mara] [whisper player]: {"words":"Leave the back door unlocked."}',
       note({ ...npcPerspective, about: ["mara"], source: [{ segment: 1 }] }),
       note({ ...npcPerspective, source: ["self"] }),
     ],
@@ -427,17 +446,29 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       "speaker_has_no_agenda",
     ],
     [
-      `[!${baker}]: I'll meet you then.\n[command]: ` +
+      "[!" +
+        baker +
+        "]: " +
+        JSON.stringify({ words: "I'll meet you then." }) +
+        "\n[command]: " +
         JSON.stringify({ type: "appointment", by: baker, when: { dayOffset: 1 }, minute: 600 }),
       undefined,
     ],
     [
-      `[${baker}]: Come back tomorrow and I will show you how.\n` +
+      "[" +
+        baker +
+        "]: " +
+        JSON.stringify({ words: "Come back tomorrow and I will show you how." }) +
+        "\n" +
         note({ owner: baker, for: [baker, "player"], class: "offer", text: "A lesson tomorrow morning." }),
       undefined,
     ],
     [
-      `[${baker}]: Meet me here tomorrow at ten.\n` +
+      "[" +
+        baker +
+        "]: " +
+        JSON.stringify({ words: "Meet me here tomorrow at ten." }) +
+        "\n" +
         note({
           class: "commitment",
           independent: true,
@@ -448,7 +479,8 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       "informal_npc_offer",
     ],
     [
-      "[!mara]: The baker and I will meet you tomorrow.\n" +
+      '[!mara]: {"words":"The baker and I will meet you tomorrow."}' +
+        "\n" +
         note({
           class: "commitment",
           for: ["mara", "player", baker],
@@ -500,7 +532,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
   }
   await exchange(
     [
-      "[mara]: I can bring the kettle if you bring the cups.",
+      '[mara]: {"words":"I can bring the kettle if you bring the cups."}',
       "keep: " +
         JSON.stringify({
           class: "offer",
@@ -520,7 +552,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
   );
   await exchange(
     [
-      `[${baker}]: Show me how you hold the kettle. We can start right here.`,
+      "[" + baker + "]: " + JSON.stringify({ words: "Show me how you hold the kettle. We can start right here." }),
       note({ class: "experience", for: [baker], source: [{ spoken: 2 }] }),
     ],
     ({ episode, versions }) => {

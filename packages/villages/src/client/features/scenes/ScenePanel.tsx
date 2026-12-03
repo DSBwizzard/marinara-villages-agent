@@ -1033,7 +1033,12 @@ export function RoomPanel({
           ))}
         </div>
       ) : null}
-      {!historyOpen && !retrying && !readingPages.revealing && step && step.asides.length > 0 ? (
+      {!historyOpen &&
+      !retrying &&
+      !readingPages.revealing &&
+      step &&
+      (!step.readingBeat || readingPages.index === readingPages.count - 1) &&
+      step.asides.length > 0 ? (
         <SceneAsides
           asides={step.asides}
           mobile={mobile}

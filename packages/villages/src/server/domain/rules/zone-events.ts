@@ -180,7 +180,7 @@ export function routeZoneEvents(
   moves: Pick<ContactMove, "characterId" | "zoneId" | "segment">[],
   playerMoves: readonly { zoneId: string; segment: number }[] = [],
   explicitSceneEvidence = false,
-  orderedSceneBeats = false,
+  orderedSceneBeats: boolean | 2 = false,
 ) {
   const venue = scene.contactGeneration?.venue;
   if (!venue) return false;
@@ -349,11 +349,26 @@ export function routeZoneEvents(
       ids.filter((id) => position(id, index) === playerZone),
     );
   });
-  if (orderedSceneBeats) return withheldAdjacentPassage;
   // Inaudible events cannot anchor visible asides.
   const visible = lines
     .map((line, index) => ({ line, index }))
     .filter(({ line }) => !line.contactHidden || line.soundOnly?.player);
+  if (orderedSceneBeats === true) return withheldAdjacentPassage;
+  if (orderedSceneBeats === 2) {
+    // Only trailing visible asides can float without changing the authored order.
+    let start = 0;
+    while (start < visible.length) {
+      const key = asRecord(segments[visible[start].index]).readingBeat;
+      let end = start + 1;
+      while (end < visible.length && key && asRecord(segments[visible[end].index]).readingBeat === key) end++;
+      const group = visible.slice(start, end);
+      const lastMain = group.findLastIndex(({ line }) => line.presentation !== "aside" && line.kind !== "side");
+      if (lastMain >= 0 && group.length - lastMain - 1 <= MAX_SCENE_ASIDES)
+        for (const { line } of group.slice(lastMain + 1)) line.anchorIndex = group[lastMain].index;
+      start = end;
+    }
+    return withheldAdjacentPassage;
+  }
   const first = visible.find(({ line }) => !isSceneAside(line)) ?? visible[0];
   if (!first) return withheldAdjacentPassage;
   if (isSceneAside(first.line)) first.line.presentation = "main";

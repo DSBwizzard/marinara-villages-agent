@@ -50,6 +50,8 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
   });
   const notes = Array.isArray(raw.keep) ? raw.keep : [];
   const spokenNotes = new Set();
+  const groupAsides =
+    reminder.includes("After every speech header") && raw.segments.some((part: any) => part.presentation === "aside");
   const lines = raw.segments.flatMap((line: any, i: number) => {
     const required: string[] = Array.isArray(line.requires) ? line.requires : [];
     const bound = notes.filter((row: any) => required.includes(row.id));
@@ -115,7 +117,8 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       ["sound", "staging", "expression", "look"].flatMap((key) => (line[key] === undefined ? [] : [[key, line[key]]])),
     );
     return [
-      `${spokenMark}${line.encounter ? " [encounter " + line.encounter + "]" : ""}: ${line.offerAppointment ? "" : line.text.replace(/\r?\n/gu, " ")}`,
+      ...(groupAsides && line.presentation !== "aside" ? ["[beat]"] : []),
+      `${spokenMark}${line.encounter ? " [encounter " + line.encounter + "]" : ""}: ${line.offerAppointment ? "" : line.kind === "dialogue" && reminder.includes("After every speech header") ? JSON.stringify({ words: line.text }) : line.text.replace(/\r?\n/gu, " ")}`,
       ...(Object.keys(cue).length ? ["[cue]: " + JSON.stringify(cue)] : []),
       ...commands.map(({ at: _at, ...row }: any) => "[command]: " + JSON.stringify(source(row))),
       ...bound.map((row: any) => "[keep]: " + JSON.stringify(source(row))),
@@ -126,8 +129,13 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
   });
   if (notes.some((row: any) => !spokenNotes.has(row))) {
     lines.push(
-      ...(raw.segments.at(-1)?.requires?.length ? ["--"] : []),
-      ...notes.filter((row: any) => !spokenNotes.has(row)).map((row: any) => "[keep]: " + JSON.stringify(source(row))),
+      ...notes
+        .filter((row: any) => !spokenNotes.has(row))
+        .map(
+          (row: any) =>
+            "[keep]: " +
+            JSON.stringify({ ...source(row), ...(raw.segments.at(-1)?.requires?.length ? { independent: true } : {}) }),
+        ),
     );
   }
   return lines.join("\n");

@@ -54,6 +54,20 @@ function sceneHeader(line: string, actorIds: ReadonlySet<string>) {
   };
 }
 
+const noActorIds = new Set<string>();
+
+/** A public words field cannot contain a second protocol envelope. Quoted prose remains literal. */
+export function nestedSceneEnvelope(text: string) {
+  const line = sceneHeader(text.trimStart(), noActorIds);
+  return (
+    !!line &&
+    (line.record ||
+      line.decision ||
+      /^\[(?:beat|proposal(?:s| [^\]]+))\](?: |$)/iu.test(line.header) ||
+      (line.colon && line.header.startsWith("[") && line.body.startsWith("{")))
+  );
+}
+
 /** A JSON string cannot cross a literal newline. Count braces outside complete strings once per line.
  * The private record parser still checks the entire object, including duplicate keys and limits. */
 function objectDepth(line: string) {
@@ -69,7 +83,7 @@ function objectDepth(line: string) {
 export function sceneReplyLines(
   content: string,
   actorIds: ReadonlySet<string>,
-  orderedSceneBeats = false,
+  orderedSceneBeats: boolean | 2 = false,
 ): string[] | null {
   const physical = content.split(/\r\n|[\r\n\u2028\u2029]/u).filter((line) => line.trim());
   const lines = physical.map((line) => line.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:]|\*\*|__)/iu, ""));
@@ -95,10 +109,13 @@ export function sceneReplyLines(
     }
     let { body } = parsed;
     const next = lines[i + 1];
+    const record =
+      parsed.record ||
+      (orderedSceneBeats === 2 && parsed.header.startsWith("[") && (body || next || "").startsWith("{"));
     if (
       !body &&
       next &&
-      (parsed.record
+      (record
         ? next.startsWith("{")
         : parsed.colon &&
           (!parsed.decision || /^[ \t]/u.test(physical[i + 1]) || /^(?:"[^"]+"|“[^”]+”)$/u.test(next)) &&
@@ -106,7 +123,7 @@ export function sceneReplyLines(
           !sceneHeader(next, actorIds))
     )
       body = lines[++i];
-    if (parsed.record && body.startsWith("{")) {
+    if (record && body.startsWith("{")) {
       let depth = objectDepth(body);
       const parts = [body];
       while (depth !== undefined && depth > 0 && i + 1 < lines.length) {

@@ -54,7 +54,10 @@ type ReadingStep = RoomLine & {
   parse?: () => VillagesMarkdownNode[];
 };
 
-function orderedReadingStep(parts: RoomLine[], replyKey: string): ReadingStep {
+function orderedReadingStep(group: RoomLine[], replyKey: string): ReadingStep {
+  const anchors = new Set(group.map((part) => part.id));
+  const asides = group.filter((part) => part.asideFor && anchors.has(part.asideFor));
+  const parts = group.filter((part) => !asides.includes(part));
   const speech = parts.filter(isAttributedSceneDialogue);
   const speaker = speech[0];
   const labelEach = speech.some(
@@ -115,11 +118,11 @@ function orderedReadingStep(parts: RoomLine[], replyKey: string): ReadingStep {
     ...(labelEach ? { kind: "narration", speakerId: "__venue_scene__", name: "Narration", viaDoorway: undefined } : {}),
     ...(parts.length > 1 || labelEach ? { agendaDetail: undefined, correction: undefined } : {}),
     id: parts[0].id,
-    key: JSON.stringify([replyKey, parts.map((part) => part.id)]),
+    key: JSON.stringify([replyKey, group.map((part) => part.id)]),
     text: readingText(nodes),
     paragraph: 0,
     run: 0,
-    asides: [],
+    asides,
     parse: () => nodes,
   };
 }

@@ -78,8 +78,12 @@ try {
       !prompt.includes("player's fixed Visitor explanation") &&
         !prompt.includes("Do not explain the Visitor mechanics yourself"),
     );
-    assert.match(prompt, /\[__professor_mari__\]: spoken text/);
-    assert.match(prompt, /\[__professor_mari__\] \[farewell\]: spoken text/);
+    assert.ok(
+      messages.some(({ content }) => content.includes('[__professor_mari__]: {"words":"<Mari’s audible words>"}')),
+    );
+    assert.ok(
+      messages.some(({ content }) => content.includes('[__professor_mari__] [farewell]: {"words":"<her farewell>"}')),
+    );
     assert.match(prompt, /Narration: text/);
     assert.doesNotMatch(prompt, /Return one JSON object|Put each lasting proposal/);
     assert.match(prompt, /24 hours after this introduction finishes/);
@@ -92,10 +96,10 @@ try {
     assert(!prompt.includes("They rented a room just outside"));
     return {
       content: [
-        "[__professor_mari__]: Juniper Crossing! A village with an entrance this inviting? The interface almost undersold you.",
+        '[__professor_mari__]: {"words":"Juniper Crossing! A village with an entrance this inviting? The interface almost undersold you."}',
         '[cue]: {"expression":"playful","look":{"target":"player"}}',
-        "[__professor_mari__] [farewell]: I'm going to see what the bakers are doing to your economy.",
-        "[__professor_mari__]: I'll be around until tomorrow. Do try the unsupervised dialogue options.",
+        '[__professor_mari__] [farewell]: {"words":"I\'m going to see what the bakers are doing to your economy."}',
+        '[__professor_mari__]: {"words":"I\'ll be around until tomorrow. Do try the unsupervised dialogue options."}',
       ].join("\n"),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
@@ -243,8 +247,8 @@ try {
     return {
       content: [
         "Narration: Mari pauses by the gate.",
-        "[__professor_mari__]: A fresh hello.",
-        "[__professor_mari__] [farewell]: A fresh farewell. I'll be here another day.",
+        '[__professor_mari__]: {"words":"A fresh hello."}',
+        '[__professor_mari__] [farewell]: {"words":"A fresh farewell. I\'ll be here another day."}',
       ].join("\n"),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
@@ -376,8 +380,8 @@ for (const advanceDays of [0, 60]) {
       assert.match(prompt, /Elapsed time does not establish that the player was absent/);
       return {
         content: [
-          "[__professor_mari__]: Juniper Crossing! Good to see the garden.",
-          "[__professor_mari__] [farewell]: I'll be looking around for another day.",
+          '[__professor_mari__]: {"words":"Juniper Crossing! Good to see the garden."}',
+          '[__professor_mari__] [farewell]: {"words":"I\'ll be looking around for another day."}',
         ].join("\n"),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },

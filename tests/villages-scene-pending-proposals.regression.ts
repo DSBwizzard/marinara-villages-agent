@@ -103,21 +103,25 @@ await runCase("scene-proposals/work", async () => {
     try {
       await proposeWork();
       for (const [input, reply] of [
-        ["How was your day?", "[proposals]: other\n[mara]: The wind knocked over my flowerpots."],
-        ["Would Fridays suit?", "[proposal 1 question]: When do you open the shutters?"],
-        ["I open them at nine.", "[mara] [proposal 1 defer]: Let me check with my sister first."],
+        ["How was your day?", "[proposals]: other" + '\n[mara]: {"words":"The wind knocked over my flowerpots."}'],
+        ["Would Fridays suit?", '[proposal 1 question]: {"words":"When do you open the shutters?"}'],
+        ["I open them at nine.", '[mara] [proposal 1 defer]: {"words":"Let me check with my sister first."}'],
       ]) {
         await send(input, reply, [workRow, terms.activity]);
         assert((await world()).venues[0].access!.workOffers?.some((row) => row.id === offerId));
       }
       const spoken = accept ? "Save the apron on the peg for me." : "I need to keep that morning free.";
-      await send("Where did you land?", "[proposal 1 " + (accept ? "agree" : "decline") + "]: " + spoken, [workRow]);
+      await send(
+        "Where did you land?",
+        "[proposal 1 " + (accept ? "agree" : "decline") + "]: " + JSON.stringify({ words: spoken }),
+        [workRow],
+      );
       const current = await world();
       assert.equal(current.venues[0].access!.work?.some((row) => row.activity === terms.activity) ?? false, accept);
       assert(!current.venues[0].access!.workOffers?.some((row) => row.id === offerId));
       assert(host.scene().lines.some((row) => row.content === spoken));
       assert(current.episodes.records.some((episode) => episode.segments.some((seg) => seg.content === spoken)));
-      await send("Shall we walk?", "[mara]: My coat is on the chair.", [spoken], [menu]);
+      await send("Shall we walk?", '[mara]: {"words":"My coat is on the chair."}', [spoken], [menu]);
     } finally {
       await host.stop();
     }
@@ -130,12 +134,16 @@ await runCase("scene-proposals/housing", async () => {
       await proposeWork();
       await proposeHome();
       const rows = [workRow, homeRow.replace("[1", "[2")];
-      await send("What do you think of the room?", "[proposal 2 question]: Does the window face the yard?", rows);
+      await send(
+        "What do you think of the room?",
+        '[proposal 2 question]: {"words":"Does the window face the yard?"}',
+        rows,
+      );
       assert.equal((await world()).residences.find((r) => r.characterId === "mara")?.status, "pending");
       const line = approved ? "Set the bed by the window for me." : "I prefer the quiet at my own house.";
       await send(
         "The window opens to the garden.",
-        "[proposal 2 " + (approved ? "agree" : "decline") + "]: " + line,
+        "[proposal 2 " + (approved ? "agree" : "decline") + "]: " + JSON.stringify({ words: line }),
         rows,
       );
       const current = await world();
@@ -144,7 +152,8 @@ await runCase("scene-proposals/housing", async () => {
       assert(current.venues[0].access!.workOffers?.some((row) => row.id === offerId));
       await send(
         "Will you mind the counter?",
-        "[!mara]: Save me the stool by the till.\n[command]: " +
+        '[!mara]: {"words":"Save me the stool by the till."}' +
+          "\n[command]: " +
           JSON.stringify({
             type: "access.decide",
             by: "mara",
@@ -163,11 +172,13 @@ await runCase("scene-proposals/housing", async () => {
 });
 await runCase("scene-proposals/invalid", async () => {
   for (const reply of [
-    "[mara]: Shutters at sunrise.",
-    "[proposals]: other\n[proposal 1 agree]: Shutters at sunrise.",
-    "[nobody] [proposal 1 agree]: Shutters at sunrise.",
-    "[proposal 8 agree]: Shutters at sunrise.",
-    "[proposal 1 defer]: Shutters at sunrise.\n[!mara]: Of course.\n[command]: " +
+    '[mara]: {"words":"Shutters at sunrise."}',
+    "[proposals]: other" + '\n[proposal 1 agree]: {"words":"Shutters at sunrise."}',
+    '[nobody] [proposal 1 agree]: {"words":"Shutters at sunrise."}',
+    '[proposal 8 agree]: {"words":"Shutters at sunrise."}',
+    '[proposal 1 defer]: {"words":"Shutters at sunrise."}' +
+      '\n[!mara]: {"words":"Of course."}' +
+      "\n[command]: " +
       JSON.stringify({
         type: "access.decide",
         by: "mara",
@@ -202,7 +213,7 @@ await runCase("scene-proposals/stale", async () => {
     };
     await send(
       "Will you take the morning shift?",
-      "[proposal 1 agree]: Shutters at sunrise.",
+      '[proposal 1 agree]: {"words":"Shutters at sunrise."}',
       [workRow],
       [],
       false,
@@ -237,7 +248,12 @@ await runCase("scene-proposals/continuity", async () => {
           offer: { proposer: "player", participants: ["player", "mara"] },
           ...(appointment ? { agenda: { actorId: "mara", kind: "offer", time, activity: "Compare maps" } } : {}),
         };
-        await send(text, "[mara]: Give me a minute to think.\n[keep]: " + JSON.stringify(keep), [], [menu]);
+        await send(
+          text,
+          '[mara]: {"words":"Give me a minute to think."}' + "\n[keep]: " + JSON.stringify(keep),
+          [],
+          [menu],
+        );
         const visit = () => world().then((w) => agendaWeek(w, "mara", new Date(), false));
         assert.equal((await visit()).pending, undefined);
         const entry = '[1,"mara","' + (appointment ? "appointment" : "offer") + '",';
@@ -248,7 +264,9 @@ await runCase("scene-proposals/continuity", async () => {
               const ref = /\[1,"mara","offer","(h:\d+)"/u.exec(prompt)?.[1];
               assert(ref);
               return (
-                "[proposals]: other\n[mara]: Shutters at sunrise.\n[keep]: " +
+                "[proposals]: other" +
+                '\n[mara]: {"words":"Shutters at sunrise."}' +
+                "\n[keep]: " +
                 JSON.stringify({
                   replace: ref,
                   for: ["mara", "player"],
@@ -271,7 +289,10 @@ await runCase("scene-proposals/continuity", async () => {
             const version = state.continuity.versions.find((v) => v.id === head.versionId)!;
             assert(!version.closed);
           }
-          await send("Back to the garden.", "[proposal 1 decline]: My plot already keeps me busy.", [entry, text]);
+          await send("Back to the garden.", '[proposal 1 decline]: {"words":"My plot already keeps me busy."}', [
+            entry,
+            text,
+          ]);
           assert(
             (await world()).continuity.records
               .find((row) => row.offer)
@@ -305,7 +326,7 @@ await runCase("scene-proposals/continuity", async () => {
           assert.equal(booked.statusCode, 200, booked.body);
           await send(
             "Can we still compare maps?",
-            "[proposal 1 agree]: Shutters at sunrise.",
+            '[proposal 1 agree]: {"words":"Shutters at sunrise."}',
             [entry, "slot unavailable"],
             [],
             false,
@@ -316,7 +337,10 @@ await runCase("scene-proposals/continuity", async () => {
           );
           continue;
         }
-        await send("Have you had a chance to think?", "[proposal 1 defer]: I'm still considering it.", [entry, text]);
+        await send("Have you had a chance to think?", '[proposal 1 defer]: {"words":"I\'m still considering it."}', [
+          entry,
+          text,
+        ]);
         await send(
           "What do you think now?",
           scenario === "multi-source"
@@ -324,7 +348,9 @@ await runCase("scene-proposals/continuity", async () => {
                 const ref = /\[1,"mara","offer","(h:\d+)"/u.exec(prompt)?.[1];
                 assert(ref);
                 return (
-                  "[mara]: I can take the first shift.\n[!mara]: Count me in.\n[keep]: " +
+                  '[mara]: {"words":"I can take the first shift."}' +
+                  '\n[!mara]: {"words":"Count me in."}' +
+                  "\n[keep]: " +
                   JSON.stringify({
                     for: ["player", "mara"],
                     replace: ref,
@@ -336,7 +362,7 @@ await runCase("scene-proposals/continuity", async () => {
                   })
                 );
               }
-            : "[proposal 1 agree]: Count me in.",
+            : '[proposal 1 agree]: {"words":"Count me in."}',
           [entry, text],
         );
         const state = await world();
@@ -356,7 +382,7 @@ await runCase("scene-proposals/continuity", async () => {
           assert.equal(confirmed.statusCode, 200, confirmed.body);
           assert.equal((await visit()).confirmed?.length, 1);
         }
-        await send("I have to go now.", "[mara]: See you soon.", ["Count me in."], [menu]);
+        await send("I have to go now.", '[mara]: {"words":"See you soon."}', ["Count me in."], [menu]);
       } finally {
         await host.stop();
       }
