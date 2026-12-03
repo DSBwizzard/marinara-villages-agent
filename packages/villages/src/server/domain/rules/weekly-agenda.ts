@@ -11,6 +11,7 @@ import { zoneActivityFits } from "./venue-presence.js";
 import { canOccupyZone, resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { hashString } from "./village-clock.js";
 import { conflict } from "./errors.js";
+import { asRecord } from "./coerce.js";
 
 export { AGENDA_WEEK_DAYS, agendaReadyOn };
 const dayParts = [360, 720, 1020, 1440];
@@ -87,6 +88,38 @@ export function weeklyAgendaDue(prior: Job | null, seed: string, start: string):
       ["paused", "queued", "obsolete"].includes(prior.status) &&
       prior.requests === 0 &&
       !prior.attemptHistory?.some(({ requests }) => requests > 0))
+  );
+}
+
+export function matchesWeeklyAgendaResident(resident: VillageVillager, plan: unknown): boolean {
+  const row = asRecord(plan);
+  return (
+    !!resident.agenda &&
+    !resident.agenda.personalizationPending &&
+    resident.characterId === row.id &&
+    resident.incarnation === row.incarnation &&
+    resident.agendaGeneration === row.generation &&
+    resident.agenda.generatedAt === row.generatedAt
+  );
+}
+
+export function legacyWeeklyAgendaOwnsResident(
+  job: Job | null,
+  resident: VillageVillager,
+  seed: string,
+  start: string,
+  end: string,
+): boolean {
+  if (job?.seed !== seed || !["queued", "running", "paused", "failed", "interrupted"].includes(job.status))
+    return false;
+  const input = asRecord(job.input);
+  return (
+    typeof input.start === "string" &&
+    typeof input.end === "string" &&
+    input.start <= end &&
+    start <= input.end &&
+    Array.isArray(input.residents) &&
+    input.residents.some((plan) => matchesWeeklyAgendaResident(resident, plan))
   );
 }
 

@@ -6,11 +6,17 @@ import { randomUUID } from "node:crypto";
 import { fail } from "../../adapters/http/route-support.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { badRequest } from "../../domain/rules/errors.js";
-import { asRecord } from "../../domain/rules/coerce.js";
+import { calendarReplay } from "../../domain/rules/clock-state.js";
 import { agendaDateKey } from "../../domain/rules/agenda-week.js";
 import { backgroundSlotId } from "../../domain/rules/background-revision.js";
 import { FOUNDING_AGENDA_SLOT } from "../../domain/rules/founding-tasks.js";
-import { AGENDA_WEEK_DAYS, agendaCoverage, shiftAgendaDate } from "../../domain/rules/weekly-agenda.js";
+import {
+  AGENDA_WEEK_DAYS,
+  agendaCoverage,
+  legacyWeeklyAgendaOwnsResident,
+  shiftAgendaDate,
+  weeklyAgendaDue,
+} from "../../domain/rules/weekly-agenda.js";
 import {
   backgroundJobSnapshot,
   backgroundWorkSummaries,
@@ -62,7 +68,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
   const app = engine;
   async function agendaView(): Promise<AgendaCatchupView | null> {
     const state = await readVillageSnapshot();
-    const { residents, ready, prepared, start } = agendaCoverage(state, villageNow());
+    const { residents, ready, prepared, start, today } = agendaCoverage(state, villageNow());
     if (prepared.length === residents.length) return null;
     const expired = ready.length !== residents.length;
     const finished = expired ? ready : prepared;
@@ -96,44 +102,50 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       if (retryReason) break;
     }
     const legacy = !failed ? await backgroundJobSnapshot("weekly-agenda", "village") : null;
-    const input = asRecord(legacy?.input);
     const startKey = agendaDateKey(start);
     const endKey = agendaDateKey(shiftAgendaDate(start, AGENDA_WEEK_DAYS - 1));
-    const batchFailure =
-      legacy &&
-      typeof input.start === "string" &&
-      typeof input.end === "string" &&
-      input.start <= endKey &&
-      startKey <= input.end
+    const legacyOwns = (resident: (typeof residents)[number]) =>
+      legacyWeeklyAgendaOwnsResident(legacy, resident, state.seed, startKey, endKey);
+    const legacySummary =
+      legacy && residents.some((resident) => !finished.includes(resident) && legacyOwns(resident))
         ? jobs.find(
-            (job) =>
-              job.id === backgroundSlotId({ kind: "weekly-agenda", subjectId: "village" }) &&
-              job.instanceId === legacy.instanceId &&
-              needsAttention(job),
+            ({ kind, subjectId, instanceId }) =>
+              kind === "weekly-agenda" && subjectId === "village" && instanceId === legacy.instanceId,
           )
         : undefined;
-    const job = failed?.job ?? batchFailure;
+    const job = failed?.job ?? (legacySummary && needsAttention(legacySummary) ? legacySummary : undefined);
     const reason = job?.failure;
+    let admissionPending = false;
+    if (expired && !job && !reviewing && !calendarReplay(state, today)) {
+      for (const resident of residents) {
+        if (
+          ready.includes(resident) ||
+          resident.agenda?.personalizationPending ||
+          legacyOwns(resident) ||
+          jobs.some(
+            (candidate) =>
+              ["queued", "running", "paused"].includes(candidate.status) &&
+              ((candidate.kind === "weekly-agenda" && candidate.subjectId === resident.incarnation) ||
+                (candidate.kind === "agenda" && candidate.subjectId === resident.characterId)),
+          )
+        )
+          continue;
+        const prior = await backgroundJobSnapshot("weekly-agenda", resident.incarnation);
+        if (weeklyAgendaDue(prior, state.seed, startKey)) {
+          admissionPending = true;
+          break;
+        }
+      }
+    }
     return {
       expired,
       completed: finished.length,
       total: residents.length,
-      ...(relevant.some(({ job }) => job.status === "running") ? { working: true as const } : {}),
-      ...(retryReason ? { automaticRetryReason: retryReason } : {}),
-      ...(expired &&
-      !job &&
-      residents.some(
-        (resident) =>
-          !ready.includes(resident) &&
-          !jobs.some(
-            (candidate) =>
-              ["queued", "running", "paused"].includes(candidate.status) &&
-              (candidate.id === backgroundSlotId({ kind: "weekly-agenda", subjectId: resident.incarnation }) ||
-                (candidate.kind === "agenda" && candidate.subjectId === resident.characterId)),
-          ),
-      )
-        ? { admissionPending: true as const }
+      ...(legacySummary?.status === "running" || relevant.some(({ job }) => job.status === "running")
+        ? { working: true as const }
         : {}),
+      ...(retryReason ? { automaticRetryReason: retryReason } : {}),
+      ...(admissionPending ? { admissionPending: true as const } : {}),
       ...(job
         ? {
             failure: {

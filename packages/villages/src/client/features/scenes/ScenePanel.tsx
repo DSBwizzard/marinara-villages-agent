@@ -402,6 +402,7 @@ export function RoomPanel({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [closeMemory, openMemory]);
 
+  const agendaWaiting = useAgendaWaiting();
   const connectionFailure = [error, ...sceneErrors.map((item) => item.message)].some(isSceneConnectionError);
   const openingActions =
     !ended &&
@@ -416,7 +417,12 @@ export function RoomPanel({
         >
           Back to map
         </button>
-        <button type="button" className={`${ELEMENT_TAG}-button`} onClick={onRetryGreeting} disabled={busy}>
+        <button
+          type="button"
+          className={`${ELEMENT_TAG}-button`}
+          onClick={onRetryGreeting}
+          disabled={busy || agendaWaiting}
+        >
           {room.operation?.recoverable ? "Recover saved opening" : "Retry opening"}
         </button>
         {room.id && !connectionFailure ? (
@@ -617,8 +623,7 @@ export function RoomPanel({
   const canDraft = !ended && room.status === "active" && !room.visitorIntroduction;
   const waitingToCompose = busy || canReadNext;
   const canCompose = canDraft && !historyOpen && !waitingToCompose;
-  const agendaWaiting = useAgendaWaiting();
-  const canRetryReply = canCompose && !!room.retryReply && !!onRetryReply;
+  const canRetryReply = canCompose && !agendaWaiting && !!room.retryReply && !!onRetryReply;
   const canSend = canCompose && !contactRecovery && !agendaWaiting;
   const spoken = sceneDraftSpeech(draft, draftComposition);
   const sendLabel = busy ? "Sending" : "Send";
@@ -1355,10 +1360,14 @@ export function RoomPanel({
               <div role="status">
                 <p>Saved Contact action · {recoveryDestination}</p>
                 <p>{contactRecovery.operation.input?.message || "Saved action"}</p>
-                <button type="button" disabled={busy} onClick={onRetryContact}>
+                <button type="button" disabled={busy || agendaWaiting} onClick={onRetryContact}>
                   Retry original action
                 </button>
-                <button type="button" disabled={!canCompose || busy || !draft.trim()} onClick={onReplaceContact}>
+                <button
+                  type="button"
+                  disabled={!canCompose || agendaWaiting || busy || !draft.trim()}
+                  onClick={onReplaceContact}
+                >
                   Replace with draft
                 </button>
                 <button type="button" disabled={busy} onClick={onReviewContact}>

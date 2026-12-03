@@ -1,4 +1,5 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { useAgendaWaiting } from "../../shared/agenda-access.js";
 import { requestNotice, type SupportNotice } from "../../shared/support-report.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MailboxMutation, MailboxView, PersonalLetter } from "../../../shared/contracts/mailbox.js";
@@ -402,11 +403,12 @@ export function Mailbox({
     !selected.message.read
       ? selected.message.id
       : "";
+  const catchupHoldingPlay = useAgendaWaiting();
   const selectedThreadId = selected?.thread.id ?? "";
   const selectedToken = selected?.message.token ?? "";
   useEffect(() => {
     setReadError("");
-    if (!open || !selectedThreadId || !unreadId || !selectedToken) return;
+    if (!open || catchupHoldingPlay || !selectedThreadId || !unreadId || !selectedToken) return;
     const controller = new AbortController(),
       epoch = uiEpoch.current;
     void request<MailboxMutation>("/mailbox/threads/" + encodeURIComponent(selectedThreadId) + "/read", {
@@ -427,6 +429,7 @@ export function Mailbox({
       })
       .catch((cause) => {
         if (!controller.signal.aborted && epoch === uiEpoch.current) {
+          if (cause instanceof VillageApiError && cause.supportDiagnostic?.code === "WORLD_ACTION_BLOCKED") return;
           if (cause instanceof VillageApiError && [404, 409].includes(cause.status)) {
             setLoadedLetter(null);
             choose(null);
@@ -435,7 +438,7 @@ export function Mailbox({
         }
       });
     return () => controller.abort();
-  }, [open, selectedThreadId, unreadId, selectedToken, readAttempt, scope, choose]);
+  }, [open, catchupHoldingPlay, selectedThreadId, unreadId, selectedToken, readAttempt, scope, choose]);
   const action = async (path: string, token: string) => {
     const epoch = uiEpoch.current,
       key = scope + ":" + path + ":" + token;
@@ -915,7 +918,9 @@ export function Mailbox({
             ) : selected ? (
               <>
                 {selected.message.withheld ? null : selected.message.fromId !== "player" && !selected.message.read ? (
-                  <p role="status">Opening letter…</p>
+                  <p role="status">
+                    {catchupHoldingPlay ? "Catch-up must finish before you can open this letter." : "Opening letter…"}
+                  </p>
                 ) : (
                   <LetterPages
                     key={selected.thread.id + ":" + selected.message.id}

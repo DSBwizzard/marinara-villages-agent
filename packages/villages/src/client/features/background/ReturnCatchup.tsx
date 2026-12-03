@@ -1,63 +1,10 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { AgendaCatchupView, ReturnCatchupView } from "../../../shared/contracts/village.js";
+import { AgendaWaiting } from "../../shared/agenda-access.js";
+import { messageFrom, request } from "../../shared/api.js";
+import { ELEMENT_TAG } from "../../shared/constants.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { requestNotice, supportReason, type SupportNotice } from "../../shared/support-report.js";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { AgendaCatchupView, ReturnCatchupView } from "../../../shared/contracts/village.js";
-import { messageFrom, request } from "../../shared/api.js";
-import { AgendaWaiting } from "../../shared/agenda-access.js";
-import { ELEMENT_TAG } from "../../shared/constants.js";
-import { createVillagesClientId } from "../../shared/request-id.js";
-import { ModalDialog } from "../../shared/ModalDialog.js";
-
-function TaskRow({
-  title,
-  state,
-  count,
-  children,
-}: {
-  title: string;
-  state: "complete" | "running" | "waiting" | "paused";
-  count?: ReactNode;
-  children?: ReactNode;
-}) {
-  return (
-    <li className="villages-catchup-task" data-state={state}>
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 24 24"
-        width="24"
-        height="24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {state === "complete" ? (
-          <path d="m4 12 5 5L20 6" />
-        ) : state === "running" ? (
-          <>
-            <path d="M21 4v5h-5M3 20v-5h5" />
-            <path d="M20.7 9A9 9 0 0 0 5 6m-1.7 9A9 9 0 0 0 19 18" />
-          </>
-        ) : state === "paused" ? (
-          <path d="M9 5v14M15 5v14" />
-        ) : (
-          <circle cx="12" cy="12" r="8" />
-        )}
-      </svg>
-      <div className="villages-catchup-task-body">
-        <div className="villages-catchup-task-heading">
-          <strong>{title}</strong>
-          <span className="villages-catchup-sr">
-            {state === "complete" ? "Complete" : state === "waiting" ? "Waiting" : ""}
-          </span>
-          {count}
-        </div>
-        {children}
-      </div>
-    </li>
-  );
-}
 
 const reviewActivities = {
   world: "Checking for Village changes",
@@ -66,52 +13,95 @@ const reviewActivities = {
   followup: "Following up on a Scene",
 } as const;
 
+const styles = `
+  .villages-catchup-overlay {
+    position:absolute; z-index:25; inset:.75rem .75rem .75rem .75rem;
+    display:flex; flex-direction:column; align-items:flex-start; gap:.4rem;
+    color:#f7e2b9; font:14px/1.4 system-ui,sans-serif; pointer-events:none;
+  }
+  .villages-catchup-overlay button {
+    min-height:44px; padding:.35rem .75rem; border:1px solid #b48b9c; border-radius:.55rem;
+    background:#44344a; color:inherit; font:inherit; cursor:pointer;
+  }
+  .villages-catchup-overlay button:focus-visible { outline:2px solid #f7e2b9; outline-offset:2px; }
+  .villages-catchup-overlay button:disabled { opacity:.65; cursor:default; }
+  .villages-catchup-overlay .villages-catchup-chip {
+    pointer-events:auto; flex:none; max-width:100%; display:flex; align-items:center; gap:.55em;
+    text-align:left; font-weight:600; border-radius:2rem; background:#35283f; box-shadow:0 .2rem .75rem #0005;
+  }
+  .villages-catchup-chip > span { font-size:.75em; color:#d6c7af; }
+  .villages-catchup-details {
+    pointer-events:auto; box-sizing:border-box; display:grid; align-content:start; gap:.75rem;
+    width:min(22rem,100%); min-height:0; max-height:24rem; overflow:auto; overscroll-behavior:contain;
+    padding:.85rem; border:1px solid #b48b9c; border-radius:.7rem; background:#35283f;
+    box-shadow:0 .6rem 1.6rem #0006; overflow-wrap:anywhere;
+  }
+  .villages-catchup-details h2 { font:600 1rem/1.35 system-ui,sans-serif; margin:0; }
+  .villages-catchup-tasks { display:grid; gap:.6rem; list-style:none; margin:0; padding:0; }
+  .villages-catchup-tasks li { display:grid; gap:.3rem; }
+  .villages-catchup-details p { margin:0; }
+  .villages-catchup-details [role=alert] { color:#ffcecb; }
+  .villages-catchup-details [role=alert] + button { margin-top:.3rem; }
+  .villages-catchup-details small { color:#ded0bc; }
+  .villages-catchup-details progress { width:100%; height:.5rem; accent-color:#b9c595; }
+  .villages-catchup-details > button { justify-self:start; }
+`;
+
+function positionOverlay(overlay: HTMLDivElement) {
+  const frame = overlay.parentElement!;
+  const desk = frame.querySelector<HTMLElement>(`.${ELEMENT_TAG}-desk-workspace:not([data-desk="none"])`);
+  const stage = desk?.querySelector<HTMLElement>(`.${ELEMENT_TAG}-desk-stage`);
+  const deskHeader = desk?.querySelector<HTMLElement>(`.${ELEMENT_TAG}-desk-header`);
+  const selectors = desk
+    ? `.villages-mailbox-dialog > header, .villages-letter-list-head, .${ELEMENT_TAG}-sectioned-menu > header, .${ELEMENT_TAG}-locations-phone-header`
+    : `.repair-chrome, .repair-area-tabs, .${ELEMENT_TAG}-home-bar, .${ELEMENT_TAG}-map-tools, .${ELEMENT_TAG}-chat-head`;
+  const headers = [...(desk ?? frame).querySelectorAll<HTMLElement>(selectors)];
+  const place = () => {
+    const bounds = frame.getBoundingClientRect();
+    const stageLeft = stage?.getBoundingClientRect().left ?? bounds.left;
+    const desktopDesk = stageLeft > bounds.left;
+    const innerLeft = Math.max(0, stageLeft - bounds.left);
+    const chrome = desktopDesk ? headers : [deskHeader, ...headers];
+    const top = Math.max(
+      0,
+      ...chrome.flatMap((node) => (node?.checkVisibility() ? [node.getBoundingClientRect().bottom - bounds.top] : [])),
+    );
+    overlay.style.insetBlockStart = `calc(${top}px + .5rem)`;
+    overlay.style.insetInlineStart = `calc(${innerLeft}px + .75rem)`;
+  };
+  place();
+  const observer = new ResizeObserver(place);
+  for (const node of [frame, stage, deskHeader, ...headers]) if (node) observer.observe(node);
+  return () => observer.disconnect();
+}
+
 export function ReturnCatchup({
   enabled,
   returnCheck,
   pendingOnSnapshot,
   onSettled,
-  menu,
-  venue,
-  repair,
-  recovery,
-  openConnections,
-  openRepair,
-  endScene,
-  sceneBusy,
-  sceneError,
+  destination,
   children,
 }: {
   enabled: boolean;
-  returnCheck: { returning: boolean; returnProblem?: SupportNotice; retryReturn(): void };
+  returnCheck: { returning: boolean; returnProblem?: SupportNotice };
   pendingOnSnapshot: boolean;
   onSettled: () => Promise<void>;
-  menu: boolean;
-  venue: boolean;
-  repair: boolean;
-  recovery: boolean;
-  openConnections(): void;
-  openRepair(): void;
-  endScene?(): Promise<void>;
-  sceneBusy: boolean;
-  sceneError: boolean;
+  destination: string;
   children: ReactNode;
 }) {
   const [batch, setBatch] = useState<ReturnCatchupView | null>(null);
   const [agenda, setAgenda] = useState<AgendaCatchupView | null>();
   const [settlingScene, setSettlingScene] = useState(false);
-  const [agendasFinished, setAgendasFinished] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const activity = useRef<HTMLDivElement>(null);
+  const [readProblem, setReadProblem] = useState<SupportNotice>();
+  const [startProblem, setStartProblem] = useState<SupportNotice>();
+  const [starting, setStarting] = useState(false);
+  const previous = useRef({ blocked: false, preparing: false });
+  const overlay = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const detailsId = useId();
-  const agendaRetry = useRef<{ key: string; actionId: string } | undefined>(undefined);
-  const [error, setError] = useState<SupportNotice>();
-  const [busy, setBusy] = useState(false);
-  const retryId = useRef("");
-  const [endRequested, setEndRequested] = useState(false);
-  const previous = useRef({ blocked: false, preparing: false, agendaExpired: false });
-  const host = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!enabled) return;
     let stopped = false;
@@ -132,18 +122,15 @@ export function ReturnCatchup({
         const blocked = active || !!plans?.expired;
         if ((previous.current.blocked && !blocked) || (previous.current.preparing && !plans)) await onSettled();
         if (stopped) return;
-        const justPreparedAgendas = previous.current.agendaExpired && !plans?.expired;
-        previous.current = { blocked, preparing: !!plans, agendaExpired: !!plans?.expired };
-        setBatch((current) =>
-          active || (blocked && next?.status === "completed" && current?.id === next.id) ? next : null,
-        );
+        previous.current = { blocked, preparing: !!plans };
+        setBatch(active ? next : null);
         setAgenda(plans ?? null);
         setSettlingScene(!!settling);
-        setAgendasFinished((current) => active && (current || justPreparedAgendas));
-        setError(undefined);
+        setReadProblem(undefined);
+        if (!plans?.admissionPending) setStartProblem(undefined);
       } catch (cause) {
         if (!stopped)
-          setError(requestNotice(cause, "catchup", messageFrom(cause, "Could not check Village catch-up.")));
+          setReadProblem(requestNotice(cause, "catchup", messageFrom(cause, "Couldn’t check Village catch-up.")));
       } finally {
         if (!stopped) timer = setTimeout(() => void poll(), 3000);
       }
@@ -154,86 +141,71 @@ export function ReturnCatchup({
       clearTimeout(timer);
     };
   }, [enabled, onSettled]);
+
+  const { returnProblem, returning } = returnCheck;
+  const outage = [returnProblem, readProblem].find((problem) => problem?.httpStatus === 503);
+  const checkProblem = returnProblem ?? readProblem;
+  const waiting = agenda === undefined ? pendingOnSnapshot : !!agenda?.expired;
+  const checking = returning || agenda === undefined;
+  const canStart =
+    !!agenda?.expired &&
+    !!agenda.admissionPending &&
+    !agenda.failure &&
+    !checking &&
+    !settlingScene &&
+    !batch &&
+    !checkProblem &&
+    !startProblem;
+  const blocked = !!checkProblem || !!startProblem || batch?.status === "failed" || !!agenda?.failure;
+  const label = outage
+    ? "Village unavailable"
+    : canStart
+      ? "Catch-up needs attention"
+      : blocked
+        ? "Catch-up blocked"
+        : checking || settlingScene || batch || waiting
+          ? "Catching up…"
+          : agenda
+            ? "Preparing Agendas"
+            : undefined;
+  const visible = enabled && !!label;
+
+  useLayoutEffect(() => {
+    if (visible && overlay.current) return positionOverlay(overlay.current);
+  }, [visible, destination]);
+
   useEffect(() => {
-    if (!expanded || repair || agenda?.expired) return;
-    // Let menu and venue controls finish their click before the panel frees layout space.
-    const outsideEvent = menu || venue ? "click" : "pointerdown";
-    const outside = (event: Event) => {
-      if (activity.current && !event.composedPath().includes(activity.current)) setExpanded(false);
+    if (!visible) setExpanded(false);
+  }, [visible]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const outside = (event: PointerEvent) => {
+      if (overlay.current && !event.composedPath().includes(overlay.current)) setExpanded(false);
     };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setExpanded(false);
-      trigger.current?.focus();
-    };
-    document.addEventListener(outsideEvent, outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener(outsideEvent, outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [expanded, menu, venue, repair, agenda?.expired]);
-  const retryBatch = async () => {
-    if (!batch) return;
-    setBusy(true);
-    setError(undefined);
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [expanded]);
+
+  const startAgendas = async () => {
+    if (!canStart || starting) return;
+    setStarting(true);
     try {
-      retryId.current ||= createVillagesClientId();
-      const { batch: next } = await request<{ batch: ReturnCatchupView | null }>("/background/catchup/retry", {
+      const result = await request<{ agenda: AgendaCatchupView | null }>("/background/catchup/agendas", {
         method: "POST",
-        body: JSON.stringify({ batchId: batch.id, actionId: retryId.current }),
       });
-      retryId.current = "";
-      setBatch(next && !["completed", "cancelled"].includes(next.status) ? next : null);
-      if (!next || ["completed", "cancelled"].includes(next.status)) await onSettled();
+      setAgenda(result.agenda);
+      if (result.agenda?.admissionPending)
+        setStartProblem({ action: "agenda", message: "Villages couldn’t start today’s Agendas." });
     } catch (cause) {
-      setError(requestNotice(cause, "catchup", messageFrom(cause, "Could not update Village catch-up.")));
+      const problem = requestNotice(cause, "agenda", messageFrom(cause, "Villages couldn’t start today’s Agendas."));
+      setStartProblem(problem);
+      if (problem.httpStatus === 503) setReadProblem(problem);
     } finally {
-      setBusy(false);
+      setStarting(false);
     }
   };
-  const retryAgenda = async () => {
-    const { failure } = agenda ?? {};
-    if (!failure) {
-      setBusy(true);
-      setError(undefined);
-      try {
-        const result = await request<{ agenda: AgendaCatchupView }>("/background/catchup/agendas", { method: "POST" });
-        setAgenda(result.agenda);
-      } catch (cause) {
-        setError(requestNotice(cause, "agenda", messageFrom(cause, "Couldn’t start today’s Agendas.")));
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-    const key = `${failure.expectedInstanceId}:${failure.expectedAttempt}`;
-    if (agendaRetry.current?.key !== key) agendaRetry.current = { key, actionId: createVillagesClientId() };
-    setBusy(true);
-    setError(undefined);
-    try {
-      await request("/background/retry", {
-        method: "POST",
-        body: JSON.stringify({ ...failure, actionId: agendaRetry.current.actionId }),
-      });
-      agendaRetry.current = undefined;
-      setAgenda((current) => (current ? { ...current, failure: undefined } : null));
-    } catch (cause) {
-      setError(requestNotice(cause, "agenda", messageFrom(cause, "Could not retry Agenda preparation.")));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const waiting = enabled && (agenda === undefined ? pendingOnSnapshot : !!agenda?.expired);
-  const checking = returnCheck.returning || agenda === undefined;
-  const activeBatch = batch && !["completed", "cancelled"].includes(batch.status);
-  const modal = enabled && !recovery && (checking || !!activeBatch || waiting);
-  const reviewPaused = batch?.status === "failed";
-  const agendaWaiting = activeBatch && !agenda?.working && !agenda?.failure && !agenda?.automaticRetryReason;
-  const agendaPaused = !!agenda?.failure || (!!agenda?.admissionPending && !agendaWaiting);
-  const recoveringDeparture = batch?.issue === "authority" && batch.status === "running";
-  const title = batch?.issue === "authority" && batch.status === "failed" ? "Catch-up blocked" : "Catching up...";
+
   const reviewMessage =
     batch?.issue === "authority"
       ? (batch.failureMessage ?? "Villages couldn’t recover the saved departure.")
@@ -241,357 +213,116 @@ export function ReturnCatchup({
         ? "The saved catch-up evidence needs review."
         : batch?.issue === "preparation"
           ? "Couldn’t start catch-up."
-          : batch?.issue === "generation"
-            ? (batch.failureMessage ?? supportReason(batch.diagnostic) ?? "Couldn’t finish an activity request.")
-            : undefined;
-  const plans = agenda ? (
-    <>
-      <strong>
-        {agenda.failure
-          ? agenda.failure.name
-            ? `${agenda.failure.name}’s Agenda couldn’t be prepared`
-            : "Agendas couldn’t be prepared"
-          : agenda.admissionPending
-            ? "Today’s Agendas need preparation"
-            : agenda.expired
-              ? "Preparing today’s Agendas"
-              : "Preparing next week’s Agendas"}
-      </strong>
-      <small>{`${agenda.completed} of ${agenda.total} ready`}</small>
-      {agenda.failure ? (
-        <ErrorNotice action="agenda" message={agenda.failure.message} diagnostic={agenda.failure.diagnostic} />
-      ) : null}
-      {error ? <ErrorNotice action="catchup" message={error} /> : null}
-      {agenda.failure || agenda.admissionPending ? (
-        <button type="button" disabled={busy} onClick={() => void retryAgenda()}>
-          {agenda.failure?.name ? "Retry" : "Retry Agendas"}
-        </button>
-      ) : null}
-    </>
-  ) : null;
+          : (batch?.failureMessage ?? supportReason(batch?.diagnostic) ?? "Couldn’t finish an activity request.");
+  const unavailable = outage && { ...outage, message: "The Village service is temporarily unavailable." };
+  const playBlocked = enabled && (waiting || checking || settlingScene || !!batch || !!checkProblem);
+
   return (
-    <AgendaWaiting value={waiting}>
+    <AgendaWaiting value={playBlocked}>
       {children}
-      <div ref={host}>
-        <style>{`
-        dialog.villages-catchup-card[data-headerless="true"] {
-          width:min(23rem,calc(100% - 1.25rem)); max-height:calc(100dvh - 1.5rem);
-          padding:.875rem; gap:.75rem;
-          border-color:#b6818d; border-radius:.85rem;
-          color:#f7e2b9; background:linear-gradient(145deg,#322635,#2d2130);
-          box-shadow:0 1rem 4rem #170d1a80; font-family:Georgia,'Times New Roman',serif;
-          font-size:1rem; line-height:1.25; overflow-wrap:anywhere;
-        }
-        .villages-catchup-card h2 {
-          margin:0; text-align:center; font-size:1.375rem; line-height:1.15;
-        }
-        .villages-catchup-tasks {
-          display:grid; gap:.45rem; padding:.55rem 0;
-          border-block:1px solid #a5ab79; margin:0; list-style:none;
-        }
-        .villages-catchup-task {
-          display:grid; grid-template-columns:1.2rem minmax(0,1fr);
-          gap:.55rem; align-items:start; padding:.5rem .6rem;
-          border:1px solid transparent; border-radius:.55rem; background:#402f41;
-        }
-        .villages-catchup-task:is([data-state="running"],[data-state="paused"]) {
-          background:linear-gradient(145deg,#593e50,#58404d); border-color:#9d7381;
-        }
-        .villages-catchup-task[data-state="waiting"] { background:#3b2d3e; }
-        .villages-catchup-task > svg { width:100%; height:auto; margin-top:.08em; }
-        .villages-catchup-task-body { display:grid; min-width:0; gap:.38em; }
-        .villages-catchup-task-heading { display:flex; align-items:baseline; justify-content:space-between; gap:.15em .5em; flex-wrap:wrap; }
-        .villages-catchup-task[data-state="complete"] strong { font-weight:400; }
-        .villages-catchup-task-heading small { font-size:.78em; white-space:nowrap; }
-        .villages-catchup-task p, .villages-catchup-card > p { margin:0; }
-        .villages-catchup-task .villages-catchup-reason { font-size:.92em; }
-        .villages-catchup-card .villages-catchup-reason:has(>button) { display:grid; gap:.3em; }
-        .villages-catchup-card .villages-catchup-reason > button {
-          justify-self:start; max-width:100%; min-height:44px; padding:.35em .7em;
-          border:1px solid #a87886; border-radius:.6rem; background:#453141; color:inherit; font:inherit;
-        }
-        .villages-catchup-card progress {
-          appearance:none; border:0; border-radius:1rem; width:100%; height:.5rem;
-          background:#8a6676; overflow:hidden;
-        }
-        .villages-catchup-card progress::-webkit-progress-bar { background:#8a6676; border-radius:1rem; }
-        .villages-catchup-card progress::-webkit-progress-value { background:#a5b584; border-radius:1rem; }
-        .villages-catchup-card progress::-moz-progress-bar { background:#a5b584; border-radius:1rem; }
-        .villages-catchup-card .villages-catchup-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:.55rem; }
-        .villages-catchup-card .villages-catchup-button {
-          min-height:44px; padding:.42em .8em; border:1px solid #c88e9a; border-radius:.6rem;
-          background:#453141; color:inherit; font:inherit; cursor:pointer;
-        }
-        .villages-catchup-actions .villages-catchup-button { flex:1 1 7rem; }
-        .villages-catchup-card .villages-catchup-button[data-repair] { background:#747b5f; border-color:#a9b18b; font-weight:700; color:#fff7e3; }
-        .villages-catchup-card .villages-catchup-button:hover:not(:disabled) { filter:brightness(1.15); }
-        .villages-catchup-card .villages-catchup-button:focus-visible { outline:2px solid #f7e2b9; outline-offset:2px; }
-        .villages-catchup-card .villages-catchup-button:disabled { opacity:.65; cursor:default; }
-        .villages-catchup-task .villages-catchup-button { justify-self:start; margin-top:.2em; font-size:.86em; }
-        .villages-catchup-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-        .villages-agenda-activity { position:absolute; z-index:25; top:7.25rem; left:.875rem; color:#f0dfbc; font:14px/1.4 system-ui,sans-serif; }
-        .villages-agenda-activity:is([data-menu],[data-venue]) { top:.875rem; }
-        .villages-frame:has(.villages-agenda-activity[data-menu]) .${ELEMENT_TAG}-desk-workspace[data-desk]:not([data-desk="none"]) {
-          padding-top:4.75rem;
-        }
-        .villages-frame:has(.villages-agenda-activity[data-menu][data-failed] .villages-agenda-details) .${ELEMENT_TAG}-desk-workspace[data-desk]:not([data-desk="none"]) {
-          padding-top:10rem;
-        }
-        .villages-frame:has(.villages-agenda-activity[data-venue]:not([data-menu])) .${ELEMENT_TAG}-desk-stage {
-          padding-top:4.75rem;
-        }
-        .villages-frame:has(.villages-agenda-activity[data-venue]:not([data-menu])[data-failed] .villages-agenda-details) .${ELEMENT_TAG}-desk-stage {
-          padding-top:10rem;
-        }
-        .villages-agenda-activity .villages-agenda-chip { display:grid; place-items:center; width:44px; height:44px; padding:0; border:1px solid #a39b8480; border-radius:.65rem; background:#393047; color:inherit; box-shadow:0 .25rem .75rem #0004; cursor:pointer; }
-        .villages-agenda-chip[aria-expanded=true] { border-color:#b6aa95; }
-        .villages-agenda-glyph { position:relative; width:24px; height:24px; }
-        .villages-agenda-glyph svg { width:22px; height:22px; display:block; }
-        .villages-agenda-spinner { position:absolute; right:-1px; bottom:-1px; box-sizing:border-box; width:12px; height:12px; border-radius:50%; border:2px solid #d0c1b350; border-top-color:#d9e6a8; border-right-color:#d9e6a8; background:#393047; box-shadow:0 0 0 2px #393047; animation:villages-agenda-spin .95s linear infinite; }
-        @keyframes villages-agenda-spin { to { transform:rotate(360deg); } }
-        @media(prefers-reduced-motion:reduce) { .villages-agenda-spinner { animation:none; } }
-        .villages-agenda-details { position:absolute; left:0; top:calc(100% + .5rem); box-sizing:border-box; width:max-content; max-width:min(22rem,calc(100vw - 2rem)); display:grid; gap:.3rem; padding:.65rem .85rem; background:#393047; border:1px solid #a39b8480; border-radius:.65rem; box-shadow:0 .75rem 2rem #0005; }
-        .villages-agenda-activity:is([data-menu],[data-venue]) .villages-agenda-details {
-          left:calc(100% + .5rem);
-          top:0;
-          max-width:min(22rem,calc(100vw - 5rem));
-          max-height:8.5rem;
-          overflow:auto;
-        }
-        .villages-agenda-details small { color:#d0c1b3; }
-        .villages-agenda-details p { margin:0; }
-        .villages-catchup-read-error { position:absolute; z-index:25; top:7.25rem; left:.875rem; margin:0; padding:.5rem; max-width:calc(100vw - 2rem); color:#f0dfbc; background:#393047; border-radius:.5rem; }
-      `}</style>
-        {enabled && error && !agenda && !modal ? (
-          <ErrorNotice action="catchup" message={error} className="villages-catchup-read-error" />
-        ) : null}
-        {enabled && agenda && !modal && !repair && !activeBatch && !waiting ? (
-          <div
-            className="villages-agenda-activity"
-            data-menu={menu || undefined}
-            data-venue={venue || undefined}
-            data-failed={!!agenda.failure || undefined}
-            ref={activity}
+      {visible ? (
+        <div
+          className="villages-catchup-overlay"
+          ref={overlay}
+          onKeyDown={(event) => {
+            if (!expanded || event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            setExpanded(false);
+            trigger.current?.focus({ preventScroll: true });
+          }}
+        >
+          <style>{styles}</style>
+          <button
+            type="button"
+            className="villages-catchup-chip"
+            ref={trigger}
+            aria-expanded={expanded}
+            aria-controls={expanded ? detailsId : undefined}
+            onClick={() => setExpanded((value) => !value)}
           >
-            <button
-              type="button"
-              className="villages-agenda-chip"
-              ref={trigger}
-              aria-expanded={expanded}
-              aria-controls={expanded ? detailsId : undefined}
-              aria-label={agenda.failure ? "Agenda preparation needs attention" : "Preparing Agendas"}
-              title={agenda.failure ? "Agenda preparation needs attention" : "Preparing Agendas"}
-              onClick={() => setExpanded((value) => !value)}
-            >
-              <span className="villages-agenda-glyph" aria-hidden="true">
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <rect x="2" y="5" width="20" height="17" rx="3" />
-                  <path d="M2 10h20M7 2v5m10-5v5" />
-                </svg>
-                {agenda.failure ? null : <span className="villages-agenda-spinner" />}
-              </span>
-            </button>
-            {expanded ? (
-              <section id={detailsId} className="villages-agenda-details" aria-label="Agenda preparation">
-                {plans}
-              </section>
-            ) : null}
-          </div>
-        ) : null}
-        {modal ? (
-          <ModalDialog
-            title={title}
-            scope={host.current?.parentElement ?? undefined}
-            onClose={() => void 0}
-            dismissible={false}
-            showCloseButton={false}
-            headerless
-            compact
-            className="villages-catchup-card"
-          >
-            <h2>{title}</h2>
-            <ul className="villages-catchup-tasks" aria-label="Catch-up tasks">
-              {settlingScene || returnCheck.returnProblem || (checking && !batch && !waiting) ? (
-                <TaskRow
-                  title={settlingScene ? "Settling your saved Scene" : "Checking the Village"}
-                  state={returnCheck.returnProblem ? "paused" : "running"}
-                >
-                  {returnCheck.returnProblem ? (
-                    <>
-                      <ErrorNotice
-                        action="catchup"
-                        message={returnCheck.returnProblem}
-                        className="villages-catchup-reason"
-                      />
-                      <button className="villages-catchup-button" type="button" onClick={returnCheck.retryReturn}>
-                        Retry return
-                      </button>
-                      {endScene ? (
-                        <button
-                          className="villages-catchup-button"
-                          type="button"
-                          disabled={sceneBusy}
-                          onClick={() => {
-                            setEndRequested(true);
-                            void endScene();
-                          }}
-                        >
-                          End Scene
-                        </button>
-                      ) : null}
-                      {endRequested && endScene && sceneError && !sceneBusy ? (
-                        <p role="alert">The Scene could not end. Its saved work is still available.</p>
-                      ) : null}
-                    </>
-                  ) : null}
-                </TaskRow>
-              ) : null}
-              {batch ? (
-                <TaskRow
-                  title={activeBatch ? "Reviewing the absence" : "Absence review complete"}
-                  state={!activeBatch ? "complete" : reviewPaused ? "paused" : "running"}
-                  count={
-                    activeBatch && batch.total > 0 ? (
-                      <small>
-                        {batch.completed} of {batch.total} complete
-                      </small>
-                    ) : undefined
-                  }
-                >
-                  {activeBatch ? (
-                    <>
-                      {batch.total > 0 ? (
-                        <progress aria-label="Absence review" value={batch.completed} max={batch.total} />
-                      ) : null}
-                      {batch.activity ? (
-                        <p className="villages-catchup-reason">{reviewActivities[batch.activity]}</p>
-                      ) : null}
-                      {batch.automaticRetryReason ? (
-                        <div role="status">
-                          <strong>Retrying automatically</strong>
-                          <p className="villages-catchup-reason">{batch.automaticRetryReason}</p>
-                        </div>
-                      ) : null}
-                      {recoveringDeparture ? (
-                        <p role="status" className="villages-catchup-reason">
-                          Looking for a matching checkpoint…
-                        </p>
-                      ) : reviewMessage ? (
-                        <div>
-                          {batch.issue === "authority" ? null : <strong>Catch-up paused</strong>}
+            {label}
+            <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
+          </button>
+          {expanded ? (
+            <section id={detailsId} className="villages-catchup-details" aria-labelledby={`${detailsId}-title`}>
+              <h2 id={`${detailsId}-title`}>{label}</h2>
+              {unavailable ? (
+                <ErrorNotice action="catchup" message={unavailable} />
+              ) : checkProblem ? (
+                <ErrorNotice action="catchup" message={checkProblem} />
+              ) : (
+                <>
+                  <ul className="villages-catchup-tasks" aria-label="Catch-up tasks">
+                    {settlingScene || (checking && !batch && !agenda) ? (
+                      <li>{settlingScene ? "Settling your saved Scene" : "Checking the Village"}</li>
+                    ) : null}
+                    {batch ? (
+                      <li>
+                        <strong>Reviewing the absence</strong>
+                        {batch.total > 0 ? (
+                          <>
+                            <small>
+                              {batch.completed} of {batch.total} complete
+                            </small>
+                            <progress aria-label="Absence review" value={batch.completed} max={batch.total} />
+                          </>
+                        ) : null}
+                        {batch.status === "failed" ? (
                           <ErrorNotice
                             action="catchup"
                             diagnostic={batch.diagnostic}
                             outcome={batch.savedWork ? "held" : undefined}
                             message={reviewMessage}
-                            className="villages-catchup-reason"
                           />
-                        </div>
-                      ) : null}
-                      {batch.issue === "generation" ? (
-                        <p className="villages-catchup-reason">
-                          Retry may make an additional model request and incur a cost.
-                        </p>
-                      ) : null}
-                      {batch.issue === "generation" || batch.issue === "preparation" ? (
-                        <button
-                          className="villages-catchup-button"
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void retryBatch()}
-                        >
-                          {busy ? "Retrying…" : "Retry"}
-                        </button>
-                      ) : null}
-                    </>
-                  ) : null}
-                </TaskRow>
-              ) : null}
-              {waiting ? (
-                <TaskRow
-                  title="Preparing today’s Agendas"
-                  state={
-                    agenda?.automaticRetryReason
-                      ? "running"
-                      : agendaPaused
-                        ? "paused"
-                        : agendaWaiting
-                          ? "waiting"
-                          : "running"
-                  }
-                  count={
-                    agenda ? (
-                      <small>
-                        {agenda.completed} of {agenda.total} ready
-                      </small>
-                    ) : undefined
-                  }
-                >
-                  {agenda && agenda.total > 0 ? (
-                    <progress aria-label="Today’s Agendas" value={agenda.completed} max={agenda.total} />
-                  ) : null}
-                  {agenda?.automaticRetryReason ? (
-                    <div role="status">
-                      <strong>
-                        {agenda.failure ? "Another Agenda is retrying automatically" : "Retrying automatically"}
-                      </strong>
-                      <p className="villages-catchup-reason">{agenda.automaticRetryReason}</p>
-                    </div>
-                  ) : null}
-                  {agendaWaiting ? <p className="villages-catchup-reason">Waiting for the absence review</p> : null}
-                  {agendaPaused ? (
-                    <>
-                      <strong>
-                        {agenda?.failure?.name
-                          ? `${agenda.failure.name}’s Agenda couldn’t be prepared`
-                          : agenda?.failure
+                        ) : batch.issue === "authority" ? (
+                          <p role="status">Looking for a matching checkpoint…</p>
+                        ) : batch.activity ? (
+                          <p>{reviewActivities[batch.activity]}</p>
+                        ) : null}
+                      </li>
+                    ) : null}
+                    {agenda || waiting ? (
+                      <li>
+                        <strong>
+                          {agenda?.failure
                             ? "Agendas couldn’t be prepared"
-                            : "Today’s Agendas need preparation"}
-                      </strong>
-                      {agenda?.failure ? (
-                        <ErrorNotice
-                          action="agenda"
-                          message={agenda.failure.message}
-                          diagnostic={agenda.failure.diagnostic}
-                          className="villages-catchup-reason"
-                        />
-                      ) : null}
-                      <button
-                        className="villages-catchup-button"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void retryAgenda()}
-                      >
-                        {agenda?.failure?.name ? "Retry" : "Retry Agendas"}
-                      </button>
-                    </>
+                            : canStart || startProblem
+                              ? "Today’s Agendas need preparation"
+                              : waiting
+                                ? "Preparing today’s Agendas"
+                                : "Preparing next week’s Agendas"}
+                        </strong>
+                        {agenda ? (
+                          <small>
+                            {agenda.completed} of {agenda.total} ready
+                          </small>
+                        ) : null}
+                        {batch && waiting && !agenda?.working && !agenda?.failure ? (
+                          <p>Waiting for the absence review</p>
+                        ) : null}
+                        {agenda?.failure ? (
+                          <ErrorNotice
+                            action="agenda"
+                            message={agenda.failure.message}
+                            diagnostic={agenda.failure.diagnostic}
+                          />
+                        ) : null}
+                      </li>
+                    ) : null}
+                  </ul>
+                  {startProblem ? <ErrorNotice action="agenda" message={startProblem} /> : null}
+                  {canStart ? (
+                    <button type="button" disabled={starting} onClick={() => void startAgendas()}>
+                      {starting ? "Starting Agendas…" : "Prepare today’s Agendas"}
+                    </button>
                   ) : null}
-                </TaskRow>
-              ) : agendasFinished ? (
-                <TaskRow title="Today’s Agendas are ready" state="complete" />
-              ) : null}
-            </ul>
-            {error ? <ErrorNotice action="catchup" message={error} className="villages-catchup-reason" /> : null}
-            {batch?.issue === "authority" ? null : (
-              <div className="villages-catchup-actions">
-                <button className="villages-catchup-button" type="button" onClick={openConnections}>
-                  Settings
-                </button>
-                <button className="villages-catchup-button" type="button" data-repair onClick={openRepair}>
-                  REPAIR
-                </button>
-              </div>
-            )}
-          </ModalDialog>
-        ) : null}
-      </div>
+                </>
+              )}
+            </section>
+          ) : null}
+        </div>
+      ) : null}
     </AgendaWaiting>
   );
 }

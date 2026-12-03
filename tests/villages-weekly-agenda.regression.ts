@@ -3,6 +3,8 @@ import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
+import { backgroundSlotId } from "../packages/villages/src/server/domain/rules/background-revision.js";
+import type { Job } from "../packages/villages/src/server/domain/models/background-model.js";
 import { sceneDraftMessage, type ScenePartEnd } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -399,10 +401,13 @@ await runCase("weekly-agenda/return-refresh", async () => {
         finishReason: "stop",
       };
     };
-    const status = async () =>
-      (await host.app.inject("/api/villages/background/catchup")).json<{
+    const status = async () => {
+      const response = await host.app.inject("/api/villages/background/catchup");
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json<{
         agenda: import("../packages/villages/src/shared/contracts/village.js").AgendaCatchupView | null;
       }>().agenda;
+    };
     const eventually = async (condition: () => Promise<boolean>) => {
       for (let attempt = 0; attempt < 80; attempt++) {
         if (await condition()) return;
@@ -411,7 +416,60 @@ await runCase("weekly-agenda/return-refresh", async () => {
       assert.fail("Agenda preparation did not settle");
     };
     try {
-      assert.equal((await status())?.expired, true);
+      const initial = await status();
+      assert.equal(initial?.expired, true);
+      assert.equal(initial?.admissionPending, true);
+      const saved = fixtureVillageState(host.records.get("villages-village").data, host.records);
+      const id = backgroundSlotId({ kind: "weekly-agenda", subjectId: "village" });
+      const legacy: Job = {
+        id,
+        instanceId: randomUUID(),
+        kind: "weekly-agenda",
+        subjectId: "village",
+        seed: saved.seed,
+        revision: "saved-week",
+        finite: false,
+        label: "Saved Agendas",
+        status: "running",
+        owner: "",
+        attempt: 1,
+        steps: [],
+        hasResult: false,
+        requests: 0,
+        tokens: null,
+        error: "",
+        failedStep: null,
+        retryActions: [],
+        retrying: false,
+        connectionId: "synthetic",
+        highWaterDate: "2026-11-10",
+        connectionPaused: false,
+        completedCount: 0,
+        usageComplete: true,
+        input: {
+          start: "2026-11-10",
+          end: "2026-11-16",
+          residents: saved.villagers.map((resident) => ({
+            id: resident.characterId,
+            incarnation: resident.incarnation,
+            generation: resident.agendaGeneration,
+            generatedAt: resident.agenda.generatedAt,
+          })),
+        },
+      };
+      const row = await host.documents.create({
+        id,
+        packageId: "villages",
+        kind: "background-work",
+        data: { ...legacy, responseStorage: 4 },
+      });
+      try {
+        const running = await status();
+        assert.equal(running?.admissionPending, undefined, "Saved weekly work already owns the unfinished Agendas");
+        assert.equal(running?.working, true);
+      } finally {
+        await host.documents.remove("villages", id, row.revision);
+      }
       assert.deepEqual(requests, [], "Reading progress does not start generation");
       const refused = await host.app.inject({
         method: "POST",
