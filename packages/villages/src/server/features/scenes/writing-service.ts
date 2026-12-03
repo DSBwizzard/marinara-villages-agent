@@ -716,10 +716,8 @@ export function createSceneWriting({
         mode === "leave"
           ? "The player already chose to leave. Write the final local response. The game closes the Scene when the response is accepted."
           : "",
-        npcIntroduction
-          ? tagged
-            ? "When an NPC tells the player their own name, add [introduce] before the colon on that NPC's speech header. Use the supplied name in their natural introduction. Further speech uses their ordinary header."
-            : 'For an unnamed NPC, use a distinct public role label like "Pastry seller" at admission. When their name becomes public, put speakerLabel:"Name" on their dialogue line heard by the player. Copy their exact saved name. Leave speakerLabel out while their name stays private.'
+        npcIntroduction || Object.keys(npcSpeakerNames).length
+          ? "In player-facing narration you may name an NPC from a witnessed arrival or locally heard exchange. Use a role for an unfamiliar voice in another Zone. Each character keeps their own knowledge."
           : "",
       ]),
       identity: blocksFor([
@@ -730,7 +728,12 @@ export function createSceneWriting({
             ? villageCurrentSetting({ ...village, narrative: undefined })
             : { geography: village.setting, worldRules: village.worldRules, world: village.worldName },
         }),
-        ...profiles,
+        ...profiles.map((profile, index) => {
+          const id = cast[index].characterId;
+          return npcSpeakerNames[id]
+            ? profile + (context.metNpcIds.includes(id) ? "\nMet by player." : "\nUnmet by player.")
+            : profile;
+        }),
         scoredRelationships && cards.length < cast.length
           ? `Relationship score owners in this Scene: ${cards.map((card) => `${card.name} [${card.id}]`).join(", ")}. A score can concern the player or another listed owner. Supporting NPCs use ordinary Memories without a relationship field.`
           : "",
@@ -1112,6 +1115,7 @@ export function createSceneWriting({
         ...(tagged
           ? {
               npcSpeakerNames,
+              metNpcIds: context.metNpcIds,
               compactSceneDecisions: true as const,
               validateAppointmentAvailability: true as const,
               relaxedNarrationProse: true as const,

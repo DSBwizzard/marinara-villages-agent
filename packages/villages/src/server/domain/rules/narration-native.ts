@@ -87,7 +87,7 @@ export function prepareNarrationNative(
       memoryRequire(command.type === "npc.admit", "invalid NPC command");
       if (!command.existingId) {
         memoryRequire(++newNpcCount <= 1, "a reply may introduce at most one new NPC");
-        if (readset.explicitNpcIntroduction && command.label && command.name)
+        if (readset.explicitNpcIntroduction && !readset.metNpcIds && command.label && command.name)
           memoryRequire(
             npcNameKey(command.label) !== npcNameKey(command.name),
             "an NPC's public role must differ from their private name",

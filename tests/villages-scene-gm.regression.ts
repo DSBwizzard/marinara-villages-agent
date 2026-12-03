@@ -1,4 +1,6 @@
 // Test cases: packaged-scene/ordinary, packaged-scene/invitation, packaged-scene/revoked, packaged-scene/refused, packaged-scene/banned, packaged-scene/escort-ban, packaged-scene/strict-reply, packaged-scene/narration-and-speech, packaged-scene/first-contact
+import { createSceneQueryService } from "../packages/villages/src/server/features/scenes/scene-query-service.js";
+import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { readAcceptedEpisode } from "../packages/villages/src/server/domain/decoding/episode-codec.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
@@ -412,7 +414,11 @@ await runCase("packaged-scene/first-contact", async () => {
     calls++;
     const reminder = messages.at(-1)!.content;
     if (calls === 1) return { content: '[mara]: {"words":"I will."}', finishReason: "stop" };
-    if (calls === 3) return { content: '[Vendor]: {"words":"The small bunch."}', finishReason: "stop" };
+    if (calls === 3) {
+      assert(messages.some(({ content }) => content.includes("Met by player.")));
+      return { content: '[Vendor]: {"words":"The small bunch."}', finishReason: "stop" };
+    }
+    assert(messages.some(({ content }) => content.includes("In player-facing narration you may name an NPC")));
     assert(reminder.includes("N is the first numbered utterance addressed to them"));
     return {
       content: [
@@ -464,6 +470,33 @@ await runCase("packaged-scene/first-contact", async () => {
       [greeting, question, overheard],
     );
     assert.equal(ep.segments[1].speakerId, actor.id);
+    assert.equal(ep.segments[1].name, "Emil");
+    assert(!ep.commandReceipts.some(({ kind }) => kind === "npc-introduction"));
+    assert.equal(world.worldPlaces.npcs[actor.id].label, "Vendor");
+    const publicScene = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    assert.equal(publicScene.statusCode, 200, publicScene.body);
+    const active = publicScene.json().session;
+    assert.equal(active.lines.find((line: { speakerId: string }) => line.speakerId === actor.id)?.name, "Emil");
+    assert.equal(active.participants.find((p: { characterId: string }) => p.characterId === actor.id)?.name, "Emil");
+    const people = await host.app.inject({
+      method: "GET",
+      url: "/api/villages/npcs?scope=" + villageWorldScope(world),
+    });
+    assert.equal(people.statusCode, 200, people.body);
+    const seller = people.json().items.find((p: { characterId: string }) => p.characterId === actor.id);
+    assert.deepEqual([seller.name, seller.role], ["Emil", "Vendor"]);
+    let historyReads = 0;
+    const queries = createSceneQueryService({
+      villagesDocuments: () => host.documents,
+      readSession: async () => host.scene(),
+      readVillageState: async () => {
+        historyReads++;
+        return fixtureVillageState(host.records.get("villages-village").data, host.records);
+      },
+    });
+    const poll = () => queries.projectSceneResponse({ ...host.scene() });
+    for (let i = 0; i < 2; i++) assert((await poll()).participants.some((p) => p.name === "Emil"));
+    assert.equal(historyReads, 1, "an unchanged Scene reuses its public captions");
     assert.equal(ep.segments[2].performedBy, actor.id);
     assert.equal(ep.rejectedEffects, undefined);
     assert.equal(actorEpisodeView(world.episodes.records.at(-2)!, world.continuity, actor, world.episodes), null);
@@ -484,7 +517,10 @@ await runCase("packaged-scene/first-contact", async () => {
     assert.equal(next.statusCode, 200, next.body);
     const later = fixtureVillageState(host.records.get("villages-village").data, host.records);
     const last = later.episodes.records.at(-1)!;
+    await poll();
+    assert.equal(historyReads, 2, "a committed turn invalidates cached captions");
     assert.equal(last.commandReceipts.filter((r) => r.admission).length, 0);
+    assert.equal(last.segments.find((line) => line.speakerId === actor.id)?.name, "Emil");
     assert.deepEqual(
       actorEpisodeView(last, later.continuity, actor, later.episodes)!.input.map((line) => line.text),
       ["Would you keep one for me?"],

@@ -10,6 +10,7 @@ import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import type { ContactMove } from "./venue-contact.js";
 import { routeZoneEvents } from "./zone-events.js";
 import {
+  unfamiliarNpcLabel,
   fenceIntroductionWitnesses,
   npcNameInText,
   playerHeardNpcSpeech,
@@ -35,6 +36,7 @@ export function narrationLines(
     NarrationReadset,
     | "orderedSceneBeats"
     | "taggedSceneReply"
+    | "metNpcIds"
     | "npcSpeakerNames"
     | "explicitNpcIntroduction"
     | "explicitSceneEvidence"
@@ -78,6 +80,7 @@ export function narrationLines(
       ]),
     ).values(),
   ];
+  const met = nameFormat.metNpcIds && new Set(nameFormat.metNpcIds);
   const publicNames = new Map<string, string>();
   const nameReveals = new Map<number, string>();
   const newlyHeard = new Set(scene.pendingNpcAdmissions?.map(({ npc }) => npc.id));
@@ -118,9 +121,19 @@ export function narrationLines(
       const npc = row.kind === "dialogue" ? npcIdentity?.(line.speakerId) : undefined;
       const firstAtAdmission =
         npc && !line.contactHidden && line.heardBy.includes("player") && newlyHeard.delete(line.speakerId);
-      if (nameFormat.explicitNpcIntroduction && row.kind === "dialogue" && row.introduceName)
+      if (met) {
+        for (const arrival of scene.pendingNpcAdmissions ?? [])
+          if (arrival.segment === index && !line.contactHidden && line.heardBy.includes("player"))
+            met.add(arrival.npc.id);
+        if (line.kind === "narration" && !line.contactHidden && line.heardBy.includes("player"))
+          for (const move of moves)
+            if (move.segment === index && line.physicalIdsAfter?.includes(move.characterId)) met.add(move.characterId);
+        if (npc && !line.viaDoorway && playerHeardNpcSpeech(line)) met.add(line.speakerId);
+      }
+      if (!met && nameFormat.explicitNpcIntroduction && row.kind === "dialogue" && row.introduceName)
         memoryRequire(npc && playerHeardNpcSpeech(line), "the player did not hear the NPC introduction");
       if (
+        !met &&
         npc &&
         row.kind === "dialogue" &&
         npc.label !== npc.name &&
@@ -148,6 +161,7 @@ export function narrationLines(
           : {}),
         role: "assistant",
         name:
+          (met && npc ? (met.has(line.speakerId) ? npc.name : unfamiliarNpcLabel(npc)) : undefined) ??
           publicNames.get(line.speakerId) ??
           (npc && npc.label === npc.name ? npc.label : undefined) ??
           person?.name ??

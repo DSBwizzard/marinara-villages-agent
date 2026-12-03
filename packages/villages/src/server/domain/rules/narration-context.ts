@@ -198,8 +198,11 @@ export function narrationContinuityContext(
     );
   const arrivalLimit = 4;
   const shortlist = npcArrivals().slice(0, arrivalLimit);
-  const metNpcs = distinguishNpcMeetings && shortlist.length ? npcEncounterIndex(state) : undefined;
-  if (metNpcs && shortlist.every(({ id }) => metNpcs.has(id))) {
+  const metNpcs =
+    distinguishNpcMeetings && (shortlist.length || writerIds.some((id) => id.startsWith("npc:")))
+      ? npcEncounterIndex(state)
+      : undefined;
+  if (metNpcs && shortlist.length && shortlist.every(({ id }) => metNpcs.has(id))) {
     const unfamiliar = npcArrivals([...metNpcs.keys()])[0];
     if (unfamiliar) shortlist.splice(arrivalLimit - 1, 1, unfamiliar);
   }
@@ -802,6 +805,7 @@ export function narrationContinuityContext(
       }),
     })),
     npcCandidates,
+    metNpcIds: writerIds.filter((id) => metNpcs?.has(id)),
     circumstance: offerSceneNarrative(
       state,
       scene,

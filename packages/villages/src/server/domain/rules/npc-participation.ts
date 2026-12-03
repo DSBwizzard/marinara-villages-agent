@@ -6,6 +6,7 @@ import type { VenueLine, VenueScene, VenueReplyLine } from "../models/scene-mode
 import type { VillageState } from "../models/world.js";
 import { badGateway } from "./errors.js";
 import { findLocation, findNpc, readNpc } from "./places.js";
+import { npcNameKey } from "./npc-index.js";
 import { assertDistinctNpcName } from "./npc-cast.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 
@@ -28,6 +29,8 @@ export const npcAdmissionFields = {
 };
 export type NpcAdmissionRequest = z.infer<z.ZodObject<typeof npcAdmissionFields>>;
 export const DEFAULT_NPC_LABEL = "Stranger";
+export const unfamiliarNpcLabel = (npc: Pick<NpcIdentity, "name" | "label">) =>
+  npc.label && npcNameKey(npc.label) !== npcNameKey(npc.name) ? npc.label : DEFAULT_NPC_LABEL;
 const escapeNpcName = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export function npcNameInText(text: string, name: string): boolean {

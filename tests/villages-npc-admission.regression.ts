@@ -42,11 +42,12 @@ import {
 } from "../packages/villages/src/server/adapters/storage/continuity-pages.js";
 import { readAcceptedEpisode } from "../packages/villages/src/server/domain/decoding/episode-codec.js";
 import { initializeVenueAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
+import { npcEncounterIndex, readNpcPeople } from "../packages/villages/src/server/domain/rules/npc-encounters.js";
 import {
-  npcEncounterIndex,
-  readNpcPeople,
-  savedNpcNameReveal,
-} from "../packages/villages/src/server/domain/rules/npc-encounters.js";
+  repairableSceneLines,
+  repairSceneLine,
+  sceneLineCorrections,
+} from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
 import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
 import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
 const at = "2026-11-10T08:00:00.000Z";
@@ -1057,10 +1058,7 @@ await runCase("npc-admission/name", () => {
   const earlier = acceptNarration(saved.state, saved.publication(savedReply), "earlier-name", at).episode!;
   const savedNpc = saved.state.worldPlaces.npcs[earlier.commandReceipts[0].targetId];
   assert.equal(savedNpc.label, "Mara");
-  assert.deepEqual(savedNpcNameReveal(saved.state, savedNpc), {
-    sceneId: earlier.sceneId,
-    lineId: earlier.segments[1].id,
-  });
+  assert.equal(npcEncounterIndex(saved.state).get(savedNpc.id)?.name, savedNpc.name);
   assert.equal(earlier.segments[1].name, "Mara", "recovering the public name leaves the saved line intact");
 
   const meeting = fixture();
@@ -1109,10 +1107,7 @@ await runCase("npc-admission/name", () => {
 
   const savedQuote = reply('"Rasha Dunmore." She taps the glass.', "saved-quote", false);
   assert.equal(savedQuote.segments[0].name, "Mara");
-  assert.deepEqual(savedNpcNameReveal(meeting.state, meeting.state.worldPlaces.npcs[npc.id]), {
-    sceneId: savedQuote.sceneId,
-    lineId: savedQuote.segments[0].id,
-  });
+  assert.equal(npcEncounterIndex(meeting.state).get(npc.id)?.name, npc.name);
 
   const nameReadset = {
     ...strictProse,
@@ -1540,6 +1535,60 @@ await runCase("npc-admission/directory", () => {
 });
 
 await runCase("npc-admission/overview-eligibility", () => {
+  for (const crossing of [false, true]) {
+    const f = fixture();
+    if (crossing) {
+      f.scene.zoneId = "exterior";
+      f.scene.sceneAttendance!.occupants.push({
+        characterId: f.existing.id,
+        name: "Server",
+        doing: "Working",
+        zoneId: "parlor",
+      });
+    }
+    const readset = {
+      ...f.publication({}).readset,
+      metNpcIds: [],
+      decisionBeats: true as const,
+      authoritativeSceneBeats: true as const,
+      normalizedSceneHeaders: 2 as const,
+      explicitSceneEvidence: true as const,
+      taggedSceneReply: true as const,
+      explicitNpcIntroduction: true as const,
+      groundedEntrance: true as const,
+      sceneResidentMovement: true as const,
+      sceneArrivals: [f.existing.id],
+      npcSpeakerNames: {},
+    };
+    const words = "The server steps in and sets down a tray.";
+    const text = crossing
+      ? "[enter 1]: " + words
+      : "[command]: " +
+        JSON.stringify({ type: "npc.admit", localKey: "new:server", name: "Lina", label: "Server", line: words });
+    const decoded = decodeTaggedSceneReply(text, readset);
+    assert(decoded.value, JSON.stringify(decoded));
+    const result = acceptNarration(
+      f.state,
+      { raw: decoded.value, readset, responseDigest: memoryHash(text) },
+      "silent-arrival",
+      at,
+    );
+    assert(!result.held, JSON.stringify(result.rejected));
+    const episode = readAcceptedEpisode(result.episode!, f.state.seed);
+    assert.equal(episode.commandReceipts.length, 1);
+    assert.equal(episode.commandReceipts[0].kind, crossing ? "movement" : "npc");
+    assert.equal(episode.segments[0].performedBy, undefined);
+    assert.equal(npcEncounterIndex(f.state).size, 1);
+    assert.deepEqual(
+      repairableSceneLines(f.state, f.scene.id, [episode]).map(({ line }) => line.content),
+      [words],
+    );
+    const correction = "Only the empty tray was there.";
+    repairSceneLine(f.state, episode.id + ":" + episode.segments[0].id, correction, "correct-arrival", at);
+    assert.equal(npcEncounterIndex(f.state).size, 0);
+    assert.equal(sceneLineCorrections(f.state, f.scene.id).get(episode.segments[0].id), correction);
+    assert.equal(f.state.episodes.records.at(-1)!.segments[0].content, words);
+  }
   const f = fixture(),
     raw = improvisedArrival();
   raw.segments.pop();
