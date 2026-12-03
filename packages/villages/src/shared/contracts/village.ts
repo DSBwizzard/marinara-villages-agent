@@ -614,6 +614,7 @@ type VillagePlaceView = {
 export type RoomLine = {
   /** Live reading hint for a visible action immediately following the performer's speech. */
   continuesSpeechId?: string;
+  readingBeat?: string;
   agendaDetail?: string;
   correction?: string;
   inputOf?: string;

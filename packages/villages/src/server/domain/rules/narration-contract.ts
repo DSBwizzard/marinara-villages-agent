@@ -78,6 +78,7 @@ const segment = z.discriminatedUnion("kind", [
       shareAgenda: z.literal(true).optional(),
       offerWork: z.literal(true).optional(),
       text: segmentText,
+      readingBeat: label.optional(),
       id: label.optional(),
       delivery: z
         .enum(["ordinary", "whisper", "shout"])
@@ -108,6 +109,7 @@ const segment = z.discriminatedUnion("kind", [
     .object({
       kind: z.literal("narration"),
       text: segmentText,
+      readingBeat: label.optional(),
       afterSpeech: label.optional(),
       actors: ids.optional(),
       id: label.optional(),

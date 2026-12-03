@@ -602,7 +602,7 @@ export function createSceneWriting({
       ]),
       format: blocksFor([
         scene.visitorIntroduction
-          ? `Write one beat per line. Use [${PROFESSOR_MARI_ID}]: spoken text for Mari's dialogue. Mark the first line of her farewell as [${PROFESSOR_MARI_ID}] [farewell]: spoken text. Use Narration: text for an optional visible arrival beat. Omit code fences.`
+          ? `Use one typed part per line, in any order. A standalone [beat] groups following parts as one reading step until the next [beat]. Use [${PROFESSOR_MARI_ID}]: spoken text for Mari's dialogue. Mark the first line of her farewell as [${PROFESSOR_MARI_ID}] [farewell]: spoken text. Use Narration: text for an optional visible arrival beat. Omit code fences.`
           : TAGGED_SCENE_FORMAT,
         pendingProposals.length
           ? "Open resident proposals " +
@@ -1095,6 +1095,7 @@ export function createSceneWriting({
               narrationSpriteTarget: true as const,
               privateRelationshipAudience: true as const,
               authoritativeSceneBeats: true as const,
+              orderedSceneBeats: true as const,
               ...(decisionBeats ? { decisionBeats: true as const, namedSpeechActions: true as const } : {}),
               explicitNpcIntroduction: true as const,
             }

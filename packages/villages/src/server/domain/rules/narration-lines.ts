@@ -33,6 +33,7 @@ export function narrationLines(
   npcIdentity?: (id: string) => Pick<NpcIdentity, "name" | "label"> | undefined,
   nameFormat: Pick<
     NarrationReadset,
+    | "orderedSceneBeats"
     | "taggedSceneReply"
     | "npcSpeakerNames"
     | "explicitNpcIntroduction"
@@ -65,6 +66,7 @@ export function narrationLines(
     moves,
     playerMoves,
     nameFormat.explicitSceneEvidence,
+    nameFormat.orderedSceneBeats,
   );
   if (scene.pendingNpcAdmissions?.length) fenceIntroductionWitnesses(lines, scene.pendingNpcAdmissions);
   if (settleSceneSpriteCues(lines, presentation, episodeId)) onExpressionRejected?.();
@@ -141,6 +143,9 @@ export function narrationLines(
         ...line,
         ...(agendaDetail ? { agendaDetail } : {}),
         id: ids[index],
+        ...(row.readingBeat && nameFormat.orderedSceneBeats
+          ? { readingBeat: memoryHash([episodeId, "reading", row.readingBeat]).slice(0, 32) }
+          : {}),
         role: "assistant",
         name:
           publicNames.get(line.speakerId) ??

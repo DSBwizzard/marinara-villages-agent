@@ -139,6 +139,7 @@ function publicLine(value: unknown, visible?: Set<string>) {
     "presenceChange",
   ];
   return {
+    ...(line.readingBeat && typeof line.id === "string" ? { readingBeat: line.id } : {}),
     ...Object.fromEntries(fields.filter((key) => line[key] !== undefined).map((key) => [key, line[key]])),
     ...(Array.isArray(line.staging)
       ? { staging: line.staging.filter((cue) => !visible || visible.has(asTrimmedString(asRecord(cue).characterId))) }
@@ -353,6 +354,8 @@ export function publicSceneLiveReply(scene: VenueScene) {
     const speech = turnLines[index - 1];
     if (
       speech?.kind === "dialogue" &&
+      !speech.readingBeat &&
+      !action.readingBeat &&
       (!speech.delivery || speech.delivery === "ordinary") &&
       speech.presentation !== "aside" &&
       !speech.viaDoorway &&
@@ -380,11 +383,19 @@ export function publicSceneLiveReply(scene: VenueScene) {
 
 /** Explicit public fields: the private fit, sources, native authority and purchased proposals never cross this boundary. */
 export function publicSceneResponse<T>(value: T, visibleIds?: Set<string>): T {
-  if (Array.isArray(value))
+  if (Array.isArray(value)) {
+    const firstVisible = new Map<string, string>();
     return value.flatMap((line) => {
       const view = publicLine(line, visibleIds);
-      return view ? [view] : [];
+      if (!view) return [];
+      if ("readingBeat" in view && view.readingBeat && typeof line.readingBeat === "string") {
+        const first = firstVisible.get(line.readingBeat) ?? view.readingBeat;
+        firstVisible.set(line.readingBeat, first);
+        return [{ ...view, readingBeat: first }];
+      }
+      return [view];
     }) as T;
+  }
   const row = asRecord(value);
   if (Array.isArray(row.lines) && Array.isArray(row.submissions)) {
     const scene = row as VenueScene,
@@ -392,10 +403,7 @@ export function publicSceneResponse<T>(value: T, visibleIds?: Set<string>): T {
       visible = new Set(scene.activeIds ?? []);
     return {
       ...authority(scene),
-      lines: scene.lines.filter(visibleLine).flatMap((line) => {
-        const view = publicLine(line, visible);
-        return view ? [view] : [];
-      }),
+      lines: publicSceneResponse(scene.lines.filter(visibleLine), visible),
       submissions: scene.submissions.map((turn) => ({
         id: turn.id,
         ...(sceneTurnPublished(turn) ? { message: turn.message } : {}),

@@ -25,7 +25,7 @@ import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js
 
 export const TAGGED_SCENE_FORMAT = [
   "Use the turn's supplied narration and speech headers. Otherwise use plain prose for standalone narration or Narration: when mixing beats. A unique displayed speaker name also works in brackets. Omit code fences.",
-  "Give speech, visible action, and resumed speech separate lines. Each utterance starts with its resident's header. Use single quotes when quoting someone inside dialogue. The first action can share the speaker’s reading step. Write narration in ordinary type, with italics for emphasis.",
+  "Write as much or as little as the moment calls for. Each part is either the named speaker’s actual words or visible narration, in any order. Use its supplied header on each line. Quotation marks are part of the prose. To read several parts in one beat, put [beat] on a line before them. The next [beat] starts another. A single part needs no marker. Write narration in ordinary type, with italics for emphasis.",
   "For a whisper add [whisper recipient-id] before the colon, substituting the actual recipient. Use [shout] for a shout. Put an aside immediately after its main utterance, repeating the same speaker's header with [aside] before the colon.",
   "Use a decision's dedicated speech header when supplied. That single line speaks and records the decision. For other lasting proposals use [keep]: {…} or [command]: {…}. These lines are private. Mark dependent speech with ! immediately inside its opening bracket, or use Narration!: for dependent narration, directly before the proposal.",
   "The preceding beat anchors a proposal and supplies its default evidence. When a keep depends on a different event, give its source explicitly.",
@@ -224,6 +224,9 @@ export function decodeTaggedSceneReply(
   let visit: { segment: string; option: number; escort: boolean } | undefined;
   let anchor: Beat | undefined;
   let ongoingNarration: Beat | undefined;
+  let leadingLines = 0;
+  let readingGroup: string | undefined;
+  const readingGroups = new Map<string, string>();
   let actionAnchor: Beat | undefined;
   let crossingAnchor: Beat | undefined;
   let marked = false;
@@ -258,7 +261,7 @@ export function decodeTaggedSceneReply(
   const requiredDecisionBeats: string[] = [];
   // Some providers prefix a tagged line with zero-width space. Preserve it inside prose.
   const lines = readset.normalizedSceneHeaders
-    ? sceneReplyLines(content, speakers)
+    ? sceneReplyLines(content, speakers, readset.orderedSceneBeats)
     : content
         .split(/\r?\n/u)
         .map((value) => value.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:])/iu, ""))
@@ -269,6 +272,10 @@ export function decodeTaggedSceneReply(
     const previousNarration = ongoingNarration;
     ongoingNarration = undefined;
     if (line.startsWith("```")) break;
+    if (readset.orderedSceneBeats && /^\[beat\]:?\s*$/iu.test(line)) {
+      readingGroup = "reading-" + (index + 1);
+      continue;
+    }
     const pendingCrossing =
       readset.groundedEntrance && anchor && anchor === crossingAnchor && !anchor.text ? anchor : undefined;
     const headerLine =
@@ -452,7 +459,9 @@ export function decodeTaggedSceneReply(
         ongoingNarration = previousNarration;
         continue;
       }
+      if (readingGroup) return { value: null, issue: "invalid_dialogue_tag" };
       if (pendingCrossing) break;
+      if (index === leadingLines) leadingLines++;
       anchor = undefined;
       continue;
     }
@@ -792,6 +801,7 @@ export function decodeTaggedSceneReply(
     }
     const id = encounterBeat ?? (startsFarewell ? MARI_FAREWELL_BEAT : "beat-" + (positions.length + 1));
     positions.push(id);
+    if (readingGroup) readingGroups.set(id, readingGroup);
     if (declaresDecision || encounterBeat || proposalAnswer) requiredDecisionBeats.push(id);
     const introduction = !!readset.explicitNpcIntroduction && meta.includes("introduce");
     const appointment = !!readset.explicitSceneEvidence && meta.includes("appointment");
@@ -1311,13 +1321,32 @@ export function decodeTaggedSceneReply(
         ambiguous.has(aliasKey(label)) ||
         npcHandle.test(label),
     );
-    const narration = plain.narration;
+    const narration = readset.orderedSceneBeats
+      ? plain.narration?.map((part) => ({ ...part, readingBeat: "surroundings" }))
+      : plain.narration;
     if (narration)
       return { value: { segments: narration, ...(otherTopic ? { proposalAnswers: [] } : {}) }, repaired: true };
     if (content.trimStart().startsWith("\x60\x60\x60")) issue = "fenced_reply";
     return { value: null, issue: issue ?? plain.issue ?? "no_playable_lines" };
   }
+  // The writer numbers tagged beats. Keep prefatory surroundings out of that index and away from action anchors.
+  let preface: Beat[] = [];
+  if (readset.orderedSceneBeats && leadingLines) {
+    if (readset.groundedEntrance || readset.visitorIntroductionFarewell)
+      return { value: null, issue: "invalid_dialogue_tag" };
+    // Direct quotation in an unmarked preface has no established speaker.
+    if (lines.slice(0, leadingLines).some((line) => /["“”«»「」『』‘]|(?:^|[^\p{L}\p{N}])'\S/u.test(line)))
+      return { value: null, issue: "structured_reply" };
+    const prefix = plainNarration(lines.slice(0, leadingLines).join("\n\n"), false, () => false);
+    if (!prefix.narration || prefix.narration.length !== leadingLines)
+      return { value: null, issue: prefix.issue ?? "structured_reply" };
+    preface = prefix.narration.map((beat, i) => ({ ...beat, id: "preface-" + (i + 1) }));
+  }
   // Bind positional citations before any invalid beat can be removed or change a later line's number.
+  if (readset.orderedSceneBeats) {
+    for (const part of playable) part.readingBeat = readingGroups.get(part.id) ?? part.id;
+    for (const part of preface) part.readingBeat = "surroundings";
+  }
   const raw = bindSceneSourcePositions(
     {
       segments: all,
@@ -1331,11 +1360,11 @@ export function decodeTaggedSceneReply(
     readset.recognizeDirectOfferSpeech,
   );
   // Keep command and citation anchors tied to their exact original words and positions.
-  let available = MAX_NARRATION_SEGMENTS - playable.length;
+  let available = MAX_NARRATION_SEGMENTS - playable.length - preface.length;
   const mixed = new Map<Beat, Exclude<ReturnType<typeof quotedPassages>, undefined>>();
   const spokenReports = new Set<Beat>();
   const simpleAsides = new Map<Beat, RegExpExecArray>();
-  if (readset.normalizedSceneHeaders) {
+  if (readset.normalizedSceneHeaders && !readset.orderedSceneBeats) {
     for (const beat of playable) {
       if (beat.kind !== "dialogue") continue;
       const simple = quotedInlineAside.exec(beat.text);
@@ -1372,8 +1401,9 @@ export function decodeTaggedSceneReply(
   }
   for (const parts of mixed.values()) if (parts) available -= parts.length - 1;
   if (available < 0) return { value: null, issue: "reply_limits" };
-  const recoverAsides = available > 0 && !commands.length && !visit;
-  if (!recoverAsides && !mixed.size && !simpleAsides.size) return { value: { ...raw, segments: playable } };
+  const recoverAsides = !readset.orderedSceneBeats && available > 0 && !commands.length && !visit;
+  if (!preface.length && !recoverAsides && !mixed.size && !simpleAsides.size)
+    return { value: { ...raw, segments: playable } };
   const cited = new Set<unknown>();
   const required = new Set<unknown>(requiredDecisionBeats);
   const nativeCommands = raw.commands as Record<string, unknown>[];
@@ -1381,6 +1411,7 @@ export function decodeTaggedSceneReply(
   const splitIds = new Set(
     [...mixed].flatMap(([beat, parts]) => (parts ?? [null]).map((_, index) => beat.id + "-part-" + index)),
   );
+  for (const beat of preface) splitIds.add(beat.id);
   const dependencies = new Set(playable.flatMap((beat) => beat.requires));
   if (visit) required.add(visit.segment);
   for (const proposal of privateEffects) {
@@ -1390,6 +1421,8 @@ export function decodeTaggedSceneReply(
       proposal.class === "commitment" ||
       isSceneDecisionKeep(proposal);
     const anchors = decision ? required : cited;
+    if (preface.length && (typeof proposal.at === "number" || splitIds.has(String(proposal.at))))
+      return { value: null, issue: "invalid_action_option" };
     anchors.add(proposal.at);
     if (!Array.isArray(proposal.source)) continue;
     for (const [index, reference] of proposal.source.entries()) {
@@ -1400,7 +1433,7 @@ export function decodeTaggedSceneReply(
         (position) => typeof position === "number" || (typeof position === "string" && splitIds.has(position)),
       );
       if (quote !== undefined || unresolved) {
-        if (!mixed.size && !simpleAsides.size) return { value: { ...raw, segments: playable } };
+        if (!preface.length && !mixed.size && !simpleAsides.size) return { value: { ...raw, segments: playable } };
         if (anchors === required) return { value: null, issue: "invalid_dialogue_tag" };
         // Preserve the failed citation through the second binding pass. The
         // decoder never assigns this label to a playable beat.
@@ -1412,7 +1445,7 @@ export function decodeTaggedSceneReply(
       anchors.add(after);
     }
   }
-  const recovered: Beat[] = [];
+  const recovered: Beat[] = [...preface];
   for (const beat of playable) {
     const parts = mixed.get(beat);
     if (

@@ -1,6 +1,6 @@
 import type { RoomLine } from "../../../shared/contracts/village.js";
 import { splitVillagesParagraphs } from "../../../shared/helpers/scene-paragraphs.js";
-import { groupSceneMoments } from "../../../shared/helpers/scene-speech.js";
+import { groupSceneMoments, speechDelivery } from "../../../shared/helpers/scene-speech.js";
 import {
   parseVillagesInlineMarkdown,
   parseVillagesSceneSpeech,
@@ -37,8 +37,8 @@ export function sceneNarrationNodes(text: string) {
   return text.split(/(\r?\n[ \t]*\r?\n)/u).flatMap((part) => narrationEmphasis(parseVillagesInlineMarkdown(part)));
 }
 
-export function sceneLineParser(line?: Pick<RoomLine, "role" | "kind" | "speakerId">) {
-  if (isAttributedSceneDialogue(line)) return sceneDialogueNodes;
+export function sceneLineParser(line?: Pick<RoomLine, "role" | "kind" | "speakerId" | "readingBeat">) {
+  if (isAttributedSceneDialogue(line)) return line?.readingBeat ? parseVillagesSceneSpeech : sceneDialogueNodes;
   if (line?.role === "assistant" && (line.kind === "narration" || line.speakerId === "__venue_scene__"))
     return sceneNarrationNodes;
   return parseVillagesInlineMarkdown;
@@ -54,8 +54,92 @@ type ReadingStep = RoomLine & {
   parse?: () => VillagesMarkdownNode[];
 };
 
+function orderedReadingStep(parts: RoomLine[], replyKey: string): ReadingStep {
+  const speech = parts.filter(isAttributedSceneDialogue);
+  const speaker = speech[0];
+  const labelEach = speech.some(
+    (part) =>
+      part.speakerId !== speaker?.speakerId ||
+      part.viaDoorway !== speaker?.viaDoorway ||
+      speechDelivery(part) !== "ordinary" ||
+      part.presentation === "aside" ||
+      part.kind === "side",
+  );
+  const head = (!labelEach && speaker) || parts[0];
+  const nodes: VillagesMarkdownNode[] = [];
+  for (const [index, part] of parts.entries()) {
+    const spoken = isAttributedSceneDialogue(part);
+    if (index)
+      nodes.push({
+        kind: "text",
+        text: labelEach || (!spoken && !isAttributedSceneDialogue(parts[index - 1])) ? "\n\n" : " ",
+      });
+    if (spoken && labelEach) {
+      const delivery = speechDelivery(part);
+      const detail = [
+        ...(part.viaDoorway ? ["nearby"] : []),
+        ...(delivery === "whisper"
+          ? [part.targetId === "player" ? "whispering to you" : "whispering"]
+          : delivery === "shout"
+            ? ["shouting"]
+            : []),
+        ...(part.presentation === "aside" || part.kind === "side" ? ["aside"] : []),
+      ];
+      nodes.push(
+        {
+          kind: "styled",
+          style: "bold",
+          children: [{ kind: "text", text: part.name + (detail.length ? " (" + detail.join(", ") + ")" : "") }],
+        },
+        { kind: "text", text: " " },
+      );
+    }
+    const content = sceneLineParser(part)(part.content);
+    if (spoken && parts.length > 1) {
+      const words = readingText(content).trim();
+      const close = quotePairs.get(words[0]) ?? (words[0] === "'" ? "'" : words[0] === "‘" ? "’" : undefined);
+      if (!close || close !== words.at(-1)) {
+        content.unshift({ kind: "text", text: "“" });
+        content.push({ kind: "text", text: "”" });
+      }
+    }
+    if (!spoken && speaker) nodes.push({ kind: "styled", style: "scene-direction", children: content });
+    else nodes.push(...content);
+    if (parts.length > 1 || labelEach) {
+      if (part.agendaDetail) nodes.push({ kind: "text", text: "\nAgenda — " + part.agendaDetail });
+      if (part.correction) nodes.push({ kind: "text", text: "\nCorrection — " + part.correction });
+    }
+  }
+  return {
+    ...head,
+    ...(labelEach ? { kind: "narration", speakerId: "__venue_scene__", name: "Narration", viaDoorway: undefined } : {}),
+    ...(parts.length > 1 || labelEach ? { agendaDetail: undefined, correction: undefined } : {}),
+    id: parts[0].id,
+    key: JSON.stringify([replyKey, parts.map((part) => part.id)]),
+    text: readingText(nodes),
+    paragraph: 0,
+    run: 0,
+    asides: [],
+    parse: () => nodes,
+  };
+}
+
 /** Assemble player-visible reading steps after routing. Each source line keeps its own Episode and witnesses. */
 export function sceneReadingSteps(lines: RoomLine[], replyKey: string): ReadingStep[] {
+  const steps: ReadingStep[] = [];
+  for (let start = 0; start < lines.length;) {
+    const group = lines[start].readingBeat;
+    let end = start + 1;
+    while (end < lines.length && lines[end].readingBeat === group) end++;
+    const slice = lines.slice(start, end);
+    if (group) steps.push(orderedReadingStep(slice, replyKey));
+    else steps.push(...legacyReadingSteps(slice, replyKey));
+    start = end;
+  }
+  return steps;
+}
+
+function legacyReadingSteps(lines: RoomLine[], replyKey: string): ReadingStep[] {
   const steps: ReadingStep[] = [];
   for (const { line, asides } of groupSceneMoments(lines)) {
     const paragraphs = splitVillagesParagraphs(line.content);

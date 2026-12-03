@@ -66,7 +66,11 @@ function objectDepth(line: string) {
   return delta;
 }
 
-export function sceneReplyLines(content: string, actorIds: ReadonlySet<string>): string[] | null {
+export function sceneReplyLines(
+  content: string,
+  actorIds: ReadonlySet<string>,
+  orderedSceneBeats = false,
+): string[] | null {
   const physical = content.split(/\r\n|[\r\n\u2028\u2029]/u).filter((line) => line.trim());
   const lines = physical.map((line) => line.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:]|\*\*|__)/iu, ""));
   const fenced = /^`{3}(?:text|plaintext|markdown)?$/iu.test(lines[0] ?? "");
@@ -79,6 +83,10 @@ export function sceneReplyLines(content: string, actorIds: ReadonlySet<string>):
   }
   const result: string[] = [];
   for (let i = 0; i < lines.length; i++) {
+    if (orderedSceneBeats && /^\[beat\]$/iu.test(lines[i])) {
+      result.push(lines[i]);
+      continue;
+    }
     const parsed = sceneHeader(lines[i], actorIds);
     if (!parsed) {
       if (fenced || /^(?:`{3}|(?:\*\*|__)(?:\[|Narration!))/iu.test(lines[i])) return null;

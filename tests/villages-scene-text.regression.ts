@@ -1,4 +1,4 @@
-// Test cases: scene-text/order, scene-text/inline-aside, scene-text/private-witnesses, scene-text/rejection, scene-text/header-format
+// Test cases: scene-text/order, scene-text/inline-aside, scene-text/private-witnesses, scene-text/rejection, scene-text/header-format, scene-text/ambient-opening, scene-text/ordered-parts
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { lineStagingCues } from "../packages/villages/src/shared/helpers/scene-staging.js";
@@ -9,6 +9,8 @@ import { coerceSession } from "../packages/villages/src/server/domain/decoding/s
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
+import { sceneReadingSteps } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
+import { publicSceneResponse } from "../packages/villages/src/server/domain/rules/scene-public.js";
 import { groupSceneMoments } from "../packages/villages/src/shared/helpers/scene-speech.js";
 import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
 import type { NarrationReadset } from "../packages/villages/src/server/domain/models/narration-model.js";
@@ -597,5 +599,100 @@ await runCase("scene-text/rejection", () => {
     assert.throws(
       () => readNarrationReply(reply, actors),
       "untrusted speech/audience metadata cannot enter the current reply",
+    );
+});
+
+await runCase("scene-text/ambient-opening", () => {
+  const readset = {
+    source: { scene },
+    npcCandidates: [],
+    decisionBeats: true,
+    namedSpeechActions: true,
+    normalizedSceneHeaders: true,
+    orderedSceneBeats: true,
+    authoritativeSceneBeats: true,
+  } as unknown as NarrationReadset;
+  const prefix = "Rain taps on the awning.\n\nSteam lifts from the cobbles.\n";
+  const answer = "[reserved]: Good morning.\n[reserved]: How are you?";
+  const plain = decodeTaggedSceneReply(prefix + answer, readset).value!;
+  const beats = plain.segments as { id: string; kind: string; text: string }[];
+  assert.deepEqual(
+    beats.map((row) => row.text),
+    ["Rain taps on the awning.", "Steam lifts from the cobbles.", "Good morning.", "How are you?"],
+  );
+  for (const reference of [2, 3, "preface-1"]) {
+    const keep = {
+      for: ["reserved"],
+      class: "information",
+      text: "A local conversation.",
+      source: [{ segment: reference }],
+    };
+    const result = decodeTaggedSceneReply(prefix + answer + "\n[keep]: " + JSON.stringify(keep), readset).value!;
+    const [saved] = result.keep as { source: { segment: string }[] }[];
+    assert.equal(saved.source[0].segment, reference === 2 ? "beat-2" : "unresolved-source");
+  }
+  assert.equal(decodeTaggedSceneReply(prefix + answer, { ...readset, groundedEntrance: true }).value, null);
+  assert.equal(decodeTaggedSceneReply("Unknown: Hello.\n" + answer, readset).value, null);
+  assert.equal(decodeTaggedSceneReply('Unknown — "Hello."\n' + answer, readset).value, null);
+});
+
+await runCase("scene-text/ordered-parts", () => {
+  const readset = {
+    source: { scene },
+    npcCandidates: [],
+    orderedSceneBeats: true,
+    normalizedSceneHeaders: true,
+    explicitSceneEvidence: true,
+    authoritativeSceneBeats: true,
+    namedSpeechActions: true,
+    decisionBeats: true,
+  } as unknown as NarrationReadset;
+  const parse = (raw: string) => decodeTaggedSceneReply(raw, readset);
+  const visible = (raw: string) => {
+    const decoded = parse(raw);
+    assert(decoded.value, decoded.issue);
+    const parts = readNarrationReply(decoded.value, actors);
+    const { lines } = narrationLines(
+      parts,
+      scene,
+      "reading-episode",
+      scene.startedAt,
+      [],
+      [],
+      undefined,
+      undefined,
+      readset,
+    );
+    const saved = coerceSession({ ...scene, lines: JSON.parse(JSON.stringify(lines)) }).lines;
+    return publicSceneResponse(saved);
+  };
+  for (const words of ["Oh", "…", "¿Sí?", "She said ‘stay’", '"No." Her exact words. "Never."']) {
+    const published = visible("[reserved]: " + words);
+    assert.deepEqual(
+      published.map((row) => [row.kind, row.content]),
+      [["dialogue", words]],
+    );
+    assert.equal(sceneReadingSteps(published, "r")[0].text, words);
+  }
+  assert.equal(sceneReadingSteps(visible("Rain falls.\n\nThe windows darken."), "r").length, 1);
+  const open =
+    "[beat]\nNarration: The door swings.\n[reserved]: Oh.\n[outgoing]: What?\n[reserved] [whisper outgoing]: Leave the parcel.\n[reserved] [whisper player]: With you.\n[beat]\nNarration: Wind rattles the latch.";
+  const published = visible(open);
+  const steps = sceneReadingSteps(published, "r");
+  assert.equal(steps.length, 2);
+  assert.equal(published.length, 5);
+  assert.doesNotMatch(JSON.stringify(published), /Leave the parcel/);
+  assert.match(
+    steps[0].text,
+    /door swings[\s\S]*reserved[\s\S]*Oh\.[\s\S]*outgoing[\s\S]*What\?[\s\S]*whispering to you[\s\S]*With you\./,
+  );
+  assert.equal(steps[1].text, "Wind rattles the latch.");
+  const hiddenFirst = visible("[beat]\n[reserved] [whisper outgoing]: Secret.\nNarration: Rain.");
+  assert.equal(hiddenFirst[0].readingBeat, hiddenFirst[0].id);
+  for (const raw of ["[beat]", "[beat]\n[unknown]: Hi"]) assert.equal(parse(raw).value, null);
+  for (const raw of ["[beat]\n[beat]\n[reserved]: Hi", "[reserved]: Hi\n[beat]"])
+    assert.deepEqual(
+      visible(raw).map((row) => row.content),
+      ["Hi"],
     );
 });

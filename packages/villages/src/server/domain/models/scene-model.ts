@@ -9,6 +9,7 @@ export const encounterBeats = { quiet: "encounter-quiet", response: "encounter-r
 
 export type VenueLine = {
   agendaDetail?: string;
+  readingBeat?: string;
   id: string;
   inputOf?: string;
   speakerId: string;

@@ -1357,10 +1357,12 @@ await runCase("scene-travel/reading-steps", async () => {
     "I hate this tea.",
   ];
   let calls = 0;
-  host.model.chatComplete = async () => {
+  host.model.chatComplete = async (messages) => {
+    assert.match(messages.map((msg) => msg.content).join("\n"), /several parts in one beat/);
     calls++;
     return {
       content: [
+        "[beat]",
         "[mara] " + words[0],
         "Narration [actors mara]: " + words[1],
         "[keep]: " +
@@ -1370,6 +1372,7 @@ await runCase("scene-travel/reading-steps", async () => {
             text: words[1],
             source: [{ segment: 2, perceive: { kind: "seen", by: ["player"] } }],
           }),
+        "[beat]",
         "Narration [actors mara]: " + words[2],
         "[mara]: " + words[3],
       ].join("\n"),
@@ -1394,11 +1397,13 @@ await runCase("scene-travel/reading-steps", async () => {
         lines.map((line: { content: string }) => line.content),
         words,
       );
-      assert.equal(lines[1].continuesSpeechId, lines[0].id);
-      assert.equal(lines[2].continuesSpeechId, undefined);
+      assert.deepEqual(
+        lines.map((part: { readingBeat: string }) => part.readingBeat),
+        [lines[0].id, lines[0].id, lines[2].id, lines[2].id],
+      );
       assert.deepEqual(
         sceneReadingSteps(lines, "reply").map((step) => step.text),
-        ["“" + words[0] + "” " + words[1], words[2], words[3]],
+        ["“" + words[0] + "” " + words[1], words[2] + " “" + words[3] + "”"],
       );
       assert(!lines.some((line: object) => "performedBy" in line || "heardBy" in line));
     }

@@ -114,6 +114,8 @@ On a phone, Locations uses one full-width scrolling page with category filters, 
 
 Scenes use one GM response for dialogue and gameplay updates. This build requires fresh Scene format 5; retired formats are rejected without conversion or changes to their saved bytes. Ordinary conversation needs only narration and dialogue. Meaningful lasting developments use shared continuity; code validates native actions and retains witnessed access and circumstance outcomes. Wishes, relationships and Memories update during play without separate fictional lifecycle processors or a Scene-end model request.
 
+A reading beat can be a single word, a stretch of narration, or several spoken and visible parts in any order. Use **Next** to read on. Each person remembers only the parts they could hear or see.
+
 A Scene is an ongoing interaction within one Venue. It can continue as you move between that Venue's Zones.
 
 You can discuss a pending Work, Housing, or personal offer through ordinary **Send**. The resident can agree to its exact terms, decline, ask a question, or put the decision off. Questions and deferrals keep the proposal open. If a resident agrees to an appointment you proposed, choose **Confirm appointment** to book it.

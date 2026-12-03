@@ -180,6 +180,7 @@ export function routeZoneEvents(
   moves: Pick<ContactMove, "characterId" | "zoneId" | "segment">[],
   playerMoves: readonly { zoneId: string; segment: number }[] = [],
   explicitSceneEvidence = false,
+  orderedSceneBeats = false,
 ) {
   const venue = scene.contactGeneration?.venue;
   if (!venue) return false;
@@ -348,6 +349,7 @@ export function routeZoneEvents(
       ids.filter((id) => position(id, index) === playerZone),
     );
   });
+  if (orderedSceneBeats) return withheldAdjacentPassage;
   // Inaudible events cannot anchor visible asides.
   const visible = lines
     .map((line, index) => ({ line, index }))
