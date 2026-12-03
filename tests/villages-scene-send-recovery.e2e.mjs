@@ -76,7 +76,6 @@ await withBrowser(browser, async () => {
     let loseOperationRead = false;
     let staleRecovery = null;
     let dropTurn = false;
-    const undelivered = new Set();
     let savedChangeRecovery = null;
     let replays = 0;
     const turns = [];
@@ -132,7 +131,24 @@ await withBrowser(browser, async () => {
       } else if (/\/rooms\/[^/]+\/operations?/.test(path)) {
         if (hideReads) return fulfill(route, { status: 503, json: { error: "Read unavailable" } });
         if (loseOperationRead) return fulfill(route, { status: 404, json: { error: "Operation unavailable" } });
-        value = { operation: undelivered.has(path.split("/").at(-1)) ? null : session.operation };
+        const requested = path.includes("/operations/") ? path.split("/").at(-1) : undefined;
+        const published = requested && session.submissions.some(({ id }) => id === requested);
+        const original = published ? turns.findLast(({ submissionId }) => submissionId === requested) : undefined;
+        value = {
+          operation: original
+            ? {
+                id: requested,
+                status: "complete",
+                input: null,
+                committed: true,
+                replyReady: true,
+                submittedMessage: original.message,
+                submittedComposition: original.composition,
+              }
+            : !requested || session.operation?.id === requested
+              ? session.operation
+              : null,
+        };
       } else if (/\/rooms\/[^/]+\/recovery$/.test(path)) {
         if (hideReads) return fulfill(route, { status: 503, json: { error: "Read unavailable" } });
         value = { visit: session };
@@ -149,10 +165,8 @@ await withBrowser(browser, async () => {
         turns.push(input);
         if (dropTurn) {
           dropTurn = false;
-          undelivered.add(input.submissionId);
           return abort(route, "failed");
         }
-        undelivered.delete(input.submissionId);
         if (liveStale) {
           liveStale = false;
           session.activeIds = ["eli"];
@@ -596,23 +610,28 @@ await withBrowser(browser, async () => {
         await expect(chip).toHaveCount(0, { timeout: 12_000 });
         await page.keyboard.press("Escape");
       }
-      const next = page.getByRole("button", { name: "Next paragraph", exact: true });
+      // The composer can be idle before read-only recovery joins the saved reply.
       await expect
         .poll(
-          async () =>
-            ((await next.count()) > 0 && (await next.isEnabled())) ||
-            ((await composer.isVisible()) &&
-              (await composer.isEnabled()) &&
-              (await composer.textContent()).trim() === ""),
-          { message: "Recover the dropped reply (" + lost + ")" },
+          () =>
+            page.evaluate(() =>
+              Object.keys(sessionStorage).some((key) => key.startsWith("villages:scene:") && key.endsWith(":send")),
+            ),
+          { message: "Recover the dropped reply (" + lost + ")", timeout: 12_000 },
         )
-        .toBe(true);
+        .toBe(false);
+      const next = page.getByRole("button", { name: "Next paragraph", exact: true });
       while ((await next.count()) > 0 && (await next.isEnabled())) await next.click();
       await expect(composer).toBeEnabled();
       await expect(composer).toHaveText("");
       await expect(page.locator("." + tag + "-room-error")).toHaveCount(0);
-      assert.equal(session.submissions.filter((entry) => entry.id === turns.at(-1).submissionId).length, 1);
       assert.equal(turns.length, beforeLost + 1, "recovery never resends a completed turn");
+      assert.notEqual(
+        turns.at(-1).submissionId,
+        turns.at(-2).submissionId,
+        "a fresh Send after recovery has a fresh identity (" + (mobile ? "phone" : "desktop") + ", " + lost + ")",
+      );
+      assert.equal(session.submissions.filter((entry) => entry.id === turns.at(-1).submissionId).length, 1);
       loseOperationRead = false;
     }
 

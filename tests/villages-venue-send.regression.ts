@@ -11,11 +11,7 @@ const sendButton = ui.match(/className=\{`\$\{ELEMENT_TAG\}-chat-send`\}[\s\S]*?
 assert.ok(sendButton, "the room has a native Send button");
 assert.match(sendButton, /onClick=\{submitComposer\}/u, "one click handler sends the room line");
 assert.doesNotMatch(sendButton, /onPointerDown|onTouchStart|onTouchEnd/u, "Send has no competing touch handlers");
-assert.match(
-  ui,
-  /roomSubmissionIdRef\.current \?\? createVillagesClientId\(\)/u,
-  "room sends use the LAN-safe ID helper",
-);
+assert.match(ui, /let submissionId = createVillagesClientId\(\)/u, "a fresh Send uses the LAN-safe ID helper");
 assert.doesNotMatch(ui, /crypto\.randomUUID\(\)/u, "other Villages controls also work over an HTTP LAN address");
 assert.equal(shouldSubmitVenueKey("Enter", false, false), false, "Enter does not submit by default");
 assert.equal(shouldSubmitVenueKey("Enter", false, false, true), true, "Enter submits when enabled");
