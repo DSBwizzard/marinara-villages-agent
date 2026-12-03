@@ -32,6 +32,7 @@ type Ports = {
   retryJob: typeof import("../../jobs/background-work.js").retryBackgroundJob;
   decidingAutomaticRetry?: typeof import("../../jobs/background-work.js").decidingAutomaticRetry;
   hasPresence: () => boolean;
+  recoverDeparture?: (state: VillageState) => "recovering" | "unmatched" | "failed" | undefined;
   now: () => Date;
   activityChanged?: () => void;
   afterSettle?: () => Promise<unknown>;
@@ -202,6 +203,7 @@ export function createReturnCatchup(ports: Ports) {
     return serial(async () => {
       for (let iteration = 0; iteration < 16; iteration++) {
         const state = await readAuthority();
+        ports.recoverDeparture?.(state);
         const tracking = state.returnCatchup,
           batch = tracking?.batch,
           capture = tracking?.capture;
@@ -443,6 +445,7 @@ export function createReturnCatchup(ports: Ports) {
   return {
     prepare,
     recordVisible,
+    departureRecovery: ports.recoverDeparture,
     advance,
     retry,
     checking: () => checks > 0,

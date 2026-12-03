@@ -1,8 +1,7 @@
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
-// Test cases: repair/visitors, repair/npcs
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
 import { createActivationScope } from "../packages/villages/src/server/adapters/engine/activation-scope.js";
-// Test cases: repair/review, repair/review-retirement, repair/review-cancel-race, repair/review-retirement-recovery, repair/people, repair/agenda, repair/checkpoints, repair/checkpoint-retention, repair/catchup-departure, repair/checkpoint-deletion, repair/snapshot-integrity, repair/recovery, repair/fences, repair/privacy, repair/domain-editors, repair/letter-fonts, repair/retained-scenes, repair/correction-retained, repair/restored-evidence, repair/scale, repair/http, repair/checkpoint-pages, repair/journal-integrity, repair/places
+// Test cases: repair/visitors, repair/npcs, repair/review, repair/review-retirement, repair/review-cancel-race, repair/review-retirement-recovery, repair/people, repair/agenda, repair/checkpoints, repair/checkpoint-retention, repair/catchup-departure, repair/catchup-departure-http, repair/checkpoint-deletion, repair/snapshot-integrity, repair/recovery, repair/fences, repair/privacy, repair/domain-editors, repair/letter-fonts, repair/retained-scenes, repair/correction-retained, repair/restored-evidence, repair/scale, repair/http, repair/checkpoint-pages, repair/journal-integrity, repair/places
 import assert from "node:assert/strict";
 import { authorSceneFixture } from "./helpers/village-storage.fixture.js";
 import { LETTER_FONTS } from "../packages/villages/src/shared/helpers/letter-fonts.js";
@@ -10,6 +9,7 @@ import { runCase } from "../scripts/test-cases.mjs";
 import {
   createRepairGate,
   repairDocumentDigest,
+  repairGate,
 } from "../packages/villages/src/server/adapters/storage/repair-gate.js";
 import { createRepairTransactionCodec } from "../packages/villages/src/server/adapters/storage/repair-transaction-codec.js";
 import { createRepairSnapshots } from "../packages/villages/src/server/adapters/storage/repair-snapshot-store.js";
@@ -37,6 +37,7 @@ import { configureVillagesRuntime } from "../packages/villages/src/server/entry/
 import { villagesRoutes } from "../packages/villages/src/server/entry/routes.js";
 import Fastify from "fastify";
 import type { RepairRequest } from "../packages/villages/src/shared/contracts/repair.js";
+import type { ReturnCatchupView } from "../packages/villages/src/shared/contracts/village.js";
 
 const memoryTime = (hours = 0) => new Date(Date.UTC(2025, 0, 1) + hours * 3_600_000).toISOString();
 
@@ -788,7 +789,8 @@ await runCase("repair/catchup-departure", async () => {
     { memories: true },
   );
   const before = await f.read();
-  await assert.rejects(f.api.recoverDeparture("return-to-repair", "recover-unneeded"), /does not need/);
+  const target = { seed: before.seed, setupAt: before.setupAt, batchId: "return-to-repair" };
+  assert.equal(await f.api.recoverDeparture(target), "settled");
   await f.api.createCheckpoint("During catch-up", "return-checkpoint");
   const root = f.rows.get("villages-village")!;
   root.data.returnCatchup.capture.world = null;
@@ -800,7 +802,8 @@ await runCase("repair/catchup-departure", async () => {
   });
   assert.equal(f.rows.get("villages-village")!.data.returnCatchup.capture.world, null);
   assert.equal(f.rows.get("villages-village")!.data.returnCatchup.deferredCapture.world.seed, "different-village");
-  await f.api.recoverDeparture("return-to-repair", "recover-return");
+  assert.equal(await f.api.recoverDeparture({ ...target, seed: "another-village" }), "settled");
+  assert.equal(await f.api.recoverDeparture(target), "recovered");
   const recovered = await f.read();
   assert.deepEqual(recovered.returnCatchup, before.returnCatchup);
   assert.equal(recovered.name, "The current Village", "Only departure evidence is recovered.");
@@ -813,8 +816,109 @@ await runCase("repair/catchup-departure", async () => {
   delete legacy.capture;
   legacy.batch.status = "failed";
   legacy.batch.reason = "The saved departure is unavailable.";
-  await f.api.recoverDeparture("legacy-return", "recover-legacy-return");
+  assert.equal(await f.api.recoverDeparture({ ...target, batchId: "legacy-return" }), "recovered");
   assert.equal((await f.read()).returnCatchup?.batch?.status, "running");
+});
+
+await runCase("repair/catchup-departure-http", async () => {
+  for (const matching of [true, false]) {
+    const f = await fixture();
+    const from = "2026-09-10T08:00:00.000Z";
+    await f.repo.mutateAuthority(
+      (state) => {
+        state.foundedAt = state.setupAt;
+        state.returnCatchup = {
+          capture: captureReturnContext(state, new Date(from)),
+          batch: {
+            id: "saved-return",
+            from,
+            until: "2026-09-10T10:00:00.000Z",
+            budgetDate: "2026-09-10",
+            opportunityLimit: 1,
+            dailyReviewLimit: 2,
+            status: "failed",
+            opportunities: [],
+            records: [],
+          },
+        };
+      },
+      { memories: true },
+    );
+    await f.api.createCheckpoint("Saved departure", "http-departure");
+    const tracking = f.rows.get("villages-village").data.returnCatchup;
+    delete tracking.capture;
+    if (!matching) tracking.batch.dailyReviewLimit = 3;
+    const batchBefore = structuredClone(tracking.batch);
+    f.gate.dispose();
+    let scans = 0;
+    const list = f.store.list;
+    f.store.list = async (pkg: string, kind: string) => {
+      if (kind === "repair-checkpoint") scans++;
+      return list(pkg, kind);
+    };
+    let requests = 0;
+    const noModel = () => {
+      requests++;
+      throw new Error("Departure recovery cannot dispatch a model request");
+    };
+    const owner = createActivationScope();
+    try {
+      await owner.run(async () => {
+        const release = configureVillagesRuntime({
+          persistence: { documents: f.store },
+          resources: {},
+          languageModels: { resolve: noModel, resolveForRequest: noModel },
+          isDebugAgentsEnabled: () => false,
+          getAgentConfig: async () => ({ connectionId: "" }),
+          json: { parseJsonish: (value: string) => JSON.parse(value) },
+        } as any);
+        const app = Fastify();
+        const entered = Promise.withResolvers<void>();
+        const unblock = Promise.withResolvers<void>();
+        const admitted = repairGate().work(async () => {
+          entered.resolve();
+          await unblock.promise;
+        });
+        try {
+          await villagesRoutes(app);
+          await entered.promise;
+          const read = async () => {
+            const response = await app.inject("/background/catchup");
+            assert.equal(response.statusCode, 200, response.body);
+            return response.json<{ batch: ReturnCatchupView }>().batch;
+          };
+          const queued = await Promise.all([read(), read()]);
+          assert(queued.every((row) => row.issue === "authority" && row.status === "running"));
+          assert.equal(scans, 0, "Recovery waits for active storage work");
+          unblock.resolve();
+          await admitted;
+          let settled = await read();
+          for (let index = 0; settled.status === "running" && index < 80; index++) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            settled = await read();
+          }
+          assert.equal(settled.status, "failed", "Recovery preserves an independently failed batch");
+          assert.equal(settled.issue, matching ? "review" : "authority");
+          if (!matching) {
+            assert.equal(settled.diagnostic?.code, "CATCHUP_CHECKPOINT_UNMATCHED");
+            assert.equal(settled.failureMessage, "No checkpoint matches this catch-up and its saved requests.");
+          }
+          assert.equal(!!f.rows.get("villages-village").data.returnCatchup.capture, matching);
+          assert.deepEqual(f.rows.get("villages-village").data.returnCatchup.batch, batchBefore);
+          await Promise.all([read(), read()]);
+          assert.equal(scans, 1, "Status polling does not repeat a finished checkpoint search");
+          assert.equal(requests, 0);
+        } finally {
+          unblock.resolve();
+          await admitted;
+          await app.close();
+          release();
+        }
+      });
+    } finally {
+      owner.dispose();
+    }
+  }
 });
 
 await runCase("repair/checkpoint-deletion", async () => {

@@ -25,7 +25,6 @@ await withBrowser(browser, async () => {
     let retries = 0;
     let agendaRetries = 0;
     let agendaRequestRetries = 0;
-    let recovered = 0;
     let agenda = null;
     let batch = {
       id: "batch",
@@ -60,10 +59,6 @@ await withBrowser(browser, async () => {
         assert.equal(retry.expectedAttempt, 2);
         assert.equal(retry.expectedInstanceId, "retry-one");
         agenda = { ...agenda, failure: undefined, working: true };
-        value = {};
-      } else if (path.endsWith("/repair/catchup/departure")) {
-        recovered++;
-        batch = { ...batch, issue: "preparation" };
         value = {};
       } else if (path.endsWith("/background/presence") && failPresence) {
         failPresence = false;
@@ -126,12 +121,31 @@ await withBrowser(browser, async () => {
     await expect(dialog).toBeHidden();
     await recovery.getByRole("button", { name: /Return to village/i }).click();
     await expect(dialog).toBeVisible();
-    if (width === 390) {
-      batch.issue = "authority";
-      await expect(dialog).toContainText("The saved departure needs recovery", { timeout: 8000 });
-      await dialog.getByRole("button", { name: "Recover departure", exact: true }).click();
-      assert.equal(recovered, 1);
-    } else batch.issue = "preparation";
+    if (width !== 320) {
+      batch = { ...batch, status: "running", issue: "authority" };
+      await expect(dialog).toContainText("Looking for a matching checkpoint…", { timeout: 8000 });
+      await expect(dialog.getByRole("button", { name: /Recover departure|Retry|REPAIR/i })).toHaveCount(0);
+      batch = {
+        ...batch,
+        status: "failed",
+        failureMessage: "No checkpoint matches this catch-up and its saved requests.",
+        savedWork: true,
+        diagnostic: { code: "CATCHUP_CHECKPOINT_UNMATCHED", privateCheckpointId: "unpublished-checkpoint-id" },
+      };
+      const blocked = page.getByRole("dialog", { name: "Catch-up blocked", exact: true });
+      await expect(blocked).toBeVisible({ timeout: 8000 });
+      await expect(blocked).toContainText(batch.failureMessage);
+      assert.ok((await blocked.boundingBox()).width <= Math.min(400, width - 16));
+      await page.screenshot({ path: resolve(".build-tmp/catchup-departure-blocked-" + width + ".png") });
+      const copy = blocked.getByRole("button", { name: "Copy error report", exact: true });
+      await copy.click();
+      const report = await page.evaluate(() => globalThis.catchupErrorReport);
+      assert.match(report, /Code: CATCHUP_CHECKPOINT_UNMATCHED/);
+      assert.doesNotMatch(report, /unpublished-checkpoint-id/);
+      await expect(blocked.getByRole("button", { name: /Recover departure|Retry|REPAIR/i })).toHaveCount(0);
+      batch = { ...batch, failureMessage: undefined, savedWork: undefined, diagnostic: undefined };
+    }
+    batch.issue = "preparation";
     await expect(dialog).toContainText("Couldn’t start catch-up.", { timeout: 8000 });
     await expect(dialog).not.toContainText("additional model request");
     await page.screenshot({ path: resolve(`.build-tmp/catchup-review-paused-${width}.png`) });

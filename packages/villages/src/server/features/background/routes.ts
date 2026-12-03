@@ -25,6 +25,7 @@ import {
   prepareReturnCatchup,
   recordReturnVisibility,
   retryReturnCatchup,
+  returnDepartureRecovery,
   settlingReturnScene,
 } from "./return-catchup.js";
 import { readVillageSnapshot } from "../world/village-store.js";
@@ -155,9 +156,31 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
   }
   async function returnView(): Promise<ReturnCatchupView | null> {
     const state = await readVillageSnapshot({ memories: true });
+    const recovery = returnDepartureRecovery(state);
     const batch = state.returnCatchup?.batch;
     if (!batch) return null;
     const active = !["completed", "cancelled"].includes(batch.status);
+    const counts = {
+      id: batch.id,
+      from: batch.from,
+      until: batch.until,
+      completed: batch.records?.filter((row) => ["settled", "rejected"].includes(row.status)).length ?? 0,
+      total: batch.records?.length ?? 0,
+    };
+    if (active && (!state.returnCatchup?.capture || state.returnCatchup.deferredCaptureDamaged)) {
+      if (recovery === "recovering") return { ...counts, status: "running", issue: "authority" };
+      const unmatched = recovery === "unmatched";
+      return {
+        ...counts,
+        status: "failed",
+        issue: "authority",
+        failureMessage: unmatched
+          ? "No checkpoint matches this catch-up and its saved requests."
+          : "Villages couldn’t recover the saved departure.",
+        diagnostic: { code: unmatched ? "CATCHUP_CHECKPOINT_UNMATCHED" : "CATCHUP_DEPARTURE_RECOVERY_FAILED" },
+        savedWork: true,
+      };
+    }
     const current = batch.records?.find(
       (row) => !["settled", "rejected"].includes(row.status) && (row.status !== "held" || batch.status === "failed"),
     );
@@ -170,8 +193,6 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
           )
         : null;
     const job = saved?.seed === state.seed ? saved : null;
-    const departureNeedsRecovery =
-      active && (!state.returnCatchup?.capture || state.returnCatchup.deferredCaptureDamaged);
     const activity =
       opportunity?.kind === "world"
         ? "world"
@@ -183,7 +204,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
               ? "residents"
               : undefined;
     const retryReason =
-      batch.status === "running" && !departureNeedsRecovery
+      batch.status === "running"
         ? (automaticRetryReason(job) ??
           (current?.automaticRetryUsed &&
           current.status === "queued" &&
@@ -193,22 +214,10 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
             ? "Villages couldn’t start the review."
             : undefined))
         : undefined;
-    const issue = departureNeedsRecovery
-      ? "authority"
-      : batch.status === "failed"
-        ? current
-          ? job
-            ? "generation"
-            : "preparation"
-          : "review"
-        : null;
+    const issue = batch.status === "failed" ? (current ? (job ? "generation" : "preparation") : "review") : null;
     return {
-      id: batch.id,
-      status: departureNeedsRecovery ? "failed" : batch.status,
-      from: batch.from,
-      until: batch.until,
-      completed: batch.records?.filter((row) => ["settled", "rejected"].includes(row.status)).length ?? 0,
-      total: batch.records?.length ?? 0,
+      ...counts,
+      status: batch.status,
       activity,
       automaticRetryReason: retryReason,
       failureMessage: batch.status === "failed" ? catchupFailureMessage(job?.failure?.cause) : undefined,
