@@ -433,7 +433,9 @@ export function RepairPage({
       : c.person
         ? {
             name: "Person repairs",
-            entries: personSections.filter(([id]) => id !== "agenda" || c.person?.hasAgenda),
+            entries: personSections.filter(
+              ([id]) => (id !== "agenda" || c.person?.hasAgenda) && (id !== "wishes" || !c.person?.npc),
+            ),
             value: c.section,
             onChange: (part: string) => {
               setRecordQuery("");

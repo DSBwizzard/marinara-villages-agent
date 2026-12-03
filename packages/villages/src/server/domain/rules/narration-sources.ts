@@ -26,6 +26,7 @@ import { sceneVisitCommand } from "./scene-visit-speech.js";
 export const SCENE_ATTEMPT_NOT_OBSERVED = "an attempted action needs an observable result to support a Memory";
 export const SCENE_PRIVATE_INPUT_NOT_EVIDENCE = "unspoken player input is available only while writing the reply";
 export const UNKNOWN_SPOKEN_LINE = "the submission has no such spoken line";
+export const SCENE_IMPRESSION_NOT_EVIDENCE = "narrator impressions cannot establish facts";
 export const UNKNOWN_SCENE_LINE = "segment source was not supplied";
 
 /** A complete native outcome is known only to holders who perceived every material proof. */
@@ -225,6 +226,10 @@ export function readSceneNarrationReply(
   readset: NarrationReadset,
   continuity: ContinuityCollection,
 ) {
+  if (readset.pendingProposals?.length && Object.hasOwn(raw, "proposalAnswers")) {
+    const { proposalAnswers: _answers, ...visible } = raw;
+    raw = visible;
+  }
   if (readset.taggedSceneReply && raw.cueRejected === true) {
     const { cueRejected: _cueRejected, ...proposal } = raw;
     raw = proposal;
@@ -317,7 +322,7 @@ export function readSceneNarrationReply(
                 row.kind === "dialogue" &&
                   typeof decision.agrees === "boolean" &&
                   (line.requires === undefined || Array.isArray(line.requires)) &&
-                  Object.keys(decision).every((key) => ["agrees", "to", "trespass"].includes(key)),
+                  Object.keys(decision).every((key) => ["agrees", "to", "trespass", "outingVenue"].includes(key)),
                 "following needs an explicit decision on the actor's own spoken line",
               );
               while (automaticIds.has("resident-follow-" + followingId)) followingId++;
@@ -658,7 +663,7 @@ function inputMoment(value: Extract<NarrationSource, { input: string }>, context
   const label = "before" in at ? at.before : at.after;
   const id = Object.hasOwn(context.labels, label) && context.labels[label];
   const index = context.lines.findIndex((line) => line.id === id);
-  memoryRequire(index >= 0, "input moment label was not supplied");
+  memoryRequire(index >= 0 && !context.lines[index].narratorOnly, "input moment label was not supplied");
   return { index, side: "before" in at ? ("before" as const) : ("after" as const) };
 }
 
@@ -756,12 +761,16 @@ export function bindNarrationSource(
   if ("input" in ref) {
     const composition = sceneInputComposition(context);
     const selected = exactInputSpan({ text: ref.input, occurrence: ref.occurrence }, context.input);
-    const spoken =
-      composition !== undefined && ref.ground?.kind === "spoken"
-        ? sceneDraftSpeech(context.input, composition).find(
-            (line) => selected.start >= line.start && selected.end <= line.end,
-          )
-        : undefined;
+    const submitted =
+      composition !== undefined && ref.ground?.kind === "spoken" ? sceneDraftSpeech(context.input, composition) : [];
+    const spokenIndex = submitted.findIndex((line) => selected.start >= line.start && selected.end <= line.end);
+    const spoken = submitted[spokenIndex];
+    const addressed =
+      spoken && !context.rememberFor
+        ? (context.scene.pendingNpcAdmissions ?? [])
+            .filter((row) => row.firstContact?.spoken.includes(spokenIndex + 1))
+            .map((row) => row.npc.id)
+        : [];
     // An excerpt locates the utterance. Its qualifications and captured audience travel with it.
     const span = spoken ?? selected;
     const moment = inputMoment(
@@ -808,7 +817,7 @@ export function bindNarrationSource(
           "whisper target is not local",
         );
       for (const actorId of ground.to) {
-        const actorZone = position(context, actorId, moment);
+        const actorZone = addressed.includes(actorId) ? origin : position(context, actorId, moment);
         const doorway =
           ground.kind === "spoken" &&
           ground.delivery !== "whisper" &&
@@ -829,7 +838,7 @@ export function bindNarrationSource(
       }
       source.kind = ground.kind === "spoken" ? "speech" : "observation";
       if (composition !== undefined && ground.kind === "spoken" && !context.rememberFor)
-        source.perceptions = spokenListeners(context, moment).map((actorId) => ({
+        source.perceptions = [...new Set([...spokenListeners(context, moment), ...addressed])].map((actorId) => ({
           actorId,
           channel: "words",
           text: span.text,
@@ -896,6 +905,7 @@ export function bindNarrationSegment(
   const index = context.lines.findIndex((line) => line.id === id),
     line = context.lines[index];
   memoryRequire(line && line.role === "assistant" && line.speakerId !== "player", UNKNOWN_SCENE_LINE);
+  memoryRequire(!line.narratorOnly, SCENE_IMPRESSION_NOT_EVIDENCE);
   if (owner?.holder.kind === "room")
     memoryRequire(
       owner.holder.placeId === context.room?.placeId && owner.holder.zoneId === line.zoneId,

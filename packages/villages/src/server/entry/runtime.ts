@@ -260,6 +260,7 @@ import { configureTownMapGeneration, generatedMapLore } from "../jobs/town-map-g
 import { createTownMapGeneration } from "../jobs/town-map-service.js";
 import { createVenueCoordinator } from "../jobs/venue-coordinator-service.js";
 import {
+  returnSceneDraft,
   cancelVenueOperation,
   configureVenueCoordinator,
   coordinatedCompletion,
@@ -502,6 +503,28 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
   const releaseWishes = configureWishes(wishService);
   const releaseLiveScenes = configureLiveScenes(
     createLiveScenes({
+      async releaseFailedDraft(scene) {
+        const operation = scene.operation!;
+        const turn = scene.submissions.find((entry) => entry.id === operation.id);
+        if (turn?.acceptance.status === "held") {
+          if (
+            !turn.narration ||
+            turn.replyCommit ||
+            turn.episodeId ||
+            turn.replyLineIds?.length ||
+            turn.narration.readset.source.operationId !== operation.id ||
+            Object.keys(operation.checkpointClaims ?? {}).length ||
+            Object.values(operation.attempts).some(
+              (attempt) => attempt.status === "dispatching" || attempt.status === "interrupted",
+            )
+          )
+            return;
+          if ((await abandonSavedExchange(scene, operation.id)) !== "abandoned") return;
+          scene = await readSession(scene.id);
+          if (scene.operation?.token !== operation.token) return;
+        }
+        await returnSceneDraft(scene);
+      },
       activityChanged: requestVillageRefresh,
       readActive,
       readSession,
@@ -646,7 +669,6 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
       }),
     withSceneNavigation: (operation) => sceneWork().serializeNavigation(operation),
     ...createSceneQueryService({
-      retryTarget: sceneRetry.target,
       readSession,
       readVillageState,
       villagesDocuments,

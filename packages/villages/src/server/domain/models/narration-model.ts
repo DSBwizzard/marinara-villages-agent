@@ -4,7 +4,15 @@ import type { AcceptedEpisode } from "./episode-model.js";
 
 export type SceneSpeechAction =
   | { kind: "visit"; actorId: string; option: number }
-  | { kind: "follow"; actorId: string; agrees: boolean; to?: string; trespass?: true };
+  | {
+      kind: "follow";
+      actorId: string;
+      agrees: boolean;
+      to?: string;
+      trespass?: true;
+      outingVenue?: string;
+      residentsOnly?: true;
+    };
 
 /** Exact final fitted evidence and native circumstances, retained by the existing operation checkpoint. */
 export type NarrationReadset = {
@@ -25,6 +33,7 @@ export type NarrationReadset = {
   continuityRevision: number;
   retryEpisodeRevision?: number;
   decisionBeats?: true;
+  pendingProposals?: import("../rules/scene-pending-proposals.js").SceneProposal[];
   presentation: import("../rules/sprite-expressions.js").SpriteSelectionContext;
   source: Omit<NarrationSourceContext, "lines" | "labels" | "native" | "moves"> & { operationId: string };
   admission: Omit<ContinuityAdmission, "sources" | "blockedSources">;
@@ -34,22 +43,27 @@ export type NarrationReadset = {
   sceneResidentMovement?: true;
   sceneArrivals?: string[];
   sceneFollowing?: true | 2;
-  automaticTrespass?: true;
+  outingVenues?: string[];
+  automaticTrespass?: true | 2;
   sceneVisitOptions?: { actorId: string; venueId: string; zoneId: string; afterHours?: true }[];
   sceneSpeechActions?: SceneSpeechAction[];
   namedSpeechActions?: true;
   strictSceneReply?: true;
   taggedSceneReply?: true;
   spontaneousOpening?: true;
-  normalizedSceneHeaders?: true;
+  normalizedSceneHeaders?: true | 2;
+  orderedSceneBeats?: true | 2;
   retainVisibleActions?: true;
+  witnessedSceneNarration?: true;
   narrationSpriteTarget?: true;
   privateRelationshipAudience?: true;
   authoritativeSceneBeats?: true;
-  groundedEntrance?: true;
+  groundedEntrance?: true | 2;
   terminalSceneRepair?: true;
+  metNpcIds?: string[];
   npcSpeakerNames?: Record<string, string>;
   explicitNpcIntroduction?: true;
+  npcFirstContact?: true | 2;
   relaxedNarrationProse?: true;
   explicitSceneEvidence?: true;
   compactSceneDecisions?: true;

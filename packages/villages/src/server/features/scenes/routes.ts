@@ -1,3 +1,4 @@
+import { trespassReactionIdPattern } from "../../domain/models/scene-model.js";
 import { validSceneComposition, validSceneSayLength } from "../../../shared/helpers/scene-composer.js";
 import { villagesDebugAgentsEnabled } from "../../adapters/engine/runtime-host.js";
 import {
@@ -26,7 +27,6 @@ import {
   leaveVenueSession,
   moveVenueZone,
   reactToTrespass,
-  retryReply,
   sendVenueTurn,
   travelVenue,
 } from "./venue-session.js";
@@ -39,6 +39,12 @@ import { sceneAppointmentChoices } from "../../domain/rules/agenda-overview.js";
 import { readVenueVisit } from "./archive.js";
 import { sceneQueries } from "./services.js";
 import type { FastifyInstance } from "fastify";
+
+function readPlayerOperationId(value: unknown) {
+  const id = readSubmissionId(value);
+  if (trespassReactionIdPattern.test(id)) throw badRequest("This request ID belongs to a Scene encounter.");
+  return id;
+}
 
 export function registerSceneEntryRoutes(engine: FastifyInstance) {
   const app = engine;
@@ -120,7 +126,7 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
       venueId?: unknown;
       zoneId?: unknown;
       expectedSceneRevision?: unknown;
-      travel?: { sourceId?: unknown; offerId?: unknown };
+      travel?: { sourceId?: unknown; offerId?: unknown; venueId?: unknown; companions?: unknown };
       follow?: unknown;
     };
   }>("/rooms", async (request, reply) => {
@@ -130,8 +136,14 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
         return {
           session: await travelVenue(
             readChatId(request.body.travel.sourceId),
-            readSubmissionId(request.body.travel.offerId),
+            request.body.travel.venueId === undefined ? readSubmissionId(request.body.travel.offerId) : undefined,
             readSceneRevision(request.body.expectedSceneRevision),
+            request.body.travel.venueId === undefined
+              ? undefined
+              : {
+                  venueId: readPlaceId(request.body.travel.venueId),
+                  companions: readMovementCompanions(request.body.travel.companions),
+                },
           ),
         };
       return {
@@ -167,7 +179,7 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
           readPlaceId(request.body?.zoneId),
           readSceneRevision(request.body?.expectedSceneRevision),
           request.body?.retryOfAttemptId,
-          request.body?.operationId === undefined ? undefined : readSubmissionId(request.body.operationId),
+          request.body?.operationId === undefined ? undefined : readPlayerOperationId(request.body.operationId),
           request.body?.trespass === true,
           readMovementCompanions(request.body?.companions),
           request.body?.follow === true,
@@ -372,7 +384,7 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
               },
             }
           : {}),
-        submissionId: readSubmissionId(request.body?.submissionId),
+        submissionId: readPlayerOperationId(request.body?.submissionId),
         expectedSceneRevision: readSceneRevision(request.body?.expectedSceneRevision),
         retryOfAttemptId: request.body?.retryOfAttemptId,
         replaceOfOperationId:
@@ -384,19 +396,6 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
       return fail(reply, error, "sending a venue turn");
     }
   });
-  app.post<{ Body: { sessionId?: unknown; requestId?: unknown; token?: unknown } }>(
-    "/rooms/retry",
-    async (request, reply) => {
-      try {
-        await assertFoundedVillageReady();
-        const token = request.body?.token;
-        if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw badRequest("Invalid Retry target.");
-        return await retryReply(readChatId(request.body?.sessionId), readSubmissionId(request.body?.requestId), token);
-      } catch (error) {
-        return fail(reply, error, "retrying a Scene reply");
-      }
-    },
-  );
   app.post<{
     Body: {
       sessionId?: unknown;
@@ -410,7 +409,7 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
     try {
       return await leaveVenueSession(
         readChatId(request.body?.sessionId),
-        readSubmissionId(request.body?.submissionId),
+        readPlayerOperationId(request.body?.submissionId),
         typeof request.body?.message === "string" ? request.body.message : "",
         readSceneRevision(request.body?.expectedSceneRevision),
         request.body?.retryOfAttemptId,

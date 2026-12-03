@@ -74,6 +74,37 @@ for (const speakerId of ["local", "near"]) {
   );
   assert.ok(lines[1].heardBy.includes("player") && lines[1].heardBy.includes("near"));
 }
+// Speaker captions use the meeting at this beat, after routing the actual words.
+for (const previous of [false, true]) {
+  const ids = direct.contactGeneration!.actorIds!;
+  const beats = [
+    { kind: "dialogue", speakerId: "near", text: "Morning." },
+    { kind: "dialogue", speakerId: "near", text: "One moment." },
+    { kind: "dialogue", speakerId: "near", text: "Come back tomorrow." },
+  ];
+  const lines = narrationLines(
+    readNarrationReply({ segments: beats }, ids),
+    direct,
+    "meeting-order",
+    at,
+    [
+      { characterId: "near", zoneId: "exterior", segment: 1 },
+      { characterId: "near", zoneId: "hall", segment: 2 },
+    ],
+    [],
+    undefined,
+    (id) => (id === "near" ? { name: "Emil", label: "Vendor" } : undefined),
+    { metNpcIds: previous ? ["near"] : [], explicitSceneEvidence: true },
+  ).lines;
+  assert.deepEqual(
+    lines.map((line) => line.name),
+    [previous ? "Emil" : "Vendor", "Emil", "Emil"],
+  );
+  assert.deepEqual(
+    lines.map((line) => !!line.viaDoorway),
+    [true, false, true],
+  );
+}
 const scene = zoneEventScene(base, venue, { targetId: "near", contactKind: "call" });
 scene.contactGeneration!.hearing = undefined;
 scene.contactGeneration!.actorIds!.push("far");

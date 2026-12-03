@@ -1,3 +1,5 @@
+import { usableSceneVisit } from "../../domain/rules/scene-visit-speech.js";
+import { villageNow } from "../../adapters/time/clock-gate.js";
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
 import { z } from "zod";
 import type { SceneHistoryPage } from "../../../shared/contracts/scene-history.js";
@@ -8,7 +10,12 @@ import {
   type ScenePlaybackMoment,
 } from "../../../shared/contracts/scene-playback.js";
 import type { VenueScene } from "../../domain/models/scene-model.js";
-import { publicSceneAuthority, publicSceneLiveReply, sceneTurnPublished } from "../../domain/rules/scene-public.js";
+import {
+  publicSceneAuthority,
+  publicSceneLiveReply,
+  sceneTravelOffers,
+  sceneTurnPublished,
+} from "../../domain/rules/scene-public.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
 import { sceneLineCorrections } from "../../domain/rules/scene-line-repair.js";
 import { operationSummary } from "../../adapters/operations/operation-context.js";
@@ -23,7 +30,8 @@ import {
 import { badRequest, conflict, notFound } from "../../domain/rules/errors.js";
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { findNpc } from "../../domain/rules/places.js";
-import { savedNpcNameReveal } from "../../domain/rules/npc-encounters.js";
+import { unfamiliarNpcLabel } from "../../domain/rules/npc-participation.js";
+import { npcEncounterIndex } from "../../domain/rules/npc-encounters.js";
 import {
   readSceneTranscriptHead,
   readSceneTranscriptPositions,
@@ -40,7 +48,6 @@ import { withRepairWork } from "../../adapters/storage/repair-gate.js";
 import { readVillageRoot } from "../../adapters/storage/village-repository.js";
 import { readSceneMomentFrames, readSceneMomentRange } from "../../adapters/storage/scene-presentation-pages.js";
 export interface SceneQueryPorts {
-  retryTarget?: ReturnType<typeof import("./retry-service.js").createSceneRetry>["target"];
   readSession: typeof import("../../adapters/storage/scene-store.js").readSession;
   readVillageState: typeof import("../world/village-store.js").readVillageState;
   villagesDocuments(): Pick<CapabilityDocumentStore, "list" | "getById" | "create" | "update">;
@@ -74,15 +81,19 @@ const playbackCursor = z
   })
   .strict();
 /** Inert Scene history and backlog queries with explicit originating connections. */
-export function createSceneQueryService({
-  readSession,
-  readVillageState,
-  villagesDocuments,
-  retryTarget,
-}: SceneQueryPorts) {
+export function createSceneQueryService({ readSession, readVillageState, villagesDocuments }: SceneQueryPorts) {
+  // Polling an unchanged active Scene reuses only its public NPC captions.
+  let lastNames:
+    | {
+        documents: ReturnType<typeof villagesDocuments>;
+        owner: string;
+        labels: Map<string, { role: string; name: string; from: number }>;
+      }
+    | undefined;
   async function readPublicOwner(id: string, requestedScope?: string, minimumPolicy = 1) {
     const documents = villagesDocuments();
-    const rawWorld = readVillageRoot(await documents.getById(VILLAGES_PACKAGE_ID, "villages-village"));
+    const worldRecord = await documents.getById(VILLAGES_PACKAGE_ID, "villages-village");
+    const rawWorld = readVillageRoot(worldRecord);
     if (!rawWorld) throw notFound("That Village is no longer available.");
     const world = z.object({ seed: z.string().min(1), setupAt: z.string() }).parse(rawWorld),
       scope = villageWorldScope(world);
@@ -114,7 +125,15 @@ export function createSceneQueryService({
       typeof raw.publicHistoryPolicy === "number" && raw.publicHistoryPolicy >= minimumPolicy
         ? stored
         : await upgradeScenePublicHistory(documents, row, transcript, submissions, stored);
-    return { documents, scope, scene, transcript, head };
+    const nameOwner = JSON.stringify([
+      scope,
+      id,
+      worldRecord?.revision,
+      asRecord(rawWorld.memoryHead).id,
+      row.revision,
+      head.publicVersion,
+    ]);
+    return { documents, scope, scene, transcript, head, nameOwner };
   }
   async function showLineCorrections(
     scene: Pick<VenueScene, "id" | "status">,
@@ -254,53 +273,63 @@ export function createSceneQueryService({
     ]);
     const people = scene.participants.filter((person) => cast.has(person.characterId));
     // Apply public names to the live display while keeping the saved transcript intact.
-    const corrected = new Map<string, { name: string; from: number }>();
     const npcs = active ? people.filter(({ characterId }) => characterId.startsWith("npc:")) : [];
-    const stale = npcs.filter(({ characterId, name }) => {
-      const captured = scene.continuity?.facts.worldPlaces?.npcs[characterId];
-      return !captured || captured.name !== name || captured.label !== name;
-    });
-    const positions = new Map(stale.length ? scene.lines.map((line, index) => [line.id, index]) : []);
-    if (stale.length) {
-      const world = await readVillageState({ memories: true });
-      if (villageWorldScope(world) === owner.scope)
-        for (const person of stale) {
-          const npc = findNpc(world, person.characterId);
-          if (!npc || npc.name === person.name) continue;
-          if (npc.label === npc.name) {
-            corrected.set(npc.id, { name: npc.name, from: 0 });
-            continue;
-          }
-          const reveal = savedNpcNameReveal(world, npc);
-          if (!reveal) continue;
-          const currentScene = reveal.sceneId === scene.id;
-          const from = currentScene ? positions.get(reveal.lineId) : 0;
-          if (
-            from !== undefined &&
-            (!currentScene ||
-              scene.submissions.some((turn) => sceneTurnPublished(turn) && turn.replyLineIds?.includes(reveal.lineId)))
-          )
-            corrected.set(npc.id, { name: npc.name, from });
-        }
+    const positions = new Map(npcs.length ? scene.lines.map((line, index) => [line.id, index]) : []);
+    const visits = sceneTravelOffers(scene);
+    const cached =
+      npcs.length && lastNames?.documents === owner.documents && lastNames.owner === owner.nameOwner
+        ? lastNames.labels
+        : undefined;
+    const world = (npcs.length && !cached) || visits.length ? await readVillageState({ memories: true }) : undefined;
+    const labels = cached ?? new Map<string, { role: string; name: string; from: number }>();
+    if (npcs.length && !cached && world && villageWorldScope(world) === owner.scope) {
+      for (const { characterId } of npcs) {
+        const npc = findNpc(world, characterId);
+        if (npc) labels.set(npc.id, { role: unfamiliarNpcLabel(npc), name: npc.name, from: Infinity });
+      }
+      const published = new Set(
+        scene.submissions.filter(sceneTurnPublished).flatMap((turn) => turn.replyLineIds ?? []),
+      );
+      npcEncounterIndex(world, (id, sceneId, lineId) => {
+        const label = labels.get(id);
+        if (!label || (sceneId === scene.id && !published.has(lineId))) return;
+        const from = sceneId === scene.id ? positions.get(lineId) : 0;
+        if (from !== undefined) label.from = Math.min(label.from, from);
+      });
+      lastNames = { documents: owner.documents, owner: owner.nameOwner, labels };
     }
-    const currentLines = corrected.size
+    const currentLines = labels.size
       ? reply.lines.map((line) => {
-          const correction = corrected.get(line.speakerId);
-          return correction && (positions.get(line.id) ?? -1) >= correction.from
-            ? { ...line, name: correction.name }
+          const label = labels.get(line.speakerId);
+          return label
+            ? { ...line, name: (positions.get(line.id) ?? -1) >= label.from ? label.name : label.role }
             : line;
         })
       : reply.lines;
+    const visitTime = villageNow();
+    const attendance = new Map<
+      string,
+      ReturnType<typeof import("../../domain/rules/scene-attendance.js").captureSceneAttendance>
+    >();
+    const publicName = (id: string, previous: string) => {
+      const label = labels.get(id);
+      return label ? (Number.isFinite(label.from) ? label.name : label.role) : previous;
+    };
+    const authority = publicSceneAuthority(
+      scene,
+      describeSceneReplyValidation,
+      world && villageWorldScope(world) === owner.scope
+        ? visits.filter((event) => usableSceneVisit(world, scene, event, visitTime, attendance))
+        : [],
+    );
     return {
-      ...publicSceneAuthority(scene, describeSceneReplyValidation),
+      ...authority,
+      movementCompanions: authority.movementCompanions.map((p) => ({ ...p, name: publicName(p.id, p.name) })),
       ...(active ? { liveReplyId: reply.id } : {}),
       lines: active ? currentLines : lines,
       playback,
-      participants: corrected.size
-        ? people.map((person) => ({ ...person, name: corrected.get(person.characterId)?.name ?? person.name }))
-        : people,
+      participants: people.map((p) => ({ ...p, name: publicName(p.characterId, p.name) })),
       operation: operationSummary(scene.operation),
-      retryReply: await retryTarget?.(scene),
       ...(retryStart ? { retryStart } : {}),
     };
   }

@@ -334,6 +334,7 @@ export function retainNativeFact(
             seed: state.seed,
             episodeId: id,
             operationId: id,
+            supportingNpcs: state.worldPlaces.npcs,
             at,
             actors,
             subjects,

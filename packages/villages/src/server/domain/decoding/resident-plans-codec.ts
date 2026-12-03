@@ -78,10 +78,23 @@ const completedActivity = z.union([
     })),
 ]);
 export type SceneFollowup = z.infer<typeof sceneFollowup>;
+export const outingPosition = z
+  .object({
+    incarnation: id,
+    venueId: id,
+    zoneId: id,
+    from: z.iso.datetime(),
+    until: z.iso.datetime(),
+    routine: z.string().regex(/^[a-f0-9]{64}$/),
+    withPlayer: z.boolean(),
+  })
+  .strict()
+  .refine((row) => row.from < row.until);
 const residentPlans = z
   .object({
     selectedDate: z.string().refine((value) => value === "" || date.safeParse(value).success),
     plans: z.array(socialPlanSchema).max(64),
+    outings: z.record(id, outingPosition).optional(),
     appointments: playerAppointments.optional(),
     appointmentRepairs: z.record(id, z.object({ operationId: id, at: z.iso.datetime() }).strict()).optional(),
     activities: z.record(id, completedActivity).optional(),
