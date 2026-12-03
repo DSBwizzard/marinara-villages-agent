@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useAgendaWaiting } from "../../shared/agenda-access.js";
 import { useMenuDaylight } from "../../shared/useVillageLighting.js";
 import type { RoomOperation, SceneView } from "../../../shared/contracts/village.js";
 import { request } from "../../shared/api.js";
@@ -21,6 +22,7 @@ import type { SceneComposition } from "../../../shared/helpers/scene-composer.js
 const requestErrorIds = new Set(["room", "operation", "greeting"]);
 
 export function SceneScreen({ controller }: { controller: SceneScreenController }) {
+  const agendaWaiting = useAgendaWaiting();
   const daylight = useMenuDaylight(controller.snapshot);
   const lighting = useVillageLighting(controller.snapshot?.village, "storybook");
   const displayedSubmissionId = controller.room?.latestTurn?.published ? controller.room.latestTurn.id : undefined;
@@ -215,7 +217,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
                   room.operation.kind !== "retry" ? (
                     <button
                       type="button"
-                      disabled={roomBusy || contactReviewBusy}
+                      disabled={roomBusy || contactReviewBusy || agendaWaiting}
                       onClick={() => void retrySavedScene()}
                     >
                       Retry
