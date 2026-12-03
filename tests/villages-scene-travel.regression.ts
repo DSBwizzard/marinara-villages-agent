@@ -1046,7 +1046,10 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
             ? `[follow ${agreed} gesture] ${gestureText}`
             : crossing === "split"
               ? '[!mara]: {"words":"I\'ll come with you."}' + "\n[follow " + agreed + "]"
-              : "[follow " + agreed + "]: " + JSON.stringify({ words: "I'll come with you." }),
+              : (crossing === "none" ? "[mara follow " : "[follow ") +
+                agreed +
+                "]: " +
+                JSON.stringify({ words: "I'll come with you." }),
         ].join("\n"),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },

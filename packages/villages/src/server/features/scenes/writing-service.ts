@@ -1090,7 +1090,7 @@ export function createSceneWriting({
         ...(taggedReply
           ? {
               taggedSceneReply: true as const,
-              normalizedSceneHeaders: true as const,
+              normalizedSceneHeaders: 2 as const,
               retainVisibleActions: true as const,
               narrationSpriteTarget: true as const,
               privateRelationshipAudience: true as const,
@@ -1331,7 +1331,7 @@ export function createSceneWriting({
         ...original.readset,
         ...(original.readset.taggedSceneReply
           ? {
-              normalizedSceneHeaders: true as const,
+              normalizedSceneHeaders: original.readset.normalizedSceneHeaders ?? (true as const),
               retainVisibleActions: true as const,
               narrationSpriteTarget: true as const,
               privateRelationshipAudience: true as const,

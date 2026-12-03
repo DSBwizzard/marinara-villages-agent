@@ -378,6 +378,68 @@ await runCase("scene-text/header-format", () => {
     ],
   } as NarrationReadset;
   const parse = (value: string) => decodeTaggedSceneReply(value, captured);
+  const current = (raw: string) =>
+    decodeTaggedSceneReply(raw, { ...captured, normalizedSceneHeaders: 2, orderedSceneBeats: 2 });
+  for (const [tag, body] of [
+    ["follow 1", '{"words":"Count me in."}'],
+    ["follow 1 gesture", "Lane reaches for a coat."],
+    ["grant-entry 2", '{"words":"Come in."}'],
+    ["whisper player", '{"words":"Just you."}'],
+    ["WHISPER player", '{"words":"Just you."}'],
+    ["shout", '{"words":"Wait!"}'],
+    ["agenda", '{"slot":1,"line":"I will be there at ten."}'],
+  ]) {
+    const canonical = current("[reserved] [" + tag + "]: " + body);
+    assert(canonical.value, canonical.issue);
+    assert.deepEqual(current("[reserved " + tag + "]: " + body), canonical);
+  }
+  for (const raw of [
+    '[outgoing follow 1]: {"words":"Yes."}',
+    '[player follow 1]: {"words":"Yes."}',
+    '[absent follow 1]: {"words":"Yes."}',
+    '[reserved follow 99]: {"words":"Yes."}',
+    '[reserved follow 1] [whisper outgoing]: {"words":"Yes."}',
+    '[reserved unlisted]: {"words":"Hello."}',
+  ])
+    assert.equal(current(raw).value, null, raw);
+  assert.equal(parse("[reserved follow 1]: Still frozen.").value, null);
+  const overlapping = "reserved follow 1";
+  const person = { ...scene.participants[0], characterId: overlapping, name: "Leon" };
+  const before = {
+    ...captured,
+    orderedSceneBeats: 2 as const,
+    source: {
+      ...captured.source,
+      scene: {
+        ...scene,
+        activeIds: [...scene.activeIds, overlapping],
+        participants: [...scene.participants, person],
+        contactGeneration: {
+          ...scene.contactGeneration!,
+          actorIds: [...scene.contactGeneration!.actorIds, overlapping],
+        },
+      },
+    },
+  };
+  for (const marker of ["", "!"]) {
+    const words =
+      "[" +
+      marker +
+      overlapping +
+      ']: {"words":"Yes."}' +
+      (marker ? '\n[keep]: {"for":["player"],"class":"information","source":[{"segment":1}]}' : "");
+    const original = decodeTaggedSceneReply(words, before);
+    assert(original.value, original.issue);
+    assert.deepEqual(decodeTaggedSceneReply(words, { ...before, normalizedSceneHeaders: 2 }), original);
+    for (const unavailable of [person, { ...person, characterId: "other-id", name: overlapping }]) {
+      const inactive = {
+        ...before,
+        normalizedSceneHeaders: 2 as const,
+        source: { ...before.source, scene: { ...scene, participants: [...scene.participants, unavailable] } },
+      };
+      assert.equal(decodeTaggedSceneReply(words, inactive).value, null);
+    }
+  }
   const scoped = "[scene]: Rain beads on the window.\n[actors reserved]: Lane takes a coat.\n[follow 1]: I’m coming.";
   const full =
     "Narration [scene]: Rain beads on the window.\nNarration [actors reserved]: Lane takes a coat.\n[follow 1]: I’m coming.";

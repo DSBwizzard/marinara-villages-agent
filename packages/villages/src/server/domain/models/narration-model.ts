@@ -50,7 +50,7 @@ export type NarrationReadset = {
   namedSpeechActions?: true;
   strictSceneReply?: true;
   taggedSceneReply?: true;
-  normalizedSceneHeaders?: true;
+  normalizedSceneHeaders?: true | 2;
   orderedSceneBeats?: true | 2;
   retainVisibleActions?: true;
   narrationSpriteTarget?: true;

@@ -7,6 +7,13 @@ const decisionWord = /^(enter|return|follow|grant-entry|action)\s+(\S.*)$/iu;
 const metaWord =
   /^(actors|scene|whisper|to|shout|aside|work|appointment|agenda|introduce|remember|farewell|encounter|name)(?:\s+(.+))?$/iu;
 
+export function sceneQualifier(raw: string, preserveActorId = false) {
+  const tag = raw.trim();
+  const parts = metaWord.exec(tag);
+  if (!parts || preserveActorId) return "[" + tag + "]";
+  return "[" + parts[1].toLowerCase() + (parts[2] ? " " + parts[2] : "") + "]";
+}
+
 function sceneHeader(line: string, actorIds: ReadonlySet<string>) {
   line = line.replace(/^(keep|cue|command)\s*([:：])(?=\s*(?:\{|$))/iu, "[$1]$2");
   const bold = line.startsWith("**") ? "**" : line.startsWith("__") ? "__" : "";
@@ -32,12 +39,9 @@ function sceneHeader(line: string, actorIds: ReadonlySet<string>) {
     const args = decision[2].trim().replace(/\s+/gu, " ");
     first = "[" + decision[1].toLowerCase() + " " + args + "]";
   }
-  const tags = [...match[2].matchAll(/\[([^\]]+)\]/gu)].map(([, raw]) => {
-    const tag = raw.trim();
-    const parts = metaWord.exec(tag);
-    if (!parts || (label === undefined && actorIds.has(tag))) return "[" + tag + "]";
-    return "[" + parts[1].toLowerCase() + (parts[2] ? " " + parts[2] : "") + "]";
-  });
+  const tags = [...match[2].matchAll(/\[([^\]]+)\]/gu)].map(([, raw]) =>
+    sceneQualifier(raw, label === undefined && actorIds.has(raw.trim())),
+  );
   return {
     header: [first, ...tags].join(" "),
     colon,

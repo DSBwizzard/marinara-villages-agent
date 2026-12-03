@@ -14,7 +14,7 @@ import {
 } from "./narration-contract.js";
 import { nativeCommand } from "./narration-command-contract.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
-import { nestedSceneEnvelope, sceneReplyLines } from "./scene-reply-lines.js";
+import { nestedSceneEnvelope, sceneQualifier, sceneReplyLines } from "./scene-reply-lines.js";
 import { MODEL_JSON_MAX_CHARACTERS, modelJsonWithinBounds } from "./json-reply.js";
 import { bindSceneSourcePositions } from "./narration-sources.js";
 import { isPlayerVisitInvitation, numberedVisitCommand } from "./scene-visit-speech.js";
@@ -171,6 +171,19 @@ export function decodeTaggedSceneReply(
   const speakers = new Set(scene.contactGeneration?.actorIds ?? scene.activeIds);
   const aliases = new Map<string, { id: string; name?: string }>();
   const ambiguous = new Set<string>();
+  // An unavailable person's full name can shadow a shorthand without authorizing them to speak.
+  const capturedIdentities = new Set(
+    [
+      ...[...scene.participants, ...(scene.sceneAttendance?.occupants ?? [])].flatMap((person) => [
+        person.characterId,
+        person.name,
+      ]),
+      ...Object.entries(readset.npcSpeakerNames ?? {}).flat(),
+      ...readset.npcCandidates.flatMap(({ npc }) => [npc.id, npc.name, npc.label]),
+    ]
+      .filter((name): name is string => !!name)
+      .map(aliasKey),
+  );
   const addAlias = (label: string, id: string, name?: string) => {
     const key = aliasKey(label);
     const previous = aliases.get(key);
@@ -291,6 +304,25 @@ export function decodeTaggedSceneReply(
         ? line.replace(/^(\[enter [1-9]\d?\])[ \t]+(?=[^\s\[:])/iu, "$1: ")
         : line;
     const taggedHeader = /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(headerLine);
+    // A known actor and a qualifier may share brackets. The usual qualifier and authority checks still run.
+    if (readset.normalizedSceneHeaders === 2 && taggedHeader?.[2]) {
+      const label = taggedHeader[2];
+      const fullActor = label.startsWith("!") ? label.slice(1) : label;
+      const combined = /^(!?)(\S+)[ \t]+(.+)$/u.exec(label);
+      if (
+        combined &&
+        speakers.has(combined[2]) &&
+        !speakers.has(fullActor) &&
+        !capturedIdentities.has(aliasKey(fullActor)) &&
+        !aliases.has(aliasKey(fullActor)) &&
+        !ambiguous.has(aliasKey(fullActor)) &&
+        !reservedControl(label) &&
+        !/^(?:return|proposal|proposals|scene|actors|enter)$/iu.test(combined[2])
+      ) {
+        taggedHeader[2] = combined[1] + combined[2];
+        taggedHeader[3] = sceneQualifier(combined[3]) + taggedHeader[3];
+      }
+    }
     let proposalAnswer: { number: number; answer: ProposalAnswer } | undefined;
     if (taggedHeader && proposals.length) {
       const label = taggedHeader[2]?.trim() ?? "";
