@@ -139,6 +139,15 @@ restoreResidenceRequests(a.state);
 assert.deepEqual(a.state.residences[0], loftRequest, "A different room in the same home still needs consent.");
 await assert.rejects(a.service.proposeVillageResidence("same", home.id, "player", "", previousAssignment));
 assert.deepEqual(a.state.residences[0], loftRequest, "An unchanged assignment cannot replace a genuine offer.");
+// The profile retains the learned room after an unseen move. Submitting any guess must leave the proposal alone.
+a.state.venues[0]!.destinations!.same.sleep = "loft";
+for (const guess of [previousAssignment, "loft"]) {
+  await assert.rejects(
+    a.service.proposeVillageResidence("same", home.id, "player", "", guess),
+    /once you know where this resident sleeps/,
+  );
+  assert.deepEqual(a.state.residences[0], loftRequest);
+}
 
 const changed = fixture("CAS");
 const recordedDecision = fixture("Recorded decision");

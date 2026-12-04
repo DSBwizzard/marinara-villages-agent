@@ -462,9 +462,7 @@ export function villageSettings(
           ? structuredClone(venue.destinations ?? {})
           : {
               ...Object.fromEntries(
-                Object.entries(venue.knownSleepDestinations ?? {})
-                  .filter(([id, sleep]) => venue.destinations?.[id]?.sleep === sleep)
-                  .map(([id, sleep]) => [id, { sleep }]),
+                Object.entries(venue.knownSleepDestinations ?? {}).map(([id, sleep]) => [id, { sleep }]),
               ),
               ...(venue.destinations?.player ? { player: venue.destinations.player } : {}),
             },
