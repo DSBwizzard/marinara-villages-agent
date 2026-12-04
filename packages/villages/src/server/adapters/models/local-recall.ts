@@ -48,13 +48,39 @@ export function createLocalRecall(resolve: () => Promise<CapabilityRuntimeHost["
       for (const [index, [key]] of pending.entries()) {
         if (vectors[index]?.length === queryVector.length) cache.set(key, vectors[index]);
       }
-      while (cache.size > 1024) cache.delete(cache.keys().next().value!);
-      return build((text) => {
-        const vector = cache.get(scoreKey(text));
-        if (vector?.length !== queryVector.length) return 0;
+      // A ranked exchange may be too large to fit. Refine only exact witnessed excerpts
+      // requested by the domain after ranking it, under the same local deadline.
+      const excerpts = new Map<string, string>();
+      const rank: RecallPriority = (text, _priority, refine) => {
+        const key = scoreKey(text),
+          vector = cache.get(key);
+        if (vector?.length !== queryVector.length) {
+          if (refine && excerpts.size < 8) excerpts.set(key, document(text));
+          return 0;
+        }
         const similarity = vector.reduce((sum, value, index) => sum + value * queryVector[index], 0);
         return Number.isFinite(similarity) && similarity >= 0.25 ? similarity : 0;
-      });
+      };
+      try {
+        const ranked = build(rank);
+        if (!excerpts.size || request.aborted) return ranked;
+        const rows = [...excerpts];
+        const refined = await Promise.race([
+          host
+            .embed(
+              rows.map(([, text]) => text),
+              request,
+            )
+            .catch(() => null),
+          aborted,
+        ]);
+        signal?.throwIfAborted();
+        if (refined?.length !== rows.length || refined.some((v) => v.length !== queryVector.length)) return ranked;
+        for (const [i, [key]] of rows.entries()) cache.set(key, refined[i]);
+        return build(rank);
+      } finally {
+        while (cache.size > 1024) cache.delete(cache.keys().next().value!);
+      }
     } finally {
       request.removeEventListener("abort", stop);
     }

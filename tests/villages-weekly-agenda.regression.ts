@@ -72,7 +72,7 @@ const tomorrow = "2026-11-11";
 const when = new Date(at);
 const time = { date: tomorrow, startMinute: 720, endMinute: 780, venueId: "mill", zoneId: "exterior" };
 
-function fixture({ oldCompactCapture = false } = {}) {
+function fixture({ oldCompactCapture = false, composed = false } = {}) {
   const world = { ...defaultVillageState(), seed: "agenda", setupAt: at, foundedAt: at, timeZone: "UTC" };
   const venue = venueFixture({ id: "mill", name: "The Mill", category: "public" });
   world.venues.push(venue);
@@ -142,6 +142,9 @@ function fixture({ oldCompactCapture = false } = {}) {
         responseDigest: memoryHash(raw),
         readset: {
           ...readset,
+          ...(composed
+            ? { source: { ...readset.source, composition: [{ kind: "say" as const, end: input.length }] } }
+            : {}),
           ...(oldCompactCapture ? { compactSceneDecisions: true as const } : {}),
           agendaOptions: sceneAgendaContext(world, [{ characterId: "mara", doing: "Talking" }], when, venue.id, [
             { id: venue.id, zones: [{ id: "exterior" }] },
@@ -878,6 +881,91 @@ await runCase("weekly-agenda/agreement", () => {
   assert.equal(repaired.residentPlans.appointments?.length, 0);
   assert(appointmentStates(repaired, at).some((entry) => entry.status === "removed"));
   assert(appointmentStates(repaired, afterMeeting).some((entry) => entry.status === "expired"));
+
+  // An unconfirmed offer and a separate observation can belong to the same witnessed exchange.
+  const mixed = fixture();
+  const basket = "I left the woven basket under the stairs.";
+  const mixedReply = structuredClone(explicit);
+  mixedReply.segments.push({ id: "basket", kind: "dialogue", speakerId: "mara", text: basket });
+  const exchange = mixed.publish(mixedReply, "maps-and-basket", propose);
+  assert.equal(exchange.held, false, JSON.stringify(exchange.rejected));
+  const offerWords = exchange.episode!.segments[0].content;
+  const meeting = { ...mixed.scene, id: "meeting-again", startedAt: due.toISOString() };
+  const hello = mixed.publish(
+    { segments: [{ kind: "dialogue", speakerId: "mara", text: "Hello again." }] },
+    "second-hello",
+    "Good afternoon.",
+    mixed.world,
+    meeting,
+    due.toISOString(),
+  );
+  assert.equal(hello.held, false);
+  const recallMixed = (input: string, score?: (text: string) => number) =>
+    narrationContinuityContext(
+      mixed.world,
+      meeting,
+      mixed.world.venues[0],
+      "second-next",
+      input,
+      due.toISOString(),
+      true,
+      true,
+      undefined,
+      score,
+    ).parts.find(({ block }) => block.evidenceId === "episode-context:" + exchange.episode!.id)?.block.text;
+  const incidental = recallMixed("Mm-hm.");
+  assert(incidental?.includes(basket));
+  assert(!incidental.includes(offerWords));
+  assert(!incidental.includes(propose));
+  // Inject a known topical rank at the selector boundary. A question may still retrieve the dated offer.
+  const topical = recallMixed("What time did you suggest yesterday?", (text) => Number(text.includes(offerWords)));
+  assert(topical?.includes(offerWords), topical ?? "No historical excerpt fitted");
+  assert.equal(mixed.world.residentPlans.appointments, undefined);
+
+  const solo = fixture({ composed: true });
+  const said = solo.publish(
+    {
+      segments: explicit.segments,
+      keep: [
+        {
+          ...explicit.keep[0],
+          source: [
+            { spoken: 1, act: "offer" },
+            { segment: "yes", act: "accept" },
+          ],
+        },
+      ],
+    },
+    "one-offer",
+    JSON.stringify(propose),
+  );
+  assert.equal(said.held, false, JSON.stringify(said.rejected));
+  const inputs = said.episode!.grounding.filter((source) => source.unitId === "input" && source.excerpt === propose);
+  assert(inputs.some((source) => !source.act) && inputs.some((source) => source.act === "offer"));
+  const checkNeutral = () => {
+    const packet = narrationContinuityContext(
+      solo.world,
+      meeting,
+      solo.world.venues[0],
+      "neutral",
+      "Mm-hm.",
+      due.toISOString(),
+    );
+    assert(!packet.parts.some(({ block }) => block.evidenceId === "episode-context:" + said.episode!.id));
+  };
+  checkNeutral();
+  assert.equal(
+    solo.publish(
+      { segments: [{ kind: "dialogue", speakerId: "mara", text: "Hello again." }] },
+      "after-a-greeting",
+      '"Hello."',
+      solo.world,
+      meeting,
+      due.toISOString(),
+    ).held,
+    false,
+  );
+  checkNeutral();
 });
 
 await runCase("weekly-agenda/compact-context", () => {
