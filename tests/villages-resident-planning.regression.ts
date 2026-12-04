@@ -421,7 +421,7 @@ await runCase("resident-planning/catchup", async () => {
   };
   await f.service.queueReturnOpportunity("return", opportunity, capture);
   const input = f.queued[0].input;
-  f.payload({
+  const reply = {
     ...f.encounter(input),
     keep: [
       {
@@ -432,8 +432,22 @@ await runCase("resident-planning/catchup", async () => {
       },
     ],
     requires: ["learn"],
-  });
+  };
+  assert.throws(() => readResidentPlanningProposal({ ...reply, type: "encounter" }, input.context));
+  assert.throws(() => readResidentPlanningProposal({ ...reply, unexpected: true }, input.context));
+  const wrappedReply = { ...reply, type: "json_object" };
+  f.payload(wrappedReply);
   const result = await f.service.handler.generate(input);
+  assert.deepEqual(result.proposal, readResidentPlanningProposal(reply, input.context));
+  const recovered = f.service.handler.recoverSavedResult(input, [
+    {
+      key: "resident-planning:gm:" + opportunity.id,
+      status: "completed",
+      fingerprint: "saved",
+      response: { content: JSON.stringify(wrappedReply), finishReason: "stop" },
+    },
+  ]);
+  assert.deepEqual(recovered, result, "the same purchased reply validates for recovery");
   f.service.handler.apply(f.state, input, result, { retrying: false });
   assert.equal(f.state.returnCatchup.batch!.records![0].status, "settled");
   assert.equal(f.state.returnCatchup.capture!.continuityRevision, f.state.continuity.revision);
