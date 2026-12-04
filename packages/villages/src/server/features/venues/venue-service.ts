@@ -7,7 +7,7 @@ import { badRequest, conflict, notFound } from "../../domain/rules/errors.js";
 import { boundText, MAX_VENUE_NAME_LENGTH } from "../../domain/rules/prompt-preset.js";
 import { keepAgendaPlaces } from "../../domain/rules/resident-agenda.js";
 import { sceneryImageKey } from "../../domain/rules/scenery-context.js";
-import { applyAccessCommand, readAccessCommand } from "../../domain/rules/venue-access.js";
+import { applyAccessCommand, assertAccessManagerChoice, readAccessCommand } from "../../domain/rules/venue-access.js";
 import { venueAssignedCount, venueResidentIds } from "../../domain/rules/venue-model.js";
 import { resolveVenueZone, zoneClosed } from "../../domain/rules/venue-zones.js";
 import { readVenueImageContext } from "../../domain/rules/village-projections.js";
@@ -157,6 +157,7 @@ export function createVenueCommands({
       (state) => {
         const venue = state.venues.find((row) => row.id === venueId);
         if (!venue) throw notFound("That Venue is no longer here.");
+        assertAccessManagerChoice(state, venue, command);
         applyAccessCommand(
           venue,
           command,

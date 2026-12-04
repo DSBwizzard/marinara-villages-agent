@@ -238,7 +238,7 @@ export function createSceneWriting({
             : visitor
               ? "\nVillage role: On a temporary visit" +
                 (visitor.trip ? ", departing at " + visitor.trip.leavesAt : "") +
-                ". They can speak, react, and form relationships. Their attendance is supplied by the Village. They have no local job, Agenda or Wish. " +
+                ". They can speak, react, and form relationships. Use their supplied attendance. As a guest they cannot run a Venue or control its rooms. They have no local job, Agenda or Wish. " +
                 (introductoryVisitorStay(village, visitor) ? "They are staying off-map nearby overnight." : stay)
               : "")
         );

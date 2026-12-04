@@ -290,7 +290,16 @@ export type ZoneObservation = {
 };
 export type VillageZoneDraft = Pick<
   VillageVenueZone,
-  "id" | "name" | "kind" | "description" | "roomSpecification" | "purpose" | "controllerIds" | "ownerId" | "connectedTo"
+  | "id"
+  | "name"
+  | "kind"
+  | "description"
+  | "roomSpecification"
+  | "purpose"
+  | "controllerIds"
+  | "ownerId"
+  | "connectedTo"
+  | "access"
 >;
 
 export type VillagePrivateSpace = VillageVenueSpace & {
