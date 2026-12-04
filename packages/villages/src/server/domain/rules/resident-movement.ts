@@ -4,6 +4,7 @@ import type { VillageState, VillageVenue } from "../models/world.js";
 import { NPC_PREFIX } from "./places.js";
 import { badGateway } from "./errors.js";
 import {
+  acceptsCompanyHop,
   actorTrespassReason,
   contactPath,
   contactPosition,
@@ -119,6 +120,7 @@ export function followingMovementParty(
             )
               continue;
             const fits = [...required, ...selected].every((actorId) => {
+              if (!acceptsCompanyHop(state, scene, actorId, last, nextId, to)) return false;
               if (
                 !required.includes(actorId) &&
                 !local.some((row) => row.actorId === actorId && row.following) &&
@@ -200,6 +202,10 @@ export function followingMovementParty(
       }
       for (const actorId of [...required, ...selected]) {
         if (blocked) break;
+        if (!acceptsCompanyHop(state, scene, actorId, previous, zoneId, to)) {
+          blocked = actorId;
+          break;
+        }
         if (
           !required.includes(actorId) &&
           path.length !== 2 &&

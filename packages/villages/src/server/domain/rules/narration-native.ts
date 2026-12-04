@@ -45,7 +45,8 @@ import { applyNarrationCircumstance, applyNarrationRepair } from "./narration-ci
 import { nativeCommand, readNarrationNativeCommand } from "./narration-command-contract.js";
 import { applyNarrationAccess, assertNarrationDecision, narrationAccessScopes } from "./narration-access.js";
 import { asRecord } from "./coerce.js";
-import { isPlayerVisitInvitation } from "./scene-visit-speech.js";
+import { sceneCompany } from "./scene-delta.js";
+import { canEscortFromScene, isPlayerVisitInvitation } from "./scene-visit-speech.js";
 import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
 
 class TaggedNpcAdmissionFailure extends Error {
@@ -599,6 +600,33 @@ export function prepareNarrationNative(
       receiptId,
       at,
     );
+    if (command.type === "access.decide" && isPlayerVisitInvitation(command.decision) && command.zone) {
+      const venue = findLocation(candidate, command.venue)!;
+      const room = venue.zones?.find((zone) => zone.id === command.zone);
+      if (("accompanies" in command.decision && command.decision.accompanies) || room?.access?.accompanied) {
+        const positions = narrationPositions(context, { index: row.segment, side: "after" });
+        const local = {
+          ...context.scene,
+          zoneId: positions.player,
+          accompanying: Object.entries(positions)
+            .filter(([id]) => id !== "player")
+            .map(([characterId, zoneId]) => ({ characterId, zoneId })),
+        };
+        const scene = { ...local, ...sceneCompany(local, Object.values(native.receipts)) };
+        memoryRequire(
+          canEscortFromScene(
+            candidate,
+            scene,
+            command.by,
+            venue.id,
+            command.zone,
+            new Date(readset.calendar.instant),
+            false,
+          ),
+          "the escort must be able to reach the invitation without crossing a declined Room",
+        );
+      }
+    }
     return { receipt, sources };
   }
   let candidate = structuredClone(state);

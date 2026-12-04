@@ -5,7 +5,7 @@ import type { AcceptedEpisode } from "../models/episode-model.js";
 import { narrationPositions, narrationWitnesses, type NarrationSourceContext } from "./narration-sources.js";
 import { assertNarrationPlayerIntent } from "./narration-scene.js";
 import { continuityActor } from "./continuity-actors.js";
-import { sceneMovementAgreements } from "./scene-delta.js";
+import { sceneCompany } from "./scene-delta.js";
 import { committedOutingParty, outingPartyFits, outingAvailable, outingPresence, outingRoute } from "./venue-outing.js";
 import { findLocation } from "./places.js";
 import { captureSceneLayout } from "./scene-layout.js";
@@ -271,14 +271,14 @@ export function applyNarrationMovementDecision(
   if (command.outingVenue) {
     const instant = new ZonedDate(readset.calendar.instant, readset.calendar.timeZone);
     const presence = outingPresence(state, instant);
-    const scene = { ...localScene, movementAgreements: sceneMovementAgreements(localScene, priorReceipts) };
+    const scene = { ...localScene, ...sceneCompany(localScene, priorReceipts) };
     const destinations = command.outingVenue === "*" ? readset.outingVenues! : [command.outingVenue];
     memoryRequire(
       outingAvailable(state, actor.id, instant) &&
         destinations.some(
           (id) =>
             outingPartyFits(presence, id, committedOutingParty(state, scene, id, instant, presence), actor.id) &&
-            outingRoute(state, venue.id, positions.player, id, actor.id, instant, scene) &&
+            outingRoute(state, venue.id, positions.player, id, actor.id, instant, scene, true) &&
             outingRoute(state, venue.id, positions.player, id, "player", instant, scene),
         ),
       "the party needs a usable route and an available companion",
@@ -376,6 +376,7 @@ export function applyNarrationMovementDecision(
       from: positions.player,
       zoneId: command.to ?? positions.player,
       agrees: command.agrees,
+      ...(!command.agrees && command.to && { refusedAtAccessRevision: venue.access!.revision }),
       segment,
       ...(command.trespass ? { trespass: true as const } : {}),
       ...(command.to === undefined ? { following: true as const } : {}),

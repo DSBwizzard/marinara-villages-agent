@@ -331,6 +331,15 @@ await runCase("narration-movement/calendar-context", () =>
           !open,
           "Missing or later context cannot reinterpret native admission hours",
         );
+        const resident = f.state.villagers.find((row) => row.characterId === "c")!;
+        f.scene.companyRefusals = [
+          { actorId: "c", incarnation: resident.incarnation!, refusedAt: { garden: f.venue.access!.revision } },
+        ];
+        assert.equal(
+          sceneMoveAccompanying(f.scene, f.venue, garden, f.state)!.find((row) => row.characterId === "c")!.zoneId,
+          "common",
+          "An older escort permission cannot override a refusal.",
+        );
       }
   }),
 );

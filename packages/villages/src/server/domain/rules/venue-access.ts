@@ -344,6 +344,8 @@ export type AccessContext = {
   /** Only deliberate entry may claim an invitation not yet bound to a Scene. */
   accepting?: boolean;
   permissionId?: string;
+  /** Evaluate this specific escort offer even when membership gives the player independent entry. */
+  escortGrant?: true;
   unavailable?: boolean;
 };
 /** Pure native access decision; invitations never mutate while evaluating. */
@@ -420,7 +422,7 @@ export function evaluateZoneAccess(
     venue.id,
     zone.id,
   );
-  if (member && !bans.length && (!restricted || canManage))
+  if (member && !context.escortGrant && !bans.length && (!restricted || canManage))
     return result(
       true,
       "member",

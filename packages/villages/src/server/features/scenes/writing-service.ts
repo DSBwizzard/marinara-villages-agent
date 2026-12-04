@@ -66,12 +66,14 @@ import {
   residentMovementOptions,
   residentMovementPrompt,
 } from "../../domain/rules/resident-movement.js";
+import { sceneReplyIssues } from "../../../shared/contracts/scene-failure-diagnostic.js";
+import { sceneCompany } from "../../domain/rules/scene-delta.js";
 import { responseDiagnostics } from "../../domain/rules/response-diagnostics.js";
 import { sceneContinuityView, sceneLocationContext } from "../../domain/rules/scene-continuity.js";
 import { sceneLayoutVenue } from "../../domain/rules/scene-layout.js";
 import { assertCurrentSceneGeneration, completeSceneObject } from "../../domain/rules/scene-writing-contract.js";
 import { describeSpriteExpressions } from "../../domain/rules/sprite-expressions.js";
-import { sceneVisitOptions } from "../../domain/rules/scene-visit-speech.js";
+import { canEscortFromScene, sceneVisitOptions } from "../../domain/rules/scene-visit-speech.js";
 import {
   buildVenueSceneBlocks,
   fitVenueWritingMessages,
@@ -394,11 +396,32 @@ export function createSceneWriting({
       .map((zone) => zone.id);
     const residentMovesInReply = mode === "chat";
     const offerSpeechActions = tagged && residentMovesInReply && !context.codeRequestedMemory;
+    const requestTime = new ZonedDate(calendar.instant, calendar.timeZone);
     const visitOptions =
       residentMovesInReply && (!tagged || offerSpeechActions)
         ? sceneVisitOptions(access, scene.placeId, selectedIds, localVisitZones, calendar, (id) =>
             findLocation(village, id),
           )
+            .flatMap((choice) => {
+              if (!scene.companyRefusals?.some((row) => row.actorId === choice.actorId)) return [choice];
+              const room = findLocation(village, choice.venueId)?.zones?.find((room) => room.id === choice.zoneId);
+              const canEscort = (newOffer: boolean) =>
+                canEscortFromScene(
+                  village,
+                  scene,
+                  choice.actorId,
+                  choice.venueId,
+                  choice.zoneId,
+                  requestTime,
+                  newOffer,
+                );
+              if (!canEscort(true))
+                return room?.access?.accompanied ? [] : [{ ...choice, escortAvailable: false as const }];
+              return room?.access?.accompanied && !canEscort(false)
+                ? [{ ...choice, escortRequired: true as const }]
+                : [choice];
+            })
+            .map((choice, index) => ({ ...choice, option: index + 1 }))
         : [];
     const canInviteForVisit = visitOptions.length > 0;
     let spoken = 0;
@@ -415,9 +438,31 @@ export function createSceneWriting({
                   .map((piece) => (piece.kind === "spoken" ? { ...piece, source: { spoken: ++spoken } } : piece))
               : [{ kind: "attempt" as const, text }],
           );
-    const requestTime = new ZonedDate(calendar.instant, calendar.timeZone);
     const movementOptions = residentMovementOptions(village, venue, scene, selectedIds, requestTime);
+    const companyZoneName = (id: string) => {
+      const zone = movementOptions.zones.find((row) => row.id === id);
+      if (!zone) return id;
+      return movementOptions.zones.some((row) => row.id !== id && row.name === zone.name)
+        ? `${zone.name} (${id})`
+        : zone.name;
+    };
     const hasCrossing = movementOptions.destinations.some((row) => row.zoneIds.length || row.trespassZoneIds.length);
+    const capturedCompany = sceneCompany(scene, []);
+    const currentCompany = capturedCompany.movementAgreements.filter(
+      (row) =>
+        selectedIds.includes(row.actorId) &&
+        context.actors.some((actor) => actor.id === row.actorId && actor.incarnation === row.incarnation),
+    );
+    const currentRefusals = (capturedCompany.companyRefusals ?? [])
+      .filter(
+        (row) =>
+          selectedIds.includes(row.actorId) &&
+          context.actors.some((actor) => actor.id === row.actorId && actor.incarnation === row.incarnation),
+      )
+      .map(({ actorId, refusedAt }) => ({
+        actor: actorId,
+        zones: Object.keys(refusedAt).map((id) => companyZoneName(id)),
+      }));
     const localFollowing = offerSpeechActions ? residentFollowingOptions(venue, scene, movementOptions) : [];
     const outingAt = new ZonedDate(calendar.instant, calendar.timeZone);
     const eligibleTravelers = offerSpeechActions
@@ -437,7 +482,12 @@ export function createSceneWriting({
           const capacity = Math.min(actors.length, seats);
           const committed = playerRoute ? committedOutingParty(village, scene, place.id, outingAt, presence) : [];
           const playerActors = playerRoute
-            ? actors.filter((id) => outingPartyFits(presence, place.id, committed, id))
+            ? actors.filter(
+                (id) =>
+                  outingPartyFits(presence, place.id, committed, id) &&
+                  (!capturedCompany.companyRefusals?.some((row) => row.actorId === id) ||
+                    outingRoute(village, scene.placeId, scene.zoneId!, place.id, id, outingAt, scene, true)),
+              )
             : [];
           return capacity >= 2 || playerActors.length
             ? [
@@ -454,7 +504,7 @@ export function createSceneWriting({
         })
       : [];
     const venueFollowing: Extract<SceneSpeechAction, { kind: "follow" }>[] = outingVenues.flatMap((place) =>
-      place.actors.map((actorId) => ({
+      (place.capacity >= 2 ? place.actors : place.playerActors).map((actorId) => ({
         kind: "follow",
         actorId,
         agrees: true,
@@ -466,7 +516,22 @@ export function createSceneWriting({
       venueFollowing.filter((option) => !option.residentsOnly).map((option) => option.actorId),
     ))
       venueFollowing.push({ kind: "follow", actorId, agrees: true, outingVenue: "*" });
-    const followingOptions = [...localFollowing, ...venueFollowing];
+    const followingOptions = [...localFollowing, ...venueFollowing].flatMap((choice) => {
+      const alreadyAgreed =
+        choice.agrees &&
+        currentCompany.some(
+          (row) =>
+            row.actorId === choice.actorId &&
+            row.outingVenue === choice.outingVenue &&
+            row.trespass === choice.trespass &&
+            (row.following ? choice.to === undefined : row.zoneId === choice.to),
+        );
+      if (!alreadyAgreed) return [choice];
+      // A named Venue option can also authorize a separate trip between Villagers.
+      return outingVenues.some((place) => place.id === choice.outingVenue && place.capacity >= 2)
+        ? [{ ...choice, residentsOnly: true as const }]
+        : [];
+    });
     const sceneSpeechActions: SceneSpeechAction[] = offerSpeechActions
       ? [
           ...visitOptions.map(({ actorId, option }) => ({ kind: "visit" as const, actorId, option })),
@@ -476,23 +541,29 @@ export function createSceneWriting({
     const numbered = sceneSpeechActions.flatMap((option, index) =>
       option.kind === "follow" ? [{ ...option, number: index + 1 }] : [],
     );
-    const venueSpeakers = [...new Set(venueFollowing.map((option) => option.actorId))];
+    const venueSpeakers = [
+      ...new Set(followingOptions.filter((option) => option.outingVenue).map((option) => option.actorId)),
+    ];
     const venueChoice = (actorId: string, venueId: string) =>
       numbered.find((row) => row.actorId === actorId && row.outingVenue === venueId)?.number ?? null;
+    const offeredVenues = outingVenues.filter((place) => numbered.some((row) => row.outingVenue === place.id));
     const venueMenu = {
       speakers: venueSpeakers,
-      destinations: outingVenues.map((place) => [
-        place.name + (place.playerActors.length ? "" : " (Villagers only)"),
+      destinations: offeredVenues.map((place) => [
+        place.name +
+          (numbered.some((row) => row.outingVenue === place.id && !row.residentsOnly) ? "" : " (Villagers only)"),
         ...venueSpeakers.map((actorId) => venueChoice(actorId, place.id)),
       ]),
-      ...(outingVenues.some((v) => v.playerActors.length > v.seats) && {
-        newCompanionLimits: outingVenues.map((v) => Math.max(0, v.seats)),
+      ...(offeredVenues.some(
+        (v) => numbered.filter((row) => row.outingVenue === v.id && !row.residentsOnly).length > v.seats,
+      ) && {
+        newCompanionLimits: offeredVenues.map((v) => Math.max(0, v.seats)),
       }),
       ...(numbered.some((option) => option.residentsOnly) && {
         tripOnly: numbered.filter((option) => option.residentsOnly).map((option) => option.number),
       }),
-      ...(outingVenues.some((v) => v.capacity >= 2) && {
-        groupLimits: outingVenues.map((v) => (v.capacity >= 2 ? v.capacity : 0)),
+      ...(offeredVenues.some((v) => v.capacity >= 2) && {
+        groupLimits: offeredVenues.map((v) => (v.capacity >= 2 ? v.capacity : 0)),
       }),
       multiStop: venueSpeakers.map((actorId) => venueChoice(actorId, "*")),
     };
@@ -504,12 +575,7 @@ export function createSceneWriting({
       [...followingBySpeaker].map(([speaker, options]) => [
         speaker,
         options.map(({ number, to, agrees, trespass }) => {
-          const zone = movementOptions.zones.find(({ id }) => id === to);
-          const destination =
-            zone &&
-            (movementOptions.zones.some(({ id, name }) => id !== zone.id && name === zone.name)
-              ? `${zone.name} (${zone.id})`
-              : zone.name);
+          const destination = to && companyZoneName(to);
           const decision = destination
             ? (agrees ? (trespass ? "agree to sneak across to " : "agree to cross to ") : "decline crossing to ") +
               destination +
@@ -721,7 +787,7 @@ export function createSceneWriting({
           ? 'Entry needs a spoken invitation and "visit":{"option":1,"segment":2,"escort":false}. Use the speaker’s option and dialogue position. A group invite counts if it includes the player. Omit tentative or unmet terms. afterHours means admission despite the schedule. Escort only if offered. Leave movement to the player.'
           : "",
         canInviteForVisit && tagged
-          ? "Use [grant-entry N]: for the listed player's visit, or [grant-entry N escort]: when the speaker accompanies the player. A group invitation must include the player. The grant covers only this Zone. Move still checks the route and any escort. An unmet condition stays ordinary dialogue."
+          ? "Use the supplied speaker and grant header for a visit. Add escort inside the grant brackets for an offered escort. Follow any escortRequired or escortAvailable restriction on the choice. A group invitation must include the player. The grant covers only this Zone. Move still checks the route and any escort. An unmet condition stays ordinary dialogue."
           : "",
         residentMovesInReply && hasCrossing && (!tagged || !context.codeRequestedMemory)
           ? tagged
@@ -1010,6 +1076,31 @@ export function createSceneWriting({
           ? "Finish the departure and end before arrival. "
           : `Keep the player in ${JSON.stringify("name" in playerZone ? playerZone.name : playerZone.id)} until they use Move or Visit. Residents can move separately. `) +
         attendanceDirection +
+        (currentRefusals.length
+          ? "Declined Zones for company with the player: " +
+            JSON.stringify(currentRefusals) +
+            ". A fresh crossing agreement or explicit offer to escort the player into that Room can authorize one visit. Other people know only what they witnessed.\n"
+          : "") +
+        (currentCompany.length
+          ? "Company already agreed with the player: " +
+            JSON.stringify(
+              currentCompany.map((row) => ({
+                actor: row.actorId,
+                scope:
+                  row.outingVenue === "*"
+                    ? "multi-stop outing"
+                    : row.outingVenue
+                      ? { venue: village.venues.find((place) => place.id === row.outingVenue)?.name ?? row.outingVenue }
+                      : row.following
+                        ? "within this Venue"
+                        : {
+                            crossingTo: companyZoneName(row.zoneId),
+                          },
+                ...(row.trespass && { trespass: true }),
+              })),
+            ) +
+            ". Continue from this agreement. Use ordinary narration or speech unless the decision changes. Other people know only what they witnessed.\n"
+          : "") +
         (location.residents.some((resident) => resident.arrivedWithPlayerFrom)
           ? "A resident with arrivedWithPlayerFrom has already made that crossing with the player. Continue from their shared arrival. Other residents know only what they witnessed.\n"
           : "") +
@@ -1063,7 +1154,7 @@ export function createSceneWriting({
                     visitOptions.map((option) => ({
                       ...option,
                       grants: "player permission for this Zone",
-                      header: `[grant-entry ${option.option}]`,
+                      header: `[${speechHeader(option.actorId)}] [grant-entry ${option.option}]`,
                     })),
                   )
                 : "") +
@@ -1076,7 +1167,11 @@ export function createSceneWriting({
                     : "")
                 : "") +
               (followingOptions.length
-                ? '\nFor company use [follow N]: {"words":"<their actual answer>"} in place of the speaker header, or [follow N gesture]: <their visible agreement>. The number belongs on that part, even when someone else speaks afterward. Trespass requires spoken consent. Local company ends at this Venue. Choose a named destination for Venue travel, or multiStop for explicit open-ended company. Following grants no access. Leave the crossing to Move.'
+                ? "\nAttach [follow N] before the colon on the speaker’s ordinary words line. For a visible decision use [speaker] [follow N gesture]: <their gesture>. Make the stopping point clear when agreeing to just one crossing." +
+                  (outingVenues.length
+                    ? " Only a listed destination or multiStop choice permits new company across Venues with the player. Trip-only choices are between Villagers."
+                    : " No new cross-Venue agreement is available.") +
+                  " Trespass requires spoken consent. Following grants no access. Move performs the crossing."
                 : "")
             : 'Return "segments" and any "keep" or "commands" in one JSON object.'),
     );
@@ -1321,7 +1416,9 @@ export function createSceneWriting({
           cause: tagged ? "invalid_reply" : "invalid_json",
           stage: "scene-response",
           message: tagged
-            ? "The Scene response contained no usable narration or dialogue."
+            ? taggedReply?.issue
+              ? `Scene reply held (${sceneReplyIssues[taggedReply.issue]}).`
+              : "The game could not read the Scene reply."
             : "The Scene response was not complete JSON.",
         };
         if (failure.cause === "invalid_json")
