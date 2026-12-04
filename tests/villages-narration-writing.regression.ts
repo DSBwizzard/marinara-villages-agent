@@ -2144,7 +2144,7 @@ await runCase("narration-writing/history-prefix", async () => {
         .find((row) => row.startsWith('{"calendar":'));
       assert.ok(packet);
       const frame = JSON.parse(packet);
-      const minutes = Math.floor((Date.parse(frame.calendar.instant) - Date.parse(at)) / 60_000);
+      const minutes = Math.floor((Date.parse(request.readset.calendar.instant) - Date.parse(at)) / 60_000);
       assert.equal(frame.minutesSincePreviousSceneExchange, minutes < 0 ? undefined : minutes);
       const resumedAt = new Date(Date.parse(at) + (472 * 60 + 51) * 1000).toISOString();
       const resumed = narrationContinuityContext(f.state, f.scene, f.venue, "resumed", "Hello", resumedAt);
