@@ -768,6 +768,41 @@ await runCase("scene-text/ambient-opening", () => {
   for (const prose of [prefix + answer, "Narration: Rain beads on the window.", "[beat]\nRain falls."]) {
     assert.equal(decodeTaggedSceneReply(prose, entrance).issue, "missing_entrance_viewpoint");
   }
+  const doorstep = "Narration [scene]: Rain beads on the window.";
+  const remainder = "The latch rattles.";
+  const shadowed = { ...entrance, npcSpeakerNames: { unavailable: "Scene" } };
+  assert.equal(decodeTaggedSceneReply("[Scene]: Rain falls.\n" + remainder, shadowed).value, null);
+  assert(decodeTaggedSceneReply(doorstep + "\n" + remainder, shadowed).value);
+  const run = decodeTaggedSceneReply(
+    [doorstep, remainder, "[beat]", "Narration: Light spills through the gap.", remainder].join("\n\n"),
+    entrance,
+  );
+  assert.deepEqual(
+    (run.value?.segments as { text: string; actors?: string[] }[]).map((beat) => [beat.text, beat.actors]),
+    [
+      ["Rain beads on the window.", undefined],
+      [remainder, undefined],
+      ["Light spills through the gap.", undefined],
+      [remainder, undefined],
+    ],
+  );
+  for (const boundary of [
+    answer,
+    "Narration [actors player]: You tap twice.",
+    "Narration [impression]: The wait feels long.",
+    '[cue]: {"sound":"rain"}',
+  ]) {
+    assert.equal(decodeTaggedSceneReply([doorstep, boundary, "[beat]", remainder].join("\n"), entrance).value, null);
+  }
+  for (const invalid of [
+    '"Come in."',
+    'A voice calls, "Come in."',
+    'Narration: A voice calls, "Come in."',
+    "[npc:unseen] slips the latch.",
+    '[command]: {"type":"move"',
+  ]) {
+    assert.equal(decodeTaggedSceneReply([doorstep, invalid].join("\n"), entrance).value, null);
+  }
   assert.equal(decodeTaggedSceneReply("Unknown: Hello.\n" + answer, readset).value, null);
   assert.equal(decodeTaggedSceneReply('Unknown — "Hello."\n' + answer, readset).value, null);
 });

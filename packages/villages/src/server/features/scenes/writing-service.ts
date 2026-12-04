@@ -1024,7 +1024,7 @@ export function createSceneWriting({
           ? `Start the farewell with [${PROFESSOR_MARI_ID}] [farewell]: {"words":"<her farewell>"}. The game inserts the tutorial before that line. Give only Mari’s ordinary speech and optional arrival narration or cues.`
           : tagged
             ? (groundedEntrance
-                ? "This entrance requires a viewpoint for every visible part, even after speech or a reading break. Use Narration [scene]: for what the player can see from this side. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
+                ? "Use Narration [scene]: for surroundings on this side. Consecutive narration paragraphs keep that viewpoint across reading breaks. Restate it after speech, actions or private records. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
                 : spontaneousOpening
                   ? "Use Narration: text for a local development, or reply with exactly [quiet]. Use only people already present. "
                   : "Plain visible paragraphs may open, continue or close the Scene. ") +
