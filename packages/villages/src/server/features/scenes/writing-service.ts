@@ -1077,7 +1077,7 @@ export function createSceneWriting({
                     : [p.refs[0], ...(p.canAgree ? [] : ["slot unavailable"])]),
               ]),
             ) +
-            '. Decide privately which ones this exchange addresses. If none, include [proposals]: other. For each one addressed, write the resident’s answer as [proposal N agree]: {"words":"<their spoken answer>"}, replacing agree with decline, question or defer as appropriate. Use question or defer for unsettled terms. The player decides for themselves.'
+            '. If the resident answers a listed proposal, write their answer as [proposal N agree]: {"words":"<their spoken answer>"}, replacing agree with decline, question or defer as appropriate. Use question or defer for unsettled terms. The player decides for themselves.'
           : ""),
     );
     if (loreInspection) {

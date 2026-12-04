@@ -118,7 +118,7 @@ A reading beat can be a single word, a stretch of narration, or several spoken a
 
 A Scene is an ongoing interaction within one Venue. It can continue as you move between that Venue's Zones.
 
-You can discuss a pending Work, Housing, or personal offer through ordinary **Send**. The resident can agree to its exact terms, decline, ask a question, or put the decision off. Questions and deferrals keep the proposal open. If a resident agrees to an appointment you proposed, choose **Confirm appointment** to book it.
+You can discuss a pending Work, Housing, or personal offer through ordinary **Send**. The resident can agree to its exact terms, decline, ask a question, or put the decision off. Questions, deferrals, and conversations about something else keep the proposal open. If a resident agrees to an appointment you proposed, choose **Confirm appointment** to book it.
 
 When everyone involved is present, a personal offer appears in the Scene with its exact terms. Choose **Accept** or **Decline** for someone else’s offer. For a proposal you made, choose **Confirm terms** or **Withdraw**. Each choice saves immediately. A resident’s shared schedule appears alongside their dialogue. When they offer a bookable appointment, finish reading the reply and choose **Confirm appointment** in the Scene.
 

@@ -1513,7 +1513,7 @@ export function decodeTaggedSceneReply(
       requiredDecisionBeats.push(beat.id);
       answers.set(index + 1, { beat: beat.id, answer: answer ? "agree" : "decline" });
     }
-    if ([...declaredProposals].some((n) => !answers.has(n)) || (otherTopic ? answers.size > 0 : answers.size === 0))
+    if ([...declaredProposals].some((n) => !answers.has(n)) || (otherTopic && answers.size > 0))
       return { value: null, issue: "missing_proposal_answer" };
   }
   if (residentTripBeats.length) {
@@ -1577,7 +1577,7 @@ export function decodeTaggedSceneReply(
       ? plain.narration?.map((part) => ({ ...part, readingBeat: "surroundings" }))
       : plain.narration;
     if (narration)
-      return { value: { segments: narration, ...(otherTopic ? { proposalAnswers: [] } : {}) }, repaired: true };
+      return { value: { segments: narration, ...(proposals.length ? { proposalAnswers: [] } : {}) }, repaired: true };
     if (content.trimStart().startsWith("\x60\x60\x60")) issue = "fenced_reply";
     return { value: null, issue: issue ?? plain.issue ?? "no_playable_lines" };
   }
