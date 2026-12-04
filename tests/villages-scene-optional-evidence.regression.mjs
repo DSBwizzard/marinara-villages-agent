@@ -681,6 +681,27 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         const detail = session.lines.find((l) => l.content === "The kettle is blue.")?.agendaDetail;
         assert.ok(detail?.includes(version.agenda.time.date) && detail.includes(version.agenda.activity));
         assert.equal(episode.segments[0].agendaDetail, detail);
+        const agenda = (await api("GET", "/agendas?characterId=mara")).json();
+        const slot = version.agenda.time;
+        if (version.agenda.available) {
+          assert.ok(
+            agenda.disclosures.some(
+              (row) =>
+                row.date === slot.date && row.startMinute === slot.startMinute && row.endMinute === slot.endMinute,
+            ),
+          );
+        } else {
+          const day = agenda.days.find((row) => row.date === slot.date);
+          assert.ok(
+            day?.blocks.some(
+              (block) =>
+                block.source === "told" &&
+                block.activity === version.agenda.activity &&
+                block.startMinute === slot.startMinute &&
+                block.endMinute === slot.endMinute,
+            ),
+          );
+        }
         assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
       },
       (prompt) => assert.ok(prompt.includes('"kind":"told"')),

@@ -24,6 +24,12 @@ await withBrowser(browser, async () => {
       endMinute: 960,
       activity: "Sorting the maps and cataloguing new trail markers for the next neighborhood walking tour",
     };
+    const disclosed = {
+      startMinute: 1200,
+      endMinute: 1260,
+      activity: "Walk together at the iron doors",
+      source: "told",
+    };
     const failedAgenda = {
       id: "agenda-job",
       instanceId: "agenda-instance",
@@ -53,7 +59,9 @@ await withBrowser(browser, async () => {
         const inspect = url.searchParams.get("inspect") === "true";
         value = {
           visibility: inspect ? "inspect" : "known",
-          days: [{ date: "2026-11-10", weekday: "Tuesday", blocks: inspect ? [block, longBlock] : [] }],
+          days: [
+            { date: "2026-11-10", weekday: "Tuesday", blocks: inspect ? [block, longBlock, disclosed] : [disclosed] },
+          ],
         };
       } else if (path.endsWith("/agendas")) value = { villagers: [resident] };
       else if (path.endsWith("/relationships")) value = { profiles: [{ characterId: "mara", entries: [] }] };
@@ -92,6 +100,8 @@ await withBrowser(browser, async () => {
       .getByRole("button", { name: "People", exact: true })
       .click();
     await page.getByRole("button", { name: "Open Mara profile" }).click();
+    const known = page.getByText(disclosed.activity, { exact: true });
+    await expect(known).toBeVisible();
     const label = page.getByText(block.label, { exact: true });
     await expect(label).toHaveCount(0);
     await clickCharacterTool(page, "Inspect Agenda");
@@ -141,6 +151,7 @@ await withBrowser(browser, async () => {
     await label.click();
     await expect(page.getByRole("status").filter({ hasText: block.activity })).toBeVisible();
     await clickCharacterTool(page, "Leave Inspect");
+    await expect(known).toBeVisible();
     await expect(label).toHaveCount(0);
     assert.deepEqual(errors, []);
     await page.close();

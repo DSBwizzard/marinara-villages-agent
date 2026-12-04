@@ -814,7 +814,11 @@ await runCase("scene-text/ordered-parts", () => {
   const open =
     "[beat]\nNarration: The door swings.\n[reserved]: Oh.\n[outgoing]: What?\n[reserved] [whisper outgoing]: Leave the parcel.\n[reserved] [whisper player]: With you.\n[beat]\nNarration: Wind rattles the latch.";
   const published = visible(open);
+  const agendaLine = published.find((line) => line.content === "Oh.");
+  assert(agendaLine);
+  agendaLine.agendaDetail = "Patrol, 20:00–21:00, Workshop";
   const steps = sceneReadingSteps(published, "r");
+  assert.doesNotMatch(steps[0].text, /Patrol/);
   assert.equal(steps.length, 2);
   assert.equal(published.length, 5);
   assert.doesNotMatch(JSON.stringify(published), /Leave the parcel/);
