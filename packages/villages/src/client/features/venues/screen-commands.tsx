@@ -54,7 +54,6 @@ export function useVenueScreenCommands(ports: {
   const accessSelection = useMemo(() => ({ zoneSelection, accessRevision }), [zoneSelection, accessRevision]);
   const global = useVillageMutationLifetime(ports.snapshot?.isFounded, setBusy, venueSelection);
   const editor = useVillageMutationLifetime(ports.snapshot?.isFounded, setVenueEditBusy, venueSelection);
-  const player = useVillageMutationLifetime(ports.snapshot?.isFounded, undefined, venueSelection);
   const access = useVillageMutationLifetime(ports.snapshot?.isFounded, undefined, accessSelection);
   const zone = useVillageMutationLifetime(ports.snapshot?.isFounded, undefined, zoneSelection);
   const isCurrentVenue = (id: string) => !!activeVenueId && activeVenueId === id;
@@ -149,23 +148,6 @@ export function useVenueScreenCommands(ports: {
     }
   };
   const layoutDraft = useVenueLayoutDraft({ snapshot: ports.snapshot, setSnapshot });
-  const requestPlayerMove = async (placeId: string, playerMovePrivateZoneId: string) => {
-    if (!isCurrentVenue(placeId)) return;
-    const claim = player.begin();
-    if (!claim) return;
-    setVenueEditError("");
-    try {
-      const next = await request<VillageSnapshot>(`/locations/venue/${encodeURIComponent(placeId)}/player-move`, {
-        method: "POST",
-        body: JSON.stringify({ privateZoneId: playerMovePrivateZoneId }),
-      });
-      if (player.owns(claim)) setSnapshot(next);
-    } catch (cause) {
-      if (player.owns(claim)) setVenueEditError(messageFrom(cause, "The move could not be completed."));
-    } finally {
-      player.finish(claim);
-    }
-  };
   const changeVenueAccess = async (placeId: string, command: AccessCommand) => {
     if (!isCurrentVenue(placeId) || (command.zoneId !== null && command.zoneId !== selectedZoneId)) return false;
     const claim = access.begin();
@@ -221,38 +203,14 @@ export function useVenueScreenCommands(ports: {
       zone.finish(claim);
     }
   };
-  const proposeResidenceMove = async (residentId: string, moveTargetId: string, movePrivateZoneId: string) => {
-    if (!activeVenueId) return;
-    const claim = editor.begin();
-    if (!claim) return;
-    claim.onRetire = () => setVenueEditBusy(false);
-    setVenueEditBusy(true);
-    try {
-      const next = await request<VillageSnapshot>("/residences/proposals", {
-        method: "POST",
-        body: JSON.stringify({
-          characterId: residentId,
-          venueId: moveTargetId,
-          privateZoneId: movePrivateZoneId,
-        }),
-      });
-      if (editor.owns(claim)) setSnapshot(next);
-    } catch (cause) {
-      if (editor.owns(claim)) setVenueEditError(messageFrom(cause, "The move could not be completed."));
-    } finally {
-      if (editor.finish(claim)) setVenueEditBusy(false);
-    }
-  };
   return {
     ...layoutDraft,
     saveVenueName,
     saveVenueImageContext,
     setZonePictureFrozen,
     retryZonePicture,
-    requestPlayerMove,
     changeVenueAccess,
     retryPrivateSpacePreparation,
     saveVenueZone,
-    proposeResidenceMove,
   };
 }

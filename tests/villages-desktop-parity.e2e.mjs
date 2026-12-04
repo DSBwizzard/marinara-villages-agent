@@ -177,14 +177,6 @@ await withBrowser(browser, async () => {
     };
     await page.route("**/api/villages**", async (route) => {
       const path = new URL(route.request().url()).pathname;
-      if (path.endsWith("/locations/venue/home/player-move")) {
-        await fulfill(route, {
-          status: 409,
-          contentType: "application/json",
-          body: JSON.stringify({ error: "This home has no room for another resident." }),
-        });
-        return;
-      }
       let value = fixtureSnapshot;
       if (path.endsWith("/places"))
         return fulfill(route, {
@@ -459,8 +451,9 @@ await withBrowser(browser, async () => {
       await page.getByRole("button", { name: "Next paragraph" }).click();
     await expect(composer).toBeVisible();
     await page.getByRole("button", { name: "Venue actions" }).click();
-    await page.getByRole("menuitem", { name: "Housing Requests", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Housing Requests" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Housing Requests", exact: true })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
     while (
       (await page.getByRole("button", { name: "Next paragraph" }).isVisible()) &&

@@ -100,17 +100,7 @@ await withBrowser(browser, async () => {
         accessView: access(true, "public"),
       },
     ];
-    snapshot.residences = [
-      { characterId: "mara", venueId: place.id, proposedVenueId: place.id, status: "pending", requestedBy: "villager" },
-    ];
     const otherId = snapshot.settings.venues[1].id;
-    snapshot.residences.push({
-      characterId: "eli",
-      venueId: otherId,
-      proposedVenueId: otherId,
-      status: "pending",
-      requestedBy: "villager",
-    });
     await page.route("**/api/characters/summaries", (route) => fulfill(route, { json: [] }));
     await page.route("**/api/villages**", async (route) => {
       const request = route.request(),
@@ -588,9 +578,7 @@ await withBrowser(browser, async () => {
       await page.getByRole("button", { name: "Open Mara profile", exact: true }).click();
       const person = page.getByRole("region", { name: "Mara profile", exact: true });
       await clickCharacterTool(page, "Venue connections");
-      await person.getByRole("button", { name: /Housing Requests Open Housing Requests/ }).click();
-      await expect(page.getByRole("button", { name: "Show all requests", exact: true })).toHaveCount(0);
-      await expect(page.getByRole("main").locator('[data-villager-request="residence:eli"]')).toBeVisible();
+      await expect(person.getByRole("button", { name: /Housing Requests/ })).toHaveCount(0);
       await page
         .getByRole("navigation", { name: "Village navigation" })
         .getByRole("button", { name: "Locations", exact: true })

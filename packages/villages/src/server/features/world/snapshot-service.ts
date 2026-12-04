@@ -250,10 +250,7 @@ export function createVillageSnapshot({
         : null,
       village: villageMomentView(village, now, exactSnapshotTransition(village, now)),
       opening: openingView(village),
-      residences: village.residences.flatMap((move) => {
-        if (move.status === "current") return [{ ...move, agreement: undefined, proposedPrivateZoneId: undefined }];
-        return move.requestedBy === "player" || move.agreement?.requiredIds.includes("player") ? [move] : [];
-      }),
+
       villagers,
       ...(visitors?.length ? { visitors } : {}),
       ...(visit

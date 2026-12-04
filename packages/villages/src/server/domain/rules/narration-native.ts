@@ -560,8 +560,29 @@ export function prepareNarrationNative(
       );
       return { receipt: applyNarrationPlace(candidate, command, readset, context, sources, receiptId, at), sources };
     }
-    if (!(command.type === "access.decide" && command.decision.outcome === "host-visitor"))
-      assertNarrationDecision(candidate, command.by, narrationCommunication(context), sources);
+    if (!(command.type === "access.decide" && command.decision.outcome === "host-visitor")) {
+      const playerOffer =
+        command.type === "residence.request" && command.by !== "player" && readset.explicitSceneEvidence
+          ? sources.findIndex((proof) => proof.actorId === "player" && proof.unitId === "input")
+          : -1;
+      if (playerOffer >= 0) {
+        memoryRequire(
+          typeof command.source[playerOffer] === "object" && "spoken" in (command.source[playerOffer] as object),
+          "the player's room offer must cite their submitted spoken line",
+        );
+        assertNarrationDecision(candidate, "player", narrationCommunication(context), [sources[playerOffer]]);
+        memoryRequire(
+          sources[playerOffer].perceptions.some((p) => p.actorId === command.by && p.channel === "words"),
+          "the resident must have heard the player's room offer",
+        );
+      }
+      assertNarrationDecision(
+        candidate,
+        command.by,
+        narrationCommunication(context),
+        sources.filter((_, i) => i !== playerOffer),
+      );
+    }
     if (command.type === "residence.request" || command.type === "residence.decide")
       return {
         receipt: applyNarrationResidence(

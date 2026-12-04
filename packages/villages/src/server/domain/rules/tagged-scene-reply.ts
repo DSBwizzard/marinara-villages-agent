@@ -1,4 +1,9 @@
-import { matchesProposalEffect, proposalEffect, type ProposalAnswer } from "./scene-pending-proposals.js";
+import {
+  allowsProposalAnswer,
+  matchesProposalEffect,
+  proposalEffect,
+  type ProposalAnswer,
+} from "./scene-pending-proposals.js";
 import { encounterBeats } from "../models/scene-model.js";
 import { asRecord } from "./coerce.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
@@ -434,13 +439,13 @@ export function decodeTaggedSceneReply(
       const withActor = /^\s*\[proposal\s+([^\]]+)\]\s*$/iu.exec(taggedHeader[3]);
       const mark = /^proposal\s+(.+)$/iu.exec(label);
       if (mark || withActor) {
-        const parts = /^([1-9]\d*)\s+(agree|decline|question|defer)$/iu.exec((mark ?? withActor)![1].trim());
+        const parts = /^([1-9]\d*)\s+(agree|decline|question|defer|present)$/iu.exec((mark ?? withActor)![1].trim());
         const n = Number(parts?.[1]),
           option = proposals[n - 1];
         if (
           !parts ||
           !option ||
-          (option.kind === "appointment" && !option.canAgree && parts[2].toLowerCase() === "agree") ||
+          !allowsProposalAnswer(option, parts[2].toLowerCase()) ||
           declaredProposals.has(n) ||
           (mark && taggedHeader[3]) ||
           (withActor && label !== option.actor && resolveAlias(label)?.id !== option.actor)
@@ -903,6 +908,14 @@ export function decodeTaggedSceneReply(
           effect.owner === anchor.speakerId
         )
           effect.for = [effect.owner];
+        if (
+          effect.type === "residence.request" &&
+          anchor.kind === "dialogue" &&
+          Array.isArray(effect.source) &&
+          effect.source.length === 1 &&
+          typeof asRecord(effect.source[0]).spoken === "number"
+        )
+          effect.source.push({ segment: anchor.id });
         effect.source ??= [
           {
             segment: anchor.id,

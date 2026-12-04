@@ -3,7 +3,7 @@ import {
   relationshipPlayView,
   PLAY_RELATIONSHIP_RULE,
 } from "../../domain/rules/authored-relationships.js";
-import { pendingNativeProposals } from "../../domain/rules/scene-pending-proposals.js";
+import { availableProposalAnswers, pendingNativeProposals } from "../../domain/rules/scene-pending-proposals.js";
 import { sceneAudienceMatches } from "../../domain/rules/scene-send-audience.js";
 import type { CapabilityResolvedLanguageModel } from "@marinara-engine/shared";
 import { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
@@ -325,6 +325,20 @@ export function createSceneWriting({
     const places = context.places
       .toSorted((a, b) => Number(b.id === scene.placeId) - Number(a.id === scene.placeId))
       .slice(0, 16);
+    let spoken = 0;
+    const composition =
+      inputComposition === undefined
+        ? undefined
+        : sceneDraftParts(input, inputComposition).flatMap<{
+            kind: "spoken" | "private" | "attempt";
+            text: string;
+          }>(({ kind, text }) =>
+            kind === "say"
+              ? sceneSayPieces(text, Array.isArray(inputComposition))
+                  .filter((piece) => piece.text.trim())
+                  .map((piece) => (piece.kind === "spoken" ? { ...piece, source: { spoken: ++spoken } } : piece))
+              : [{ kind: "attempt" as const, text }],
+          );
     const residence = {
       ...context.residence,
       homes: context.residence.homes
@@ -334,6 +348,16 @@ export function createSceneWriting({
             context.residence.requests.some((request) => request.venue === home.id) ||
             [...home.managerIds, ...home.householdIds].some((id) => id === "player" || selectedIds.includes(id)),
         )
+        .map((home) => ({
+          ...home,
+          sleepZones: home.sleepZones.filter(
+            (zone) =>
+              zone.kind !== "personal" ||
+              zone.managerIds?.some((id) => id !== "player" && selectedIds.includes(id)) ||
+              (classifyProposals && spoken > 0 && initialListeners.length > 0 && zone.managerIds?.includes("player")),
+          ),
+        }))
+        .filter((home) => home.sleepZones.length)
         .slice(0, 12),
     };
     const housing = narrationResidencePrompt(residence, nativeCommands, selectedIds.length > 0);
@@ -347,7 +371,11 @@ export function createSceneWriting({
           scope.authorities.some(
             (row) =>
               selectedIds.includes(row.actorId) &&
-              row.workOffers.some((offer) => !offer.approvedIds.includes(row.actorId)),
+              row.workOffers.some(
+                (offer) =>
+                  !offer.approvedIds.includes(row.actorId) ||
+                  (offer.requiredIds.includes("player") && !offer.approvedIds.includes("player")),
+              ),
           )),
     );
     const showAccess =
@@ -401,20 +429,6 @@ export function createSceneWriting({
           )
         : [];
     const canInviteForVisit = visitOptions.length > 0;
-    let spoken = 0;
-    const composition =
-      inputComposition === undefined
-        ? undefined
-        : sceneDraftParts(input, inputComposition).flatMap<{
-            kind: "spoken" | "private" | "attempt";
-            text: string;
-          }>(({ kind, text }) =>
-            kind === "say"
-              ? sceneSayPieces(text, Array.isArray(inputComposition))
-                  .filter((piece) => piece.text.trim())
-                  .map((piece) => (piece.kind === "spoken" ? { ...piece, source: { spoken: ++spoken } } : piece))
-              : [{ kind: "attempt" as const, text }],
-          );
     const requestTime = new ZonedDate(calendar.instant, calendar.timeZone);
     const movementOptions = residentMovementOptions(village, venue, scene, selectedIds, requestTime);
     const hasCrossing = movementOptions.destinations.some((row) => row.zoneIds.length || row.trespassZoneIds.length);
@@ -641,14 +655,19 @@ export function createSceneWriting({
                 i + 1,
                 p.actor,
                 p.kind,
+                ...("signed" in p && p.signed ? ["already signed"] : []),
                 ...(p.kind === "work"
                   ? [p.venue, p.id]
                   : p.kind === "housing"
                     ? [p.venue, p.person]
                     : [p.refs[0], ...(p.canAgree ? [] : ["slot unavailable"])]),
+                availableProposalAnswers(p),
               ]),
             ) +
-            ". Decide privately whether this exchange discusses a listed proposal. For each one addressed, use [proposal N agree], [proposal N decline], [proposal N question], or [proposal N defer] followed by a colon and the spoken words record. This line is the answer. Use question or defer for conditions or undecided terms. If none are addressed, include [proposals]: other and continue normally. The player decides for themselves."
+            ". For each proposal discussed, choose one of its listed answers. Use [proposal N answer]: followed by the resident’s spoken words. Use question or defer for unsettled terms. Otherwise use [proposals]: other. The player decides for themselves." +
+            (pendingProposals.some((p) => "signed" in p && p.signed)
+              ? " Present offers previously signed terms aloud."
+              : "")
           : "",
         tagged
           ? 'Put a stated desire’s [keep] directly after the owner’s words and omit source to cite that answer. For a private unspoken desire use source:["self"] and for:[owner]. Supporting NPCs keep desires as motives. Others remember what they witnessed. For a Villager Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} List only actual knowers, and keep only meaningful changes. Use supplied IDs to revise or close existing meanings. A promise alone does not fulfill a Wish. Private evidence cannot teach another person. Room facts use for:"room". Follow supplied Forget and Correct protections.'
@@ -817,9 +836,14 @@ export function createSceneWriting({
             ? 'To propose ending a listed shift, use the worker or manager\u2019s own marked speech and access.decide with zone:null, outcome:"access-management", management:{action:"work-propose",characterId,terms:null}. Ending the shift requires the usual approvals.'
             : "",
           tagged && !requestedMemory && !classifyProposals && workWriters.some((row) => row.workOffers.length)
-            ? 'The speaker may decide their listed pending Work offer on their own marked speech, with access.decide, zone:null and access-management {action:"work-decide",offerId,accept:true|false}. The player decides in Work. Changed terms require fresh approvals.'
+            ? 'The speaker may decide their listed pending Work offer on their own marked speech, with access.decide, zone:null and access-management {action:"work-decide",offerId,accept:true|false}. The player decides in the Scene. Changed terms require fresh approvals.'
             : "",
-          (nativeCommands || tagged) && !requestedMemory && housing ? NARRATION_HOUSING_COMMANDS : "",
+          (nativeCommands || tagged) && !requestedMemory && housing
+            ? NARRATION_HOUSING_COMMANDS +
+              (residence.homes.some((h) => h.sleepZones.some((z) => z.kind === "personal"))
+                ? " Private rooms: the proposer must be a listed room speaker. If the player just offered their own spare room aloud, the listener may propose it for themselves, citing source:[{spoken:N}] from that offer."
+                : "")
+            : "",
           tagged && workSpeakers.length > 0 && !requestedMemory
             ? "Work proposers " +
               JSON.stringify(

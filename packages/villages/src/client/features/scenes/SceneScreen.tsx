@@ -418,7 +418,6 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           onConnections={() => openMenu("general")}
           onUseMailbox={() => setMailboxOpen(true)}
           onMap={goHome}
-          onProposals={() => openMenu("housingRequests")}
           onSettings={() => openMenu("general")}
           spriteCardFlipEnabled={snapshot?.settings.spriteCardFlipEnabled !== false}
         />
