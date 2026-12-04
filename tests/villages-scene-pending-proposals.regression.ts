@@ -203,6 +203,8 @@ await runCase("scene-proposals/overlap", async () => {
     await proposeHome();
 
     const proposals = (prompt: string) => {
+      const reminder = prompt.slice(prompt.lastIndexOf("## Scene reply reminder"));
+      assert(reminder.includes(menu) && reminder.includes("[proposals]: other"));
       const blocks = prompt.split("\n").filter((line) => line.startsWith(menu));
       assert.equal(blocks.length, 1, "one shared decision list covers all three gameplay systems");
       const packet = blocks[0].slice(menu.length).split(". ", 1)[0];
