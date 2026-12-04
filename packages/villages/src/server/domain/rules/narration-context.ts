@@ -149,6 +149,7 @@ function sourceScene(scene: VenueScene) {
     trespass: scene.trespass,
     actorTrespasses: scene.actorTrespasses,
     movementAgreements: scene.movementAgreements,
+    companyRefusals: scene.companyRefusals,
     trespassEncounterKeys: scene.trespassEncounterKeys,
     trespassReaction: scene.trespassReaction,
   });

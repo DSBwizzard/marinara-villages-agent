@@ -4,7 +4,13 @@ import { contactPosition } from "./venue-contact.js";
 import { z } from "zod";
 import { isTrespassReason, type TrespassReason } from "../../../shared/helpers/venue-access.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
-import { actorTrespassReason, contactNeighbors, physicallyUsableZone, sceneAccessContext } from "./venue-contact.js";
+import {
+  acceptsCompanyHop,
+  actorTrespassReason,
+  contactNeighbors,
+  physicallyUsableZone,
+  sceneAccessContext,
+} from "./venue-contact.js";
 import { continuityActor } from "./continuity-actors.js";
 import { evaluateZoneAccess } from "./venue-access.js";
 import { sceneAccessState, sceneLayoutVenue } from "./scene-layout.js";
@@ -38,6 +44,7 @@ export function prepareMovementParty(
       !capturedZone ||
       !agreement ||
       actorId === "player" ||
+      !acceptsCompanyHop(state, scene, actorId, from, zoneId, zoneId) ||
       contactPosition(scene, actorId) !== from ||
       continuityActor(state, actorId)?.incarnation !== agreement.incarnation ||
       !contactNeighbors(venue, from, scene).includes(zoneId) ||
@@ -93,6 +100,14 @@ const id = z.string().min(1).max(160),
 const fields = z.object({
   actorTrespasses: z
     .array(z.object({ actorId: id, zoneId: id, reason: z.custom<TrespassReason>(isTrespassReason) }).strict())
+    .max(32)
+    .optional(),
+  companyRefusals: z
+    .array(
+      z
+        .object({ actorId: id, incarnation: id, refusedAt: z.record(id, z.number().int().nonnegative().safe()) })
+        .strict(),
+    )
     .max(32)
     .optional(),
   movementAgreements: z

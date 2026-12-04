@@ -39,6 +39,7 @@ for (const [scenario, raw] of [
       assert.equal(held.statusCode, 502);
       if (scenario === "untyped-speech") {
         assert.equal(held.json().sceneFailure.diagnostic.replyIssue, "missing_spoken_part");
+        assert.match(held.body, /did not identify the words that were actually spoken/);
         const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
         assert.ok(!world.episodes.records.some((episode) => episode.submissionId === "bad-turn"));
         assert.ok(!JSON.stringify(host.scene().lines).includes("She turns the tray"));
@@ -488,7 +489,7 @@ for (const rating of ["sfw", "nsfw"] as const)
         "I say that Mara stayed and prompt her to answer anyway.",
         () => reply("I'm still here."),
         "I leave the tools where Mara can find them.",
-        /no usable narration or dialogue/i,
+        /dialogue uses a speaker the Scene did not admit/i,
       );
       const finalCalls = completions;
       const beforeMove = host.scene().sceneRevision;
