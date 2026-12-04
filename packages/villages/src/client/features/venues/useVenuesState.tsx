@@ -17,7 +17,6 @@ export function useVenuesState() {
   const [venuePage, setVenuePage] = useState<"view" | "edit" | "proposal">("view");
   const [venueSection, setVenueSection] = useState<"about" | "zones" | "arrangements">("about");
   const [venueReturnTo, setVenueReturnTo] = useState<"home" | "menu" | "room" | "person">("home");
-  const [housingVenueId, setHousingVenueId] = useState("");
 
   const [venueZoneKey, setVenueZoneKey] = useState("exterior");
 
@@ -66,8 +65,6 @@ export function useVenuesState() {
     venueSection,
     venueReturnTo,
     setVenueReturnTo,
-    housingVenueId,
-    setHousingVenueId,
     setVenueSection,
     setVenuePage,
     venueZoneKey,

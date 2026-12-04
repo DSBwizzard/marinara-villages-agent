@@ -221,9 +221,10 @@ export function residenceProposal(
   at: string,
   sleepZoneId: string,
   requestId: string,
+  proposerId = requestedBy === "player" ? "player" : actor,
 ): VillageResidence {
   const agreement = captureResidenceAgreement(state, venue, actor, sleepZoneId, requestId, at);
-  agreement.approvals[requestedBy === "player" ? "player" : actor] = true;
+  if (agreement.requiredIds.includes(proposerId)) agreement.approvals[proposerId] = true;
   return {
     characterId: actor,
     venueId:

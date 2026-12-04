@@ -154,12 +154,22 @@ async function main() {
 
   const access = fixture("Access");
   const accessCommands = createVenueCommands(access.ports);
+  await assert.rejects(
+    accessCommands.changeVenueAccess("venue", {
+      action: "destinations",
+      operationId: "blocked",
+      expectedRevision: 0,
+      zoneId: null,
+      visitorId: "player",
+    }),
+    /Discuss changes/,
+  );
   await accessCommands.changeVenueAccess("venue", {
-    action: "destinations",
-    operationId: "destinations",
+    action: "venue-policy",
+    operationId: "policy",
     expectedRevision: 0,
     zoneId: null,
-    visitorId: "player",
+    managerIds: ["player"],
   });
   assert.deepEqual(
     access.events,

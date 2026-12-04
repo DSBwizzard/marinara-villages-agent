@@ -1,4 +1,5 @@
-import { currentSceneProposal } from "./scene-pending-proposals.js";
+import { workTermsKey } from "./arrangement-terms.js";
+import { allowsProposalAnswer, currentSceneProposal } from "./scene-pending-proposals.js";
 import { encounterBeats } from "../models/scene-model.js";
 import type { ContinuityWrite } from "../models/continuity-model.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
@@ -251,6 +252,7 @@ export function acceptNarrationContinuity(
     ],
     native: Object.fromEntries(Object.entries(native.receipts).map(([id, receipt]) => ["native:" + id, receipt])),
   };
+  const discussions: NonNullable<AcceptedEpisode["arrangementDiscussions"]> = [];
   const proposalAnswers = raw.proposalAnswers;
   if (readset.pendingProposals?.length) {
     const valid =
@@ -261,9 +263,24 @@ export function acceptNarrationContinuity(
         const index = reply.segments.findIndex((s) => s.id === beat);
         const segment = reply.segments[index],
           line = source.lines[index];
+        if (answer === "present" && line) {
+          if (proposal?.kind === "work") {
+            const offer = readset.access
+              .find((v) => v.venueId === proposal.venue)
+              ?.authorities.find((a) => a.actorId === proposal.actor)
+              ?.workOffers.find((o) => o.id === proposal.id);
+            if (offer)
+              discussions.push({ requestId: offer.id, termsKey: workTermsKey(proposal.venue, offer), lineId: line.id });
+          } else if (proposal?.kind === "housing") {
+            const move = readset.residence.requests.find(
+              (m) => m.person === proposal.person && m.venue === proposal.venue,
+            );
+            if (move) discussions.push({ requestId: move.requestId, termsKey: move.scope, lineId: line.id });
+          }
+        }
         return (
           proposal &&
-          ["agree", "decline", "question", "defer"].includes(String(answer)) &&
+          allowsProposalAnswer(proposal, String(answer)) &&
           segment?.kind === "dialogue" &&
           segment.speakerId === proposal.actor &&
           !line.contactHidden &&
@@ -1314,6 +1331,28 @@ export function acceptNarrationContinuity(
       .filter((id) => native.receipts[id])
       .map((id) => ["native:" + native.receipts[id].id, (native.sources[id] ?? []).map(continuitySourceUnit)]),
   );
+  // Only an accepted creation or an explicit re-presentation can introduce exact terms.
+  for (const key of selection.acceptedIds) {
+    const receipt = native.receipts[key];
+    if (!receipt?.witnesses.includes("player") || (receipt.kind !== "access" && receipt.kind !== "residence")) continue;
+    const venue = receipt.kind === "access" ? state.venues.find((v) => v.id === receipt.targetId) : undefined;
+    const work = venue?.access?.workOffers?.find((row) => row.id === receipt.id);
+    const home =
+      receipt.kind === "residence"
+        ? state.residences.find((m) => m.agreement?.requestId === receipt.id)?.agreement
+        : undefined;
+    const termsKey = work && venue ? workTermsKey(venue.id, work) : home?.scope;
+    if (!termsKey) continue;
+    for (const proof of native.sources[key] ?? []) {
+      if (
+        proof.kind === "speech" &&
+        proof.actorId !== "player" &&
+        proof.perceptions.some((p) => p.actorId === "player" && p.channel === "words") &&
+        !discussions.some((d) => d.requestId === receipt.id && d.lineId === proof.unitId)
+      )
+        discussions.push({ requestId: receipt.id, termsKey, lineId: proof.unitId });
+    }
+  }
   const episode: AcceptedEpisode = {
     format: 1,
     id: source.episodeId,
@@ -1338,6 +1377,7 @@ export function acceptNarrationContinuity(
         actor.id === "player" ? source.scene.zoneId! : contactPosition(source.scene, actor.id) || source.scene.zoneId!,
     })),
     segments: source.lines,
+    ...(discussions.length ? { arrangementDiscussions: discussions } : {}),
     grounding: [...grounding.values()],
     continuityVersionIds: versions.map((row) => row.id),
     offered: [

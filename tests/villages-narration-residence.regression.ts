@@ -12,8 +12,10 @@ import {
 import { narrationResidencePrompt } from "../packages/villages/src/server/domain/rules/narration-residence.js";
 import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
-import { requestResidenceMove } from "../packages/villages/src/server/domain/rules/residence-move.js";
-import { createResidences } from "../packages/villages/src/server/features/venues/residence-service.js";
+import {
+  decideResidenceMove,
+  requestResidenceMove,
+} from "../packages/villages/src/server/domain/rules/residence-move.js";
 const at = "2026-11-09T18:00:00.000Z";
 function fixture() {
   const state = residentWorldFixture().state(),
@@ -266,26 +268,18 @@ await runCase("narration-residence/player-review", async () => {
     f.home.access!.managerIds = ["player"];
     f.pending();
     const move = f.state.residences[0],
-      scope = move.agreement!.requestId;
-    const service = createResidences({
-      mutateVillageState: async (update) => {
-        const next = structuredClone(f.state);
-        await update(next);
-        Object.assign(f.state, next);
-        return f.state;
-      },
-      buildVillageSnapshot: async () => ({}) as any,
-    });
-    await assert.rejects(service.decideVillageResidence("b", approved, "stale"), /reviewed move/);
-    if (approved) await service.approveVillageResidence("b", scope);
-    else await service.decideVillageResidence("b", false, scope);
+      scope = move.agreement!.scope;
+    const decide = (yes: boolean, terms: string) =>
+      decideResidenceMove(f.state, "b", yes, "player", undefined, terms, new Date(at));
+    assert.throws(() => decide(approved, "stale"), /reviewed move/);
+    decide(approved, scope);
     assert.equal(
       f.state.residences.some((row) => row.characterId === "b" && row.status === "moving"),
       approved,
     );
     const committed = structuredClone(f.state);
-    if (approved) await service.decideVillageResidence("b", true, scope);
-    else await assert.rejects(service.decideVillageResidence("b", false, scope), /no pending residence/);
+    if (approved) decide(true, scope);
+    else assert.throws(() => decide(false, scope), /no pending residence/);
     assert.deepEqual(f.state, committed, "repeated Player review cannot restart or undo a committed move");
   }
 });

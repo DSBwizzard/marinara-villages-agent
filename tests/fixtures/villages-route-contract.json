@@ -474,26 +474,6 @@
       "path": "/locations/venue/:venueId"
     },
     {
-      "method": "post",
-      "path": "/residences/proposals"
-    },
-    {
-      "method": "post",
-      "path": "/locations/venue/:venueId/player-move"
-    },
-    {
-      "method": "post",
-      "path": "/residences/approvals"
-    },
-    {
-      "method": "post",
-      "path": "/residences/denials"
-    },
-    {
-      "method": "post",
-      "path": "/residences/debug/complete-now"
-    },
-    {
       "method": "get",
       "path": "/clock"
     },

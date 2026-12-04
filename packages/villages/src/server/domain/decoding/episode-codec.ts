@@ -54,6 +54,11 @@ const episode = z
     inputForReplyOnly: z.literal(true).optional(),
     actors: z.array(z.object({ id, incarnation: id, zoneId: id }).strict()).max(32),
     segments: z.array(z.unknown()).max(24),
+    arrangementDiscussions: z
+      .array(z.object({ requestId: id, termsKey: z.string().regex(/^[a-f0-9]{64}$/), lineId: id }).strict())
+      .min(1)
+      .max(24)
+      .optional(),
     grounding: z.array(continuityEvidenceSchema).max(1024),
     continuityVersionIds: ids,
     rejectedEffects: z
@@ -281,6 +286,20 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       receipt.witnesses.every((id) => cast.has(id)) &&
         (receipt.observedBy ?? []).every((id) => receipt.witnesses.includes(id)),
       "native observer was not an admitted witness",
+    );
+  }
+  for (const mention of value.arrangementDiscussions ?? []) {
+    const line = value.segments.find((row) => row.id === mention.lineId);
+    memoryRequire(
+      value.sceneId &&
+        line &&
+        (line.kind === "dialogue" || line.kind === "whisper") &&
+        cast.has(line.speakerId) &&
+        line.speakerId !== "player" &&
+        line.heardBy.includes("player") &&
+        !line.contactHidden &&
+        !line.soundOnly?.player,
+      "arrangement discussion needs the player's witnessed speech",
     );
   }
   memoryRequire(cast.size === value.actors.length, "duplicate episode actor");

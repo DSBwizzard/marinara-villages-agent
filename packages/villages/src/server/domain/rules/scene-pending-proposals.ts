@@ -1,3 +1,4 @@
+import { currentWorkOffer } from "./venue-access.js";
 import { availableProposalAppointment } from "./agenda-overview.js";
 import type { ContinuityView } from "../models/continuity-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
@@ -16,11 +17,22 @@ type Offer = {
   refs: string[];
   revision: number;
 };
+type Signer = { signed?: true };
 export type SceneProposal =
   | Offer
-  | { kind: "work"; actor: string; venue: string; id: string }
-  | { kind: "housing"; actor: string; venue: string; person: string };
-export type ProposalAnswer = "agree" | "decline" | "question" | "defer";
+  | ({ kind: "work"; actor: string; venue: string; id: string } & Signer)
+  | ({ kind: "housing"; actor: string; venue: string; person: string } & Signer);
+export type ProposalAnswer = "agree" | "decline" | "question" | "defer" | "present";
+
+export function availableProposalAnswers(p: SceneProposal): readonly ProposalAnswer[] {
+  if ((p.kind === "work" || p.kind === "housing") && p.signed) return ["present", "question", "defer"];
+  if (p.kind === "appointment" && !p.canAgree) return ["decline", "question", "defer"];
+  return ["agree", "decline", "question", "defer"];
+}
+
+export function allowsProposalAnswer(p: SceneProposal, answer: string) {
+  return availableProposalAnswers(p).some((allowed) => allowed === answer);
+}
 
 export function pendingMutualOffers(
   state: VillageState,
@@ -89,8 +101,18 @@ export function pendingNativeProposals(
     authorities.flatMap(({ actorId, workOffers }) =>
       actors.includes(actorId)
         ? workOffers
-            .filter((offer) => !offer.approvedIds.includes(actorId))
-            .map((offer) => ({ kind: "work" as const, actor: actorId, venue: venueId, id: offer.id }))
+            .filter(
+              (offer) =>
+                !offer.approvedIds.includes(actorId) ||
+                (offer.requiredIds.includes("player") && !offer.approvedIds.includes("player")),
+            )
+            .map((offer) => ({
+              kind: "work" as const,
+              actor: actorId,
+              venue: venueId,
+              id: offer.id,
+              ...(offer.approvedIds.includes(actorId) && { signed: true as const }),
+            }))
         : [],
     ),
   );
@@ -98,8 +120,18 @@ export function pendingNativeProposals(
     .filter((request) => request.status === "pending" && request.sleepZone)
     .flatMap((request) =>
       request.requiredIds
-        .filter((actor) => actors.includes(actor) && !request.approvals[actor])
-        .map((actor) => ({ kind: "housing" as const, actor, venue: request.venue, person: request.person })),
+        .filter(
+          (actor) =>
+            actors.includes(actor) &&
+            (!request.approvals[actor] || (request.requiredIds.includes("player") && !request.approvals.player)),
+        )
+        .map((actor) => ({
+          kind: "housing" as const,
+          actor,
+          venue: request.venue,
+          person: request.person,
+          ...(request.approvals[actor] && { signed: true as const }),
+        })),
     );
   return [...work, ...housing];
 }
@@ -190,14 +222,13 @@ export function currentSceneProposal(state: VillageState, readset: NarrationRead
       return false;
     }
   }
-  const offer = state.venues
-    .find((venue) => venue.id === proposal.venue)
-    ?.access?.workOffers?.find((offer) => offer.id === proposal.id);
+  const venue = state.venues.find((row) => row.id === proposal.venue);
+  const offer = venue?.access?.workOffers?.find((row) => row.id === proposal.id);
   const admitted = readset.access
     .find((scope) => scope.venueId === proposal.venue)
     ?.authorities.find((row) => row.actorId === proposal.actor)
     ?.workOffers.find((row) => row.id === proposal.id);
-  if (!offer || !admitted) return false;
+  if (!venue || !offer || !admitted || !currentWorkOffer(state, venue, offer)) return false;
   const { previous: _previous, ...live } = offer;
   return memoryHash(live) === memoryHash(admitted);
 }

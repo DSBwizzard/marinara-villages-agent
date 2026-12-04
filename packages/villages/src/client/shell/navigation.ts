@@ -10,7 +10,6 @@ export const MENU_PAGE_TITLES: Record<MenuPage, string> = {
   index: "General Preferences",
   repair: "REPAIR",
   villagers: "Villagers",
-  housingRequests: "Housing Requests",
   village: "World Configuration",
   visual: "Visual Settings",
   general: "General Preferences",

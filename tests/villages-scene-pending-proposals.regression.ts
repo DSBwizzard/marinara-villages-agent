@@ -1,4 +1,4 @@
-// Test cases: scene-proposals/work, scene-proposals/housing, scene-proposals/invalid, scene-proposals/stale, scene-proposals/continuity, scene-proposals/overlap
+// Test cases: scene-proposals/work, scene-proposals/housing, scene-proposals/invalid, scene-proposals/stale, scene-proposals/continuity, scene-proposals/overlap, scene-proposals/player-arrangements, scene-proposals/room-offer, scene-proposals/presentation
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
@@ -9,12 +9,14 @@ import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js
 import { venue as residence } from "./fixtures/villages-resident-world.fixture.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 
+import { applyAccessCommand } from "../packages/villages/src/server/domain/rules/venue-access.js";
+import { requestResidenceMove } from "../packages/villages/src/server/domain/rules/residence-move.js";
 const terms = {
   characterId: "mara",
   activity: "Mind the counter",
   zoneId: "common",
   accessZoneIds: ["common"],
-  days: ["Friday"],
+  days: ["Friday" as const],
   startMinute: 540,
   endMinute: 600,
 };
@@ -43,6 +45,7 @@ async function fixture() {
     excluded: string[] = [],
     success = true,
     during?: () => Promise<void>,
+    privateInput = false,
   ) {
     let calls = 0;
     let prompt = "";
@@ -52,11 +55,13 @@ async function fixture() {
       if (during) await during();
       return { content: typeof reply === "string" ? reply : reply(prompt), finishReason: "stop" };
     };
+    const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    assert.equal(active.statusCode, 200, active.body);
     const response = await post("/rooms/turn", {
       sessionId: "browser",
       submissionId: randomUUID(),
       mode: "chat",
-      ...sceneChatDraft('"' + input + '"'),
+      ...sceneChatDraft(privateInput ? input : '"' + input + '"'),
       expectedSceneRevision: host.scene().sceneRevision,
     });
     assert.equal(calls, 1, response.body.slice(0, 1200));
@@ -73,30 +78,44 @@ async function fixture() {
     return response;
   }
   async function proposeWork() {
-    const access = (await world()).venues[0].access!;
-    const result = await post("/venues/mill/access", {
-      action: "work-propose",
-      zoneId: null,
-      operationId: offerId,
-      characterId: "mara",
-      terms,
-      expectedRevision: access.revision,
+    await repo.mutateAuthority((state) => {
+      const venue = state.venues[0];
+      applyAccessCommand(
+        venue,
+        {
+          action: "work-propose",
+          zoneId: null,
+          operationId: offerId,
+          characterId: "mara",
+          terms,
+          expectedRevision: venue.access!.revision,
+        },
+        "player",
+        state.setupAt,
+        ["player", "mara"],
+        [],
+        ["mara"],
+      );
     });
-    assert.equal(result.statusCode, 200, result.body);
   }
   async function proposeHome() {
-    const result = await post("/residences/proposals", {
-      characterId: "mara",
-      venueId: "guesthouse",
-      privateZoneId: "common",
+    await repo.mutateAuthority((state) => {
+      requestResidenceMove(
+        state,
+        "mara",
+        "guesthouse",
+        "player",
+        "common",
+        "prior-household-offer",
+        new Date(state.setupAt),
+      );
     });
-    assert.equal(result.statusCode, 200, result.body);
   }
   return { host, repo, world, send, proposeWork, proposeHome, post };
 }
 const menu = "Open resident proposals ";
-const workRow = '[1,"mara","work","mill","friday-counter"]';
-const homeRow = '[1,"mara","housing","guesthouse","mara"]';
+const workRow = '[1,"mara","work","mill","friday-counter",["agree","decline","question","defer"]]';
+const homeRow = '[1,"mara","housing","guesthouse","mara",["agree","decline","question","defer"]]';
 await runCase("scene-proposals/work", async () => {
   for (const accept of [true, false]) {
     const { host, world, send, proposeWork } = await fixture();
@@ -145,7 +164,7 @@ await runCase("scene-proposals/housing", async () => {
       venueId: "guesthouse",
       privateZoneId: "common",
     });
-    assert.equal(same.statusCode, 409, same.body);
+    assert.equal(same.statusCode, 404, same.body);
     const other = await existing.post("/residences/proposals", {
       characterId: "mara",
       venueId: "guesthouse",
@@ -161,20 +180,7 @@ await runCase("scene-proposals/housing", async () => {
       venueId: "mill",
       privateZoneId: "common",
     });
-    assert.equal(anotherHome.statusCode, 200, anotherHome.body);
-    const move = (await existing.world()).residences.find((r) => r.characterId === "mara")!;
-    assert.equal(move.proposedVenueId, "mill");
-    const publicMove = anotherHome.json().residences.find((r: { characterId: string }) => r.characterId === "mara");
-    assert.equal(publicMove.agreement.requestId, move.agreement!.requestId);
-    assert(
-      !anotherHome.body.includes(move.agreement!.scope),
-      "A move offer cannot expose a digest of the private original bedroom.",
-    );
-    const deny = (expectedRequestId: string) =>
-      existing.post("/residences/denials", { characterId: "mara", expectedRequestId });
-    assert.equal((await deny("an-earlier-request")).statusCode, 409);
-    assert.equal((await deny(publicMove.agreement.requestId)).statusCode, 200);
-    assert(!(await existing.world()).residences.some((r) => r.proposedVenueId === "mill"));
+    assert.equal(anotherHome.statusCode, 404, anotherHome.body);
   } finally {
     await existing.host.stop();
   }
@@ -378,6 +384,11 @@ await runCase("scene-proposals/stale", async () => {
     const current = (await world()).venues[0].access!;
     assert.equal(current.workOffers?.find((o) => o.id === offerId)?.terms?.startMinute, 555);
     assert(!current.work?.some((row) => row.activity === terms.activity));
+    await repo.mutateAuthority((state) => {
+      state.venues[0].access!.managerIds = ["mara"];
+    });
+    await send("Do those hours still suit?", '[mara]: {"words":"Let me check my calendar."}', [], [menu, offerId]);
+    assert(!(await world()).venues[0].access!.work?.length);
   } finally {
     await host.stop();
   }
@@ -483,7 +494,7 @@ await runCase("scene-proposals/continuity", async () => {
           await send(
             "Can we still compare maps?",
             '[proposal 1 agree]: {"words":"Shutters at sunrise."}',
-            [entry, "slot unavailable"],
+            [entry, '"slot unavailable",["decline","question","defer"]'],
             [],
             false,
           );
@@ -545,5 +556,230 @@ await runCase("scene-proposals/continuity", async () => {
     }
   } finally {
     mock.timers.reset();
+  }
+});
+
+await runCase("scene-proposals/player-arrangements", async () => {
+  for (const kind of ["work", "housing"] as const) {
+    for (const act of ["accept", "refuse"] as const) {
+      const { host, world, post, send } = await fixture();
+      try {
+        await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+        const url = "/rooms/browser/offers";
+        const choices = async () => {
+          const r = await host.app.inject({ method: "GET", url: "/api/villages" + url });
+          assert.equal(r.statusCode, 200, r.body);
+          return r.json().offers;
+        };
+        const line =
+          kind === "work"
+            ? "I could mind the counter Friday from nine to ten."
+            : "Could I sleep in the common room at the guesthouse?";
+        const response =
+          kind === "work"
+            ? "[mara] [work]: " + JSON.stringify({ ...terms, line })
+            : "[!mara]: " +
+              JSON.stringify({ words: line }) +
+              "\n[command]: " +
+              JSON.stringify({ type: "residence.request", by: "mara", venue: "guesthouse", zone: "common" });
+        await send("What arrangement would suit you?", response, []);
+        const before = await world();
+        assert(!before.venues[0].access!.work?.length);
+        assert(!before.venues.find((v) => v.id === "guesthouse")!.residentIds?.includes("mara"));
+        const options = await choices();
+        assert.equal(options.length, 1, JSON.stringify(options));
+        assert.match(options[0].terms, kind === "work" ? /Friday.*09:00.*10:00/ : /common/i);
+        const payload = { token: options[0].token, act };
+        const result = await post(url, payload);
+        assert.equal(result.statusCode, 200, result.body);
+        assert.deepEqual(await choices(), []);
+        assert.equal((await post(url, payload)).statusCode, 200);
+        const after = await world();
+        const decisions = after.episodes.records.flatMap((ep) =>
+          ep.commandReceipts.filter((r) => r.id.startsWith("player-arrangement-")),
+        );
+        assert.equal(decisions.length, 1);
+        assert(decisions[0].text.includes(options[0].terms));
+        assert.deepEqual([...decisions[0].witnesses].sort(), ["mara", "player"]);
+        if (kind === "work") {
+          assert.equal(!!after.venues[0].access!.work?.some((w) => w.activity === terms.activity), act === "accept");
+          const agenda = after.villagers.find((r) => r.characterId === "mara")?.agenda;
+          assert.equal(
+            !!agenda?.reservations?.some(
+              (row) =>
+                row.source === "work" &&
+                row.venueId === "mill" &&
+                row.zoneId === terms.zoneId &&
+                row.startMinute === terms.startMinute &&
+                row.endMinute === terms.endMinute,
+            ),
+            act === "accept",
+          );
+        } else
+          assert.equal(
+            after.residences.find((r) => r.characterId === "mara")?.status,
+            act === "accept" ? "moving" : undefined,
+          );
+        const menuWrite = await post("/venues/mill/access", {
+          action: "work-propose",
+          operationId: "menu-write",
+          expectedRevision: after.venues[0].access!.revision,
+          zoneId: null,
+          characterId: "mara",
+          terms,
+        });
+        assert.equal(menuWrite.statusCode, 400);
+        assert.equal(
+          (await post("/residences/proposals", { characterId: "mara", venueId: "guesthouse", privateZoneId: "common" }))
+            .statusCode,
+          404,
+        );
+      } finally {
+        await host.stop();
+      }
+    }
+  }
+});
+
+await runCase("scene-proposals/room-offer", async () => {
+  for (const kind of ["spoken", "private", "other-owner", "occupied", "uncited"] as const) {
+    const { host, repo, world, send, post } = await fixture();
+    try {
+      await repo.mutateAuthority((state) => {
+        const home = state.venues.find((v) => v.id === "guesthouse")!;
+        home.occupancy.playerHome = true;
+        if (kind === "other-owner") home.residentIds = ["other"];
+        home.destinations = { player: { sleep: "common" } };
+        const common = home.zones!.find((z) => z.id === "common")!;
+        home.zones!.push({
+          ...structuredClone(common),
+          name: "Garden bedroom",
+          id: "garden",
+          kind: "personal",
+          ownerId: kind === "other-owner" ? "other" : "player",
+          connectedTo: ["common"],
+        });
+        common.connectedTo = [...common.connectedTo!, "garden"];
+        if (kind === "occupied") home.destinations.player.sleep = "garden";
+      });
+      const request = {
+        type: "residence.request",
+        by: "mara",
+        venue: "guesthouse",
+        zone: "garden",
+        ...(kind !== "uncited" && { source: [{ spoken: 1 }] }),
+      };
+      const reply = '[!mara]: {"words":"I would love the garden bedroom."}\n[command]: ' + JSON.stringify(request);
+      await send(
+        "Would you like to live in my garden bedroom?",
+        reply,
+        [],
+        [],
+        kind === "spoken",
+        undefined,
+        kind === "private",
+      );
+      const state = await world();
+      const move = state.residences.find((m) => m.characterId === "mara");
+      if (kind !== "spoken") {
+        assert(!move?.agreement);
+        continue;
+      }
+      assert.equal(move!.agreement!.sleepZoneId, "garden");
+      assert.equal(move!.agreement!.approvals.mara, true);
+      assert(!move!.agreement!.approvals.player);
+      const choices = async () =>
+        (await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/offers" })).json().offers;
+      const [card] = await choices();
+      assert.match(card.terms, /Garden bedroom/);
+      const ep = state.episodes.records.find((e) =>
+        e.commandReceipts.some((r) => r.id === move!.agreement!.requestId),
+      )!;
+      const speech = ep.grounding.find((s) => s.unitId === "input" && s.kind === "speech")!;
+      const { repairSceneLine } = await import("../packages/villages/src/server/domain/rules/scene-line-repair.js");
+      await repo.mutateAuthority(
+        (w) =>
+          repairSceneLine(
+            w,
+            ep.id + ":" + speech.id,
+            "We discussed the garden, not a move.",
+            "correct-room-offer",
+            state.setupAt,
+          ),
+        { memories: true },
+      );
+      assert.deepEqual(await choices(), []);
+      assert.equal((await post("/rooms/browser/offers", { token: card.token, act: "accept" })).statusCode, 409);
+      assert(!(await world()).residences.some((m) => m.agreement?.requestId === move!.agreement!.requestId));
+    } finally {
+      await host.stop();
+    }
+  }
+});
+await runCase("scene-proposals/presentation", async () => {
+  for (const kind of ["housing", "work"] as const) {
+    const { host, repo, world, send, post } = await fixture();
+    try {
+      await repo.mutateAuthority((state) => {
+        if (kind === "housing")
+          requestResidenceMove(
+            state,
+            "mara",
+            "guesthouse",
+            "villager",
+            "common",
+            "offscreen-home",
+            new Date(state.setupAt),
+          );
+        else {
+          const venue = state.venues[0];
+          applyAccessCommand(
+            venue,
+            {
+              action: "work-propose",
+              operationId: "offscreen-work",
+              expectedRevision: venue.access!.revision,
+              zoneId: null,
+              characterId: "mara",
+              terms,
+            },
+            "mara",
+            state.setupAt,
+            ["mara", "player"],
+          );
+        }
+      });
+      const options = async () =>
+        (await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/offers" })).json().offers;
+      await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      const snapshot = await host.app.inject({ method: "GET", url: "/api/villages/" });
+      assert.equal(snapshot.statusCode, 200, snapshot.body);
+      assert(!Object.hasOwn(snapshot.json(), "residences"));
+      assert(
+        snapshot.json().settings.venues.every((v: any) => !v.accessView || !Object.hasOwn(v.accessView, "workOffers")),
+      );
+      assert.deepEqual(await options(), []);
+      await send("Did you want to talk about something?", '[proposal 1 defer]: {"words":"Maybe later."}', [
+        "already signed",
+        '["present","question","defer"]',
+      ]);
+      assert.deepEqual(await options(), []);
+      const line =
+        kind === "work"
+          ? "I can work the mill counter every Friday, nine to ten."
+          : "Could I live in the common room at the guesthouse?";
+      await send("What did you have in mind?", "[proposal 1 present]: " + JSON.stringify({ words: line }), [
+        "already signed",
+        '["present","question","defer"]',
+      ]);
+      const [choice] = await options();
+      assert(choice);
+      assert.equal((await post("/rooms/browser/offers", { token: choice.token, act: "accept" })).statusCode, 200);
+      const saved = await world();
+      if (kind === "work") assert(saved.venues[0].access!.work?.some((w) => w.activity === terms.activity));
+      else assert.equal(saved.residences.find((m) => m.characterId === "mara")?.status, "moving");
+    } finally {
+      await host.stop();
+    }
   }
 });

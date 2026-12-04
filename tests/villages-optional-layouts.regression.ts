@@ -17,16 +17,16 @@ import {
   synchronizeVenueZones,
 } from "../packages/villages/src/server/domain/rules/venue-zones.js";
 import { removeVillager } from "../packages/villages/src/server/features/residents/resident-roster.js";
-import {
-  completeVillageResidence,
-  proposeVillageResidence,
-} from "../packages/villages/src/server/features/venues/residences.js";
+import { completeVillageResidence } from "../packages/villages/src/server/features/venues/residences.js";
 import { mutateVillageState, readVillageState } from "../packages/villages/src/server/features/world/village-store.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 
 import type { VillageVenue } from "../packages/villages/src/server/domain/models/world.js";
 import { configureVillagesRuntime } from "../packages/villages/src/server/entry/runtime.js";
-import { decideResidenceMove } from "../packages/villages/src/server/domain/rules/residence-move.js";
+import {
+  requestResidenceMove,
+  decideResidenceMove,
+} from "../packages/villages/src/server/domain/rules/residence-move.js";
 
 function draft(layout: string, role = "residence", owner = "a") {
   return {
@@ -259,6 +259,10 @@ const release = configureVillagesRuntime({
     }),
   },
 } as Parameters<typeof configureVillagesRuntime>[0]);
+const propose = (id: string, venue: string, room: string) =>
+  mutateVillageState((state) =>
+    requestResidenceMove(state, id, venue, "player", room, "layout-" + id + "-" + venue, new Date()),
+  );
 async function residentAcceptsMove(characterId: string) {
   await mutateVillageState(
     (state) => {
@@ -270,7 +274,7 @@ async function residentAcceptsMove(characterId: string) {
 }
 async function main() {
   try {
-    await proposeVillageResidence("b", vacant.id, "player", "", "personal");
+    await propose("b", vacant.id, "personal");
     await residentAcceptsMove("b");
     await completeVillageResidence("b", true, new Date());
     let current = await readVillageState({ memories: true });
@@ -279,11 +283,11 @@ async function main() {
     assert.equal(destination.zones!.length, 2, "move assigns the existing physical area without adding rooms");
     // Move to an exterior-only home; archive personal history while leaving its room vacant.
     const outside = current.venues.find((venue) => venue.id === initial.venues[1]!.id)!;
-    await assert.rejects(proposeVillageResidence("a", outside.id, "player", "", ""), /sleeping Zone/);
+    await assert.rejects(propose("a", outside.id, ""), /sleeping Zone/);
     const nextHome = place("common", "residence", "");
     nextHome.id = "new-home";
     await mutateVillageState((state) => state.venues.push(nextHome));
-    await proposeVillageResidence("a", nextHome.id, "player", "", "");
+    await propose("a", nextHome.id, "");
     await residentAcceptsMove("a");
     await completeVillageResidence("a", true, new Date());
     current = await readVillageState({ memories: true });

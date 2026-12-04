@@ -149,7 +149,7 @@ export function useRemoveVenue(ports: {
           residentCharacterIds: string[];
           playerHome: boolean;
           workerCharacterIds: string[];
-          pendingResidenceCharacterIds: string[];
+          pendingResidenceCount: number;
           roomPresent: boolean;
         }>(`/locations/venue/${encodeURIComponent(id)}/dependencies`);
         if (!lifetime.owns(claim)) return;
@@ -161,7 +161,7 @@ export function useRemoveVenue(ports: {
           );
           return;
         }
-        const affected = dependencies.residentCharacterIds.length + dependencies.pendingResidenceCharacterIds.length;
+        const affected = dependencies.residentCharacterIds.length + dependencies.pendingResidenceCount;
         const note =
           affected || dependencies.workerCharacterIds.length
             ? `This place is referenced by ${affected} pending moves and ${dependencies.workerCharacterIds.length} workers. Delete it?`
