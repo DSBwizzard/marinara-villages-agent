@@ -80,6 +80,20 @@ const encounter = z
 const relationshipBlurb = z
   .object({ owner: id, answer: z.array(z.unknown()).min(1).max(3), protection: z.unknown().optional() })
   .strict();
+const savedPrivatePerspective = z
+  .object({
+    id: label.optional(),
+    for: id,
+    self: z.literal(true),
+    class: z.literal("perspective"),
+    current: z.boolean().optional(),
+    text: z.string(),
+    source: z
+      .array(z.object({ segment: label }).strict())
+      .min(1)
+      .max(7),
+  })
+  .strict();
 const output = z
   .object({
     encounter: encounter.optional(),
@@ -325,6 +339,31 @@ export function acceptResidentNarration(
   });
   if (!selected.result.held) Object.assign(state, selected.candidate);
   return selected.result;
+}
+
+function recoverPrivatePerspective(
+  raw: unknown,
+  capture: ResidentNarrationCapture,
+  lines: VenueLine[],
+  labels: Record<string, string>,
+): unknown {
+  const parsed = savedPrivatePerspective.safeParse(raw);
+  if (!parsed.success) return raw;
+  const { for: owner, self: _self, source, ...perspective } = parsed.data;
+  const zoneId = capture.opportunity.zoneId;
+  const localActors = capture.actors.filter((actor) => actor.zoneId === zoneId).map((actor) => actor.id);
+  if (!localActors.includes(owner)) return raw;
+  const sources: z.infer<typeof narrationSourceSchema>[] = [];
+  for (const ref of source) {
+    const line = lines.find((line) => line.id === labels[ref.segment]);
+    if (!line || line.zoneId !== zoneId || !line.heardBy.includes(owner)) return raw;
+    if (line.kind === "narration") {
+      // Performer metadata and captured positions ground sight without treating private prose as observable.
+      if (!line.performedBy || !localActors.includes(line.performedBy) || line.narratorOnly) return raw;
+      sources.push({ ...ref, perceive: { kind: "seen", by: [owner] } });
+    } else sources.push(ref);
+  }
+  return { ...perspective, for: [owner], owner, source: [...sources, "self"] };
 }
 
 function prepareResidentNarration(
@@ -646,6 +685,8 @@ function prepareResidentNarration(
         relationship: { answer },
         ...(protection ? { protection } : {}),
       };
+    } else if (capture.historical && value.encounter) {
+      row = recoverPrivatePerspective(raw, capture, lines, labels);
     }
     let header: ReturnType<typeof readNarrationEffectHeader>;
     try {
