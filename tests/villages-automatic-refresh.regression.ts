@@ -542,7 +542,11 @@ async function main() {
       "a move into a public venue remains in the home projection",
     );
     await proposeVillageResidence("housing-resident", "rosa-home", "villager");
-    await decideVillageResidence("housing-resident", true, (await readVillageState()).residences[0].agreement!.scope);
+    await decideVillageResidence(
+      "housing-resident",
+      true,
+      (await readVillageState()).residences[0].agreement!.requestId,
+    );
     const dueAt = Date.parse((await readVillageState()).residences[0]!.completesAt!);
     await reconcileVillage({ now: new Date(dueAt + 1_000) });
     assert.equal(

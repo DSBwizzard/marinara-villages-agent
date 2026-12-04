@@ -114,21 +114,21 @@ export function registerVenueManagementRoutes(engine: FastifyInstance) {
       }
     },
   );
-  app.post<{ Body: { characterId?: unknown; expectedScope?: string } }>(
+  app.post<{ Body: { characterId?: unknown; expectedRequestId?: string } }>(
     "/residences/approvals",
     async (request, reply) => {
       try {
-        return await approveVillageResidence(request.body?.characterId, request.body?.expectedScope);
+        return await approveVillageResidence(request.body?.characterId, request.body?.expectedRequestId);
       } catch (error) {
         return fail(reply, error, "approving a residence");
       }
     },
   );
-  app.post<{ Body: { characterId?: unknown; expectedScope?: string } }>(
+  app.post<{ Body: { characterId?: unknown; expectedRequestId?: string } }>(
     "/residences/denials",
     async (request, reply) => {
       try {
-        return await decideVillageResidence(request.body?.characterId, false, request.body?.expectedScope);
+        return await decideVillageResidence(request.body?.characterId, false, request.body?.expectedRequestId);
       } catch (error) {
         return fail(reply, error, "denying a residence change");
       }

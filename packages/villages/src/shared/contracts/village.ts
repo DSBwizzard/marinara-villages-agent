@@ -208,7 +208,7 @@ export type VillageSnapshot = {
     nextTransitionAt: string;
   };
   residences: {
-    agreement?: ResidenceAgreement;
+    agreement?: Omit<ResidenceAgreement, "scope">;
     holdReason?: string;
     characterId: string;
     venueId: string;

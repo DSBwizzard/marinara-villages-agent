@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import type { VillageSnapshot } from "../../domain/models/world.js";
 import { completeResidenceMove, requestResidenceMove, decideResidenceMove } from "../../domain/rules/residence-move.js";
 import { residenceCharacterId, residenceVenueId } from "../../domain/rules/world-input.js";
+import { conflict } from "../../domain/rules/errors.js";
+import { isVillageFounded } from "../../domain/rules/world-snapshot.js";
 import type { buildVillageSnapshot } from "../world/snapshot.js";
 import type { mutateVillageState } from "../world/village-store.js";
 export interface ResidencePorts {
@@ -28,24 +30,40 @@ export function createResidences(ports: ResidencePorts) {
     const requestId = randomUUID();
     await mutateVillageState((state) => {
       if (sourceKey && state.processedActionIds.includes(sourceKey)) return;
+      const venue = state.venues.find((row) => row.id === proposedVenueId);
+      if (
+        requestedBy === "player" &&
+        characterId !== "player" &&
+        isVillageFounded(state) &&
+        venue?.residentIds?.includes(characterId) &&
+        (!venue.knownSleepDestinations?.[characterId] ||
+          venue.knownSleepDestinations[characterId] !== venue.destinations?.[characterId]?.sleep)
+      )
+        throw conflict("You can propose a room change here once you know where this resident sleeps.");
       requestResidenceMove(state, characterId, proposedVenueId, requestedBy, privateZoneId, requestId, villageNow());
       if (sourceKey) state.processedActionIds = [...state.processedActionIds, sourceKey].slice(-256);
     });
     return buildVillageSnapshot();
   }
 
-  async function approveVillageResidence(characterValue: unknown, expectedScope?: string): Promise<VillageSnapshot> {
-    return decideVillageResidence(characterValue, true, expectedScope);
+  async function approveVillageResidence(
+    characterValue: unknown,
+    expectedRequestId?: string,
+  ): Promise<VillageSnapshot> {
+    return decideVillageResidence(characterValue, true, expectedRequestId);
   }
 
   async function decideVillageResidence(
     characterValue: unknown,
     approved: boolean,
-    expectedScope?: string,
+    expectedRequestId?: string,
   ): Promise<VillageSnapshot> {
     const characterId = residenceCharacterId(characterValue);
     await mutateVillageState((state) => {
-      decideResidenceMove(state, characterId, approved, "player", undefined, expectedScope, villageNow());
+      const move = state.residences.find((entry) => entry.characterId === characterId);
+      if (move?.agreement && move.agreement.requestId !== expectedRequestId)
+        throw conflict("This decision does not match the reviewed move. Review the current request.");
+      decideResidenceMove(state, characterId, approved, "player", undefined, move?.agreement?.scope, villageNow());
     });
     return buildVillageSnapshot();
   }

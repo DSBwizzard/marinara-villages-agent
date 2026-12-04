@@ -128,6 +128,56 @@ await runCase("scene-proposals/work", async () => {
   }
 });
 await runCase("scene-proposals/housing", async () => {
+  const existing = await fixture();
+  try {
+    await existing.proposeHome();
+    await existing.repo.mutateAuthority((state) => {
+      const home = state.venues.find((v) => v.id === "guesthouse")!;
+      home.residentIds = ["mara"];
+      home.destinations = { mara: { sleep: "common" } };
+      home.knownSleepDestinations = {};
+      const room = home.zones!.find((z) => z.id === "common")!;
+      home.zones!.push({ ...structuredClone(room), id: "loft", name: "Loft", connectedTo: ["common"] });
+      room.connectedTo = [...room.connectedTo!, "loft"];
+    });
+    const same = await existing.post("/residences/proposals", {
+      characterId: "mara",
+      venueId: "guesthouse",
+      privateZoneId: "common",
+    });
+    assert.equal(same.statusCode, 409, same.body);
+    const other = await existing.post("/residences/proposals", {
+      characterId: "mara",
+      venueId: "guesthouse",
+      privateZoneId: "loft",
+    });
+    assert.equal(other.statusCode, same.statusCode);
+    assert.deepEqual(other.json(), same.json(), "Trying either bedroom gives the same public response.");
+    await existing.send("How was the market?", '[mara]: {"words":"They sold the last loaf."}', [], [menu]);
+    assert.equal((await existing.world()).residences.find((r) => r.characterId === "mara")?.status, "current");
+    await existing.send("What's for supper?", '[mara]: {"words":"Soup."}', ["They sold the last loaf."], [menu]);
+    const anotherHome = await existing.post("/residences/proposals", {
+      characterId: "mara",
+      venueId: "mill",
+      privateZoneId: "common",
+    });
+    assert.equal(anotherHome.statusCode, 200, anotherHome.body);
+    const move = (await existing.world()).residences.find((r) => r.characterId === "mara")!;
+    assert.equal(move.proposedVenueId, "mill");
+    const publicMove = anotherHome.json().residences.find((r: { characterId: string }) => r.characterId === "mara");
+    assert.equal(publicMove.agreement.requestId, move.agreement!.requestId);
+    assert(
+      !anotherHome.body.includes(move.agreement!.scope),
+      "A move offer cannot expose a digest of the private original bedroom.",
+    );
+    const deny = (expectedRequestId: string) =>
+      existing.post("/residences/denials", { characterId: "mara", expectedRequestId });
+    assert.equal((await deny("an-earlier-request")).statusCode, 409);
+    assert.equal((await deny(publicMove.agreement.requestId)).statusCode, 200);
+    assert(!(await existing.world()).residences.some((r) => r.proposedVenueId === "mill"));
+  } finally {
+    await existing.host.stop();
+  }
   for (const approved of [true, false]) {
     const { host, world, send, proposeHome, proposeWork } = await fixture();
     try {

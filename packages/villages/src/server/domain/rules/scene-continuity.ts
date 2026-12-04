@@ -1,5 +1,6 @@
 import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState, VillageVenue } from "../models/world.js";
+import { restoreResidenceRequests } from "./residence-agreement.js";
 import { capturePlaceContext } from "./places.js";
 import { requireSceneZoneId, sceneLayoutVenue } from "./scene-layout.js";
 import { contactNeighbors, contactPosition } from "./venue-contact.js";
@@ -155,10 +156,12 @@ export function captureSceneContinuity(state: VillageState, scene: VenueScene, n
 export function sceneContinuityView(current: VillageState, scene: VenueScene): VillageState {
   const context = scene.continuity;
   if (!context || context.seed !== current.seed || scene.villageSeed !== current.seed) return current;
-  return {
+  const view = {
     ...current,
     ...cloneSceneFacts(context.facts),
     playerIdentityRepair: context.facts.playerIdentityRepair,
     visitors: context.facts.visitors ?? [],
   };
+  restoreResidenceRequests(view);
+  return view;
 }

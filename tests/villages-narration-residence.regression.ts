@@ -93,6 +93,7 @@ function fixture() {
 await runCase("narration-residence/request", () => {
   const f = fixture(),
     turn = f.prepare({ type: "residence.request", by: "b", venue: "home" });
+  f.home.zones!.find((zone) => zone.id === "common")!.description += " Fixed a spelling error.";
   assert.equal(turn.accept().held, false);
   const move = f.state.residences.find((move) => move.characterId === "b")!;
   assert.equal(move.status, "pending");
@@ -103,10 +104,9 @@ await runCase("narration-residence/request", () => {
 await runCase("narration-residence/decisions", () => {
   const f = fixture();
   f.pending();
-  assert.equal(
-    f.prepare({ type: "residence.decide", by: "a", person: "b", venue: "home", approved: true }, "a").accept().held,
-    false,
-  );
+  const decision = f.prepare({ type: "residence.decide", by: "a", person: "b", venue: "home", approved: true }, "a");
+  f.home.zones!.find((zone) => zone.id === "common")!.description += " Another spelling correction.";
+  assert.equal(decision.accept().held, false);
   const move = f.state.residences.find((move) => move.characterId === "b")!;
   assert.equal(move.status, "moving");
   assert.equal(Date.parse(move.completesAt!) - Date.parse(at), 86_400_000);
@@ -137,12 +137,13 @@ await runCase("narration-residence/authority", () => {
   }
 });
 await runCase("narration-residence/stale", () => {
-  for (const kind of ["request", "household", "ban"]) {
+  for (const kind of ["request", "household", "bedroom access", "ban"]) {
     const f = fixture();
     f.pending();
     const turn = f.prepare({ type: "residence.decide", by: "a", person: "b", venue: "home", approved: true }, "a");
     if (kind === "request") f.state.residences[0].agreement!.requestId = "replacement-request";
     if (kind === "household") f.home.residentIds!.push("new-housemate");
+    if (kind === "bedroom access") f.home.zones!.find((z) => z.id === "common")!.access!.accompanied = true;
     if (kind === "ban")
       f.home.access!.bans.push({
         id: "ban",
@@ -265,7 +266,7 @@ await runCase("narration-residence/player-review", async () => {
     f.home.access!.managerIds = ["player"];
     f.pending();
     const move = f.state.residences[0],
-      scope = move.agreement!.scope;
+      scope = move.agreement!.requestId;
     const service = createResidences({
       mutateVillageState: async (update) => {
         const next = structuredClone(f.state);

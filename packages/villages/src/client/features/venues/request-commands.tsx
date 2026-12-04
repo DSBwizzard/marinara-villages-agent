@@ -34,7 +34,7 @@ export function useHousingRequestCommands(ports: {
   );
   const decideResidenceMove = useCallback(
     async (
-      entry: { characterId: string; proposedVenueId: string; agreement?: { scope: string; sleepZoneId: string } },
+      entry: { characterId: string; proposedVenueId: string; agreement?: { requestId: string; sleepZoneId: string } },
       approved: boolean | "review",
     ) => {
       const claim = lifetime.begin();
@@ -48,7 +48,7 @@ export function useHousingRequestCommands(ports: {
             method: "POST",
             body: JSON.stringify({
               characterId: entry.characterId,
-              expectedScope: entry.agreement?.scope,
+              expectedRequestId: entry.agreement?.requestId,
               venueId: entry.proposedVenueId,
               privateZoneId: entry.agreement?.sleepZoneId,
             }),

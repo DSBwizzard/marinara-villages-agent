@@ -896,7 +896,7 @@ export type VillageSnapshot = ClientVisibleSnapshot<{
       })
     | null;
   village: VillageMomentView;
-  residences: VillageResidence[];
+  residences: import("../../../shared/contracts/village.js").VillageSnapshot["residences"];
   /** Newest first, so the window on the map opens on what just happened. */
   villagers: VillageVillagerView[];
   visitors?: import("../../../shared/contracts/village.js").VillageVisitorView[];

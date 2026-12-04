@@ -42,6 +42,7 @@ await withBrowser(browser, async () => {
         name: "Cafe",
         residentIds: ["a", "b"],
 
+        spaces: [{ id: "loft", name: "Loft", description: "A quiet loft", image: null }],
         destinations: { a: { sleep: "bed" }, b: { sleep: "bed" } },
         privateSpaces: [{ id: "bed", ownerId: "a", name: "Bedroom", description: "Two beds", image: null }],
         occupancy: { playerHome: false, residentCharacterId: null, homeKind: null },
@@ -86,9 +87,11 @@ await withBrowser(browser, async () => {
     await expect(profile.getByRole("button", { name: "← Residents", exact: true })).toHaveCount(1);
     await expect(profile.getByLabel("Room assignment", { exact: true })).toHaveCount(0);
     await expect(profile.getByRole("link")).toHaveCount(0);
+    await expect(profile.getByRole("button", { name: "Propose changes", exact: true })).toBeDisabled();
+    await profile.getByLabel("Sleeps in", { exact: true }).selectOption("loft");
     await profile.getByRole("button", { name: "Propose changes", exact: true }).click();
     await expect.poll(() => posts.length).toBe(1);
-    assert.deepEqual(posts[0].request().postDataJSON(), { characterId: "b", venueId: "cafe", privateZoneId: "bed" });
+    assert.deepEqual(posts[0].request().postDataJSON(), { characterId: "b", venueId: "cafe", privateZoneId: "loft" });
     const newer = structuredClone(seed);
     newer.settings.venues[0].accessView.revision += 1;
     newer.village.name = "Newer";
@@ -100,10 +103,24 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: /^Home/ }).click();
     await expect(page.getByRole("button", { name: "← Assignments", exact: true })).toHaveCount(1);
     await expect(page.getByLabel("Sleeps in", { exact: true })).toHaveValue("bed");
+    await expect(page.getByRole("button", { name: "Propose changes", exact: true })).toBeDisabled();
+    await page.getByLabel("Sleeps in", { exact: true }).selectOption("loft");
     await page.getByRole("button", { name: "Propose changes", exact: true }).click();
     await expect.poll(() => posts.length).toBe(2);
     await fulfill(posts[1], { json: newer });
     await expect(page.getByRole("button", { name: /^Home/ })).toBeVisible();
+    const privateHome = structuredClone(newer);
+    delete privateHome.settings.venues[0].destinations.b;
+    await page.evaluate((value) => window.arrangements.update(value), privateHome);
+    await page.getByRole("button", { name: /^Home/ }).click();
+    for (const room of ["bed", "loft"]) {
+      await page.getByLabel("Sleeps in", { exact: true }).selectOption(room);
+      await expect(page.getByRole("button", { name: "Propose changes", exact: true })).toBeDisabled();
+      await expect(
+        page.getByText("You can propose a room change here once you know where this resident sleeps."),
+      ).toBeVisible();
+    }
+    assert.equal(posts.length, 2);
     assert.deepEqual(errors, []);
     await context.close();
   }

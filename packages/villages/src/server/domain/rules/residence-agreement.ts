@@ -1,6 +1,7 @@
+import { memoryHash } from "./memory-integrity.js";
 import { MAX_VILLAGERS } from "./village-limits.js";
 import { createHash } from "node:crypto";
-import type { VillageResidence, VillageState, VillageVenue } from "../models/world.js";
+import type { VillageResidence, VillageState, VillageVenue, VillageVenueZone } from "../models/world.js";
 import { conflict, badGateway } from "./errors.js";
 import { venueResidentIds, venueSleepers } from "./venue-model.js";
 import { venueManagers, zoneManagers } from "./venue-access.js";
@@ -61,6 +62,89 @@ export function readResidenceAgreement(value: unknown): NonNullable<VillageResid
   return structuredClone(value) as NonNullable<VillageResidence["agreement"]>;
 }
 
+function residenceScope(
+  state: VillageState,
+  venue: VillageVenue,
+  actor: string,
+  sleep: VillageVenueZone,
+  requestId: string,
+  roomTerm: string | { kind: VillageVenueZone["kind"] } = { kind: sleep.kind },
+) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        requestId,
+        actor,
+        venue.id,
+        householdIds(venue),
+        sleep.id,
+        venueSleepers(venue, sleep.id),
+        state.venues
+          .filter((row) => membersOfVenue(row, actor))
+          .map((row) => [row.id, row.destinations?.[actor]?.sleep]),
+        sleep.ownerId ?? null,
+        roomTerm,
+        sleep.access,
+        [...venueManagers(venue), ...zoneManagers(venue, sleep)].sort(),
+        venue.access?.bans.filter(
+          (ban) => ban.active && ban.visitorId === actor && (!ban.zoneId || ban.zoneId === sleep.id),
+        ),
+      ]),
+    )
+    .digest("hex");
+}
+
+export function matchesResidenceScope(state: VillageState, move: VillageResidence, expected: string) {
+  const a = move.agreement;
+  if (!a) return false;
+  if (a.scope === expected) return true;
+  const venue = state.venues.find((v) => v.id === move.proposedVenueId);
+  const room = venue && venueZones(venue).find((z) => z.id === a.sleepZoneId);
+  return (
+    !!venue &&
+    !!room &&
+    residenceScope(state, venue, move.characterId, room, a.requestId) === a.scope &&
+    residenceScope(state, venue, move.characterId, room, a.requestId, room.description) === expected
+  );
+}
+
+/** A previously captured answer must still identify the same request, terms and approvals. */
+export function matchesResidenceCapture(
+  state: VillageState,
+  move: VillageResidence,
+  admitted: { scope: string; fingerprint: string },
+) {
+  if (!move.agreement || !matchesResidenceScope(state, move, admitted.scope)) return false;
+  return memoryHash({ ...move, agreement: { ...move.agreement, scope: admitted.scope } }) === admitted.fingerprint;
+}
+
+/** The assignment in the Venue owns residence. A proposal may already have been fulfilled. */
+export function restoreResidenceRequests(state: VillageState) {
+  state.residences = state.residences.map((move) => {
+    const agreement = move.agreement;
+    if (!agreement || move.status === "current") return move;
+    const venue = state.venues.find((v) => v.id === move.proposedVenueId);
+    const room = venue && venueZones(venue).find((z) => z.id === agreement.sleepZoneId);
+    if (!venue || !room) return move;
+    if (venueSleepers(venue, room.id).includes(move.characterId))
+      return {
+        characterId: move.characterId,
+        venueId: venue.id,
+        status: "current",
+        proposedVenueId: "",
+        requestedAt: move.requestedAt,
+      };
+    // Preserve previously signed terms only when the old description-inclusive signature still verifies.
+    const scope = residenceScope(state, venue, move.characterId, room, agreement.requestId);
+    if (
+      scope !== agreement.scope &&
+      residenceScope(state, venue, move.characterId, room, agreement.requestId, room.description) === agreement.scope
+    )
+      agreement.scope = scope;
+    return move;
+  });
+}
+
 export function captureResidenceAgreement(
   state: VillageState,
   venue: VillageVenue,
@@ -81,28 +165,7 @@ export function captureResidenceAgreement(
   const members = householdIds(venue);
   if (!accessibleSleepingRoute(state, venue, actor, sleep.id, new ZonedDate(at, state.timeZone || "UTC")))
     throw conflict("No accessible route connects Entrance to this sleeping Zone.");
-  const scope = createHash("sha256")
-    .update(
-      JSON.stringify([
-        requestId,
-        actor,
-        venue.id,
-        members,
-        sleep.id,
-        venueSleepers(venue, sleep.id),
-        state.venues
-          .filter((row) => membersOfVenue(row, actor))
-          .map((row) => [row.id, row.destinations?.[actor]?.sleep]),
-        sleep.ownerId ?? null,
-        sleep.description,
-        sleep.access,
-        [...venueManagers(venue), ...zoneManagers(venue, sleep)].sort(),
-        venue.access?.bans.filter(
-          (ban) => ban.active && ban.visitorId === actor && (!ban.zoneId || ban.zoneId === sleep.id),
-        ),
-      ]),
-    )
-    .digest("hex");
+  const scope = residenceScope(state, venue, actor, sleep, requestId);
   return {
     requestId,
     scope,

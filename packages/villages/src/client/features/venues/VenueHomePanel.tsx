@@ -34,9 +34,13 @@ export function VenueHomePanel({
   );
   const target = venues.find((row) => row.id === targetId);
   const zones = target?.zones?.filter((row) => row.kind !== "exterior") ?? [];
+  const livesHere = person === "player" ? target?.occupancy.playerHome : target?.residentIds?.includes(person);
+  const knownRoom = target?.destinations?.[person]?.sleep;
+  const privateRoom = controller.snapshot.isFounded && person !== "player" && livesHere && !knownRoom;
+  const alreadyAssigned = livesHere && !!sleep && knownRoom === sleep;
   const send = useArrangementRequest(controller, person, targetId);
   const save = async () => {
-    if (busy || !target || !sleep) return;
+    if (busy || !target || !sleep || privateRoom || alreadyAssigned) return;
     setBusy(true);
     setError("");
     try {
@@ -75,6 +79,7 @@ export function VenueHomePanel({
           onZone={setSleep}
         />
         {error && <ErrorNotice action="venue" message={error} />}
+        {privateRoom && <p>You can propose a room change here once you know where this resident sleeps.</p>}
         <div className="villages-manage-actions">
           <button type="button" onClick={onBack}>
             Cancel
@@ -82,7 +87,7 @@ export function VenueHomePanel({
           <button
             type="button"
             className="villages-manage-primary"
-            disabled={!target || !zones.some((row) => row.id === sleep)}
+            disabled={!target || privateRoom || alreadyAssigned || !zones.some((row) => row.id === sleep)}
             onClick={() => void save()}
           >
             Propose changes

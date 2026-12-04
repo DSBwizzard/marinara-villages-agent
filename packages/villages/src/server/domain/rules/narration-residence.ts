@@ -9,10 +9,10 @@ import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { venueZones, zoneClosed } from "./venue-zones.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { requestResidenceMove, decideResidenceMove } from "./residence-move.js";
-import { householdIds } from "./residence-agreement.js";
+import { assertResidenceAgreement, householdIds, matchesResidenceCapture } from "./residence-agreement.js";
 
 /** Native requests and availability only; remote room contents never enter the prompt. */
-export function narrationResidenceContext(state: VillageState, actors: string[]) {
+export function narrationResidenceContext(state: VillageState, actors: string[], at: string) {
   return {
     homes: state.venues
       .filter((venue) =>
@@ -26,7 +26,18 @@ export function narrationResidenceContext(state: VillageState, actors: string[])
         sleepZones: venueZones(venue)
           .filter((zone) => zone.kind !== "exterior" && zone.kind !== "personal" && !zoneClosed(zone))
           .map((zone) => ({ id: zone.id, name: zone.name, kind: zone.kind, managerIds: zone.access?.managerIds })),
-        fingerprint: memoryHash([venue, state.residences.filter((move) => move.proposedVenueId === venue.id)]),
+        fingerprint: memoryHash([
+          householdIds(venue).map((id) => [id, venue.destinations?.[id]?.sleep]),
+          venueManagers(venue),
+          venue.access?.bans,
+          venue.access?.permissions,
+          venue.access?.exceptions,
+          venue.access?.visitorHours,
+          venue.access?.work,
+          venue.access?.visitDenials,
+          venue.workerIds,
+          venueZones(venue).map((z) => [z.id, z.kind, z.ownerId, z.connectedTo, z.closed, zoneClosed(z), z.access]),
+        ]),
       })),
     requests: state.residences
       .filter(
@@ -35,6 +46,16 @@ export function narrationResidenceContext(state: VillageState, actors: string[])
           ["pending", "moving"].includes(move.status) &&
           (actors.includes(move.characterId) || move.agreement.requiredIds.some((id) => actors.includes(id))),
       )
+      .filter((move) => {
+        if (move.status === "moving") return true;
+        if (move.holdReason) return false;
+        try {
+          assertResidenceAgreement(state, move, false, at);
+          return true;
+        } catch {
+          return false;
+        }
+      })
       .map((move) => ({
         person: move.characterId,
         venue: move.proposedVenueId,
@@ -161,13 +182,19 @@ export function applyNarrationResidence(
     current = narrationResidenceContext(
       before,
       readset.source.actors.map((actor) => actor.id),
+      at,
     );
+  function matchesHome(home: (typeof snapshot.homes)[number]) {
+    if (home.fingerprint === current.homes.find((row) => row.id === home.id)?.fingerprint) return true;
+    const venue = before.venues.find((v) => v.id === home.id);
+    return (
+      !!venue &&
+      home.fingerprint === memoryHash([venue, before.residences.filter((row) => row.proposedVenueId === home.id)])
+    );
+  }
   if (command.type === "residence.request") {
     const home = snapshot.homes.find((home) => home.id === command.venue);
-    memoryRequire(
-      home && home.fingerprint === current.homes.find((row) => row.id === home.id)?.fingerprint,
-      "the supplied Residence availability changed",
-    );
+    memoryRequire(home && matchesHome(home), "the supplied Residence availability changed");
     requestResidenceMove(
       state,
       command.by,
@@ -179,12 +206,15 @@ export function applyNarrationResidence(
     );
   } else {
     let move = snapshot.requests.find((move) => move.person === command.person && move.venue === command.venue);
-    if (move)
+    if (move) {
+      const live = before.residences.find(
+        (row) => row.characterId === command.person && row.proposedVenueId === command.venue,
+      );
       memoryRequire(
-        move.sleepZone && move.fingerprint === current.requests.find((row) => row.person === move!.person)?.fingerprint,
+        move.sleepZone && live && matchesResidenceCapture(before, live, move),
         "the exact current move request was not supplied",
       );
-    else {
+    } else {
       const pending = state.residences.find(
         (row) => row.characterId === command.person && row.proposedVenueId === command.venue,
       );
@@ -200,7 +230,7 @@ export function applyNarrationResidence(
         request &&
           pending?.agreement &&
           home &&
-          home.fingerprint === current.homes.find((row) => row.id === home.id)?.fingerprint &&
+          matchesHome(home) &&
           home.sleepZones.length === 1 &&
           home.sleepZones[0].id === pending.agreement.sleepZoneId,
         "a same-response agreement needs the earlier witnessed request and its supplied exact shared-home terms",
@@ -208,6 +238,7 @@ export function applyNarrationResidence(
       move = narrationResidenceContext(
         state,
         readset.source.actors.map((actor) => actor.id),
+        at,
       ).requests.find((move) => move.person === command.person);
     }
     memoryRequire(move, "the exact current move request is unavailable");

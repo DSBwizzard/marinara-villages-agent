@@ -1,4 +1,7 @@
-import { residenceProposal } from "../packages/villages/src/server/domain/rules/residence-agreement.js";
+import {
+  residenceProposal,
+  restoreResidenceRequests,
+} from "../packages/villages/src/server/domain/rules/residence-agreement.js";
 import { decideResidenceMove } from "../packages/villages/src/server/domain/rules/residence-move.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import assert from "node:assert/strict";
@@ -124,11 +127,23 @@ await a.service.completeVillageResidence("same", false, after);
 assert.equal(a.state.residences[0]!.status, "current");
 assert.deepEqual(a.state.venues[0]!.residentIds, ["same"]);
 assert.equal(a.snapshots.at(-1), after, "The final snapshot retains the caller's clock.");
+const home = a.state.venues[0]!;
+const previousAssignment = home.destinations!.same.sleep!;
+const currentZone = home.zones!.find((zone) => zone.id === previousAssignment)!;
+home.zones!.push({ ...structuredClone(currentZone), id: "loft", name: "Loft" });
+currentZone.connectedTo = [...(currentZone.connectedTo ?? []), "loft"];
+home.zones!.at(-1)!.connectedTo = [currentZone.id];
+await a.service.proposeVillageResidence("same", home.id, "player", "", "loft");
+const loftRequest = structuredClone(a.state.residences[0]);
+restoreResidenceRequests(a.state);
+assert.deepEqual(a.state.residences[0], loftRequest, "A different room in the same home still needs consent.");
+await assert.rejects(a.service.proposeVillageResidence("same", home.id, "player", "", previousAssignment));
+assert.deepEqual(a.state.residences[0], loftRequest, "An unchanged assignment cannot replace a genuine offer.");
 
 const changed = fixture("CAS");
 const recordedDecision = fixture("Recorded decision");
 await recordedDecision.service.proposeVillageResidence("same", "destination");
-const reviewed = recordedDecision.state.residences[0]!.agreement!.scope;
+const reviewed = recordedDecision.state.residences[0]!.agreement!.requestId;
 await recordedDecision.service.decideVillageResidence("same", false, reviewed);
 await recordedDecision.service.proposeVillageResidence("same", "destination");
 const recordedMove = structuredClone(recordedDecision.state.residences);

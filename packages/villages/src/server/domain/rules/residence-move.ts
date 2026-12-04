@@ -6,7 +6,7 @@ import { keepAgendaPlaces } from "./resident-agenda.js";
 import { personalDestinationSpace } from "./venue-authoring.js";
 import { venueResidentIds, venueSleepers } from "./venue-model.js";
 import { venueZones } from "./venue-zones.js";
-import { assertResidenceAgreement, residenceProposal } from "./residence-agreement.js";
+import { assertResidenceAgreement, matchesResidenceScope, residenceProposal } from "./residence-agreement.js";
 import { initializeVenueAccess } from "./venue-access.js";
 
 /** Pure atomic occupancy transition shared by clock catch-up and resident development. */
@@ -201,6 +201,8 @@ export function requestResidenceMove(
     privateZoneId,
     requestId,
   );
+  if (venueSleepers(destination, next.agreement!.sleepZoneId).includes(characterId))
+    throw conflict("This is already the person's home and sleeping Zone.");
   const index = state.residences.findIndex((residence) => residence.characterId === characterId);
   if (index < 0) state.residences.push(next);
   else state.residences[index] = next;
@@ -240,7 +242,7 @@ export function decideResidenceMove(
   ];
   if (!allowed.includes(approver))
     throw conflict("Only the incoming person, housemates and destination managers may decide this move.");
-  if (!expectedScope || expectedScope !== residence.agreement?.scope)
+  if (!expectedScope || !matchesResidenceScope(state, residence, expectedScope))
     throw conflict("This decision does not match the reviewed move. Review the current request.");
   if (!approved) {
     if (actor === "villager") residence.villagerDecision = "denied";

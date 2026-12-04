@@ -273,7 +273,7 @@ async function housing() {
   await service.proposeVillageResidence("c", target.id);
   let move = state.residences.find((row) => row.characterId === "c")!;
   const oldScope = move.agreement!.scope;
-  await service.decideVillageResidence("c", false, oldScope);
+  await service.decideVillageResidence("c", false, move.agreement!.requestId);
   await service.proposeVillageResidence("c", target.id);
   move = state.residences.find((row) => row.characterId === "c")!;
   const scope = move.agreement!.scope;

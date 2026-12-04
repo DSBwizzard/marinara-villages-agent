@@ -832,7 +832,7 @@ export function narrationContinuityContext(
       .filter(({ text }) => text.length <= 4000)
       .slice(-6),
     access: narrationAccessScopes(captured, ["player", ...writerIds], scene.placeId),
-    residence: narrationResidenceContext(captured, ["player", ...writerIds]),
+    residence: narrationResidenceContext(captured, ["player", ...writerIds], at),
     places: narrationPlaceContext(captured, ["player", ...writerIds]),
     protections,
     roomReferences: readOnlyRoomContext(state, roomReferences),

@@ -100,7 +100,9 @@ await withBrowser(browser, async () => {
   for (const width of [1366, 390]) {
     const home = await mount(false, width, {
       cleanName: true,
-      prepareSeed(seed) {},
+      prepareSeed(seed) {
+        seed.settings.venues[0].destinations = { mara: { sleep: "zone / other" } };
+      },
     });
     await home.page.getByRole("button", { name: "Assignments", exact: true }).click();
     await home.page.getByRole("button", { name: /^Residents/ }).click();

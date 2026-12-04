@@ -5,7 +5,7 @@ import type { VillageState } from "../models/world.js";
 import { asRecord } from "./coerce.js";
 import { continuityActor, supportsMutualOffer } from "./continuity-actors.js";
 import { memoryHash } from "./memory-integrity.js";
-import { assertResidenceAgreement } from "./residence-agreement.js";
+import { assertResidenceAgreement, matchesResidenceCapture } from "./residence-agreement.js";
 
 type Offer = {
   kind: "offer" | "appointment";
@@ -182,7 +182,7 @@ export function currentSceneProposal(state: VillageState, readset: NarrationRead
     const admitted = readset.residence.requests.find(
       (row) => row.person === proposal.person && row.venue === proposal.venue,
     );
-    if (!move || !admitted || memoryHash(move) !== admitted.fingerprint) return false;
+    if (!move || !admitted || !matchesResidenceCapture(state, move, admitted)) return false;
     try {
       assertResidenceAgreement(state, move, false, readset.capturedAt);
       return true;
