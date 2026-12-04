@@ -1,5 +1,6 @@
+import type { ContinuityVersion } from "../models/continuity-model.js";
 import type { AcceptedEpisode } from "../models/episode-model.js";
-import { continuityHolderKey } from "./continuity.js";
+import { continuityHolderKey, continuitySourceUnit } from "./continuity.js";
 import { positionedEpisodeLines } from "./episode-sources.js";
 import type { gmEpisodeView } from "./episodes.js";
 import type { RecallPriority } from "./recall-priority.js";
@@ -62,6 +63,40 @@ export function witnessedMoment(
   // An earlier meeting supplies context on its own. A topical excerpt needs its own relevance score.
   if (!best || (!zoneId && best.score <= 0)) return;
   return { ...view, segments: best.moment.segments, groundedInput: best.moment.groundedInput, letters: [] };
+}
+
+/** Automatic callbacks leave appointment terms to the calendar. Topical recall uses the original witness view. */
+export function incidentalHistory<T extends { episode: AcceptedEpisode; view: ProjectedHistory }>(
+  candidates: T[],
+  versions: readonly ContinuityVersion[],
+) {
+  const appointmentUnits = new Map<string, Set<string>>();
+  for (const version of versions) {
+    if (version.agenda?.kind !== "offer") continue;
+    for (const source of version.sources) {
+      if (source.kind !== "speech" || (source.act !== "offer" && source.act !== "accept")) continue;
+      const units = appointmentUnits.get(source.episodeId) ?? new Set<string>();
+      units.add(source.unitId === "input" ? continuitySourceUnit(source) : source.unitId);
+      appointmentUnits.set(source.episodeId, units);
+    }
+  }
+  return candidates.map((row) => {
+    const units = appointmentUnits.get(row.episode.id);
+    if (!units) return row;
+    const inputs = new Set(
+      row.episode.grounding
+        .filter((source) => source.unitId === "input" && units.has(continuitySourceUnit(source)))
+        .map((source) => source.id),
+    );
+    return {
+      ...row,
+      view: {
+        ...row.view,
+        segments: row.view.segments.filter((line) => !units.has(line.id)),
+        groundedInput: row.view.groundedInput.filter((input) => !inputs.has(input.id)),
+      },
+    };
+  });
 }
 
 export function lastSharedEncounter(

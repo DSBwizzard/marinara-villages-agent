@@ -447,7 +447,7 @@ export function narrationContinuityContext(
       ? []
       : [
           ...(history.recallCandidates ?? []),
-          ...(sharedRecall.some((view) => transcriptIds.has(view.id)) ? [] : sharedRecall),
+          ...(sharedRecall.some((view) => transcriptIds.has(view.id)) ? [] : (history.incidentalSharedRecall ?? [])),
         ];
   const recallCandidates = [...new Set([...bookedRecall, ...conversationalRecall])];
   const requiredKey = (target: ContinuityTarget, holderKey: string) =>

@@ -15,7 +15,7 @@ import {
 import { episodeSpeechEvidence, episodeContextActors, episodeContextRooms } from "./episode-sources.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import type { RecallPriority } from "./recall-priority.js";
-import { lastSharedEncounter } from "./shared-encounter-recall.js";
+import { incidentalHistory, lastSharedEncounter } from "./shared-encounter-recall.js";
 import { assertMailHistory, episodeMailEvidence } from "./mail-evidence.js";
 
 export const emptyEpisodes = (): EpisodeCollection => ({ format: 1, revision: 0, records: [] });
@@ -502,9 +502,14 @@ export function selectEpisodeHistory(
           ),
       );
 
+    const incidental = incidentalHistory(candidates, continuity.versions);
     return {
+      incidentalSharedRecall: incidental
+        .toReversed()
+        .filter(sharedWords)
+        .map((row) => row.view),
       encounterRecall: present?.ids.length
-        ? lastSharedEncounter(candidates, { sceneId, ...present }, holderKeys, recall)
+        ? lastSharedEncounter(incidental, { sceneId, ...present }, holderKeys, recall)
         : [],
       partial: sceneWindow.length < candidates.length,
       omitted: candidates.length - sceneWindow.length,
