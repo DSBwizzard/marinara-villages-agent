@@ -1321,7 +1321,11 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       assert(reminder.includes("heard the player's submitted speech before any arrival: " + JSON.stringify(["mara"])));
       return {
         content:
-          (established ? "[enter 1]: " : "[enter 1] ") + arrival + '\n[mara]: {"words":"Is the weather holding?"}',
+          (established ? "[Mara] [ENTER   1]: " : "[enter 1] ") +
+          arrival +
+          (established
+            ? '\n\n{\n"words":"Is the weather holding?"\n}'
+            : '\n[mara]: {"words":"Is the weather holding?"}'),
         finishReason: "stop",
       };
     };
@@ -1347,6 +1351,8 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         [["mara", "common", "back-room"]],
       );
       assert.equal(ep.segments[0]!.content, arrival);
+      assert.equal(ep.segments[1]!.speakerId, "mara");
+      if (established) assert.equal(ep.segments[1]!.readingBeat, ep.segments[0]!.readingBeat);
       assert(ep.segments[1]!.heardBy.includes("player") && !ep.segments[1]!.viaDoorway);
       const inputEvidence = ep.grounding.find(
         (row) => row.kind === "speech" && row.actorId === "player" && row.excerpt === words,

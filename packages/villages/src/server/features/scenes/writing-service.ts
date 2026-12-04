@@ -1051,7 +1051,7 @@ export function createSceneWriting({
                   arrivalActors
                     .map((id, index) => id + " → [enter " + (index + 1) + "]: <prose describing their crossing>")
                     .join(", ") +
-                  ". They are inside from this beat onward. If they stay on their own side of the doorway, use audible speech or surroundings instead. "
+                  ". They are inside from this beat onward. Their next words object can follow the crossing directly in the same beat. If they stay on their own side of the doorway, use audible speech or surroundings instead. "
                 : "") +
               "Put a numbered decision on the part that expresses it. Write [keep], [command] and [cue] as separate records when needed." +
               (decisionBeats && canOfferAppointment
