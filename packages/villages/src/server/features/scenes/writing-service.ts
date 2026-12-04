@@ -721,7 +721,7 @@ export function createSceneWriting({
           ? 'Entry needs a spoken invitation and "visit":{"option":1,"segment":2,"escort":false}. Use the speaker’s option and dialogue position. A group invite counts if it includes the player. Omit tentative or unmet terms. afterHours means admission despite the schedule. Escort only if offered. Leave movement to the player.'
           : "",
         canInviteForVisit && tagged
-          ? "Use [grant-entry N]: for the listed player's visit, or [grant-entry N escort]: when the speaker accompanies the player. A group invitation must include the player. The grant covers only this Zone. Move still checks the route and any escort. An unmet condition stays ordinary dialogue."
+          ? "Use the supplied speaker and grant header for a visit. Add escort inside the grant brackets when the speaker accompanies the player. A group invitation must include the player. The grant covers only this Zone. Move still checks the route and any escort. An unmet condition stays ordinary dialogue."
           : "",
         residentMovesInReply && hasCrossing && (!tagged || !context.codeRequestedMemory)
           ? tagged
@@ -1063,7 +1063,7 @@ export function createSceneWriting({
                     visitOptions.map((option) => ({
                       ...option,
                       grants: "player permission for this Zone",
-                      header: `[grant-entry ${option.option}]`,
+                      header: `[${speechHeader(option.actorId)}] [grant-entry ${option.option}]`,
                     })),
                   )
                 : "") +
@@ -1076,7 +1076,11 @@ export function createSceneWriting({
                     : "")
                 : "") +
               (followingOptions.length
-                ? '\nFor company use [follow N]: {"words":"<their actual answer>"} in place of the speaker header, or [follow N gesture]: <their visible agreement>. The number belongs on that part, even when someone else speaks afterward. Trespass requires spoken consent. Local company ends at this Venue. Choose a named destination for Venue travel, or multiStop for explicit open-ended company. Following grants no access. Leave the crossing to Move.'
+                ? "\nAttach [follow N] before the colon on the speaker’s ordinary words line, or [follow N gesture] there for their visible gesture. Make the stopping point clear when agreeing to just one crossing." +
+                  (outingVenues.length
+                    ? " Only a speaker with a listed destination or multiStop choice can agree to leave this Venue with the player."
+                    : " Everyone’s company ends at this Venue.") +
+                  " Trespass requires spoken consent. Following grants no access. Move performs the crossing."
                 : "")
             : 'Return "segments" and any "keep" or "commands" in one JSON object.'),
     );

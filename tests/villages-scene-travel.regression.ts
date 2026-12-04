@@ -224,7 +224,7 @@ for (const scenario of [
       if (calls === 1) {
         const prompt = messages.map(({ content }) => content).join("\n");
         assert.match(prompt, /Visit invitations available.*Willow Hotel/);
-        assert.match(prompt, /\[grant-entry N\]/);
+        assert.match(prompt, /\[[^\]]+\] \[grant-entry \d+\]/);
         assert.match(prompt, /\[follow N\]/);
       }
       if (follow) {
@@ -1033,10 +1033,11 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
             : "start following the player within this Venue"),
       )?.[0];
       assert(invited && agreed && invited.option !== agreed);
+      assert(reminder.includes("Attach [follow N] before the colon on the speaker’s ordinary words line"));
       return {
         content: [
           "Narration: The tools rattle softly.",
-          "[grant-entry " + invited.option + "] " + JSON.stringify({ words: "Come into the Workshop." }),
+          "[mara] [grant-entry " + invited.option + "]: " + JSON.stringify({ words: "Come into the Workshop." }),
           ...(!movesAway && !rejectedCrossing
             ? []
             : [
@@ -1047,7 +1048,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
             ? `[follow ${agreed} gesture] ${gestureText}`
             : crossing === "split"
               ? '[!mara]: {"words":"I\'ll come with you."}' + "\n[follow " + agreed + "]"
-              : (crossing === "none" ? "[mara follow " : "[follow ") +
+              : (crossing === "none" ? "[mara] [follow " : "[follow ") +
                 agreed +
                 "]: " +
                 JSON.stringify({ words: "I'll come with you." }),
@@ -1087,6 +1088,13 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
       const world = await repository.readAuthority({ memories: true });
       assert.equal(world.venues[0].access!.permissions.length, 1);
       const episode = world.episodes.records.at(-1)!;
+      if (crossing === "none") {
+        const spoken = episode.segments.filter((line) => line.content === "I'll come with you.");
+        assert.equal(spoken.length, 1);
+        assert(spoken[0].heardBy.includes("player"));
+        const movement = episode.commandReceipts.find((row) => row.kind === "movement-agreement")!;
+        assert.equal(episode.segments[movement.movementAgreement!.segment].id, spoken[0].id);
+      }
       if (gesture) {
         const beat = episode.segments.find((line) => line.content === gestureText)!;
         assert.equal(beat.kind, "narration");
@@ -1126,10 +1134,12 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
       assert.equal(move.json().session.trespassing, undefined);
       assert(move.json().session.activeIds.includes("mara"));
       assert.equal(calls, 1, "One reply settles both actions. Move and replay purchase nothing.");
-      if (crossing === "gesture-scoped") {
+      if (crossing === "gesture-scoped" || crossing === "none") {
         host.model.chatComplete = async (messages) => {
           calls++;
-          const { location } = scenePromptPacket(messages.map((row) => row.content).join("\n"), "location");
+          const prompt = messages.map((row) => row.content).join("\n");
+          if (crossing === "none") assert(prompt.includes("I'll come with you."));
+          const { location } = scenePromptPacket(prompt, "location");
           const traveler = location.residents.find((row: { characterId: string }) => row.characterId === "mara");
           assert.equal(traveler.arrivedWithPlayerFrom.id, "common");
           assert.equal(traveler.zone.id, "workshop");
@@ -1142,6 +1152,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
           url: "/api/villages/rooms/turn",
           payload: {
             ...input,
+            ...sceneChatDraft('"Where is the workbench?"'),
             submissionId: "after-crossing",
             expectedSceneRevision: current.json().session.sceneRevision,
           },
