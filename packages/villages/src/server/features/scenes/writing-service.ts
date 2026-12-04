@@ -91,7 +91,7 @@ import {
   outingRoute,
 } from "../../domain/rules/venue-outing.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
-import { capturedSceneCalendar } from "../../domain/rules/scene-calendar.js";
+import { capturedSceneCalendar, sceneWritingCalendar } from "../../domain/rules/scene-calendar.js";
 import {
   decodeTaggedSceneReply,
   sceneSpeakerDirectory,
@@ -715,7 +715,7 @@ export function createSceneWriting({
           ? ""
           : "Use owner IDs for durable desires and commitments. Mark actual offer, acceptance, or rejection with act on the exact current source.",
         freshReply || taggedReply
-          ? "Use the current calendar and the supplied elapsed time for references to the previous exchange. Leave unobserved time unfilled."
+          ? "Ground the scene in the local time and outdoor light. Use elapsed time for the previous exchange. Leave unobserved time unfilled."
           : "",
         canInviteForVisit && !tagged
           ? 'Entry needs a spoken invitation and "visit":{"option":1,"segment":2,"escort":false}. Use the speaker’s option and dialogue position. A group invite counts if it includes the player. Omit tentative or unmet terms. afterHours means admission despite the schedule. Escort only if offered. Leave movement to the player.'
@@ -872,14 +872,14 @@ export function createSceneWriting({
                 ? 'After narration identify the visible resident: [cue]: {"staging":[{"characterId":"visible-id","expression":"supplied-expression","look":{"target":"player"}}]}. After dialogue, [cue]: {"expression":"supplied-expression"} targets the speaker. Choose from the target’s supplied sprite expressions.'
                 : 'Optional staging inside each segment: "staging":[{"characterId":"speaker-id","expression":"supplied-expression","look":{"target":"player"}}]. Use supplied sprite choices and visible actors; look may also target "villager" with characterId or "direction" with direction "left"|"right". Code owns placement.',
           JSON.stringify({
-            calendar,
+            calendar: sceneWritingCalendar(calendar),
             ...(context.minutesSincePreviousSceneExchange !== undefined
               ? { minutesSincePreviousSceneExchange: context.minutesSincePreviousSceneExchange }
               : {}),
             ...(scene.visitorIntroduction
               ? {
                   founding: {
-                    ...capturedSceneCalendar({ startedAt: village.setupAt }, calendar.timeZone),
+                    ...sceneWritingCalendar(capturedSceneCalendar({ startedAt: village.setupAt }, calendar.timeZone)),
                     elapsedDays: Math.floor((Date.parse(calendar.instant) - Date.parse(village.setupAt)) / 86_400_000),
                   },
                 }
