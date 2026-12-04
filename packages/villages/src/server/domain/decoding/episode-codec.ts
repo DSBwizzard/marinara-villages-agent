@@ -54,6 +54,11 @@ const episode = z
     inputForReplyOnly: z.literal(true).optional(),
     actors: z.array(z.object({ id, incarnation: id, zoneId: id }).strict()).max(32),
     segments: z.array(z.unknown()).max(24),
+    bedroomDisclosures: z
+      .array(z.object({ lineId: id, venueId: id, zoneId: id, homeRevision: id.optional() }).strict())
+      .min(1)
+      .max(24)
+      .optional(),
     grounding: z.array(continuityEvidenceSchema).max(1024),
     continuityVersionIds: ids,
     rejectedEffects: z
@@ -281,6 +286,22 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       receipt.witnesses.every((id) => cast.has(id)) &&
         (receipt.observedBy ?? []).every((id) => receipt.witnesses.includes(id)),
       "native observer was not an admitted witness",
+    );
+  }
+  for (const fact of value.bedroomDisclosures ?? []) {
+    const line = value.segments.find((row) => row.id === fact.lineId);
+    memoryRequire(
+      value.sceneId &&
+        line &&
+        line.kind !== "narration" &&
+        line.kind !== "side" &&
+        line.speakerId !== "player" &&
+        cast.has(line.speakerId) &&
+        !line.contactHidden &&
+        line.heardBy.includes("player") &&
+        !line.soundOnly?.player &&
+        value.bedroomDisclosures!.filter((row) => row.lineId === fact.lineId).length === 1,
+      "bedroom disclosure needs the speaker's witnessed words",
     );
   }
   memoryRequire(cast.size === value.actors.length, "duplicate episode actor");

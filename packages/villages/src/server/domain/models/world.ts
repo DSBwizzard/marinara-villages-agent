@@ -96,6 +96,8 @@ export type VisitorTrip = {
 };
 
 export type VillageVillager = VillageCardCharacter & {
+  /** A known move or Home Repair supersedes bedroom disclosures learned before it. */
+  homeKnowledgeRevision?: string;
   admission: import("../../../shared/helpers/resident-admission.js").ResidentAdmission;
   agendaGeneration?: string;
   /**

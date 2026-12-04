@@ -1,4 +1,8 @@
 import { villageSettings } from "../packages/villages/src/server/domain/rules/world-snapshot.js";
+import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
+import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
+import { knownBedrooms } from "../packages/villages/src/server/domain/rules/bedroom-knowledge.js";
 import assert from "node:assert/strict";
 import {
   defaultVillageState,
@@ -300,5 +304,99 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
   );
   for (const zoneId of ["bed", "other"])
     assert.equal(present.filter((row) => row.id === home.id && row.zoneId === zoneId).length, 3);
+}
+{
+  let host = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world) {
+      const home = world.venues[0];
+      home.occupancy.residentCharacterId = "mara";
+      home.residentIds = ["mara"];
+      home.destinations = { mara: { sleep: "common" } };
+      home.knownSleepDestinations = {};
+    },
+  });
+  const words = "The bench in the Common is my bed. Has been for years.";
+  let calls = 0;
+  const request = async (path: string, payload?: Record<string, unknown>) => {
+    const response = await host.app.inject({
+      method: payload ? "POST" : "GET",
+      url: "/api/villages" + path,
+      ...(payload ? { payload } : {}),
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  };
+  const world = () => createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+  const shown = async () =>
+    (await request("/")).settings.venues.find((v: { id: string }) => v.id === "mill")?.destinations?.mara?.sleep;
+  try {
+    host.model.chatComplete = async (messages) => {
+      calls++;
+      assert(messages.some(({ content }) => content.includes("[bedroom]") && content.includes("Common")));
+      return {
+        content: (calls === 1 ? "[mara]" : "[mara] [bedroom]") + ": " + JSON.stringify({ words }),
+        finishReason: "stop",
+      };
+    };
+    const send = async (submissionId: string) =>
+      request("/rooms/turn", {
+        sessionId: "browser",
+        submissionId,
+        mode: "chat",
+        expectedSceneRevision: (await request("/rooms/active")).session.sceneRevision,
+        ...sceneChatDraft('"Where do you sleep?"'),
+      });
+    await send("unmarked");
+    assert.equal(await shown(), undefined);
+    const spoken = await send("shared");
+    const before = await world();
+    const episode = before.episodes.records.at(-1)!;
+    assert.deepEqual(episode.bedroomDisclosures, [
+      { lineId: episode.segments[0].id, venueId: "mill", zoneId: "common" },
+    ]);
+    assert.equal(await shown(), "common");
+    const privateMove = structuredClone(before);
+    privateMove.venues[0].destinations!.mara.sleep = "other";
+    assert.equal(knownBedrooms(privateMove).get("mara")?.zoneId, "common");
+    privateMove.villagers[0].incarnation += "-replacement";
+    assert.equal(knownBedrooms(privateMove).get("mara"), undefined);
+    const formal = structuredClone(before);
+    formal.villagers[0].homeKnowledgeRevision = "later-approved-move";
+    formal.venues[0].knownSleepDestinations = { mara: "other" };
+    assert.equal(knownBedrooms(formal).get("mara")?.zoneId, "other");
+    await request("/rooms/end", { sessionId: "browser", expectedSceneRevision: host.scene().sceneRevision });
+    const records = host.records;
+    await host.stop();
+    host = await packagedSceneServer({ records, rawCompletion: true });
+    assert.equal(await shown(), "common");
+    const options = await request("/repair/records?topic=world&section=scenes");
+    const record = options.records.find(
+      (row: { summary: string; id: string }) => row.summary === words && row.id.includes(episode.id),
+    );
+    assert(record);
+    const correction = "Mara was describing the innkeeper's bed.";
+    const review = await request("/repair/review", {
+      recordId: record.id,
+      action: "correct",
+      operationId: "bedroom-test-correction",
+      knowers: [],
+      values: { text: correction },
+      expectedRecord: record.token,
+    });
+    await request("/repair/apply", { id: review.id, token: review.token });
+    assert.equal(await shown(), undefined);
+    const history = await request(
+      "/rooms/browser/history?" + new URLSearchParams({ scope: spoken.session.playback.scope }),
+    );
+    assert(
+      history.lines.some(
+        (line: { content: string; correction?: string }) => line.content === words && line.correction === correction,
+      ),
+    );
+    assert.equal(calls, 2);
+  } finally {
+    await host.stop();
+  }
 }
 console.log("Shared bedrooms: consent, access, preservation, knowledge and Founding passed.");
