@@ -653,7 +653,9 @@ export function decodeTaggedSceneReply(
       (reserved === "action" ||
         narration === "!" ||
         speaker?.startsWith("!") ||
-        meta.some((tag) => ["agenda", "appointment", "work", "introduce", "trip"].includes(tag.split(" ", 1)[0])));
+        meta.some((tag) =>
+          ["agenda", "appointment", "work", "introduce", "trip", "bedroom"].includes(tag.split(" ", 1)[0]),
+        ));
     if (
       authoredDecisions &&
       (reserved === "visit" || (reserved === "command" && (control !== reserved || meta.length)))
@@ -1228,7 +1230,16 @@ export function decodeTaggedSceneReply(
           )
             return { value: null, issue: "invalid_action_option" };
           residentTripBeats.push({ venue: option.outingVenue, speaker: speakerId, beat });
-        } else if (tag === "shout" && !beat.delivery) beat.delivery = "shout";
+        } else if (
+          tag === "bedroom" &&
+          meta.length === 1 &&
+          !markedSpeaker &&
+          !choice &&
+          !proposalAnswer &&
+          readset.bedroomChoices?.some((room) => room.actor === speakerId)
+        )
+          beat.shareBedroom = true;
+        else if (tag === "shout" && !beat.delivery) beat.delivery = "shout";
         else if (tag === "aside" && !beat.presentation) beat.presentation = "aside";
         else if (tag === "introduce" && introduction && !beat.introduceName) beat.introduceName = true;
         else if (tag === "appointment" && appointment && !beat.offerAppointment) beat.offerAppointment = true;
@@ -1720,6 +1731,7 @@ export function decodeTaggedSceneReply(
         beat.offerAppointment ||
         beat.compactAppointment ||
         beat.shareAgenda ||
+        beat.shareBedroom ||
         beat.id === MARI_FAREWELL_BEAT ||
         beat.requires.some((id) => !commands.some((command) => command.id === id && command.type === "npc.admit")))
     )

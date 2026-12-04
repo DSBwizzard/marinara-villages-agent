@@ -5,7 +5,7 @@ import { parseSceneObject } from "./scene-json-syntax.js";
 const headerStart = /^(Narration!?|\[[^[\]]+\])((?:\s*\[[^[\]]+\])*)/iu;
 const decisionWord = /^(enter|return|follow|grant-entry|action)\s+(\S.*)$/iu;
 const metaWord =
-  /^(actors|scene|impression|whisper|to|shout|aside|work|appointment|agenda|introduce|remember|farewell|encounter|name)(?:\s+(.+))?$/iu;
+  /^(actors|scene|impression|whisper|to|shout|aside|work|appointment|agenda|bedroom|introduce|remember|farewell|encounter|name)(?:\s+(.+))?$/iu;
 
 export const isSceneQualifier = (value: string) =>
   metaWord.test(value) || decisionWord.test(value) || /^trip\s+[1-9]\d*$/iu.test(value);

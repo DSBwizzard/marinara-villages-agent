@@ -147,6 +147,8 @@ export function applyHomeRepair(
         )
       )
         throw conflict("Choose a sleeping Zone with an accessible route from Entrance.");
+      const resident = state.villagers.find((person) => person.characterId === actor);
+      if (resident) resident.homeKnowledgeRevision = request.operationId;
       for (const venue of state.venues) {
         if (venue.knownSleepDestinations) delete venue.knownSleepDestinations[actor!];
         if (venue.id !== homeId)

@@ -52,6 +52,7 @@ import { findCardCharacter, introductoryVisitorStay, visitorLodging } from "../.
 import { renderPlayerBackgroundContext } from "../../domain/rules/player-background.js";
 import { narrationAccessPrompt } from "../../domain/rules/narration-access.js";
 import { narrationResidencePrompt } from "../../domain/rules/narration-residence.js";
+import { bedroomChoices } from "../../domain/rules/bedroom-knowledge.js";
 import { narrationPlacePrompt } from "../../domain/rules/narration-place.js";
 import {
   NARRATION_ACCESS_COMMANDS,
@@ -587,6 +588,7 @@ export function createSceneWriting({
     const playerZone = location.player.zone;
     const visibleSpeakers = speakers.filter((id) => contactPosition(scene, id) === scene.zoneId);
     const adjacentSpeakers = speakers.filter((id) => neighbors.includes(contactPosition(scene, id)));
+    const bedrooms = tagged && mode === "chat" && !rememberFor ? bedroomChoices(authority, initialListeners) : [];
     const arrivalActors =
       tagged && residentMovesInReply && !context.codeRequestedMemory
         ? movementOptions.destinations
@@ -1046,6 +1048,11 @@ export function createSceneWriting({
                       ". "
                     : "")
                 : "") +
+              (bedrooms.length
+                ? "Private to each speaker: " +
+                  JSON.stringify(bedrooms.map(({ actor, zoneName, venueName }) => [actor, zoneName, venueName])) +
+                  ". Use [bedroom] only on that resident’s own words telling the player this exact sleeping place. "
+                : "") +
               (arrivalActors.length
                 ? "For an actual crossing into the player's Zone, use the resident's listed line: " +
                   arrivalActors
@@ -1158,6 +1165,7 @@ export function createSceneWriting({
         playerNavigation: mode === "leave" ? "conclude" : "explicit",
         ...(residentMovesInReply ? { sceneResidentMovement: true as const } : {}),
         ...(tagged && residentMovesInReply && !context.codeRequestedMemory ? { sceneArrivals: arrivalActors } : {}),
+        ...(bedrooms.length ? { bedroomChoices: bedrooms } : {}),
         ...(pendingProposals.length ? { pendingProposals } : {}),
         ...(fitted.evidenceIds.includes("native-access") ? { visibleAccessZones: localVisitZones } : {}),
         ...(sceneSpeechActions.length ? { sceneSpeechActions } : {}),
