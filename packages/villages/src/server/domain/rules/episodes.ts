@@ -15,6 +15,7 @@ import {
 import { episodeSpeechEvidence, episodeContextActors, episodeContextRooms } from "./episode-sources.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import type { RecallPriority } from "./recall-priority.js";
+import { lastSharedEncounter } from "./shared-encounter-recall.js";
 import { assertMailHistory, episodeMailEvidence } from "./mail-evidence.js";
 
 export const emptyEpisodes = (): EpisodeCollection => ({ format: 1, revision: 0, records: [] });
@@ -412,7 +413,7 @@ export function appendHistoryWithin<T>(rows: readonly T[], budget: number, weigh
   return window;
 }
 
-/** Select complete exchanges locally; omission never means that an earlier event did not happen. */
+/** Select complete exchanges locally; an earlier callback can use a witnessed excerpt. */
 export function selectEpisodeHistory(
   collection: EpisodeCollection,
   continuity: ContinuityCollection,
@@ -421,6 +422,7 @@ export function selectEpisodeHistory(
   bytes: number,
   sceneId?: string,
   recall?: RecallPriority,
+  present?: { zoneId: string; ids: readonly string[] },
 ) {
   memoryRequire(Number.isSafeInteger(bytes) && bytes >= 0, "invalid episode context budget");
   const holderKeys = new Set(holders.map(continuityHolderKey));
@@ -499,7 +501,11 @@ export function selectEpisodeHistory(
             (other) => other.for === "player" && other.id === row.id && other.channel === "words",
           ),
       );
+
     return {
+      encounterRecall: present?.ids.length
+        ? lastSharedEncounter(candidates, { sceneId, ...present }, holderKeys, recall)
+        : [],
       partial: sceneWindow.length < candidates.length,
       omitted: candidates.length - sceneWindow.length,
       bytes: sceneWindow.reduce((total, row) => total + row.bytes, 0),

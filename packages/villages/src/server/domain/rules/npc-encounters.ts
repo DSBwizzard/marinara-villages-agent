@@ -2,7 +2,7 @@ import type { VillageState } from "../models/world.js";
 import type { NpcPage, VillageNpcView } from "../../../shared/contracts/village.js";
 import { actorEpisodeViews } from "./episodes.js";
 import { continuityActor } from "./continuity-actors.js";
-import { witnessedNpcArrivals } from "./episode-sources.js";
+import { positionedEpisodeLines, witnessedNpcArrivals } from "./episode-sources.js";
 import { memoryHash } from "./memory-integrity.js";
 import { npcNameKey } from "./npc-index.js";
 import { DEFAULT_NPC_LABEL } from "./npc-participation.js";
@@ -32,13 +32,7 @@ export function npcEncounterIndex(
         onMeeting?.(id, episode.sceneId, source.unitId);
       }
     }
-    const positions = new Map(episode.actors.map((actor) => [actor.id, actor.zoneId]));
-    for (const [index, raw] of episode.segments.entries()) {
-      for (const receipt of episode.commandReceipts) {
-        if (receipt.movement?.segment === index) positions.set(receipt.movement.actorId, receipt.movement.zoneId);
-        if (receipt.departure?.segment === index) positions.delete(receipt.departure.actorId);
-        if (receipt.admission?.segment === index) positions.set(receipt.targetId, receipt.admission.zoneId);
-      }
+    for (const { line: raw, positions } of positionedEpisodeLines(episode)) {
       if (
         raw.speakerId.startsWith("npc:") &&
         !raw.contactHidden &&
