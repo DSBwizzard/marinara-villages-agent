@@ -1357,6 +1357,51 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         true,
       );
       assert.equal(calls, 1);
+      const bluff = "I saw you put that note in your pocket before I came in.";
+      const followup = async (id: string, text: string) => {
+        const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+        assert.equal(active.statusCode, 200);
+        const next = { ...input, expectedSceneRevision: active.json().session.sceneRevision, ...sceneChatDraft(text) };
+        const res = await host.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms/turn",
+          payload: { ...next, ...sceneResend(null, next, id) },
+        });
+        assert.equal(res.statusCode, 200, res.body);
+      };
+      host.model.chatComplete = async (messages) => {
+        calls++;
+        const prompt = messages.map((m) => m.content).join("\n");
+        const past = prompt
+          .split("\n")
+          .filter((line) => line.startsWith('{"interaction":'))
+          .flatMap((line) => JSON.parse(line).interaction.historyLines);
+        assert.deepEqual(past.find((line) => line.text === arrival)?.zoneCrossing, [
+          { actor: "mara", couldSeePlayerBefore: false, couldSeePlayerAfter: true },
+        ]);
+        if (calls === 2)
+          return {
+            content: [
+              "[mara]: " + JSON.stringify({ words: bluff }),
+              '[keep]: {"for":["player"],"class":"information","text":"Mara watched the note being hidden."}',
+            ].join("\n"),
+            finishReason: "stop",
+          };
+        const claim = past.find((line) => line.text === bluff);
+        assert(claim?.witnessedWords && !claim.zoneCrossing);
+        assert(!prompt.includes("Mara watched the note being hidden."));
+        return { content: '[mara]: {"words":"You can ask me again if you like."}', finishReason: "stop" };
+      };
+      await followup("doorway-bluff", '"What could you see from in there?"');
+      const saved = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+      const claimed = saved.episodes.records.at(-1)!;
+      const notes = saved.continuity.versions.filter((v) => claimed.continuityVersionIds.includes(v.id));
+      assert.deepEqual(
+        notes.map((v) => [v.text, v.sources.map((s) => [s.kind, s.actorId, s.perceptions.map((p) => p.channel)])]),
+        [[bluff, [["speech", "mara", ["words"]]]]],
+      );
+      await followup("recall-doorway-bluff", '"Who told you about the note?"');
+      assert.equal(calls, 3);
     } finally {
       await host.stop();
     }

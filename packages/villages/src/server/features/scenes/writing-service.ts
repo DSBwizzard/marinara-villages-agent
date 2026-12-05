@@ -594,7 +594,7 @@ export function createSceneWriting({
             .map((row) => row.characterId)
         : [];
     const attendanceDirection =
-      "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use current positions for each beat. " +
+      "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use positions at the time of each beat. A resident can bluff. Their words establish what they said. " +
       (!speakers.length && tagged
         ? "No established speaker is present. " +
           (mode === "greet"
