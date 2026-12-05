@@ -10,7 +10,11 @@ import { settleTrespassReaction } from "./scene-trespass.js";
 /** Applied with the saved turn's receipt; a lost acknowledgement reuses this canonical result. */
 export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpisode) {
   const delta = episode.sceneDelta;
-  if (!delta) return recordDoorwayAnswers(scene, episode);
+  if (!delta) {
+    recordDoorwayAnswers(scene, episode);
+    if (scene.trespassReaction) settleTrespassReaction(scene);
+    return;
+  }
   memoryRequire(
     scene.id === episode.sceneId &&
       scene.villageSeed === episode.seed &&
@@ -63,24 +67,7 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
       ];
     }
   }
-  scene.movementAgreements = (scene.movementAgreements ?? []).filter(
-    (row) => (row.following || row.from === scene.zoneId) && contactPosition(scene, row.actorId) === scene.zoneId,
-  );
-  for (const decision of episode.commandReceipts
-    .flatMap((row) => (row.movementAgreement ? [row.movementAgreement] : []))
-    .sort((a, b) => a.segment - b.segment)) {
-    scene.movementAgreements = scene.movementAgreements.filter(
-      (row) => row.actorId !== decision.actorId || (decision.agrees && !!row.following !== !!decision.following),
-    );
-    if (
-      decision.agrees &&
-      decision.from === scene.zoneId &&
-      contactPosition(scene, decision.actorId) === decision.from
-    ) {
-      const { agrees: _agrees, segment: _segment, ...agreement } = decision;
-      scene.movementAgreements.push(agreement);
-    }
-  }
+  scene.movementAgreements = sceneMovementAgreements(scene, episode.commandReceipts);
   if (moves.length) {
     const venue = scene.contactGeneration?.venue ?? findLocation(scene.continuity?.facts, scene.placeId);
     memoryRequire(venue, "accepted movement lost its captured Place");
@@ -111,6 +98,16 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
     scene.movementAgreements = scene.movementAgreements?.filter((row) => row.actorId !== departure.actorId);
     scene.doorwayContacts = scene.doorwayContacts?.filter((row) => row.characterId !== departure.actorId);
   }
+  for (const { outing } of episode.commandReceipts) {
+    if (!outing) continue;
+    const leaving = new Set(outing.actors);
+    scene.departedIds = [...new Set([...(scene.departedIds ?? []), ...leaving])];
+    scene.activeIds = scene.activeIds.filter((id) => !leaving.has(id));
+    scene.accompanying = scene.accompanying?.filter((row) => !leaving.has(row.characterId));
+    scene.actorTrespasses = scene.actorTrespasses?.filter((row) => !leaving.has(row.actorId));
+    scene.movementAgreements = scene.movementAgreements?.filter((row) => !leaving.has(row.actorId));
+    scene.doorwayContacts = scene.doorwayContacts?.filter((row) => !leaving.has(row.characterId));
+  }
   const ended = new Set(delta.contactEndedIds);
   recordDoorwayAnswers(scene, episode);
   scene.doorwayContacts = scene.doorwayContacts?.filter((row) => !ended.has(row.characterId));
@@ -120,7 +117,7 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
     scene.endedAt = episode.acceptedAt;
     scene.endReason = "scene";
   }
-  settleTrespassReaction(scene);
+  settleTrespassReaction(scene, delta.trespassReactionId);
 }
 
 function recordDoorwayAnswers(scene: VenueScene, episode: AcceptedEpisode) {
@@ -155,4 +152,26 @@ export function isDoorwayAnswer(line: VenueLine) {
     !line.contactHidden &&
     line.heardBy.includes("player")
   );
+}
+
+export function sceneMovementAgreements(scene: VenueScene, receipts: AcceptedEpisode["commandReceipts"]) {
+  let agreements = (scene.movementAgreements ?? []).filter(
+    (row) => (row.following || row.from === scene.zoneId) && contactPosition(scene, row.actorId) === scene.zoneId,
+  );
+  for (const decision of receipts
+    .flatMap((row) => (row.movementAgreement ? [row.movementAgreement] : []))
+    .sort((a, b) => a.segment - b.segment)) {
+    agreements = agreements.filter(
+      (row) => row.actorId !== decision.actorId || (decision.agrees && !!row.following !== !!decision.following),
+    );
+    if (
+      decision.agrees &&
+      decision.from === scene.zoneId &&
+      contactPosition(scene, decision.actorId) === decision.from
+    ) {
+      const { agrees: _agrees, segment: _segment, ...agreement } = decision;
+      agreements.push(agreement);
+    }
+  }
+  return agreements;
 }

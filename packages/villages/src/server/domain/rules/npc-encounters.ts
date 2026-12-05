@@ -1,95 +1,36 @@
 import type { VillageState } from "../models/world.js";
 import type { NpcPage, VillageNpcView } from "../../../shared/contracts/village.js";
-import { actorEpisodeView, actorEpisodeViews } from "./episodes.js";
-import type { NpcIdentity } from "../models/places.js";
+import { actorEpisodeViews } from "./episodes.js";
 import { continuityActor } from "./continuity-actors.js";
-import { continuitySourceUnit } from "./continuity.js";
+import { witnessedNpcArrivals } from "./episode-sources.js";
 import { memoryHash } from "./memory-integrity.js";
 import { npcNameKey } from "./npc-index.js";
-import { DEFAULT_NPC_LABEL, playerHeardNpcSpeech, revealsNpcName } from "./npc-participation.js";
+import { DEFAULT_NPC_LABEL } from "./npc-participation.js";
 import { villageWorldScope } from "./village-identity.js";
 import { badRequest, conflict } from "./errors.js";
 
-/** Recover a previously heard introduction when the saved public label still predates it. */
-export function savedNpcNameReveal(state: VillageState, npc: NpcIdentity) {
-  const player = continuityActor(state, "player");
-  if (!player) return undefined;
-  for (const episode of state.episodes.records) {
-    const admission = episode.commandReceipts.find((receipt) => receipt.admission?.npc.id === npc.id)?.admission;
-    const first =
-      admission &&
-      episode.segments.findIndex(
-        (line, index) =>
-          index > admission.segment &&
-          line.speakerId === npc.id &&
-          !line.contactHidden &&
-          line.heardBy.includes("player"),
-      );
-    const lines = episode.segments.filter((line, index) => {
-      if (line.role !== "assistant" || line.speakerId !== npc.id || !playerHeardNpcSpeech(line)) return false;
-      if (episode.explicitNpcIntroduction)
-        return (
-          line.name === npc.name &&
-          episode.commandReceipts.some(
-            ({ id, kind, targetId, text, witnesses }) =>
-              kind === "npc-introduction" &&
-              targetId === npc.id &&
-              text === npc.name &&
-              witnesses.includes("player") &&
-              episode.grounding.some(
-                (source) =>
-                  source.unitId === line.id &&
-                  episode.dependencies?.["native:" + id]?.includes(continuitySourceUnit(source)),
-              ),
-          )
-        );
-      const openingQuote = /^["“]([^"”]+)["”](?:\s|$)/u.exec(line.content.trim())?.[1];
-      return openingQuote?.replace(/[.!]$/u, "") === npc.name || revealsNpcName(line, npc.name, index === first);
-    });
-    if (!lines.length) continue;
-    const view = actorEpisodeView(episode, state.continuity, player, state.episodes);
-    const heard = lines.find((line) =>
-      view?.segments.some(
-        (segment) =>
-          segment.id === line.id &&
-          segment.speakerId === npc.id &&
-          segment.channel === "words" &&
-          segment.text === line.content,
-      ),
-    );
-    if (heard) return { sceneId: episode.sceneId, lineId: heard.id };
-  }
-}
-
 /** Surviving Player encounters gate the authored NPC overview; private Memories remain separate. */
-export function npcEncounterIndex(state: VillageState) {
+export function npcEncounterIndex(
+  state: VillageState,
+  onMeeting?: (characterId: string, sceneId: string, lineId: string) => void,
+) {
   const people = new Map<string, VillageNpcView>();
   for (const { episode, view } of actorEpisodeViews(
     state.episodes,
     state.continuity,
     continuityActor(state, "player")!,
   )) {
-    if (!view) continue;
+    if (!view || !episode.sceneId) continue;
     const met = new Set<string>();
-    for (const receipt of episode.commandReceipts) {
+    for (const { id, source } of witnessedNpcArrivals(episode)) {
       if (
-        receipt.kind === "npc" &&
-        receipt.observedBy?.includes("player") &&
-        episode.grounding.some(
-          (source) =>
-            (episode.dependencies["native:" + receipt.id] ?? []).includes(continuitySourceUnit(source)) &&
-            source.perceptions.some(
-              (perception) =>
-                perception.actorId === "player" &&
-                perception.channel === "sight" &&
-                view.segments.some(
-                  (line) =>
-                    line.id === source.unitId && line.channel === "sight" && line.text.includes(perception.text),
-                ),
-            ),
+        view.segments.some(
+          (line) => line.id === source.unitId && line.channel === "sight" && line.text === source.excerpt,
         )
-      )
-        met.add(receipt.targetId);
+      ) {
+        met.add(id);
+        onMeeting?.(id, episode.sceneId, source.unitId);
+      }
     }
     const positions = new Map(episode.actors.map((actor) => [actor.id, actor.zoneId]));
     for (const [index, raw] of episode.segments.entries()) {
@@ -104,8 +45,10 @@ export function npcEncounterIndex(state: VillageState) {
         positions.has(raw.speakerId) &&
         positions.get(raw.speakerId) === positions.get("player") &&
         view.segments.some((line) => line.id === raw.id && line.speakerId === raw.speakerId && line.channel === "words")
-      )
+      ) {
         met.add(raw.speakerId);
+        onMeeting?.(raw.speakerId, episode.sceneId, raw.id);
+      }
     }
     for (const id of met) {
       const npc = state.worldPlaces.npcs[id];

@@ -153,6 +153,7 @@ export function parsePlaces(
     names.add(venue.name.toLowerCase());
     if (venue.presentation.x === null || venue.presentation.y === null)
       throw badRequest("Place every starting Venue on the map.");
+    if (venue.zones!.length < 2) throw badRequest("Add at least one Zone besides Entrance.");
     if (venue.occupancy.playerHome) playerHomes++;
     for (const id of venue.residentIds!) {
       if (!residents.has(id) || assigned.has(id))

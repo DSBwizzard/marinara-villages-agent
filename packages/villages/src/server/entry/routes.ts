@@ -60,7 +60,6 @@ export async function villagesRoutes(engine: FastifyInstance) {
       path === "/background/catchup/retry" ||
       path === "/connections" ||
       path === "/background/catchup/agendas" ||
-      path === "/repair/catchup/departure" ||
       (path === "/rooms/end" && !asRecord(body).retryOfAttemptId && !asRecord(body).abandonOperationId) ||
       (path === "/reconcile" && asRecord(body).forceStory !== true)
     )
@@ -127,7 +126,7 @@ export async function villagesRoutes(engine: FastifyInstance) {
       "post /memories/:id/forget",
       "post /memories/:id/correct",
     ],
-    ["post /rooms/retry"],
+    [],
   );
   registerRelationshipRoutes(surface);
   registerSpriteManagerRoutes(surface);

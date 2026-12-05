@@ -184,6 +184,7 @@ export function compactSceneExchange(
   sources: Record<string, ContinuityEvidence>,
   exchangeNumber: number,
   transcript: boolean,
+  capturedLines: AcceptedEpisode["segments"],
 ) {
   const visible: Record<string, ContinuityEvidence> = {};
   const citation = (ref: string) => {
@@ -191,7 +192,22 @@ export function compactSceneExchange(
     visible[ref] = source;
     return source.act ? [ref, source.act] : ref;
   };
-  const segmentsWithAudience = segments.map(({ id: _id, perceivedBy, projections, ...segment }) => {
+  const captured = new Map(capturedLines.map((line) => [line.id, line]));
+  const speakerLabels = new Map<string, string>();
+  const segmentsWithAudience = segments.map(({ id, perceivedBy, projections, ...segment }) => {
+    // Use only the historical caption the player saw for these words. A private identity or an offstage sound has no caption here.
+    const line = captured.get(id);
+    const caption =
+      perceivedBy.player?.channel === "words" &&
+      line?.role === "assistant" &&
+      line.kind !== "narration" &&
+      !line.contactHidden &&
+      line.heardBy.includes("player") &&
+      line.speakerId === segment.speakerId
+        ? line.name
+        : undefined;
+    const playerTranscriptLabel = caption && speakerLabels.get(segment.speakerId) !== caption ? caption : undefined;
+    if (playerTranscriptLabel) speakerLabels.set(segment.speakerId, playerTranscriptLabel);
     const audiences = Object.entries(perceivedBy);
     const words = audiences.map(([actor, { channel, source }]) => {
       const ref = source.length === 1 && channel === "words" ? source[0].ref : undefined;
@@ -211,7 +227,7 @@ export function compactSceneExchange(
     const shared = first && words.every((row) => row?.identity === first.identity);
     if (shared) visible[first.ref] = { ...first.evidence, perceptions: words.flatMap((row) => row!.perceptions) };
     return {
-      segment,
+      segment: { ...segment, ...(playerTranscriptLabel ? { playerTranscriptLabel } : {}) },
       shared: shared ? { actors: words.map((row) => row!.actor), ref: first.ref, act: first.evidence.act } : undefined,
       audiences,
       projections,

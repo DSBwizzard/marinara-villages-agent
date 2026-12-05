@@ -588,7 +588,6 @@ export function createStartingTies(ports: StartingTiesPorts) {
         responseFormat: { type: "json_object" },
         debugMode: false,
         temperature: 0.1,
-        reasoningEffort: "none",
         usagePurpose: "checks",
         checkpointId,
       });

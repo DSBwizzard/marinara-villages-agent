@@ -157,6 +157,19 @@ installFeature(controller=><SceneScreen controller={controller}/>);
       snapshot.village.timeZone = "UTC";
       let scene = {
         id: "move-map",
+        outingVenues: [
+          {
+            id: "orchard",
+            name: "Orchard",
+            allowed: true,
+            maxCompanions: 1,
+            companions: [
+              { id: "mara", name: "Mara", available: true },
+              { id: "leo", name: "Leo", available: true },
+              { id: "erin", name: "Erin", available: false, reason: "Their schedule changed" },
+            ],
+          },
+        ],
         version: 2,
         sceneRevision: 1,
         placeId: "mill",
@@ -341,6 +354,19 @@ installFeature(controller=><SceneScreen controller={controller}/>);
       };
       await open();
       await expect(picker).toHaveClass(new RegExp(`villages-scene-move-${night ? "night" : "day"}`));
+      const venues = picker.getByRole("combobox", { name: "Move to Venue" });
+      await venues.selectOption("orchard");
+      await expect(picker.getByRole("button", { name: "Move", exact: true })).toBeDisabled();
+      await expect(picker).toContainText("Erin will stay here");
+      await picker.getByRole("checkbox", { name: "Leo" }).uncheck();
+      await expect(picker.getByRole("button", { name: "Move", exact: true })).toBeEnabled();
+      await picker.getByRole("checkbox", { name: "Mara" }).uncheck();
+      await expect(picker.getByRole("button", { name: "Go alone" })).toBeVisible();
+      assert(
+        await picker.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+        "travel controls fit the viewport",
+      );
+      await venues.selectOption("");
       const colors = await picker.evaluate((node) => ({
         bg: getComputedStyle(node).backgroundColor,
         ink: getComputedStyle(node).color,

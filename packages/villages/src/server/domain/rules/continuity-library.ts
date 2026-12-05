@@ -15,6 +15,9 @@ import { continuityActor, relationshipActors } from "./continuity-actors.js";
 import { cardCharacters, findCardCharacter, knownCardCharacters } from "./visitors.js";
 import {
   actorContinuityEvidence,
+  isNpcMotiveFacet,
+  npcMemoryClass,
+  witnessedMemoryText,
   continuityHolderKey,
   latestRelationshipScores,
   latestRomanticInterests,
@@ -71,7 +74,9 @@ export function continuityContextRevision(state: VillageState, actorId: string) 
 
 export function continuityPreparationContext(state: VillageState, actorId: string, at: string) {
   const holder = continuityActor(state, actorId);
-  const rows = holder ? generationActorViews(state.continuity, state.episodes, [holder], at) : [];
+  const rows = holder
+    ? generationActorViews(state.continuity, state.episodes, [holder], at, state.worldPlaces.npcs)
+    : [];
   const wishes = rows.filter(
     (row) => row.owner?.id === actorId && row.version.class === "desire" && !row.version.parentId,
   );
@@ -117,6 +122,7 @@ export function continuityCircumstances(state: VillageState, actorId: string, at
 
 /** A notebook reads only its holder's learned versions, never the owner's later private state. */
 export function continuityWishes(state: VillageState, actorId: string, inspection: boolean, at: string): KnownWish[] {
+  if (Object.hasOwn(state.worldPlaces.npcs, actorId)) return [];
   const owner = continuityActor(state, actorId),
     holder = continuityActor(state, inspection ? actorId : "player");
   if (!owner || !holder) return [];
@@ -202,14 +208,29 @@ function projections(
       text: original.text,
       sources: protection?.repair ? [] : original.sources.map((source) => actorContinuityEvidence(source, holder.id)),
     };
+    const npcOwner = !!record.owner && Object.hasOwn(state.worldPlaces.npcs, record.owner.id);
+    if (
+      !inspection &&
+      npcOwner &&
+      record.owner?.id !== holder.id &&
+      !protection?.repair &&
+      !version.administrative &&
+      isNpcMotiveFacet(state.continuity, version.parentId)
+    )
+      return [];
+    const kind = npcMemoryClass(version.class, npcOwner, record.owner?.id === holder.id);
+    const witnessed =
+      npcOwner && kind === "experience" && kind !== version.class && !protection?.repair && !version.administrative;
+    const text = witnessed ? witnessedMemoryText(version.sources) || (inspection ? version.text : "") : version.text;
+    if (witnessed && !text && !inspection) return [];
     const entry: MemoryListEntry = {
       id: record.id,
       revision: head.revision,
-      kind: version.class,
-      text: version.text,
+      kind,
+      text,
       occurredAt: version.at,
       recordedAt: version.at,
-      subjects: version.about
+      subjects: (witnessed ? [] : version.about)
         .filter((subject) => inspection || continuityActor(state, subject.id)?.incarnation === subject.incarnation)
         .map((subject) =>
           continuityActor(state, subject.id)?.incarnation === subject.incarnation

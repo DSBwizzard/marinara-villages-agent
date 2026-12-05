@@ -5,6 +5,8 @@ import type { AcceptedEpisode } from "../models/episode-model.js";
 import { narrationPositions, narrationWitnesses, type NarrationSourceContext } from "./narration-sources.js";
 import { assertNarrationPlayerIntent } from "./narration-scene.js";
 import { continuityActor } from "./continuity-actors.js";
+import { sceneMovementAgreements } from "./scene-delta.js";
+import { committedOutingParty, outingPartyFits, outingAvailable, outingPresence, outingRoute } from "./venue-outing.js";
 import { findLocation } from "./places.js";
 import { captureSceneLayout } from "./scene-layout.js";
 import { actorTrespassReason, contactNeighbors, contactPath, sceneAccessContext } from "./venue-contact.js";
@@ -217,14 +219,32 @@ export function applyNarrationMove(
 
 export function applyNarrationMovementDecision(
   state: VillageState,
-  command: { who: string; to?: string; agrees: boolean; trespass?: true },
+  command: { who: string; to?: string; agrees: boolean; trespass?: true; outingVenue?: string },
   readset: NarrationReadset,
   context: NarrationSourceContext,
   sources: ContinuityEvidence[],
   receiptId: string,
   segment: number,
+  priorReceipts: AcceptedEpisode["commandReceipts"] = [],
 ) {
   memoryRequire(command.who !== "player", "following needs a non-player actor");
+  if (command.outingVenue !== undefined)
+    memoryRequire(
+      command.agrees &&
+        !command.to &&
+        !command.trespass &&
+        !!readset.outingVenues?.length &&
+        readset.sceneSpeechActions?.some(
+          (choice) =>
+            choice.kind === "follow" &&
+            !choice.residentsOnly &&
+            choice.actorId === command.who &&
+            choice.outingVenue === command.outingVenue,
+        ) &&
+        (command.outingVenue === "*" || readset.outingVenues.includes(command.outingVenue)) &&
+        state.villagers.some((person) => person.characterId === command.who),
+      "this Villager needs a supplied Venue or an explicit ongoing outing",
+    );
   memoryRequire(
     command.to !== undefined || !!readset.sceneFollowing,
     "the saved request did not offer ongoing following",
@@ -241,6 +261,29 @@ export function applyNarrationMovementDecision(
       positions[command.who] === positions.player,
     "following needs this current local actor",
   );
+  const localScene = {
+    ...context.scene,
+    zoneId: positions.player,
+    accompanying: Object.entries(positions)
+      .filter(([id]) => id !== "player")
+      .map(([characterId, zoneId]) => ({ characterId, zoneId })),
+  };
+  if (command.outingVenue) {
+    const instant = new ZonedDate(readset.calendar.instant, readset.calendar.timeZone);
+    const presence = outingPresence(state, instant);
+    const scene = { ...localScene, movementAgreements: sceneMovementAgreements(localScene, priorReceipts) };
+    const destinations = command.outingVenue === "*" ? readset.outingVenues! : [command.outingVenue];
+    memoryRequire(
+      outingAvailable(state, actor.id, instant) &&
+        destinations.some(
+          (id) =>
+            outingPartyFits(presence, id, committedOutingParty(state, scene, id, instant, presence), actor.id) &&
+            outingRoute(state, venue.id, positions.player, id, actor.id, instant, scene) &&
+            outingRoute(state, venue.id, positions.player, id, "player", instant, scene),
+        ),
+      "the party needs a usable route and an available companion",
+    );
+  }
   const enacted =
     (readset.namedSpeechActions
       ? line?.performedBy === command.who &&
@@ -250,6 +293,7 @@ export function applyNarrationMovementDecision(
             choice.actorId === command.who &&
             choice.agrees === command.agrees &&
             choice.to === command.to &&
+            choice.outingVenue === command.outingVenue &&
             !choice.trespass,
         )
       : command.to === undefined) &&
@@ -282,13 +326,6 @@ export function applyNarrationMovementDecision(
       "the Player must hear that actor's decision",
     );
   }
-  const localScene = {
-    ...context.scene,
-    zoneId: positions.player,
-    accompanying: Object.entries(positions)
-      .filter(([id]) => id !== "player")
-      .map(([characterId, zoneId]) => ({ characterId, zoneId })),
-  };
   memoryRequire(
     !command.to || !command.agrees || contactNeighbors(venue, positions.player, localScene).includes(command.to),
     "agreement covers one adjacent crossing",
@@ -319,13 +356,19 @@ export function applyNarrationMovementDecision(
     revision: readset.sceneRevision,
     text:
       command.who +
-      (command.to
-        ? command.agrees
-          ? " agreed to cross with the Player."
-          : " declined to cross with the Player."
-        : command.agrees
-          ? " is following the Player."
-          : " stopped following the Player."),
+      (command.outingVenue
+        ? command.outingVenue === "*"
+          ? " agreed to accompany the player on a multi-stop outing."
+          : " agreed to accompany the player to " +
+            state.venues.find((place) => place.id === command.outingVenue)!.name +
+            "."
+        : command.to
+          ? command.agrees
+            ? " agreed to cross with the Player."
+            : " declined to cross with the Player."
+          : command.agrees
+            ? " is following the Player."
+            : " stopped following the Player."),
     witnesses: [...new Set([...narrationWitnesses(sources), ...(enacted ? [actor.id] : [])])],
     movementAgreement: {
       actorId: command.who,
@@ -336,6 +379,7 @@ export function applyNarrationMovementDecision(
       segment,
       ...(command.trespass ? { trespass: true as const } : {}),
       ...(command.to === undefined ? { following: true as const } : {}),
+      ...(command.outingVenue && { outingVenue: command.outingVenue }),
     },
   };
   return receipt;

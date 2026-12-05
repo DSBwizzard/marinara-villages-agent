@@ -109,7 +109,7 @@ export type VillagerRefreshPreview = {
   sourceAvailable: boolean;
   changed: boolean;
 };
-export type VillageBackgroundPace = "off" | "quiet" | "balanced" | "lively";
+export type VillageBackgroundPace = "quiet" | "balanced" | "lively";
 export type VillageNarrativeConsequence = "gentle" | "moderate" | "dramatic";
 
 export type BackgroundWork = {
@@ -155,7 +155,7 @@ export type ReturnCatchupView = {
   until?: string;
   completed: number;
   total: number;
-  issue: "preparation" | "generation" | "authority" | "review" | "pace" | null;
+  issue: "preparation" | "generation" | "authority" | "review" | null;
   activity?: "world" | "residents" | "relationships" | "followup";
   automaticRetryReason?: string;
   failureMessage?: string;
@@ -617,6 +617,7 @@ type VillagePlaceView = {
 export type RoomLine = {
   /** Live reading hint for a visible action immediately following the performer's speech. */
   continuesSpeechId?: string;
+  readingBeat?: string;
   agendaDetail?: string;
   correction?: string;
   inputOf?: string;
@@ -717,6 +718,13 @@ export type SceneView = {
   zoneArrivalId?: string;
   trespassReactionId?: string;
   movementCompanions?: { id: string; name: string; zoneId: string; trespass?: true }[];
+  outingVenues?: {
+    id: string;
+    name: string;
+    allowed: boolean;
+    maxCompanions: number;
+    companions: { id: string; name: string; available: boolean; reason?: string }[];
+  }[];
   doorwayContacts?: { characterId: string; playerZoneId: string }[];
   area?: "outside" | "shared" | "private" | "public";
   privateOwnerId?: string;
@@ -736,9 +744,8 @@ export type SceneView = {
   replyWarningDiagnostic?: import("./scene-failure-diagnostic.js").SceneFailureDiagnostic;
   playback: Omit<import("./scene-playback.js").ScenePlaybackWindow, "lines" | "participants">;
   latestTurn?: { id: string; at: string; published: boolean };
-  retryReply?: { token: string };
   retryStart?: Pick<import("./scene-playback.js").ScenePlaybackMoment, "id" | "index" | "anchorCursor">;
-  travel?: { id: string; label: string };
+  travel?: { id: string; label: string; alternatives?: { id: string; label: string }[] };
 };
 
 export type RoomRecordEvent = {

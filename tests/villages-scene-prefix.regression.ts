@@ -127,7 +127,7 @@ await runCase("scene-prefix/current-native-context", async () => {
         assert(!changing.includes("PRIVATE FORGOTTEN OBSERVATORY GREETING."));
         assert(changing.includes("Scoped native access authority"));
         return {
-          content: "[mara]: Morning.",
+          content: '[mara]: {"words":"Morning."}',
           finishReason: "stop",
         };
       };
@@ -175,7 +175,7 @@ await runCase("scene-prefix/current-native-context", async () => {
           .map(({ role, content }) => ({ role, content })),
       );
       return {
-        content: "[bryn]: Morning.",
+        content: '[bryn]: {"words":"Morning."}',
         finishReason: "stop",
       };
     };

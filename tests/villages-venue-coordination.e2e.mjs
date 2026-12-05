@@ -321,9 +321,16 @@ await withBrowser(browser, async () => {
     await expect(two.getByRole("button", { name: "Retry original message" })).toHaveCount(0);
     await expect(composer(two)).toHaveText("Preserve an interrupted request");
     assert.equal(calls, 4, "reload never retries an uncertain paid request");
-    await two.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect.poll(() => calls).toBe(5);
-    await expect.poll(() => record.data.submissions.length).toBe(4);
+    await expect(two.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+    await two.getByRole("button", { name: "Close Scene errors" }).click();
+    await send(two).click();
+    await expect(composer(two)).toHaveText("Preserve an interrupted request");
+    await openRecovery();
+    await expect(two.getByRole("region", { name: "Scene errors" })).toContainText(
+      /still being checked|resolving|checking/i,
+    );
+    assert.equal(calls, 4, "a second Send cannot buy another reply while the first is unresolved");
+    assert.equal(record.data.submissions.length, 3);
     assert.deepEqual(errors, []);
     console.log(
       "villages-venue-coordination browser: busy draft, stale refresh, explicit resend, reload recovery, and cost counts passed",

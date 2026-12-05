@@ -1,10 +1,13 @@
+import { trespassReactionIdPattern } from "../models/scene-model.js";
 import { z } from "zod";
+import { MAX_SCENE_PARTS, validSceneComposition, sceneDraftSpeech } from "../../../shared/helpers/scene-composer.js";
 import type { AcceptedEpisode, EpisodeCollection } from "../models/episode-model.js";
 import { continuityEvidenceSchema, continuityHolderSchema } from "./continuity-codec.js";
 import { readSceneLines } from "../rules/scene-transcript.js";
 import { continuityHolderKey, continuitySourceUnit, continuityVersionUnit } from "../rules/continuity.js";
 import type { ContinuityHolder } from "../models/continuity-model.js";
 import {
+  sceneEpisodeId,
   nativeReceiptSupportsRoom,
   episodeContextActors,
   episodeContextRooms,
@@ -94,6 +97,10 @@ const episode = z
             witnesses: ids.max(32),
             observedBy: ids.max(32).optional(),
             endedContacts: ids.min(1).max(32).optional(),
+            outing: z
+              .object({ actors: ids.min(2).max(4), from: id, fromZone: id, venueId: id })
+              .strict()
+              .optional(),
             movementAgreement: z
               .object({
                 actorId: id,
@@ -104,6 +111,7 @@ const episode = z
                 segment: z.number().int().min(0).max(23),
                 trespass: z.literal(true).optional(),
                 following: z.literal(true).optional(),
+                outingVenue: id.optional(),
               })
               .strict()
               .optional(),
@@ -135,6 +143,17 @@ const episode = z
                 }),
                 zoneId: id,
                 segment: z.number().int().min(0).max(23),
+                firstContact: z
+                  .object({
+                    operationId: id,
+                    composition: z
+                      .array(z.object({ kind: z.enum(["say", "do"]), end: z.number().int().positive() }).strict())
+                      .min(1)
+                      .max(MAX_SCENE_PARTS),
+                    spoken: z.array(z.number().int().positive()).min(1).max(1024),
+                  })
+                  .strict()
+                  .optional(),
               })
               .strict()
               .optional(),
@@ -183,7 +202,8 @@ const episode = z
         expectedRevision: z.number().int().nonnegative().safe(),
         contactEndedIds: ids.max(32),
         closed: z.literal(true).optional(),
-        receiptIds: ids.min(1).max(16),
+        trespassReactionId: z.string().regex(trespassReactionIdPattern).optional(),
+        receiptIds: ids.max(16),
       })
       .strict()
       .optional(),
@@ -220,7 +240,11 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       !value.sceneId &&
         !value.privateInput &&
         (source.kind === "encounter" || !value.commandReceipts.length) &&
-        value.commandReceipts.every((receipt) => ["access", "residence", "appointment"].includes(receipt.kind)) &&
+        value.commandReceipts.every(
+          (receipt) =>
+            ["access", "residence", "appointment"].includes(receipt.kind) ||
+            (receipt.outing?.from === source.venueId && receipt.outing.fromZone === source.zoneId),
+        ) &&
         value.actors.length > 0 &&
         value.actors.length <= 4 &&
         !cast.has("player") &&
@@ -260,19 +284,33 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
     );
   }
   memoryRequire(cast.size === value.actors.length, "duplicate episode actor");
+  const sceneControl = (receipt: AcceptedEpisode["commandReceipts"][number]) =>
+    (Boolean(value.sceneId) && !!receipt.outing) ||
+    ["contact", "scene", "movement", "movement-agreement", "departure", "npc", "npc-introduction"].includes(
+      receipt.kind,
+    );
+  for (const receipt of value.commandReceipts.filter((row) => row.outing)) {
+    const outing = receipt.outing!;
+    memoryRequire(
+      receipt.kind === "meeting" &&
+        receipt.targetId === outing.venueId &&
+        outing.from !== outing.venueId &&
+        new Set(outing.actors).size === outing.actors.length &&
+        outing.actors.every((id) => id !== "player" && cast.has(id)) &&
+        memoryHash(outing.actors.toSorted()) === memoryHash(receipt.witnesses.toSorted()),
+      "group travel lost its participating residents or destination",
+    );
+  }
   if (value.sceneDelta) {
     const delta = value.sceneDelta;
     memoryRequire(
       value.sceneId &&
+        (delta.trespassReactionId !== undefined
+          ? delta.trespassReactionId === value.submissionId
+          : delta.receiptIds.length > 0) &&
         delta.contactEndedIds.every((id) => cast.has(id)) &&
         delta.receiptIds.every((id) =>
-          value.commandReceipts.some(
-            (receipt) =>
-              receipt.id === id &&
-              ["contact", "scene", "movement", "movement-agreement", "departure", "npc", "npc-introduction"].includes(
-                receipt.kind,
-              ),
-          ),
+          value.commandReceipts.some((receipt) => receipt.id === id && sceneControl(receipt)),
         ),
       "Scene transition lost its native receipt or actor",
     );
@@ -289,11 +327,7 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         ),
       "Scene closure lost Player authority",
     );
-    const controls = value.commandReceipts.filter((receipt) =>
-      ["contact", "scene", "movement", "movement-agreement", "departure", "npc", "npc-introduction"].includes(
-        receipt.kind,
-      ),
-    );
+    const controls = value.commandReceipts.filter(sceneControl);
     memoryRequire(
       memoryHash(delta.receiptIds.toSorted()) === memoryHash(controls.map((receipt) => receipt.id).toSorted()) &&
         controls.every((receipt) => receipt.revision === delta.expectedRevision),
@@ -307,11 +341,7 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
     );
   }
   memoryRequire(
-    !value.commandReceipts.some((receipt) =>
-      ["contact", "scene", "movement", "movement-agreement", "departure", "npc", "npc-introduction"].includes(
-        receipt.kind,
-      ),
-    ) || value.sceneDelta,
+    !value.commandReceipts.some(sceneControl) || value.sceneDelta,
     "Scene control receipt lost its retained transition",
   );
   for (const receipt of value.commandReceipts)
@@ -692,6 +722,7 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       );
     }
     if (line) {
+      memoryRequire(!line.narratorOnly, "narrator impression cannot have witnessed evidence");
       if (source.kind === "observation" && source.actorId)
         memoryRequire(
           line.performedBy === source.actorId &&
@@ -742,14 +773,48 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         ),
       "NPC appeared before its admitted introduction",
     );
+    const contact = admission.firstContact;
+    const addressed = new Set<string>();
+    if (contact) {
+      memoryRequire(
+        value.inputForReplyOnly &&
+          admission.zoneId === cast.get("player")?.zoneId &&
+          value.sceneId &&
+          sceneEpisodeId(seed, value.sceneId, contact.operationId) === value.id &&
+          admission.npc.source?.startsWith("scene:" + value.sceneId + ":" + contact.operationId + ":new:") &&
+          validSceneComposition(value.privateInput, contact.composition),
+        "invalid first-contact submission",
+      );
+      const spoken = sceneDraftSpeech(value.privateInput, contact.composition);
+      for (const n of contact.spoken) {
+        const span = spoken[n - 1];
+        memoryRequire(span && !addressed.has(span.start + ":" + span.end), "invalid first-contact speech reference");
+        addressed.add(span.start + ":" + span.end);
+      }
+    }
+    const heardAtContact = new Set<string>();
     for (const source of value.grounding) {
       if (source.kind === "knowledge" || source.kind === "self" || source.kind === "native") continue;
+      const range = source.range && source.range.start + ":" + source.range.end;
+      const direct =
+        range &&
+        addressed.has(range) &&
+        source.unitId === "input" &&
+        source.kind === "speech" &&
+        source.actorId === "player" &&
+        source.moment?.index === 0 &&
+        source.moment.side === "before" &&
+        source.perceptions.some((p) => p.actorId === id && p.channel === "words");
+      if (direct) heardAtContact.add(range);
       memoryRequire(
         (!source.positions?.[id] || after(source.moment)) &&
-          ((source.actorId !== id && !source.perceptions.some((row) => row.actorId === id)) || after(source.moment)),
+          ((source.actorId !== id && !source.perceptions.some((row) => row.actorId === id)) ||
+            after(source.moment) ||
+            direct),
         "NPC source precedes its admitted introduction",
       );
     }
+    memoryRequire(heardAtContact.size === addressed.size, "first contact lost its addressed speech");
     for (const receipt of value.commandReceipts) {
       if (receipt.admission === admission || !receipt.witnesses.includes(id)) continue;
       const dependencies = value.dependencies["native:" + receipt.id] ?? [],
@@ -772,7 +837,10 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         value.grounding.some((source) => source.kind === "native" && source.committedReceiptId === receipt.id) &&
           proofs.length > 0 &&
           units.size === proofs.length &&
-          new Set(proofs.map((source) => source.actorId)).size === 1 &&
+          (receipt.outing
+            ? proofs.length === receipt.outing.actors.length &&
+              receipt.outing.actors.every((id) => proofs.some((source) => source.actorId === id))
+            : new Set(proofs.map((source) => source.actorId)).size === 1) &&
           receipt.witnesses.includes(proofs[0].actorId ?? "") &&
           proofs.every(
             (source) =>

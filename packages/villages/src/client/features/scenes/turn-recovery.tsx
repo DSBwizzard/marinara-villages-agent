@@ -170,6 +170,7 @@ export function useTurnRecovery(ports: {
     setPending(null);
     setStatus("");
   }, [attemptKey]);
+  const currentAttempt = useCallback(() => owner.current, []);
   const track = useCallback((attempt: Pending) => writeSession(attemptKey, JSON.stringify(attempt)), [attemptKey]);
   const begin = useCallback(
     (
@@ -307,7 +308,8 @@ export function useTurnRecovery(ports: {
       }
       if (
         operation?.id === pending.submissionId &&
-        (operation.acceptance === "abandoned" ||
+        (operation.stage === "draft" ||
+          operation.acceptance === "abandoned" ||
           operation.status === "interrupted" ||
           (operation.status === "complete" && !!operation.error))
       ) {
@@ -376,6 +378,7 @@ export function useTurnRecovery(ports: {
     status,
     check,
     attempt: pending?.sceneId === ports.room?.id ? pending : null,
+    currentAttempt,
     pending: !!pending && pending.sceneId === ports.room?.id,
   };
 }

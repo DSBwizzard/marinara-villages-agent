@@ -6,12 +6,7 @@ import { ReturnCatchup } from "../features/background/ReturnCatchup.js";
 import { LoreActivity } from "../shared/LoreActivity.js";
 import { useMenuDaylight } from "../shared/useVillageLighting.js";
 type FrameProps = { controller: ReturnType<typeof useVillageController>; children: ReactNode };
-export function VillagesFrame({
-  controller,
-  children,
-  mapVisible = false,
-  menu = false,
-}: FrameProps & { mapVisible?: boolean; menu?: boolean }) {
+export function VillagesFrame({ controller, children, mapVisible = false }: FrameProps & { mapVisible?: boolean }) {
   const daylight = useMenuDaylight(controller.snapshot);
   const phoneLocations = controller.mobile && controller.screen === "home" && controller.exploreSheet?.tab === "places";
   return (
@@ -36,22 +31,12 @@ export function VillagesFrame({
           returnCheck={controller.returnCheck}
           pendingOnSnapshot={controller.snapshot?.todayAgendasPending === true}
           onSettled={controller.loadSnapshot}
-          menu={menu}
-          venue={controller.screen === "venue"}
-          repair={controller.screen === "menu" && controller.menuPage === "repair"}
-          recovery={controller.screen === "menu" && ["repair", "general"].includes(controller.menuPage)}
-          openConnections={() => controller.openMenu("general")}
-          openRepair={() => controller.openMenu("repair")}
-          endScene={
-            controller.room?.id &&
-            !controller.roomEnded &&
-            controller.room.status !== "closed" &&
-            controller.room.operation?.status !== "interrupted"
-              ? controller.closeRoom
-              : undefined
-          }
-          sceneBusy={controller.roomBusy}
-          sceneError={!!controller.roomError}
+          destination={JSON.stringify([
+            controller.screen,
+            controller.menuPage,
+            controller.mailboxOpen,
+            controller.sceneRestoration.status,
+          ])}
         >
           <LoreActivity
             key={controller.snapshot?.worldScope ?? ""}

@@ -10,6 +10,8 @@ import {
   actorContinuityEvidence,
   observedMemorySources,
   continuityHolderKey,
+  hasMotiveHead,
+  npcMemoryClass,
   ownedContinuityClass,
   witnessedSubject,
   MISSING_RELATIONSHIP_EVENT,
@@ -189,11 +191,9 @@ export function prepareContinuityKeep(
     typeof proposal.text === "string"
       ? proposal.text
       : (prior?.text ?? (learning ? description?.text : undefined) ?? "");
-  const inheritedOwner = record
-    ? record.owner
-    : proposal.parent
-      ? collection.records.find((row) => row.id === proposal.parent)?.owner
-      : undefined;
+  const previous =
+    record ?? (proposal.parent ? collection.records.find((row) => row.id === proposal.parent) : undefined);
+  const inheritedOwner = previous?.owner;
   memoryRequire(
     !proposal.owner || !inheritedOwner || proposal.owner === inheritedOwner.id,
     "continuity ownership cannot change",
@@ -207,6 +207,10 @@ export function prepareContinuityKeep(
     text,
     class: proposal.class ?? prior?.class ?? (learning ? description?.class : undefined) ?? ("experience" as const),
   };
+  if (owner && admission.supportingNpcs && Object.hasOwn(admission.supportingNpcs, owner.id))
+    sourceOwner.class = hasMotiveHead(collection, previous)
+      ? "motivation"
+      : npcMemoryClass(sourceOwner.class, true, true);
   let sources = citedSources(proposal.source.map((ref) => sourceContext.bindSource(ref, sourceOwner)));
   assertNarrationSourceOrder(sources);
   const otherSubject = (about ?? prior?.about ?? []).some((subject) => subject.id !== owner?.id);

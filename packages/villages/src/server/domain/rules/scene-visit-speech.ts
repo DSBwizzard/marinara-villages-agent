@@ -1,9 +1,17 @@
+import type { VenueRecordEvent, VenueScene } from "../models/scene-model.js";
+import type { VillageState } from "../models/world.js";
+import { findLocation } from "./places.js";
+import { captureSceneAttendance, sameSceneRoutine } from "./scene-attendance.js";
+import { MAX_ZONE_VILLAGERS } from "./venue-model.js";
+import { contactPath, contactPosition } from "./venue-contact.js";
+import { memoryHash } from "./memory-integrity.js";
 import { z } from "zod";
 import type { NarrationReadset } from "../models/narration-model.js";
 import type { readNarrationReply } from "./narration-contract.js";
 import { asRecord } from "./coerce.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
-import { withinVisitorHours } from "./venue-access.js";
+import { zoneClosed } from "./venue-zones.js";
+import { evaluateZoneAccess, withinVisitorHours } from "./venue-access.js";
 import { badGateway } from "./errors.js";
 import type { VillageVenue } from "../models/world.js";
 
@@ -15,13 +23,94 @@ export function isPlayerVisitInvitation(value: unknown) {
   );
 }
 
+/** A new ordinary invitation cannot override a ban or open an unfinished Room. */
+export function canOfferPlayerVisit(venue: VillageVenue, zoneId: string) {
+  const zone = venue.zones?.find((row) => row.id === zoneId);
+  return (
+    !!zone &&
+    !zone.closed &&
+    !zoneClosed(zone) &&
+    !venue.access?.bans.some(
+      (ban) => ban.active && ban.visitorId === "player" && (ban.zoneId === null || ban.zoneId === zoneId),
+    )
+  );
+}
+
+/** Check the saved grant and its actual route before offering the Visit control. */
+export function usableSceneVisit(
+  state: VillageState,
+  source: VenueScene,
+  event: VenueRecordEvent,
+  now: Date,
+  byVenue = new Map<string, ReturnType<typeof captureSceneAttendance>>(),
+) {
+  const travel = event.travel;
+  if (!travel || source.villageSeed !== state.seed) return false;
+  const venue = findLocation(state, travel.venueId);
+  const zone = venue?.zones?.find((room) => room.id === travel.zoneId);
+  const discovery = state.worldPlaces.places[travel.venueId];
+  const grant = venue?.access?.permissions.find(
+    (row) =>
+      row.id === travel.grantId &&
+      row.zoneId === travel.zoneId &&
+      row.visitorId === "player" &&
+      row.duration === "visit" &&
+      !row.revoked &&
+      row.sceneId === null,
+  );
+  if (
+    !venue ||
+    !zone ||
+    !grant ||
+    zone.closed ||
+    zoneClosed(zone) ||
+    (discovery && (!discovery.prepared || !discovery.knownBy.includes("player")))
+  )
+    return false;
+  const at = new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const escort = grant.accompaniedBy ?? (zone.access?.accompanied ? grant.issuerId : null);
+  const attendance = byVenue.get(venue.id) ?? captureSceneAttendance(state, venue.id, at);
+  byVenue.set(venue.id, attendance);
+  if (
+    escort &&
+    (contactPosition(source, escort) !== source.zoneId ||
+      !sameSceneRoutine(state, source, escort, at) ||
+      !contactPath(state, venue, "exterior", zone.id, escort, undefined, at) ||
+      attendance.occupants.filter((row) => row.zoneId === zone.id && row.characterId !== escort).length >=
+        MAX_ZONE_VILLAGERS)
+  )
+    return false;
+  const id = "travel-" + memoryHash([source.id, event.id]).slice(0, 32);
+  const arrival = {
+    id,
+    startedAt: at.toISOString(),
+    zoneId: "exterior",
+    sceneAttendance: attendance,
+    accompanying: escort ? [{ characterId: escort, zoneId: zone.id }] : [],
+  } as VenueScene;
+  const positions = Object.fromEntries([
+    ...attendance.occupants.map((row) => [row.characterId, row.zoneId]),
+    ...arrival.accompanying!.map((row) => [row.characterId, row.zoneId]),
+  ]);
+  return (
+    evaluateZoneAccess(venue, zone, "player", {
+      sceneId: id,
+      at,
+      accepting: true,
+      permissionId: grant.id,
+      positions,
+      environment: state.narrative,
+    }).allowed && !!contactPath(state, venue, "exterior", zone.id, "player", arrival, at)
+  );
+}
+
 export function sceneVisitOptions(
   access: NarrationReadset["access"],
   placeId: string,
   localIds: string[],
   localZoneIds: string[],
-  calendar?: NarrationReadset["calendar"],
-  currentVenue?: VillageVenue,
+  calendar: NarrationReadset["calendar"] | undefined,
+  venueFor: (id: string) => VillageVenue | undefined,
 ) {
   return access
     .flatMap(({ venueId, name, authorities }) =>
@@ -39,9 +128,12 @@ export function sceneVisitOptions(
                     (zone.policy.visitorHours === "inherit" && !!venuePolicy?.visitorHours)),
               )
               .flatMap(({ id, name: room, policy, manages }) => {
-                const current = currentVenue?.zones?.find((zone) => zone.id === id);
+                const destination = venueFor(venueId);
+                if (!destination || !canOfferPlayerVisit(destination, id)) return [];
+                const localVenue = venueId === placeId ? destination : undefined;
+                const current = localVenue?.zones?.find((zone) => zone.id === id);
                 const hours = (current?.access ?? policy)?.visitorHours;
-                const inherited = currentVenue?.access?.visitorHours ?? venuePolicy?.visitorHours;
+                const inherited = localVenue?.access?.visitorHours ?? venuePolicy?.visitorHours;
                 const schedule = Array.isArray(hours) ? hours : hours === "inherit" ? inherited : null;
                 const afterHours =
                   venueId === placeId &&
@@ -123,22 +215,28 @@ export function sceneVisitCommand(
   const ids = new Set([...reply.keep, ...reply.commands].map((row) => asRecord(row).id));
   let id = "scene-visit";
   for (let index = 1; ids.has(id); index++) id = "scene-visit-" + index;
+  return numberedVisitCommand(choice, readset.source.scene.placeId, id, line.id, parsed.data.escort);
+}
+
+export function numberedVisitCommand(
+  choice: NonNullable<NarrationReadset["sceneVisitOptions"]>[number],
+  placeId: string,
+  id: string,
+  segment: string,
+  escort: boolean,
+) {
   return {
     id,
     type: "access.decide",
-    at: line.id,
-    source: [{ segment: line.id }],
+    at: segment,
+    source: [{ segment }],
     by: choice.actorId,
     venue: choice.venueId,
     zone: choice.zoneId,
     decision: {
-      outcome: choice.afterHours
-        ? "invite-outside-hours"
-        : choice.venueId === readset.source.scene.placeId
-          ? "invite-now"
-          : "invite-later",
+      outcome: choice.afterHours ? "invite-outside-hours" : choice.venueId === placeId ? "invite-now" : "invite-later",
       visitor: "player",
-      accompanies: parsed.data.escort,
+      accompanies: escort,
     },
   };
 }

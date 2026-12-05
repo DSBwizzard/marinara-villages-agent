@@ -5,7 +5,17 @@ import { parseSceneObject } from "./scene-json-syntax.js";
 const headerStart = /^(Narration!?|\[[^[\]]+\])((?:\s*\[[^[\]]+\])*)/iu;
 const decisionWord = /^(enter|return|follow|grant-entry|action)\s+(\S.*)$/iu;
 const metaWord =
-  /^(actors|scene|whisper|to|shout|aside|work|appointment|agenda|introduce|remember|farewell|name)(?:\s+(.+))?$/iu;
+  /^(actors|scene|impression|whisper|to|shout|aside|work|appointment|agenda|introduce|remember|farewell|encounter|name)(?:\s+(.+))?$/iu;
+
+export const isSceneQualifier = (value: string) =>
+  metaWord.test(value) || decisionWord.test(value) || /^trip\s+[1-9]\d*$/iu.test(value);
+
+export function sceneQualifier(raw: string, preserveActorId = false) {
+  const tag = raw.trim();
+  const parts = metaWord.exec(tag);
+  if (!parts || preserveActorId) return "[" + tag + "]";
+  return "[" + parts[1].toLowerCase() + (parts[2] ? " " + parts[2] : "") + "]";
+}
 
 function sceneHeader(line: string, actorIds: ReadonlySet<string>) {
   line = line.replace(/^(keep|cue|command)\s*([:：])(?=\s*(?:\{|$))/iu, "[$1]$2");
@@ -32,12 +42,9 @@ function sceneHeader(line: string, actorIds: ReadonlySet<string>) {
     const args = decision[2].trim().replace(/\s+/gu, " ");
     first = "[" + decision[1].toLowerCase() + " " + args + "]";
   }
-  const tags = [...match[2].matchAll(/\[([^\]]+)\]/gu)].map(([, raw]) => {
-    const tag = raw.trim();
-    const parts = metaWord.exec(tag);
-    if (!parts || (label === undefined && actorIds.has(tag))) return "[" + tag + "]";
-    return "[" + parts[1].toLowerCase() + (parts[2] ? " " + parts[2] : "") + "]";
-  });
+  const tags = [...match[2].matchAll(/\[([^\]]+)\]/gu)].map(([, raw]) =>
+    sceneQualifier(raw, label === undefined && actorIds.has(raw.trim())),
+  );
   return {
     header: [first, ...tags].join(" "),
     colon,
@@ -54,6 +61,20 @@ function sceneHeader(line: string, actorIds: ReadonlySet<string>) {
   };
 }
 
+const noActorIds = new Set<string>();
+
+/** A public words field cannot contain a second protocol envelope. Quoted prose remains literal. */
+export function nestedSceneEnvelope(text: string) {
+  const line = sceneHeader(text.trimStart(), noActorIds);
+  return (
+    !!line &&
+    (line.record ||
+      line.decision ||
+      /^\[(?:beat|proposal(?:s| [^\]]+))\](?: |$)/iu.test(line.header) ||
+      (line.colon && line.header.startsWith("[") && line.body.startsWith("{")))
+  );
+}
+
 /** A JSON string cannot cross a literal newline. Count braces outside complete strings once per line.
  * The private record parser still checks the entire object, including duplicate keys and limits. */
 function objectDepth(line: string) {
@@ -66,7 +87,11 @@ function objectDepth(line: string) {
   return delta;
 }
 
-export function sceneReplyLines(content: string, actorIds: ReadonlySet<string>): string[] | null {
+export function sceneReplyLines(
+  content: string,
+  actorIds: ReadonlySet<string>,
+  orderedSceneBeats: boolean | 2 = false,
+): string[] | null {
   const physical = content.split(/\r\n|[\r\n\u2028\u2029]/u).filter((line) => line.trim());
   const lines = physical.map((line) => line.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:]|\*\*|__)/iu, ""));
   const fenced = /^`{3}(?:text|plaintext|markdown)?$/iu.test(lines[0] ?? "");
@@ -79,6 +104,10 @@ export function sceneReplyLines(content: string, actorIds: ReadonlySet<string>):
   }
   const result: string[] = [];
   for (let i = 0; i < lines.length; i++) {
+    if (orderedSceneBeats && /^\[beat\]$/iu.test(lines[i])) {
+      result.push(lines[i]);
+      continue;
+    }
     const parsed = sceneHeader(lines[i], actorIds);
     if (!parsed) {
       if (fenced || /^(?:`{3}|(?:\*\*|__)(?:\[|Narration!))/iu.test(lines[i])) return null;
@@ -87,10 +116,13 @@ export function sceneReplyLines(content: string, actorIds: ReadonlySet<string>):
     }
     let { body } = parsed;
     const next = lines[i + 1];
+    const record =
+      parsed.record ||
+      (orderedSceneBeats === 2 && parsed.header.startsWith("[") && (body || next || "").startsWith("{"));
     if (
       !body &&
       next &&
-      (parsed.record
+      (record
         ? next.startsWith("{")
         : parsed.colon &&
           (!parsed.decision || /^[ \t]/u.test(physical[i + 1]) || /^(?:"[^"]+"|“[^”]+”)$/u.test(next)) &&
@@ -98,7 +130,7 @@ export function sceneReplyLines(content: string, actorIds: ReadonlySet<string>):
           !sceneHeader(next, actorIds))
     )
       body = lines[++i];
-    if (parsed.record && body.startsWith("{")) {
+    if (record && body.startsWith("{")) {
       let depth = objectDepth(body);
       const parts = [body];
       while (depth !== undefined && depth > 0 && i + 1 < lines.length) {

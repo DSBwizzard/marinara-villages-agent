@@ -7,8 +7,12 @@ export function sceneChatDraft(message: string, kind: "say" | "do" = "say") {
 /** Retain the same proposals in packaged fixtures when the active prompt asks for tagged text. */
 export function sceneFixtureText(messages: { content: string }[], content: string) {
   const reminder = messages.at(-1)?.content ?? "";
-  if (!reminder.includes("Put each lasting change on its own tag line.")) return content;
-  const entrance = reminder.includes("Narration [scene]: text");
+  if (
+    !reminder.includes("After every speech header") &&
+    !reminder.includes("Put each lasting change on its own tag line.")
+  )
+    return content;
+  const entrance = reminder.includes("Narration [scene]:");
   const visits = JSON.parse(
     reminder
       .split("\n")
@@ -29,7 +33,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       : raw.segments.findIndex((row: any, i: number) => (row.id ?? "segment-" + i) === id);
   const rename = (id: unknown) => {
     const i = index(id);
-    return i < 0 ? id : "beat-" + (i + 1);
+    return i < 0 ? id : raw.segments[i].encounter ? "encounter-" + raw.segments[i].encounter : "beat-" + (i + 1);
   };
   const source = (proposal: any) => ({
     ...proposal,
@@ -50,6 +54,8 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
   });
   const notes = Array.isArray(raw.keep) ? raw.keep : [];
   const spokenNotes = new Set();
+  const groupAsides =
+    reminder.includes("After every speech header") && raw.segments.some((part: any) => part.presentation === "aside");
   const lines = raw.segments.flatMap((line: any, i: number) => {
     const required: string[] = Array.isArray(line.requires) ? line.requires : [];
     const bound = notes.filter((row: any) => required.includes(row.id));
@@ -115,7 +121,8 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       ["sound", "staging", "expression", "look"].flatMap((key) => (line[key] === undefined ? [] : [[key, line[key]]])),
     );
     return [
-      `${spokenMark}: ${line.offerAppointment ? "" : line.text.replace(/\r?\n/gu, " ")}`,
+      ...(groupAsides && line.presentation !== "aside" ? ["[beat]"] : []),
+      `${spokenMark}${line.encounter ? " [encounter " + line.encounter + "]" : ""}: ${line.offerAppointment ? "" : line.kind === "dialogue" && reminder.includes("After every speech header") ? JSON.stringify({ words: line.text }) : line.text.replace(/\r?\n/gu, " ")}`,
       ...(Object.keys(cue).length ? ["[cue]: " + JSON.stringify(cue)] : []),
       ...commands.map(({ at: _at, ...row }: any) => "[command]: " + JSON.stringify(source(row))),
       ...bound.map((row: any) => "[keep]: " + JSON.stringify(source(row))),
@@ -126,8 +133,13 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
   });
   if (notes.some((row: any) => !spokenNotes.has(row))) {
     lines.push(
-      "--",
-      ...notes.filter((row: any) => !spokenNotes.has(row)).map((row: any) => "[keep]: " + JSON.stringify(source(row))),
+      ...notes
+        .filter((row: any) => !spokenNotes.has(row))
+        .map(
+          (row: any) =>
+            "[keep]: " +
+            JSON.stringify({ ...source(row), ...(raw.segments.at(-1)?.requires?.length ? { independent: true } : {}) }),
+        ),
     );
   }
   return lines.join("\n");

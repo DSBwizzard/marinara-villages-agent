@@ -163,7 +163,6 @@ assert.deepEqual(a.calls, ["read", "snapshot"], "an unfounded world performs no 
 a.calls.length = 0;
 a.times.length = 0;
 a.state.setupAt = a.state.foundedAt = a.state.simulatedThrough = stamp;
-a.state.backgroundPace = "off";
 const now = new Date("2026-10-07T12:00:00.000Z");
 for (const status of ["pending", "failed"] as const) {
   const local = fixture("Local life");

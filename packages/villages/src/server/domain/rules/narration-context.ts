@@ -1,3 +1,4 @@
+import { pendingMutualOffers } from "./scene-pending-proposals.js";
 import { findCardCharacter } from "./visitors.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { badRequest } from "./errors.js";
@@ -51,7 +52,7 @@ import { nativeCircumstanceRoots } from "./native-continuity.js";
 import { sceneRepairOffers } from "./narration-circumstance.js";
 import { sceneSpriteSelection } from "./sprite-expressions.js";
 import { contactPosition } from "./venue-contact.js";
-import { recalledAppointment } from "./agenda-overview.js";
+import { recalledAppointment, sceneConfirmedAppointments } from "./agenda-overview.js";
 
 type Part = {
   block: VenueWritingBlock;
@@ -144,6 +145,7 @@ function sourceScene(scene: VenueScene) {
     doorwayContacts: scene.doorwayContacts,
     accessPreviousZones: scene.accessPreviousZones,
     enteredFromZoneId: scene.enteredFromZoneId,
+    arrival: scene.arrival,
     trespass: scene.trespass,
     actorTrespasses: scene.actorTrespasses,
     movementAgreements: scene.movementAgreements,
@@ -166,6 +168,7 @@ export function narrationContinuityContext(
   distinguishNpcMeetings = false,
   rememberFor?: string,
   recall?: RecallPriority,
+  proposalSigners: string[] = [],
 ) {
   memoryRequire(state.seed === scene.villageSeed && scene.zoneId, "Scene continuity scope changed");
   const episodeId = sceneEpisodeId(state.seed, scene.id, operationId);
@@ -194,9 +197,12 @@ export function narrationContinuityContext(
       ({ id }) => !actorIds.includes(id),
     );
   const arrivalLimit = 4;
-  const shortlist = npcArrivals().slice(0, arrivalLimit);
-  const metNpcs = distinguishNpcMeetings && shortlist.length ? npcEncounterIndex(state) : undefined;
-  if (metNpcs && shortlist.every(({ id }) => metNpcs.has(id))) {
+  const shortlist = scene.status === "opening" && scene.visitEvent ? [] : npcArrivals().slice(0, arrivalLimit);
+  const metNpcs =
+    distinguishNpcMeetings && (shortlist.length || writerIds.some((id) => id.startsWith("npc:")))
+      ? npcEncounterIndex(state)
+      : undefined;
+  if (metNpcs && shortlist.length && shortlist.every(({ id }) => metNpcs.has(id))) {
     const unfamiliar = npcArrivals([...metNpcs.keys()])[0];
     if (unfamiliar) shortlist.splice(arrivalLimit - 1, 1, unfamiliar);
   }
@@ -214,7 +220,7 @@ export function narrationContinuityContext(
     placeId: scene.placeId,
     zoneId: scene.zoneId,
   };
-  const views = generationActorViews(state.continuity, state.episodes, holders, at);
+  const views = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs);
   // Required entries have no heuristic token ceiling; the Engine must fit them intact before purchase.
   const capacity = Buffer.byteLength(JSON.stringify(state.continuity)) * 2 + 1024;
   const circumstances = (state.narrative?.situations ?? [])
@@ -265,7 +271,12 @@ export function narrationContinuityContext(
     : undefined;
   const readOnlyRecall = separateRecallFromEvidence;
   const opening = scene.status === "opening";
+  const pendingOffers = proposalSigners.length ? pendingMutualOffers(state, views, proposalSigners, at) : [];
+  const requiredOfferHolders = new Map(pendingOffers.map((offer) => [offer.id, new Set(offer.holders)]));
   const actorSelection = selectActorContinuity(state.continuity, state.episodes, holders, at, {
+    views,
+    supportingNpcs: state.worldPlaces.npcs,
+    requiredOfferHolders,
     query: recallQuery,
     bytes: capacity,
     identity: (id) => continuityActor(state, id),
@@ -334,7 +345,7 @@ export function narrationContinuityContext(
         transcript ? contextScopes : new Map(contextScopes),
         () => `h:${exchangeNumber}.${++localAlias}`,
       ),
-      compact = compactSceneExchange(interaction, recall.sources, exchangeNumber, transcript);
+      compact = compactSceneExchange(interaction, recall.sources, exchangeNumber, transcript, episode.segments);
     const text = JSON.stringify({
       interaction: transcript ? compact.exchange : { ...compact.exchange, at: interaction.at },
       ...(transcript ? {} : { earlierRecall: true }),
@@ -365,6 +376,9 @@ export function narrationContinuityContext(
   const elapsedMinutes =
     previousExchange && Math.floor((Date.parse(calendar.instant) - Date.parse(previousExchange.capturedAt)) / 60_000);
   const local = new ZonedDate(at, calendar.timeZone);
+  const confirmedAppointments = sceneConfirmedAppointments(state, writerIds, views, local);
+  if (confirmedAppointments.length)
+    parts.push({ ...emptyPart(), block: { text: JSON.stringify({ confirmedAppointments }) } });
   const instant = local.getTime();
   const bookedEpisodes = new Set<string>();
   for (const booking of state.residentPlans.appointments ?? []) {
@@ -445,8 +459,11 @@ export function narrationContinuityContext(
             id: npc.id,
             profile: npcProfile(npc),
             ...(met !== undefined ? { metByPlayer: met } : {}),
-            presence:
-              "If their arrival is plausible, use this exact ID with npc.admit. Use witnessed history and private continuity only for this character. They can speak or hear after the player observes their arrival.",
+            presence: met
+              ? "For a plausible return, write [return " +
+                npc.id +
+                "]: followed by the visible arrival. They can act, speak or hear from this beat onward."
+              : "For a plausible arrival, use this exact ID with npc.admit. They can act, speak or hear after the player observes their arrival.",
           },
         }),
         evidenceId: "npc-candidate:" + npc.id,
@@ -634,13 +651,13 @@ export function narrationContinuityContext(
       },
     };
     if (
-      (!required || actorSelection.authored.has(entry.id)) &&
+      (!required || actorSelection.authored.has(entry.id) || requiredOfferHolders.has(entry.id)) &&
       group.length === 1 &&
       entries.length === 1 &&
       !entries[0].parent
     ) {
       const { for: actor, id: source, ...meaning } = entries[0];
-      const meaningKey = JSON.stringify([entry.id, meaning]);
+      const meaningKey = JSON.stringify([entry.id, modelMemory(meaning)]);
       const knower = { for: actor, source };
       const prior = sharedPrivate.get(meaningKey);
       if (prior) {
@@ -776,7 +793,20 @@ export function narrationContinuityContext(
     episodeId,
     actors,
     presentation: sceneSpriteSelection(scene, captured),
+    pendingOffers: pendingOffers.map((offer) => ({
+      ...offer,
+      refs: [
+        offer.actor,
+        ...actorSelection.packet.entries
+          .filter((row) => row.id === offer.id && row.for !== offer.actor)
+          .map((row) => row.for),
+      ].flatMap((id) => {
+        const ref = actorRefs.get(JSON.stringify([id, offer.id]));
+        return ref ? [ref] : [];
+      }),
+    })),
     npcCandidates,
+    metNpcIds: writerIds.filter((id) => metNpcs?.has(id)),
     circumstance: offerSceneNarrative(
       state,
       scene,
@@ -801,7 +831,7 @@ export function narrationContinuityContext(
       .flatMap((part) => (part.sharedLoreWords ?? []).map((text) => ({ text, evidenceId: part.block.evidenceId! })))
       .filter(({ text }) => text.length <= 4000)
       .slice(-6),
-    access: narrationAccessScopes(captured, ["player", ...writerIds]),
+    access: narrationAccessScopes(captured, ["player", ...writerIds], scene.placeId),
     residence: narrationResidenceContext(captured, ["player", ...writerIds]),
     places: narrationPlaceContext(captured, ["player", ...writerIds]),
     protections,

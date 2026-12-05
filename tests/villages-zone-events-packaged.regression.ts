@@ -102,7 +102,6 @@ const village = coerceVillageState({
   seed: "packaged-zone-events",
   foundedAt: at,
   setupAt: at,
-  backgroundPace: "off",
   automaticZonePictures: false,
   timeZone: "UTC",
   playerPersonaId: "persona",
@@ -191,6 +190,8 @@ const episodeOf = (id: string) =>
 type Fault = { id: string; owner: "outbox" | "world"; time: "before" | "after" };
 let fault: Fault | undefined;
 let failGatheringCompletion = false;
+let captureQuietCommitFor = "";
+let quietCommit: typeof records | undefined;
 const clone = structuredClone;
 const documents = {
   getById: async (_package: string, id: string) => clone(records.get(id) ?? null),
@@ -229,6 +230,15 @@ const documents = {
     }
     if (injected?.time === "before") throw Error("Injected failure before " + injected.owner + " save");
     records.set(input.id, row);
+    if (
+      input.id === captureQuietCommitFor &&
+      prior.data.status === "opening" &&
+      row.data.status === "active" &&
+      row.data.operation?.status === "running"
+    ) {
+      quietCommit = clone(records);
+      captureQuietCommitFor = "";
+    }
     if (injected?.time === "after") throw Error("Injected acknowledgement loss after " + injected.owner + " save");
     return clone(row);
   },
@@ -258,9 +268,10 @@ const model = {
       assert.match(prompt, /Contact context: .*"boundaryZoneId":"kitchen"/u);
       assert.doesNotMatch(prompt, /"kind":"knock"|doorway contact/iu);
     }
-    if (prompt.includes("The place can initiate this even when nobody is present.")) {
-      assert.match(messages.at(-1)!.content, /Use Narration: text/);
+    if (prompt.includes("reply with exactly [quiet]")) {
+      assert.match(messages.at(-1)!.content, /\bNarration:/);
       assert.doesNotMatch(messages.at(-1)!.content, /one JSON object/);
+      assert.doesNotMatch(prompt, /npcReturnCandidate|npcArrivalCandidate|new:baker/);
       assert.equal(options?.responseFormat, undefined);
     }
     assert(answer, "Only an explicitly supplied synthetic response may dispatch");
@@ -578,6 +589,80 @@ try {
   );
   assert.equal(new Set(greetings.flatMap((episode) => episode.continuityVersionIds)).size, 2);
 
+  const emptyVenue = village.venues[1]!;
+  const emptyZone = emptyVenue.zones!.find((zone) => zone.kind !== "exterior")!;
+  const emptyVisit = (await request("/rooms", { venueId: emptyVenue.id, zoneId: "exterior" })).session;
+  assert.equal(emptyVisit.status, "active");
+  const emptyRecord = records.get("villages-venue-visit-" + emptyVisit.id)!;
+  emptyRecord.data = { ...emptyRecord.data, visitEvent: "waiting" };
+  await restart();
+  await setSpontaneousEvents(true);
+  const beforeEmpty = completions;
+  const movedEmpty = (
+    await request("/rooms/zone", {
+      sessionId: emptyVisit.id,
+      zoneId: emptyZone.id,
+      expectedSceneRevision: emptyVisit.sceneRevision,
+    })
+  ).session;
+  assert.equal(movedEmpty.visitEventOpening, true);
+  assert.deepEqual(movedEmpty.activeIds, []);
+  assert.equal(completions, beforeEmpty, "Movement commits before the GM call");
+  answer = { content: "Narration: A loose awning snaps in the wind.", finishReason: "stop" };
+  const greetedEmpty = (await request("/rooms/greet", { sessionId: emptyVisit.id })).session;
+  assert.equal(greetedEmpty.status, "active");
+  assert.match(lastPrompt, /observable local development can happen even if the Zone is empty/);
+  assert.match(JSON.stringify(greetedEmpty.lines), /loose awning snaps in the wind/);
+  await request("/rooms/greet", { sessionId: emptyVisit.id });
+  assert.equal(completions, beforeEmpty + 1, "Replaying an empty-Zone opening cannot generate twice");
+  await request("/rooms/end", { sessionId: emptyVisit.id, expectedSceneRevision: greetedEmpty.sceneRevision });
+  await setSpontaneousEvents(false);
+
+  const displaced = (await request("/rooms", { venueId: emptyVenue.id, zoneId: "exterior" })).session;
+  const displacedRecord = records.get("villages-venue-visit-" + displaced.id)!;
+  displacedRecord.data = { ...displacedRecord.data, status: "opening", visitEvent: "opening" };
+  await restart();
+  await setSpontaneousEvents(true);
+  const beforeDisplaced = completions;
+  const greetedDisplaced = (await request("/rooms/greet", { sessionId: displaced.id })).session;
+  assert.equal(greetedDisplaced.status, "active");
+  assert.equal(completions, beforeDisplaced, "An unstarted Move event cannot dispatch after return to Entrance");
+  await request("/rooms/end", { sessionId: displaced.id, expectedSceneRevision: greetedDisplaced.sceneRevision });
+  await setSpontaneousEvents(false);
+
+  for (const content of [
+    "[quiet]",
+    "Narration: The square is still waking.\n\n" +
+      "Narration [actors passerby-rat]: A hooded baker hurries past the entrance.\n\n" +
+      'Narration [actors passerby-rat]: "Mind the middle stones."\n\n' +
+      "Narration: She is already past you.",
+    "Narration: [actors passerby-rat]: A hooded baker hurries by.\nNarration: She is already past you.",
+    "Narration!: A baker approaches.\n" +
+      '[command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","characterization":"A baker."}\n' +
+      "[new:baker]: Mind the middle stones.",
+  ]) {
+    const visit = (await request("/rooms", { venueId: emptyVenue.id, zoneId: "exterior" })).session;
+    const recordId = "villages-venue-visit-" + visit.id;
+    const record = records.get(recordId)!;
+    record.data = { ...record.data, status: "opening", visitEvent: "place" };
+    await restart();
+    await setSpontaneousEvents(true);
+    answer = { content, finishReason: "stop" };
+    const before = completions;
+    if (content === "[quiet]") captureQuietCommitFor = recordId;
+    const settled = (await request("/rooms/greet", { sessionId: visit.id })).session;
+    assert.equal(settled.status, "active");
+    assert.deepEqual(settled.lines, [], "A quiet or ungrounded opening leaves no partial narration");
+    if (content === "[quiet]") assert(quietCommit, "Capture the saved outcome before coordinator completion");
+    await restart(quietCommit);
+    quietCommit = undefined;
+    assert.equal(records.get(recordId)!.data.operation?.status, "complete");
+    const resumed = (await request("/rooms/greet", { sessionId: visit.id })).session;
+    assert.equal(completions, before + 1, "A settled quiet result cannot dispatch again after restart");
+    await request("/rooms/end", { sessionId: visit.id, expectedSceneRevision: resumed.sceneRevision });
+    await setSpontaneousEvents(false);
+  }
+
   const arrivalAtEntrance = (await request("/rooms", { venueId: placeId, zoneId: "exterior" })).session;
   const entranceRecord = records.get("villages-venue-visit-" + arrivalAtEntrance.id)!;
   entranceRecord.data = { ...entranceRecord.data, status: "opening", visitEvent: "place" };
@@ -596,13 +681,13 @@ try {
   assert.equal(readyEntrance.visitEventOpening, true);
   assert.deepEqual(readyEntrance.activeIds, []);
   answer = {
-    content: "A gust rattles the shutters.",
+    content: "A loose cart rolls down the approach and wedges across the gate.",
     finishReason: "stop",
   };
   const greetedEntrance = (await request("/rooms/greet", { sessionId: placeArrival.id })).session;
   assert.equal(greetedEntrance.status, "active");
   assert.equal(completions, beforeDisabled + 1);
-  assert.match(JSON.stringify(greetedEntrance.lines), /gust rattles the shutters/);
+  assert.match(JSON.stringify(greetedEntrance.lines), /loose cart rolls down the approach/);
   assert.equal(greetedEntrance.zoneId, "exterior");
   await request("/rooms/greet", { sessionId: placeArrival.id });
   assert.equal(completions, beforeDisabled + 1, "the saved opening never dispatches again");
@@ -619,7 +704,7 @@ try {
       ...(contact ? { message: message } : sceneChatDraft(message)),
       mode: contact ? "contact" : "chat",
       expectedSceneRevision: current.sceneRevision,
-      ...(current.operation?.kind === "turn" && current.operation.status !== "running"
+      ...(current.operation?.kind === "turn" && !!current.operation.error && current.operation.status !== "running"
         ? { replaceOfOperationId: current.operation.id, retryOfAttemptId: current.operation.attemptId }
         : {}),
       ...(contact ? { targetId: "aqua", contact: { kind: "call", boundaryZoneId: "terrace" } } : {}),
@@ -648,14 +733,48 @@ try {
     "terrace",
   );
 
+  assert.match(JSON.stringify(untagged), /missing_entrance_viewpoint/);
+
   const unbound = await entranceTurn(
     "entrance-unbound",
     "I tap the window and wait.",
     "Narration [scene]: The tap makes the glass rattle once.\nNarration: Aqua opens the door and stands beside you.",
+    false,
+    502,
   );
-  assert.deepEqual(unbound.activeIds, []);
-  assert.match(JSON.stringify(unbound.lines), /The tap makes the glass rattle once/);
-  assert.doesNotMatch(JSON.stringify(unbound.lines), /Aqua/);
+  assert.match(JSON.stringify(unbound), /missing_entrance_viewpoint/);
+  assert.equal(episodeOf("entrance-unbound"), undefined);
+  assert.deepEqual(savedEntrance().activeIds, []);
+  const visible = await entranceTurn("entrance-visible", "I wait by the window.", "[scene]: Rain beads on the glass.");
+  assert.match(JSON.stringify(visible.lines), /Rain beads on the glass/);
+  const weather = episodeOf("entrance-visible")!;
+  const observed = weather.grounding.find(
+    (record) => record.unitId === weather.segments[0].id && record.kind === "observation",
+  );
+  assert.deepEqual(
+    observed?.perceptions.map(({ actorId }) => actorId),
+    ["player"],
+  );
+  assert.equal(observed?.actorId, undefined);
+  assert.deepEqual(weather.commandReceipts, []);
+  const roomUpdate = '[keep]: {"id":"note","for":"room","text":"Rain pools beneath the window."}';
+  const unscopedRoom = await entranceTurn(
+    "entrance-unscoped-room",
+    "I check the windowsill.",
+    "Narration!: Rain pools beneath the window.\n" + roomUpdate,
+    false,
+    502,
+  );
+  assert.match(JSON.stringify(unscopedRoom), /missing_entrance_viewpoint/);
+  assert.equal(episodeOf("entrance-unscoped-room"), undefined);
+  await entranceTurn(
+    "entrance-scoped-room",
+    "I check the ground outside.",
+    "Narration! [scene]: Rain pools beneath the window.\n" + roomUpdate,
+  );
+  const roomFact = episodeOf("entrance-scoped-room")!;
+  assert(roomFact.continuityVersionIds.length);
+  assert.deepEqual(roomFact.commandReceipts, []);
   const cue = await entranceTurn(
     "entrance-cue",
     "Did anybody notice?",
@@ -669,7 +788,7 @@ try {
   const audible = await entranceTurn(
     "entrance-ordinary",
     "I listen at the entrance.",
-    "[aqua]: The tide will turn soon.",
+    '[aqua]: {"words":"The tide will turn soon."}',
   );
   assert(audible.lines.some((line: { content: string }) => line.content === "The tide will turn soon."));
   assert(episodeOf("entrance-ordinary")!.segments[0].heardBy.includes("player"));
@@ -678,7 +797,9 @@ try {
   const offstage = await entranceTurn(
     "entrance-offstage",
     "I listen for movement.",
-    'Narration!: Distant Resident saunters up to you.\n[command]: {"type":"move","who":"distant","to":"exterior"}\n[distant]: You found me.',
+    "Narration!: Distant Resident saunters up to you." +
+      '\n[command]: {"type":"move","who":"distant","to":"exterior"}' +
+      '\n[distant]: {"words":"You found me."}',
     false,
     502,
   );
@@ -693,7 +814,7 @@ try {
       "Narration!: Aqua pushes past the threshold and stands next to you.",
       '[command]: {"type":"move","who":"aqua","to":"exterior","trespass":true}',
       "Narration [actors aqua]: Aqua shakes rain from an umbrella beside you.",
-      "[aqua]: I made it.",
+      '[aqua]: {"words":"I made it."}',
     ].join("\n"),
     false,
     502,
@@ -709,7 +830,7 @@ try {
       "Narration!:",
       '[command]: {"type":"move","who":"aqua","to":"exterior"}',
       "Narration [actors distant]: Distant Resident stops beside you.",
-      "[aqua]: I can talk out here.",
+      '[aqua]: {"words":"I can talk out here."}',
     ].join("\n"),
     false,
     502,
@@ -721,7 +842,9 @@ try {
   const contactAnswer = await entranceTurn(
     "entrance-contact-answer",
     'I call toward the terrace, "Is anyone there?"',
-    "Narration [scene]: The terrace falls quiet.\nNarration [actors aqua]: Aqua joins you at the entrance.\n[aqua] [to player]: I hear you from here.",
+    "Narration [scene]: The terrace falls quiet." +
+      "\nNarration [actors aqua]: Aqua joins you at the entrance." +
+      '\n[aqua] [to player]: {"words":"I hear you from here."}',
     true,
   );
   assert.match(JSON.stringify(contactAnswer.lines), /I hear you from here/);
@@ -733,23 +856,30 @@ try {
   const continuedAnswer = await entranceTurn(
     "entrance-contact-continues",
     'I ask, "Can you still hear me?"',
-    "Narration [actors aqua]: Aqua sits beside you.\n[aqua] [to player]: Yes, from the terrace.",
+    "Narration [actors aqua]: Aqua sits beside you." + '\n[aqua] [to player]: {"words":"Yes, from the terrace."}',
   );
   assert.doesNotMatch(JSON.stringify(continuedAnswer.lines), /Aqua sits beside you/);
   assert.match(JSON.stringify(continuedAnswer.lines), /Yes, from the terrace/);
   assert.deepEqual(continuedAnswer.activeIds, []);
   await restart(beforeAnswer);
 
+  await entranceTurn(
+    "entrance-unknown-actor",
+    "I wait beside the entrance.",
+    "Narration [actors distant]: Distant Resident joins the conversation.",
+    false,
+    502,
+  );
+  assert.equal(episodeOf("entrance-unknown-actor"), undefined);
   const steppedOut = await entranceTurn(
     "entrance-crossing",
     "I wait beside the entrance.",
     [
-      "[aqua]: Words from before the crossing.",
+      '[aqua]: {"words":"Words from before the crossing."}',
       "Narration!: Aqua rounds the corner of the terrace and stops beside the entrance post.",
       '[command]: {"type":"move","who":"aqua","to":"exterior"}',
-      "[aqua]: I can talk out here.",
+      '[aqua]: {"words":"I can talk out here."}',
       "Narration [actors aqua]: Aqua brushes dust from a sleeve.",
-      "Narration [actors distant]: Distant Resident joins the conversation.",
     ].join("\n"),
   );
   assert.equal(steppedOut.zoneId, "exterior");
@@ -774,7 +904,7 @@ try {
   const steppedBack = await entranceTurn(
     "entrance-crossing-back",
     "I wait while Aqua heads back to the terrace.",
-    'Narration!: Aqua lifts a hand in farewell and heads back onto the terrace.\n[command]: {"type":"move","who":"aqua","to":"terrace"}',
+    '[command]: {"type":"move","who":"aqua","to":"terrace","line":"Aqua lifts a hand in farewell and heads back onto the terrace."}',
   );
   assert.deepEqual(steppedBack.activeIds, []);
   assert.deepEqual(steppedBack.participants, []);
@@ -786,22 +916,40 @@ try {
     "entrance-npc-admission",
     "I tap the window and wait outside.",
     [
-      "Narration!: A shopkeeper comes around from the side of the building and stops by the window.",
-      '[command]: {"type":"npc.admit","localKey":"new:keeper","name":"Mera","label":"Shopkeeper","characterization":"A shopkeeper finishing her work."}',
-      "[new:keeper]: We shut at six.",
+      '[command]: {"type":"npc.admit","localKey":"new:keeper","name":"Mera","label":"Shopkeeper","characterization":"A shopkeeper finishing her work.","line":"A shopkeeper comes around from the side of the building and stops by the window."}',
+      "Narration [actors new:keeper]: She folds the cloth over her arm.",
+      '[new:keeper]: {"words":"We shut at six."}',
     ].join("\n"),
   );
   assert.equal(admittedShopkeeper.activeIds.length, 1);
   const [shopkeeper] = admittedShopkeeper.activeIds;
   assert.match(shopkeeper, /^npc:/u);
+  assert.equal(
+    episodeOf("entrance-npc-admission")?.segments.find((line) => line.content === "She folds the cloth over her arm.")
+      ?.performedBy,
+    shopkeeper,
+  );
+  const unsupportedDeparture = await entranceTurn(
+    "entrance-npc-ungrounded-departure",
+    "I raise the parcel.",
+    [
+      "Mera: " + JSON.stringify({ words: "Let me see." }),
+      "[beat]",
+      "The shopkeeper slips behind the chained door.",
+    ].join("\n"),
+    false,
+    502,
+  );
+  assert.match(JSON.stringify(unsupportedDeparture), /missing_entrance_viewpoint/);
+  assert.equal(episodeOf("entrance-npc-ungrounded-departure"), undefined);
+  assert.deepEqual(savedEntrance().activeIds, [shopkeeper]);
   const stillOutside = await entranceTurn(
     "entrance-npc-follow-up",
     "I raise the parcel toward the glass, keeping my feet outside.",
     [
       "Narration [scene]: The parcel catches the light from the window.",
-      "Narration: The shopkeeper slips behind the chained door.",
       `Narration: [actors ${shopkeeper}]: She looks at the parcel, then at your face, and doesn't reach for it. Her cloth goes into her apron pocket.`,
-      "Mera: That's not from my shelves.",
+      "Mera: " + JSON.stringify({ words: "That's not from my shelves." }),
     ].join("\n"),
   );
   assert.equal(stillOutside.zoneId, "exterior");
@@ -860,7 +1008,7 @@ try {
   answer = {
     content: [
       "Narration: " + observation,
-      "[aqua]: Easy there.",
+      '[aqua]: {"words":"Easy there."}',
       '[keep]: {"id":"observed","for":["aqua"],"class":"experience","source":[{"segment":1,"perceive":{"kind":"seen","by":["aqua"]}}]}',
       "[keep]: " +
         JSON.stringify({
@@ -920,11 +1068,16 @@ try {
   await request(roomUrl + "/changes/replay", {});
   assert.equal(turnOf(held.submissionId)?.acceptance.status, "held");
   assert.equal(completions, beforeHeld + 1, "Restart and refresh do not buy another reply");
-  const replacement = { ...submit("replacement"), replaceOfOperationId: held.submissionId };
-  await request("/rooms/turn", { ...replacement, retryOfAttemptId: "wrong-attempt" }, 409);
+  const replacement = submit("replacement");
+  await request(
+    "/rooms/turn",
+    { ...replacement, replaceOfOperationId: held.submissionId, retryOfAttemptId: "wrong-attempt" },
+    409,
+  );
   assert.equal(completions, beforeHeld + 1);
   provide({ segments: [{ kind: "narration", text: "You watch the light on the water." }] });
-  await request("/rooms/turn", { ...replacement, retryOfAttemptId: savedScene().operation?.attemptId });
+  await request("/rooms/active");
+  await request("/rooms/turn", { ...replacement, expectedSceneRevision: savedScene().sceneRevision });
   assert.equal(completions, beforeHeld + 2);
   assert.equal(turnOf(held.submissionId)?.acceptance.status, "abandoned");
   assert.equal(episodeOf(held.submissionId), undefined);

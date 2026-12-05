@@ -1,5 +1,5 @@
 import type { SpriteManagerState } from "../../../shared/contracts/sprites.js";
-import type { ResidentSprite, VillageSettings } from "../../../shared/contracts/village.js";
+import type { ResidentSprite, VillageBackgroundPace, VillageSettings } from "../../../shared/contracts/village.js";
 import type { VillageNarrationStyle } from "../rules/narration-style.js";
 import type { HomeBuildingKind } from "../rules/prompt-preset.js";
 
@@ -396,7 +396,7 @@ export type VillageResidence = {
  * An actor with a name but no id is kept rather than dropped — a deleted card
  * costs the player the join, not the memory.
  */
-export type VillageBackgroundPace = "off" | "quiet" | "balanced" | "lively";
+export type { VillageBackgroundPace } from "../../../shared/contracts/village.js";
 
 export type ResidentPlanningOpportunity = {
   id: string;

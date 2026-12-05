@@ -637,6 +637,7 @@ await withBrowser(browser, async () => {
       await showPlaces();
       await expect(placesSearch).toHaveCount(0);
       if (height >= 640) {
+        await navigator.getByRole("button", { name: "Other places", exact: true }).click();
         await navigator.getByRole("button", { name: "Explore somewhere new", exact: true }).click();
         const intent = navigator.getByRole("textbox", { name: "New location", exact: true });
         await intent.focus();
@@ -654,7 +655,8 @@ await withBrowser(browser, async () => {
           window.explorationViewport.height = height;
           window.explorationViewport.dispatchEvent(new Event("resize"));
         }, height);
-        await navigator.getByRole("button", { name: "Back to Locations", exact: true }).click();
+        await navigator.getByRole("button", { name: "Back to Other places", exact: true }).click();
+        await navigator.getByRole("button", { name: "Venues", exact: true }).click();
       }
       await closePlaces();
     }

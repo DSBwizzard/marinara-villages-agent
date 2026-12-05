@@ -36,6 +36,7 @@ export function followingMovementParty(
     captured = sceneLayoutVenue(venue, scene);
   const local = (scene.movementAgreements ?? []).filter(
     (row) =>
+      (!row.outingVenue || row.outingVenue === "*" || to === "exterior") &&
       contactPosition(scene, row.actorId) === from &&
       !scene.departedIds?.includes(row.actorId) &&
       (row.following || (row.from === from && row.zoneId === to)),

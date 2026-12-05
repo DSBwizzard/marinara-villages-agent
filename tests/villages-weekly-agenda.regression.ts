@@ -1,8 +1,11 @@
-// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory, weekly-agenda/founding-replies
+// Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory, weekly-agenda/founding-replies, weekly-agenda/no-bookable-window
+import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
+import { backgroundSlotId } from "../packages/villages/src/server/domain/rules/background-revision.js";
+import type { Job } from "../packages/villages/src/server/domain/models/background-model.js";
 import { sceneDraftMessage, type ScenePartEnd } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -399,10 +402,13 @@ await runCase("weekly-agenda/return-refresh", async () => {
         finishReason: "stop",
       };
     };
-    const status = async () =>
-      (await host.app.inject("/api/villages/background/catchup")).json<{
+    const status = async () => {
+      const response = await host.app.inject("/api/villages/background/catchup");
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json<{
         agenda: import("../packages/villages/src/shared/contracts/village.js").AgendaCatchupView | null;
       }>().agenda;
+    };
     const eventually = async (condition: () => Promise<boolean>) => {
       for (let attempt = 0; attempt < 80; attempt++) {
         if (await condition()) return;
@@ -411,7 +417,60 @@ await runCase("weekly-agenda/return-refresh", async () => {
       assert.fail("Agenda preparation did not settle");
     };
     try {
-      assert.equal((await status())?.expired, true);
+      const initial = await status();
+      assert.equal(initial?.expired, true);
+      assert.equal(initial?.admissionPending, true);
+      const saved = fixtureVillageState(host.records.get("villages-village").data, host.records);
+      const id = backgroundSlotId({ kind: "weekly-agenda", subjectId: "village" });
+      const legacy: Job = {
+        id,
+        instanceId: randomUUID(),
+        kind: "weekly-agenda",
+        subjectId: "village",
+        seed: saved.seed,
+        revision: "saved-week",
+        finite: false,
+        label: "Saved Agendas",
+        status: "running",
+        owner: "",
+        attempt: 1,
+        steps: [],
+        hasResult: false,
+        requests: 0,
+        tokens: null,
+        error: "",
+        failedStep: null,
+        retryActions: [],
+        retrying: false,
+        connectionId: "synthetic",
+        highWaterDate: "2026-11-10",
+        connectionPaused: false,
+        completedCount: 0,
+        usageComplete: true,
+        input: {
+          start: "2026-11-10",
+          end: "2026-11-16",
+          residents: saved.villagers.map((resident) => ({
+            id: resident.characterId,
+            incarnation: resident.incarnation,
+            generation: resident.agendaGeneration,
+            generatedAt: resident.agenda.generatedAt,
+          })),
+        },
+      };
+      const row = await host.documents.create({
+        id,
+        packageId: "villages",
+        kind: "background-work",
+        data: { ...legacy, responseStorage: 4 },
+      });
+      try {
+        const running = await status();
+        assert.equal(running?.admissionPending, undefined, "Saved weekly work already owns the unfinished Agendas");
+        assert.equal(running?.working, true);
+      } finally {
+        await host.documents.remove("villages", id, row.revision);
+      }
       assert.deepEqual(requests, [], "Reading progress does not start generation");
       const refused = await host.app.inject({
         method: "POST",
@@ -454,7 +513,7 @@ await runCase("weekly-agenda/return-refresh", async () => {
       await eventually(async () => (await status()) === null);
       assert.deepEqual([...requests].sort(), ["Fenn", "Mara", "Mara"]);
       const state = fixtureVillageState(host.records.get("villages-village").data, host.records);
-      assert.equal(state.backgroundPace, "off");
+      assert.equal(state.backgroundPace, "balanced");
       for (const resident of state.villagers) {
         assert.equal(resident.agenda?.weeklyFrom, "2026-11-10");
         assert.equal(resident.agenda?.weeklyThrough, "2026-11-16");
@@ -1055,6 +1114,11 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         next.blocks.map(({ activity, source }: { activity: string; source: string }) => [activity, source]),
         [["Look through maps", "agreed"]],
       );
+      const bookedWorld = fixtureVillageState(host.records.get("villages-village").data, host.records);
+      const present = captureSceneAttendance(bookedWorld, "mill", new Date(tomorrow + "T12:30:00Z")).occupants.find(
+        (row) => row.characterId === "mara",
+      );
+      assert.deepEqual([present?.zoneId, present?.doing], ["common", "Look through maps"]);
       const cancelToken = confirmation.json().confirmed[0].token;
       const cancelled = await host.app.inject({
         method: "POST",
@@ -1074,7 +1138,6 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         });
         assert.equal(stale.statusCode, 409, stale.body);
       }
-      let replaceOfOperationId: string | undefined;
       for (const message of [
         "Could we move tomorrow's meeting elsewhere?",
         "Could we meet here tomorrow from ten until ten thirty?",
@@ -1091,13 +1154,13 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
             mode: "chat",
             targetId: "",
             expectedSceneRevision: host.scene().sceneRevision,
-            ...(replaceOfOperationId
-              ? { replaceOfOperationId, retryOfAttemptId: host.scene().operation!.attemptId }
-              : {}),
           },
         });
         assert.equal(unavailable.statusCode, 502, unavailable.body);
-        replaceOfOperationId = submissionId;
+        assert.equal(
+          (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session.operation.stage,
+          "draft",
+        );
         const current = fixtureVillageState(host.records.get("villages-village").data, host.records);
         assert(!current.episodes.records.some((row) => row.submissionId === submissionId));
         assert.equal(agendaWeek(current, "mara", new Date(), false).pending, undefined);
@@ -1160,7 +1223,7 @@ await runCase("weekly-agenda/composed-evidence", async () => {
       ];
       return {
         content: [
-          "[mara]: " + spokenLine,
+          "[mara]: " + JSON.stringify({ words: spokenLine }),
           "[keep]: " + JSON.stringify({ id: "source-backed", for: ["player"], class: "information", text: secret }),
           "[keep]: " +
             JSON.stringify({ ...perspective, id: "unsupported-score", source: ["self"], text: "She feels flattered." }),
@@ -1195,7 +1258,7 @@ await runCase("weekly-agenda/composed-evidence", async () => {
     }
     assert(!prompt.includes(secret), "a later GM request does not receive the previous private thought");
     assert(prompt.includes(quote), "the later GM request receives the witnessed greeting");
-    return { content: "[mara]: I can show you the way.", finishReason: "stop" };
+    return { content: '[mara]: {"words":"I can show you the way."}', finishReason: "stop" };
   };
   try {
     assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
@@ -1292,8 +1355,8 @@ await runCase("weekly-agenda/held-decision", async () => {
     return {
       content:
         calls === 1
-          ? "[mara]: That would be lovely.\n[action 9000]: Come through."
-          : "[mara]: The kitchen is still locked.",
+          ? '[mara]: {"words":"That would be lovely."}' + '\n[action 9000]: {"words":"Come through."}'
+          : '[mara]: {"words":"The kitchen is still locked."}',
       finishReason: "stop",
     };
   };
@@ -1322,11 +1385,11 @@ await runCase("weekly-agenda/held-decision", async () => {
     assert(!host.scene().lines.some(({ content }) => content.includes("would be lovely")));
     const beforeRetry = fixtureVillageState(host.records.get("villages-village").data, host.records);
     assert(!beforeRetry.episodes.records.some((row) => row.submissionId === submissionId));
-    const retry = await send({
-      submissionId: randomUUID(),
-      replaceOfOperationId: submissionId,
-      retryOfAttemptId: host.scene().operation!.attemptId,
-    });
+    assert.equal(
+      (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session.operation.stage,
+      "draft",
+    );
+    const retry = await send({ submissionId: randomUUID() });
     assert.equal(retry.statusCode, 200, retry.body);
     assert.equal(calls, 2);
     assert(host.scene().lines.some(({ content }) => content === "The kitchen is still locked."));
@@ -1464,7 +1527,8 @@ await runCase("weekly-agenda/scene-line-repair", async () => {
     const message = '"' + denial + '" I keep my suspicions to myself. "Goodbye."';
     host.model.chatComplete = async () => ({
       content:
-        "[mara]: Hello there.\n[keep]: " +
+        '[mara]: {"words":"Hello there."}' +
+        "\n[keep]: " +
         JSON.stringify({
           for: ["mara"],
           class: "information",
@@ -1585,7 +1649,7 @@ await runCase("weekly-agenda/full-memory", async () => {
   const input = '"' + opening + '"';
   const response =
     "[mara]: " +
-    answer +
+    JSON.stringify({ words: answer }) +
     "\n[keep]: " +
     JSON.stringify({
       for: ["mara", "player"],
@@ -1640,6 +1704,72 @@ await runCase("weekly-agenda/full-memory", async () => {
     } finally {
       await cold.stop();
     }
+  } finally {
+    await host.stop();
+  }
+});
+
+await runCase("weekly-agenda/no-bookable-window", async () => {
+  const host = await packagedSceneServer({
+    configure(world, now) {
+      const fixed = [
+        {
+          startMinute: 0,
+          endMinute: 1440,
+          venueId: "mill",
+          zoneId: "common",
+          activity: "Care for the mill",
+          essential: true,
+        },
+      ];
+      world.villagers[0].agenda = agendaFixture({
+        day: fixed,
+        generatedAt: now,
+        activeDay: {
+          dateKey: now.slice(0, 10),
+          weekday: new Intl.DateTimeFormat("en", { weekday: "long", timeZone: "UTC" }).format(new Date(now)),
+          scheduleInformed: false,
+          blocks: fixed,
+        },
+      });
+    },
+  });
+  let calls = 0;
+  host.model.chatComplete = async (messages) => {
+    calls++;
+    const packet = messages.map(({ content }) => content).join("\n");
+    assert(packet.includes("Care for the mill"));
+    assert(!packet.includes("Appointment speakers:"));
+    assert(
+      !packet.includes('[agenda]: {"available"'),
+      "a full calendar can disclose scheduled activities, and has no free window to share",
+    );
+    assert(!packet.includes("[appointment]:"), "a full calendar keeps its facts without advertising a booking form");
+    return {
+      content: '[mara]: {"words":"I can show you the machinery while I work."}',
+      finishReason: "stop",
+      usage: { inputTokens: 10, outputTokens: 10 },
+    };
+  };
+  try {
+    const current = await host.app.inject("/api/villages/rooms/active");
+    assert.equal(current.statusCode, 200, current.body);
+    const response = await host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/turn",
+      payload: {
+        sessionId: "browser",
+        submissionId: "full-calendar",
+        mode: "chat",
+        ...sceneChatDraft('"Do you have time for a lesson this week?"'),
+        expectedSceneRevision: current.json().session.sceneRevision,
+      },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    const agenda = await host.app.inject("/api/villages/agendas?characterId=mara");
+    assert.equal(agenda.statusCode, 200, agenda.body);
+    assert.equal(agenda.json().pending, undefined);
+    assert.equal(calls, 1);
   } finally {
     await host.stop();
   }

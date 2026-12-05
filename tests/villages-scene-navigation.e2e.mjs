@@ -94,7 +94,14 @@ await withBrowser(browser, async () => {
                 {
                   session:
                     restore && !trips
-                      ? { ...session, travel: { id: "hotel-invitation", label: "Willow Hotel" } }
+                      ? {
+                          ...session,
+                          travel: {
+                            id: "inn-invitation",
+                            label: "The Inn",
+                            alternatives: [{ id: "hotel-invitation", label: "Willow Hotel" }],
+                          },
+                        }
                       : restore
                         ? session
                         : null,
@@ -146,6 +153,7 @@ await withBrowser(browser, async () => {
             .getByRole("button", { name: "Captured workshop", exact: true }),
         ).toBeVisible();
         await page.keyboard.press("Escape");
+        await offer.getByRole("combobox", { name: "Choose an invitation" }).selectOption("hotel-invitation");
         await offer.getByRole("button", { name: "Visit", exact: true }).click();
         await expect(page.getByRole("textbox", { name: "Message at Willow Hotel" })).toBeEnabled();
         await expect(offer).toHaveCount(0);

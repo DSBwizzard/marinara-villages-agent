@@ -501,7 +501,15 @@ export function useSendRoom(ports: {
     receiveRoomRecordEvents,
     refreshSnapshot: () => void loadSnapshot({ quiet: true }),
   });
-  const { pending: recoveryPending, attempt: uncertain, check, begin: beginRecovery, finish, track } = recovery;
+  const {
+    pending: recoveryPending,
+    attempt: uncertain,
+    currentAttempt,
+    check,
+    begin: beginRecovery,
+    finish,
+    track,
+  } = recovery;
   const sendRoom = useCallback(
     async (replacement?: ContactRecovery, composition?: SceneComposition) => {
       if (contactRecovery?.sceneId === room?.id && !replacement) return;
@@ -514,18 +522,38 @@ export function useSendRoom(ports: {
       const owns = () => lifetime.owns(claim);
       setRoomBusy(true);
       claim.busy = true;
-      let submissionId = roomSubmissionIdRef.current ?? createVillagesClientId();
+      let submissionId = createVillagesClientId();
       let resend: ReturnType<typeof sceneResend>;
       let sharedIdentity = false;
       let keptUnconfirmedId = false;
       const before = room;
       recordTurnTiming(room.id, submissionId, "send");
       try {
-        const { operation } = await request<{ operation: RoomOperation | null }>(
+        let { operation } = await request<{ operation: RoomOperation | null }>(
           `/rooms/${encodeURIComponent(room.id)}/operation`,
           { signal: AbortSignal.timeout(5_000) },
         );
         if (!owns()) return;
+        if (
+          operation?.kind === "turn" &&
+          operation.input?.mode === "chat" &&
+          operation.status !== "running" &&
+          operation.error &&
+          !operation.recoverable &&
+          !replacement
+        ) {
+          const current = await refreshSceneAfterFailure(room.id, operation.id, owns);
+          if (!owns()) return;
+          if (!current) throw new Error("The Scene could not be checked. Your draft is preserved.");
+          setRoom(current);
+          if (
+            current.status !== "active" ||
+            current.sceneRevision !== room.sceneRevision ||
+            current.operation?.id !== operation.id
+          )
+            throw new Error("The Scene changed. Review who is here before sending your draft.");
+          if (current.operation.stage === "draft") operation = { ...operation, ...current.operation };
+        }
         if (operation?.status === "running")
           setRoom((current) =>
             current?.id === room.id &&
@@ -537,32 +565,36 @@ export function useSendRoom(ports: {
               ? { ...current, operation }
               : current,
           );
-        if (uncertain) {
+        const pending = currentAttempt();
+        if (pending?.sceneId === room.id) {
           const previous =
-            operation?.id === uncertain.submissionId
+            operation?.id === pending.submissionId
               ? operation
               : (
                   await request<{ operation: RoomOperation | null }>(
-                    `/rooms/${encodeURIComponent(room.id)}/operations/${encodeURIComponent(uncertain.submissionId)}`,
+                    `/rooms/${encodeURIComponent(room.id)}/operations/${encodeURIComponent(pending.submissionId)}`,
                     { signal: AbortSignal.timeout(5_000) },
                   )
                 ).operation;
           if (!owns()) return;
-          if (previous && (previous.committed || previous.terminal || previous.status === "running")) {
+          if (
+            currentAttempt() === pending &&
+            (previous?.committed || previous?.terminal || previous?.status === "running")
+          ) {
             await check(previous);
             if (lifetime.finish(claim)) setRoomBusy(false);
             return;
           }
-          if (!previous) {
+          if (!previous && currentAttempt() === pending) {
             // One submission ID lets the server admit either input while a late original is still possible.
-            submissionId = uncertain.submissionId;
+            submissionId = pending.submissionId;
             sharedIdentity =
-              !!uncertain.changed ||
-              text !== uncertain.text ||
-              uncertain.rememberFor !== undefined ||
-              !sameSceneComposition(composition, uncertain.composition);
+              !!pending.changed ||
+              text !== pending.text ||
+              pending.rememberFor !== undefined ||
+              !sameSceneComposition(composition, pending.composition);
             keptUnconfirmedId = true;
-          } else if (previous.id !== operation?.id) submissionId = createVillagesClientId();
+          }
         }
         if (
           !replacement &&
@@ -804,7 +836,7 @@ export function useSendRoom(ports: {
       }
     },
     [
-      uncertain,
+      currentAttempt,
       check,
       finish,
       track,

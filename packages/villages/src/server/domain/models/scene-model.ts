@@ -4,8 +4,12 @@ import type { ResponseDiagnostics } from "../rules/response-diagnostics.js";
 import type { DoorwayContact } from "../rules/venue-contact.js";
 import type { VenueOperation, VenueRequestMetrics } from "./operation-model.js";
 
+export const trespassReactionIdPattern = /^trespass-[a-f0-9]{64}$/u;
+export const encounterBeats = { quiet: "encounter-quiet", response: "encounter-response" } as const;
+
 export type VenueLine = {
   agendaDetail?: string;
+  readingBeat?: string;
   id: string;
   inputOf?: string;
   speakerId: string;
@@ -16,6 +20,7 @@ export type VenueLine = {
   heardBy: string[];
   /** Sole identified performer of a witnessed narration beat. */
   performedBy?: string;
+  narratorOnly?: true;
   /** Server-routed acoustic view without the accompanying visuals or private speech. */
   soundOnly?: { characterIds: string[]; player: boolean; text: string };
   zoneId?: string;
@@ -87,7 +92,18 @@ export type VenueScene = {
   openingGatheringId?: string;
   visitEvent?: "waiting" | "opening" | "place";
   /** The active pointer commits arrival. Keep the source reference until its closure is saved. */
-  arrival?: { sourceId: string; offerId: string; settled?: true };
+  arrival?: {
+    sourceId: string;
+    offerId: string;
+    settled?: true;
+    outing?: {
+      from: string;
+      playerName: string;
+      identities: Record<string, string>;
+      departureWitnesses: string[];
+      party: NonNullable<import("./resident-plans.js").ResidentPlans["outings"]>;
+    };
+  };
   version: 5;
   changeSequence?: number;
   villageSeed?: string;
@@ -135,6 +151,7 @@ export type VenueScene = {
     hearing?: "direct" | "connected";
     venue?: import("./world.js").VillageVenue;
     instruction: string;
+    trespassReactionId?: string;
     contactKind?: "call" | "knock";
     localIds: string[];
     remoteIds: string[];
@@ -166,6 +183,7 @@ export type ActiveVenue = { sessionId: string; placeId: string; playbackSceneId?
 export type GreetingTrace = (stage: string, elapsedMs: number, detail?: string) => void;
 export type VenueReplyLine = {
   performedBy?: string;
+  narratorOnly?: true;
   zoneId?: string;
   soundOnly?: VenueLine["soundOnly"];
   attentionEvidence?: boolean;
