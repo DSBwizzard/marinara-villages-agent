@@ -268,8 +268,8 @@ const model = {
       assert.match(prompt, /Contact context: .*"boundaryZoneId":"kitchen"/u);
       assert.doesNotMatch(prompt, /"kind":"knock"|doorway contact/iu);
     }
-    if (prompt.includes("reply with exactly [quiet]")) {
-      assert.match(messages.at(-1)!.content, /\bNarration:/);
+    if (prompt.includes("return an empty beats array")) {
+      assert(prompt.includes('{"beats":[{"who"'));
       assert.doesNotMatch(messages.at(-1)!.content, /one JSON object/);
       assert.doesNotMatch(prompt, /npcReturnCandidate|npcArrivalCandidate|new:baker/);
       assert.equal(options?.responseFormat, undefined);
@@ -284,6 +284,10 @@ const model = {
     };
   },
 };
+const writer = (...beats: { who?: string; parts: object[] }[]) => JSON.stringify({ beats });
+const person = (who: string, ...parts: object[]) => ({ who, parts });
+const setting = (visible: string) => ({ parts: [{ visible, view: "scene" }] });
+const quiet = writer();
 const runtime = {
   persistence: { documents },
   resources: {
@@ -608,7 +612,7 @@ try {
   assert.equal(movedEmpty.visitEventOpening, true);
   assert.deepEqual(movedEmpty.activeIds, []);
   assert.equal(completions, beforeEmpty, "Movement commits before the GM call");
-  answer = { content: "Narration: A loose awning snaps in the wind.", finishReason: "stop" };
+  answer = { content: writer({ parts: [{ visible: "A loose awning snaps in the wind." }] }), finishReason: "stop" };
   const greetedEmpty = (await request("/rooms/greet", { sessionId: emptyVisit.id })).session;
   assert.equal(greetedEmpty.status, "active");
   assert.match(lastPrompt, /observable local development can happen even if the Zone is empty/);
@@ -631,16 +635,30 @@ try {
   await setSpontaneousEvents(false);
 
   for (const content of [
-    "[quiet]",
-    "Narration: The square is still waking.\n\n" +
-      "Narration [actors passerby-rat]: A hooded baker hurries past the entrance.\n\n" +
-      'Narration [actors passerby-rat]: "Mind the middle stones."\n\n' +
-      "Narration: She is already past you.",
-    "Narration: [actors passerby-rat]: A hooded baker hurries by.\nNarration: She is already past you.",
-    "Narration!: A baker approaches.\n" +
-      '[command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","characterization":"A baker."}\n' +
-      "[new:baker]: Mind the middle stones.",
+    quiet,
+    writer(
+      setting("The square is still waking."),
+      person(
+        "passerby-rat",
+        { visible: "A hooded baker hurries past the entrance." },
+        { words: "Mind the middle stones." },
+      ),
+    ),
+    writer({ parts: [{ actors: ["passerby-rat"], visible: "A hooded baker hurries by." }] }),
+    writer(
+      {
+        parts: [
+          {
+            visible: "A baker approaches.",
+            choice: "npc.admit",
+            terms: { localKey: "new:baker", name: "Mira", characterization: "A baker." },
+          },
+        ],
+      },
+      person("new:baker", { words: "Mind the middle stones." }),
+    ),
   ]) {
+    const beforeVisit = clone(records);
     const visit = (await request("/rooms", { venueId: emptyVenue.id, zoneId: "exterior" })).session;
     const recordId = "villages-venue-visit-" + visit.id;
     const record = records.get(recordId)!;
@@ -649,11 +667,18 @@ try {
     await setSpontaneousEvents(true);
     answer = { content, finishReason: "stop" };
     const before = completions;
-    if (content === "[quiet]") captureQuietCommitFor = recordId;
+    if (content !== quiet) {
+      await request("/rooms/greet", { sessionId: visit.id }, 502);
+      assert(!fixtureSceneState(records.get(recordId)!.data, records).lines.some((line) => line.role === "assistant"));
+      assert.equal(completions, before + 1);
+      await restart(beforeVisit);
+      continue;
+    }
+    captureQuietCommitFor = recordId;
     const settled = (await request("/rooms/greet", { sessionId: visit.id })).session;
     assert.equal(settled.status, "active");
     assert.deepEqual(settled.lines, [], "A quiet or ungrounded opening leaves no partial narration");
-    if (content === "[quiet]") assert(quietCommit, "Capture the saved outcome before coordinator completion");
+    if (content === quiet) assert(quietCommit, "Capture the saved outcome before coordinator completion");
     await restart(quietCommit);
     quietCommit = undefined;
     assert.equal(records.get(recordId)!.data.operation?.status, "complete");
@@ -681,7 +706,7 @@ try {
   assert.equal(readyEntrance.visitEventOpening, true);
   assert.deepEqual(readyEntrance.activeIds, []);
   answer = {
-    content: "A loose cart rolls down the approach and wedges across the gate.",
+    content: writer(setting("A loose cart rolls down the approach and wedges across the gate.")),
     finishReason: "stop",
   };
   const greetedEntrance = (await request("/rooms/greet", { sessionId: placeArrival.id })).session;
@@ -720,7 +745,7 @@ try {
   const untagged = await entranceTurn(
     "entrance-untagged",
     "I throw a rock at the window.",
-    "Aqua opens the door and stands in the doorway.",
+    writer({ parts: [{ visible: "Aqua opens the door and stands in the doorway." }] }),
     false,
     502,
   );
@@ -738,7 +763,9 @@ try {
   const unbound = await entranceTurn(
     "entrance-unbound",
     "I tap the window and wait.",
-    'Narration [scene]: The tap makes the glass rattle once.\n[aqua]: {"words":"One moment."}\nNarration: Aqua opens the door and stands beside you.',
+    writer(setting("The tap makes the glass rattle once."), person("aqua", { words: "One moment." }), {
+      parts: [{ visible: "Aqua opens the door and stands beside you." }],
+    }),
     false,
     502,
   );
@@ -749,9 +776,9 @@ try {
   const visible = await entranceTurn(
     "entrance-visible",
     "I wait by the window.",
-    "[scene]: " + windowParagraphs.join("\n\n"),
+    writer(...windowParagraphs.map(setting)),
   );
-  assert(lastPrompt.includes("Consecutive narration paragraphs keep that viewpoint"));
+  assert(lastPrompt.includes('give surroundings view:"scene"'));
   assert.deepEqual(
     visible.lines.slice(-3).map((line: { content: string }) => line.content),
     windowParagraphs,
@@ -767,11 +794,11 @@ try {
     assert.equal(observed?.actorId, undefined);
   }
   assert.deepEqual(weather.commandReceipts, []);
-  const roomUpdate = '[keep]: {"id":"note","for":"room","text":"Rain pools beneath the window."}';
+  const roomUpdate = { id: "note", for: "room" };
   const unscopedRoom = await entranceTurn(
     "entrance-unscoped-room",
     "I check the windowsill.",
-    "Narration!: Rain pools beneath the window.\n" + roomUpdate,
+    writer({ parts: [{ visible: "Rain pools beneath the window.", keep: roomUpdate }] }),
     false,
     502,
   );
@@ -780,7 +807,7 @@ try {
   await entranceTurn(
     "entrance-scoped-room",
     "I check the ground outside.",
-    "Narration! [scene]: Rain pools beneath the window.\n" + roomUpdate,
+    writer({ parts: [{ visible: "Rain pools beneath the window.", view: "scene", keep: roomUpdate }] }),
   );
   assert(
     windowParagraphs.every((paragraph) => lastPrompt.includes(paragraph)),
@@ -789,20 +816,29 @@ try {
   const roomFact = episodeOf("entrance-scoped-room")!;
   assert(roomFact.continuityVersionIds.length);
   assert.deepEqual(roomFact.commandReceipts, []);
-  const cue = await entranceTurn(
+  await entranceTurn(
+    "entrance-impossible-gesture",
+    "Did anybody notice?",
+    writer(
+      setting("A floorboard creaks across the threshold."),
+      person("aqua", { visible: "Aqua is still leaning beside you." }),
+    ),
+    false,
+    502,
+  );
+  assert.equal(episodeOf("entrance-impossible-gesture"), undefined);
+  await entranceTurn(
     "entrance-cue",
     "Did anybody notice?",
-    "Narration [scene]: A floorboard creaks across the threshold.\nNarration: [actors aqua]: Aqua is still leaning beside you.",
+    writer(setting("A floorboard creaks across the threshold.")),
   );
-  assert.match(JSON.stringify(cue.lines), /A floorboard creaks across the threshold/);
-  assert.doesNotMatch(JSON.stringify(cue.lines), /Aqua|leaning/);
   assert.deepEqual(savedEntrance().doorwayContacts, []);
   assert.deepEqual(episodeOf("entrance-cue")!.segments[0].heardBy, ["player"]);
 
   const audible = await entranceTurn(
     "entrance-ordinary",
     "I listen at the entrance.",
-    '[aqua]: {"words":"The tide will turn soon."}',
+    writer(person("aqua", { words: "The tide will turn soon." })),
   );
   assert(audible.lines.some((line: { content: string }) => line.content === "The tide will turn soon."));
   assert(episodeOf("entrance-ordinary")!.segments[0].heardBy.includes("player"));
@@ -811,9 +847,13 @@ try {
   const offstage = await entranceTurn(
     "entrance-offstage",
     "I listen for movement.",
-    "Narration!: Distant Resident saunters up to you." +
-      '\n[command]: {"type":"move","who":"distant","to":"exterior"}' +
-      '\n[distant]: {"words":"You found me."}',
+    writer(
+      person(
+        "distant",
+        { visible: "Distant Resident saunters up to you.", choice: "move", terms: { to: "exterior" } },
+        { words: "You found me." },
+      ),
+    ),
     false,
     502,
   );
@@ -823,13 +863,19 @@ try {
   const blockedCrossing = await entranceTurn(
     "entrance-invalid-crossing",
     "I wait in the entrance.",
-    [
-      "Narration [scene]: Rain drips from the eaves.",
-      "Narration!: Aqua pushes past the threshold and stands next to you.",
-      '[command]: {"type":"move","who":"aqua","to":"exterior","trespass":true}',
-      "Narration [actors aqua]: Aqua shakes rain from an umbrella beside you.",
-      '[aqua]: {"words":"I made it."}',
-    ].join("\n"),
+    writer(
+      setting("Rain drips from the eaves."),
+      person(
+        "aqua",
+        {
+          visible: "Aqua pushes past the threshold and stands next to you.",
+          choice: "move",
+          terms: { to: "exterior", trespass: true },
+        },
+        { visible: "Aqua shakes rain from an umbrella beside you." },
+        { words: "I made it." },
+      ),
+    ),
     false,
     502,
   );
@@ -839,13 +885,12 @@ try {
   const missingCrossingProse = await entranceTurn(
     "entrance-crossing-without-prose",
     "I wait outside the entrance.",
-    [
-      "Narration [scene]: Water drips off the entrance post.",
-      "Narration!:",
-      '[command]: {"type":"move","who":"aqua","to":"exterior"}',
-      "Narration [actors distant]: Distant Resident stops beside you.",
-      '[aqua]: {"words":"I can talk out here."}',
-    ].join("\n"),
+    writer(
+      setting("Water drips off the entrance post."),
+      person("aqua", { visible: "", choice: "move", terms: { to: "exterior" } }),
+      person("distant", { visible: "Distant Resident stops beside you." }),
+      person("aqua", { words: "I can talk out here." }),
+    ),
     false,
     502,
   );
@@ -853,12 +898,21 @@ try {
   assert.equal(episodeOf("entrance-crossing-without-prose"), undefined);
 
   const beforeAnswer = clone(records);
+  await entranceTurn(
+    "entrance-contact-other-listener",
+    'I call toward the terrace, "Is anyone there?"',
+    writer(person("aqua", { words: "Feddy, can you hear that?", to: "Feddy Fastbayer" })),
+    true,
+  );
+  const overheard = episodeOf("entrance-contact-other-listener")!.segments[0];
+  assert.equal(overheard.targetId, "feddy");
+  assert(overheard.heardBy.includes("player"));
+  assert.deepEqual(savedEntrance().doorwayContacts, []);
+  await restart(beforeAnswer);
   const contactAnswer = await entranceTurn(
     "entrance-contact-answer",
     'I call toward the terrace, "Is anyone there?"',
-    "Narration [scene]: The terrace falls quiet." +
-      "\nNarration [actors aqua]: Aqua joins you at the entrance." +
-      '\n[aqua] [to player]: {"words":"I hear you from here."}',
+    writer(setting("The terrace falls quiet."), person("aqua", { words: "I hear you from here." })),
     true,
   );
   assert.match(JSON.stringify(contactAnswer.lines), /I hear you from here/);
@@ -870,7 +924,7 @@ try {
   const continuedAnswer = await entranceTurn(
     "entrance-contact-continues",
     'I ask, "Can you still hear me?"',
-    "Narration [actors aqua]: Aqua sits beside you." + '\n[aqua] [to player]: {"words":"Yes, from the terrace."}',
+    writer(person("aqua", { words: "Yes, from the terrace." })),
   );
   assert.doesNotMatch(JSON.stringify(continuedAnswer.lines), /Aqua sits beside you/);
   assert.match(JSON.stringify(continuedAnswer.lines), /Yes, from the terrace/);
@@ -880,7 +934,7 @@ try {
   await entranceTurn(
     "entrance-unknown-actor",
     "I wait beside the entrance.",
-    "Narration [actors distant]: Distant Resident joins the conversation.",
+    writer(person("distant", { visible: "Distant Resident joins the conversation." })),
     false,
     502,
   );
@@ -888,13 +942,15 @@ try {
   const steppedOut = await entranceTurn(
     "entrance-crossing",
     "I wait beside the entrance.",
-    [
-      '[aqua]: {"words":"Words from before the crossing."}',
-      "Narration!: Aqua rounds the corner of the terrace and stops beside the entrance post.",
-      '[command]: {"type":"move","who":"aqua","to":"exterior"}',
-      '[aqua]: {"words":"I can talk out here."}',
-      "Narration [actors aqua]: Aqua brushes dust from a sleeve.",
-    ].join("\n"),
+    writer(
+      person(
+        "aqua",
+        { words: "Words from before the crossing." },
+        { visible: "Aqua rounds the corner of the terrace and stops beside the entrance post.", choice: "enter 1" },
+        { words: "I can talk out here." },
+        { visible: "Aqua brushes dust from a sleeve." },
+      ),
+    ),
   );
   assert.equal(steppedOut.zoneId, "exterior");
   assert.deepEqual(steppedOut.activeIds, ["aqua"]);
@@ -918,7 +974,13 @@ try {
   const steppedBack = await entranceTurn(
     "entrance-crossing-back",
     "I wait while Aqua heads back to the terrace.",
-    '[command]: {"type":"move","who":"aqua","to":"terrace","line":"Aqua lifts a hand in farewell and heads back onto the terrace."}',
+    writer(
+      person("aqua", {
+        visible: "Aqua lifts a hand in farewell and heads back onto the terrace.",
+        choice: "move",
+        terms: { to: "terrace" },
+      }),
+    ),
   );
   assert.deepEqual(steppedBack.activeIds, []);
   assert.deepEqual(steppedBack.participants, []);
@@ -929,11 +991,23 @@ try {
   const admittedShopkeeper = await entranceTurn(
     "entrance-npc-admission",
     "I tap the window and wait outside.",
-    [
-      '[command]: {"type":"npc.admit","localKey":"new:keeper","name":"Mera","label":"Shopkeeper","characterization":"A shopkeeper finishing her work.","line":"A shopkeeper comes around from the side of the building and stops by the window."}',
-      "Narration [actors new:keeper]: She folds the cloth over her arm.",
-      '[new:keeper]: {"words":"We shut at six."}',
-    ].join("\n"),
+    writer(
+      {
+        parts: [
+          {
+            visible: "A shopkeeper comes around from the side of the building and stops by the window.",
+            choice: "npc.admit",
+            terms: {
+              localKey: "new:keeper",
+              name: "Mera",
+              label: "Shopkeeper",
+              characterization: "A shopkeeper finishing her work.",
+            },
+          },
+        ],
+      },
+      person("new:keeper", { visible: "She folds the cloth over her arm." }, { words: "We shut at six." }),
+    ),
   );
   assert.equal(admittedShopkeeper.activeIds.length, 1);
   const [shopkeeper] = admittedShopkeeper.activeIds;
@@ -946,11 +1020,9 @@ try {
   const unsupportedDeparture = await entranceTurn(
     "entrance-npc-ungrounded-departure",
     "I raise the parcel.",
-    [
-      "Mera: " + JSON.stringify({ words: "Let me see." }),
-      "[beat]",
-      "The shopkeeper slips behind the chained door.",
-    ].join("\n"),
+    writer(person("Mera", { words: "Let me see." }), {
+      parts: [{ visible: "The shopkeeper slips behind the chained door." }],
+    }),
     false,
     502,
   );
@@ -960,11 +1032,17 @@ try {
   const stillOutside = await entranceTurn(
     "entrance-npc-follow-up",
     "I raise the parcel toward the glass, keeping my feet outside.",
-    [
-      "Narration [scene]: The parcel catches the light from the window.",
-      `Narration: [actors ${shopkeeper}]: She looks at the parcel, then at your face, and doesn't reach for it. Her cloth goes into her apron pocket.`,
-      "Mera: " + JSON.stringify({ words: "That's not from my shelves." }),
-    ].join("\n"),
+    writer(
+      setting("The parcel catches the light from the window."),
+      person(
+        shopkeeper,
+        {
+          visible:
+            "She looks at the parcel, then at your face, and doesn't reach for it. Her cloth goes into her apron pocket.",
+        },
+        { words: "That's not from my shelves." },
+      ),
+    ),
   );
   assert.equal(stillOutside.zoneId, "exterior");
   assert.deepEqual(stillOutside.activeIds, [shopkeeper]);
@@ -1020,32 +1098,33 @@ try {
       ],
     };
   answer = {
-    content: [
-      "Narration: " + observation,
-      '[aqua]: {"words":"Easy there."}',
-      '[keep]: {"id":"observed","for":["aqua"],"class":"experience","source":[{"segment":1,"perceive":{"kind":"seen","by":["aqua"]}}]}',
-      "[keep]: " +
-        JSON.stringify({
-          id: "attempt",
-          for: ["aqua"],
-          class: "experience",
-          source: [{ input: attempt, ground: { kind: "visible-action", to: ["aqua"] } }],
-        }),
-      "[keep]: " +
-        JSON.stringify({
-          id: "thought",
-          class: "perspective",
-          for: ["player"],
-          owner: "player",
-          text: thought,
-          source: [{ input: thought, ground: { kind: "private" } }],
-        }),
-    ].join("\n"),
+    content: writer(
+      { parts: [{ visible: observation, keep: { id: "observed", for: ["aqua"], class: "experience" } }] },
+      person("aqua", {
+        words: "Easy there.",
+        keep: [
+          {
+            id: "attempt",
+            for: ["aqua"],
+            class: "experience",
+            source: [{ input: attempt, ground: { kind: "visible-action", to: ["aqua"] } }],
+          },
+          {
+            id: "thought",
+            class: "perspective",
+            for: ["player"],
+            owner: "player",
+            text: thought,
+            source: [{ input: thought, ground: { kind: "private" } }],
+          },
+        ],
+      }),
+    ),
     finishReason: "stop",
   };
   const beforeComposed = completions;
   await request("/rooms/turn", composed);
-  assert.match(lastPrompt, /A witnessed action uses the line showing its result/);
+  assert.match(lastPrompt, /observed results establish actions/);
   assert.doesNotMatch(lastPrompt, /visible-action/);
   assert.equal(turnOf(composed.submissionId)?.acceptance.status, "applied");
   const composedEpisode = episodeOf(composed.submissionId)!;
@@ -1070,8 +1149,18 @@ try {
   const held = submit("required-effect", "  I privately reconsider my plans.  ");
   const beforeHeld = completions;
   provide({
-    segments: [{ id: "news", kind: "dialogue", speakerId: "aqua", text: validKeep.text, requires: ["discard"] }],
-    keep: [rejectedKeep],
+    beats: [
+      {
+        parts: [
+          {
+            visible: "The room reopens.",
+            choice: "circumstance",
+            terms: { conditions: [{ id: "unavailable-condition", clear: true }] },
+            keep: rejectedKeep,
+          },
+        ],
+      },
+    ],
   });
   const rejected = await request("/rooms/turn", held, 502);
   assert.equal(rejected.error, "The reply could not be saved.");

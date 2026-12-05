@@ -19,6 +19,7 @@ import {
   knownSceneKeepClass,
 } from "./narration-contract.js";
 import { nativeCommand } from "./narration-command-contract.js";
+import { sceneWriterParts, writerObjectText } from "./scene-writer-beats.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
 import { nestedSceneEnvelope, isSceneQualifier, sceneQualifier, sceneReplyLines } from "./scene-reply-lines.js";
 import { MODEL_JSON_MAX_CHARACTERS, modelJsonWithinBounds } from "./json-reply.js";
@@ -29,22 +30,13 @@ import type { SceneReplyIssue } from "../../../shared/contracts/scene-failure-di
 import { contactPosition } from "./venue-contact.js";
 import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
 
-export const TAGGED_SCENE_FORMAT = [
-  "Use the turn's supplied narration and speech headers. At entrances follow the current viewpoint instructions. Elsewhere, use Narration: or a plain paragraph to open, continue visible narration or follow local ordinary speech. Use the header to restart after private records, impressions, asides, decisions, whispers or distant voices. Label any part you need to cite; number only labeled parts. A unique displayed speaker name also works in brackets. Omit code fences.",
-  "Start each ordinary resident beat with their speaker header and one parts list. Even a single word is one part. Give each part exactly one field: words (heard), visible (seen), or private (a player-facing impression outside witness recall). Use any order and length the scene needs. Each part counts once for citations. Use [beat] to group separate headers. Write narration in ordinary type, with italics for emphasis.",
-  "For qualified speech use a words record. For a whisper add [whisper recipient-id] before the colon, substituting the actual recipient. Use [shout] for a shout. For a floating aside, group it with its main utterance using [beat] and give it a separate speaker header with [aside].",
-  "Write each utterance once. When it makes a listed decision, attach the choice to that speaker’s header. The same words are heard and recorded as the decision. For other lasting proposals use [keep]: {…} or [command]: {…}. These lines are private. Mark dependent speech with ! immediately inside its opening bracket, or use Narration!: for dependent narration, directly before the proposal.",
-  "The preceding beat anchors a proposal and supplies its default evidence. When a keep depends on a different event, give its source explicitly.",
-  "Do not repeat an outcome in other prose. Player movement and Village time come from the game. Show what people attempt and how they react.",
-].join("\n");
-
 const effectLabel = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/u;
 const isEffectLabel = (value: unknown): value is string =>
   typeof value === "string" && value !== "self" && effectLabel.test(value);
 const controlPrefix = /^\s*!?\s*(keep|command|visit|cue)(?:[\s:\]]|$)/iu;
 const actionPrefix = /^\s*!?\s*action(?=[ \t]+[+-]?\d)/iu;
 const namedActionPrefix = /^\s*!?\s*(?:grant-entry|follow|action)(?=[\s:\]]|$)/iu;
-const numberedDecision = /^(action|grant-entry|follow)[ \t]+([1-9]\d*)(?:[ \t]+(escort|gesture))?$/iu;
+const numberedDecision = /^(action|grant-entry|follow)[ \t]+([1-9]\d*)(?:[ \t]+(escort|gesture|escort gesture))?$/iu;
 const unmarkedQuotation = /["“”«»「」『』‘]|(?:^|[^\p{L}\p{N}])'\S/u;
 const quotedSpeakerHeader = /^([^:\r\n]{1,100}):\s*(["“].*["”])$/u;
 const namedSpeakerHeader = /^([^:\r\n]{1,100}):[ \t]+(\S.*)$/u;
@@ -409,14 +401,32 @@ export function decodeTaggedSceneReply(
   };
   const requiredDecisionBeats: string[] = [];
   // Some providers prefix a tagged line with zero-width space. Preserve it inside prose.
-  const lines = readset.normalizedSceneHeaders
-    ? sceneReplyLines(content, speakers, readset.orderedSceneBeats)
-    : content
-        .split(/\r?\n/u)
-        .map((value) => value.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:])/iu, ""))
-        .filter(Boolean);
-  if (!lines) return { value: null, issue: "structured_reply" };
-  for (let index = 0; index < lines.length; index++) {
+  const structuredBeats = readset.writerBeats === true;
+  if (structuredBeats) content = writerObjectText(content);
+  const writer = structuredBeats
+    ? sceneWriterParts(content, readset, (name) =>
+        name === "player" || speakers.has(name) || newcomers.has(name) ? name : resolveAlias(name)?.id,
+      )
+    : undefined;
+  const lines: string[] = writer
+    ? []
+    : readset.normalizedSceneHeaders
+      ? sceneReplyLines(content, speakers, readset.orderedSceneBeats)
+      : content
+          .split(/\r?\n/u)
+          .map((value) => value.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:])/iu, ""))
+          .filter(Boolean);
+  for (let index = 0; index < lines.length || writer; index++) {
+    if (writer && index === lines.length) {
+      // Finish each part, including admitting new identities, before resolving who owns the next one.
+      const next = writer.next();
+      if (next.done === true) {
+        if (next.value === "unknown_speaker") return { value: null, issue: next.value };
+        if (!next.value) return { value: null, issue: "structured_reply" };
+        break;
+      }
+      lines.push(...next.value);
+    }
     // Only an immediately adjacent typed speech part can inherit a public beat's actor.
     const record =
       nextSpeech?.index === index && lines[index].startsWith("{") && modelJsonWithinBounds(lines[index])
@@ -621,10 +631,11 @@ export function decodeTaggedSceneReply(
         index++;
       }
     }
+    const speakerLine = line.replace(/^(\*\*|__)([^:\r\n]{1,100})[:：]\1(?=\s*\{)/u, "$2:");
     const namedSpeaker =
       !taggedHeader &&
       (quotedSpeakerHeader.exec(line) ??
-        (readset.namedSpeechActions || readset.groundedEntrance ? namedSpeakerHeader.exec(line) : null));
+        (readset.namedSpeechActions || readset.groundedEntrance ? namedSpeakerHeader.exec(speakerLine) : null));
     const namedAlias = namedSpeaker && !reservedControl(namedSpeaker[1]) && resolveAlias(namedSpeaker[1]);
     const header =
       taggedHeader ?? (namedAlias && namedSpeaker ? [line, undefined, namedAlias.id, "", namedSpeaker[2]] : null);
@@ -943,7 +954,9 @@ export function decodeTaggedSceneReply(
         anchor &&
         anchor !== actionAnchor &&
         (control === "command" ||
-          (marked && !(authoredDecisions && anchor.requires.some((key) => key.startsWith("decision-")))))
+          (structuredBeats
+            ? isSceneDecisionKeep(effect)
+            : marked && !(authoredDecisions && anchor.requires.some((key) => key.startsWith("decision-")))))
       )
         bind(anchor, id);
       if (authoritative && crossing && anchor?.kind === "narration") {
@@ -1021,6 +1034,11 @@ export function decodeTaggedSceneReply(
         const condition = asRecord(effect.conditions[0]);
         // The typed repair closes the reply. Access status comes from the committed room.
         if (condition.clear === true && readset.repairs.some(({ id }) => id === condition.id)) {
+          if (writer) {
+            const end = writer.next();
+            if (!end.done || end.value !== true || index + 1 !== lines.length)
+              return { value: null, issue: "invalid_action_option" };
+          }
           if (authoredDecisions && lines.slice(index + 1).some((rest) => /^(?:\[|Narration!)/u.test(rest)))
             return { value: null, issue: "invalid_action_option" };
           break;
@@ -1084,7 +1102,7 @@ export function decodeTaggedSceneReply(
       narration === undefined &&
       !decisionTag &&
       !returnId &&
-      !(reserved === "action" && numberedDecision.exec(speaker.trim())?.[3]?.toLowerCase() === "gesture");
+      !(reserved === "action" && numberedDecision.exec(speaker.trim())?.[3]?.toLowerCase().endsWith("gesture"));
     let hasWords = false;
     let parts: ActorPart[] | undefined;
     if (spokenRecord && text.startsWith("{")) {
@@ -1094,8 +1112,16 @@ export function decodeTaggedSceneReply(
       if (record && Object.hasOwn(record, "parts") && readset.actorBeatParts) {
         if (meta.length || reserved || speaker.startsWith("!") || encounterBeat || proposalAnswer || startsFarewell)
           return { value: null, issue: "invalid_dialogue_tag" };
-        if (Object.keys(record).length !== 1) return { value: null, issue: "extra_beat_field" };
         parts = actorParts(record);
+        // An obsolete display line can repeat the authored text or be an empty template.
+        // Different prose and all unknown effect fields still require a new reply.
+        if (
+          Object.keys(record).some((key) => key !== "parts" && key !== "line") ||
+          (Object.hasOwn(record, "line") &&
+            (typeof record.line !== "string" ||
+              (!/^[\s.…]*$/u.test(record.line) && !parts?.some((p) => p.text === record.line))))
+        )
+          return { value: null, issue: "extra_beat_field" };
         if (!parts) return { value: null, issue: "missing_spoken_part" };
         if (positions.length + parts.length - 1 > MAX_NARRATION_SEGMENTS) return { value: null, issue: "reply_limits" };
       } else if (record && Object.keys(record).length === 1 && typeof record.words === "string") {
@@ -1186,18 +1212,24 @@ export function decodeTaggedSceneReply(
         issue = "unknown_speaker";
         continue;
       }
-      const inheritsSetting = continuingEntrance && narration === "" && !meta.length;
+      const inheritsSetting = !structuredBeats && continuingEntrance && narration === "" && !meta.length;
       if (inheritsSetting && unmarkedQuotation.test(text)) return { value: null, issue: "structured_reply" };
       const setting =
         ((readset.groundedEntrance || readset.normalizedSceneHeaders) && meta.length === 1 && meta[0] === "scene") ||
         inheritsSetting;
       const actors = meta[0]?.startsWith("actors ")
-        ? meta[0].slice(7).trim().split(/\s+/u).map(actorReference)
+        ? meta[0]
+            .slice(7)
+            .trim()
+            .split(/[\s,]+/u)
+            .map(actorReference)
         : !setting && readset.namedSpeechActions && meta.length === 1 && speakers.has(meta[0])
           ? [meta[0]]
           : [];
       if (readset.spontaneousOpening && actors.some((actor) => !speakers.has(actor)))
         return { value: null, issue: "unknown_speaker" };
+      if (structuredBeats && actors.some((actor) => positionAtBeat(actor) !== positionAtBeat("player")))
+        return { value: null, issue: "invalid_dialogue_tag" };
       const nativeAnchor = readset.groundedEntrance && narration === "!" && !meta.length;
       if (requireEntranceViewpoint && !setting && !meta.length && !nativeAnchor)
         return { value: null, issue: "missing_entrance_viewpoint" };
@@ -1255,8 +1287,9 @@ export function decodeTaggedSceneReply(
       const action = reserved === "action" ? numberedDecision.exec(speaker.trim()) : null;
       const choice = action ? readset.sceneSpeechActions?.[Number(action[2]) - 1] : undefined;
       const modifier = action?.[3]?.toLowerCase();
-      const escort = modifier === "escort";
-      const gesture = modifier === "gesture";
+      const escort = modifier === "escort" || (structuredBeats && modifier === "escort gesture");
+      const gesture = modifier === "gesture" || (structuredBeats && modifier === "escort gesture");
+      if (modifier === "escort gesture" && !structuredBeats) return { value: null, issue: "invalid_action_option" };
       if (
         reserved === "action" &&
         (!choice ||
@@ -1266,7 +1299,9 @@ export function decodeTaggedSceneReply(
           (choice.kind === "follow" && choice.residentsOnly) ||
           (readset.namedSpeechActions && (text.match(privateNpcHandle) || /^\[[^\]\r\n]+\]\s*:/u.test(text))) ||
           (gesture &&
-            (!readset.namedSpeechActions || choice.kind !== "follow" || choice.trespass || meta.length > 0)) ||
+            (!readset.namedSpeechActions ||
+              (choice.kind === "visit" ? !structuredBeats : choice.trespass) ||
+              meta.length > 0)) ||
           commands.length + Number(!!visit) >= 16 ||
           (choice.kind === "visit"
             ? granted.has(choice.option) ||
@@ -1526,7 +1561,7 @@ export function decodeTaggedSceneReply(
             let effectId = "grant-" + id;
             while (ids.has(effectId)) effectId += "-";
             ids.add(effectId);
-            commands.push(numberedVisitCommand(option, readset.source.scene.placeId, effectId, id, escort));
+            commands.push(numberedVisitCommand(option, readset.source.scene.placeId, effectId, id, escort, gesture));
             bind(beat, effectId);
           } else {
             visit = { segment: id, option: choice.option, escort };
@@ -1634,6 +1669,7 @@ export function decodeTaggedSceneReply(
         (previous.answer === "agree" || previous.answer === "decline")
       )
         continue;
+      if (structuredBeats) return { value: null, issue: "missing_proposal_answer" };
       const decidingSources = Array.isArray(effect.source)
         ? effect.source
             .map(asRecord)
@@ -1714,6 +1750,7 @@ export function decodeTaggedSceneReply(
     !playable.some(({ id }) => id === encounterBeats.quiet || id === encounterBeats.response)
   )
     return { value: null, issue: "missing_encounter_response" };
+  if (structuredBeats && issue) return { value: null, issue };
   if (requiredDecisionBeats.some((id) => !playable.some((beat) => beat.id === id)))
     return { value: null, issue: "invalid_action_option" };
   const readSurroundings = (prose: string) =>

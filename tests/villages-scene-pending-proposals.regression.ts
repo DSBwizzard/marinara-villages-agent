@@ -113,6 +113,8 @@ async function fixture() {
   }
   return { host, repo, world, send, proposeWork, proposeHome, post };
 }
+const mara = (words: string, choice?: string, terms?: unknown, keep?: unknown) =>
+  JSON.stringify({ beats: [{ who: "mara", parts: [{ words, choice, terms, keep }] }] });
 const menu = "Open resident proposals ";
 const workRow = '[1,"mara","work","mill","friday-counter",["agree","decline","question","defer"]]';
 const homeRow = '[1,"mara","housing","guesthouse","mara",["agree","decline","question","defer"]]';
@@ -122,26 +124,22 @@ await runCase("scene-proposals/work", async () => {
     try {
       await proposeWork();
       for (const [input, reply] of [
-        ["How was your day?", '[mara]: {"words":"The wind knocked over my flowerpots."}'],
-        ["Would Fridays suit?", '[mara]: {"words":"You can count on me."}'],
-        ["Would Fridays suit?", '[proposal 1 question]: {"words":"When do you open the shutters?"}'],
-        ["I open them at nine.", '[mara] [proposal 1 defer]: {"words":"Let me check with my sister first."}'],
+        ["How was your day?", mara("The wind knocked over my flowerpots.")],
+        ["Would Fridays suit?", mara("You can count on me.")],
+        ["Would Fridays suit?", mara("When do you open the shutters?", "proposal 1 question")],
+        ["I open them at nine.", mara("Let me check with my sister first.", "proposal 1 defer")],
       ]) {
         await send(input, reply, [workRow, terms.activity]);
         assert((await world()).venues[0].access!.workOffers?.some((row) => row.id === offerId));
       }
       const spoken = accept ? "Save the apron on the peg for me." : "I need to keep that morning free.";
-      await send(
-        "Where did you land?",
-        "[proposal 1 " + (accept ? "agree" : "decline") + "]: " + JSON.stringify({ words: spoken }),
-        [workRow],
-      );
+      await send("Where did you land?", mara(spoken, "proposal 1 " + (accept ? "agree" : "decline")), [workRow]);
       const current = await world();
       assert.equal(current.venues[0].access!.work?.some((row) => row.activity === terms.activity) ?? false, accept);
       assert(!current.venues[0].access!.workOffers?.some((row) => row.id === offerId));
       assert(host.scene().lines.some((row) => row.content === spoken));
       assert(current.episodes.records.some((episode) => episode.segments.some((seg) => seg.content === spoken)));
-      await send("Shall we walk?", '[mara]: {"words":"My coat is on the chair."}', [spoken], [menu]);
+      await send("Shall we walk?", mara("My coat is on the chair."), [spoken], [menu]);
     } finally {
       await host.stop();
     }
@@ -173,9 +171,9 @@ await runCase("scene-proposals/housing", async () => {
     });
     assert.equal(other.statusCode, same.statusCode);
     assert.deepEqual(other.json(), same.json(), "Trying either bedroom gives the same public response.");
-    await existing.send("How was the market?", '[mara]: {"words":"They sold the last loaf."}', [], [menu]);
+    await existing.send("How was the market?", mara("They sold the last loaf."), [], [menu]);
     assert.equal((await existing.world()).residences.find((r) => r.characterId === "mara")?.status, "current");
-    await existing.send("What's for supper?", '[mara]: {"words":"Soup."}', ["They sold the last loaf."], [menu]);
+    await existing.send("What's for supper?", mara("Soup."), ["They sold the last loaf."], [menu]);
     const anotherHome = await existing.post("/residences/proposals", {
       characterId: "mara",
       venueId: "mill",
@@ -191,33 +189,17 @@ await runCase("scene-proposals/housing", async () => {
       await proposeWork();
       await proposeHome();
       const rows = [workRow, homeRow.replace("[1", "[2")];
-      await send(
-        "What do you think of the room?",
-        '[proposal 2 question]: {"words":"Does the window face the yard?"}',
-        rows,
-      );
+      await send("What do you think of the room?", mara("Does the window face the yard?", "proposal 2 question"), rows);
       assert.equal((await world()).residences.find((r) => r.characterId === "mara")?.status, "pending");
       const line = approved ? "Set the bed by the window for me." : "I prefer the quiet at my own house.";
-      await send(
-        "The window opens to the garden.",
-        "[proposal 2 " + (approved ? "agree" : "decline") + "]: " + JSON.stringify({ words: line }),
-        rows,
-      );
+      await send("The window opens to the garden.", mara(line, "proposal 2 " + (approved ? "agree" : "decline")), rows);
       const current = await world();
       assert.equal(current.residences.find((r) => r.characterId === "mara")?.status, approved ? "moving" : undefined);
       assert(!current.venues.find((r) => r.id === "guesthouse")!.residentIds?.includes("mara"));
       assert(current.venues[0].access!.workOffers?.some((row) => row.id === offerId));
       await send(
         "Will you mind the counter?",
-        '[!mara]: {"words":"Save me the stool by the till."}' +
-          "\n[command]: " +
-          JSON.stringify({
-            type: "access.decide",
-            by: "mara",
-            venue: "mill",
-            zone: null,
-            decision: { outcome: "access-management", management: { action: "work-decide", offerId, accept: true } },
-          }),
+        mara("Save me the stool by the till.", "proposal 1 agree"),
         [workRow, line],
         [rows[1]],
       );
@@ -242,17 +224,16 @@ await runCase("scene-proposals/overlap", async () => {
     };
     await send(
       invitation,
-      '[mara]: {"words":"Let me think about it."}\n[keep]: ' +
-        JSON.stringify({
-          id: "maps",
-          for: ["player", "mara"],
-          about: ["mara"],
-          class: "commitment",
-          text: invitation,
-          source: [{ input: invitation, ground: { kind: "spoken", to: ["mara"] }, act: "offer" }],
-          offer: { proposer: "player", participants: ["player", "mara"] },
-          agenda: { actorId: "mara", kind: "offer", time, activity: "Compare maps" },
-        }),
+      mara("Let me think about it.", undefined, undefined, {
+        id: "maps",
+        for: ["player", "mara"],
+        about: ["mara"],
+        class: "commitment",
+        text: invitation,
+        source: [{ input: invitation, ground: { kind: "spoken", to: ["mara"] }, act: "offer" }],
+        offer: { proposer: "player", participants: ["player", "mara"] },
+        agenda: { actorId: "mara", kind: "offer", time, activity: "Compare maps" },
+      }),
       [],
       [menu],
     );
@@ -285,7 +266,7 @@ await runCase("scene-proposals/overlap", async () => {
       "Are we still doing the thing on Friday?",
       (prompt) => {
         proposals(prompt);
-        return '[mara]: {"words":"Do you mean the maps or the counter?"}';
+        return mara("Do you mean the maps or the counter?");
       },
       [invitation, terms.activity],
     );
@@ -300,7 +281,7 @@ await runCase("scene-proposals/overlap", async () => {
       "The maps. I'll have that chart with me.",
       (prompt) => {
         const appointment = proposals(prompt).find(([, , kind]) => kind === "appointment")!;
-        return "[proposal " + appointment[0] + " agree]: " + JSON.stringify({ words: assent });
+        return mara(assent, "proposal " + appointment[0] + " agree");
       },
       [invitation, terms.activity, "Do you mean the maps or the counter?"],
     );
@@ -322,7 +303,7 @@ await runCase("scene-proposals/overlap", async () => {
     assert.equal(confirmed.statusCode, 200, confirmed.body);
     await send(
       "I'll see you there.",
-      '[proposals]: other\n[mara]: {"words":"Friday morning, then."}',
+      mara("Friday morning, then."),
       [assent, terms.activity],
       ['"mara","appointment"'],
     );
@@ -340,8 +321,8 @@ await runCase("scene-proposals/invalid", async () => {
     '[proposal 1]: {"words":"Shutters at sunrise."}',
     "[proposals]: other" + '\n[proposal 1 agree]: {"words":"Shutters at sunrise."}',
     '[nobody] [proposal 1 agree]: {"words":"Shutters at sunrise."}',
-    '[proposal 8 agree]: {"words":"Shutters at sunrise."}',
-    '[proposal 1 defer]: {"words":"Shutters at sunrise."}' +
+    mara("Shutters at sunrise.", "proposal 8 agree"),
+    mara("Shutters at sunrise.", "proposal 1 defer") +
       '\n[!mara]: {"words":"Of course."}' +
       "\n[command]: " +
       JSON.stringify({
@@ -378,7 +359,7 @@ await runCase("scene-proposals/stale", async () => {
     };
     await send(
       "Will you take the morning shift?",
-      '[proposal 1 agree]: {"words":"Shutters at sunrise."}',
+      mara("Shutters at sunrise.", "proposal 1 agree"),
       [workRow],
       [],
       false,
@@ -390,7 +371,7 @@ await runCase("scene-proposals/stale", async () => {
     await repo.mutateAuthority((state) => {
       state.venues[0].access!.managerIds = ["mara"];
     });
-    await send("Do those hours still suit?", '[mara]: {"words":"Let me check my calendar."}', [], [menu, offerId]);
+    await send("Do those hours still suit?", mara("Let me check my calendar."), [], [menu, offerId]);
     assert(!(await world()).venues[0].access!.work?.length);
   } finally {
     await host.stop();
@@ -418,12 +399,7 @@ await runCase("scene-proposals/continuity", async () => {
           offer: { proposer: "player", participants: ["player", "mara"] },
           ...(appointment ? { agenda: { actorId: "mara", kind: "offer", time, activity: "Compare maps" } } : {}),
         };
-        await send(
-          text,
-          '[mara]: {"words":"Give me a minute to think."}' + "\n[keep]: " + JSON.stringify(keep),
-          [],
-          [menu],
-        );
+        await send(text, mara("Give me a minute to think.", undefined, undefined, keep), [], [menu]);
         const visit = () => world().then((w) => agendaWeek(w, "mara", new Date(), false));
         assert.equal((await visit()).pending, undefined);
         const entry = '[1,"mara","' + (appointment ? "appointment" : "offer") + '",';
@@ -433,17 +409,12 @@ await runCase("scene-proposals/continuity", async () => {
             (prompt) => {
               const ref = /\[1,"mara","offer","(h:\d+)"/u.exec(prompt)?.[1];
               assert(ref);
-              return (
-                "[proposals]: other" +
-                '\n[mara]: {"words":"Shutters at sunrise."}' +
-                "\n[keep]: " +
-                JSON.stringify({
-                  replace: ref,
-                  for: ["mara", "player"],
-                  source: [{ segment: 1 }],
-                  ...(scenario === "retire" ? { retire: "ended" } : { current: false }),
-                })
-              );
+              return mara("Shutters at sunrise.", undefined, undefined, {
+                replace: ref,
+                for: ["mara", "player"],
+                source: [{ segment: 1 }],
+                ...(scenario === "retire" ? { retire: "ended" } : { current: false }),
+              });
             },
             [entry],
             [],
@@ -459,7 +430,7 @@ await runCase("scene-proposals/continuity", async () => {
             const version = state.continuity.versions.find((v) => v.id === head.versionId)!;
             assert(!version.closed);
           }
-          await send("Back to the garden.", '[proposal 1 decline]: {"words":"My plot already keeps me busy."}', [
+          await send("Back to the garden.", mara("My plot already keeps me busy.", "proposal 1 decline"), [
             entry,
             text,
           ]);
@@ -479,14 +450,10 @@ await runCase("scene-proposals/continuity", async () => {
               const destination = packet.agendaDestinations.find(
                 ([, place, zone]: [number, string, string]) => place === "The Mill" && zone === "Common",
               )[0];
-              return (
-                "[proposals]: other\n[mara] [appointment]: " +
-                JSON.stringify({
-                  activity: "Repair the bench",
-                  line: "Meet me by the bench at noon tomorrow.",
-                  time: { date: time.date, startMinute: 720, endMinute: 780, destination },
-                })
-              );
+              return mara("Meet me by the bench at noon tomorrow.", "appointment", {
+                activity: "Repair the bench",
+                time: { date: time.date, startMinute: 720, endMinute: 780, destination },
+              });
             },
             [entry],
           );
@@ -496,7 +463,7 @@ await runCase("scene-proposals/continuity", async () => {
           assert.equal(booked.statusCode, 200, booked.body);
           await send(
             "Can we still compare maps?",
-            '[proposal 1 agree]: {"words":"Shutters at sunrise."}',
+            mara("Shutters at sunrise.", "proposal 1 agree"),
             [entry, '"slot unavailable",["decline","question","defer"]'],
             [],
             false,
@@ -507,7 +474,7 @@ await runCase("scene-proposals/continuity", async () => {
           );
           continue;
         }
-        await send("Have you had a chance to think?", '[proposal 1 defer]: {"words":"I\'m still considering it."}', [
+        await send("Have you had a chance to think?", mara("I'm still considering it.", "proposal 1 defer"), [
           entry,
           text,
         ]);
@@ -517,22 +484,19 @@ await runCase("scene-proposals/continuity", async () => {
             ? (prompt) => {
                 const ref = /\[1,"mara","offer","(h:\d+)"/u.exec(prompt)?.[1];
                 assert(ref);
-                return (
-                  '[mara]: {"words":"I can take the first shift."}' +
-                  '\n[!mara]: {"words":"Count me in."}' +
-                  "\n[keep]: " +
-                  JSON.stringify({
-                    for: ["player", "mara"],
-                    replace: ref,
-                    accept: "mara",
-                    source: [
-                      { segment: 1, act: "accept" },
-                      { segment: 2, act: "accept" },
-                    ],
-                  })
-                );
+                return JSON.stringify({
+                  beats: [
+                    {
+                      who: "mara",
+                      parts: [
+                        { words: "I can take the first shift." },
+                        { words: "Count me in.", choice: "proposal 1 agree" },
+                      ],
+                    },
+                  ],
+                });
               }
-            : '[proposal 1 agree]: {"words":"Count me in."}',
+            : mara("Count me in.", "proposal 1 agree"),
           [entry, text],
         );
         const state = await world();
@@ -552,7 +516,7 @@ await runCase("scene-proposals/continuity", async () => {
           assert.equal(confirmed.statusCode, 200, confirmed.body);
           assert.equal((await visit()).confirmed?.length, 1);
         }
-        await send("I have to go now.", '[mara]: {"words":"See you soon."}', ["Count me in."], [menu]);
+        await send("I have to go now.", mara("See you soon."), ["Count me in."], [menu]);
       } finally {
         await host.stop();
       }
@@ -580,11 +544,8 @@ await runCase("scene-proposals/player-arrangements", async () => {
             : "Could I sleep in the common room at the guesthouse?";
         const response =
           kind === "work"
-            ? "[mara] [work]: " + JSON.stringify({ ...terms, line })
-            : "[!mara]: " +
-              JSON.stringify({ words: line }) +
-              "\n[command]: " +
-              JSON.stringify({ type: "residence.request", by: "mara", venue: "guesthouse", zone: "common" });
+            ? mara(line, "work", terms)
+            : mara(line, "residence.request", { venue: "guesthouse", zone: "common" });
         await send("What arrangement would suit you?", response, []);
         const before = await world();
         assert(!before.venues[0].access!.work?.length);
@@ -665,14 +626,11 @@ await runCase("scene-proposals/room-offer", async () => {
         common.connectedTo = [...common.connectedTo!, "garden"];
         if (kind === "occupied") home.destinations.player.sleep = "garden";
       });
-      const request = {
-        type: "residence.request",
-        by: "mara",
+      const reply = mara("I would love the garden bedroom.", "residence.request", {
         venue: "guesthouse",
         zone: "garden",
-        ...(kind !== "uncited" && { source: [{ spoken: 1 }] }),
-      };
-      const reply = '[!mara]: {"words":"I would love the garden bedroom."}\n[command]: ' + JSON.stringify(request);
+        ...(kind !== "uncited" && { spoken: 1 }),
+      });
       await send(
         "Would you like to live in my garden bedroom?",
         reply,
@@ -762,7 +720,7 @@ await runCase("scene-proposals/presentation", async () => {
         snapshot.json().settings.venues.every((v: any) => !v.accessView || !Object.hasOwn(v.accessView, "workOffers")),
       );
       assert.deepEqual(await options(), []);
-      await send("Did you want to talk about something?", '[proposal 1 defer]: {"words":"Maybe later."}', [
+      await send("Did you want to talk about something?", mara("Maybe later.", "proposal 1 defer"), [
         "already signed",
         '["present","question","defer"]',
       ]);
@@ -771,7 +729,7 @@ await runCase("scene-proposals/presentation", async () => {
         kind === "work"
           ? "I can work the mill counter every Friday, nine to ten."
           : "Could I live in the common room at the guesthouse?";
-      await send("What did you have in mind?", "[proposal 1 present]: " + JSON.stringify({ words: line }), [
+      await send("What did you have in mind?", mara(line, "proposal 1 present"), [
         "already signed",
         '["present","question","defer"]',
       ]);

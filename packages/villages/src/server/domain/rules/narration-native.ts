@@ -231,7 +231,11 @@ export function prepareNarrationNative(
       const header = readNarrationEffectHeader(raw, "command-" + index);
       const effect = { ...header, failure: excluded.get(header.id) };
       const proposed = asRecord(raw);
-      if (proposed.type === "venue.trip" || (proposed.type === "move.decide" && proposed.outingVenue))
+      if (
+        readset.writerBeats ||
+        proposed.type === "venue.trip" ||
+        (proposed.type === "move.decide" && proposed.outingVenue)
+      )
         delete effect.independent;
       if (
         proposed.type === "circumstance" &&
@@ -354,10 +358,14 @@ export function prepareNarrationNative(
       memoryRequire(
         sources.some(
           (source) =>
-            source.kind === "speech" &&
             source.unitId === context.lines[row.segment].id &&
             source.actorId === command.by &&
-            source.perceptions.some((person) => person.actorId === "player" && person.channel === "words"),
+            ((source.kind === "speech" &&
+              source.perceptions.some((person) => person.actorId === "player" && person.channel === "words")) ||
+              (readset.writerBeats &&
+                source.kind === "observation" &&
+                context.lines[row.segment].performedBy === command.by &&
+                source.perceptions.some((person) => person.actorId === "player" && person.channel === "sight"))),
         ),
         "the Player must hear the visit invitation from its actual speaker",
       );
@@ -561,7 +569,7 @@ export function prepareNarrationNative(
       );
       return { receipt: applyNarrationPlace(candidate, command, readset, context, sources, receiptId, at), sources };
     }
-    if (!(command.type === "access.decide" && command.decision.outcome === "host-visitor")) {
+    if (command.type === "residence.request" || command.type === "residence.decide" || command.type === "appointment") {
       const playerOffer =
         command.type === "residence.request" && command.by !== "player" && readset.explicitSceneEvidence
           ? sources.findIndex((proof) => proof.actorId === "player" && proof.unitId === "input")

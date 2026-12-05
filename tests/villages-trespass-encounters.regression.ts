@@ -602,7 +602,11 @@ for (const scenario of [
   "unattributed",
   "gesture",
   "success",
-  "dependent-perspective",
+  "ban-with-optional-perspective",
+  "explicit-and-ban",
+  "other-zone-ban",
+  "unavailable-ban",
+  "unknown-zone-ban",
   "quiet",
   "off",
   "failure",
@@ -662,19 +666,58 @@ for (const scenario of [
     calls++;
     if (scenario === "ordinary-id") {
       assert.doesNotMatch(JSON.stringify(messages), /Automatic trespass encounter/);
-      return { content: '[mara]: {"words":"Lovely weather."}', finishReason: "stop" };
+      return {
+        content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Lovely weather." }] }] }),
+        finishReason: "stop",
+      };
     }
     assert.match(JSON.stringify(messages), /Automatic trespass encounter/);
+    if (["explicit-and-ban", "other-zone-ban", "unavailable-ban", "unknown-zone-ban"].includes(scenario)) {
+      const ban = {
+        words: "You cannot stay here.",
+        choice: "access.decide",
+        terms: {
+          venue: "mill",
+          zone:
+            scenario === "explicit-and-ban"
+              ? "common"
+              : scenario === "unavailable-ban"
+                ? "exterior"
+                : scenario === "unknown-zone-ban"
+                  ? "made-up-zone"
+                  : "kitchen",
+          decision: { outcome: "ban-zone", visitor: "player" },
+        },
+      };
+      const parts =
+        scenario === "other-zone-ban" ? [ban] : [{ words: "I see you there.", choice: "encounter response" }, ban];
+      return { content: JSON.stringify({ beats: [{ who: "mara", parts }] }), finishReason: "stop" };
+    }
     if (scenario === "unattributed")
-      return { content: "Narration [encounter response]: A spoke clicks against the frame.", finishReason: "stop" };
+      return {
+        content: JSON.stringify({
+          beats: [{ parts: [{ visible: "A spoke clicks against the frame.", choice: "encounter response" }] }],
+        }),
+        finishReason: "stop",
+      };
     if (scenario === "gesture")
-      return { content: "Narration [actors mara] [encounter response]: Mara raises an eyebrow.", finishReason: "stop" };
+      return {
+        content: JSON.stringify({
+          beats: [{ who: "mara", parts: [{ visible: "Mara raises an eyebrow.", choice: "encounter response" }] }],
+        }),
+        finishReason: "stop",
+      };
     if (scenario === "failure") throw Error("Synthetic uncertain provider response");
     if (scenario === "unaddressed")
-      return { content: '[mara]: {"words":"The afternoon went quickly."}', finishReason: "stop" };
+      return {
+        content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "The afternoon went quickly." }] }] }),
+        finishReason: "stop",
+      };
     if (scenario === "quiet" || scenario.startsWith("recover-"))
       return {
-        content: "Narration [encounter quiet] The wheel keeps turning behind the screen.",
+        content: JSON.stringify({
+          beats: [{ parts: [{ visible: "The wheel keeps turning behind the screen.", choice: "encounter quiet" }] }],
+        }),
         finishReason: "stop",
       };
     return {
@@ -685,12 +728,13 @@ for (const scenario of [
             encounter: "response",
             kind: "dialogue",
             speakerId: "mara",
-            text: scenario === "ban" ? "You are banned from this room. Leave." : "What are you doing here?",
-            ...(scenario === "ban" ? { requires: ["ban"] } : {}),
-            ...(scenario === "dependent-perspective" ? { requires: ["perspective"] } : {}),
+            text: ["ban", "ban-with-optional-perspective"].includes(scenario)
+              ? "You are banned from this room. Leave."
+              : "What are you doing here?",
+            ...(["ban", "ban-with-optional-perspective"].includes(scenario) ? { requires: ["ban"] } : {}),
           },
         ],
-        ...(["success", "dependent-perspective"].includes(scenario)
+        ...(["success", "ban-with-optional-perspective"].includes(scenario)
           ? {
               keep: [
                 {
@@ -704,7 +748,7 @@ for (const scenario of [
               ],
             }
           : {}),
-        ...(scenario === "ban"
+        ...(["ban", "ban-with-optional-perspective"].includes(scenario)
           ? {
               commands: [
                 {
@@ -815,8 +859,17 @@ for (const scenario of [
       );
       assert.equal(host.scene().submissions.length, 1);
       assert.equal(host.scene().submissions[0].acceptance.status, "applied");
-    } else if (scenario === "ban") {
+    } else if (["ban", "explicit-and-ban", "ban-with-optional-perspective"].includes(scenario)) {
       assert.equal(response.statusCode, 200, response.body);
+      if (scenario === "ban-with-optional-perspective") {
+        const saved = await repository.readAuthority({ memories: true });
+        const episode = saved.episodes.records.find((row) => row.submissionId === reaction)!;
+        assert.deepEqual(
+          episode.rejectedEffects?.map((row) => row.id),
+          ["perspective"],
+        );
+        assert(episode.commandReceipts.some((row) => row.kind === "access"));
+      }
       scene = (await request("/rooms/active")).json().session;
       response = await request("/rooms/end", { sessionId: scene.id, expectedSceneRevision: scene.sceneRevision });
       assert.equal(response.statusCode, 200, response.body);
@@ -865,6 +918,19 @@ for (const scenario of [
       assert.equal(calls, 1);
     } else {
       assert.ok(response.statusCode >= 400);
+      if (["unavailable-ban", "unknown-zone-ban", "other-zone-ban"].includes(scenario)) {
+        assert.equal(response.statusCode, 502, response.body);
+        if (scenario !== "other-zone-ban") {
+          const expected = scenario === "unknown-zone-ban" ? "access_zone_not_offered" : "entrance_must_stay_open";
+          assert(
+            response.json().sceneFailure.diagnostic.checks.some((check: { code: string }) => check.code === expected),
+            response.body,
+          );
+        }
+        const saved = await repository.readAuthority({ memories: true });
+        assert.deepEqual(saved.episodes.records, beforeReaction.episodes.records);
+        assert.equal(host.scene().trespassEncounterKeys?.length ?? 0, 0);
+      }
       if (scenario === "unaddressed" || scenario === "unattributed") {
         const saved = await repository.readAuthority({ memories: true });
         assert.deepEqual(saved.episodes.records, beforeReaction.episodes.records);
@@ -928,23 +994,26 @@ for (const select of [true, false]) {
   let calls = 0;
   host.model.chatComplete = async (messages) => {
     calls++;
-    const label = "Following decisions available in this Scene, grouped by speaker as [number, decision]: ";
+    const label = "Company choices [number, decision] by speaker: ";
     const menu = messages
       .at(-1)!
       .content.split("\n")
       .find((line) => line.startsWith(label));
     const follow =
       menu &&
-      JSON.parse(menu.slice(label.length)).mara?.find(([, decision]: [number, string]) =>
+      JSON.parse(menu.slice(label.length).split(". A visible")[0]).mara?.find(([, decision]: [number, string]) =>
         decision.startsWith("agree to sneak across to Common"),
       );
     assert(follow, "This resident has an admitted action for that crossing");
     return {
-      content:
-        "[follow " +
-        follow[0] +
-        "]: " +
-        JSON.stringify({ words: "I'll cross into the Common without permission with you." }),
+      content: JSON.stringify({
+        beats: [
+          {
+            who: "mara",
+            parts: [{ choice: follow[0], words: "I'll cross into the Common without permission with you." }],
+          },
+        ],
+      }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -1059,23 +1128,34 @@ for (const scenario of ["ordinary", "sneaking", "staying", "escorted"]) {
   let calls = 0;
   host.model.chatComplete = async (messages) => {
     calls++;
-    const label = "Following decisions available in this Scene, grouped by speaker as [number, decision]: ";
+    const label = "Company choices [number, decision] by speaker: ";
     const menu = messages
       .at(-1)!
       .content.split("\n")
       .find((line) => line.startsWith(label));
     const follow =
       menu &&
-      JSON.parse(menu.slice(label.length)).mara?.find(
+      JSON.parse(menu.slice(label.length).split(". A visible")[0]).mara?.find(
         ([, decision]: [number, string]) => decision === "start following the player within this Venue",
       );
     assert(follow);
     return {
-      content:
-        scenario === "sneaking"
-          ? '[!mara]: {"words":"I\'ll sneak around this place with you for this outing."}' +
-            '\n[command]: {"type":"move.decide","who":"mara","agrees":true,"trespass":true}'
-          : "[follow " + follow[0] + "]: " + JSON.stringify({ words: "I'll come with you." }),
+      content: JSON.stringify({
+        beats: [
+          {
+            who: "mara",
+            parts: [
+              scenario === "sneaking"
+                ? {
+                    words: "I'll sneak around this place with you for this outing.",
+                    choice: "move.decide",
+                    terms: { agrees: true, trespass: true },
+                  }
+                : { choice: follow[0], words: "I'll come with you." },
+            ],
+          },
+        ],
+      }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };

@@ -361,6 +361,52 @@ await runCase("narration-circumstance/room-damage", () => {
     );
   }
   const entries = conditions[0].repairEntries!;
+  // A completed repair names the saved condition and affected Room entries once.
+  // The game derives which writes have to commit together.
+  const writerReadset = { ...repairReadset, decisionBeats: true as const, writerBeats: true as const };
+  for (const complete of [false, true]) {
+    const state = structuredClone(f.state);
+    const prior = memoryHash(state);
+    const response = JSON.stringify({
+      beats: [
+        {
+          parts: [
+            {
+              visible: work,
+              choice: "circumstance",
+              terms: { conditions: [{ id: conditions[0].id, clear: true }] },
+              keep: [
+                { for: "room", replace: f.window.id, text: "An intact window." },
+                ...(complete ? [{ for: "room", replace: glass.id, text: null }] : []),
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const decoded = decodeTaggedSceneReply(response, writerReadset);
+    assert(decoded.value, decoded.issue ?? "writer repair was unreadable");
+    const outcome = acceptNarration(
+      state,
+      { raw: decoded.value, readset: writerReadset, responseDigest: memoryHash(response) },
+      "repair-writer",
+      repairAt,
+    );
+    assert.equal(outcome.held, !complete, JSON.stringify(outcome.rejected));
+    if (complete) {
+      const episode = readAcceptedEpisode(outcome.episode, state.seed);
+      assert.deepEqual(
+        episode.segments.map((row) => row.content),
+        [work],
+      );
+      assert.equal(episode.commandReceipts.filter((row) => row.kind === "condition-repair").length, 1);
+      assert.equal(episode.continuityVersionIds.length, 2);
+      assert.equal(state.narrative!.conditions[0].clearedAt, repairAt);
+    } else {
+      assert.equal(outcome.episode, undefined);
+      assert.equal(memoryHash(state), prior);
+    }
+  }
   conditions[0].repairEntries = [f.rug.id];
   assert.equal(
     sceneRepairOffers(f.state, repairScene, f.room, repairAt).length,

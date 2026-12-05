@@ -333,9 +333,11 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
   try {
     host.model.chatComplete = async (messages) => {
       calls++;
-      assert(messages.some(({ content }) => content.includes("[bedroom]") && content.includes("Common")));
+      assert(messages.some(({ content }) => content.includes('choice:"bedroom"') && content.includes("Common")));
       return {
-        content: (calls === 1 ? "[mara]" : "[mara] [bedroom]") + ": " + JSON.stringify({ words }),
+        content: JSON.stringify({
+          beats: [{ who: "mara", parts: [{ words, choice: calls === 1 ? undefined : "bedroom" }] }],
+        }),
         finishReason: "stop",
       };
     };

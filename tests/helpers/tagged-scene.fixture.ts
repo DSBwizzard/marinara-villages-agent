@@ -7,8 +7,9 @@ export function sceneChatDraft(message: string, kind: "say" | "do" = "say") {
 /** Retain the same proposals in packaged fixtures when the active prompt asks for tagged text. */
 export function sceneFixtureText(messages: { content: string }[], content: string) {
   const reminder = messages.at(-1)?.content ?? "";
+  const writer = messages.some((row) => row.content.includes('{"beats":[{"who"'));
   const typedSpeech = reminder.includes('{"words":"<audible words>"}');
-  if (!typedSpeech && !reminder.includes("Put each lasting change on its own tag line.")) return content;
+  if (!writer && !typedSpeech && !reminder.includes("Put each lasting change on its own tag line.")) return content;
   const entrance = reminder.includes("Narration [scene]:");
   const visits = JSON.parse(
     reminder
@@ -50,6 +51,77 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       : {}),
   });
   const notes = Array.isArray(raw.keep) ? raw.keep : [];
+  if (writer) {
+    const beats = raw.segments.map((line: any) => {
+      const part: any = line.kind === "dialogue" ? { words: line.text } : { visible: line.text };
+      if (line.kind === "crossing" || line.kind === "departure") {
+        part.choice = line.kind === "crossing" ? "move" : "depart";
+        if (line.to) part.terms = { to: line.to, ...(line.trespass && { trespass: true }) };
+      } else if (line.kind === "narration" && !line.actors && reminder.includes('give surroundings view:"scene"')) {
+        part.view = "scene";
+      }
+      if (line.actors) part.actors = line.actors;
+      if (line.delivery === "whisper") part.whisper = line.targetId;
+      if (line.delivery === "shout") part.shout = true;
+      if (line.presentation === "aside") part.aside = true;
+      if (line.encounter) part.choice = "encounter " + line.encounter;
+      const cue = Object.fromEntries(
+        ["sound", "staging", "expression", "look"].filter((k) => line[k] !== undefined).map((k) => [k, line[k]]),
+      );
+      if (Object.keys(cue).length) part.cue = cue;
+      return { who: line.speakerId ?? line.who, parts: [part] };
+    });
+    for (const note of notes) {
+      const ref = note.source
+        ?.map((r: any) => index(typeof r === "object" && r ? r.segment : r))
+        .find((n: number) => n >= 0);
+      const cited = raw.segments.findIndex((s: any) => s.requires?.includes(note.id));
+      const part = beats[cited >= 0 ? cited : (ref ?? beats.length - 1)]?.parts[0];
+      if (!part) return content;
+      (part.keep ??= []).push(source(note));
+    }
+    for (const command of raw.commands ?? []) {
+      const at = index(command.at);
+      const beat = beats[at];
+      if (!beat) return content;
+      const { id: _id, source: _source, at: _at, type, by, who, ...terms } = command;
+      beat.who ??= by ?? who;
+      const part = beat.parts[0];
+      if (type === "npc.introduce" && who === beat.who) {
+        part.choice = "introduce";
+        continue;
+      }
+      if (part.choice && !(part.choice === "encounter response" && type === "access.decide")) return content;
+      part.choice = type;
+      part.terms = terms;
+      if (
+        type === "access.decide" &&
+        terms.decision?.visitor === "player" &&
+        ["invite-now", "invite-later", "invite-outside-hours"].includes(terms.decision?.outcome)
+      ) {
+        const choices = JSON.parse(
+          reminder
+            .split("\n")
+            .find((line) => line.startsWith("Visit choices "))
+            ?.match(/: (\[.*\])\. Add terms/u)?.[1] ?? "[]",
+        );
+        const choice = choices.find(
+          ([_, speaker, venue, zone]: any[]) => speaker === by && terms.venue === venue && terms.zone === zone,
+        );
+        if (choice) {
+          part.choice = choice[0];
+          part.terms = terms.decision.accompanies ? { escort: true } : undefined;
+        }
+      }
+    }
+    if (raw.visit) {
+      const part = beats[raw.visit.segment - 1]?.parts[0];
+      if (!part || part.choice) return content;
+      part.choice = raw.visit.option;
+      if (raw.visit.escort) part.terms = { escort: true };
+    }
+    return JSON.stringify({ beats });
+  }
   const spokenNotes = new Set();
   const groupAsides = typedSpeech && raw.segments.some((part: any) => part.presentation === "aside");
   const lines = raw.segments.flatMap((line: any, i: number) => {

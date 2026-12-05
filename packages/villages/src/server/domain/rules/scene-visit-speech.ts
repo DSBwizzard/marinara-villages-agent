@@ -252,12 +252,13 @@ export function numberedVisitCommand(
   id: string,
   segment: string,
   escort: boolean,
+  gesture = false,
 ) {
   return {
     id,
     type: "access.decide",
     at: segment,
-    source: [{ segment }],
+    source: [{ segment, ...(gesture ? { perceive: { kind: "seen", by: ["player"] } } : {}) }],
     by: choice.actorId,
     venue: choice.venueId,
     zone: choice.zoneId,

@@ -353,6 +353,8 @@ function projectGmEpisode(
     groundedInput: views.flatMap(({ holder, view }) => view.input.map((row) => ({ ...row, for: holder.id }))),
     ...(letters.length ? { letters } : {}),
     segments: episode.segments.flatMap((line) => {
+      // An impression remains in playback. Only independently sourced character knowledge carries forward.
+      if (line.narratorOnly) return [];
       if (protectedUnit(episode, line.id, roomProtection) || protectedUnit(episode, line.id, generationProtection))
         return [];
       const perceived = views.flatMap((row) =>
@@ -374,11 +376,7 @@ function projectGmEpisode(
           id: line.id,
           speakerId: full.length || narrator ? line.speakerId : "__venue_scene__",
           kind: line.kind,
-          ...(full.length
-            ? { text: line.content }
-            : narrator
-              ? { gmOnlyText: line.content, ...(line.narratorOnly ? { impression: true as const } : {}) }
-              : {}),
+          ...(full.length ? { text: line.content } : narrator ? { gmOnlyText: line.content } : {}),
           perceivedBy: Object.fromEntries(full.map((row) => [row.for, row.channel])),
           projections: perceived.filter((row) => !full.includes(row)),
         },

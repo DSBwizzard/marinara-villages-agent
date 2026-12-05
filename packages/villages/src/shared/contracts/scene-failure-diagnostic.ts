@@ -12,6 +12,8 @@ const validationCodes = new Set([
   "invalid_effect_dependency",
   "unwitnessed_requested_memory",
   "invalid_movement_route",
+  "access_zone_not_offered",
+  "entrance_must_stay_open",
   "continuity_evidence_not_witnessed",
   "player_confirmation_required",
   "invalid_sprite_cue",

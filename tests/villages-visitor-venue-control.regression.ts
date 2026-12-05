@@ -62,15 +62,20 @@ try {
     host.model.chatComplete = async () => {
       calls++;
       return {
-        content:
-          '[!mara]: {"words":"I can leave the mill in your hands."}\n[command]: ' +
-          JSON.stringify({
-            type: "access.decide",
-            by: "mara",
-            venue: "mill",
-            zone: null,
-            decision: { outcome: "access-management", management: { action: "venue-policy", managerIds: [who] } },
-          }),
+        content: JSON.stringify({
+          beats: [
+            {
+              who: "mara",
+              parts: [
+                {
+                  words: "I can leave the mill in your hands.",
+                  choice: "handover",
+                  terms: { venue: "mill", managerIds: [who] },
+                },
+              ],
+            },
+          ],
+        }),
         finishReason: "stop",
       };
     };

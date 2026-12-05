@@ -57,7 +57,9 @@ for (const phase of ["attendance", "dispatch"] as const) {
         purchase.push(messages.map((m) => m.content).join("\n"));
         return {
           content:
-            phase === "attendance" && purchase.length === 1 ? "{broken" : "Narration: Rain taps against the window.",
+            phase === "attendance" && purchase.length === 1
+              ? "{broken"
+              : JSON.stringify({ beats: [{ parts: [{ visible: "Rain taps against the window.", view: "scene" }] }] }),
           finishReason: "stop",
           usage: { inputTokens: 10, outputTokens: 10 },
         };
@@ -96,7 +98,7 @@ for (const phase of ["attendance", "dispatch"] as const) {
       const published = await send("new-walk", current.sceneRevision);
       assert.equal(published.statusCode, 200, published.body);
       assert.equal(purchase.length, calls + 1);
-      assert(!purchase.at(-1)!.includes("Speech headers here: [mara]:"));
+      assert(!purchase.at(-1)!.includes('Present speakers: ["Mara"]'));
       const saved = host.scene().lines.filter((line) => line.inputOf === "new-walk");
       assert.equal(saved.length, 1);
       assert(!saved[0].heardBy.includes("mara"));

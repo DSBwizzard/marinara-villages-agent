@@ -55,6 +55,7 @@ export type NarrationReadset = {
   normalizedSceneHeaders?: true | 2;
   orderedSceneBeats?: true | 2;
   actorBeatParts?: true;
+  writerBeats?: true;
   retainVisibleActions?: true;
   witnessedSceneNarration?: true;
   narrationSpriteTarget?: true;

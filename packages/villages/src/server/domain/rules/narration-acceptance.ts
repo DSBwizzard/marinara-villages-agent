@@ -760,6 +760,7 @@ export function acceptNarrationContinuity(
         readset.recognizeDirectOfferSpeech,
         readset.explicitSceneEvidence,
         readset.decisionBeats,
+        readset.writerBeats,
       );
       const write = keep.write;
       const owner = write.owner;
@@ -922,12 +923,19 @@ export function acceptNarrationContinuity(
     const room = admission.room!,
       roomKey = continuityHolderKey(room),
       unit = native.sources[effect.id][0].unitId;
+    const repairEntries = new Set(repair.repairEntries!);
     const repaired = new Set(
-      effect.requires.flatMap((id) => {
+      [...(readset.writerBeats ? prepared.keys() : effect.requires)].flatMap((id) => {
         const keep = prepared.get(id),
           write = keep?.write,
           target = write?.target;
-        if (!write || !target || !write.holders.some((holder) => continuityHolderKey(holder) === roomKey)) return [];
+        if (
+          !write ||
+          !target ||
+          !repairEntries.has(target.id) ||
+          !write.holders.some((holder) => continuityHolderKey(holder) === roomKey)
+        )
+          return [];
         const head = state.continuity.records.find((row) => row.id === target.id)?.heads[roomKey];
         const before = state.continuity.versions.find((row) => row.id === head?.versionId);
         if (
@@ -946,6 +954,7 @@ export function acceptNarrationContinuity(
           )
         )
           return [];
+        if (readset.writerBeats && !effect.requires.includes(id)) effect.requires.push(id);
         return [target.id];
       }),
     );
@@ -1284,7 +1293,10 @@ export function acceptNarrationContinuity(
       const part = reply.segments[index];
       if (line.kind !== "narration" || part.kind !== "narration" || line.contactHidden) continue;
       if (line.narratorOnly) continue;
-      const visible = readset.witnessedSceneNarration && !part.sound && !part.requires?.length && !line.presenceChange;
+      const grounded =
+        !part.requires?.length ||
+        (readset.writerBeats && part.requires.every((id) => selection.acceptedIds.includes(id)));
+      const visible = readset.witnessedSceneNarration && !part.sound && grounded && !line.presenceChange;
       if (!line.performedBy && !visible && !(readset.orderedSceneBeats === 2 && part.afterSpeech)) continue;
       const segment = part.id;
       const seen = bindNarrationSource({ segment, perceive: { kind: "seen" } }, source);

@@ -75,7 +75,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       const prompt = messages.map((row) => row.content).join("\n");
       assert(prompt.includes("Scoped native access authority"));
       assert.equal(
-        prompt.includes("Access commands use supplied venue and zone IDs"),
+        prompt.includes("On deciding words use choice:"),
         invited,
         "general access management requires a speaker with actual authority",
       );
@@ -275,10 +275,10 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
   });
 
 await runCase("packaged-scene/narration-and-speech", async () => {
-  for (const header of ["", "Narration: ", "[beat]\n", "[beat]\nNarration: "]) await checkNarrationAndSpeech(header);
+  for (const separate of [true, false]) await checkNarrationAndSpeech(separate);
 });
 
-async function checkNarrationAndSpeech(ambientHeader: string) {
+async function checkNarrationAndSpeech(separate: boolean) {
   const host = await packagedSceneServer();
   const opening = "A wedge of cheese lands on the board.";
   const impression = "Perhaps she missed the old kitchen.";
@@ -290,20 +290,28 @@ async function checkNarrationAndSpeech(ambientHeader: string) {
   let calls = 0;
   host.model.chatComplete = async (messages: { content: string }[]) => {
     calls++;
-    const visible = messages.at(-1)!.content.match(/eligible actors are (\[[^\]]*\])/u);
-    assert(visible && JSON.parse(visible[1]).includes("mara"));
+    assert(messages.at(-1)!.content.includes("Present speakers:"));
     return {
       finishReason: "stop",
-      content: [
-        opening,
-        "[beat]",
-        "Narration [impression]: " + impression,
-        `Narration [actors mara]: ${action}`,
-        "[mara]: " + JSON.stringify({ words: speech }),
-        ambientHeader + ambient,
-        "[mara] [whisper player]: " + JSON.stringify({ words: whisper }),
-        '[keep]: {"for":["mara"],"class":"information","source":[{"segment":1,"perceive":{"kind":"seen"}}]}',
-      ].join("\n"),
+      content: JSON.stringify({
+        beats: [
+          ...(separate
+            ? [{ parts: [{ visible: opening }] }, { parts: [{ private: impression }] }]
+            : [{ parts: [{ visible: opening }, { private: impression }] }]),
+          { who: "mara", parts: [{ visible: action }, { words: speech }] },
+          { parts: [{ visible: ambient }] },
+          {
+            who: "mara",
+            parts: [
+              {
+                words: whisper,
+                whisper: "player",
+                keep: { for: ["mara"], class: "information", source: [{ segment: 2, perceive: { kind: "seen" } }] },
+              },
+            ],
+          },
+        ],
+      }),
     };
   };
   try {
@@ -355,8 +363,7 @@ async function checkNarrationAndSpeech(ambientHeader: string) {
     assert(!episode.grounding.some((proof) => proof.unitId === narrator.id));
     const gm = gmEpisodeView(episode, world.continuity, [continuityActor(world, "mara")!], world.episodes);
     const privateLine = gm?.segments.find((row) => row.id === narrator.id);
-    assert(privateLine?.gmOnlyText === impression && privateLine.impression && !privateLine.text);
-    assert.deepEqual(privateLine.perceivedBy, {});
+    assert.equal(privateLine, undefined);
     const repair = repairableSceneLines(world, episode.sceneId!, [episode]);
     assert(repair.some(({ line }) => line.content === opening));
     assert(!repair.some(({ line }) => line.content === impression));
@@ -468,33 +475,71 @@ await runCase("packaged-scene/first-contact", async () => {
   host.model.chatComplete = async (messages) => {
     calls++;
     const reminder = messages.at(-1)!.content;
-    if (calls === 1) return { content: '[mara]: {"words":"I will."}', finishReason: "stop" };
+    if (calls === 1)
+      return {
+        content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "I will." }] }] }),
+        finishReason: "stop",
+      };
     if (calls === 3) {
       assert(messages.some(({ content }) => content.includes("Met by player.")));
-      assert(reminder.includes("Speech headers here:") && reminder.includes("[Emil]:"));
+      assert(reminder.includes("Present speakers:") && reminder.includes("Emil"));
       const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
       const seller = Object.values(world.worldPlaces.npcs).find((npc) => npc.name === "Emil")!;
       assert(reminder.includes("{spoken:N} cites the player’s utterance"));
-      assert(messages.some(({ content }) => content.includes("omit source to cite that answer")));
+      assert(messages.some(({ content }) => content.includes("attached part as the source")));
       const desire = { owner: seller.id, for: [seller.id], class: "desire" };
       return {
-        content: [
-          "[name=" + seller.id.slice(4) + "]: " + JSON.stringify({ words: preference }),
-          "[keep]: " + JSON.stringify({ ...desire, text: preference }),
-          "[keep]: " + JSON.stringify({ ...desire, text: inventedPreference, source: [{ spoken: 1 }] }),
-        ].join("\n"),
+        content: JSON.stringify({
+          beats: [
+            {
+              who: seller.id,
+              parts: [
+                {
+                  words: preference,
+                  keep: [
+                    { ...desire, text: preference },
+                    { ...desire, text: inventedPreference, source: [{ spoken: 1 }] },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
         finishReason: "stop",
       };
     }
     assert(messages.some(({ content }) => content.includes("In player-facing narration you may name an NPC")));
     assert(reminder.includes("N is the first numbered utterance addressed to them"));
     return {
-      content: [
-        '[command]: {"type":"npc.admit","localKey":"new:seller","name":"Emil","label":"Vendor","characterization":"A greens seller.","firstContact":[2],"line":"The greens seller looks up from his crates."}',
-        '[npc:new:seller]: {"words":"The courier went east."}',
-        "Narration [actors npc:new:seller]: He points to a small bunch.",
-        '[keep]: {"class":"information","for":["npc:new:seller"],"source":[{"spoken":2}]}',
-      ].join("\n"),
+      content: JSON.stringify({
+        beats: [
+          {
+            parts: [
+              {
+                visible: "The greens seller looks up from his crates.",
+                choice: "npc.admit",
+                terms: {
+                  localKey: "new:seller",
+                  name: "Emil",
+                  label: "Vendor",
+                  characterization: "A greens seller.",
+                  firstContact: [2],
+                },
+              },
+            ],
+          },
+          {
+            who: "new:seller",
+            parts: [
+              { words: "The courier went east." },
+              {
+                visible: "He points to a small bunch.",
+                keep: { class: "information", for: ["npc:new:seller"], source: [{ spoken: 2 }] },
+              },
+            ],
+          },
+        ],
+      }),
       finishReason: "stop",
     };
   };

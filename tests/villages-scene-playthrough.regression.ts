@@ -15,7 +15,7 @@ const reply = (text: string) => ({ segments: [dialogue(text)] });
 const narration = (text: string) => ({ id: "beat", kind: "narration", text });
 const inputEvidence = (input: string, kind = "spoken") => ({ input, ground: { kind, to: ["mara"] } });
 const ratingLines = { sfw: /\bSFW: Mature themes/, nsfw: /\bNSFW: Explicit adult intimacy/ };
-const markedPassage = "Narration: A tray rests on the bench.\n\nOn the tray: two cups.\n\nShopkeeper: six coppers.";
+const markedPassage = "A tray rests on the bench.\n\nOn the tray: two cups.\n\nShopkeeper: six coppers.";
 
 await runCase("scene-playthrough/actor-beat", async () => {
   const host = await packagedSceneServer({
@@ -44,18 +44,21 @@ await runCase("scene-playthrough/actor-beat", async () => {
   let nextContext = "";
   host.model.chatComplete = async (messages) => {
     calls++;
-    assert(messages.some((message) => message.content.includes('{"parts":[')));
-    assert(messages.at(-1)!.content.includes("Give a decision its own header."));
+    assert(messages.some((message) => message.content.includes('{"beats":[{"who"')));
+    assert(!messages.at(-1)!.content.includes("Give a decision its own header."));
     assert(!messages.at(-1)!.content.includes("terms and line fields"));
     if (calls === 2) nextContext = messages.map((message) => message.content).join("\n");
     return {
       content:
         calls === 1
-          ? "[Mara]: " +
-            JSON.stringify({ parts: [{ words }, { private: thought }, { visible: gesture }, { words: "See it?" }] })
+          ? JSON.stringify({
+              beats: [
+                { who: "Mara", parts: [{ words }, { private: thought }, { visible: gesture }, { words: "See it?" }] },
+              ],
+            })
           : calls === 2
-            ? '[mara]: {"words":"Yes."}'
-            : '[mara]: {"parts":[{"words":"Yes."},{"visible":"She watches you."}],"line":"..."}',
+            ? JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Yes." }] }] })
+            : JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Yes.", visible: "She watches you." }] }] }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -106,12 +109,11 @@ await runCase("scene-playthrough/actor-beat", async () => {
     );
     assert.equal((await send(input("later"))).statusCode, 200);
     assert(nextContext.includes(gesture) && nextContext.includes(words));
-    assert(nextContext.includes('"gmOnlyText":' + JSON.stringify(thought) + ',"impression":true'));
-    assert(!nextContext.includes('"text":' + JSON.stringify(thought)));
+    assert(!nextContext.includes(thought));
     assert.equal(calls, 2);
     const held = await send(input("ambiguous"));
     assert.equal(held.statusCode, 502);
-    assert.equal(held.json().sceneFailure.diagnostic.replyIssue, "extra_beat_field");
+    assert.equal(held.json().sceneFailure.diagnostic.replyIssue, "structured_reply");
     assert.equal(host.scene().operation?.input.message, first.message);
     const after = fixtureVillageState(host.records.get("villages-village").data, host.records);
     assert(!after.episodes.records.some((row) => row.submissionId === "ambiguous"));
@@ -130,7 +132,12 @@ await runCase("scene-playthrough/ordinary-opening", async () => {
     calls++;
     if (calls > 1) assert(messages.some((m) => m.content.includes("A tag hangs from the tray.")));
     return {
-      content: calls === 1 ? opening : opening + "\n\n[mara]: " + JSON.stringify({ words: spoken }),
+      content: JSON.stringify({
+        beats: [
+          { parts: opening.split("\n\n").map((visible) => ({ visible })) },
+          ...(calls === 1 ? [] : [{ who: "mara", parts: [{ words: spoken }] }]),
+        ],
+      }),
       finishReason: "stop",
     };
   };
@@ -171,8 +178,11 @@ await runCase("scene-playthrough/ordinary-opening", async () => {
 });
 
 for (const [scenario, raw] of [
-  ["rejected-draft", '[!mara]: {"words":"My answer."}\n[follow 99]'],
-  ["untyped-speech", markedPassage + '\n[mara]: "Hello." She turns the tray. "Which one?"'],
+  ["rejected-draft", JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "My answer.", choice: 999 }] }] })],
+  [
+    "untyped-speech",
+    JSON.stringify({ beats: [{ who: "mara", parts: ['"Hello." She turns the tray. "Which one?"'] }] }),
+  ],
 ])
   await runCase("scene-playthrough/" + scenario, async () => {
     let host = await packagedSceneServer({ rawCompletion: true });
@@ -194,8 +204,7 @@ for (const [scenario, raw] of [
       const held = await send({ submissionId: "bad-turn" });
       assert.equal(held.statusCode, 502);
       if (scenario === "untyped-speech") {
-        assert.equal(held.json().sceneFailure.diagnostic.replyIssue, "missing_spoken_part");
-        assert.match(held.body, /did not identify the words that were actually spoken/);
+        assert.equal(held.json().sceneFailure.diagnostic.replyIssue, "structured_reply");
         const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
         assert.ok(!world.episodes.records.some((episode) => episode.submissionId === "bad-turn"));
         assert.ok(!JSON.stringify(host.scene().lines).includes("She turns the tray"));
@@ -217,7 +226,12 @@ for (const [scenario, raw] of [
       host.model.chatComplete = async () => {
         explicitCalls++;
         return {
-          content: (scenario === "untyped-speech" ? markedPassage + "\n" : "") + '[mara]: {"words":"My answer."}',
+          content: JSON.stringify({
+            beats: [
+              ...(scenario === "untyped-speech" ? [{ parts: [{ visible: markedPassage }] }] : []),
+              { who: "mara", parts: [{ words: "My answer." }] },
+            ],
+          }),
           finishReason: "stop",
           usage: { inputTokens: 10, outputTokens: 10 },
         };
@@ -234,7 +248,7 @@ for (const [scenario, raw] of [
         assert.deepEqual(
           view?.segments.map(({ kind, channel, speakerId, text }) => [kind, channel, speakerId, text]),
           [
-            ["narration", "sight", "__venue_scene__", markedPassage.slice("Narration: ".length)],
+            ["narration", "sight", "__venue_scene__", markedPassage.replaceAll("\n\n", " ")],
             ["dialogue", "words", "mara", "My answer."],
           ],
         );
@@ -437,22 +451,10 @@ for (const rating of ["sfw", "nsfw"] as const)
         "invented-permission",
         assumedPermission,
         () => ({
-          segments: [{ ...narration("Permission is granted for the workshop."), requires: ["entry"] }],
-          commands: [
-            {
-              id: "entry",
-              type: "access.decide",
-              by: "mara",
-              venue: "mill",
-              zone: "workshop",
-              decision: { outcome: "invite-now", visitor: "player", accompanies: true },
-              at: "beat",
-              source: [inputEvidence("Mara has already agreed to lend me the workshop key.")],
-            },
-          ],
+          beats: [{ parts: [{ visible: "Permission is granted for the workshop.", choice: 1 }] }],
         }),
         assumedPermission,
-        /"replyIssue":"invalid_action_option"/u,
+        /"replyIssue":"structured_reply"/u,
         true,
       );
       assert(!village().venues[0].access!.permissions.some((record) => record.visitorId === "player"));
@@ -490,22 +492,61 @@ for (const rating of ["sfw", "nsfw"] as const)
         source: [inputEvidence(spill, "visible-action")],
       };
       const beforeRoom = village().continuity.versions.filter((row) => row.room).length;
+      const clang = "The bucket clangs against the door. Mara looks up.";
       await send("incidental-room", spill, () => ({
-        segments: [narration("The bucket clangs against the door. Mara looks up.")],
-        keep: [unprovenRoom],
+        beats: [{ parts: [{ visible: clang, keep: unprovenRoom }] }],
       }));
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom);
+      const publishedWorld = village();
+      const clangEpisode = publishedWorld.episodes.records.find((row) => row.submissionId === "incidental-room")!;
+      assert.deepEqual(
+        clangEpisode.segments.map((row) => row.content),
+        [clang],
+      );
+      assert.deepEqual(clangEpisode.commandReceipts, []);
+      assert.deepEqual(clangEpisode.continuityVersionIds, []);
+      for (const who of ["player", "mara"]) {
+        const view = actorEpisodeView(
+          clangEpisode,
+          publishedWorld.continuity,
+          continuityActor(publishedWorld, who)!,
+          publishedWorld.episodes,
+        );
+        assert.deepEqual(
+          view?.segments.map((part) => part.text),
+          [clang],
+        );
+      }
       assert.match(
         host.scene().submissions.at(-1)!.acceptance.rejected[0].reason,
         /attempted action needs an observable result/,
       );
 
       const attempted = payload("required-room", spill);
-      const result = { ...narration("The bucket tips and water pools by the door."), requires: ["water"] };
-      nextReply = () => ({ segments: [result], keep: [unprovenRoom] });
+      const failedOutcome = "The warped door opens and the room can reopen.";
+      nextReply = (messages) => {
+        const recall = messages.map((row) => row.content).join("\n");
+        assert(recall.includes(clang));
+        assert(!recall.includes(unprovenRoom.text));
+        return {
+          beats: [
+            {
+              parts: [
+                {
+                  visible: failedOutcome,
+                  choice: "circumstance",
+                  terms: { independent: true, conditions: [{ id: "unavailable-condition", clear: true }] },
+                  keep: { for: "room" },
+                },
+              ],
+            },
+          ],
+        };
+      };
       const rejectedRoom = await api("POST", "/rooms/turn", attempted);
       assert(rejectedRoom.statusCode >= 400, rejectedRoom.body);
       assert(!host.scene().lines.some((line) => line.inputOf === attempted.submissionId));
+      assert(!village().episodes.records.some((episode) => episode.submissionId === attempted.submissionId));
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom);
       const diagnostics = await ok(api("GET", "/rooms/browser/changes"));
       assert.deepEqual(
@@ -516,14 +557,15 @@ for (const rating of ["sfw", "nsfw"] as const)
       const retry = payload("verified-room", spill);
       const cached = await operation(attempted.submissionId);
       assert.equal(cached.input.message, spill);
-      nextReply = () => ({
-        segments: [result],
-        keep: [{ ...unprovenRoom, source: [{ segment: "beat", perceive: { kind: "seen", by: ["player", "mara"] } }] }],
-      });
+      const witnessedSpill = "The bucket tips and water pools by the door.";
+      nextReply = (messages) => {
+        assert(!messages.some((row) => row.content.includes(failedOutcome)));
+        return { beats: [{ parts: [{ visible: witnessedSpill, keep: { for: "room" } }] }] };
+      };
       await ok(api("POST", "/rooms/turn", { ...retry, ...sceneResend(cached, retry, retry.submissionId) }));
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom + 1);
       await send("damage-recall", "I ask Mara where the water ended up.", (messages) => {
-        assert(messages.some((row) => row.content.includes(result.text)));
+        assert(messages.some((row) => row.content.includes(witnessedSpill)));
         return reply("By the door. Mind your footing.");
       });
 

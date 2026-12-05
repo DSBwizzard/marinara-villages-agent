@@ -27,6 +27,8 @@ import {
 import { canOfferPlayerVisit } from "./scene-visit-speech.js";
 
 /** Native authority only; remote descriptions, people and positions never enter this packet. */
+export const UNSUPPLIED_ACCESS_ZONE = "the Zone was not supplied for this decision";
+
 export function narrationAccessScopes(state: VillageState, actors: string[], workVenueId?: string) {
   return [
     ...state.venues,
@@ -258,6 +260,7 @@ export function assertNarrationDecision(
   by: string,
   context: NarrationCommunication,
   sources: ContinuityEvidence[],
+  visibleToPlayer = false,
 ) {
   const actor = context.actors.find((actor) => actor.id === by);
   memoryRequire(
@@ -272,7 +275,7 @@ export function assertNarrationDecision(
           source.seed !== state.seed ||
           source.episodeId !== context.episodeId ||
           source.actorId !== by ||
-          source.kind !== "speech" ||
+          (source.kind !== "speech" && !(visibleToPlayer && source.kind === "observation")) ||
           !source.moment
         )
           return false;
@@ -288,8 +291,14 @@ export function assertNarrationDecision(
           line = context.lines[index];
         return (
           line?.role === "assistant" &&
-          line.speakerId === by &&
-          line.kind !== "narration" &&
+          (source.kind === "speech"
+            ? line.speakerId === by && line.kind !== "narration"
+            : line.kind === "narration" &&
+              line.performedBy === by &&
+              !!line.zoneId &&
+              source.positions[by] === line.zoneId &&
+              source.positions.player === line.zoneId &&
+              source.perceptions.some((row) => row.actorId === "player" && row.channel === "sight")) &&
           !line.contactReport &&
           source.moment.index === index &&
           source.moment.side === "after" &&
@@ -304,7 +313,10 @@ export function assertNarrationDecision(
 export function applyNarrationAccess(
   state: VillageState,
   decision: NarrationAccessDecision,
-  readset: Pick<NarrationReadset, "setupAt" | "access" | "visibleAccessZones" | "explicitSceneEvidence"> & {
+  readset: Pick<
+    NarrationReadset,
+    "setupAt" | "access" | "visibleAccessZones" | "explicitSceneEvidence" | "writerBeats" | "sceneVisitOptions"
+  > & {
     source: Pick<NarrationReadset["source"], "seed" | "episodeId" | "visitorTrips"> & { scene?: { placeId: string } };
   },
   context: NarrationCommunication,
@@ -337,20 +349,37 @@ export function applyNarrationAccess(
     decision.venue !== readset.source.scene?.placeId ||
     !readset.visibleAccessZones ||
     readset.visibleAccessZones.includes(zoneId);
-  memoryRequire(visible(decision.zone), "the Zone was not supplied for this decision");
-  assertNarrationDecision(state, decision.by, context, sources);
+  memoryRequire(visible(decision.zone), UNSUPPLIED_ACCESS_ZONE);
+  const observedVisit =
+    readset.writerBeats === true &&
+    decision.type === "access.decide" &&
+    "visitor" in decision &&
+    decision.visitor === "player" &&
+    ["invite-now", "invite-later", "invite-outside-hours"].includes(decision.outcome) &&
+    !!readset.sceneVisitOptions?.some(
+      (o) => o.actorId === decision.by && o.zoneId === decision.zone && o.venueId === decision.venue,
+    );
+  assertNarrationDecision(state, decision.by, context, sources, observedVisit);
   memoryRequire(
-    sources.every((source) => source.perceptions.some((row) => row.channel === "words" && row.actorId !== decision.by)),
+    sources.every((source) =>
+      source.perceptions.some(
+        (row) =>
+          (row.channel === "words" && row.actorId !== decision.by) ||
+          (observedVisit && source.kind === "observation" && row.channel === "sight" && row.actorId === "player"),
+      ),
+    ),
     "an access decision must actually be communicated",
   );
   const lineIds = [...new Set(sources.map((source) => source.unitId))],
     known = ["player", ...sceneActorIds(state)];
   let workStatement: string | undefined;
+  let incomingManagers: string[] | undefined;
   const apply = (meaning: object, id = receiptId) => {
     const command = readAccessCommand({ ...meaning, operationId: id, expectedRevision: venue.access!.revision });
     assertAccessManagerChoice(state, venue, command);
-    if ("zoneId" in command)
-      memoryRequire(visible(command.zoneId ?? null), "the Zone was not supplied for this decision");
+    if (command.action === "venue-policy")
+      incomingManagers = command.managerIds.length ? command.managerIds : ["player"];
+    if ("zoneId" in command) memoryRequire(visible(command.zoneId ?? null), UNSUPPLIED_ACCESS_ZONE);
     if (
       readset.explicitSceneEvidence &&
       decision.by === "player" &&
@@ -458,15 +487,9 @@ export function applyNarrationAccess(
       );
     memoryRequire(
       !["operationId", "expectedRevision", "zoneId", "sceneId"].some((key) => Object.hasOwn(raw, key)) &&
-        [
-          "venue-policy",
-          "zone-policy",
-          "recover-managers",
-          "lift-ban",
-          "exception",
-          "work-propose",
-          "work-decide",
-        ].includes(String(raw.action)),
+        ["venue-policy", "zone-policy", "lift-ban", "exception", "work-propose", "work-decide"].includes(
+          String(raw.action),
+        ),
       "unsupported access management fields",
     );
     apply({ ...raw, zoneId: decision.zone });
@@ -480,6 +503,8 @@ export function applyNarrationAccess(
     (venue.zones?.find((zone) => zone.id === decision.zone)?.name ?? "the Venue") + " at " + venue.name;
   let text: string;
   if (workStatement) text = person(decision.by) + workStatement;
+  else if (incomingManagers)
+    text = `${person(decision.by)} appointed ${incomingManagers.map(person).join(", ")} to manage ${venue.name}.`;
   else if (grant)
     text = `${person(decision.by)} ${grant.duration === "standing" ? "gave standing permission to" : "invited"} ${person(grant.visitorId)} to ${destination}${grant.duration === "visit" ? (grant.sceneId ? " for this visit" : " for one visit") : ""}${grant.accompaniedBy ? ", accompanied by " + person(grant.accompaniedBy) : ""}${grant.outsideHours ? ", including outside visitor hours" : ", during visitor hours"}.`;
   else if (decision.type === "permission.revoke")

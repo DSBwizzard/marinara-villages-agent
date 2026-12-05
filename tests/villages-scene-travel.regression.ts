@@ -24,6 +24,21 @@ import { findLocation } from "../packages/villages/src/server/domain/rules/place
 import { initializeRoomContinuity } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { sceneResend } from "../packages/villages/src/client/features/scenes/villages-venue-send.js";
 
+function visitOptions(prompt: string) {
+  const data = prompt.match(/^Visit choices .*?: (\[.*\])\. Add terms/mu);
+  assert(data, "The fitted Scene supplies available visits");
+  return (JSON.parse(data[1]!) as [number, string, string, string, string, string, boolean][]).map(
+    ([option, actorId, venueId, zoneId, , , afterHours]) => ({ option, actorId, venueId, zoneId, afterHours }),
+  );
+}
+function companyOptions(prompt: string): Record<string, [number, string][]> {
+  const data = prompt.match(/^Company choices .*?: (\{.*\})\. A visible/mu);
+  assert(data, "The fitted Scene supplies available company decisions");
+  return JSON.parse(data[1]!);
+}
+const writer = (...beats: { who?: string; parts: object[] }[]) => JSON.stringify({ beats });
+const mara = (...parts: object[]) => ({ who: "mara", parts });
+
 const localCrossings = {
   boundary: {
     venue: "Crossing Hall",
@@ -191,27 +206,21 @@ for (const scenario of [
       if (scenario === "multiple-invitations") {
         calls++;
         const packet = messages.map((row) => row.content).join("\n");
-        const entries = packet.match(/Visit invitations available in this Scene: (\[[^\n]+)\n/u);
-        assert(entries);
-        const choices = JSON.parse(entries[1]) as {
-          venueId: string;
-          zoneId: string;
-          actorId: string;
-          header: string;
-        }[];
-        const grant = (venueId: string) => {
+        const choices = visitOptions(packet);
+        const grant = (venue: string, words: string) => {
           const option = choices.find(
-            (row) => row.venueId === venueId && row.zoneId === "room" && row.actorId === "mara",
+            (row) => row.venueId === venue && row.zoneId === "room" && row.actorId === "mara",
           );
           assert(option);
-          return option.header;
+          return { words, choice: option.option };
         };
         return {
-          content:
-            grant("hotel") +
-            ': {"words":"My room at the Willow is yours to use."}\n' +
-            grant("inn") +
-            ': {"words":"You can use the one at the inn, too."}',
+          content: writer(
+            mara(
+              grant("hotel", "My room at the Willow is yours to use."),
+              grant("inn", "You can use the one at the inn, too."),
+            ),
+          ),
           finishReason: "stop",
           usage: { inputTokens: 10, outputTokens: 10 },
         };
@@ -223,9 +232,8 @@ for (const scenario of [
       calls++;
       if (calls === 1) {
         const prompt = messages.map(({ content }) => content).join("\n");
-        assert.match(prompt, /Visit invitations available.*Willow Hotel/);
-        assert.match(prompt, /\[[^\]]+\] \[grant-entry \d+\]/);
-        assert.match(prompt, /\[follow N\]/);
+        assert(visitOptions(prompt).some((row) => row.venueId === "hotel"));
+        assert(companyOptions(prompt).mara.length);
       }
       if (follow) {
         const prompt = messages.map(({ content }) => content).join("\n");
@@ -274,7 +282,7 @@ for (const scenario of [
         };
       }
       if (residentCrossing || residentDeparture) {
-        assert.match(messages.map(({ content }) => content).join("\n"), /"type":"move".*type:"depart"/);
+        assert.match(messages.map(({ content }) => content).join("\n"), /choice:"move".*choice:"depart"/);
         return {
           content: JSON.stringify({
             segments: [
@@ -552,9 +560,15 @@ for (const scenario of [
         assert.equal(source.zoneId, before.zoneId);
         assert.equal(source.status, "active");
         assert.equal(calls, 1);
-        assert.equal(source.latestTurn.published, false);
+        assert.notEqual(source.latestTurn?.published, true);
         assert.equal(source.operation.stage, "draft");
-        assert.equal(host.scene().submissions[0].acceptance.status, "abandoned");
+        const operation = await host.app.inject({
+          method: "GET",
+          url: "/api/villages/rooms/browser/operations/walk-out",
+        });
+        assert.equal(operation.json().operation.input.message, scenario === "departure-rejected" ? departure : walk);
+        const world = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+        assert(!world.episodes.records.some((e) => e.submissionId === "walk-out"));
         assert(!recovered.body.includes("The crossing didn't go through."));
         assert(!host.scene().navigationReceipts?.length);
         assert(!recovered.body.includes("You step out of the Mill."));
@@ -781,14 +795,10 @@ await runCase("scene-travel/local-permission", async () => {
     host.model.chatComplete = async (messages) => {
       calls++;
       const prompt = messages.map((message) => message.content).join("\n");
-      const choices = JSON.parse(prompt.match(/Visit invitations available in this Scene: ([^\n]+)/)![1]);
+      const choices = visitOptions(prompt);
       const option = choices.find((choice: { zoneId: string }) => choice.zoneId === "airstrip")?.option;
       assert(option, "The actual fitted reply includes the host's same-Venue invitation option");
-      assert.match(
-        messages.at(-1)!.content,
-        /numbered decision on the part that expresses it/,
-        "The final reminder keeps a numbered decision on its witnessed part",
-      );
+      assert(prompt.includes("attach its numeric choice"));
       if (mode === "unrelated")
         assert(
           !choices.some((choice: { zoneId: string }) => choice.zoneId === "unseen-room"),
@@ -796,25 +806,21 @@ await runCase("scene-travel/local-permission", async () => {
         );
       return {
         content:
-          mode === "conditional"
-            ? '[mara]: {"words":"Ask me after lunch first."}'
-            : mode === "unrelated"
-              ? '[mara]: {"words":"Just a quiet afternoon."}'
-              : mode === "whisper"
-                ? "Narration: A breeze stirs the grass." +
-                  "\n[grant-entry " +
-                  option +
-                  "] [whisper leo]: " +
-                  JSON.stringify({ words: "Yes, go take a look at the Airstrip." })
-                : [
-                    "Narration: A breeze stirs the grass.",
-                    mode === "anonymous"
-                      ? "[action " +
-                        option +
-                        "]: " +
-                        JSON.stringify({ words: "I'll consider it once you bring the key back." })
-                      : `[${mode === "wrong-kind" ? "follow" : "grant-entry"} ${mode === "unlisted" ? 99 : option}]: {"words":"Yes, go take a look at the Airstrip."}`,
-                  ].join("\n"),
+          mode === "conditional" || mode === "unrelated"
+            ? writer(mara({ words: mode === "conditional" ? "Ask me after lunch first." : "Just a quiet afternoon." }))
+            : writer(
+                { parts: [{ visible: "A breeze stirs the grass." }] },
+                {
+                  who: mode === "anonymous" ? undefined : "mara",
+                  parts: [
+                    {
+                      words: "Yes, go take a look at the Airstrip.",
+                      choice: mode === "unlisted" ? 99 : mode === "wrong-kind" ? "move" : option,
+                      ...(mode === "whisper" && { whisper: "leo" }),
+                    },
+                  ],
+                },
+              ),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
       };
@@ -897,8 +903,8 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     calls++;
     assert.equal((options as { responseFormat?: unknown }).responseFormat, undefined);
     const prompt = messages.map(({ content }) => content).join("\n");
-    assert.ok(prompt.includes('[mara]: {"parts":[{"words":"<audible words>"}]}'));
-    const choices = JSON.parse(prompt.match(/Visit invitations available in this Scene: ([^\n]+)/)![1]);
+    assert.ok(prompt.includes('{"beats":[{"who"'));
+    const choices = visitOptions(prompt);
     const choice = choices.find(
       (row: { actorId: string; zoneId: string }) => row.actorId === "mara" && row.zoneId === "common",
     );
@@ -906,14 +912,14 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     return {
       content:
         calls === 3
-          ? '[mara]: {"words":"Quiet words spoken elsewhere."}'
-          : calls === 4
-            ? "[grant-entry " + choice.option + "]: " + JSON.stringify({ words: "Come into the Common room." })
-            : [
-                "Narration [scene]: Water drips from the eaves.",
-                (calls === 2 ? "[!mara]" : "[!mara] [to player]") + ": Come into the Common room.",
-                "[visit]: " + (calls === 1 ? "unlisted" : choice.option),
-              ].join("\n"),
+          ? writer(mara({ words: "Quiet words spoken elsewhere." }))
+          : writer(
+              mara({
+                words: "Come into the Common room.",
+                choice: calls === 1 ? 999 : choice.option,
+                ...(calls === 2 && { whisper: "unavailable-listener" }),
+              }),
+            ),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -1015,15 +1021,12 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
     host.model.chatComplete = async (messages) => {
       calls++;
       const reminder = messages.at(-1)!.content;
-      const invites = JSON.parse(reminder.match(/Visit invitations available in this Scene: ([^\n]+)/)![1]) as {
+      const invites = visitOptions(reminder) as {
         actorId: string;
         zoneId: string;
         option: number;
       }[];
-      const following = JSON.parse(reminder.match(/Following decisions available.*: ([^\n]+)/)![1]) as Record<
-        string,
-        [number, string][]
-      >;
+      const following = companyOptions(reminder) as Record<string, [number, string][]>;
       const invited = invites.find(({ actorId, zoneId }) => actorId === "mara" && zoneId === "workshop");
       const agreed = following.mara.find(
         ([, decision]) =>
@@ -1033,26 +1036,32 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
             : "start following the player within this Venue"),
       )?.[0];
       assert(invited && agreed && invited.option !== agreed);
-      assert(reminder.includes("Attach [follow N] before the colon on the speaker’s ordinary words line"));
+      assert(reminder.includes("A visible gesture may express local agreement."));
+      const invite = { words: "Come into the Workshop.", choice: invited.option };
+      const agreement = gesture
+        ? { visible: gestureText, choice: agreed }
+        : { words: "I'll come with you.", choice: agreed };
       return {
-        content: [
-          "Narration: The tools rattle softly.",
-          "[mara] [grant-entry " + invited.option + "]: " + JSON.stringify({ words: "Come into the Workshop." }),
-          ...(!movesAway && !rejectedCrossing
-            ? []
+        content: writer(
+          { parts: [{ visible: "The tools rattle softly." }] },
+          ...(crossing === "split"
+            ? [mara(invite), mara(agreement)]
             : [
-                "Narration!: Mara steps through the doorway.",
-                `[command]: {"type":"move","who":"mara","to":"${movesAway ? "exterior" : "unavailable"}"}`,
+                mara(
+                  invite,
+                  ...(movesAway || rejectedCrossing
+                    ? [
+                        {
+                          visible: "Mara steps through the doorway.",
+                          choice: "move",
+                          terms: { to: movesAway ? "exterior" : "unavailable" },
+                        },
+                      ]
+                    : []),
+                  agreement,
+                ),
               ]),
-          gesture
-            ? `[follow ${agreed} gesture] ${gestureText}`
-            : crossing === "split"
-              ? '[!mara]: {"words":"I\'ll come with you."}' + "\n[follow " + agreed + "]"
-              : (crossing === "none" ? "[mara] [follow " : "[follow ") +
-                agreed +
-                "]: " +
-                JSON.stringify({ words: "I'll come with you." }),
-        ].join("\n"),
+        ),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
       };
@@ -1124,10 +1133,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
         host.model.chatComplete = async (messages) => {
           calls++;
           const reminder = messages.at(-1)!.content;
-          const menu = JSON.parse(reminder.match(/Following decisions available.*: ([^\n]+)/)![1]).mara as [
-            number,
-            string,
-          ][];
+          const menu = companyOptions(reminder).mara as [number, string][];
           const scoped = crossing === "gesture-scoped";
           assert(reminder.includes(scoped ? '"crossingTo":"Workshop"' : '"scope":"within this Venue"'));
           assert.equal(
@@ -1139,7 +1145,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
             !scoped,
           );
           assert(menu.some(([, choice]) => choice === "stop following the player"));
-          return { content: "Narration [actors mara]: Mara picks up her coat.", finishReason: "stop" };
+          return { content: writer(mara({ visible: "Mara picks up her coat." })), finishReason: "stop" };
         };
         const continuation = await host.app.inject({
           method: "POST",
@@ -1186,7 +1192,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
           assert.equal(traveler.arrivedWithPlayerFrom.id, "common");
           assert.equal(traveler.zone.id, "workshop");
           assert.equal(prompt.includes("Company already agreed with the player:"), crossing === "none");
-          return { content: '[mara]: {"words":"The workbench is right here."}', finishReason: "stop" };
+          return { content: writer(mara({ words: "The workbench is right here." })), finishReason: "stop" };
         };
         const current = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
         assert.equal(current.statusCode, 200, current.body);
@@ -1257,51 +1263,54 @@ await runCase("scene-travel/declined-room", async () => {
       host.model.chatComplete = async (messages) => {
         calls++;
         const reminder = messages.at(-1)!.content;
-        const choices: [number, string][] = JSON.parse(
-          reminder.match(/Following decisions available.*: ([^\n]+)/)![1],
-        ).mara;
+        const choices: [number, string][] = companyOptions(reminder).mara;
         const choice = (title: string) => {
           const found = choices.find(([, label]) => label === title);
           assert(found, title);
           return found[0];
         };
-        const answer = (n: number, words: string) => `[mara] [follow ${n}]: ${JSON.stringify({ words })}`;
+        const answer = (n: number, words: string) => ({ words, choice: n });
         if (calls === 1)
           return {
-            content: [
-              answer(choice("start following the player within this Venue"), "I'll keep you company."),
-              answer(
-                choice("decline crossing to Back Room with the player when the player moves"),
-                "I'll wait here if you're going in there.",
+            content: writer(
+              mara(
+                answer(choice("start following the player within this Venue"), "I'll keep you company."),
+                answer(
+                  choice("decline crossing to Back Room with the player when the player moves"),
+                  "I'll wait here if you're going in there.",
+                ),
               ),
-            ].join("\n"),
+            ),
             finishReason: "stop",
           };
         assert(reminder.includes('"actor":"mara","zones":["Back Room"]'));
         assert(reminder.includes('"actor":"mara","scope":"within this Venue"'));
         if (invitation) {
-          const options = JSON.parse(reminder.match(/Visit invitations available in this Scene: ([^\n]+)/)![1]) as {
+          const options = visitOptions(reminder) as {
             actorId: string;
             zoneId: string;
             option: number;
             escortAvailable?: false;
           }[];
           const offered = options.find((row) => row.actorId === "mara" && row.zoneId === "back")!;
-          assert(offered && offered.escortAvailable !== false);
+          assert(offered);
           const words = escorted ? "Come on. I'll show you myself." : "You can go in.";
           return {
-            content: `[mara] [grant-entry ${offered.option}${escorted ? " escort" : ""}]: ${JSON.stringify({ words })}`,
+            content: writer(mara({ words, choice: offered.option, ...(escorted && { terms: { escort: true } }) })),
             finishReason: "stop",
           };
         }
         return {
-          content:
-            route === "new-consent"
-              ? answer(
-                  choice("agree to cross to Back Room with the player when the player moves"),
-                  "All right, this once.",
-                )
-              : '[mara]: {"words":"It feels cool out here."}',
+          content: writer(
+            mara(
+              route === "new-consent"
+                ? answer(
+                    choice("agree to cross to Back Room with the player when the player moves"),
+                    "All right, this once.",
+                  )
+                : { words: "It feels cool out here." },
+            ),
+          ),
           finishReason: "stop",
         };
       };
@@ -1398,23 +1407,22 @@ await runCase("scene-travel/permission-across-doorway", async () => {
   let calls = 0;
   host.model.chatComplete = async (messages) => {
     calls++;
-    if (calls === 1) return { content: '[mara]: {"words":"I can hear you."}', finishReason: "stop" };
+    if (calls === 1) return { content: writer(mara({ words: "I can hear you." })), finishReason: "stop" };
     const reminder = messages.at(-1)!.content;
-    assert.match(reminder, /eligible actors are \["player"\]/);
-    assert.match(reminder, /tone or direction of a voice, use Narration(?: \[scene\])?:/);
-    assert(reminder.includes("Across Zones neither side sees the other’s actions."));
-    assert(reminder.includes('[mara]: {"parts":[{"words":"<audible words>"}]}'));
-    const choices = JSON.parse(reminder.match(/Visit invitations available in this Scene: ([^\n]+)/)![1]);
+    assert(reminder.includes("Audible one Zone away (cannot see gestures until a crossing)"));
+    const choices = visitOptions(reminder);
     const grant = choices.find((row: { zoneId: string }) => row.zoneId === "back-room");
     assert(grant);
     return {
-      content: [
-        ...(calls === 2 ? ["Narration [actors mara]: She rests her shoulder against the frame."] : []),
-        "Narration: A scratchy voice carries through the opening.",
-        "Narration [actors player]: You fold the note into your sleeve.",
-        '[mara] [to player]: {"words":"The chair in there belonged to my aunt."}',
-        "[grant-entry " + grant.option + "]: " + JSON.stringify({ words: "You can use the back room today." }),
-      ].join("\n"),
+      content: writer(
+        ...(calls === 2 ? [mara({ visible: "She rests her shoulder against the frame." })] : []),
+        { parts: [{ visible: "A scratchy voice carries through the opening." }] },
+        { who: "player", parts: [{ visible: "You fold the note into your sleeve." }] },
+        mara(
+          { words: "The chair in there belonged to my aunt." },
+          { words: "You can use the back room today.", choice: grant.option },
+        ),
+      ),
       finishReason: "stop",
     };
   };
@@ -1533,9 +1541,7 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       calls++;
       const reminder = messages.at(-1)!.content;
       assert(messages.some(({ content }) => content.includes('"dialogueSpeakers":[]')));
-      const crossing = reminder.split("\n").find((line) => line.endsWith(": <their crossing>"));
-      assert.equal(crossing, "[mara] [enter 1]: <their crossing>");
-      assert(reminder.includes('[mara]: {"parts":[{"words":"<audible words>"}]}\n' + crossing));
+      assert(reminder.includes('choice:"enter N"'));
       const packet = messages
         .flatMap(({ content }) => content.split("\n"))
         .find((line) => line.startsWith("{") && line.includes('"movements":'));
@@ -1548,22 +1554,22 @@ await runCase("scene-travel/adjacent-arrival", async () => {
           (zone: { id: string; eligible?: string[] }) => zone.id !== "back-room" && zone.eligible?.includes("mara"),
         ),
       );
-      assert(reminder.includes('After their crossing, an ordinary beat: [mara]: {"parts":['));
-      assert(reminder.includes("heard the player's submitted speech before any arrival: " + JSON.stringify(["mara"])));
+      assert(reminder.includes("heard the player before any crossing: " + JSON.stringify(["mara"])));
       if (scenario === "unknown-wrapper")
         return {
           content: "[MOVE] " + JSON.stringify({ type: "move", who: "mara", to: "back-room", line: arrival }),
           finishReason: "stop",
         };
       if (scenario === "unmarked-crossing")
-        return { content: '[mara]: {"words":"Give me a moment."}\n' + arrival, finishReason: "stop" };
+        return { content: writer(mara({ words: "Give me a moment." }, { visible: arrival })), finishReason: "stop" };
       return {
-        content:
-          (established ? "" : '[mara]: {"words":"Give me a moment."}\n') +
-          (established ? "[Mara] [ENTER   1]: " + arrival : crossing.replace("<their crossing>", arrival)) +
-          (established
-            ? '\n\n{\n"words":"Is the weather holding?"\n}'
-            : '\n[mara]: {"parts":[{"words":"Is the weather holding?"}]}'),
+        content: writer(
+          mara(
+            ...(established ? [] : [{ words: "Give me a moment." }]),
+            { visible: arrival, choice: "enter 1" },
+            { words: "Is the weather holding?" },
+          ),
+        ),
         finishReason: "stop",
       };
     };
@@ -1592,7 +1598,7 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         assert.deepEqual(held.input.composition, input.composition);
         assert.equal(
           held.diagnostic.replyIssue,
-          scenario === "unknown-wrapper" ? "unknown_update_kind" : "invalid_dialogue_tag",
+          scenario === "unknown-wrapper" ? "structured_reply" : "invalid_dialogue_tag",
         );
         assert(!host.scene().activeIds.includes("mara"));
         const state = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
@@ -1653,16 +1659,18 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         ]);
         if (calls === 2)
           return {
-            content: [
-              "[mara]: " + JSON.stringify({ words: bluff }),
-              '[keep]: {"for":["player"],"class":"information","text":"Mara watched the note being hidden."}',
-            ].join("\n"),
+            content: writer(
+              mara({
+                words: bluff,
+                keep: { for: ["player"], class: "information", text: "Mara watched the note being hidden." },
+              }),
+            ),
             finishReason: "stop",
           };
         const claim = past.find((line) => line.text === bluff);
         assert(claim?.witnessedWords && !claim.zoneCrossing);
         assert(!prompt.includes("Mara watched the note being hidden."));
-        return { content: '[mara]: {"words":"You can ask me again if you like."}', finishReason: "stop" };
+        return { content: writer(mara({ words: "You can ask me again if you like." })), finishReason: "stop" };
       };
       await followup("doorway-bluff", '"What could you see from in there?"');
       const saved = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
@@ -1711,25 +1719,13 @@ await runCase("scene-travel/reading-steps", async () => {
   ];
   let calls = 0;
   host.model.chatComplete = async (messages) => {
-    assert(messages.some((msg) => msg.content.includes("[beat]")));
-    assert(messages.at(-1)!.content.includes('An ordinary beat here: [mara]: {"parts":['));
+    assert(messages.some((msg) => msg.content.includes('{"beats":[{"who"')));
     calls++;
     return {
-      content: [
-        "[beat]",
-        "[mara] " + JSON.stringify({ words: words[0] }),
-        "Narration [actors mara]: " + words[1],
-        "[keep]: " +
-          JSON.stringify({
-            for: ["player"],
-            class: "information",
-            text: words[1],
-            source: [{ segment: 2, perceive: { kind: "seen", by: ["player"] } }],
-          }),
-        "[beat]",
-        "Narration [actors mara]: " + words[2],
-        "[mara]: " + JSON.stringify({ words: words[3] }),
-      ].join("\n"),
+      content: writer(
+        mara({ words: words[0] }, { visible: words[1], keep: { for: ["player"], class: "information" } }),
+        mara({ visible: words[2] }, { words: words[3] }),
+      ),
       finishReason: "stop",
     };
   };

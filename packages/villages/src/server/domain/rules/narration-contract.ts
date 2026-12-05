@@ -181,7 +181,8 @@ export function isSceneDecisionKeep(note: Record<string, unknown>) {
   // The flattened offer also requests a decision, even when its terms are incomplete.
   return (
     note.class === "offer" ||
-    ["agenda", "offer", "accept", "closeOffer", "retire"].some((key) => Object.hasOwn(note, key))
+    ["agenda", "offer", "accept", "closeOffer"].some((key) => Object.hasOwn(note, key)) ||
+    (Object.hasOwn(note, "retire") && note.for !== "room")
   );
 }
 
