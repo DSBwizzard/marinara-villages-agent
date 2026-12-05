@@ -145,7 +145,6 @@ export function createWishes(ports: Ports) {
         await ports.completeWithRoom(model, messages, Math.min(maxTokens, fit.maxTokens ?? maxTokens), {
           responseFormat: { type: "json_object" },
           temperature: 0.7,
-          reasoningEffort: "none",
           usagePurpose: "background",
           checkpointId: "founding-wish:" + input.revision,
         }),
