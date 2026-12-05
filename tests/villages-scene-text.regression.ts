@@ -770,6 +770,44 @@ await runCase("scene-text/ambient-opening", () => {
   }
   assert.equal(decodeTaggedSceneReply("Unknown: Hello.\n" + answer, readset).value, null);
   assert.equal(decodeTaggedSceneReply('Unknown — "Hello."\n' + answer, readset).value, null);
+  const current = { ...capturedEntrance, groundedEntrance: undefined, relaxedNarrationProse: true as const };
+  const opening = (prose: string, withSpeaker: boolean) =>
+    decodeTaggedSceneReply(prose + (withSpeaker ? "\n\n" + answer : ""), current);
+  for (const prose of [
+    "The lid makes a desk. On it: a slate.",
+    "Shopkeeper: six coppers.",
+    "Keep in mind: the step tilts.",
+    "Enter the hall: a bench waits.",
+    "The stencil ends with ]: a broken edge.",
+    "Light falls\non the slate.\n\nThe tag reads: six coppers.",
+    Array(25).fill("Rain taps.").join("\n"),
+  ]) {
+    const alone = opening(prose, false);
+    const mixed = opening(prose, true);
+    assert(alone.value, alone.issue);
+    assert(mixed.value, mixed.issue);
+    const surroundings = (result: Record<string, unknown>) =>
+      readNarrationReply(result, actors)
+        .segments.filter((s) => s.kind === "narration")
+        .map((s) => s.text);
+    assert.deepEqual(surroundings(alone.value), prose.split("\n\n"));
+    assert.deepEqual(surroundings(mixed.value), surroundings(alone.value));
+  }
+  for (const prose of [
+    "command: private record",
+    "[absent]: Yes.",
+    'proposal 1: {"decision":"agree"}',
+    'Stranger: "Come in."',
+    "Rain taps. [return npc:absent]: Internal record.",
+    "return npc:absent: Internal record.",
+    "Rain taps [whisper reserved].",
+  ])
+    for (const withSpeaker of [false, true]) assert.equal(opening(prose, withSpeaker).value, null, prose);
+  for (const suffix of ["", "\n" + answer])
+    assert.equal(
+      decodeTaggedSceneReply("On the sill: a key." + suffix, { ...current, groundedEntrance: 2 }).issue,
+      "missing_entrance_viewpoint",
+    );
 });
 
 await runCase("scene-text/ordered-parts", () => {
