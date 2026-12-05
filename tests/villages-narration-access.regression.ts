@@ -343,8 +343,13 @@ await runCase("narration-access/native-management", () => {
   ])
     assert.throws(() => f.apply({ ...decision, management }, "invalid"));
   assert.equal(f.home.location.access!.revision, 1);
-  f.apply({ ...decision, management: { action: "venue-policy", managerIds: [], visitorHours: null } }, "unclaimed");
-  assert.deepEqual(f.home.location.access!.managerIds, []);
+  assert.throws(
+    () =>
+      f.apply({ ...decision, management: { action: "venue-policy", managerIds: [], visitorHours: null } }, "unclaimed"),
+    /Choose a manager for the handover/,
+  );
+  assert.equal(f.home.location.access!.revision, 1);
+  assert.deepEqual(f.home.location.access!.managerIds, [f.actorId]);
 });
 
 await runCase("narration-access/empty-withdrawal", () => {

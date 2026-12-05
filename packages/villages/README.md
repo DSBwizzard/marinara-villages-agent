@@ -218,7 +218,7 @@ Moving into an occupied home requires your incoming resident and every current h
 
 Venues have no Classes. A café can be Rowan’s home, workplace and a public destination at once. Zones describe the actual rooms; membership and visitor rules decide access.
 
-Venues use **About**, **Zones** and **Assignments**. Zones open directly into their fields, without tabs. About holds one Description and **Runs this Venue**, an optional selection of the player and current Villagers. Choose **Nobody** for an unclaimed Venue. Entrance holds the exterior description. During play, physical changes use **Plan a renovation**; **Zones → Zone connections** opens the layout editor.
+Venues use **About**, **Zones** and **Assignments**. Zones open directly into their fields, without tabs. About holds one Description and **Runs this Venue**, an optional selection of the player and current Villagers. An authorized player can choose **Nobody** to leave the Venue unclaimed. During a Scene or offscreen handover, the outgoing manager names an eligible successor. Repair handles broken assignments. Entrance holds the exterior description. During play, physical changes use **Plan a renovation**; **Zones → Zone connections** opens the layout editor.
 
 **Assignments** opens **Residents** and **Workers**. Each people row opens a compact portrait roster and the same Home or Work editor. A Venue supplies its own location; only the global **People → [person] → Assignments** editor asks for a Venue.
 

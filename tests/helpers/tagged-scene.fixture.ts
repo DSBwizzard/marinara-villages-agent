@@ -87,6 +87,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       const { id: _id, source: _source, at: _at, type, by, who, ...terms } = command;
       beat.who ??= by ?? who;
       const part = beat.parts[0];
+      if (beat.who) delete part.view;
       if (type === "npc.introduce" && who === beat.who) {
         part.choice = "introduce";
         continue;

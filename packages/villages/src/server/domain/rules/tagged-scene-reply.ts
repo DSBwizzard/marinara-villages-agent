@@ -408,7 +408,7 @@ export function decodeTaggedSceneReply(
         name === "player" || speakers.has(name) || newcomers.has(name) ? name : resolveAlias(name)?.id,
       )
     : undefined;
-  const lines: string[] = writer
+  const lines = writer
     ? []
     : readset.normalizedSceneHeaders
       ? sceneReplyLines(content, speakers, readset.orderedSceneBeats)
@@ -416,6 +416,7 @@ export function decodeTaggedSceneReply(
           .split(/\r?\n/u)
           .map((value) => value.trim().replace(/^[\u200b\s]+(?=\[|Narration[!\s:])/iu, ""))
           .filter(Boolean);
+  if (!lines) return { value: null, issue: "structured_reply" };
   for (let index = 0; index < lines.length || writer; index++) {
     if (writer && index === lines.length) {
       // Finish each part, including admitting new identities, before resolving who owns the next one.

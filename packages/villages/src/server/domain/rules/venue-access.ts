@@ -695,7 +695,6 @@ export function applyAccessCommand(
       break;
     case "venue-policy":
       if (command.zoneId !== null || !manager) forbidden();
-      if (!command.managerIds.length) throw badRequest("Choose a manager for the handover.");
       assertIds(command.managerIds);
       if (
         command.visitorHours !== undefined &&

@@ -1550,22 +1550,28 @@ await runCase("scene-narration/connected-turn", async () => {
       promptBody = messages.map((message) => message.content).join("\n");
       if (operationId === "contact-turn")
         return {
-          content: "Narration: The doorway stays quiet.",
+          content: JSON.stringify({ beats: [{ parts: [{ visible: "The doorway stays quiet.", view: "scene" }] }] }),
           finishReason: "stop",
         };
       return {
-        content:
-          "[!" +
-          f.actorId +
-          "]: " +
-          JSON.stringify({ words: "I will remember that you are learning weaving." }) +
-          "\n[keep]: " +
-          JSON.stringify({
-            id: "remember",
-            for: [f.actorId],
-            text: "The player said they are learning weaving.",
-            source: [{ input: "I am learning weaving.", ground: { kind: "spoken", to: [f.actorId] } }],
-          }),
+        content: JSON.stringify({
+          beats: [
+            {
+              who: f.actorId,
+              parts: [
+                {
+                  words: "I will remember that you are learning weaving.",
+                  keep: {
+                    id: "remember",
+                    for: [f.actorId],
+                    text: "The player said they are learning weaving.",
+                    source: [{ input: "I am learning weaving.", ground: { kind: "spoken", to: [f.actorId] } }],
+                  },
+                },
+              ],
+            },
+          ],
+        }),
         finishReason: "stop",
       };
     },

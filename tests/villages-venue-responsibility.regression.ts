@@ -155,10 +155,19 @@ assert.deepEqual(
 );
 assert.deepEqual(projectZoneAccess(venue, venue.zones![1]!, "operator", { at }).visitorHours, schedule);
 assert.throws(
-  () => command("operator", { action: "venue-policy", zoneId: null, managerIds: [], visitorHours: schedule } as any),
+  () =>
+    command("operator", {
+      action: "venue-policy",
+      zoneId: null,
+      managerIds: ["operator"],
+      visitorHours: schedule,
+    } as any),
   /specific Zone/,
 );
-command("operator", { action: "venue-policy", zoneId: null, managerIds: [] } as any);
+const unclaim = { action: "venue-policy" as const, zoneId: null, managerIds: [] };
+assert.throws(() => command("player", unclaim));
+command("operator", { action: "venue-policy", zoneId: null, managerIds: ["player"] } as any);
+command("player", unclaim);
 assert.deepEqual(venue.access!.managerIds, []);
 assert.equal(managesAccess(venue, null, "player"), true, "The player can manage an unclaimed Venue");
 assert.equal(managesAccess(venue, "bed", "player"), false, "Unclaimed Venue responsibility never overrides a bedroom");

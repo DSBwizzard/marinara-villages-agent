@@ -377,8 +377,10 @@ export function applyNarrationAccess(
   const apply = (meaning: object, id = receiptId) => {
     const command = readAccessCommand({ ...meaning, operationId: id, expectedRevision: venue.access!.revision });
     assertAccessManagerChoice(state, venue, command);
-    if (command.action === "venue-policy")
-      incomingManagers = command.managerIds.length ? command.managerIds : ["player"];
+    if (command.action === "venue-policy") {
+      memoryRequire(command.managerIds.length > 0, "Choose a manager for the handover.");
+      incomingManagers = command.managerIds;
+    }
     if ("zoneId" in command) memoryRequire(visible(command.zoneId ?? null), UNSUPPLIED_ACCESS_ZONE);
     if (
       readset.explicitSceneEvidence &&

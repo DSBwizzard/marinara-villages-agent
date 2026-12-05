@@ -1026,7 +1026,15 @@ await runCase("scene-text/declared-words", () => {
     { parts: Array(25).fill({ words: "Oh." }) },
   ])
     assert.equal(compound(bad).value, null);
-  for (const extra of [{ line: "..." }, { line: "Come in." }, { type: "move" }]) {
+  for (const line of ["...", "One moment."]) {
+    const decoded = compound({ parts: [{ words: "One moment." }], line });
+    assert(decoded.value, decoded.issue);
+    assert.deepEqual(
+      readNarrationReply(decoded.value, actors).segments.map((part) => part.text),
+      ["One moment."],
+    );
+  }
+  for (const extra of [{ line: "Come in." }, { type: "move" }]) {
     const result = compound({ parts: [{ words: "One moment." }, { visible: "He checks the weight." }], ...extra });
     assert.equal(result.issue, "extra_beat_field");
     assert.equal(result.value, null);

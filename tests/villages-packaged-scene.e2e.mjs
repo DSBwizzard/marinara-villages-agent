@@ -66,11 +66,9 @@ await withBrowser({ close: server.stop }, async () => {
         inlineAside = false;
         return {
           ...(await complete(...args)),
-          content: [
-            "[beat]",
-            "[mara]: " + JSON.stringify({ words: mainText }),
-            "[mara] [aside]: " + JSON.stringify({ words: asideText }),
-          ].join("\n"),
+          content: JSON.stringify({
+            beats: [{ who: "mara", parts: [{ words: mainText }, { words: asideText, aside: true }] }],
+          }),
         };
       }
       if (!rejectFirstReply) return complete(...args);
@@ -79,34 +77,59 @@ await withBrowser({ close: server.stop }, async () => {
       if (rejected === "json")
         return {
           finishReason: "stop",
-          content: '[mara]: {"words":"Private parser text."}\n[keep]: {"text":"Private replacement"',
+          content:
+            '{"beats":[{"who":"mara","parts":[{"words":"Private parser text.","keep":{"text":"Private replacement"',
         };
       if (rejected === "format")
         return {
           finishReason: "stop",
-          content:
-            '[!mara]: {"words":"Private model narration."}\n[keep]: {"id":"private-effect-id","for":["mara"],"class":"information","text":"Private continuity note","source":99}',
+          content: JSON.stringify({
+            beats: [
+              {
+                who: "mara",
+                parts: [
+                  {
+                    words: "Private model narration.",
+                    keep: {
+                      id: "private-effect-id",
+                      class: "offer",
+                      for: ["mara"],
+                      text: "Private continuity note",
+                      source: 99,
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
         };
       if (rejected === "expression")
         return {
           finishReason: "stop",
-          content: '[mara]: {"words":"I see."}\n[cue]: {"expression":"unavailable-fixture-expression"}',
+          content: JSON.stringify({
+            beats: [
+              { who: "mara", parts: [{ words: "I see.", cue: { expression: "unavailable-fixture-expression" } }] },
+            ],
+          }),
         };
       if (rejected === "optional-continuity")
         return {
           finishReason: "stop",
           content: JSON.stringify({
-            segments: [
-              { kind: "narration", actors: ["mara"], text: "Mara puts down her cup and listens." },
-              { kind: "dialogue", speakerId: "mara", text: "The bell is ringing." },
-            ],
-            keep: [
+            beats: [
               {
-                independent: true,
-                id: "private-optional-effect",
-                text: "Private continuity fixture.",
-                source: [{ segment: 1, perceive: { kind: "seen", by: ["mara"] } }],
+                who: "mara",
+                parts: [
+                  {
+                    visible: "Mara puts down her cup and listens.",
+                    keep: {
+                      id: "private-optional-effect",
+                      text: "Private continuity fixture.",
+                    },
+                  },
+                ],
               },
+              { who: "mara", parts: [{ words: "The bell is ringing." }] },
             ],
           }),
         };
@@ -114,27 +137,21 @@ await withBrowser({ close: server.stop }, async () => {
         return {
           finishReason: "stop",
           content: JSON.stringify({
-            segments: [
+            beats: [
               {
-                kind: "dialogue",
-                speakerId: "mara",
-                text: "Private fixture dialogue.",
-                requires: ["private-attitude-id"],
+                who: "mara",
+                parts: [
+                  {
+                    words: "Private fixture dialogue.",
+                    choice: "access.decide",
+                    terms: {
+                      venue: "mill",
+                      zone: "unavailable-fixture-zone",
+                      decision: { outcome: "standing", visitor: "player" },
+                    },
+                  },
+                ],
               },
-            ],
-            keep: [
-              {
-                id: "private-attitude-id",
-                class: "perspective",
-                current: true,
-                for: ["mara"],
-                owner: "mara",
-                about: ["player"],
-                text: "Private relationship note.",
-                relationship: { impact: "turning-negative" },
-                source: [{ segment: 1, perceive: { kind: "seen", by: ["mara"] } }],
-              },
-              { for: ["room"], class: "experience", text: "Private room note.", source: [{ segment: 1 }] },
             ],
           }),
         };
@@ -385,7 +402,7 @@ await withBrowser({ close: server.stop }, async () => {
     await expect(page.getByText("Error report copied.")).toBeVisible();
     const droppedReport = await page.evaluate(() => window.sceneReport);
     assert.match(droppedReport, /Result: No HTTP response, NETWORK_ERROR/);
-    assert.match(droppedReport, /Validator: room_target_in_actor_memory at for/);
+    assert.match(droppedReport, /Validator: access_zone_not_offered/);
     assert.match(droppedReport, /Saved request:/);
     assert(!droppedReport.includes(turns.at(-1).input.submissionId));
     assert.doesNotMatch(droppedReport, /Private |private-attitude-id|knock the cup|Mara|The Mill/i);
@@ -412,7 +429,7 @@ await withBrowser({ close: server.stop }, async () => {
     await expect(page.getByText("Error report copied.")).toBeVisible();
     const parserReport = await page.evaluate(() => window.sceneReport);
     assert.match(parserReport, /Cause: invalid_reply/);
-    assert.match(parserReport, /Reply parser: a private record was malformed \(invalid_private_record\)/);
+    assert.match(parserReport, /Reply parser: the reply contains unrecognized markup or structured data \(structured_reply\)/);
     assert.match(parserReport, /parse invalid/);
     assert.doesNotMatch(parserReport, /Private parser text|Private replacement|Private draft|Mara|The Mill/i);
     assert.equal(turns.length, nextTurn, "reload never submits the failed reply");
