@@ -11,6 +11,7 @@ import {
   completeObservedMeaning,
   observedMemorySources,
   continuityHolderKey,
+  continuitySourceUnit,
   continuityGuidesHolder,
   isNpcMotiveFacet,
   npcMemoryClass,
@@ -243,6 +244,52 @@ function actorEntry(
   };
 }
 
+function unheardSpeechVersions(
+  collection: ContinuityCollection,
+  episodes: EpisodeCollection,
+  heard: ReadonlySet<string>,
+) {
+  const unheard = new Set<string>();
+  const anchors = new Map<string, string>();
+  const generatedFrom = new Map<string, string[][]>();
+  for (const episode of episodes.records) {
+    for (const source of episode.grounding) {
+      const unit = continuitySourceUnit(source);
+      if (source.kind === "knowledge") anchors.set(unit, source.unitId);
+      if (source.kind === "speech" && source.unitId === "input" && !heard.has(unit)) unheard.add(unit);
+    }
+    for (const entries of Object.values(episode.holderDependencies ?? {})) {
+      for (const [output, units] of Object.entries(entries)) {
+        if (!output.startsWith("version:")) continue;
+        const id = output.slice("version:".length);
+        const groups = generatedFrom.get(id) ?? [];
+        groups.push(units);
+        generatedFrom.set(id, groups);
+      }
+    }
+  }
+  const withheld = new Set<string>();
+  for (const version of collection.versions.toSorted((a, b) => a.createdRevision - b.createdRevision)) {
+    const direct = version.sources.some((source) =>
+      source.kind === "knowledge"
+        ? withheld.has(source.unitId)
+        : source.kind === "speech" && source.unitId === "input" && !heard.has(continuitySourceUnit(source)),
+    );
+    // A verbatim witnessed account has its own evidence. Freeform summaries can also
+    // inherit words from the writing context, even if the writer cited something else.
+    const inherited =
+      !completeObservedMeaning(version.class, version.text, version.sources) &&
+      generatedFrom
+        .get(version.id)
+        ?.some((units) => units.some((unit) => unheard.has(unit) || withheld.has(anchors.get(unit) ?? "")));
+    if (direct || inherited) {
+      withheld.add(version.id);
+      unheard.add(continuityVersionUnit(version.id));
+    }
+  }
+  return withheld;
+}
+
 /** Protect generated descendants across evidence holders without changing their historical playback. */
 export function generationActorViews(
   collection: ContinuityCollection,
@@ -250,9 +297,11 @@ export function generationActorViews(
   holders: Extract<ContinuityHolder, { kind: "actor" }>[],
   at: string,
   npcs?: Readonly<Record<string, unknown>>,
+  heardPlayerSpeech?: ReadonlySet<string>,
 ) {
   const lineage = protectedGenerationSources(collection, episodes);
-  const views = holders.flatMap((holder) =>
+  const withheld = heardPlayerSpeech && unheardSpeechVersions(collection, episodes, heardPlayerSpeech);
+  let views = holders.flatMap((holder) =>
     continuityViews(
       collection,
       holder,
@@ -263,6 +312,21 @@ export function generationActorViews(
       ]),
     ),
   );
+  if (withheld?.size) {
+    const hiddenParents = new Set(
+      views
+        .filter((view) => !view.repaired && withheld.has(view.version.id))
+        .map((view) => JSON.stringify([continuityHolderKey(view.holder), view.id])),
+    );
+    views = views.filter(
+      (view) =>
+        (view.repaired || !withheld.has(view.version.id)) &&
+        !(
+          view.version.parentId &&
+          hiddenParents.has(JSON.stringify([continuityHolderKey(view.holder), view.version.parentId]))
+        ),
+    );
+  }
   return npcs ? eligibleActorRecall(views, npcs, collection) : views;
 }
 

@@ -220,7 +220,24 @@ export function narrationContinuityContext(
     placeId: scene.placeId,
     zoneId: scene.zoneId,
   };
-  const views = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs);
+  const history = selectEpisodeHistory(
+    state.episodes,
+    state.continuity,
+    holders,
+    input,
+    256_000,
+    scene.id,
+    recall,
+    new Set(writerIds),
+  );
+  const views = generationActorViews(
+    state.continuity,
+    state.episodes,
+    holders,
+    at,
+    state.worldPlaces.npcs,
+    history.heardPlayerSpeech,
+  );
   // Required entries have no heuristic token ceiling; the Engine must fit them intact before purchase.
   const capacity = Buffer.byteLength(JSON.stringify(state.continuity)) * 2 + 1024;
   const circumstances = (state.narrative?.situations ?? [])
@@ -319,15 +336,6 @@ export function narrationContinuityContext(
   // transcript below, with a separate ceiling on raw projection work.
   const transcriptBudget = 6_144;
   const recallBudget = 750;
-  const history = selectEpisodeHistory(
-    state.episodes,
-    state.continuity,
-    holders,
-    recallQuery,
-    256_000,
-    scene.id,
-    recall,
-  );
   const episodeOrder = new Map(state.episodes.records.map((row, index) => [row.id, index]));
   const contextScopes = new Map(
     [...actors, ...npcCandidates.map((row) => row.holder)].map((holder) => [holder.id, holder.incarnation]),
