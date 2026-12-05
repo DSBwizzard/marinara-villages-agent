@@ -1,4 +1,5 @@
 import { currentSceneProposal } from "./scene-pending-proposals.js";
+import { bedroomChoices } from "./bedroom-knowledge.js";
 import { encounterBeats } from "../models/scene-model.js";
 import type { ContinuityWrite } from "../models/continuity-model.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
@@ -251,6 +252,40 @@ export function acceptNarrationContinuity(
     ],
     native: Object.fromEntries(Object.entries(native.receipts).map(([id, receipt]) => ["native:" + id, receipt])),
   };
+  const disclosures: NonNullable<AcceptedEpisode["bedroomDisclosures"]> = [];
+  for (const [index, part] of reply.segments.entries()) {
+    if (part.kind !== "dialogue" || !part.shareBedroom) continue;
+    const line = source.lines[index];
+    const captured = readset.bedroomChoices?.find((choice) => choice.actor === part.speakerId);
+    const [live] = bedroomChoices(state, [part.speakerId]);
+    if (
+      !live ||
+      !captured ||
+      memoryHash(live) !== memoryHash(captured) ||
+      !source.actors.some((actor) => actor.id === part.speakerId && actor.incarnation === captured.incarnation) ||
+      !line.heardBy.includes("player") ||
+      line.contactHidden ||
+      line.soundOnly?.player ||
+      line.kind === "side" ||
+      part.requires.length ||
+      (line.targetId && line.targetId !== "player")
+    )
+      return {
+        held: true as const,
+        rejected: [
+          { id: "bedroom-disclosure", reason: "The player must hear the resident disclose their current bedroom." },
+        ],
+        acceptedIds: [],
+        usableIds: [],
+        episode: undefined,
+      };
+    disclosures.push({
+      lineId: line.id,
+      venueId: live.venueId,
+      zoneId: live.zoneId,
+      ...(live.homeRevision ? { homeRevision: live.homeRevision } : {}),
+    });
+  }
   const proposalAnswers = raw.proposalAnswers;
   if (readset.pendingProposals?.length) {
     const valid =
@@ -1338,6 +1373,7 @@ export function acceptNarrationContinuity(
         actor.id === "player" ? source.scene.zoneId! : contactPosition(source.scene, actor.id) || source.scene.zoneId!,
     })),
     segments: source.lines,
+    ...(disclosures.length ? { bedroomDisclosures: disclosures } : {}),
     grounding: [...grounding.values()],
     continuityVersionIds: versions.map((row) => row.id),
     offered: [

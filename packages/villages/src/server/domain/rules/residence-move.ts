@@ -31,6 +31,8 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
   const known = residence.requestedBy === "player" || residence.agreement?.approvals.player === true;
   const remember = () => {
     if (!known) return;
+    const person = state.villagers.find((resident) => resident.characterId === characterId);
+    if (person) person.homeKnowledgeRevision = residence.agreement!.requestId;
     for (const venue of state.venues)
       if (venue.knownSleepDestinations) delete venue.knownSleepDestinations[characterId];
     destination.knownSleepDestinations ??= {};

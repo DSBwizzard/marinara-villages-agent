@@ -28,6 +28,8 @@ export type AcceptedEpisode = {
   inputForReplyOnly?: true;
   actors: { id: string; incarnation: string; zoneId: string }[];
   segments: VenueLine[];
+  /** Exact bedroom the speaker chose to disclose on a witnessed line. */
+  bedroomDisclosures?: { lineId: string; venueId: string; zoneId: string; homeRevision?: string }[];
   grounding: ContinuityEvidence[];
   continuityVersionIds: string[];
   rejectedEffects?: { id: string; reason: string }[];
