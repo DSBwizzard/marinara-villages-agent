@@ -421,6 +421,7 @@ export function selectEpisodeHistory(
   bytes: number,
   sceneId?: string,
   recall?: RecallPriority,
+  sceneSpeakers?: ReadonlySet<string>,
 ) {
   memoryRequire(Number.isSafeInteger(bytes) && bytes >= 0, "invalid episode context budget");
   const holderKeys = new Set(holders.map(continuityHolderKey));
@@ -440,6 +441,7 @@ export function selectEpisodeHistory(
   );
   const generationProtection = protectedGenerationSources(continuity, collection);
   const roomProtections = new Map<string, Set<string>>();
+  const heardPlayerSpeech = new Set<string>();
   const candidates = eligible.flatMap(({ episode, index }) => {
     const view = projectGmEpisode(
       episode,
@@ -459,6 +461,21 @@ export function selectEpisodeHistory(
       generationProtection,
     );
     if (!view) return [];
+    if (sceneSpeakers) {
+      const heard = new Set(
+        view.groundedInput
+          .filter((row) => row.channel === "words" && row.for !== "player" && sceneSpeakers.has(row.for))
+          .map((row) => row.id),
+      );
+      const unheard = new Set<string>();
+      for (const source of episode.grounding) {
+        if (source.unitId !== "input" || source.kind !== "speech") continue;
+        if (heard.has(source.id)) heardPlayerSpeech.add(continuitySourceUnit(source));
+        else unheard.add(source.id);
+      }
+      view.groundedInput = view.groundedInput.filter((row) => !unheard.has(row.id));
+      if (!view.segments.length && !view.groundedInput.length && !view.letters?.length) return [];
+    }
     const prose = [
       ...view.groundedInput.filter(({ channel }) => channel === "words" || channel === "sight").map(({ text }) => text),
       ...view.segments.flatMap((segment) => [
@@ -500,6 +517,7 @@ export function selectEpisodeHistory(
           ),
       );
     return {
+      heardPlayerSpeech,
       partial: sceneWindow.length < candidates.length,
       omitted: candidates.length - sceneWindow.length,
       bytes: sceneWindow.reduce((total, row) => total + row.bytes, 0),
@@ -527,6 +545,7 @@ export function selectEpisodeHistory(
     }
   }
   return {
+    heardPlayerSpeech,
     partial: selected.length < candidates.length,
     omitted: candidates.length - selected.length,
     bytes: used,
