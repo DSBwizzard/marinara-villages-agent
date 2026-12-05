@@ -167,7 +167,10 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     assert.equal(options?.responseFormat, undefined);
     const prompt = messages.map(({ content }) => content).join("\n");
     const response = ++calls;
-    if (response === 1) assert(prompt.includes("character their own unspoken motive"));
+    if (response === 1) {
+      assert(prompt.includes('class:"desire"'));
+      assert(prompt.includes('source:["self"]'));
+    }
     assert.doesNotMatch(prompt, /The game records the exact requested fact/u);
     return {
       content: JSON.stringify({
