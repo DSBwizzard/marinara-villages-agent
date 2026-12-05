@@ -3,6 +3,7 @@ import { findCardCharacter } from "./visitors.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { badRequest } from "./errors.js";
 import { compactSceneExchange, projectEpisodeRecall } from "./episode-recall.js";
+import { witnessedMoment } from "./shared-encounter-recall.js";
 import { readOnlyRoomContext } from "./continuity-context.js";
 import type { ContinuityEvidence, ContinuityHolder, ContinuityTarget } from "../models/continuity-model.js";
 import type { AcceptedEpisode } from "../models/episode-model.js";
@@ -27,6 +28,7 @@ import {
 } from "./continuity.js";
 import {
   generationActorViews,
+  unheardSpeechVersions,
   relationshipAttitudes,
   selectActorContinuity,
   selectRoomContinuity,
@@ -149,6 +151,7 @@ function sourceScene(scene: VenueScene) {
     trespass: scene.trespass,
     actorTrespasses: scene.actorTrespasses,
     movementAgreements: scene.movementAgreements,
+    companyRefusals: scene.companyRefusals,
     trespassEncounterKeys: scene.trespassEncounterKeys,
     trespassReaction: scene.trespassReaction,
   });
@@ -220,7 +223,26 @@ export function narrationContinuityContext(
     placeId: scene.placeId,
     zoneId: scene.zoneId,
   };
-  const views = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs);
+  const history = selectEpisodeHistory(
+    state.episodes,
+    state.continuity,
+    holders,
+    input,
+    256_000,
+    scene.id,
+    recall,
+    { zoneId: scene.zoneId, ids: writerIds.filter((id) => contactPosition(scene, id) === scene.zoneId) },
+    new Set(writerIds),
+  );
+  const withheldVersions = unheardSpeechVersions(state.continuity, state.episodes, history.heardPlayerSpeech);
+  const views = generationActorViews(
+    state.continuity,
+    state.episodes,
+    holders,
+    at,
+    state.worldPlaces.npcs,
+    withheldVersions,
+  );
   // Required entries have no heuristic token ceiling; the Engine must fit them intact before purchase.
   const capacity = Buffer.byteLength(JSON.stringify(state.continuity)) * 2 + 1024;
   const circumstances = (state.narrative?.situations ?? [])
@@ -292,6 +314,7 @@ export function narrationContinuityContext(
     requiredIds: [],
     preferredIds: repairs.flatMap((repair) => repair.entries),
     wholeRoom: false,
+    withheldVersions,
     recall,
   });
   const parts: Part[] = [];
@@ -319,15 +342,6 @@ export function narrationContinuityContext(
   // transcript below, with a separate ceiling on raw projection work.
   const transcriptBudget = 6_144;
   const recallBudget = 750;
-  const history = selectEpisodeHistory(
-    state.episodes,
-    state.continuity,
-    holders,
-    recallQuery,
-    256_000,
-    scene.id,
-    recall,
-  );
   const episodeOrder = new Map(state.episodes.records.map((row, index) => [row.id, index]));
   const contextScopes = new Map(
     [...actors, ...npcCandidates.map((row) => row.holder)].map((holder) => [holder.id, holder.incarnation]),
@@ -345,7 +359,14 @@ export function narrationContinuityContext(
         transcript ? contextScopes : new Map(contextScopes),
         () => `h:${exchangeNumber}.${++localAlias}`,
       ),
-      compact = compactSceneExchange(interaction, recall.sources, exchangeNumber, transcript, episode.segments);
+      compact = compactSceneExchange(
+        interaction,
+        recall.sources,
+        exchangeNumber,
+        transcript,
+        episode,
+        (id) => continuityActor(state, id)?.incarnation,
+      );
     const text = JSON.stringify({
       interaction: transcript ? compact.exchange : { ...compact.exchange, at: interaction.at },
       ...(transcript ? {} : { earlierRecall: true }),
@@ -445,7 +466,7 @@ export function narrationContinuityContext(
       ? []
       : [
           ...(history.recallCandidates ?? []),
-          ...(sharedRecall.some((view) => transcriptIds.has(view.id)) ? [] : sharedRecall),
+          ...(sharedRecall.some((view) => transcriptIds.has(view.id)) ? [] : (history.incidentalSharedRecall ?? [])),
         ];
   const recallCandidates = [...new Set([...bookedRecall, ...conversationalRecall])];
   const requiredKey = (target: ContinuityTarget, holderKey: string) =>
@@ -724,9 +745,9 @@ export function narrationContinuityContext(
   });
   const retained = new Set([...parts.filter((part) => !part.block.optional), ...transcript]);
   let recallTokens = 0;
-  const takeRecall = (part: Part) => {
+  const takeRecall = (part: Part, limit = recallBudget) => {
     const tokens = estimatedTextTokens(part.block.text);
-    if (recallTokens + tokens > recallBudget) return false;
+    if (recallTokens + tokens > limit) return false;
     recallTokens += tokens;
     retained.add(part);
     return true;
@@ -751,17 +772,31 @@ export function narrationContinuityContext(
         !part.plainRecall ||
         !Object.values(part.sources).every((source) => words.has(JSON.stringify([source.actorId, source.excerpt])))),
   );
-  const tryOlder = () => {
-    for (const view of recallCandidates) {
-      if (transcriptIds.has(view.id)) continue;
+  const earlierIds = new Set(transcriptIds);
+  let fullRankedExchange = false;
+  const tryOlder = (candidates = recallCandidates, limit = recallBudget, priority = 0) => {
+    for (const view of candidates) {
+      if (earlierIds.has(view.id)) continue;
       const part = historyPart(view, false);
-      if (!takeRecall(part)) continue;
+      if (!takeRecall(part, limit)) continue;
+      if (priority) part.block.pruningPriority = priority;
       parts.push(part);
+      earlierIds.add(view.id);
+      if (history.recallCandidates?.includes(view)) fullRankedExchange = true;
       return true;
     }
     return false;
   };
-  const earlyRecall = (opening || bookedRecall.length > 0) && tryOlder();
+  const bookedAdded = bookedRecall.length > 0 && tryOlder(bookedRecall, recallBudget, 2);
+  if (!opening || !scene.visitEvent) {
+    const encounterLimit = Math.min(recallBudget, recallTokens + Math.floor(recallBudget / 2));
+    const rankedIds = new Set(history.recallCandidates?.map((view) => view.id));
+    for (const view of history.encounterRecall ?? []) {
+      // Give a topical match from this exchange its first chance before spending its one evidence block.
+      if (!rankedIds.has(view.id)) tryOlder([view], encounterLimit, 1);
+    }
+  }
+  const earlyRecall = bookedAdded || (opening && tryOlder());
   for (const part of optional.filter((part) => !actorFact(part))) takeRecall(part);
   let factsAdded = 0;
   for (const part of facts) {
@@ -770,6 +805,23 @@ export function narrationContinuityContext(
     if (factsAdded === 2) break;
   }
   if (!opening && !factsAdded && !earlyRecall) tryOlder();
+  // A highly relevant exchange can exceed the entire recall allowance. Keep one complete,
+  // jointly witnessed unit when no ranked exchange fitted. Never cut a citable source in half.
+  if ((!opening || !scene.visitEvent) && history.recallCandidates?.length && !fullRankedExchange) {
+    for (const view of history.recallCandidates) {
+      if (earlierIds.has(view.id)) continue;
+      const episode = episodesById.get(view.id)!;
+      const supplied = writerIds.some((id) => {
+        const excerpt = witnessedMoment(episode, view, id, undefined, recall);
+        return excerpt && tryOlder([excerpt]);
+      });
+      if (supplied) break;
+    }
+  }
+  // Other optional facts had their share. A long witnessed line can now use the balance.
+  if (!opening || !scene.visitEvent) {
+    for (const view of history.encounterRecall ?? []) tryOlder([view], recallBudget, 1);
+  }
   const evidenceIds = new Set([...retained].map((part) => part.block.evidenceId));
   const bounded = parts
     .filter((part) => retained.has(part) && hasWritingEvidence(part.block, evidenceIds))
@@ -832,7 +884,7 @@ export function narrationContinuityContext(
       .filter(({ text }) => text.length <= 4000)
       .slice(-6),
     access: narrationAccessScopes(captured, ["player", ...writerIds], scene.placeId),
-    residence: narrationResidenceContext(captured, ["player", ...writerIds]),
+    residence: narrationResidenceContext(captured, ["player", ...writerIds], at),
     places: narrationPlaceContext(captured, ["player", ...writerIds]),
     protections,
     roomReferences: readOnlyRoomContext(state, roomReferences),

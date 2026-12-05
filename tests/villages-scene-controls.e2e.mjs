@@ -281,11 +281,11 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("menuitemradio")).toHaveCount(0);
       await expect(page.getByRole("menuitem", { name: /^(Contact|Fulfill|Knock \/ Call)$/u })).toHaveCount(0);
       await expect(page.getByRole("menuitem", { name: "Projects", exact: true })).toHaveCount(0);
-      await expect(page.getByRole("menuitem", { name: "Housing Requests", exact: true })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: "Housing Requests", exact: true })).toHaveCount(0);
       await expect(page.getByRole("menuitem", { name: "View Mailbox" })).toHaveCount(1);
       assert.equal(await dock.getByRole("button", { name: /Mailbox|Projects|Proposals/ }).count(), 0);
       await expect(page.getByRole("menuitem").first()).toHaveAttribute("aria-label", "Settings");
-      await expect(page.getByRole("menuitem")).toHaveCount(6);
+      await expect(page.getByRole("menuitem")).toHaveCount(5);
       await expect(page.getByRole("menuitem", { name: "Scene settings" })).toHaveCount(0);
       await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
       await expect(page.locator("." + tag + "-room-screen")).toBeHidden();
@@ -316,15 +316,6 @@ await withBrowser(browser, async () => {
         await mailbox.getByRole("button", { name: "Close Mailbox", exact: true }).click();
       }
 
-      for (const menu of ["Housing Requests"]) {
-        await page.getByRole("button", { name: "Venue actions" }).click();
-        await page.getByRole("menuitem", { name: menu, exact: true }).click();
-        await expect(page.locator("." + tag + "-room-screen")).toBeHidden();
-        await expect(page.locator("." + tag + "-home")).toHaveCount(0);
-        await page.getByRole("button", { name: "Return to Scene", exact: true }).click();
-        await expect(composer).toHaveText(draftBeforeVenue);
-      }
-
       for (const [key, label] of [
         ["general", "General Preferences"],
         ["village", "World Configuration"],
@@ -332,7 +323,7 @@ await withBrowser(browser, async () => {
         ["advanced", "Advanced"],
       ]) {
         await page.getByRole("button", { name: "Venue actions" }).click();
-        await page.getByRole("menuitem", { name: "Housing Requests", exact: true }).click();
+        await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
         if (mobile) await page.getByRole("combobox", { name: "Section" }).selectOption(key);
         else await page.getByRole("button", { name: label, exact: true }).click();
         if (mobile && key === "general") await expect(page.getByRole("combobox", { name: "Section" })).toHaveValue(key);

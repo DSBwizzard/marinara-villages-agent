@@ -242,7 +242,7 @@ console.log(
     segments: [{ kind: "dialogue", speakerId: "mari", text: "I'll steep the next pot differently." }],
     keep: [
       {
-        for: ["mari"],
+        for: ["player", "mari"],
         class: "information",
         text: witnessed,
         source: [{ input: witnessed, ground: { kind: "spoken", to: ["mari"] } }],
@@ -285,4 +285,20 @@ console.log(
     ],
   );
   assert.equal(memoryHash(world.episodes), before, "Retrieval never rewrites saved evidence");
+  const currentThought = "I quietly wonder whether the kettle still works.";
+  const ranked: string[] = [];
+  const alone = await currentScenePrompt(world, card, "chat", currentThought, empty, undefined, async (_query, build) =>
+    build((text) => {
+      ranked.push(text);
+      return 1;
+    }),
+  );
+  assert(alone.includes(currentThought));
+  assert(!alone.includes(witnessed), "Neither the transcript nor the player's Memory supplies unheard words");
+  assert(
+    ranked.every((text) => !text.includes(witnessed)),
+    "Ranking cannot recover a withheld speech source",
+  );
+  assert.equal(world.episodes.records.at(-1)?.privateInput, submitted);
+  assert.equal(memoryHash(world.episodes), before);
 }

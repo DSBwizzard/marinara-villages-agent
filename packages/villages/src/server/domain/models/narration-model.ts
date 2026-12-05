@@ -42,6 +42,7 @@ export type NarrationReadset = {
   playerNavigation?: "explicit" | "conclude";
   sceneResidentMovement?: true;
   sceneArrivals?: string[];
+  bedroomChoices?: ReturnType<typeof import("../rules/bedroom-knowledge.js").bedroomChoices>;
   sceneFollowing?: true | 2;
   outingVenues?: string[];
   automaticTrespass?: true | 2;
@@ -53,6 +54,7 @@ export type NarrationReadset = {
   spontaneousOpening?: true;
   normalizedSceneHeaders?: true | 2;
   orderedSceneBeats?: true | 2;
+  actorBeatParts?: true;
   retainVisibleActions?: true;
   witnessedSceneNarration?: true;
   narrationSpriteTarget?: true;

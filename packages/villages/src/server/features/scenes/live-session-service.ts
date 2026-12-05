@@ -400,9 +400,11 @@ export function createLiveScenes({
             state.accessPreviousZones ??= {};
             state.accessPreviousZones[exit.actor] = exit.from;
             state.actorTrespasses = state.actorTrespasses?.filter((row) => row.actorId !== exit.actor);
+            state.companyRefusals = state.companyRefusals?.filter((row) => row.actorId !== exit.actor);
             state.movementAgreements = state.movementAgreements?.filter((row) => row.actorId !== exit.actor);
             if (exit.actor === "player") {
               state.movementAgreements = [];
+              delete state.companyRefusals;
               const destination = resolveVenueZone(venue, exit.to)!;
               state.enteredFromZoneId = exit.from;
               state.zoneId = exit.to;
@@ -704,6 +706,9 @@ export function createLiveScenes({
       state.continuity = continuity;
       state.accompanying = accompanying;
       state.departedIds = departedIds;
+      state.companyRefusals = state.companyRefusals?.filter(
+        (row) => sameRoutine(row.actorId) && contactPosition(state, row.actorId) === state.zoneId,
+      );
       state.movementAgreements = state.movementAgreements?.filter(
         (row) =>
           sameRoutine(row.actorId) &&

@@ -76,6 +76,7 @@ const segment = z.discriminatedUnion("kind", [
       offerAppointment: z.literal(true).optional(),
       compactAppointment: z.literal(true).optional(),
       shareAgenda: z.literal(true).optional(),
+      shareBedroom: z.literal(true).optional(),
       offerWork: z.literal(true).optional(),
       text: segmentText,
       readingBeat: label.optional(),
@@ -384,7 +385,7 @@ export const CHARACTER_DIALOGUE_DIRECTION =
 const sceneTurnDirection = (tagged = false) =>
   "Reuse established people; never duplicate identities or nicknames. Place names imply no owners or attendance. Admit named newcomers before actions or speech. " +
   (tagged
-    ? "Identify actors in visible actions with Narration [actors id]: text. When the turn allows unadmitted passersby, quote a local passerby's one-off remark in observable narration. "
+    ? "Identify the performer of a witnessed action using the supplied Scene format. When the turn allows unadmitted passersby, quote a local passerby's one-off remark in observable narration. "
     : "Tag actions with actors:[IDs]. Quote a local passerby's one-off remark in observable narration. ") +
   "Treat only quoted player text as spoken aloud in Say. Follow the supplied speech, private thought and attempt boundaries. Residents hear declared speech and can observe the resolved outcomes of attempts. Never quote or speak for the player. " +
   sceneOutcomeDirection +
@@ -408,7 +409,7 @@ export const RELATIONSHIP_KEEP =
   "For each exchange, compare each involved Villager’s attitude before and after the event. Record an actual shift as one private current perspective per direction. Cite the newly witnessed words or action. Small Warmth changes reflect a change in attention or willingness. Meaningful changes reflect a concrete gain or loss of trust. A positive turning point needs evidence from a distinct earlier Village day; a negative turning point needs a serious breach. Code sets points and daily limits. Repeated gifts, compliments and flirtation alone earn no score. " +
   ROMANCE_CHANGE_DIRECTION;
 export const SCENE_RELATIONSHIP_KEEP =
-  'Private relationship shift after hearing the player: keep {class:"perspective",owner,about:["player"],source:[{spoken:N}],relationship:{impact?,romance?}}. Copy N from the utterance that changed the owner’s attitude. For another subject or a visible action, cite that subject’s spoken or observed beat; identify the acting subject on Narration [actors subject-id]. The owner’s reaction can follow. Impact: (small|meaningful|turning)-(positive|negative). Turning-positive needs distinct prior-day evidence; turning-negative a severe breach. ' +
+  'Private relationship shift after hearing the player: keep {class:"perspective",owner,about:["player"],source:[{spoken:N}],relationship:{impact?,romance?}}. Copy N from the utterance that changed the owner’s attitude. For another subject or a visible action, cite that subject’s spoken or observed beat; cite the part that identifies its performer. The owner’s reaction can follow. Impact: (small|meaningful|turning)-(positive|negative). Turning-positive needs distinct prior-day evidence; turning-negative a severe breach. ' +
   ROMANCE_CHANGE_DIRECTION;
 export const OBSERVED_MEMORY_DIRECTION =
   "For facts, shared statements, offers and Room outcomes, give for and source and omit text. The game saves what they heard, read or saw. Speech records a claim. An attempt needs a witnessed result. Use self and text for the owner’s private feelings or backstory. About another person, cite their witnessed contribution.";

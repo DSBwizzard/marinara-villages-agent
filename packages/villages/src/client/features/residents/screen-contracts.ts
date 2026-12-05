@@ -1,5 +1,4 @@
 import type { VillageVenue } from "../../../shared/contracts/village.js";
-import type { MenuPage } from "../../shared/types.js";
 import type { ExplorationSheet, ExplorationTab } from "../exploration/villages-exploration.js";
 import type { DossierNavigation } from "./villages-dossier.js";
 
@@ -27,7 +26,6 @@ export type ResidentsScreenController = {
   readonly forgetMemory: ReturnType<typeof useForgetMemory>;
   readonly loadMemoryLibrary: ReturnType<typeof useLoadMemoryLibrary>;
   readonly memoryLibrary: ResidentsState["memoryLibrary"];
-  readonly openMenu: (tab: MenuPage) => void;
   readonly openVenue: (place: VillageVenue) => void;
   readonly personProfile: ResidentsState["personProfile"];
   readonly portraits: ResidentsState["portraits"];
@@ -38,8 +36,6 @@ export type ResidentsScreenController = {
   readonly rewriteAgenda: ReturnType<typeof useRewriteAgenda>;
   readonly screen: "room" | "venue" | "home" | "menu" | "setup" | "preparing" | "person";
   readonly setExploreSheet: React.Dispatch<React.SetStateAction<ExplorationSheet | null>>;
-  readonly setFocusedRequestId: React.Dispatch<React.SetStateAction<string>>;
-  readonly setHousingVenueId: React.Dispatch<React.SetStateAction<string>>;
   readonly setMemoryLibrary: ResidentsState["setMemoryLibrary"];
   readonly setMenuPage: React.Dispatch<React.SetStateAction<import("../../shared/types").MenuPage>>;
   readonly setPersonProfile: ResidentsState["setPersonProfile"];

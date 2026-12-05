@@ -10,6 +10,7 @@ import { acceptNarration } from "../packages/villages/src/server/domain/rules/na
 import { applyAcceptedSceneDelta } from "../packages/villages/src/server/domain/rules/scene-delta.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { zoneEventScene } from "../packages/villages/src/server/domain/rules/zone-events.js";
+import { repairSceneLine } from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
 import { stagingTranscriptEvents } from "../packages/villages/src/shared/helpers/scene-staging.js";
 import { replayStaging } from "./helpers/scene-staging.fixture.js";
 
@@ -104,4 +105,23 @@ const leaving = accept(
 assert.equal(leaving.held, false, JSON.stringify(leaving.rejected));
 assert.deepEqual(leaving.episode!.segments[1].physicalIdsAfter, []);
 assert.deepEqual(leaving.episode!.segments[2].heardBy, ["player"], "a departed resident cannot witness later actions");
+const recalledLines = () =>
+  narrationContinuityContext(state, local, venue, "next-operation", "What did you see?", at)
+    .parts.filter(({ block }) => block.transcript)
+    .flatMap(({ block }) => JSON.parse(block.text).interaction.historyLines);
+const departure = leaving.episode!.segments[1];
+assert.deepEqual(recalledLines().find((row) => row.text === departure.content)?.zoneCrossing, [
+  { actor: "a", couldSeePlayerBefore: true, couldSeePlayerAfter: false },
+]);
+const markerCount = () => recalledLines().filter((row) => row.zoneCrossing).length;
+assert.equal(markerCount(), 2);
+repairSceneLine(
+  state,
+  leaving.episode!.id + ":" + departure.id,
+  "The earlier account of the exit was mistaken.",
+  "correct-exit",
+  at,
+);
+assert.equal(markerCount(), 1);
+assert(leaving.episode!.commandReceipts.some((receipt) => receipt.movement));
 console.log("Native doorway movement, paragraph staging and witnesses passed.");

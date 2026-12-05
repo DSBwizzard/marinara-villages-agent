@@ -227,6 +227,11 @@ await runCase("scene-text/inline-aside", () => {
   for (const option of ["grant-entry 3", "grant-entry 3 escort", "follow 1", "follow 1 gesture"]) {
     assert.deepEqual(currentDecision(`[reserved] [${option}]: My answer.`), currentDecision(`[${option}]: My answer.`));
   }
+  for (const option of ["grant-entry 3", "follow 1"]) {
+    const spoken = currentDecision(`[${option}] [whisper player]: My answer.`);
+    assert(spoken.value);
+    assert.deepEqual(currentDecision(`[reserved] [${option}] [whisper player]: My answer.`), spoken);
+  }
   for (const invalid of [
     "[outgoing] [grant-entry 3]",
     "[unknown] [follow 1]",
@@ -234,6 +239,8 @@ await runCase("scene-text/inline-aside", () => {
     "[reserved] [grant-entry 1]",
     "[reserved] [follow 99]",
     "[reserved] [follow 1] [whisper outgoing]",
+    "[reserved] [follow 1 gesture] [whisper player]",
+    "[reserved] [follow 1] [follow 1]",
     "[reserved] [grant-entry 3 gesture]",
   ])
     assert.equal(currentDecision(invalid + ": My answer.").value, null, invalid);
@@ -380,6 +387,30 @@ await runCase("scene-text/header-format", () => {
   const parse = (value: string) => decodeTaggedSceneReply(value, captured);
   const current = (raw: string) =>
     decodeTaggedSceneReply(raw, { ...captured, normalizedSceneHeaders: 2, orderedSceneBeats: 2 });
+  const words = '{"words":"Another thought."}';
+  const sameSpeaker = current("[Lane]: " + words + "\n" + words);
+  assert(sameSpeaker.value, sameSpeaker.issue);
+  assert.deepEqual(
+    (sameSpeaker.value.segments as { speakerId: string; readingBeat: string }[]).map(({ speakerId, readingBeat }) => [
+      speakerId,
+      readingBeat,
+    ]),
+    [
+      ["reserved", "beat-1"],
+      ["reserved", "beat-1"],
+    ],
+  );
+  for (const prefix of [
+    "[Lane] [whisper player]: " + words,
+    "[follow 1]: " + words,
+    "[Lane]: " + words + "\n[beat]",
+    "[Lane]: " + words + "\n[cue]: {}",
+    "Narration: The floor creaks.",
+  ])
+    assert.equal(current(prefix + "\n" + words).value, null, prefix);
+  assert.equal(current("[Lane]: " + words + '\n{"look":"expectant"}').value?.cueRejected, true);
+  assert.equal(current("[Lane] [enter 1]: The door opens.\n" + words).value, null);
+  assert.equal(current("[Lane]: " + words + '\n{"words":"Hi","secret":"private"}').value, null);
   {
     const opaque = "d751".repeat(16);
     const id = "npc:" + opaque;
@@ -768,8 +799,86 @@ await runCase("scene-text/ambient-opening", () => {
   for (const prose of [prefix + answer, "Narration: Rain beads on the window.", "[beat]\nRain falls."]) {
     assert.equal(decodeTaggedSceneReply(prose, entrance).issue, "missing_entrance_viewpoint");
   }
+  const doorstep = "Narration [scene]: Rain beads on the window.";
+  const besideDoor = decodeTaggedSceneReply(doorstep + "\nTo the left: a bench.", {
+    ...entrance,
+    relaxedNarrationProse: true,
+  });
+  assert(besideDoor.value, besideDoor.issue);
+  const remainder = "The latch rattles.";
+  const shadowed = { ...entrance, npcSpeakerNames: { unavailable: "Scene" } };
+  assert.equal(decodeTaggedSceneReply("[Scene]: Rain falls.\n" + remainder, shadowed).value, null);
+  assert(decodeTaggedSceneReply(doorstep + "\n" + remainder, shadowed).value);
+  const run = decodeTaggedSceneReply(
+    [doorstep, remainder, "[beat]", "Narration: Light spills through the gap.", remainder].join("\n\n"),
+    entrance,
+  );
+  assert.deepEqual(
+    (run.value?.segments as { text: string; actors?: string[] }[]).map((beat) => [beat.text, beat.actors]),
+    [
+      ["Rain beads on the window.", undefined],
+      [remainder, undefined],
+      ["Light spills through the gap.", undefined],
+      [remainder, undefined],
+    ],
+  );
+  for (const boundary of [
+    answer,
+    "Narration [actors player]: You tap twice.",
+    "Narration [impression]: The wait feels long.",
+    '[cue]: {"sound":"rain"}',
+  ]) {
+    assert.equal(decodeTaggedSceneReply([doorstep, boundary, "[beat]", remainder].join("\n"), entrance).value, null);
+  }
+  for (const invalid of [
+    '"Come in."',
+    'A voice calls, "Come in."',
+    'Narration: A voice calls, "Come in."',
+    "[npc:unseen] slips the latch.",
+    '[command]: {"type":"move"',
+  ]) {
+    assert.equal(decodeTaggedSceneReply([doorstep, invalid].join("\n"), entrance).value, null);
+  }
   assert.equal(decodeTaggedSceneReply("Unknown: Hello.\n" + answer, readset).value, null);
   assert.equal(decodeTaggedSceneReply('Unknown — "Hello."\n' + answer, readset).value, null);
+  const current = { ...capturedEntrance, groundedEntrance: undefined, relaxedNarrationProse: true as const };
+  const opening = (prose: string, withSpeaker: boolean) =>
+    decodeTaggedSceneReply(prose + (withSpeaker ? "\n\n" + answer : ""), current);
+  for (const prose of [
+    "The lid makes a desk. On it: a slate.",
+    "Shopkeeper: six coppers.",
+    "Keep in mind: the step tilts.",
+    "Enter the hall: a bench waits.",
+    "The stencil ends with ]: a broken edge.",
+    "Light falls\non the slate.\n\nThe tag reads: six coppers.",
+    Array(25).fill("Rain taps.").join("\n"),
+  ]) {
+    const alone = opening(prose, false);
+    const mixed = opening(prose, true);
+    assert(alone.value, alone.issue);
+    assert(mixed.value, mixed.issue);
+    const surroundings = (result: Record<string, unknown>) =>
+      readNarrationReply(result, actors)
+        .segments.filter((s) => s.kind === "narration")
+        .map((s) => s.text);
+    assert.deepEqual(surroundings(alone.value), prose.split("\n\n"));
+    assert.deepEqual(surroundings(mixed.value), surroundings(alone.value));
+  }
+  for (const prose of [
+    "command: private record",
+    "[absent]: Yes.",
+    'proposal 1: {"decision":"agree"}',
+    'Stranger: "Come in."',
+    "Rain taps. [return npc:absent]: Internal record.",
+    "return npc:absent: Internal record.",
+    "Rain taps [whisper reserved].",
+  ])
+    for (const withSpeaker of [false, true]) assert.equal(opening(prose, withSpeaker).value, null, prose);
+  for (const suffix of ["", "\n" + answer])
+    assert.equal(
+      decodeTaggedSceneReply("On the sill: a key." + suffix, { ...current, groundedEntrance: 2 }).issue,
+      "missing_entrance_viewpoint",
+    );
 });
 
 await runCase("scene-text/ordered-parts", () => {
@@ -814,7 +923,11 @@ await runCase("scene-text/ordered-parts", () => {
   const open =
     "[beat]\nNarration: The door swings.\n[reserved]: Oh.\n[outgoing]: What?\n[reserved] [whisper outgoing]: Leave the parcel.\n[reserved] [whisper player]: With you.\n[beat]\nNarration: Wind rattles the latch.";
   const published = visible(open);
+  const agendaLine = published.find((line) => line.content === "Oh.");
+  assert(agendaLine);
+  agendaLine.agendaDetail = "Patrol, 20:00–21:00, Workshop";
   const steps = sceneReadingSteps(published, "r");
+  assert.doesNotMatch(steps[0].text, /Patrol/);
   assert.equal(steps.length, 2);
   assert.equal(published.length, 5);
   assert.doesNotMatch(JSON.stringify(published), /Leave the parcel/);
@@ -854,7 +967,11 @@ await runCase("scene-text/declared-words", () => {
       assert.deepEqual([entry.kind, entry.text], ["dialogue", words]);
     }
   }
-  for (const mixed of ['"Yes." She turns the tray. "This one."', "‘Yes.’ She turns the tray. ‘This one.’"])
+  for (const mixed of [
+    '"Yes." She turns the tray. "This one."',
+    "‘Yes.’ She turns the tray. ‘This one.’",
+    '{"words":"Yes."} She turns the tray. {"words":"This one."}',
+  ])
     assert.equal(parse("[reserved]: " + mixed).issue, "missing_spoken_part");
   for (const invalid of [
     "{}",
@@ -873,8 +990,73 @@ await runCase("scene-text/declared-words", () => {
   ])
     assert.equal(parse("[reserved]: " + invalid).value, null, invalid);
   const spoken = '[reserved]: {"words":"Here you go."}';
+  assert.equal(
+    decodeTaggedSceneReply('{"words":"Morning."} She raises her cup. {"words":"Tea?"}', {
+      ...readset,
+      actorBeatParts: true,
+    }).issue,
+    "missing_spoken_part",
+  );
+  const compound = (body: unknown, who = "reserved") =>
+    decodeTaggedSceneReply("[" + who + "]: " + JSON.stringify(body), {
+      ...readset,
+      actorBeatParts: true,
+      witnessedSceneNarration: true,
+    });
+  for (const parts of [
+    [{ words: "Oh." }],
+    [{ visible: "He tips his head." }, { visible: "He opens one eye." }],
+    [{ private: "He wonders if you will stay." }, { words: "Well?" }, { private: "He almost hopes you will." }],
+  ]) {
+    const decoded = compound({ parts });
+    assert(decoded.value, decoded.issue);
+    const saved = readNarrationReply(decoded.value, actors).segments;
+    assert.deepEqual(
+      saved.map((part) => part.text),
+      parts.map((part) => Object.values(part)[0]),
+    );
+    assert.equal(new Set(saved.map((part) => part.readingBeat)).size, 1);
+  }
+  for (const bad of [
+    { parts: [] },
+    { parts: ["He nods."] },
+    { parts: [{ words: "Yes.", visible: "He nods." }] },
+    { parts: [{ whisper: "Not here." }] },
+    { parts: [{ private: '[command]: {"type":"move"}' }] },
+    { parts: Array(25).fill({ words: "Oh." }) },
+  ])
+    assert.equal(compound(bad).value, null);
+  for (const extra of [{ line: "..." }, { line: "Come in." }, { type: "move" }]) {
+    const result = compound({ parts: [{ words: "One moment." }, { visible: "He checks the weight." }], ...extra });
+    assert.equal(result.issue, "extra_beat_field");
+    assert.equal(result.value, null);
+  }
+  for (const who of ["player", "absent", "!reserved", "reserved] [whisper outgoing", "proposals", "follow 1"])
+    assert.equal(compound({ parts: [{ words: "Yes." }] }, who).value, null, who);
   const reply = '[outgoing]: {"words":"Thanks."}';
   const action = "He takes the parcel.";
+  const marked = { ...readset, relaxedNarrationProse: true as const };
+  const continuation = (line: string) => decodeTaggedSceneReply("Narration: A sign hangs here.\n\n" + line, marked);
+  const opening = decodeTaggedSceneReply("Narration:\nOn the bench: a folded map.", marked);
+  assert.equal(readNarrationReply(opening.value, actors).segments[0].text, "On the bench: a folded map.");
+  for (const prose of [
+    'The chalkboard reads: "Six coppers."',
+    "To the left: a bench.",
+    "Keep in mind: the step tilts.",
+  ])
+    assert.equal(
+      readNarrationReply(continuation(prose).value, actors).segments[0].text,
+      "A sign hangs here.\n\n" + prose,
+    );
+  for (const line of [
+    "command: internal detail",
+    "proposals: other",
+    "[unknown]: Hi.",
+    "reserved: Untyped words.",
+    "npc:unknown: Hi.",
+    "note: <span>private</span>",
+  ])
+    assert.equal(continuation(line).value, null, line);
   for (const prefix of ["", "Narration: ", "Narration [scene]: "]) {
     const parsed = parse(spoken + "\n" + prefix + action);
     assert(parsed.value, parsed.issue);

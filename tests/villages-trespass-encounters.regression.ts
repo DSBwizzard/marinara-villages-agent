@@ -264,9 +264,13 @@ for (const mode of [
   assert.equal(result.held, false);
   applyAcceptedSceneDelta(f.scene, result.episode!);
   assert.deepEqual(
-    f.scene.movementAgreements,
-    [],
-    "A refusal overrides broader following and earlier crossing willingness",
+    f.scene.movementAgreements?.map((row) => [row.actorId, row.following]),
+    [["a", true]],
+  );
+  assert.deepEqual(
+    followingMovementParty(f.state, f.venue, coerceSession(JSON.parse(JSON.stringify(f.scene))), "garden").staying,
+    ["a"],
+    "The refusal overrides even earlier willingness to trespass here while preserving company elsewhere.",
   );
   f.scene.navigationReceipts = [
     {

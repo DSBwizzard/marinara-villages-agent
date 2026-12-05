@@ -7,7 +7,7 @@ import { badRequest, conflict, notFound } from "../../domain/rules/errors.js";
 import { boundText, MAX_VENUE_NAME_LENGTH } from "../../domain/rules/prompt-preset.js";
 import { keepAgendaPlaces } from "../../domain/rules/resident-agenda.js";
 import { sceneryImageKey } from "../../domain/rules/scenery-context.js";
-import { applyAccessCommand, readAccessCommand } from "../../domain/rules/venue-access.js";
+import { applyAccessCommand, assertAccessManagerChoice, readAccessCommand } from "../../domain/rules/venue-access.js";
 import { venueAssignedCount, venueResidentIds } from "../../domain/rules/venue-model.js";
 import { resolveVenueZone, zoneClosed } from "../../domain/rules/venue-zones.js";
 import { readVenueImageContext } from "../../domain/rules/village-projections.js";
@@ -21,7 +21,7 @@ export type VillageVenueDeletionDependencies = {
   residentCharacterIds: string[];
   playerHome: boolean;
   workerCharacterIds: string[];
-  pendingResidenceCharacterIds: string[];
+  pendingResidenceCount: number;
   roomPresent: boolean;
 };
 
@@ -129,9 +129,9 @@ export function createVenueCommands({
       residentCharacterIds: venueResidentIds(venue),
       playerHome: venue.occupancy.playerHome,
       workerCharacterIds: venue.workerIds ?? [],
-      pendingResidenceCharacterIds: village.residences
-        .filter((residence) => residence.status === "pending" && residence.proposedVenueId === venueId)
-        .map((residence) => residence.characterId),
+      pendingResidenceCount: village.residences.filter(
+        (residence) => residence.status === "pending" && residence.proposedVenueId === venueId,
+      ).length,
       roomPresent: (await activeVisitAtVenue(venueId)) === true,
     };
   }
@@ -144,6 +144,10 @@ export function createVenueCommands({
   /** Host authentication identifies the player; the request cannot impersonate an NPC. */
   async function changeVenueAccess(venueId: string, value: unknown): Promise<VillageSnapshot> {
     const command = readAccessCommand(value);
+    if (command.action === "destinations")
+      throw badRequest("Discuss changes to living and working arrangements in a Scene.");
+    if (command.action === "work-propose" || command.action === "work-decide")
+      throw badRequest("Discuss the work arrangement in a Scene.");
     if ("sceneId" in command && command.sceneId) throw badRequest("The server resolves the active Scene.");
     const { activeVenueSession } = sceneQueries();
     const scene = await activeVenueSession();
@@ -157,6 +161,7 @@ export function createVenueCommands({
       (state) => {
         const venue = state.venues.find((row) => row.id === venueId);
         if (!venue) throw notFound("That Venue is no longer here.");
+        assertAccessManagerChoice(state, venue, command);
         applyAccessCommand(
           venue,
           command,

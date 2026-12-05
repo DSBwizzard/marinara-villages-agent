@@ -213,7 +213,6 @@ export function RoomPanel({
   unresolvedChanges,
   onUseMailbox,
   onMap,
-  onProposals,
   onSettings,
   movementZones,
   movementPositions,
@@ -263,7 +262,6 @@ export function RoomPanel({
   unresolvedChanges?: SceneChangeIssue[];
   onUseMailbox?: () => void;
   onMap?: () => void;
-  onProposals?: () => void;
   onSettings: () => void;
   movementZones: SceneMoveZone[];
   movementPositions?: ZoneLayout;
@@ -927,19 +925,6 @@ export function RoomPanel({
               <button
                 type="button"
                 role="menuitem"
-                aria-label="Housing Requests"
-                title="Housing Requests"
-                disabled={!onProposals}
-                onClick={() => {
-                  setActionsView(null);
-                  onProposals?.();
-                }}
-              >
-                <SceneActionIcon name="proposals" />
-              </button>
-              <button
-                type="button"
-                role="menuitem"
                 aria-label={ended ? "Return to map" : "Conclude"}
                 title={ended ? "Return to map" : "Conclude"}
                 disabled={busy}
@@ -1277,12 +1262,6 @@ export function RoomPanel({
               ) : (
                 <p className={`${ELEMENT_TAG}-chat-vn-text`} style={speechStyle(step.speakerId)}>
                   {drawVillagesNodes(readingPages.nodes, "vn-")}
-                  {step.agendaDetail && (
-                    <small>
-                      <br />
-                      Agenda — {step.agendaDetail}
-                    </small>
-                  )}
                 </p>
               )
             ) : (

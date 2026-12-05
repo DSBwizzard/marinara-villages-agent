@@ -96,6 +96,8 @@ export type VisitorTrip = {
 };
 
 export type VillageVillager = VillageCardCharacter & {
+  /** A known move or Home Repair supersedes bedroom disclosures learned before it. */
+  homeKnowledgeRevision?: string;
   admission: import("../../../shared/helpers/resident-admission.js").ResidentAdmission;
   agendaGeneration?: string;
   /**
@@ -290,7 +292,16 @@ export type ZoneObservation = {
 };
 export type VillageZoneDraft = Pick<
   VillageVenueZone,
-  "id" | "name" | "kind" | "description" | "roomSpecification" | "purpose" | "controllerIds" | "ownerId" | "connectedTo"
+  | "id"
+  | "name"
+  | "kind"
+  | "description"
+  | "roomSpecification"
+  | "purpose"
+  | "controllerIds"
+  | "ownerId"
+  | "connectedTo"
+  | "access"
 >;
 
 export type VillagePrivateSpace = VillageVenueSpace & {
@@ -896,7 +907,6 @@ export type VillageSnapshot = ClientVisibleSnapshot<{
       })
     | null;
   village: VillageMomentView;
-  residences: VillageResidence[];
   /** Newest first, so the window on the map opens on what just happened. */
   villagers: VillageVillagerView[];
   visitors?: import("../../../shared/contracts/village.js").VillageVisitorView[];

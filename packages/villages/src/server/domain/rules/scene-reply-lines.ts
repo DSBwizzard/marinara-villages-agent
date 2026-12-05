@@ -5,7 +5,7 @@ import { parseSceneObject } from "./scene-json-syntax.js";
 const headerStart = /^(Narration!?|\[[^[\]]+\])((?:\s*\[[^[\]]+\])*)/iu;
 const decisionWord = /^(enter|return|follow|grant-entry|action)\s+(\S.*)$/iu;
 const metaWord =
-  /^(actors|scene|impression|whisper|to|shout|aside|work|appointment|agenda|introduce|remember|farewell|encounter|name)(?:\s+(.+))?$/iu;
+  /^(actors|scene|impression|whisper|to|shout|aside|work|appointment|agenda|bedroom|introduce|remember|farewell|encounter|name)(?:\s+(.+))?$/iu;
 
 export const isSceneQualifier = (value: string) =>
   metaWord.test(value) || decisionWord.test(value) || /^trip\s+[1-9]\d*$/iu.test(value);
@@ -108,7 +108,11 @@ export function sceneReplyLines(
       result.push(lines[i]);
       continue;
     }
-    const parsed = sceneHeader(lines[i], actorIds);
+    const parsed =
+      sceneHeader(lines[i], actorIds) ??
+      (orderedSceneBeats === 2 && lines[i].startsWith("{")
+        ? { header: "", body: lines[i], record: true, colon: false, decision: false }
+        : undefined);
     if (!parsed) {
       if (fenced || /^(?:`{3}|(?:\*\*|__)(?:\[|Narration!))/iu.test(lines[i])) return null;
       result.push(lines[i]);
@@ -148,7 +152,7 @@ export function sceneReplyLines(
         body = depth === 0 && modelJsonWithinBounds(record) && parseSceneObject(record) ? parts.join(" ") : "{";
       }
     }
-    result.push(parsed.header + ": " + body);
+    result.push(parsed.header ? parsed.header + ": " + body : body);
   }
   return result;
 }

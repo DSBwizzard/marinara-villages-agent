@@ -98,7 +98,6 @@ const pages = [
   ["World Configuration", "village"],
   ["Visual Settings", "visual"],
   ["Advanced", "advanced"],
-  ["Housing Requests", "housingRequests"],
   ["Debug", "progress"],
 ];
 

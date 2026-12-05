@@ -3,6 +3,19 @@ import type { ContinuityEvidence, ContinuityHolder, ContinuityVersion } from "..
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { continuityHolderKey, continuitySourceUnit } from "./continuity.js";
 
+/** Read positions inside each iteration. The next beat advances the same map. */
+export function* positionedEpisodeLines(episode: AcceptedEpisode) {
+  const positions = new Map(episode.actors.map((actor) => [actor.id, actor.zoneId]));
+  for (const [index, line] of episode.segments.entries()) {
+    for (const receipt of episode.commandReceipts) {
+      if (receipt.movement?.segment === index) positions.set(receipt.movement.actorId, receipt.movement.zoneId);
+      if (receipt.departure?.segment === index) positions.delete(receipt.departure.actorId);
+      if (receipt.admission?.segment === index) positions.set(receipt.targetId, receipt.admission.zoneId);
+    }
+    yield { line, positions: positions as ReadonlyMap<string, string> };
+  }
+}
+
 /** A visible arrival needs the accepted arrival or crossing and the sight on its own beat. */
 export function witnessedNpcArrivals(episode: AcceptedEpisode) {
   return episode.commandReceipts.flatMap((receipt) => {

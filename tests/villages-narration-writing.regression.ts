@@ -1,9 +1,10 @@
-// Test cases: narration-writing/departed-speaker, narration-writing/connection-failure, narration-writing/single-request, narration-writing/open-offer-guidance, narration-writing/saved-replay, narration-writing/required-overflow, narration-writing/fitted-evidence, narration-writing/scoped-cold-provenance, narration-writing/advanced-clock-expiry, narration-writing/pending-request-model, narration-writing/arrival-routing, narration-writing/explicit-player-delivery, narration-writing/optional-facets, narration-writing/long-followup, narration-writing/history-prefix, narration-writing/required-evidence-bound, narration-writing/circumstance-provenance, narration-writing/learned-wish-initiative, narration-writing/subject-scope, narration-writing/activation-owner, narration-writing/empty-cast-npc, narration-writing/new-encounter
+// Test cases: narration-writing/departed-speaker, narration-writing/connection-failure, narration-writing/single-request, narration-writing/open-offer-guidance, narration-writing/saved-replay, narration-writing/required-overflow, narration-writing/fitted-evidence, narration-writing/scoped-cold-provenance, narration-writing/advanced-clock-expiry, narration-writing/pending-request-model, narration-writing/arrival-routing, narration-writing/explicit-player-delivery, narration-writing/optional-facets, narration-writing/long-followup, narration-writing/history-prefix, narration-writing/required-evidence-bound, narration-writing/circumstance-provenance, narration-writing/learned-wish-initiative, narration-writing/subject-scope, narration-writing/activation-owner, narration-writing/empty-cast-npc, narration-writing/new-encounter, narration-writing/witnessed-return
 import assert from "node:assert/strict";
 import { sceneFixtureText } from "./helpers/tagged-scene.fixture.js";
 import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
 import { defaultZonePolicy, projectZoneAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { runCase } from "../scripts/test-cases.mjs";
+import { createLocalRecall } from "../packages/villages/src/server/adapters/models/local-recall.js";
 import { readEffectiveVillagerCard } from "../packages/villages/src/server/adapters/engine/catalog.js";
 import {
   activationScope,
@@ -1344,6 +1345,29 @@ await runCase("narration-writing/scoped-cold-provenance", () => {
     actorEpisodeView(saved, cold.continuity, player, cold.episodes)?.segments[0].text,
     "That story still matters.",
   );
+  const reunion = narrationContinuityContext(
+    { ...f.state, ...cold },
+    { ...f.scene, id: "return-after-repair" },
+    f.venue,
+    "return",
+    "",
+    at,
+    true,
+    true,
+    undefined,
+    () => 1,
+  );
+  const evidence = fittedNarrationReadset(
+    { ...f.state, ...cold },
+    reunion,
+    reunion.parts.flatMap((p) => p.block.evidenceId ?? []),
+  );
+  assert(
+    !Object.values(evidence.source.historical).some(
+      (s) => s.excerpt === "That story still matters." && s.perceptions.some((p) => p.actorId === mara.id),
+    ),
+    "a repaired line cannot reappear as the returning resident's evidence",
+  );
   assert.equal(saved.privateInput, "Why?");
   assert.equal(versions.length, 2);
   const unknown = structuredClone(answer);
@@ -1923,10 +1947,14 @@ await runCase("narration-writing/long-followup", async () => {
   assert.equal(f.calls.purchases, 1);
 
   const saved = f.state.episodes.records.find((row) => row.id === "prior-exchange")!;
+  // These calls isolate topical recall. The older words came through the adjoining door;
+  // there was no prior face-to-face encounter in that Scene.
+  const doorwayActors = saved.actors.map((actor) => (actor.id === f.id ? { ...actor, zoneId: "exterior" } : actor));
   for (const id of ["astrolabe-note", "oversized-astrolabe-note"]) {
     const lines = id.startsWith("oversized")
       ? segments.map((line) => ({ ...line, content: "The astrolabe. " + line.content }))
       : [{ ...segments[0], content: "The brass astrolabe belongs to the ferryman." }];
+    for (const line of lines) line.zoneId = "exterior";
     f.state.episodes = appendEpisode(
       f.state.episodes,
       {
@@ -1936,6 +1964,7 @@ await runCase("narration-writing/long-followup", async () => {
         operationId: id,
         submissionId: id,
         privateInput: "What is the astrolabe?",
+        actors: doorwayActors,
         segments: lines,
         responseDigest: memoryHash(lines),
       },
@@ -1987,6 +2016,7 @@ await runCase("narration-writing/long-followup", async () => {
     operationId: "curtain-callback",
     submissionId: "curtain-callback",
     privateInput: "What did you see on the curtain?",
+    actors: doorwayActors,
     segments: [
       { ...segments[0], content: "The clock will need oil next week." },
       { ...segments[1], content: "The curtain has a seam under the patch." },
@@ -1994,6 +2024,7 @@ await runCase("narration-writing/long-followup", async () => {
       { ...segments[3], content: "The copper kettle is cold." },
     ],
   };
+  curtain.segments = curtain.segments.map((line) => ({ ...line, zoneId: "exterior" }));
   curtain.responseDigest = memoryHash(curtain.segments);
   f.state.episodes = appendEpisode(f.state.episodes, curtain, f.state.seed);
   const excerpt = await f.writing.prepareVenueTurnMessages(f.scene, "Remember the curtain patch?", "chat");
@@ -2023,6 +2054,135 @@ await runCase("narration-writing/long-followup", async () => {
     curtain.segments.map((line) => units.includes(episodeUnit(curtain, line.id))),
     [true, true, true, true],
   );
+});
+
+await runCase("narration-writing/witnessed-return", async () => {
+  const exchanged = "She sets the sealed parcel into your hands and pockets the brass token.";
+  const spoken = "My grandmother sent the sheet music from the coast.";
+  const secret = "I hope she never discovers the hidden compartment.";
+  let preferred: string | undefined = undefined;
+  const f = fixture(undefined, "fixture", async (_query, build) =>
+    build(preferred ? (text) => Number(text === preferred) : undefined),
+  );
+  const send = async (id: string, input: string, reply: string) => {
+    f.nextOperation(id);
+    f.respondWith(reply);
+    const requests = f.calls.purchases;
+    const publication = await f.writing.generate(
+      f.scene,
+      input,
+      "chat",
+      undefined,
+      undefined,
+      undefined,
+      true,
+      undefined,
+      [{ kind: "say", end: input.length }],
+    );
+    const result = acceptNarration(f.state, publication, id, publication.readset.capturedAt);
+    assert(result.episode && !result.held && !result.rejected.length);
+    assert.equal(f.calls.purchases, requests + 1);
+    return result.episode;
+  };
+  const meeting = await send(
+    "parcel",
+    '"' + spoken + '" ' + secret,
+    [
+      "Narration: " + exchanged,
+      ...Array.from(
+        { length: 5 },
+        (_, n) =>
+          "[Mara]: " + JSON.stringify({ words: "The wind rattled the kitchen shutters overnight. ".repeat(22) + n }),
+      ),
+    ].join("\n"),
+  );
+  assert.equal(meeting.continuityVersionIds.length, 0, "the Episode itself must suffice");
+  const returned = async () => {
+    f.nextOperation("return");
+    const request = await f.writing.prepareVenueTurnMessages(f.scene, "What happened last time we met?", "chat");
+    assert(!request.fitted.messages.some((m) => m.content.includes(secret)));
+    return {
+      request,
+      sources: Object.values(request.readset.source.historical).filter((source) => source.episodeId === meeting.id),
+    };
+  };
+  f.scene.id = "new-visit";
+  let recalled = await returned();
+  assert(
+    recalled.sources.some(
+      (s) => s.excerpt === exchanged && s.perceptions.some((p) => p.actorId === f.id && p.channel === "sight"),
+    ),
+  );
+  assert(
+    !recalled.sources.some((s) => s.excerpt.includes("kitchen shutters")),
+    "the unfitted rest of an Episode has no citation",
+  );
+  await send("first-hello", '"Hello again."', '[Mara]: {"words":"Good afternoon."}');
+  preferred = spoken;
+  recalled = await returned();
+  assert(
+    recalled.sources.some(
+      (s) => s.excerpt === spoken && s.perceptions.some((p) => p.actorId === f.id && p.channel === "words"),
+    ),
+  );
+  const context = narrationContinuityContext(f.state, f.scene, f.venue, "tight", "What about then?", at);
+  const targeted = context.parts.filter((p) => p.block.pruningPriority === 1 && p.block.optional === "history");
+  assert(targeted.length);
+  assert(targeted.reduce((n, p) => n + Math.ceil(Buffer.byteLength(p.block.text) / 4), 0) <= 375);
+  const extra = { text: "Least relevant older event.", optional: "history" as const, evidenceId: "ordinary" };
+  const fitted = fitVenueWritingMessages(
+    {
+      fitContext(messages, options) {
+        return {
+          messages: messages.some((m) => m.content.includes(extra.text)) ? [] : messages,
+          maxTokens: options?.maxTokens ?? 512,
+        } as any;
+      },
+    },
+    [...targeted.map((p) => p.block), extra],
+    "Hello",
+    512,
+  );
+  assert(fitted.evidenceIds.includes(targeted[0].block.evidenceId!));
+  assert(!fitted.evidenceIds.includes(extra.evidenceId));
+  assert(!Object.keys(fittedNarrationReadset(f.state, context, []).source.historical).length);
+
+  const acrossDoor = { ...f.scene, zoneId: "exterior" };
+  const query = "Where did the score come from?";
+  const batches: string[][] = [];
+  const rank = createLocalRecall(async () => ({
+    spaceId: "local:Xenova/all-MiniLM-L6-v2:q8:mean:normalized:v1",
+    label: "On-device fixture",
+    async embed(texts) {
+      batches.push([...texts]);
+      return texts.map((text) => (text === query || text.includes(spoken) ? [1, 0] : [0, 1]));
+    },
+  }));
+  const callback = () =>
+    rank(query, (scorer) =>
+      narrationContinuityContext(f.state, acrossDoor, f.venue, "callback", query, at, true, true, undefined, scorer),
+    );
+  const ranked = await callback();
+  assert.equal(batches.length, 2, "a cold, oversized match refines eligible witnessed passages locally");
+  assert(batches[1].length <= 8 && batches[1].includes(spoken) && !batches[1].includes(query));
+  await callback();
+  assert.equal(batches.length, 3, "the warmed passage vectors require only the normal local query");
+  assert(
+    !batches.flat().some((text) => text.includes(secret)),
+    "private player guidance never enters the episode ranker",
+  );
+  const earlier = ranked.parts.filter((p) => p.block.text.includes('"earlierRecall":true'));
+  const older = fittedNarrationReadset(
+    f.state,
+    ranked,
+    earlier.flatMap((p) => p.block.evidenceId ?? []),
+  );
+  assert(Object.values(older.source.historical).some((s) => s.episodeId === meeting.id && s.excerpt === spoken));
+  assert(
+    !earlier.some((p) => p.block.pruningPriority === 1),
+    "an adjacent listener does not trigger in-person reunion recall",
+  );
+  assert(!earlier.some((p) => p.block.text.includes(secret)));
 });
 
 await runCase("narration-writing/history-prefix", async () => {
@@ -2144,7 +2304,7 @@ await runCase("narration-writing/history-prefix", async () => {
         .find((row) => row.startsWith('{"calendar":'));
       assert.ok(packet);
       const frame = JSON.parse(packet);
-      const minutes = Math.floor((Date.parse(frame.calendar.instant) - Date.parse(at)) / 60_000);
+      const minutes = Math.floor((Date.parse(request.readset.calendar.instant) - Date.parse(at)) / 60_000);
       assert.equal(frame.minutesSincePreviousSceneExchange, minutes < 0 ? undefined : minutes);
       const resumedAt = new Date(Date.parse(at) + (472 * 60 + 51) * 1000).toISOString();
       const resumed = narrationContinuityContext(f.state, f.scene, f.venue, "resumed", "Hello", resumedAt);

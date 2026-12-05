@@ -51,7 +51,7 @@ const root=createRoot(document.getElementById('root'));window.unmount=()=>root.r
     residentCharacterIds: [],
     playerHome: false,
     workerCharacterIds: [],
-    pendingResidenceCharacterIds: [],
+    pendingResidenceCount: 0,
     roomPresent: false,
     eventCount: 0,
   };

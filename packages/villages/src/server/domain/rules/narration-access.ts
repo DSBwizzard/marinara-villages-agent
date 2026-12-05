@@ -1,3 +1,4 @@
+import { arrangementPerson, arrangementWorkTerms } from "./arrangement-terms.js";
 import { readPlayerIdentity } from "./player-identity.js";
 import { venueWorkSchema, workOfferViewSchema } from "../../../shared/helpers/venue-work.js";
 import type { ContinuityEvidence } from "../models/continuity-model.js";
@@ -12,6 +13,8 @@ import { findLocation, findNpc, sceneActorIds } from "./places.js";
 import { findCardCharacter } from "./visitors.js";
 import {
   applyAccessCommand,
+  currentWorkOffer,
+  assertAccessManagerChoice,
   managesAccess,
   mayInvite,
   readAccessCommand,
@@ -33,6 +36,7 @@ export function narrationAccessScopes(state: VillageState, actors: string[], wor
   ]
     .filter((venue, index, all) => venue.access && all.findIndex((row) => row.id === venue.id) === index)
     .flatMap((venue) => {
+      const currentOffers = venue.access!.workOffers?.filter((offer) => currentWorkOffer(state, venue, offer)) ?? [];
       const authorities = actors.flatMap((actorId) => {
         const venueManager = managesAccess(venue, null, actorId);
         const zones = (venue.zones ?? [])
@@ -53,7 +57,7 @@ export function narrationAccessScopes(state: VillageState, actors: string[], wor
             (permission.issuerId === actorId || zones.some((zone) => zone.manages && zone.id === permission.zoneId)),
         );
         const work = (venue.access!.work ?? []).filter((row) => venueManager || row.characterId === actorId);
-        const workOffers = (venue.access!.workOffers ?? [])
+        const workOffers = currentOffers
           .filter((row) => row.requiredIds.includes(actorId))
           .map(({ previous: _previous, ...row }) => row);
         const canProposeOwnWork =
@@ -163,7 +167,7 @@ export function narrationAccessPrompt(
   return scopes.length
     ? (compact
         ? "Scoped native access authority (GM only): "
-        : 'Scoped native access authority (GM only). Each Zone has explicit visitorHours: "always" or a schedule array. Set hours through zone-policy for that Zone; venue-policy changes only who runs the Venue. Work offers are exact pending terms, not current work. The player decides in the Work panel. Only the actual required resident may agree or decline through access.decide outcome:"access-management", zone:null, management:{action:"work-decide",offerId:the exact pending id,accept:true|false}. Require that speaker’s complete current communication explicitly accepting those terms; another person reporting agreement is insufficient. Changes to terms require a fresh proposal and fresh approvals. To propose new terms use management:{action:"work-propose",characterId,terms:{characterId,activity,zoneId,accessZoneIds,days,startMinute,endMinute}}; terms:null proposes ending work. Never invent an agreement or infer one from ordinary work attendance. ') +
+        : 'Scoped native access authority (GM only). Each Zone has explicit visitorHours: "always" or a schedule array. Set hours through zone-policy for that Zone; venue-policy changes only who runs the Venue. Work offers are exact pending terms, not current work. The player decides in the Scene. Only the actual required resident may agree or decline through access.decide outcome:"access-management", zone:null, management:{action:"work-decide",offerId:the exact pending id,accept:true|false}. Require that speaker’s complete current communication explicitly accepting those terms; another person reporting agreement is insufficient. Changes to terms require a fresh proposal and fresh approvals. To propose new terms use management:{action:"work-propose",characterId,terms:{characterId,activity,zoneId,accessZoneIds,days,startMinute,endMinute}}; terms:null proposes ending work. Never invent an agreement or infer one from ordinary work attendance. ') +
         JSON.stringify(
           scopes.map(({ venueId, name, authorities }) => ({
             venueId,
@@ -341,17 +345,28 @@ export function applyNarrationAccess(
   );
   const lineIds = [...new Set(sources.map((source) => source.unitId))],
     known = ["player", ...sceneActorIds(state)];
+  let workStatement: string | undefined;
   const apply = (meaning: object, id = receiptId) => {
     const command = readAccessCommand({ ...meaning, operationId: id, expectedRevision: venue.access!.revision });
+    assertAccessManagerChoice(state, venue, command);
     if ("zoneId" in command)
       memoryRequire(visible(command.zoneId ?? null), "the Zone was not supplied for this decision");
-    if (readset.explicitSceneEvidence && decision.by === "player" && command.action === "work-decide")
-      memoryRequire(false, "confirm the player's work decision in the Work panel");
+    if (
+      readset.explicitSceneEvidence &&
+      decision.by === "player" &&
+      (command.action === "work-decide" || command.action === "work-propose")
+    )
+      memoryRequire(false, "confirm the player's work decision in the Scene");
     if (command.action === "work-propose" && command.terms)
       memoryRequire(
         visible(command.terms.zoneId ?? null) && command.terms.accessZoneIds.every(visible),
         "the work Zones were not supplied for this decision",
       );
+    if (command.action === "work-propose")
+      workStatement =
+        " proposed " + arrangementWorkTerms(venue, arrangementPerson(state, command.characterId), command.terms) + ".";
+    if (command.action === "work-decide")
+      workStatement = command.accept ? " agreed to the work arrangement." : " declined the work arrangement.";
     applyAccessCommand(
       venue,
       command,
@@ -464,7 +479,8 @@ export function applyNarrationAccess(
   const destination =
     (venue.zones?.find((zone) => zone.id === decision.zone)?.name ?? "the Venue") + " at " + venue.name;
   let text: string;
-  if (grant)
+  if (workStatement) text = person(decision.by) + workStatement;
+  else if (grant)
     text = `${person(decision.by)} ${grant.duration === "standing" ? "gave standing permission to" : "invited"} ${person(grant.visitorId)} to ${destination}${grant.duration === "visit" ? (grant.sceneId ? " for this visit" : " for one visit") : ""}${grant.accompaniedBy ? ", accompanied by " + person(grant.accompaniedBy) : ""}${grant.outsideHours ? ", including outside visitor hours" : ", during visitor hours"}.`;
   else if (decision.type === "permission.revoke")
     text = `${person(decision.by)} withdrew their standing permission for ${person(decision.visitor)} to ${destination}.`;

@@ -108,15 +108,13 @@ function orderedReadingStep(group: RoomLine[], replyKey: string): ReadingStep {
     }
     if (!spoken && speaker) nodes.push({ kind: "styled", style: "scene-direction", children: content });
     else nodes.push(...content);
-    if (parts.length > 1 || labelEach) {
-      if (part.agendaDetail) nodes.push({ kind: "text", text: "\nAgenda — " + part.agendaDetail });
-      if (part.correction) nodes.push({ kind: "text", text: "\nCorrection — " + part.correction });
-    }
+    if ((parts.length > 1 || labelEach) && part.correction)
+      nodes.push({ kind: "text", text: "\nCorrection — " + part.correction });
   }
   return {
     ...head,
     ...(labelEach ? { kind: "narration", speakerId: "__venue_scene__", name: "Narration", viaDoorway: undefined } : {}),
-    ...(parts.length > 1 || labelEach ? { agendaDetail: undefined, correction: undefined } : {}),
+    ...(parts.length > 1 || labelEach ? { correction: undefined } : {}),
     id: parts[0].id,
     key: JSON.stringify([replyKey, group.map((part) => part.id)]),
     text: readingText(nodes),
