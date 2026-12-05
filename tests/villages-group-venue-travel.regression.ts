@@ -1,4 +1,4 @@
-// Test cases: group-venue-travel/player, group-venue-travel/residents, group-venue-travel/recovery, group-venue-travel/identity, group-venue-travel/bystander, group-venue-travel/blocked, group-venue-travel/blocked-header, group-venue-travel/resident-only, group-venue-travel/gesture, group-venue-travel/full, group-venue-travel/fills, group-venue-travel/trip-overflow, group-venue-travel/one-seat
+// Test cases: group-venue-travel/player, group-venue-travel/residents, group-venue-travel/recovery, group-venue-travel/identity, group-venue-travel/bystander, group-venue-travel/blocked, group-venue-travel/blocked-header, group-venue-travel/resident-only, group-venue-travel/gesture, group-venue-travel/full, group-venue-travel/fills, group-venue-travel/trip-overflow, group-venue-travel/one-seat, group-venue-travel/declined-route
 import assert from "node:assert/strict";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -28,10 +28,16 @@ for (const scenario of [
   "fills",
   "trip-overflow",
   "one-seat",
+  "declined-route",
 ])
   await runCase("group-venue-travel/" + scenario, async () => {
     const group =
-      scenario === "residents" || scenario === "blocked" || scenario === "resident-only" ? "residents" : "player";
+      scenario === "residents" ||
+      scenario === "blocked" ||
+      scenario === "resident-only" ||
+      scenario === "declined-route"
+        ? "residents"
+        : "player";
     const host = await packagedSceneServer({
       configure(world, now) {
         world.spontaneousEvents = false;
@@ -79,6 +85,35 @@ for (const scenario of [
               Object.assign(block, { venueId: scenario === "fills" ? "mill" : "orchard", zoneId: "exterior" });
           }
         }
+        if (scenario === "declined-route") {
+          scene.companyRefusals = [
+            {
+              actorId: "mara",
+              incarnation: world.villagers[0].incarnation!,
+              refusedAt: { exterior: world.venues[0].access!.revision },
+            },
+          ];
+          scene.movementAgreements = [
+            {
+              actorId: "mara",
+              incarnation: world.villagers[0].incarnation!,
+              from: "common",
+              zoneId: "common",
+              following: true,
+              outingVenue: "orchard",
+            },
+          ];
+        }
+        if (scenario === "residents") {
+          scene.movementAgreements = ["mara", "leo"].map((actorId) => ({
+            actorId,
+            incarnation: actorId === "mara" ? world.villagers[0].incarnation! : "superseded",
+            from: "common",
+            zoneId: "common",
+            following: true,
+            outingVenue: "orchard",
+          }));
+        }
         scene.activeIds.push("leo");
         scene.participants.push({ ...scene.participants[0], characterId: "leo", name: "Leo" });
         scene.sceneAttendance!.occupants.push({
@@ -113,6 +148,16 @@ for (const scenario of [
       const mara = option("mara"),
         leo = option("leo");
       assert(mara && leo && mara !== leo);
+      if (scenario === "residents") {
+        assert.deepEqual(menu.tripOnly, [mara]);
+        assert(menu.multiStop[menu.speakers.indexOf("mara")], "a wider outing is still a new choice");
+        assert(format.includes('"actor":"mara","scope":{"venue":"The Orchard"}'));
+        assert(!format.includes('"actor":"leo","scope":{"venue":"The Orchard"}'));
+      }
+      if (scenario === "declined-route") {
+        assert(menu.tripOnly.includes(mara) && !menu.tripOnly.includes(leo));
+        assert.equal(menu.multiStop[menu.speakers.indexOf("mara")], null);
+      }
       if (scenario === "one-seat") {
         const presence: ReturnType<typeof outingPresence> = new Map();
         const exterior = { kind: "venue" as const, id: "orchard", name: "The Orchard", zoneId: "exterior" };
@@ -193,7 +238,17 @@ for (const scenario of [
           url: "/api/villages/rooms",
           payload: { travel: { sourceId: "browser", venueId: "orchard", companions }, expectedSceneRevision: revision },
         });
-      const refused = await travel(before.sceneRevision, ["mara"]);
+      if (scenario === "declined-route") {
+        const companion = before.outingVenues
+          .find((row: { id: string }) => row.id === "orchard")
+          .companions.find((row: { id: string }) => row.id === "mara");
+        assert.equal(
+          companion.available,
+          false,
+          "The saved promise remains but the companion will not take this route.",
+        );
+      }
+      const refused = await travel(before.sceneRevision, [scenario === "residents" ? "leo" : "mara"]);
       assert.equal(refused.statusCode, 409, refused.body);
       assert.equal((await active()).id, "browser");
       const turn = await host.app.inject({

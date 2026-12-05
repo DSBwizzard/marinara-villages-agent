@@ -136,6 +136,7 @@ export type VenueScene = {
   enteredFromZoneId?: string;
   trespass?: { zoneId: string; reason: import("../../../shared/helpers/venue-access.js").TrespassReason };
   actorTrespasses?: import("../rules/scene-trespass.js").ActorTrespass[];
+  companyRefusals?: { actorId: string; incarnation: string; refusedAt: Record<string, number> }[];
   movementAgreements?: import("../rules/scene-trespass.js").MovementAgreement[];
   trespassEncounterKeys?: string[];
   trespassReaction?: import("../rules/scene-trespass.js").TrespassReaction;

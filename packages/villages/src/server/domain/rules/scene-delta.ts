@@ -67,7 +67,7 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
       ];
     }
   }
-  scene.movementAgreements = sceneMovementAgreements(scene, episode.commandReceipts);
+  Object.assign(scene, sceneCompany(scene, episode.commandReceipts));
   if (moves.length) {
     const venue = scene.contactGeneration?.venue ?? findLocation(scene.continuity?.facts, scene.placeId);
     memoryRequire(venue, "accepted movement lost its captured Place");
@@ -95,6 +95,7 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
     scene.activeIds = scene.activeIds.filter((id) => id !== departure.actorId);
     scene.accompanying = scene.accompanying?.filter((row) => row.characterId !== departure.actorId);
     scene.actorTrespasses = scene.actorTrespasses?.filter((row) => row.actorId !== departure.actorId);
+    scene.companyRefusals = scene.companyRefusals?.filter((row) => row.actorId !== departure.actorId);
     scene.movementAgreements = scene.movementAgreements?.filter((row) => row.actorId !== departure.actorId);
     scene.doorwayContacts = scene.doorwayContacts?.filter((row) => row.characterId !== departure.actorId);
   }
@@ -105,6 +106,7 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
     scene.activeIds = scene.activeIds.filter((id) => !leaving.has(id));
     scene.accompanying = scene.accompanying?.filter((row) => !leaving.has(row.characterId));
     scene.actorTrespasses = scene.actorTrespasses?.filter((row) => !leaving.has(row.actorId));
+    scene.companyRefusals = scene.companyRefusals?.filter((row) => !leaving.has(row.actorId));
     scene.movementAgreements = scene.movementAgreements?.filter((row) => !leaving.has(row.actorId));
     scene.doorwayContacts = scene.doorwayContacts?.filter((row) => !leaving.has(row.characterId));
   }
@@ -154,13 +156,36 @@ export function isDoorwayAnswer(line: VenueLine) {
   );
 }
 
-export function sceneMovementAgreements(scene: VenueScene, receipts: AcceptedEpisode["commandReceipts"]) {
+export function sceneCompany(scene: VenueScene, receipts: AcceptedEpisode["commandReceipts"]) {
   let agreements = (scene.movementAgreements ?? []).filter(
     (row) => (row.following || row.from === scene.zoneId) && contactPosition(scene, row.actorId) === scene.zoneId,
   );
+  let refusals = (scene.companyRefusals ?? []).filter((row) => contactPosition(scene, row.actorId) === scene.zoneId);
   for (const decision of receipts
     .flatMap((row) => (row.movementAgreement ? [row.movementAgreement] : []))
     .sort((a, b) => a.segment - b.segment)) {
+    if (!decision.agrees && !decision.following) {
+      agreements = agreements.filter(
+        (row) => row.actorId !== decision.actorId || row.following || row.zoneId !== decision.zoneId,
+      );
+      if (decision.from === scene.zoneId && contactPosition(scene, decision.actorId) === decision.from) {
+        const prior = refusals.find(
+          (row) => row.actorId === decision.actorId && row.incarnation === decision.incarnation,
+        );
+        refusals = [
+          ...refusals.filter((row) => row.actorId !== decision.actorId),
+          {
+            actorId: decision.actorId,
+            incarnation: decision.incarnation,
+            refusedAt: {
+              ...prior?.refusedAt,
+              [decision.zoneId]: decision.refusedAtAccessRevision ?? Number.MAX_SAFE_INTEGER,
+            },
+          },
+        ];
+      }
+      continue;
+    }
     agreements = agreements.filter(
       (row) => row.actorId !== decision.actorId || (decision.agrees && !!row.following !== !!decision.following),
     );
@@ -173,5 +198,5 @@ export function sceneMovementAgreements(scene: VenueScene, receipts: AcceptedEpi
       agreements.push(agreement);
     }
   }
-  return agreements;
+  return { movementAgreements: agreements, companyRefusals: refusals.length ? refusals : undefined };
 }

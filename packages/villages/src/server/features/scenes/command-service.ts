@@ -589,6 +589,10 @@ export function createSceneCommands({
         (row) => !party.moves.some((member) => member.actorId === row.actorId),
       );
       state.actorTrespasses.push(...party.moves.flatMap((member) => (member.trespass ? [member.trespass] : [])));
+      state.companyRefusals = state.companyRefusals?.filter((row) => contactPosition(state, row.actorId) === zone.id);
+      for (const row of state.companyRefusals ?? []) {
+        if (Object.hasOwn(row.refusedAt, zone.id)) row.refusedAt[zone.id] = liveVenue.access!.revision;
+      }
       state.movementAgreements = (state.movementAgreements ?? []).filter((row) =>
         row.following ? contactPosition(state, row.actorId) === zone.id : row.from === zone.id,
       );

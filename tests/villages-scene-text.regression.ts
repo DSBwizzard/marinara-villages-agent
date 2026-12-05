@@ -227,6 +227,11 @@ await runCase("scene-text/inline-aside", () => {
   for (const option of ["grant-entry 3", "grant-entry 3 escort", "follow 1", "follow 1 gesture"]) {
     assert.deepEqual(currentDecision(`[reserved] [${option}]: My answer.`), currentDecision(`[${option}]: My answer.`));
   }
+  for (const option of ["grant-entry 3", "follow 1"]) {
+    const spoken = currentDecision(`[${option}] [whisper player]: My answer.`);
+    assert(spoken.value);
+    assert.deepEqual(currentDecision(`[reserved] [${option}] [whisper player]: My answer.`), spoken);
+  }
   for (const invalid of [
     "[outgoing] [grant-entry 3]",
     "[unknown] [follow 1]",
@@ -234,6 +239,8 @@ await runCase("scene-text/inline-aside", () => {
     "[reserved] [grant-entry 1]",
     "[reserved] [follow 99]",
     "[reserved] [follow 1] [whisper outgoing]",
+    "[reserved] [follow 1 gesture] [whisper player]",
+    "[reserved] [follow 1] [follow 1]",
     "[reserved] [grant-entry 3 gesture]",
   ])
     assert.equal(currentDecision(invalid + ": My answer.").value, null, invalid);

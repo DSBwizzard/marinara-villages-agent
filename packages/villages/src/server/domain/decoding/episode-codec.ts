@@ -108,6 +108,7 @@ const episode = z
                 from: id,
                 zoneId: id,
                 agrees: z.boolean(),
+                refusedAtAccessRevision: z.number().int().nonnegative().safe().optional(),
                 segment: z.number().int().min(0).max(23),
                 trespass: z.literal(true).optional(),
                 following: z.literal(true).optional(),

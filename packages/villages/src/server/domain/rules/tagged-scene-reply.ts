@@ -28,7 +28,7 @@ export const TAGGED_SCENE_FORMAT = [
   "Use the turn's supplied narration and speech headers. When the turn requires an entrance viewpoint, scope each visible part to the scene, present actors or its crossing. Elsewhere, use Narration: or a plain paragraph to open, continue visible narration or follow local ordinary speech. Use the header to restart after private records, impressions, asides, decisions, whispers or distant voices. Label any part you need to cite; number only labeled parts. A unique displayed speaker name also works in brackets. Omit code fences.",
   "Write as much or as little as the moment calls for. Each part is either the named speaker’s actual words or visible narration, in any order. Use a speaker header for audible words. A speaker’s body is a JSON object with a single words field containing only what a listener could transcribe. Use narration for everything a witness would have to see. Quotation marks inside words belong to the speaker. To read several parts in one beat, put [beat] on a line before them. The next [beat] starts another. A single part needs no marker. Write narration in ordinary type, with italics for emphasis.",
   "For a whisper add [whisper recipient-id] before the colon, substituting the actual recipient. Use [shout] for a shout. For a floating aside, group it with its main utterance using [beat] and give it a separate speaker header with [aside].",
-  "Use a decision's dedicated speech header when supplied. That single line speaks and records the decision. For other lasting proposals use [keep]: {…} or [command]: {…}. These lines are private. Mark dependent speech with ! immediately inside its opening bracket, or use Narration!: for dependent narration, directly before the proposal.",
+  "Write each utterance once. When it makes a listed decision, attach the choice to that speaker’s header. The same words are heard and recorded as the decision. For other lasting proposals use [keep]: {…} or [command]: {…}. These lines are private. Mark dependent speech with ! immediately inside its opening bracket, or use Narration!: for dependent narration, directly before the proposal.",
   "The preceding beat anchors a proposal and supplies its default evidence. When a keep depends on a different event, give its source explicitly.",
   "Do not repeat an outcome in other prose. Player movement and Village time come from the game. Show what people attempt and how they react.",
 ].join("\n");
@@ -487,7 +487,6 @@ export function decodeTaggedSceneReply(
         const authorId = speakers.has(author) ? author : resolveAlias(author)?.id;
         if (
           !choice ||
-          tags.length !== 1 ||
           author === "player" ||
           reservedControl(author) ||
           !authorId ||
@@ -496,8 +495,10 @@ export function decodeTaggedSceneReply(
           (markedAuthor && numbered[3]?.toLowerCase() === "gesture")
         )
           return { value: null, issue: "invalid_action_option" };
+        // The actor and the numbered choice identify the same speaker. Preserve their delivery and its audience.
         taggedHeader[2] = decision;
-        taggedHeader[3] = "";
+        tags.splice(tags.indexOf(decision), 1);
+        taggedHeader[3] = tags.map((tag) => "[" + tag + "]").join(" ");
       }
     }
     if (authoredDecisions && taggedHeader?.[2]?.toLowerCase() === "command" && !taggedHeader[3]) {
