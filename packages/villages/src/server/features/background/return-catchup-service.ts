@@ -5,6 +5,7 @@ import { settleMissedInvitedVisit } from "../../domain/rules/visitors.js";
 import { returnCaptureRevision } from "../../domain/rules/return-capture-revision.js";
 import { captureReturnContext, departureContinuityAvailable } from "../../domain/rules/return-catchup-capture.js";
 import { ReturnOpportunityUnavailable, returnCatchupSubject } from "../../domain/rules/return-catchup-authority.js";
+import { catchupOutputLimitRetry } from "../../domain/rules/work-recovery.js";
 import {
   appendReturnRelationshipRefresh,
   discoverReturnBatch,
@@ -406,7 +407,11 @@ export function createReturnCatchup(ports: Ports) {
         advancing = false;
       });
   }
-  async function retry(batchId: string, actionId: string): Promise<void> {
+  async function retry(
+    batchId: string,
+    actionId: string,
+    expected?: { instanceId: string; attempt: number },
+  ): Promise<void> {
     if (advancing) throw conflict("Catch-up is updating. Try again in a moment.");
     advancing = true;
     try {
@@ -422,6 +427,11 @@ export function createReturnCatchup(ports: Ports) {
       const kind = opportunity?.kind === "world" ? "world-development" : "resident-planning";
       const subjectId = returnCatchupSubject(batch.id, record.opportunityId);
       const job = await ports.job(kind, subjectId);
+      if (expected) {
+        const current = catchupOutputLimitRetry(job);
+        if (!current || current.instanceId !== expected.instanceId || current.attempt !== expected.attempt)
+          throw conflict("The catch-up attempt changed. Refresh its status.");
+      }
       await update(batch.id, (world) => {
         world.returnCatchup!.batch!.status = "running";
         const row = world.returnCatchup!.batch!.records!.find((row) => row.opportunityId === record.opportunityId)!;

@@ -1244,7 +1244,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     try {
       checkCurrent(job, await readForJob(job));
       if (!job.hasResult) {
-        const result = await backgroundCalls.run(complete, () => handlers.get(job!.kind)!.generate(job!.input));
+        const retry = job.retrying ? { previousFailure: job.attemptHistory?.at(-1)?.failure } : undefined;
+        const result = await backgroundCalls.run(complete, () => handlers.get(job!.kind)!.generate(job!.input, retry));
         if (stopped || owner !== runOwner) throw new Paused("Background generation stopped.");
         stage = "storage";
         job = await updateJob((current) => ({ ...current!, result, hasResult: true }));
@@ -1513,6 +1514,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           savedPrior = await adoptLateResponses(id, savedPrior, documents);
           recovered = recoverSavedResult(savedPrior);
         }
+        if (!recovered && savedPrior.failure)
+          await handlers.get(savedPrior.kind)?.beforeRetry?.(refreshedInput ?? savedPrior.input, savedPrior.failure);
       }
     }
     // Apply a saved partial response before discarding its bad rows. A lost effect

@@ -59,7 +59,7 @@ import { venueResidentIds } from "../../domain/rules/venue-model.js";
 import { fitVenueWritingMessages, venueCardProfile } from "../../domain/rules/venue-writing.js";
 import { deriveVillageMoment } from "../../domain/rules/village-clock.js";
 import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
-import { completionFailure, WorkFailureError } from "../../domain/rules/work-failure.js";
+import { completionFailure, type WorkFailure, WorkFailureError } from "../../domain/rules/work-failure.js";
 
 export type ResidentPlanningPorts = {
   activeVenueSession: () => Promise<import("../../domain/models/scene-model.js").VenueScene | null>;
@@ -471,6 +471,36 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       input,
     });
   }
+  async function fitPlanningRequest(input: ResidentPlanningInput, previousFailure?: WorkFailure) {
+    const relationship = input.context.narration.opportunity.kind === "relationship",
+      model = await ports.villagesLanguageModels().resolveForRequest({
+        connectionId: await ports.villagesConnectionIdFor(relationship ? "narration" : "system"),
+      }),
+      messages = buildResidentPlanningMessages(input.context),
+      limitedReply = input.catchup && previousFailure?.cause === "output_limit" ? previousFailure : undefined,
+      output = limitedReply ? 8192 : 4096,
+      requested = Math.min(model.maxOutputTokens ?? output, output),
+      fitted = fitVenueWritingMessages(
+        model,
+        [{ text: String(messages[0].content) }],
+        String(messages[1].content),
+        requested,
+        relationship ? "Narration" : "System",
+      ),
+      maxTokens = Math.min(requested, fitted.maxTokens ?? requested);
+    if (
+      limitedReply &&
+      maxTokens <=
+        (limitedReply.requestedOutputTokens ?? limitedReply.responseDiagnostics?.requestedOutputTokens ?? 4096)
+    )
+      throw new WorkFailureError({
+        cause: "insufficient_budget",
+        stage: "resident-planning",
+        message: "The configured connection needs a higher output limit to retry catch-up.",
+        requestedOutputTokens: maxTokens,
+      });
+    return { model, messages: fitted.messages, maxTokens };
+  }
   const handler: Handler = {
     authority: "raw",
     reserve(state, raw) {
@@ -480,7 +510,12 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         "automatic activity opportunity was already used",
       );
     },
-    async generate(raw) {
+    async beforeRetry(raw, failure) {
+      if (failure.cause !== "output_limit") return;
+      const input = readResidentPlanningInput(raw);
+      if (input.catchup) await fitPlanningRequest(input, failure);
+    },
+    async generate(raw, retry) {
       const input = readResidentPlanningInput(raw),
         state = await ports.readVillageState({ memories: true }),
         relationship = input.context.narration.opportunity.kind === "relationship";
@@ -492,19 +527,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const overlapsScene = !relationship && input.context.narration.actors.some((actor) => conflicts.has(actor.id));
       if (input.catchup && overlapsScene) throw new ReturnOpportunityUnavailable("The resident entered a live Scene.");
       memoryRequire(!overlapsScene, "resident entered a live Scene");
-      const model = await ports.villagesLanguageModels().resolveForRequest({
-          connectionId: await ports.villagesConnectionIdFor(relationship ? "narration" : "system"),
-        }),
-        messages = buildResidentPlanningMessages(input.context),
-        output = 4096,
-        fitted = fitVenueWritingMessages(
-          model,
-          [{ text: String(messages[0].content) }],
-          String(messages[1].content),
-          Math.min(model.maxOutputTokens ?? output, output),
-          relationship ? "Narration" : "System",
-        ),
-        completion = await ports.completeWithRoom(model, fitted.messages, fitted.maxTokens ?? output, {
+      const { model, messages, maxTokens } = await fitPlanningRequest(input, retry?.previousFailure),
+        completion = await ports.completeWithRoom(model, messages, maxTokens, {
           responseFormat: { type: "json_object" },
           checkpointId: "resident-planning:gm:" + input.context.narration.opportunity.id,
           beforeBackgroundDispatch: async () => {
@@ -527,14 +551,14 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           temperature: 0.85,
         }),
         payload = extractModelJsonObject(completion),
-        failure = completionFailure(completion, "resident-planning", fitted.maxTokens ?? output);
+        failure = completionFailure(completion, "resident-planning", maxTokens);
       if (!payload || failure)
         throw new WorkFailureError({
           ...failure,
           cause: failure?.cause ?? "invalid_json",
           stage: "resident-planning",
           message: failure?.message ?? "Resident activity returned no usable result. Retry unfinished work explicitly.",
-          responseDiagnostics: responseDiagnostics(model, completion, fitted.maxTokens ?? output, payload),
+          responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),
         });
       try {
         return {
@@ -546,7 +570,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           cause: "missing_result",
           stage: "resident-planning",
           message: String(error).slice(0, 2000),
-          responseDiagnostics: responseDiagnostics(model, completion, fitted.maxTokens ?? output, payload),
+          responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),
         });
       }
     },

@@ -108,8 +108,29 @@ export function backgroundRecoveryState(value: unknown): WorkRecoveryState {
   });
 }
 
+export function catchupOutputLimitRetry(job: Job | null): { instanceId: string; attempt: number } | undefined {
+  if (job?.kind !== "resident-planning" || job.status !== "failed" || job.failure?.cause !== "output_limit") return;
+  const step = job.failedStep == null ? undefined : job.steps[job.failedStep];
+  if (
+    step?.status === "completed" &&
+    step.timing?.outcome === "complete" &&
+    step.responseRef &&
+    job.usageComplete &&
+    !job.hasResult &&
+    !job.partialResult &&
+    !job.replacement
+  )
+    return { instanceId: job.instanceId, attempt: job.attempt };
+}
+
 export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
   const failed = job.failedStep === null ? undefined : job.steps[job.failedStep];
+  const outputLimitRetry =
+    job.kind === "resident-planning" &&
+    job.retrying &&
+    job.attemptHistory?.at(-1)?.failure?.cause === "output_limit" &&
+    record(job.input) &&
+    record(job.input.catchup);
   return (
     job.kind !== "personal-mail" &&
     job.kind !== "weekly-agenda" &&
@@ -119,6 +140,7 @@ export function canAutomaticallyRetryBackgroundJob(job: Job): boolean {
       (typeof job.input.weekActionId === "string" || record(job.input.weekPlan))
     ) &&
     job.status === "failed" &&
+    !outputLimitRetry &&
     !job.automaticRetryUsed &&
     !job.connectionPaused &&
     !job.replacement &&

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Job } from "../../domain/models/background-model.js";
 import { supportWorkDiagnostic, type WorkFailure } from "../../domain/rules/work-failure.js";
-import { backgroundRecoveryState } from "../../domain/rules/work-recovery.js";
+import { backgroundRecoveryState, catchupOutputLimitRetry } from "../../domain/rules/work-recovery.js";
 import { randomUUID } from "node:crypto";
 import { fail } from "../../adapters/http/route-support.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
@@ -52,7 +52,9 @@ function catchupFailureMessage(cause: WorkFailure["cause"] | undefined, agenda =
     case "duplicate_result":
       return `The ${source} returned a duplicate result.`;
     case "insufficient_budget":
-      return agenda ? "The System connection needs more room for the character card and its Agenda." : undefined;
+      return agenda
+        ? "The System connection needs more room for the character card and its Agenda."
+        : "The configured connection needs a higher output limit to retry catch-up.";
   }
 }
 
@@ -227,6 +229,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
             : undefined))
         : undefined;
     const issue = batch.status === "failed" ? (current ? (job ? "generation" : "preparation") : "review") : null;
+    const retryOutputLimit = issue === "generation" ? catchupOutputLimitRetry(job) : undefined;
     return {
       ...counts,
       status: batch.status,
@@ -241,6 +244,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
                 ? (supportWorkDiagnostic(job?.failure) ?? { code: "WORK_FAILED" })
                 : { code: issue === "preparation" ? "WORK_PREPARATION_FAILED" : "WORLD_ACTION_BLOCKED" },
             ...(job && backgroundRecoveryState(job) === "recoverable" ? { savedWork: true as const } : {}),
+            ...(retryOutputLimit ? { retryOutputLimit } : {}),
           }
         : {}),
     };
@@ -299,16 +303,24 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       return fail(reply, error, "inspecting Village catch-up");
     }
   });
-  app.post<{ Body: { batchId?: unknown; actionId?: unknown } }>("/background/catchup/retry", async (request, reply) => {
-    try {
-      if (typeof request.body?.batchId !== "string" || typeof request.body.actionId !== "string")
-        throw badRequest("Choose catch-up work to retry.");
-      await retryReturnCatchup(request.body.batchId, request.body.actionId);
-      return { batch: await returnView() };
-    } catch (error) {
-      return fail(reply, error, "retrying Village catch-up");
-    }
-  });
+  app.post<{ Body: { batchId?: unknown; actionId?: unknown; instanceId?: unknown; attempt?: unknown } }>(
+    "/background/catchup/retry",
+    async (request, reply) => {
+      try {
+        if (typeof request.body?.batchId !== "string" || typeof request.body.actionId !== "string")
+          throw badRequest("Choose catch-up work to retry.");
+        const { instanceId, attempt } = request.body;
+        if (instanceId !== undefined || attempt !== undefined) {
+          if (typeof instanceId !== "string" || typeof attempt !== "number" || !Number.isSafeInteger(attempt))
+            throw badRequest("Choose the saved catch-up attempt to retry.");
+          await retryReturnCatchup(request.body.batchId, request.body.actionId, { instanceId, attempt });
+        } else await retryReturnCatchup(request.body.batchId, request.body.actionId);
+        return { batch: await returnView() };
+      } catch (error) {
+        return fail(reply, error, "retrying Village catch-up");
+      }
+    },
+  );
   app.post("/background/catchup/agendas", async (_request, reply) => {
     try {
       const view = await agendaView();

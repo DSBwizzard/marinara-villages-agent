@@ -114,6 +114,16 @@ await withBrowser(browser, async () => {
         value = { agenda };
       } else if (path.endsWith("/background/catchup/retry") || path.endsWith("/background/retry")) {
         retryWrites++;
+        if (path.endsWith("/background/catchup/retry") && batch?.retryOutputLimit) {
+          const { batchId, actionId, instanceId, attempt } = route.request().postDataJSON();
+          assert.equal(batchId, batch.id);
+          assert.equal(instanceId, batch.retryOutputLimit.instanceId);
+          assert.equal(attempt, batch.retryOutputLimit.attempt);
+          assert.match(actionId, /^[a-zA-Z0-9-]+$/);
+          batch = { id: batchId, status: "running", completed: 0, total: 1 };
+          await fulfill(route, { status: 200, json: { batch } });
+          return;
+        }
         await fulfill(route, { status: 409, json: { error: "No retry expected." } });
         return;
       } else if (path.endsWith("/background/catchup")) value = { batch, agenda };
@@ -281,6 +291,20 @@ await withBrowser(browser, async () => {
       await expect(sceneView.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
     }
 
+    batch = {
+      id: "limited-output",
+      status: "failed",
+      completed: 0,
+      total: 1,
+      issue: "generation",
+      failureMessage: "The model’s reply was cut short.",
+      retryOutputLimit: { instanceId: "retry-instance", attempt: 1 },
+    };
+    await expect(chip).toHaveAccessibleName("Catch-up blocked", { timeout: 8000 });
+    if ((await chip.getAttribute("aria-expanded")) !== "true") await chip.click();
+    await expect(details).toContainText("Retry uses a new model request.");
+    await details.getByRole("button", { name: "Retry catch-up", exact: true }).click();
+    await expect(chip).toHaveAccessibleName("Catching up…");
     batch = null;
     agenda = { expired: false, completed: 1, total: 2 };
     await expect(chip).toHaveAccessibleName("Preparing Agendas", { timeout: 8000 });
@@ -288,7 +312,7 @@ await withBrowser(browser, async () => {
     await expect(details).toContainText("Preparing next week’s Agendas");
     agenda = null;
     await expect(chip).toHaveCount(0, { timeout: 8000 });
-    assert.equal(retryWrites, 0);
+    assert.equal(retryWrites, 1);
     await page.close();
   }
 });
