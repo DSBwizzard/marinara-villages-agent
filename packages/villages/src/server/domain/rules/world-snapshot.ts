@@ -64,6 +64,7 @@ import { resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { deriveVillageMoment } from "./village-clock.js";
 import { villagerPlaceView } from "./village-projections.js";
 import { nextVisitorTransition } from "./visitors.js";
+import { knownBedrooms } from "./bedroom-knowledge.js";
 
 export function projectVillager(
   villager: VillageCardCharacter,
@@ -188,6 +189,7 @@ export function villageSettings(
   now = new Date(),
   liveSceneWorld?: VillageState,
 ): VillageSettingsView {
+  const bedrooms = knownBedrooms(village);
   return {
     foundingLore: [
       ...village.villagers.flatMap((resident) =>
@@ -462,7 +464,9 @@ export function villageSettings(
           ? structuredClone(venue.destinations ?? {})
           : {
               ...Object.fromEntries(
-                Object.entries(venue.knownSleepDestinations ?? {}).map(([id, sleep]) => [id, { sleep }]),
+                [...bedrooms]
+                  .filter(([, room]) => room.venueId === venue.id)
+                  .map(([id, room]) => [id, { sleep: room.zoneId }]),
               ),
               ...(venue.destinations?.player ? { player: venue.destinations.player } : {}),
             },

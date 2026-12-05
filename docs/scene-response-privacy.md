@@ -6,6 +6,8 @@ Historical playback contains complete main/aside moments with the exact saved pu
 
 Scene history and playback show the exact original player submission to anyone with access to the Engine instance, including private thoughts. Each displayed input row uses `kind: input`, `role: user`, an `inputOf` reference and an empty resident audience. The accepted Episode stores the original input separately as private GM chronology. Resident views receive only grounded excerpts they actually perceived. Input rows never become Episode segments or character speech evidence.
 
+Player-facing narrator impressions stay in playback. Later Scene requests omit them, including the GM-only history projection. A separately recorded desire or perspective belongs to its character. The character’s own private evidence can support that feeling. Observers need their own evidence for anything they remember about the exchange.
+
 Projection performs no model request and changes no saved authority. Provider-free tests exercise the actual route boundary and native page/query services, including hidden contents, arbitrary private fields, complete moments, interrupted publication and cleanup races. Packaged Engine verification remains separate from these tests.
 
 ## Narrated sounds

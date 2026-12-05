@@ -1,4 +1,6 @@
-import { currentSceneProposal } from "./scene-pending-proposals.js";
+import { bedroomChoices } from "./bedroom-knowledge.js";
+import { workTermsKey } from "./arrangement-terms.js";
+import { allowsProposalAnswer, currentSceneProposal } from "./scene-pending-proposals.js";
 import { encounterBeats } from "../models/scene-model.js";
 import type { ContinuityWrite } from "../models/continuity-model.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
@@ -251,6 +253,41 @@ export function acceptNarrationContinuity(
     ],
     native: Object.fromEntries(Object.entries(native.receipts).map(([id, receipt]) => ["native:" + id, receipt])),
   };
+  const disclosures: NonNullable<AcceptedEpisode["bedroomDisclosures"]> = [];
+  for (const [index, part] of reply.segments.entries()) {
+    if (part.kind !== "dialogue" || !part.shareBedroom) continue;
+    const line = source.lines[index];
+    const captured = readset.bedroomChoices?.find((choice) => choice.actor === part.speakerId);
+    const [live] = bedroomChoices(state, [part.speakerId]);
+    if (
+      !live ||
+      !captured ||
+      memoryHash(live) !== memoryHash(captured) ||
+      !source.actors.some((actor) => actor.id === part.speakerId && actor.incarnation === captured.incarnation) ||
+      !line.heardBy.includes("player") ||
+      line.contactHidden ||
+      line.soundOnly?.player ||
+      line.kind === "side" ||
+      part.requires.length ||
+      (line.targetId && line.targetId !== "player")
+    )
+      return {
+        held: true as const,
+        rejected: [
+          { id: "bedroom-disclosure", reason: "The player must hear the resident disclose their current bedroom." },
+        ],
+        acceptedIds: [],
+        usableIds: [],
+        episode: undefined,
+      };
+    disclosures.push({
+      lineId: line.id,
+      venueId: live.venueId,
+      zoneId: live.zoneId,
+      ...(live.homeRevision ? { homeRevision: live.homeRevision } : {}),
+    });
+  }
+  const discussions: NonNullable<AcceptedEpisode["arrangementDiscussions"]> = [];
   const proposalAnswers = raw.proposalAnswers;
   if (readset.pendingProposals?.length) {
     const valid =
@@ -261,9 +298,24 @@ export function acceptNarrationContinuity(
         const index = reply.segments.findIndex((s) => s.id === beat);
         const segment = reply.segments[index],
           line = source.lines[index];
+        if (answer === "present" && line) {
+          if (proposal?.kind === "work") {
+            const offer = readset.access
+              .find((v) => v.venueId === proposal.venue)
+              ?.authorities.find((a) => a.actorId === proposal.actor)
+              ?.workOffers.find((o) => o.id === proposal.id);
+            if (offer)
+              discussions.push({ requestId: offer.id, termsKey: workTermsKey(proposal.venue, offer), lineId: line.id });
+          } else if (proposal?.kind === "housing") {
+            const move = readset.residence.requests.find(
+              (m) => m.person === proposal.person && m.venue === proposal.venue,
+            );
+            if (move) discussions.push({ requestId: move.requestId, termsKey: move.scope, lineId: line.id });
+          }
+        }
         return (
           proposal &&
-          ["agree", "decline", "question", "defer"].includes(String(answer)) &&
+          allowsProposalAnswer(proposal, String(answer)) &&
           segment?.kind === "dialogue" &&
           segment.speakerId === proposal.actor &&
           !line.contactHidden &&
@@ -708,6 +760,7 @@ export function acceptNarrationContinuity(
         readset.recognizeDirectOfferSpeech,
         readset.explicitSceneEvidence,
         readset.decisionBeats,
+        readset.writerBeats,
       );
       const write = keep.write;
       const owner = write.owner;
@@ -870,12 +923,19 @@ export function acceptNarrationContinuity(
     const room = admission.room!,
       roomKey = continuityHolderKey(room),
       unit = native.sources[effect.id][0].unitId;
+    const repairEntries = new Set(repair.repairEntries!);
     const repaired = new Set(
-      effect.requires.flatMap((id) => {
+      [...(readset.writerBeats ? prepared.keys() : effect.requires)].flatMap((id) => {
         const keep = prepared.get(id),
           write = keep?.write,
           target = write?.target;
-        if (!write || !target || !write.holders.some((holder) => continuityHolderKey(holder) === roomKey)) return [];
+        if (
+          !write ||
+          !target ||
+          !repairEntries.has(target.id) ||
+          !write.holders.some((holder) => continuityHolderKey(holder) === roomKey)
+        )
+          return [];
         const head = state.continuity.records.find((row) => row.id === target.id)?.heads[roomKey];
         const before = state.continuity.versions.find((row) => row.id === head?.versionId);
         if (
@@ -894,6 +954,7 @@ export function acceptNarrationContinuity(
           )
         )
           return [];
+        if (readset.writerBeats && !effect.requires.includes(id)) effect.requires.push(id);
         return [target.id];
       }),
     );
@@ -1232,7 +1293,10 @@ export function acceptNarrationContinuity(
       const part = reply.segments[index];
       if (line.kind !== "narration" || part.kind !== "narration" || line.contactHidden) continue;
       if (line.narratorOnly) continue;
-      const visible = readset.witnessedSceneNarration && !part.sound && !part.requires?.length && !line.presenceChange;
+      const grounded =
+        !part.requires?.length ||
+        (readset.writerBeats && part.requires.every((id) => selection.acceptedIds.includes(id)));
+      const visible = readset.witnessedSceneNarration && !part.sound && grounded && !line.presenceChange;
       if (!line.performedBy && !visible && !(readset.orderedSceneBeats === 2 && part.afterSpeech)) continue;
       const segment = part.id;
       const seen = bindNarrationSource({ segment, perceive: { kind: "seen" } }, source);
@@ -1314,6 +1378,28 @@ export function acceptNarrationContinuity(
       .filter((id) => native.receipts[id])
       .map((id) => ["native:" + native.receipts[id].id, (native.sources[id] ?? []).map(continuitySourceUnit)]),
   );
+  // Only an accepted creation or an explicit re-presentation can introduce exact terms.
+  for (const key of selection.acceptedIds) {
+    const receipt = native.receipts[key];
+    if (!receipt?.witnesses.includes("player") || (receipt.kind !== "access" && receipt.kind !== "residence")) continue;
+    const venue = receipt.kind === "access" ? state.venues.find((v) => v.id === receipt.targetId) : undefined;
+    const work = venue?.access?.workOffers?.find((row) => row.id === receipt.id);
+    const home =
+      receipt.kind === "residence"
+        ? state.residences.find((m) => m.agreement?.requestId === receipt.id)?.agreement
+        : undefined;
+    const termsKey = work && venue ? workTermsKey(venue.id, work) : home?.scope;
+    if (!termsKey) continue;
+    for (const proof of native.sources[key] ?? []) {
+      if (
+        proof.kind === "speech" &&
+        proof.actorId !== "player" &&
+        proof.perceptions.some((p) => p.actorId === "player" && p.channel === "words") &&
+        !discussions.some((d) => d.requestId === receipt.id && d.lineId === proof.unitId)
+      )
+        discussions.push({ requestId: receipt.id, termsKey, lineId: proof.unitId });
+    }
+  }
   const episode: AcceptedEpisode = {
     format: 1,
     id: source.episodeId,
@@ -1338,6 +1424,8 @@ export function acceptNarrationContinuity(
         actor.id === "player" ? source.scene.zoneId! : contactPosition(source.scene, actor.id) || source.scene.zoneId!,
     })),
     segments: source.lines,
+    ...(disclosures.length ? { bedroomDisclosures: disclosures } : {}),
+    ...(discussions.length ? { arrangementDiscussions: discussions } : {}),
     grounding: [...grounding.values()],
     continuityVersionIds: versions.map((row) => row.id),
     offered: [

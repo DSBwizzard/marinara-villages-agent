@@ -1,5 +1,3 @@
-import type { HousingRequestsPagePorts } from "../features/venues/page-contracts.js";
-
 import type { ScenesState } from "../features/scenes/useScenesState.js";
 
 import type { useNavigationGoHome } from "./navigation-controller.js";
@@ -35,15 +33,11 @@ export type MenuScreenController = {
   readonly dropPlaceImage: import("../shared/ZoneImageControls.js").ZoneArtworkCommands["dropPlaceImage"];
   readonly placeBusyId: import("../shared/ZoneImageControls.js").ZoneArtworkCommands["placeBusyId"];
   readonly repairController: import("../features/repair/useRepairController.js").RepairController;
-  readonly housingVenueId: string;
-  readonly setHousingVenueId: (id: string) => void;
   readonly retryWork?: (job: import("../../shared/contracts/village.js").BackgroundWork) => Promise<void>;
   readonly writing: ReturnType<typeof import("../features/settings/WritingSettings.js").useVillageWriting>;
   readonly connections: ReturnType<typeof import("../features/settings/AgentConnections.js").useAgentConnections>;
   readonly busy: boolean;
   readonly debugDiscardEnabled: ScenesState["debugDiscardEnabled"];
-  readonly completeResidenceMove: HousingRequestsPagePorts["completeResidenceMove"];
-  readonly decideResidenceMove: HousingRequestsPagePorts["decideResidenceMove"];
   readonly error: string;
   readonly goHome: ReturnType<typeof useNavigationGoHome>;
   readonly loreTokenBudgetDraft: SettingsState["loreTokenBudgetDraft"];

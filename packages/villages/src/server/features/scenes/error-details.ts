@@ -26,7 +26,12 @@ import { badGateway } from "../../domain/rules/errors.js";
 import { SCENE_EXPRESSION_REJECTION } from "../../domain/rules/sprite-expressions.js";
 import { sceneFailureMetadata, type WorkFailure } from "../../domain/rules/work-failure.js";
 
+import { UNSUPPLIED_ACCESS_ZONE } from "../../domain/rules/narration-access.js";
+import { UNRESTRICTED_ENTRANCE } from "../../domain/rules/venue-access.js";
+
 const ruleChecks = new Map([
+  [UNSUPPLIED_ACCESS_ZONE, { code: "access_zone_not_offered", path: ["zone"] }],
+  [UNRESTRICTED_ENTRANCE, { code: "entrance_must_stay_open", path: ["zone"] }],
   ["separate Room entries need distinct witnessed outcomes", { code: "room_outcome_unverified", path: ["source"] }],
   [SCENE_EXPRESSION_REJECTION, { code: "invalid_sprite_cue", path: [] }],
   [

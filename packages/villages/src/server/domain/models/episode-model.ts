@@ -28,6 +28,9 @@ export type AcceptedEpisode = {
   inputForReplyOnly?: true;
   actors: { id: string; incarnation: string; zoneId: string }[];
   segments: VenueLine[];
+  /** Exact bedroom the speaker chose to disclose on a witnessed line. */
+  bedroomDisclosures?: { lineId: string; venueId: string; zoneId: string; homeRevision?: string }[];
+  arrangementDiscussions?: { requestId: string; termsKey: string; lineId: string }[];
   grounding: ContinuityEvidence[];
   continuityVersionIds: string[];
   rejectedEffects?: { id: string; reason: string }[];
@@ -62,7 +65,11 @@ export type AcceptedEpisode = {
     witnesses: string[];
     observedBy?: string[];
     endedContacts?: string[];
-    movementAgreement?: import("../rules/scene-trespass.js").MovementAgreement & { agrees: boolean; segment: number };
+    movementAgreement?: import("../rules/scene-trespass.js").MovementAgreement & {
+      agrees: boolean;
+      segment: number;
+      refusedAtAccessRevision?: number;
+    };
     outing?: { actors: string[]; from: string; fromZone: string; venueId: string };
     movement?: {
       actorId: string;

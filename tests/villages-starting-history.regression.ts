@@ -693,10 +693,19 @@ await runCase("starting-history/played-status", async () => {
       assert.equal(entries.length, 1, "The Scene receives one copy of the shared status.");
       const [entry] = entries;
       assert.deepEqual(entry.holders.map((holder: { for: string }) => holder.for).sort(), ["mara", "player"]);
-      return (
-        `[!mara]: ${JSON.stringify({ words: changed })}\n[keep]: ` +
-        JSON.stringify({ for: ["mara", "player"], replace: entry.id, text: changed, class: "information" })
-      );
+      return JSON.stringify({
+        beats: [
+          {
+            who: "mara",
+            parts: [
+              {
+                words: changed,
+                keep: { for: ["mara", "player"], replace: entry.id, text: changed, class: "information" },
+              },
+            ],
+          },
+        ],
+      });
     });
     assert(first.prompt.includes(trade));
     assert(!first.prompt.includes(marriage) && !first.prompt.includes("est mariée"));
@@ -720,7 +729,9 @@ await runCase("starting-history/played-status", async () => {
           (row) => row.version.text === friends,
         ),
       );
-      const scene = await prepare(state, () => '[mara]: {"words":"Hello."}');
+      const scene = await prepare(state, () =>
+        JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Hello." }] }] }),
+      );
       assert(scene.prompt.includes(changed) && scene.prompt.includes(friends) && scene.prompt.includes(trade));
       assert(!scene.prompt.includes("est mariée") && !scene.prompt.includes(visitorBelief));
       assert(!readEntries(scene.prompt).some((row) => row.text === oldStatus));

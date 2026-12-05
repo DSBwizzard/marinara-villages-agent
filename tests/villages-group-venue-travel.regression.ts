@@ -1,4 +1,4 @@
-// Test cases: group-venue-travel/player, group-venue-travel/residents, group-venue-travel/recovery, group-venue-travel/identity, group-venue-travel/bystander, group-venue-travel/blocked, group-venue-travel/blocked-header, group-venue-travel/resident-only, group-venue-travel/gesture, group-venue-travel/full, group-venue-travel/fills, group-venue-travel/trip-overflow, group-venue-travel/one-seat
+// Test cases: group-venue-travel/player, group-venue-travel/residents, group-venue-travel/recovery, group-venue-travel/identity, group-venue-travel/bystander, group-venue-travel/blocked, group-venue-travel/blocked-header, group-venue-travel/resident-only, group-venue-travel/gesture, group-venue-travel/full, group-venue-travel/fills, group-venue-travel/trip-overflow, group-venue-travel/one-seat, group-venue-travel/declined-route
 import assert from "node:assert/strict";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -28,10 +28,16 @@ for (const scenario of [
   "fills",
   "trip-overflow",
   "one-seat",
+  "declined-route",
 ])
   await runCase("group-venue-travel/" + scenario, async () => {
     const group =
-      scenario === "residents" || scenario === "blocked" || scenario === "resident-only" ? "residents" : "player";
+      scenario === "residents" ||
+      scenario === "blocked" ||
+      scenario === "resident-only" ||
+      scenario === "declined-route"
+        ? "residents"
+        : "player";
     const host = await packagedSceneServer({
       configure(world, now) {
         world.spontaneousEvents = false;
@@ -79,6 +85,35 @@ for (const scenario of [
               Object.assign(block, { venueId: scenario === "fills" ? "mill" : "orchard", zoneId: "exterior" });
           }
         }
+        if (scenario === "declined-route") {
+          scene.companyRefusals = [
+            {
+              actorId: "mara",
+              incarnation: world.villagers[0].incarnation!,
+              refusedAt: { exterior: world.venues[0].access!.revision },
+            },
+          ];
+          scene.movementAgreements = [
+            {
+              actorId: "mara",
+              incarnation: world.villagers[0].incarnation!,
+              from: "common",
+              zoneId: "common",
+              following: true,
+              outingVenue: "orchard",
+            },
+          ];
+        }
+        if (scenario === "residents") {
+          scene.movementAgreements = ["mara", "leo"].map((actorId) => ({
+            actorId,
+            incarnation: actorId === "mara" ? world.villagers[0].incarnation! : "superseded",
+            from: "common",
+            zoneId: "common",
+            following: true,
+            outingVenue: "orchard",
+          }));
+        }
         scene.activeIds.push("leo");
         scene.participants.push({ ...scene.participants[0], characterId: "leo", name: "Leo" });
         scene.sceneAttendance!.occupants.push({
@@ -98,7 +133,7 @@ for (const scenario of [
     host.model.chatComplete = async (messages) => {
       calls++;
       const format = messages.map((row) => row.content).join("\n");
-      const entry = format.match(/Venue company choices[^\n]*: ([^\n]+)/u);
+      const entry = format.match(/^Venue company choices[^\n]*? (\{"speakers".*\})$/mu);
       assert(entry, "named destinations use the same option numbers as local following");
       const menu = JSON.parse(entry[1]);
       const destination = menu.destinations.find(
@@ -106,13 +141,26 @@ for (const scenario of [
       );
       if (scenario === "full") {
         assert.equal(destination, undefined, "a full Entrance cannot be offered for company");
-        return { content: '[mara]: {"words":"I can stay and talk awhile."}', finishReason: "stop" };
+        return {
+          content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "I can stay and talk awhile." }] }] }),
+          finishReason: "stop",
+        };
       }
       assert(destination);
       const option = (id: string) => destination[menu.speakers.indexOf(id) + 1];
       const mara = option("mara"),
         leo = option("leo");
       assert(mara && leo && mara !== leo);
+      if (scenario === "residents") {
+        assert.deepEqual(menu.tripOnly, [mara]);
+        assert(menu.multiStop[menu.speakers.indexOf("mara")], "a wider outing is still a new choice");
+        assert(format.includes('"actor":"mara","scope":{"venue":"The Orchard"}'));
+        assert(!format.includes('"actor":"leo","scope":{"venue":"The Orchard"}'));
+      }
+      if (scenario === "declined-route") {
+        assert(menu.tripOnly.includes(mara) && !menu.tripOnly.includes(leo));
+        assert.equal(menu.multiStop[menu.speakers.indexOf("mara")], null);
+      }
       if (scenario === "one-seat") {
         const presence: ReturnType<typeof outingPresence> = new Map();
         const exterior = { kind: "venue" as const, id: "orchard", name: "The Orchard", zoneId: "exterior" };
@@ -125,15 +173,12 @@ for (const scenario of [
         assert(!outingPartyFits(presence, "orchard", ["mara"], "leo"));
         assert.equal(menu.newCompanionLimits[menu.destinations.indexOf(destination)], 1);
         return {
-          content:
-            "[follow " +
-            mara +
-            "]: " +
-            JSON.stringify({ words: "I'll pick apples with you." }) +
-            "\n[follow " +
-            leo +
-            "]: " +
-            JSON.stringify({ words: "I'll come along too." }),
+          content: JSON.stringify({
+            beats: [
+              { who: "mara", parts: [{ words: "I'll pick apples with you.", choice: mara }] },
+              { who: "leo", parts: [{ words: "I'll come along too.", choice: leo }] },
+            ],
+          }),
           finishReason: "stop",
         };
       }
@@ -148,39 +193,37 @@ for (const scenario of [
           for (const block of state.villagers[1].agenda!.activeDay!.blocks) block.essential = true;
         });
       return {
-        content:
-          scenario === "trip-overflow"
-            ? Array.from({ length: 24 }, (_, i) => "[mara]: " + JSON.stringify({ words: "Remark " + i + "." })).join(
-                "\n",
-              ) +
-              "\n[mara] [trip " +
-              mara +
-              "]: " +
-              JSON.stringify({ words: "Shall we go, Leo?" }) +
-              "\n[leo] [trip " +
-              leo +
-              "]: " +
-              JSON.stringify({ words: "I'll come." })
-            : scenario === "blocked-header"
-              ? "[follow " + mara + "]:\nNarration: They disappear through the entrance together."
-              : group === "player"
+        content: JSON.stringify({
+          beats:
+            scenario === "blocked-header"
+              ? [{ parts: [{ choice: mara }, { visible: "They disappear through the entrance together." }] }]
+              : group === "player" && scenario !== "trip-overflow"
                 ? scenario === "gesture"
-                  ? "[follow " + mara + " gesture]: Mara nods and reaches for her basket."
-                  : "[scene]: Rain dots the window." +
-                    "\n[actors mara]: Mara picks up her basket." +
-                    "\n[mara] [follow " +
-                    mara +
-                    "]: " +
-                    JSON.stringify({ words: "Apples straight from the tree? Count me in." })
-                : "[mara] [trip " +
-                  mara +
-                  "]: " +
-                  JSON.stringify({ words: "Let's see how the harvest is coming, Leo." }) +
-                  "\n[leo] [trip " +
-                  (leo ?? mara) +
-                  "]: " +
-                  JSON.stringify({ words: "I'll bring my basket, Mara." }) +
-                  "\nNarration: They disappear through the entrance together.",
+                  ? [{ who: "mara", parts: [{ visible: "Mara nods and reaches for her basket.", choice: mara }] }]
+                  : [
+                      { parts: [{ visible: "Rain dots the window.", view: "scene" }] },
+                      {
+                        who: "mara",
+                        parts: [
+                          { visible: "Mara picks up her basket." },
+                          { words: "Apples straight from the tree? Count me in.", choice: mara },
+                        ],
+                      },
+                    ]
+                : [
+                    {
+                      who: "mara",
+                      parts: [
+                        ...(scenario === "trip-overflow"
+                          ? Array.from({ length: 24 }, (_, i) => ({ words: "Remark " + i + "." }))
+                          : []),
+                        { words: "Let's see how the harvest is coming, Leo.", choice: "trip " + mara },
+                      ],
+                    },
+                    { who: "leo", parts: [{ words: "I'll bring my basket, Mara.", choice: "trip " + (leo ?? mara) }] },
+                    { parts: [{ visible: "They disappear through the entrance together." }] },
+                  ],
+        }),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
       };
@@ -193,7 +236,17 @@ for (const scenario of [
           url: "/api/villages/rooms",
           payload: { travel: { sourceId: "browser", venueId: "orchard", companions }, expectedSceneRevision: revision },
         });
-      const refused = await travel(before.sceneRevision, ["mara"]);
+      if (scenario === "declined-route") {
+        const companion = before.outingVenues
+          .find((row: { id: string }) => row.id === "orchard")
+          .companions.find((row: { id: string }) => row.id === "mara");
+        assert.equal(
+          companion.available,
+          false,
+          "The saved promise remains but the companion will not take this route.",
+        );
+      }
+      const refused = await travel(before.sceneRevision, [scenario === "residents" ? "leo" : "mara"]);
       assert.equal(refused.statusCode, 409, refused.body);
       assert.equal((await active()).id, "browser");
       const turn = await host.app.inject({
@@ -213,7 +266,7 @@ for (const scenario of [
       });
       if (scenario === "full") {
         assert.equal(turn.statusCode, 200, turn.body);
-        assert.equal(host.scene().movementAgreements?.length ?? 0, 0);
+        assert.equal(host.scene().movementAgreements?.length ?? 0, 0, scenario);
         assert.equal(calls, 1);
         return;
       }

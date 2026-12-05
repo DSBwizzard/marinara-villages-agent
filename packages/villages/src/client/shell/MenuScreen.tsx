@@ -9,7 +9,6 @@ import type { LocalDraftStatus, ReportLocalDraftStatus } from "../features/setti
 import { VillagesRuntimeDebug } from "../features/settings/RuntimeDebug.js";
 import { VillageTimeControl } from "../features/settings/TimeControl.js";
 import { renderVillageSettingsPage } from "../features/settings/VillageSettingsPage.js";
-import { renderHousingRequestsPage } from "../features/venues/HousingRequestsPage.js";
 import { ELEMENT_TAG } from "../shared/constants.js";
 import type { MenuPage } from "../shared/types.js";
 import { WorkspaceShell } from "../shared/WorkspaceShell.js";
@@ -23,8 +22,6 @@ export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenC
     connections,
     busy,
     debugDiscardEnabled,
-    completeResidenceMove,
-    decideResidenceMove,
     error,
     loreTokenBudgetDraft,
     lorebookDraft,
@@ -33,11 +30,7 @@ export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenC
     menuPage,
     menuSection,
     mobile,
-    nameOfCharacter,
     openMenu: rawOpenMenu,
-    openPlace: rawOpenPlace,
-    housingVenueId,
-    setHousingVenueId,
     preparationProblem,
     progressDebug,
     resetArmed,
@@ -79,9 +72,6 @@ export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenC
   const canLeave = async () =>
     !navigationBusy &&
     (!pendingDrafts.some((entry) => entry.dirty) || (await confirmVillages("Leave with unsaved changes?")));
-  const openPlace: typeof rawOpenPlace = async (place) => {
-    if (await canLeave()) rawOpenPlace(place);
-  };
 
   if (screen === "menu" && menuPage === "repair") {
     return (
@@ -116,7 +106,6 @@ export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenC
       { page: "village", label: "World Configuration" },
       { page: "visual", label: "Visual Settings" },
       { page: "advanced", label: "Advanced" },
-      { page: "housingRequests", label: "Housing Requests" },
       { page: "repair", label: "REPAIR" },
       { page: "progress", label: "Debug" },
     ];
@@ -231,19 +220,6 @@ export function MenuScreen({ controller, onExitMenu }: { controller: MenuScreenC
               {menuSection === "debug" ? <VillagesRuntimeDebug /> : null}
               {menuSection === "debug" ? <VillageTimeControl snapshot={snapshot} onAdvanced={setSnapshot} /> : null}
               {menuSection === "debug" ? <ReturnCatchupDebug snapshot={snapshot} /> : null}
-              {menuPage === "housingRequests" && snapshot
-                ? renderHousingRequestsPage({
-                    housingVenueId,
-                    setHousingVenueId,
-                    openPlace,
-                    busy: busy,
-                    completeResidenceMove,
-                    decideResidenceMove,
-                    nameOfCharacter,
-                    settingsError,
-                    snapshot,
-                  })
-                : null}
 
               {menuPage === "progress" && debugDiscardEnabled
                 ? renderProgressDebugPage({ error, progressDebug, loadProgressDebug })

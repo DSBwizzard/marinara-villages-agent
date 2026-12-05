@@ -72,7 +72,7 @@ const tomorrow = "2026-11-11";
 const when = new Date(at);
 const time = { date: tomorrow, startMinute: 720, endMinute: 780, venueId: "mill", zoneId: "exterior" };
 
-function fixture({ oldCompactCapture = false } = {}) {
+function fixture({ oldCompactCapture = false, composed = false } = {}) {
   const world = { ...defaultVillageState(), seed: "agenda", setupAt: at, foundedAt: at, timeZone: "UTC" };
   const venue = venueFixture({ id: "mill", name: "The Mill", category: "public" });
   world.venues.push(venue);
@@ -142,6 +142,9 @@ function fixture({ oldCompactCapture = false } = {}) {
         responseDigest: memoryHash(raw),
         readset: {
           ...readset,
+          ...(composed
+            ? { source: { ...readset.source, composition: [{ kind: "say" as const, end: input.length }] } }
+            : {}),
           ...(oldCompactCapture ? { compactSceneDecisions: true as const } : {}),
           agendaOptions: sceneAgendaContext(world, [{ characterId: "mara", doing: "Talking" }], when, venue.id, [
             { id: venue.id, zones: [{ id: "exterior" }] },
@@ -155,6 +158,8 @@ function fixture({ oldCompactCapture = false } = {}) {
   }
   return { world, resident, publish, scene };
 }
+
+const maraReply = (...parts: object[]) => JSON.stringify({ beats: [{ who: "mara", parts }] });
 
 await runCase("weekly-agenda/coverage", () => {
   const { world, resident } = fixture();
@@ -878,6 +883,91 @@ await runCase("weekly-agenda/agreement", () => {
   assert.equal(repaired.residentPlans.appointments?.length, 0);
   assert(appointmentStates(repaired, at).some((entry) => entry.status === "removed"));
   assert(appointmentStates(repaired, afterMeeting).some((entry) => entry.status === "expired"));
+
+  // An unconfirmed offer and a separate observation can belong to the same witnessed exchange.
+  const mixed = fixture();
+  const basket = "I left the woven basket under the stairs.";
+  const mixedReply = structuredClone(explicit);
+  mixedReply.segments.push({ id: "basket", kind: "dialogue", speakerId: "mara", text: basket });
+  const exchange = mixed.publish(mixedReply, "maps-and-basket", propose);
+  assert.equal(exchange.held, false, JSON.stringify(exchange.rejected));
+  const offerWords = exchange.episode!.segments[0].content;
+  const meeting = { ...mixed.scene, id: "meeting-again", startedAt: due.toISOString() };
+  const hello = mixed.publish(
+    { segments: [{ kind: "dialogue", speakerId: "mara", text: "Hello again." }] },
+    "second-hello",
+    "Good afternoon.",
+    mixed.world,
+    meeting,
+    due.toISOString(),
+  );
+  assert.equal(hello.held, false);
+  const recallMixed = (input: string, score?: (text: string) => number) =>
+    narrationContinuityContext(
+      mixed.world,
+      meeting,
+      mixed.world.venues[0],
+      "second-next",
+      input,
+      due.toISOString(),
+      true,
+      true,
+      undefined,
+      score,
+    ).parts.find(({ block }) => block.evidenceId === "episode-context:" + exchange.episode!.id)?.block.text;
+  const incidental = recallMixed("Mm-hm.");
+  assert(incidental?.includes(basket));
+  assert(!incidental.includes(offerWords));
+  assert(!incidental.includes(propose));
+  // Inject a known topical rank at the selector boundary. A question may still retrieve the dated offer.
+  const topical = recallMixed("What time did you suggest yesterday?", (text) => Number(text.includes(offerWords)));
+  assert(topical?.includes(offerWords), topical ?? "No historical excerpt fitted");
+  assert.equal(mixed.world.residentPlans.appointments, undefined);
+
+  const solo = fixture({ composed: true });
+  const said = solo.publish(
+    {
+      segments: explicit.segments,
+      keep: [
+        {
+          ...explicit.keep[0],
+          source: [
+            { spoken: 1, act: "offer" },
+            { segment: "yes", act: "accept" },
+          ],
+        },
+      ],
+    },
+    "one-offer",
+    JSON.stringify(propose),
+  );
+  assert.equal(said.held, false, JSON.stringify(said.rejected));
+  const inputs = said.episode!.grounding.filter((source) => source.unitId === "input" && source.excerpt === propose);
+  assert(inputs.some((source) => !source.act) && inputs.some((source) => source.act === "offer"));
+  const checkNeutral = () => {
+    const packet = narrationContinuityContext(
+      solo.world,
+      meeting,
+      solo.world.venues[0],
+      "neutral",
+      "Mm-hm.",
+      due.toISOString(),
+    );
+    assert(!packet.parts.some(({ block }) => block.evidenceId === "episode-context:" + said.episode!.id));
+  };
+  checkNeutral();
+  assert.equal(
+    solo.publish(
+      { segments: [{ kind: "dialogue", speakerId: "mara", text: "Hello again." }] },
+      "after-a-greeting",
+      '"Hello."',
+      solo.world,
+      meeting,
+      due.toISOString(),
+    ).held,
+    false,
+  );
+  checkNeutral();
 });
 
 await runCase("weekly-agenda/compact-context", () => {
@@ -986,39 +1076,57 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         const valid = calls === 2 || calls === 5;
         const compact = { date: schedule.date, startMinute: schedule.startMinute, endMinute: schedule.endMinute };
         return {
-          content:
-            "[mara] [appointment]: " +
-            JSON.stringify({
-              activity: "Look through maps",
-              line: offer,
-              time: valid
-                ? { ...compact, destination }
-                : calls === 3
-                  ? { ...compact, destination: packet.agendaDestinations.length + 1 }
-                  : { ...compact, destination, startMinute: 600, endMinute: 630 },
-            }) +
-            (calls === 5
-              ? "\nNarration: A breeze lifts a page.\n[keep]: " +
-                JSON.stringify({
-                  id: "another-time",
-                  for: ["mara", "player"],
-                  about: ["mara"],
-                  class: "commitment",
-                  text: "Mara offers another appointment two hours later.",
-                  offer: { proposer: "mara", participants: ["mara", "player"] },
-                  agenda: {
-                    actorId: "mara",
-                    kind: "offer",
-                    activity: "Look through maps",
-                    time: {
-                      ...schedule,
-                      startMinute: schedule.startMinute + 120,
-                      endMinute: schedule.endMinute + 120,
+          content: JSON.stringify({
+            beats: [
+              {
+                who: "mara",
+                parts: [
+                  {
+                    words: offer,
+                    choice: "appointment",
+                    terms: {
+                      activity: "Look through maps",
+                      time: valid
+                        ? { ...compact, destination }
+                        : calls === 3
+                          ? { ...compact, destination: packet.agendaDestinations.length + 1 }
+                          : { ...compact, destination, startMinute: 600, endMinute: 630 },
                     },
                   },
-                  source: [{ segment: 1, act: "offer" }],
-                })
-              : ""),
+                ],
+              },
+              ...(calls === 5
+                ? [
+                    {
+                      parts: [
+                        {
+                          visible: "A breeze lifts a page.",
+                          keep: {
+                            id: "another-time",
+                            for: ["mara", "player"],
+                            about: ["mara"],
+                            class: "commitment",
+                            text: "Mara offers another appointment two hours later.",
+                            offer: { proposer: "mara", participants: ["mara", "player"] },
+                            agenda: {
+                              actorId: "mara",
+                              kind: "offer",
+                              activity: "Look through maps",
+                              time: {
+                                ...schedule,
+                                startMinute: schedule.startMinute + 120,
+                                endMinute: schedule.endMinute + 120,
+                              },
+                            },
+                            source: [{ segment: 1, act: "offer" }],
+                          },
+                        },
+                      ],
+                    },
+                  ]
+                : []),
+            ],
+          }),
           finishReason: "stop",
         };
       }
@@ -1029,14 +1137,14 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       )?.number;
       assert(Number.isSafeInteger(slot));
       return {
-        content:
-          "[mara] [agenda]: " +
-          JSON.stringify({ slot, line: "I sort maps here from nine until eleven." }) +
-          "\n[mara] [agenda]: " +
-          JSON.stringify({
-            available: { date: tomorrow, startMinute: 720, endMinute: 780 },
-            line: "I have an hour free right after lunch tomorrow.",
-          }),
+        content: maraReply(
+          { words: "I sort maps here from nine until eleven.", choice: "agenda", terms: { slot } },
+          {
+            words: "I have an hour free right after lunch tomorrow.",
+            choice: "agenda",
+            terms: { available: { date: tomorrow, startMinute: 720, endMinute: 780 } },
+          },
+        ),
         finishReason: "stop",
       };
     };
@@ -1222,43 +1330,38 @@ await runCase("weekly-agenda/composed-evidence", async () => {
         { id: "false-action", text: attempt, ground: { kind: "visible-action", to: ["mara"] } },
       ];
       return {
-        content: [
-          "[mara]: " + JSON.stringify({ words: spokenLine }),
-          "[keep]: " + JSON.stringify({ id: "source-backed", for: ["player"], class: "information", text: secret }),
-          "[keep]: " +
-            JSON.stringify({ ...perspective, id: "unsupported-score", source: ["self"], text: "She feels flattered." }),
-          "[keep]: " +
-            JSON.stringify({
+        content: maraReply({
+          words: spokenLine,
+          keep: [
+            { id: "source-backed", for: ["player"], class: "information", text: secret },
+            { ...perspective, id: "unsupported-score", source: ["self"], text: "She feels flattered." },
+            {
               ...perspective,
               id: "unavailable-line",
               source: [{ spoken: 4 }],
               text: "She feels reassured.",
-            }),
-          "[keep]: " +
-            JSON.stringify({
+            },
+            {
               ...perspective,
               id: "witnessed-score",
               source: [packet[4].source],
               text: "She appreciates the second greeting.",
-            }),
-          ...forgedClaims.map(
-            ({ id, text, ground }) =>
-              "[keep]: " +
-              JSON.stringify({
-                id,
-                for: ["mara"],
-                class: "information",
-                text,
-                source: [{ input: text, ground }],
-              }),
-          ),
-        ].join("\n"),
+            },
+            ...forgedClaims.map(({ id, text, ground }) => ({
+              id,
+              for: ["mara"],
+              class: "information",
+              text,
+              source: [{ input: text, ground }],
+            })),
+          ],
+        }),
         finishReason: "stop",
       };
     }
     assert(!prompt.includes(secret), "a later GM request does not receive the previous private thought");
     assert(prompt.includes(quote), "the later GM request receives the witnessed greeting");
-    return { content: '[mara]: {"words":"I can show you the way."}', finishReason: "stop" };
+    return { content: maraReply({ words: "I can show you the way." }), finishReason: "stop" };
   };
   try {
     assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
@@ -1355,8 +1458,8 @@ await runCase("weekly-agenda/held-decision", async () => {
     return {
       content:
         calls === 1
-          ? '[mara]: {"words":"That would be lovely."}' + '\n[action 9000]: {"words":"Come through."}'
-          : '[mara]: {"words":"The kitchen is still locked."}',
+          ? maraReply({ words: "That would be lovely." }, { words: "Come through.", choice: 9000 })
+          : maraReply({ words: "The kitchen is still locked." }),
       finishReason: "stop",
     };
   };
@@ -1526,14 +1629,14 @@ await runCase("weekly-agenda/scene-line-repair", async () => {
     const denial = "It would be a lie to say that I stole the key.";
     const message = '"' + denial + '" I keep my suspicions to myself. "Goodbye."';
     host.model.chatComplete = async () => ({
-      content:
-        '[mara]: {"words":"Hello there."}' +
-        "\n[keep]: " +
-        JSON.stringify({
+      content: maraReply({
+        ...{ words: "Hello there." },
+        keep: {
           for: ["mara"],
           class: "information",
           source: [{ input: "I stole the key", ground: { kind: "spoken", to: ["mara"] } }],
-        }),
+        },
+      }),
       finishReason: "stop",
     });
     const turn = await request("/rooms/turn", {
@@ -1647,15 +1750,14 @@ await runCase("weekly-agenda/full-memory", async () => {
   const answer = "Several reasons. ".repeat(92) + "I decline the invitation.";
   const both = opening + "\n" + answer;
   const input = '"' + opening + '"';
-  const response =
-    "[mara]: " +
-    JSON.stringify({ words: answer }) +
-    "\n[keep]: " +
-    JSON.stringify({
+  const response = maraReply({
+    words: answer,
+    keep: {
       for: ["mara", "player"],
       class: "information",
       source: [{ segment: 1 }, { input: "Mara", occurrence: 1, ground: { kind: "spoken", to: ["mara"] } }],
-    });
+    },
+  });
   let calls = 0;
   host.model.chatComplete = async () => {
     calls++;
@@ -1746,7 +1848,7 @@ await runCase("weekly-agenda/no-bookable-window", async () => {
     );
     assert(!packet.includes("[appointment]:"), "a full calendar keeps its facts without advertising a booking form");
     return {
-      content: '[mara]: {"words":"I can show you the machinery while I work."}',
+      content: maraReply({ words: "I can show you the machinery while I work." }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };

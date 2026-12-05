@@ -151,6 +151,7 @@ export function narrationSceneNotices(
         wishUpdate: { actorId: view.owner.id, wishId: view.id, state: status },
       });
     } else if (
+      version.agenda?.kind !== "told" &&
       !version.parentId &&
       !version.sources.some((source) => source.committedReceiptId && notifiedReceipts.has(source.committedReceiptId))
     ) {

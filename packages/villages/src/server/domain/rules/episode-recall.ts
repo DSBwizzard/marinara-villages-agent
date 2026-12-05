@@ -184,7 +184,8 @@ export function compactSceneExchange(
   sources: Record<string, ContinuityEvidence>,
   exchangeNumber: number,
   transcript: boolean,
-  capturedLines: AcceptedEpisode["segments"],
+  episode: AcceptedEpisode,
+  currentIncarnation: (id: string) => string | undefined,
 ) {
   const visible: Record<string, ContinuityEvidence> = {};
   const citation = (ref: string) => {
@@ -192,11 +193,48 @@ export function compactSceneExchange(
     visible[ref] = source;
     return source.act ? [ref, source.act] : ref;
   };
-  const captured = new Map(capturedLines.map((line) => [line.id, line]));
+  const captured = new Map(episode.segments.map((line) => [line.id, line]));
+  const moves = episode.commandReceipts.flatMap((receipt) => {
+    const move = receipt.movement ?? receipt.departure;
+    return move
+      ? [{ ...move, to: receipt.movement?.zoneId, dependencies: episode.dependencies["native:" + receipt.id] ?? [] }]
+      : [];
+  });
+  const byLine = Map.groupBy(moves, (move) => episode.segments[move.segment].id);
+  const former = new Set(formerActors);
   const speakerLabels = new Map<string, string>();
   const segmentsWithAudience = segments.map(({ id, perceivedBy, projections, ...segment }) => {
     // Use only the historical caption the player saw for these words. A private identity or an offstage sound has no caption here.
     const line = captured.get(id);
+    // Only the surviving player-visible evidence can bring its committed crossing into recall.
+    // The relative positions reveal no private destination, route, or other occupants.
+    const crossing = byLine.get(id);
+    const playerMove = crossing?.find((move) => move.actorId === "player");
+    const crossed = crossing?.flatMap<{ actor: string; couldSeePlayerBefore?: boolean; couldSeePlayerAfter?: boolean }>(
+      (move) => {
+        if (
+          !line?.zoneId ||
+          line.contactHidden ||
+          line.narratorOnly ||
+          perceivedBy.player?.channel !== "sight" ||
+          !perceivedBy.player.source.some(
+            ({ ref }) =>
+              sources[ref].kind === "observation" && move.dependencies.includes(continuitySourceUnit(sources[ref])),
+          )
+        )
+          return [];
+        if (move.actorId === "player") return [{ actor: "player" }];
+        if (currentIncarnation(move.actorId) !== episode.actors.find((actor) => actor.id === move.actorId)?.incarnation)
+          former.add(move.actorId);
+        return [
+          {
+            actor: move.actorId,
+            couldSeePlayerBefore: move.from === (playerMove?.from ?? line.zoneId),
+            couldSeePlayerAfter: move.to === (playerMove?.to ?? line.zoneId),
+          },
+        ];
+      },
+    );
     const caption =
       perceivedBy.player?.channel === "words" &&
       line?.role === "assistant" &&
@@ -227,7 +265,11 @@ export function compactSceneExchange(
     const shared = first && words.every((row) => row?.identity === first.identity);
     if (shared) visible[first.ref] = { ...first.evidence, perceptions: words.flatMap((row) => row!.perceptions) };
     return {
-      segment: { ...segment, ...(playerTranscriptLabel ? { playerTranscriptLabel } : {}) },
+      segment: {
+        ...segment,
+        ...(playerTranscriptLabel ? { playerTranscriptLabel } : {}),
+        ...(crossed?.length ? { zoneCrossing: crossed } : {}),
+      },
       shared: shared ? { actors: words.map((row) => row!.actor), ref: first.ref, act: first.evidence.act } : undefined,
       audiences,
       projections,
@@ -242,7 +284,7 @@ export function compactSceneExchange(
   const exchange = {
     pastExchange: "e" + exchangeNumber,
     inputWithheld: true,
-    ...(formerActors?.length ? { formerActors } : {}),
+    ...(former.size ? { formerActors: [...former] } : {}),
     ...(groundedInput.length
       ? {
           groundedInput: groundedInput.map(({ id: _id, source, ...row }) => ({

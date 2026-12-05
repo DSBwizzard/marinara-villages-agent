@@ -15,6 +15,7 @@ import {
 import { episodeSpeechEvidence, episodeContextActors, episodeContextRooms } from "./episode-sources.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import type { RecallPriority } from "./recall-priority.js";
+import { incidentalHistory, lastSharedEncounter } from "./shared-encounter-recall.js";
 import { assertMailHistory, episodeMailEvidence } from "./mail-evidence.js";
 
 export const emptyEpisodes = (): EpisodeCollection => ({ format: 1, revision: 0, records: [] });
@@ -352,6 +353,8 @@ function projectGmEpisode(
     groundedInput: views.flatMap(({ holder, view }) => view.input.map((row) => ({ ...row, for: holder.id }))),
     ...(letters.length ? { letters } : {}),
     segments: episode.segments.flatMap((line) => {
+      // An impression remains in playback. Only independently sourced character knowledge carries forward.
+      if (line.narratorOnly) return [];
       if (protectedUnit(episode, line.id, roomProtection) || protectedUnit(episode, line.id, generationProtection))
         return [];
       const perceived = views.flatMap((row) =>
@@ -373,11 +376,7 @@ function projectGmEpisode(
           id: line.id,
           speakerId: full.length || narrator ? line.speakerId : "__venue_scene__",
           kind: line.kind,
-          ...(full.length
-            ? { text: line.content }
-            : narrator
-              ? { gmOnlyText: line.content, ...(line.narratorOnly ? { impression: true as const } : {}) }
-              : {}),
+          ...(full.length ? { text: line.content } : narrator ? { gmOnlyText: line.content } : {}),
           perceivedBy: Object.fromEntries(full.map((row) => [row.for, row.channel])),
           projections: perceived.filter((row) => !full.includes(row)),
         },
@@ -412,7 +411,7 @@ export function appendHistoryWithin<T>(rows: readonly T[], budget: number, weigh
   return window;
 }
 
-/** Select complete exchanges locally; omission never means that an earlier event did not happen. */
+/** Select complete exchanges locally; an earlier callback can use a witnessed excerpt. */
 export function selectEpisodeHistory(
   collection: EpisodeCollection,
   continuity: ContinuityCollection,
@@ -421,6 +420,8 @@ export function selectEpisodeHistory(
   bytes: number,
   sceneId?: string,
   recall?: RecallPriority,
+  present?: { zoneId: string; ids: readonly string[] },
+  sceneSpeakers?: ReadonlySet<string>,
 ) {
   memoryRequire(Number.isSafeInteger(bytes) && bytes >= 0, "invalid episode context budget");
   const holderKeys = new Set(holders.map(continuityHolderKey));
@@ -440,6 +441,7 @@ export function selectEpisodeHistory(
   );
   const generationProtection = protectedGenerationSources(continuity, collection);
   const roomProtections = new Map<string, Set<string>>();
+  const heardPlayerSpeech = new Set<string>();
   const candidates = eligible.flatMap(({ episode, index }) => {
     const view = projectGmEpisode(
       episode,
@@ -459,6 +461,21 @@ export function selectEpisodeHistory(
       generationProtection,
     );
     if (!view) return [];
+    if (sceneSpeakers) {
+      const heard = new Set(
+        view.groundedInput
+          .filter((row) => row.channel === "words" && row.for !== "player" && sceneSpeakers.has(row.for))
+          .map((row) => row.id),
+      );
+      const unheard = new Set<string>();
+      for (const source of episode.grounding) {
+        if (source.unitId !== "input" || source.kind !== "speech") continue;
+        if (heard.has(source.id)) heardPlayerSpeech.add(continuitySourceUnit(source));
+        else unheard.add(source.id);
+      }
+      view.groundedInput = view.groundedInput.filter((row) => !unheard.has(row.id));
+      if (!view.segments.length && !view.groundedInput.length && !view.letters?.length) return [];
+    }
     const prose = [
       ...view.groundedInput.filter(({ channel }) => channel === "words" || channel === "sight").map(({ text }) => text),
       ...view.segments.flatMap((segment) => [
@@ -499,7 +516,17 @@ export function selectEpisodeHistory(
             (other) => other.for === "player" && other.id === row.id && other.channel === "words",
           ),
       );
+
+    const incidental = incidentalHistory(candidates, continuity.versions);
     return {
+      incidentalSharedRecall: incidental
+        .toReversed()
+        .filter(sharedWords)
+        .map((row) => row.view),
+      encounterRecall: present?.ids.length
+        ? lastSharedEncounter(incidental, { sceneId, ...present }, holderKeys, recall)
+        : [],
+      heardPlayerSpeech,
       partial: sceneWindow.length < candidates.length,
       omitted: candidates.length - sceneWindow.length,
       bytes: sceneWindow.reduce((total, row) => total + row.bytes, 0),
@@ -527,6 +554,7 @@ export function selectEpisodeHistory(
     }
   }
   return {
+    heardPlayerSpeech,
     partial: selected.length < candidates.length,
     omitted: candidates.length - selected.length,
     bytes: used,

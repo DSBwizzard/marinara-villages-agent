@@ -1,4 +1,4 @@
-// Test cases: episodes/natural-private-chronology, episodes/perception-arrivals, episodes/protection, episodes/identity, episodes/cold-pages-scale, episodes/shared-followup, episodes/ancestry, episodes/private-narration, episodes/self-native-retention, episodes/independent-spans, episodes/repeated-correction, episodes/shared-pair-budget, episodes/offstage-context, episodes/generated-memory-ancestry
+// Test cases: episodes/natural-private-chronology, episodes/perception-arrivals, episodes/protection, episodes/identity, episodes/cold-pages-scale, episodes/shared-followup, episodes/ancestry, episodes/private-narration, episodes/scene-speaker-spans, episodes/self-native-retention, episodes/independent-spans, episodes/repeated-correction, episodes/shared-pair-budget, episodes/offstage-context, episodes/generated-memory-ancestry
 import { emptyMailbox } from "../packages/villages/src/server/domain/decoding/mailbox-codec.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -34,7 +34,9 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import {
   currentRoomViews,
   generationActorViews,
+  unheardSpeechVersions,
   generationRoomViews,
+  selectRoomContinuity,
 } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { continuityPreparationContext } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
@@ -153,6 +155,132 @@ function inputSource(episode: AcceptedEpisode, text: string): ContinuityEvidence
     perceptions: [{ actorId: "mara", channel: "words", text }],
   };
 }
+
+await runCase("episodes/scene-speaker-spans", () => {
+  const prior = episode("mixed-audience", "One for Mara. One for Leo.");
+  prior.actors.push({ id: leo.id, incarnation: leo.incarnation, zoneId: "parlor" });
+  const first = inputSource(prior, "One for Mara.");
+  const second = {
+    ...inputSource(prior, "One for Leo."),
+    id: "second-span",
+    perceptions: [{ actorId: leo.id, channel: "words" as const, text: "One for Leo." }],
+  };
+  prior.grounding = [first, second];
+  const history = readEpisodes({ format: 1, revision: 1, records: [prior] }, "world");
+  const continuity = emptyContinuity();
+  const select = (speakers: string[]) =>
+    selectEpisodeHistory(
+      history,
+      continuity,
+      [player, mara, leo],
+      "",
+      12000,
+      prior.sceneId,
+      undefined,
+      undefined,
+      new Set(speakers),
+    );
+  const forLeo = select([leo.id]);
+  assert.deepEqual([...forLeo.heardPlayerSpeech], [continuitySourceUnit(second)]);
+  assert.deepEqual(new Set(forLeo.episodes[0].groundedInput.map((row) => row.text)), new Set([second.excerpt]));
+  assert.equal(select([player.id]).episodes[0].groundedInput.length, 0);
+  assert.equal(select([mara.id, leo.id]).heardPlayerSpeech.size, 2);
+  assert.deepEqual(
+    projectActorEpisode(prior, continuity, player, history)?.input.map((row) => row.text),
+    [first.excerpt, second.excerpt],
+  );
+  const context = {
+    seed: prior.seed,
+    operationId: prior.operationId,
+    episodeId: prior.id,
+    at,
+    actors: prior.actors,
+    sources: [first],
+    supplied: [],
+    protectedRoots: [],
+  };
+  const saved = applyContinuityWrite(
+    continuity,
+    { id: "player-note", holders: [player], sourceIds: [first.id], text: first.excerpt, class: "information" },
+    context,
+  );
+  const [note] = continuityViews(saved, player, at, new Set());
+  const later = episode("remembered-later");
+  const source = continuityKnowledge(note, prior.seed, later.id);
+  const derived = applyContinuityWrite(
+    saved,
+    { id: "second-note", holders: [player], sourceIds: [source.id], text: first.excerpt, class: "information" },
+    {
+      ...context,
+      operationId: later.operationId,
+      episodeId: later.id,
+      sources: [source],
+      continuityRevision: saved.revision,
+    },
+  );
+  const reordered = { ...derived, versions: derived.versions.toReversed() };
+  assert.equal(
+    generationActorViews(
+      reordered,
+      history,
+      [player],
+      at,
+      undefined,
+      unheardSpeechVersions(reordered, history, forLeo.heardPlayerSpeech),
+    ).length,
+    0,
+  );
+  assert.equal(
+    generationActorViews(
+      reordered,
+      history,
+      [player],
+      at,
+      undefined,
+      unheardSpeechVersions(reordered, history, select([mara.id]).heardPlayerSpeech),
+    ).length,
+    2,
+  );
+  // A later independent observation remains available. A freeform summary written
+  // from the same observation and the unheard words cannot reopen that input.
+  later.actors = prior.actors;
+  later.privateInput = "The cups are ready.";
+  const current = {
+    ...inputSource(later, later.privateInput),
+    perceptions: [{ actorId: leo.id, channel: "words" as const, text: later.privateInput }],
+  };
+  later.grounding = [current];
+  let memories = emptyContinuity();
+  for (const [id, text] of [
+    ["summary", first.excerpt],
+    ["observed", current.excerpt],
+  ]) {
+    memories = applyContinuityWrite(
+      memories,
+      { id, holders: [player], sourceIds: [current.id], text, class: "information" },
+      { ...context, operationId: later.operationId, episodeId: later.id, sources: [current] },
+    );
+  }
+  later.continuityVersionIds = memories.versions.map((version) => version.id);
+  later.holderDependencies = {
+    [continuityHolderKey(player)]: Object.fromEntries(
+      later.continuityVersionIds.map((id) => ["version:" + id, [continuitySourceUnit(first)]]),
+    ),
+  };
+  const withLater = appendEpisode(history, later, "world");
+  const audible = new Set([...forLeo.heardPlayerSpeech, continuitySourceUnit(current)]);
+  assert.deepEqual(
+    generationActorViews(
+      memories,
+      withLater,
+      [player],
+      at,
+      undefined,
+      unheardSpeechVersions(memories, withLater, audible),
+    ).map((row) => row.version.text),
+    [current.excerpt],
+  );
+});
 const actorEpisodeView = (
   episode: AcceptedEpisode,
   continuity: ReturnType<typeof emptyContinuity>,
@@ -758,6 +886,25 @@ await runCase("episodes/generated-memory-ancestry", () => {
   zone.observed = captureRoomObservation(state, venue, zone, at);
   const pictureRequest = observedPictureKey(state, venue.id, zone);
   assert(usableRoomObservation(state, venue.id, zone));
+  const copy = currentRoomViews(state.continuity, state.episodes, room, at).find((view) =>
+    view.version.text.includes(text),
+  )!;
+  const selection = selectRoomContinuity(state.continuity, state.episodes, room, at, {
+    query: "",
+    bytes: 12000,
+    requiredIds: [],
+    wholeRoom: false,
+    withheldVersions: new Set([copy.version.id]),
+    recall(prose) {
+      assert(!prose.includes(text));
+      return 1;
+    },
+  });
+  assert(selection.packet.partial);
+  assert.deepEqual(
+    selection.packet.entries.map((entry) => entry.text),
+    ["A room with a bench."],
+  );
   assert(
     generationRoomViews(state.continuity, state.episodes, room, at).some(({ version }) => version.text.includes(text)),
   );

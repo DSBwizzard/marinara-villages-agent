@@ -45,7 +45,8 @@ import { applyNarrationCircumstance, applyNarrationRepair } from "./narration-ci
 import { nativeCommand, readNarrationNativeCommand } from "./narration-command-contract.js";
 import { applyNarrationAccess, assertNarrationDecision, narrationAccessScopes } from "./narration-access.js";
 import { asRecord } from "./coerce.js";
-import { isPlayerVisitInvitation } from "./scene-visit-speech.js";
+import { sceneCompany } from "./scene-delta.js";
+import { canEscortFromScene, isPlayerVisitInvitation } from "./scene-visit-speech.js";
 import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
 
 class TaggedNpcAdmissionFailure extends Error {
@@ -230,7 +231,11 @@ export function prepareNarrationNative(
       const header = readNarrationEffectHeader(raw, "command-" + index);
       const effect = { ...header, failure: excluded.get(header.id) };
       const proposed = asRecord(raw);
-      if (proposed.type === "venue.trip" || (proposed.type === "move.decide" && proposed.outingVenue))
+      if (
+        readset.writerBeats ||
+        proposed.type === "venue.trip" ||
+        (proposed.type === "move.decide" && proposed.outingVenue)
+      )
         delete effect.independent;
       if (
         proposed.type === "circumstance" &&
@@ -353,10 +358,14 @@ export function prepareNarrationNative(
       memoryRequire(
         sources.some(
           (source) =>
-            source.kind === "speech" &&
             source.unitId === context.lines[row.segment].id &&
             source.actorId === command.by &&
-            source.perceptions.some((person) => person.actorId === "player" && person.channel === "words"),
+            ((source.kind === "speech" &&
+              source.perceptions.some((person) => person.actorId === "player" && person.channel === "words")) ||
+              (readset.writerBeats &&
+                source.kind === "observation" &&
+                context.lines[row.segment].performedBy === command.by &&
+                source.perceptions.some((person) => person.actorId === "player" && person.channel === "sight"))),
         ),
         "the Player must hear the visit invitation from its actual speaker",
       );
@@ -560,8 +569,29 @@ export function prepareNarrationNative(
       );
       return { receipt: applyNarrationPlace(candidate, command, readset, context, sources, receiptId, at), sources };
     }
-    if (!(command.type === "access.decide" && command.decision.outcome === "host-visitor"))
-      assertNarrationDecision(candidate, command.by, narrationCommunication(context), sources);
+    if (command.type === "residence.request" || command.type === "residence.decide" || command.type === "appointment") {
+      const playerOffer =
+        command.type === "residence.request" && command.by !== "player" && readset.explicitSceneEvidence
+          ? sources.findIndex((proof) => proof.actorId === "player" && proof.unitId === "input")
+          : -1;
+      if (playerOffer >= 0) {
+        memoryRequire(
+          typeof command.source[playerOffer] === "object" && "spoken" in (command.source[playerOffer] as object),
+          "the player's room offer must cite their submitted spoken line",
+        );
+        assertNarrationDecision(candidate, "player", narrationCommunication(context), [sources[playerOffer]]);
+        memoryRequire(
+          sources[playerOffer].perceptions.some((p) => p.actorId === command.by && p.channel === "words"),
+          "the resident must have heard the player's room offer",
+        );
+      }
+      assertNarrationDecision(
+        candidate,
+        command.by,
+        narrationCommunication(context),
+        sources.filter((_, i) => i !== playerOffer),
+      );
+    }
     if (command.type === "residence.request" || command.type === "residence.decide")
       return {
         receipt: applyNarrationResidence(
@@ -599,6 +629,33 @@ export function prepareNarrationNative(
       receiptId,
       at,
     );
+    if (command.type === "access.decide" && isPlayerVisitInvitation(command.decision) && command.zone) {
+      const venue = findLocation(candidate, command.venue)!;
+      const room = venue.zones?.find((zone) => zone.id === command.zone);
+      if (("accompanies" in command.decision && command.decision.accompanies) || room?.access?.accompanied) {
+        const positions = narrationPositions(context, { index: row.segment, side: "after" });
+        const local = {
+          ...context.scene,
+          zoneId: positions.player,
+          accompanying: Object.entries(positions)
+            .filter(([id]) => id !== "player")
+            .map(([characterId, zoneId]) => ({ characterId, zoneId })),
+        };
+        const scene = { ...local, ...sceneCompany(local, Object.values(native.receipts)) };
+        memoryRequire(
+          canEscortFromScene(
+            candidate,
+            scene,
+            command.by,
+            venue.id,
+            command.zone,
+            new Date(readset.calendar.instant),
+            false,
+          ),
+          "the escort must be able to reach the invitation without crossing a declined Room",
+        );
+      }
+    }
     return { receipt, sources };
   }
   let candidate = structuredClone(state);

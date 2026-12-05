@@ -4,6 +4,12 @@ import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js
 import { fixtureSceneState, fixtureVillageState } from "./helpers/village-storage.fixture.js";
 import { scenePromptPacket } from "./fixtures/villages-scene-writing.fixture.js";
 
+function localDate(instant: string, timeZone: string) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(
+    new Date(instant),
+  );
+}
+
 let server = await packagedSceneServer({
   configure(world, stamp) {
     world.name = "Juniper Crossing";
@@ -109,29 +115,33 @@ try {
       !prompt.includes("player's fixed Visitor explanation") &&
         !prompt.includes("Do not explain the Visitor mechanics yourself"),
     );
-    assert.ok(
-      messages.some(({ content }) => content.includes('[__professor_mari__]: {"words":"<Mari’s audible words>"}')),
-    );
-    assert.ok(
-      messages.some(({ content }) => content.includes('[__professor_mari__] [farewell]: {"words":"<her farewell>"}')),
-    );
-    assert.match(prompt, /Narration: text/);
-    assert.doesNotMatch(prompt, /Return one JSON object|Put each lasting proposal/);
+    assert(messages.some(({ content }) => content.includes('{"beats":[{"who"')));
+    assert(messages.some(({ content }) => content.includes('choice:"farewell"')));
     assert.match(prompt, /24 hours after this introduction finishes/);
     assert(!prompt.includes("Agreement to accompany:"), "Introduction requests cannot solicit movement agreements");
     const timing = scenePromptPacket(messages.map((message: any) => message.content).join("\n"), "calendar");
-    assert.equal(timing.founding.instant, world.setupAt);
+    assert.equal(timing.founding.date, localDate(world.setupAt, world.timeZone));
     assert.equal(timing.founding.elapsedDays, 1);
-    assert.equal(timing.founding.timeZone, timing.calendar.timeZone);
+    assert.equal(timing.founding.time.slice(0, 2), "12");
     assert(!prompt.includes("found the Village a day ago"));
     assert(!prompt.includes("They rented a room just outside"));
     return {
-      content: [
-        '[__professor_mari__]: {"words":"Juniper Crossing! A village with an entrance this inviting? The interface almost undersold you."}',
-        '[cue]: {"expression":"playful","look":{"target":"player"}}',
-        '[__professor_mari__] [farewell]: {"words":"I\'m going to see what the bakers are doing to your economy."}',
-        '[__professor_mari__]: {"words":"I\'ll be around until tomorrow. Do try the unsupervised dialogue options."}',
-      ].join("\n"),
+      content: JSON.stringify({
+        beats: [
+          {
+            who: "__professor_mari__",
+            parts: [
+              {
+                words:
+                  "Juniper Crossing! A village with an entrance this inviting? The interface almost undersold you.",
+                cue: { expression: "playful", look: { target: "player" } },
+              },
+              { words: "I'm going to see what the bakers are doing to your economy.", choice: "farewell" },
+              { words: "I'll be around until tomorrow. Do try the unsupervised dialogue options." },
+            ],
+          },
+        ],
+      }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -277,11 +287,18 @@ try {
   server.model.chatComplete = async (messages: any[]) => {
     await replayComplete(messages);
     return {
-      content: [
-        "Narration: Mari pauses by the gate.",
-        '[__professor_mari__]: {"words":"A fresh hello."}',
-        '[__professor_mari__] [farewell]: {"words":"A fresh farewell. I\'ll be here another day."}',
-      ].join("\n"),
+      content: JSON.stringify({
+        beats: [
+          {
+            who: "__professor_mari__",
+            parts: [
+              { visible: "Mari pauses by the gate." },
+              { words: "A fresh hello." },
+              { words: "A fresh farewell. I'll be here another day.", choice: "farewell" },
+            ],
+          },
+        ],
+      }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -400,21 +417,24 @@ for (const advanceDays of [0, 60]) {
       assert.equal(options?.responseFormat, undefined);
       const prompt = messages.map((message) => message.content).join("\n");
       const timing = scenePromptPacket(prompt, "calendar");
-      assert.equal(timing.founding.instant, foundingAt);
+      assert.equal(timing.founding.date, localDate(foundingAt, "Pacific/Kiritimati"));
       assert.equal(timing.founding.elapsedDays, 90, "Founding age follows the Village clock, including its advance");
-      assert.equal(timing.founding.timeZone, "Pacific/Kiritimati");
-      assert.equal(timing.calendar.timeZone, timing.founding.timeZone);
-      assert.equal(
-        Math.floor((Date.parse(timing.calendar.instant) - Date.parse(timing.founding.instant)) / 86_400_000),
-        90,
-      );
+      const current = new Date(Date.parse(foundingAt) + 90 * 86_400_000).toISOString();
+      assert.equal(timing.calendar.date, localDate(current, "Pacific/Kiritimati"));
       assert(!prompt.includes("found the Village a day ago"));
       assert.match(prompt, /Elapsed time does not establish that the player was absent/);
       return {
-        content: [
-          '[__professor_mari__]: {"words":"Juniper Crossing! Good to see the garden."}',
-          '[__professor_mari__] [farewell]: {"words":"I\'ll be looking around for another day."}',
-        ].join("\n"),
+        content: JSON.stringify({
+          beats: [
+            {
+              who: "__professor_mari__",
+              parts: [
+                { words: "Juniper Crossing! Good to see the garden." },
+                { words: "I'll be looking around for another day.", choice: "farewell" },
+              ],
+            },
+          ],
+        }),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
       };

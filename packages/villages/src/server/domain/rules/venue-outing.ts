@@ -16,6 +16,7 @@ export function outingRoute(
   actor: string,
   at: Date,
   scene?: VenueScene,
+  withPlayer = false,
 ) {
   const origin = state.venues.find((venue) => venue.id === from);
   const target = state.venues.find((venue) => venue.id === to);
@@ -37,7 +38,7 @@ export function outingRoute(
     continuity: undefined,
     sceneAttendance: scene.sceneAttendance && { ...scene.sceneAttendance, layout: undefined },
   };
-  return !!contactPath(state, origin, fromZone, sourceEntrance.id, actor, live, at);
+  return !!contactPath(state, origin, fromZone, sourceEntrance.id, actor, live, at, false, withPlayer);
 }
 
 export function outingPresence(state: VillageState, at: Date) {
@@ -77,7 +78,7 @@ export function playerOuting(
       const reason =
         !sameSceneRoutine(state, scene, row.actorId, at) || !outingAvailable(state, row.actorId, at)
           ? "Their schedule changed"
-          : !outingRoute(state, scene.placeId, scene.zoneId!, destination, row.actorId, at, scene)
+          : !outingRoute(state, scene.placeId, scene.zoneId!, destination, row.actorId, at, scene, true)
             ? "They cannot take this route"
             : !outingCapacity(presence, destination, [row.actorId])
               ? "The Entrance is full"

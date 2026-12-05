@@ -11,7 +11,10 @@ import { retainAuthoredNote } from "./helpers/continuity.fixture.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { continuityWishes } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import { emptyContinuity } from "../packages/villages/src/server/domain/rules/continuity.js";
-import { decideResidenceMove } from "../packages/villages/src/server/domain/rules/residence-move.js";
+import {
+  requestResidenceMove,
+  decideResidenceMove,
+} from "../packages/villages/src/server/domain/rules/residence-move.js";
 import { initializeRoomContinuity } from "../packages/villages/src/server/domain/rules/native-continuity.js";
 import { observableRoomDescription } from "../packages/villages/src/server/domain/rules/zone-picture.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
@@ -46,7 +49,7 @@ async function main() {
   const { deriveVillageMoment } = await import(moduleUrl("packages/villages/src/server/domain/rules/village-clock.ts"));
   const { reconcileVillage } = await import(moduleUrl("packages/villages/src/server/features/world/village.ts"));
   const { villageSettings } = await import(moduleUrl("packages/villages/src/server/domain/rules/world-snapshot.ts"));
-  const { proposeVillageResidence, decideVillageResidence, completeVillageResidence } = await import(
+  const { completeVillageResidence } = await import(
     moduleUrl("packages/villages/src/server/features/venues/residences.ts")
   );
   const { clearVillagerAgenda } = await import(
@@ -492,6 +495,13 @@ async function main() {
       () => updateVillageVenue("rosa-home", { presentation: { x: 0.8, y: 0.8 } }),
       /Physical changes use gameplay or REPAIR/u,
     );
+    let requestNumber = 0;
+    const propose = (venue: string, by: "player" | "villager") => {
+      const id = "clock-test-" + ++requestNumber;
+      return mutateVillageState((state) => {
+        requestResidenceMove(state, "housing-resident", venue, by, "", id, new Date());
+      });
+    };
     const decideAsResident = (approved: boolean) =>
       mutateVillageState((state) => {
         const move = state.residences[0];
@@ -505,10 +515,10 @@ async function main() {
           new Date(),
         );
       });
-    await proposeVillageResidence("housing-resident", "empty-venue");
+    await propose("empty-venue", "player");
     await decideAsResident(false);
     assert.equal((await readVillageState()).residences.length, 0, "the villager can decline the player's request");
-    await proposeVillageResidence("housing-resident", "empty-venue");
+    await propose("empty-venue", "player");
     await decideAsResident(true);
     const moving = await readVillageState();
     assert.equal(moving.residences[0]?.status, "moving");
@@ -541,8 +551,18 @@ async function main() {
       ),
       "a move into a public venue remains in the home projection",
     );
-    await proposeVillageResidence("housing-resident", "rosa-home", "villager");
-    await decideVillageResidence("housing-resident", true, (await readVillageState()).residences[0].agreement!.scope);
+    await propose("rosa-home", "villager");
+    await mutateVillageState((state) =>
+      decideResidenceMove(
+        state,
+        "housing-resident",
+        true,
+        "player",
+        undefined,
+        state.residences[0].agreement!.scope,
+        new Date(),
+      ),
+    );
     const dueAt = Date.parse((await readVillageState()).residences[0]!.completesAt!);
     await reconcileVillage({ now: new Date(dueAt + 1_000) });
     assert.equal(

@@ -7,11 +7,24 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import { sceneAppointmentChoices } from "../packages/villages/src/server/domain/rules/agenda-overview.ts";
 import { runCase } from "../scripts/test-cases.mjs";
 
-const spoken = '[mara]: {"words":"The kettle is blue."}';
-const action = "Narration [actors player]: You set the kettle on the bench.";
+const says = (who, words, extra = {}) => ({ who, parts: [{ words, ...extra }] });
+const seen = (visible, who) => ({ who, parts: [{ visible }] });
+const decision = (who, choice, { line, ...terms }) => says(who, line, { choice, terms });
+const scene = (...items) => {
+  const beats = [];
+  for (const item of structuredClone(items)) {
+    if (item.keep) {
+      const part = beats.at(-1).parts.at(-1);
+      (part.keep ??= []).push(item.keep);
+    } else beats.push(item);
+  }
+  return JSON.stringify({ beats });
+};
+const spoken = says("mara", "The kettle is blue.");
+const action = seen("You set the kettle on the bench.", "player");
 const secret = "I hid the silver token.";
 const reported = "Mara believes the player hid the silver token.";
-const note = (value) => "[keep]: " + JSON.stringify(value);
+const note = (keep) => ({ keep });
 const fact = { class: "experience", for: ["mara"] };
 const perspective = { owner: "mara", for: ["mara"], class: "perspective", current: true, about: ["player"] };
 
@@ -27,7 +40,7 @@ async function exchange(lines, check, follow, options = {}) {
     h.model.chatComplete = async (messages) => {
       calls++;
       prompt = messages.map((m) => m.content).join("\n");
-      return { content: calls === 1 ? lines.join("\n") : '[mara]: {"words":"Good afternoon."}', finishReason: "stop" };
+      return { content: calls === 1 ? scene(...lines) : scene(says("mara", "Good afternoon.")), finishReason: "stop" };
     };
     const turn = (id, text) =>
       api("POST", "/rooms/turn", {
@@ -38,7 +51,7 @@ async function exchange(lines, check, follow, options = {}) {
         expectedSceneRevision: h.scene().sceneRevision,
       });
     const first = await turn("first", '"Hello." ' + secret + ' "The blue kettle is mine."');
-    if (first.statusCode !== 200) assert.fail((await api("GET", "/rooms/browser/changes")).body);
+    assert.equal(first.statusCode, 200, first.body);
     assert.equal(calls, 1);
     assert.ok(prompt.includes(secret));
     const current = world();
@@ -51,6 +64,7 @@ async function exchange(lines, check, follow, options = {}) {
       session: first.json().session,
       storedScene: h.scene(),
       api,
+      readWorld: world,
       continuity: current.continuity,
       world: current,
     });
@@ -74,7 +88,7 @@ await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
     ["‘I’ll walk.’ That was his exact warning. ‘Wait outside.’", true],
   ]) {
     await exchange(
-      ["[mara]: " + JSON.stringify({ words: passage })],
+      [says("mara", passage)],
       async ({ episode, session, versions, api, world }) => {
         assert.equal(episode.segments.length, 1);
         const [line] = episode.segments;
@@ -104,13 +118,8 @@ await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
   }
   await exchange(
     [
-      ...[
-        "[beat]",
-        '[mara]: {"words":"Evening."}',
-        "Narration: A sleeve catches on the latch.",
-        '[mara]: {"words":"Sit down."}',
-      ],
-      '[mara]: {"words":"I call it \\"my place\\"."}',
+      ...[says("mara", "Evening."), seen("A sleeve catches on the latch."), says("mara", "Sit down.")],
+      says("mara", 'I call it "my place".'),
     ],
     ({ episode, session }) => {
       const expected = [
@@ -132,12 +141,7 @@ await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
   );
   await exchange(
     [
-      ...[
-        "[beat]",
-        '[mara]: {"words":"Evening."}',
-        "Narration: A sleeve catches on the latch.",
-        '[mara]: {"words":"Sit down."}',
-      ],
+      ...[says("mara", "Evening."), seen("A sleeve catches on the latch."), says("mara", "Sit down.")],
       note({ ...fact, source: [{ segment: 8 }] }),
       note({ ...fact, source: [{ segment: 9 }] }),
       note({ ...fact, source: [{ quote: "Words that were never spoken.", speakerId: "mara" }] }),
@@ -261,7 +265,7 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
 
 await runCase("optional-updates/room-fact", async () => {
   await exchange(
-    ["Narration!: The kettle whistles.", note({ for: "room", text: "The window is boarded shut." })],
+    [seen("The kettle whistles."), note({ for: "room", text: "The window is boarded shut." })],
     ({ versions }) =>
       assert.deepEqual(
         versions.map((v) => v.text),
@@ -276,22 +280,13 @@ await runCase("optional-updates/room-fact", async () => {
 
 await runCase("optional-updates/unknown-kind-retry", async () => {
   for (const [update, issue] of [
-    [
-      note({ class: "unknown-kind", for: ["mara"], source: [{ segment: 1 }], independent: true }),
-      "unknown_update_kind",
-    ],
-    ['[command]: {"type":"unknown-kind","independent":true}', "unknown_update_kind"],
-    [note({ kind: "new-kind", for: ["mara"] }), "unknown_update_kind"],
-    [note({ type: "new-kind", for: ["mara"] }), "unknown_update_kind"],
-    ['[booking]: {"time":720}', "unknown_update_kind"],
-    ['[mara] [booking]: {"time":720}', "unknown_update_kind"],
-    ["[reserve 3]: See you then.", "unknown_speaker"],
-    ['[mara] [unlisted]: {"words":"See you then."}', "invalid_dialogue_tag"],
-    ['[keep]: {"class":"unknown-kind",}', "invalid_private_record"],
-    ['keep: {"class":"unknown-kind"}', "unknown_update_kind"],
-    ['{"class":"unknown-kind"}', "invalid_private_record"],
-    ['booking: {"time":720}', "invalid_private_record"],
-    ['{"expression":"smile","class":"unknown-kind"}', "invalid_private_record"],
+    [{ keep: { class: "unknown-kind", for: ["mara"], source: [{ segment: 1 }] } }, "unknown_update_kind"],
+    [{ keep: { kind: "new-kind" } }, "unknown_update_kind"],
+    [{ keep: { type: "new-kind" } }, "unknown_update_kind"],
+    [{ choice: "unlisted", terms: { time: 720 } }, "structured_reply"],
+    [{ booking: { time: 720 } }, "structured_reply"],
+    [{ words: "Two channels", visible: "She waves." }, "structured_reply"],
+    [{ cue: { expression: "smile" }, extraDecision: true }, "structured_reply"],
   ]) {
     const host = await packagedSceneServer({ rawCompletion: true });
     try {
@@ -301,8 +296,8 @@ await runCase("optional-updates/unknown-kind-retry", async () => {
       host.model.chatComplete = async () => ({
         content:
           ++calls === 1
-            ? '[mara]: {"words":"We\'ll meet at dawn."}' + "\n" + update
-            : '[mara]: {"words":"I can help you now."}',
+            ? scene(says("mara", "We'll meet at dawn.", update))
+            : scene(says("mara", "I can help you now.")),
         finishReason: "stop",
       });
       const draft = sceneDraftMessage([
@@ -389,10 +384,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     { relationship: { romance: "grows", answer: "I feel respected." } },
   ])
     await exchange(
-      [
-        "[" + baker + "]: " + JSON.stringify({ words: "Bring the kettle closer." }),
-        note({ ...npcPerspective, ...extra }),
-      ],
+      [says(baker, "Bring the kettle closer."), note({ ...npcPerspective, ...extra })],
       ({ episode, continuity, versions }) => {
         assert.deepEqual(episode.rejectedEffects ?? [], []);
         assert.equal(versions.length, 1);
@@ -424,7 +416,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     );
   await exchange(
     [
-      '[mara] [whisper player]: {"words":"Leave the back door unlocked."}',
+      says("mara", "Leave the back door unlocked.", { whisper: "player" }),
       note({ ...npcPerspective, about: ["mara"], source: [{ segment: 1 }] }),
       note({ ...npcPerspective, source: ["self"] }),
     ],
@@ -436,57 +428,43 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     mixedCast,
   );
   for (const [invalid, diagnostic] of [
+    [decision(baker, "agenda", { available: time, line: "I have that time free." }), "speaker_has_no_agenda"],
     [
-      `[${baker}] [agenda]: ` + JSON.stringify({ available: time, line: "I have that time free." }),
+      decision(baker, "appointment", {
+        activity: "Bake",
+        time: { ...time, destination: 1 },
+        line: "I'll meet you then.",
+      }),
       "speaker_has_no_agenda",
     ],
+    [says(baker, "I'll meet you then.", { choice: "unknown-booking", terms: { minute: 600 } }), undefined],
     [
-      `[${baker}] [appointment]: ` +
-        JSON.stringify({ activity: "Bake", time: { ...time, destination: 1 }, line: "I'll meet you then." }),
-      "speaker_has_no_agenda",
-    ],
-    [
-      "[!" +
-        baker +
-        "]: " +
-        JSON.stringify({ words: "I'll meet you then." }) +
-        "\n[command]: " +
-        JSON.stringify({ type: "appointment", by: baker, when: { dayOffset: 1 }, minute: 600 }),
+      says(baker, "Come back tomorrow and I will show you how.", {
+        keep: { owner: baker, for: [baker, "player"], class: "offer", text: "A lesson tomorrow morning." },
+      }),
       undefined,
     ],
     [
-      "[" +
-        baker +
-        "]: " +
-        JSON.stringify({ words: "Come back tomorrow and I will show you how." }) +
-        "\n" +
-        note({ owner: baker, for: [baker, "player"], class: "offer", text: "A lesson tomorrow morning." }),
-      undefined,
-    ],
-    [
-      "[" +
-        baker +
-        "]: " +
-        JSON.stringify({ words: "Meet me here tomorrow at ten." }) +
-        "\n" +
-        note({
+      says(baker, "Meet me here tomorrow at ten.", {
+        keep: {
           class: "commitment",
           independent: true,
           for: [baker, "player"],
           offer: { proposer: baker, participants: [baker, "player"] },
           source: [{ segment: 1, act: "offer" }],
-        }),
+        },
+      }),
       "informal_npc_offer",
     ],
     [
-      '[!mara]: {"words":"The baker and I will meet you tomorrow."}' +
-        "\n" +
-        note({
+      says("mara", "The baker and I will meet you tomorrow.", {
+        keep: {
           class: "commitment",
           for: ["mara", "player", baker],
           offer: { proposer: "mara", participants: ["mara", "player", baker] },
           source: [{ segment: 1, act: "offer" }],
-        }),
+        },
+      }),
       "informal_npc_offer",
     ],
   ]) {
@@ -500,7 +478,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         const prompt = messages.map((message) => message.content).join("\n");
         assert.ok(prompt.includes("Relationship score owners in this Scene: Mara [mara]."));
         assert.ok(prompt.includes("Keep future plans and favors conversational"));
-        return { content: invalid, finishReason: "stop" };
+        return { content: scene(invalid), finishReason: "stop" };
       };
       const res = await host.app.inject({
         method: "POST",
@@ -517,7 +495,10 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       assert.equal(calls, 1);
       const changes = await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/changes" });
       const held = changes.json().unresolved.find((entry) => entry.submissionId === "npc-plan");
-      assert.equal(held?.status, "held");
+      if (!held) {
+        assert(!diagnostic, res.body);
+        assert.equal(res.json().sceneFailure.phase ?? res.json().sceneFailure.failureStage, "scene-response");
+      } else assert.equal(held.status, "held");
       if (diagnostic)
         assert.ok(
           held.diagnostic.checks.some((check) => check.code === diagnostic),
@@ -532,16 +513,15 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
   }
   await exchange(
     [
-      '[mara]: {"words":"I can bring the kettle if you bring the cups."}',
-      "keep: " +
-        JSON.stringify({
-          class: "offer",
-          for: ["mara", "player"],
-          proposer: "mara",
-          participants: ["mara", "player"],
-          text: "Mara brings the kettle and the player brings the cups.",
-          source: [{ segment: 1, act: "offer" }],
-        }),
+      says("mara", "I can bring the kettle if you bring the cups."),
+      note({
+        class: "offer",
+        for: ["mara", "player"],
+        proposer: "mara",
+        participants: ["mara", "player"],
+        text: "Mara brings the kettle and the player brings the cups.",
+        source: [{ segment: 1, act: "offer" }],
+      }),
     ],
     ({ episode, continuity }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
@@ -552,7 +532,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
   );
   await exchange(
     [
-      "[" + baker + "]: " + JSON.stringify({ words: "Show me how you hold the kettle. We can start right here." }),
+      says(baker, "Show me how you hold the kettle. We can start right here."),
       note({ class: "experience", for: [baker], source: [{ spoken: 2 }] }),
     ],
     ({ episode, versions }) => {
@@ -566,12 +546,11 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
   );
   await exchange(
     [
-      "[mara] [appointment]: " +
-        JSON.stringify({
-          activity: "Look for the baker",
-          time: { ...time, destination: 1 },
-          line: "Meet me here and we can look for the baker together.",
-        }),
+      decision("mara", "appointment", {
+        activity: "Look for the baker",
+        time: { ...time, destination: 1 },
+        line: "Meet me here and we can look for the baker together.",
+      }),
     ],
     ({ versions, episode }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
@@ -582,9 +561,11 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     undefined,
     mixedCast,
   );
-  const meeting =
-    "[mara] [appointment]: " +
-    JSON.stringify({ activity: "Drink tea", time: { ...time, destination: 1 }, line: "I saved you a chair." });
+  const meeting = decision("mara", "appointment", {
+    activity: "Drink tea",
+    time: { ...time, destination: 1 },
+    line: "I saved you a chair.",
+  });
   await exchange(
     [
       spoken,
@@ -655,12 +636,11 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
   await exchange(
     [
       meeting,
-      "[mara] [appointment]: " +
-        JSON.stringify({
-          activity: "Play cards",
-          time: { ...time, destination: 1 },
-          line: "Or bring your cards along.",
-        }),
+      decision("mara", "appointment", {
+        activity: "Play cards",
+        time: { ...time, destination: 1 },
+        line: "Or bring your cards along.",
+      }),
     ],
     async ({ api }) => {
       const before = (await api("GET", "/rooms/browser/offers")).json().appointments;
@@ -674,16 +654,99 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
   );
   for (const selected of [{ available: time }, { slot: 1 }]) {
     await exchange(
-      ["[mara] [agenda]: " + JSON.stringify({ ...selected, line: "The kettle is blue." })],
-      async ({ versions, episode, session, api }) => {
-        const [version] = versions;
-        assert.equal(version.agenda.kind, "told");
+      [
+        decision("mara", "agenda", { ...selected, line: "The kettle is blue." }),
+        ...(selected.slot
+          ? [
+              says("mara", "Bring the blue mug."),
+              note({ class: "experience", for: ["player"], source: [{ segment: 2 }] }),
+            ]
+          : []),
+      ],
+      async ({ versions, episode, session, api, readWorld }) => {
+        const version = versions.find((entry) => entry.agenda?.kind === "told");
+        assert.ok(version);
         const detail = session.lines.find((l) => l.content === "The kettle is blue.")?.agendaDetail;
         assert.ok(detail?.includes(version.agenda.time.date) && detail.includes(version.agenda.activity));
         assert.equal(episode.segments[0].agendaDetail, detail);
+        const agenda = (await api("GET", "/agendas?characterId=mara")).json();
+        const notebook = (await api("GET", "/memories")).json();
+        assert.ok(!notebook.entries.some((entry) => entry.id === version.rootId));
+        assert.equal((await api("GET", "/memories/" + version.rootId + "/evidence")).statusCode, 404);
+        const inspected = (await api("GET", "/memories/inspect")).json();
+        assert.ok(inspected.entries.some((entry) => entry.id === version.rootId));
+        const changes = (await api("GET", "/rooms/browser/changes")).json().changes;
+        const notices = changes.find((change) => change.submissionId === "first").notices;
+        assert.deepEqual(
+          notices.map((notice) => notice.text),
+          selected.slot ? ["Memory saved"] : [],
+        );
+        assert.equal(
+          notebook.entries.some((entry) => entry.text.includes("Bring the blue mug.")),
+          !!selected.slot,
+        );
+        const slot = version.agenda.time;
+        if (version.agenda.available) {
+          assert.ok(
+            agenda.disclosures.some(
+              (row) =>
+                row.date === slot.date && row.startMinute === slot.startMinute && row.endMinute === slot.endMinute,
+            ),
+          );
+        } else {
+          const day = agenda.days.find((row) => row.date === slot.date);
+          assert.ok(
+            day?.blocks.some(
+              (block) =>
+                block.source === "told" &&
+                block.activity === version.agenda.activity &&
+                block.startMinute === slot.startMinute &&
+                block.endMinute === slot.endMinute,
+            ),
+          );
+        }
         assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
+        if (selected.slot) {
+          const correction = "I meant a different afternoon.";
+          const page = await api("GET", "/repair/records?topic=memories");
+          assert.equal(page.statusCode, 200, page.body);
+          const record = page.json().records.find((r) => r.id.includes(version.rootId));
+          assert(record, "Repair exposes the selected existing record");
+          const review = await api("POST", "/repair/review", {
+            recordId: record.id,
+            action: "correct",
+            operationId: "calendar-correction",
+            values: { text: correction },
+            knowers: ["player"],
+            expectedRecord: record.token,
+          });
+          assert.equal(review.statusCode, 200, review.body);
+          const corrected = await api("POST", "/repair/apply", { id: review.json().id, token: review.json().token });
+          assert.equal(corrected.statusCode, 200, corrected.body);
+          assert.equal((await api("GET", "/memories/" + version.rootId + "/evidence")).statusCode, 404);
+          const notebook = (await api("GET", "/memories")).json();
+          assert.ok(!notebook.entries.some((entry) => entry.id === version.rootId));
+          assert.ok(notebook.entries.some((entry) => entry.text.includes("Bring the blue mug.")));
+          assert.equal((await api("GET", "/memories/inspect/" + version.rootId)).json().entry.text, correction);
+          const revised = (await api("GET", "/agendas?characterId=mara")).json();
+          assert.ok(!revised.days.flatMap((day) => day.blocks).some((block) => block.source === "told"));
+          const world = readWorld();
+          const recalled = actorEpisodeView(
+            episode,
+            world.continuity,
+            continuityActor(world, "player"),
+            world.episodes,
+          );
+          const speech = recalled.segments
+            .filter((segment) => segment.channel === "words")
+            .map((segment) => segment.text);
+          assert.ok(speech.includes("The kettle is blue.") && speech.includes("Bring the blue mug."));
+        }
       },
-      (prompt) => assert.ok(prompt.includes('"kind":"told"')),
+      (prompt) => {
+        if (selected.slot) assert.ok(prompt.includes("Bring the blue mug."));
+        else assert.ok(prompt.includes('"kind":"told"'));
+      },
     );
   }
 });

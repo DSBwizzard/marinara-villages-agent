@@ -60,19 +60,44 @@ await runCase("gm-effects/provider-reply", async () => {
   host.model.chatComplete = async () => ({
     content:
       ++calls === 1
-        ? [
-            '[mara]: {"words":"I\'ll tell you why I prefer this spot."}',
-            "[mara]: " + JSON.stringify({ words: note }),
-            "[keep]: " + JSON.stringify(keep[0]),
-            '[keep]: {"class":"experience","for":["mara"],"text":"Private malformed field","source":[{"spoken":999}]}',
-          ].join("\n")
+        ? JSON.stringify({
+            beats: [
+              {
+                who: "mara",
+                parts: [
+                  { words: "I'll tell you why I prefer this spot." },
+                  {
+                    words: note,
+                    keep: [
+                      keep[0],
+                      {
+                        class: "experience",
+                        for: ["mara"],
+                        text: "Private malformed field",
+                        source: [{ spoken: 999 }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          })
         : calls === 2
           ? " ".repeat(149)
-          : [
-              "Narration!: Another person steps through the door.",
-              '[command]: {"type":"npc.admit","localKey":"bad key","name":"Private Invented Name"}',
-              "[bad key]: Unadmitted speech.",
-            ].join("\n"),
+          : JSON.stringify({
+              beats: [
+                {
+                  parts: [
+                    {
+                      visible: "Another person steps through the door.",
+                      choice: "npc.admit",
+                      terms: { localKey: "bad key", name: "Private Invented Name" },
+                    },
+                  ],
+                },
+                { who: "bad key", parts: [{ words: "Unadmitted speech." }] },
+              ],
+            }),
     finishReason: "stop",
     usage: { inputTokens: 10, outputTokens: 10 },
   });
@@ -142,21 +167,26 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     assert.equal(options?.responseFormat, undefined);
     const prompt = messages.map(({ content }) => content).join("\n");
     const response = ++calls;
-    if (response === 1)
-      assert.match(prompt, /"owner":"resident-id","for":\["resident-id","player"\],"class":"desire"/u);
+    if (response === 1) assert(prompt.includes("character their own unspoken motive"));
     assert.doesNotMatch(prompt, /The game records the exact requested fact/u);
     return {
-      content:
-        response === 1
-          ? "[mara] " +
-            JSON.stringify({ words: wish }) +
-            "\n[KEEP]" +
-            "\n" +
-            JSON.stringify({ owner: "mara", class: "desire", text: wish }, null, 2)
-          : response === 2
-            ? '[!mara]: {"words":"I’ll remember where you like to sit."}' +
-              '\n[keep]: {"for":["mara"],"class":"information","text":"I like to sit near the window.","source":[{"input":"I like to sit near the window.","ground":{"kind":"spoken","to":["mara"]}}]}'
-            : '[mara]: {"words":"That sounds pleasant."}',
+      content: JSON.stringify({
+        beats: [
+          {
+            who: "mara",
+            parts: [
+              response === 1
+                ? { words: wish, keep: { owner: "mara", class: "desire", text: wish } }
+                : response === 2
+                  ? {
+                      words: "I’ll remember where you like to sit.",
+                      keep: { for: ["mara"], class: "information", source: [{ spoken: 1 }] },
+                    }
+                  : { words: "That sounds pleasant." },
+            ],
+          },
+        ],
+      }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -455,35 +485,32 @@ for (const scenario of scenarios)
         };
       } else if (scenario === "capacity")
         raw = {
-          segments: [
-            {
-              id: "cross",
-              kind: "narration",
-              text: "Mara and Bryn leave the room for the entrance.",
-              requires: ["mara-move", "bryn-move"],
-            },
-          ],
-          commands: ["mara", "bryn"].map((who) => ({
-            id: who + "-move",
-            type: "move",
+          beats: ["mara", "bryn"].map((who) => ({
             who,
-            to: "exterior",
-            at: "cross",
-            source: [seen("cross")],
+            parts: [
+              {
+                visible: (who === "mara" ? "Mara" : "Bryn") + " steps into the entrance.",
+                choice: "move",
+                terms: { to: "exterior" },
+              },
+            ],
           })),
         };
       else if (scenario === "past-appointment")
         raw = {
-          segments: [{ ...said("Meet me yesterday at 19:30."), requires: ["meeting"] }],
-          commands: [
+          beats: [
             {
-              id: "meeting",
-              type: "appointment",
-              by: "mara",
-              at: "said",
-              when: { dayOffset: -1 },
-              minute: 1170,
-              source: ["said"],
+              who: "mara",
+              parts: [
+                {
+                  words: "Meet me yesterday at 19:30.",
+                  choice: "appointment",
+                  terms: {
+                    activity: "Meet",
+                    time: { date: "2001-01-01", startMinute: 1170, endMinute: 1200, destination: 1 },
+                  },
+                },
+              ],
             },
           ],
         };
@@ -544,7 +571,13 @@ for (const scenario of scenarios)
         scene = host.scene(),
         turn = scene.submissions.at(-1)!;
       if (held) {
-        assert.equal(turn.acceptance.status, "held");
+        const operation = await host.app.inject({
+          method: "GET",
+          url: "/api/villages/rooms/browser/operations/" + payload.submissionId,
+        });
+        assert.equal(operation.statusCode, 200, operation.body);
+        assert.equal(operation.json().operation.input.message, payload.message);
+        assert(!turn || turn.acceptance.status === "held");
         assert.equal(
           scene.lines.filter((line) => line.role === "assistant").length,
           0,
@@ -552,7 +585,7 @@ for (const scenario of scenarios)
         );
         assert.equal(world.episodes.records.filter((episode) => episode.sceneId === "browser").length, 0);
         assert.equal(response.statusCode, 502);
-        assert(turn.progressError);
+        assert(response.json().sceneFailure || turn?.progressError);
         if (scenario === "capacity")
           for (const id of ["mara", "bryn"])
             assert.equal(scene.accompanying!.find((row) => row.characterId === id)!.zoneId, "common");

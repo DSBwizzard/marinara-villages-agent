@@ -18,11 +18,12 @@ import {
 } from "./continuity.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
-import { readContinuityProposal, readNarrationEffectHeader } from "./narration-contract.js";
+import { narrationSourceSchema, readContinuityProposal, readNarrationEffectHeader } from "./narration-contract.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import {
   assertNarrationSourceOrder,
   bindNarrationSource,
+  narrationWitnesses,
   type NarrationSourceContext,
   type NarrationSourceOwner,
 } from "./narration-sources.js";
@@ -432,7 +433,21 @@ export function prepareNarrationKeep(
   recognizeDirectOfferSpeech?: NarrationReadset["recognizeDirectOfferSpeech"],
   explicitSceneEvidence?: true,
   decisionBeats?: true,
+  writerBeats?: true,
 ) {
+  if (writerBeats) {
+    const note = asRecord(raw);
+    if (
+      note.class === "information" &&
+      note.for === undefined &&
+      Array.isArray(note.source) &&
+      note.source.length === 1
+    ) {
+      const proof = narrationSourceSchema.parse(note.source[0]);
+      if (typeof proof === "object" && "segment" in proof)
+        raw = { ...note, for: narrationWitnesses([bindNarrationSource(proof, sourceContext)]) };
+    }
+  }
   const exactObservedMemory = decisionBeats || sceneInputComposition(sourceContext) !== undefined;
   if (ordinaryReplyRecovery || decisionBeats) {
     const row = asRecord(raw);

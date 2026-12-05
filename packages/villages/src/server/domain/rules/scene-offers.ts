@@ -8,6 +8,7 @@ import { memoryHash } from "./memory-integrity.js";
 import { retainNativeFact } from "./native-continuity.js";
 import { contactPosition } from "./venue-contact.js";
 import { villageWorldScope } from "./village-identity.js";
+import { sceneArrangementChoices, decideSceneArrangement } from "./scene-arrangement-offers.js";
 
 function availableOffers(world: VillageState, scene: VenueScene, at: string) {
   if (
@@ -100,7 +101,9 @@ function availableOffers(world: VillageState, scene: VenueScene, at: string) {
 }
 
 export function sceneOfferChoices(world: VillageState, scene: VenueScene, at: string) {
-  return availableOffers(world, scene, at).map((offer) => offer.choice);
+  return [...availableOffers(world, scene, at), ...sceneArrangementChoices(world, scene, at)].map(
+    (offer) => offer.choice,
+  );
 }
 
 export function decideSceneOffer(
@@ -119,6 +122,7 @@ export function decideSceneOffer(
     )
   )
     return;
+  if (decideSceneArrangement(world, scene, token, act, at)) return;
   const selected = availableOffers(world, scene, at).find((offer) => offer.choice.token === token);
   if (!selected || (act !== "accept" && selected.choice.canWithdraw !== (act === "withdraw")))
     throw conflict("That offer changed. Refresh the Scene.", "OFFER_CHANGED");

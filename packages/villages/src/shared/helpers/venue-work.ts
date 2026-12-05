@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { VillageVenue } from "../contracts/village.js";
 import { contactNeighborIds } from "./zone-contact.js";
+import { alwaysOpenVisitorHours, zoneVisitingHours } from "./venue-access.js";
 
 export const WORK_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 const id = z.string().trim().min(1).max(200);
@@ -18,6 +19,28 @@ export const venueWorkSchema = z
   .strict()
   .refine((work) => work.startMinute < work.endMinute, "Work must finish later on the same day.");
 export type VenueWork = z.infer<typeof venueWorkSchema>;
+/** Only public transit or the workplace itself can enter an inferred offer. Restricted transit needs explicit terms. */
+export function publicWorkRoute(venue: VillageVenue, destination: string, visible?: readonly string[]) {
+  const zones = venue.zones ?? [];
+  const routes = new Map<string, string[]>([["exterior", []]]);
+  for (const [from, route] of routes) {
+    for (const next of contactNeighborIds(zones, from)) {
+      if (routes.has(next) || route.length >= 6 || (visible && !visible.includes(next))) continue;
+      const zone = zones.find((entry) => entry.id === next);
+      if (!zone || zone.closed) continue;
+      const path = [...route, next];
+      if (next === destination) return path;
+      const hours = zoneVisitingHours(zone.access?.visitorHours, venue.access?.visitorHours);
+      if (
+        zone.kind === "public" &&
+        zone.access?.mode === "public" &&
+        !zone.access.accompanied &&
+        (hours === "always" || alwaysOpenVisitorHours(hours))
+      )
+        routes.set(next, path);
+    }
+  }
+}
 export function venueWorkProblem(venue: VillageVenue, work: VenueWork): string {
   const zones = venue.zones ?? [...(venue.spaces ?? []), ...(venue.privateSpaces ?? [])];
   if (

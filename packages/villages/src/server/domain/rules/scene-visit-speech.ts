@@ -36,6 +36,33 @@ export function canOfferPlayerVisit(venue: VillageVenue, zoneId: string) {
   );
 }
 
+/** A new escorted invitation covers its Room; other declined Rooms on the way still apply. */
+export function canEscortFromScene(
+  state: VillageState,
+  source: VenueScene,
+  actor: string,
+  targetVenue: string,
+  targetZone: string,
+  at: Date,
+  newOffer = false,
+) {
+  if (!source.companyRefusals?.some((row) => row.actorId === actor)) return true;
+  const origin = findLocation(state, source.placeId);
+  if (!origin || !source.zoneId || contactPosition(source, actor) !== source.zoneId) return false;
+  const local = targetVenue === origin.id;
+  const to = local ? targetZone : "exterior";
+  const policy = newOffer && local ? "offered-escort" : true;
+  const live = {
+    ...source,
+    continuity: undefined,
+    sceneAttendance: source.sceneAttendance && { ...source.sceneAttendance, layout: undefined },
+  };
+  return (
+    !!contactPath(state, origin, source.zoneId, to, actor, source, at, false, policy) &&
+    !!contactPath(state, origin, source.zoneId, to, actor, live, at, false, policy)
+  );
+}
+
 /** Check the saved grant and its actual route before offering the Visit control. */
 export function usableSceneVisit(
   state: VillageState,
@@ -69,6 +96,7 @@ export function usableSceneVisit(
     return false;
   const at = new ZonedDate(now, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
   const escort = grant.accompaniedBy ?? (zone.access?.accompanied ? grant.issuerId : null);
+  if (escort && !canEscortFromScene(state, source, escort, venue.id, zone.id, at)) return false;
   const attendance = byVenue.get(venue.id) ?? captureSceneAttendance(state, venue.id, at);
   byVenue.set(venue.id, attendance);
   if (
@@ -224,12 +252,13 @@ export function numberedVisitCommand(
   id: string,
   segment: string,
   escort: boolean,
+  gesture = false,
 ) {
   return {
     id,
     type: "access.decide",
     at: segment,
-    source: [{ segment }],
+    source: [{ segment, ...(gesture ? { perceive: { kind: "seen", by: ["player"] } } : {}) }],
     by: choice.actorId,
     venue: choice.venueId,
     zone: choice.zoneId,

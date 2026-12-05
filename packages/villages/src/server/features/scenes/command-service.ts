@@ -285,7 +285,7 @@ export function createSceneCommands({
     const published = await readSession(scene.id),
       turn = published.submissions.find((turn) => turn.id === input.submissionId)!;
     if (turn.acceptance.status !== "applied") {
-      if (fresh)
+      if (turn.acceptance.status === "held" || fresh)
         throw sceneReplyFailure(turn, "The reply could not be saved.", {
           reasons: turn.acceptance.rejected.map(({ reason }) => reason),
         });
@@ -589,6 +589,10 @@ export function createSceneCommands({
         (row) => !party.moves.some((member) => member.actorId === row.actorId),
       );
       state.actorTrespasses.push(...party.moves.flatMap((member) => (member.trespass ? [member.trespass] : [])));
+      state.companyRefusals = state.companyRefusals?.filter((row) => contactPosition(state, row.actorId) === zone.id);
+      for (const row of state.companyRefusals ?? []) {
+        if (Object.hasOwn(row.refusedAt, zone.id)) row.refusedAt[zone.id] = liveVenue.access!.revision;
+      }
       state.movementAgreements = (state.movementAgreements ?? []).filter((row) =>
         row.following ? contactPosition(state, row.actorId) === zone.id : row.from === zone.id,
       );
@@ -1639,7 +1643,7 @@ export function createSceneCommands({
       admitted.contactGeneration!.instruction +=
         "\nAutomatic trespass encounter: " +
         JSON.stringify({ intruders: reaction.intruders, witnesses: reaction.witnesses }) +
-        ". Write one brief response grounded in established visibility, cover, distractions, each character's knowledge and motives. These are currently co-located observers, not proven eyewitnesses to the crossing; later arrivals can observe current presence only. Unauthorized presence is not proof that anyone noticed or knows entry is unauthorized. Accomplices may cover for someone. Do not invent voluntary player speech or actions. Preserve privacy; no remote or universal awareness. Mark exactly one visible beat that resolves this encounter. Use [resident-id] [encounter response] on their spoken reaction, Narration [actors resident-id] [encounter response] on a named participant reacting visibly, or Narration [encounter quiet] when nobody visibly responds. The quiet outcome gives nobody knowledge of the trespass. Actual warnings, reports or access decisions need ordinary witnessed evidence and current authority. End with room for the player to respond or Conclude normally.";
+        '. Choose what this witness actually notices. Put choice:"encounter response" on their words or visible reaction. A witness dismissing or banning the player uses their access decision directly. If nobody reacts, use choice:"encounter quiet" on an ordinary visible setting detail. Warnings, reports and access decisions require their own evidence and authority.';
     }
     if (input.mode === "contact" && input.contact && admitted.contactGeneration)
       admitted.contactGeneration.instruction =

@@ -258,7 +258,7 @@ export function captureResidentNarration(
     ...(historical ? { historical: true as const } : {}),
     calendar: capturedSceneCalendar({ startedAt: at }, state.timeZone),
     access: narrationAccessScopes(state, opportunity.actorIds),
-    residence: narrationResidenceContext(state, opportunity.actorIds),
+    residence: narrationResidenceContext(state, opportunity.actorIds, at),
     ...(room ? { room } : {}),
   };
   if (opportunity.kind === "relationship") {

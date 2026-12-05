@@ -243,9 +243,6 @@ function VillagesContent({ element }: { element: HTMLElement }) {
         controller.openVenue(place);
       });
     },
-    openHousingRequests: (id) => {
-      void move("settings", () => controller.openHousingRequests(id));
-    },
     returnToScene: () => {
       void move(null, controller.returnToScene);
     },

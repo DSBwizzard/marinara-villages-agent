@@ -42,23 +42,19 @@ await withBrowser(browser, async () => {
         name: "Cafe",
         residentIds: ["a", "b"],
 
+        spaces: [{ id: "loft", name: "Loft", description: "A quiet loft", image: null }],
         destinations: { a: { sleep: "bed" }, b: { sleep: "bed" } },
         privateSpaces: [{ id: "bed", ownerId: "a", name: "Bedroom", description: "Two beds", image: null }],
         occupancy: { playerHome: false, residentCharacterId: null, homeKind: null },
       }),
     ];
+    const bedroomLabel = "Sleeping room: " + seed.settings.venues[0].zones.find((room) => room.id === "bed").name;
     const page = await context.newPage();
     const errors = [],
       posts = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.route("**/api/villages**", (route) => {
-      if (
-        route.request().method() === "POST" &&
-        new URL(route.request().url()).pathname.endsWith("/residences/proposals")
-      ) {
-        posts.push(route);
-        return;
-      }
+      if (route.request().method() === "POST") posts.push(route.request().url());
       return fulfill(route, { json: seed });
     });
     await page.route("http://arrangements.test/", (route) =>
@@ -82,32 +78,26 @@ await withBrowser(browser, async () => {
     await profile.getByRole("button", { name: /^Residents/ }).click();
     await profile.getByRole("button", { name: "Bob", exact: true }).click();
     await expect(profile.getByLabel("Venue", { exact: true })).toHaveCount(0);
-    await expect(profile.getByLabel("Sleeps in", { exact: true })).toHaveValue("bed");
-    await expect(profile.getByRole("button", { name: "← Residents", exact: true })).toHaveCount(1);
-    await expect(profile.getByLabel("Room assignment", { exact: true })).toHaveCount(0);
-    await expect(profile.getByRole("link")).toHaveCount(0);
-    await profile.getByRole("button", { name: "Propose changes", exact: true }).click();
-    await expect.poll(() => posts.length).toBe(1);
-    assert.deepEqual(posts[0].request().postDataJSON(), { characterId: "b", venueId: "cafe", privateZoneId: "bed" });
-    const newer = structuredClone(seed);
-    newer.settings.venues[0].accessView.revision += 1;
-    newer.village.name = "Newer";
-    await page.evaluate((value) => window.arrangements.update(value), newer);
-    await fulfill(posts[0], { json: seed });
-    await expect.poll(() => page.evaluate(() => window.arrangements.read().village.name)).toBe("Newer");
-    await expect(profile.getByRole("button", { name: "← Residents", exact: true })).toBeEnabled();
+    await expect(profile.getByText(bedroomLabel, { exact: true })).toBeVisible();
+    await expect(profile.getByRole("combobox")).toHaveCount(0);
+    await expect(profile.getByRole("button", { name: "Propose changes" })).toHaveCount(0);
     await page.evaluate(() => window.arrangements.mode("person"));
-    await page.getByRole("button", { name: /^Home/ }).click();
-    await expect(page.getByRole("button", { name: "← Assignments", exact: true })).toHaveCount(1);
-    await expect(page.getByLabel("Sleeps in", { exact: true })).toHaveValue("bed");
-    await page.getByRole("button", { name: "Propose changes", exact: true }).click();
-    await expect.poll(() => posts.length).toBe(2);
-    await fulfill(posts[1], { json: newer });
-    await expect(page.getByRole("button", { name: /^Home/ })).toBeVisible();
+    const home = page.getByRole("region", { name: "Home", exact: true });
+    await expect(home.getByText(bedroomLabel, { exact: true })).toBeVisible();
+    const privateHome = structuredClone(seed);
+    delete privateHome.settings.venues[0].destinations.b;
+    await page.evaluate((value) => window.arrangements.update(value), privateHome);
+    await expect(home.getByText("Cafe", { exact: true })).toBeVisible();
+    await expect(home.getByText(/Sleeping room/)).toHaveCount(0);
+    await expect(home.locator("button,input,select")).toHaveCount(0);
+    assert.deepEqual(
+      posts
+        .map((url) => new URL(url).pathname)
+        .filter((path) => /\/(?:residences|venues|locations|rooms)(?:\/|$)/.test(path)),
+      [],
+    );
     assert.deepEqual(errors, []);
     await context.close();
   }
 });
-console.log(
-  "Arrangements: shared-bedroom roster, one editor, scoped back controls and stale-response protection passed on desktop and phone.",
-);
+console.log("Arrangements: known bedroom, privacy after refresh and read-only Home passed on desktop and phone.");

@@ -122,6 +122,27 @@ export function repairSceneLine(state: VillageState, target: string, text: strin
   if (!text.trim()) throw badRequest("Enter a short historical correction.");
   const correction = text.trim();
   const evidence = continuitySourceUnit(line.source);
+  // Correcting the source of an open offer retires those terms before anyone can sign or present them again.
+  const withdrawn = new Set(
+    episode.commandReceipts
+      .filter(
+        (receipt) =>
+          (receipt.kind === "residence" || receipt.kind === "access") &&
+          episode.dependencies["native:" + receipt.id]?.includes(evidence),
+      )
+      .map((receipt) => receipt.id),
+  );
+  if (withdrawn.size) {
+    state.residences = state.residences.filter(
+      (move) => move.status !== "pending" || !move.agreement || !withdrawn.has(move.agreement.requestId),
+    );
+    for (const venue of state.venues) {
+      const access = venue.access;
+      if (!access?.workOffers?.some((offer) => withdrawn.has(offer.id))) continue;
+      access.workOffers = access.workOffers.filter((offer) => !withdrawn.has(offer.id));
+      access.revision++;
+    }
+  }
   for (const actor of episode.actors) {
     const holder = continuityActor(state, actor.id);
     if (holder?.incarnation !== actor.incarnation || !line.witnesses.includes(actor.id)) continue;

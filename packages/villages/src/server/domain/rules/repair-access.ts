@@ -10,6 +10,7 @@ import {
   evaluateZoneAccess,
   mayInvite,
   applyAccessCommand,
+  canAssignVenueControl,
 } from "./venue-access.js";
 import { normalizeVillageMutation } from "./world-mutation.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
@@ -159,20 +160,20 @@ export function accessRepairRecords(state: VillageState, at: string): Located[] 
                 { value: "permission-required", label: "Permission required" },
               ],
             },
-            ...people.flatMap((p) => [
-              {
+            ...people
+              .filter((p) => canAssignVenueControl(state, p.id) || policy?.managerIds?.includes(p.id))
+              .map((p) => ({
                 key: "manager:" + p.id,
                 label: `${p.name}, manager`,
                 type: "boolean" as const,
                 value: policy?.managerIds?.includes(p.id) ?? false,
-              },
-              {
-                key: "member:" + p.id,
-                label: `${p.name}, member`,
-                type: "boolean" as const,
-                value: policy?.memberIds.includes(p.id) ?? false,
-              },
-            ]),
+              })),
+            ...people.map((p) => ({
+              key: "member:" + p.id,
+              label: `${p.name}, member`,
+              type: "boolean" as const,
+              value: policy?.memberIds.includes(p.id) ?? false,
+            })),
           ],
           zone.id,
         );

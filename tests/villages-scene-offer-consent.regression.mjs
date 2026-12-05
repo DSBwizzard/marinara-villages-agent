@@ -3,6 +3,7 @@ import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.ts
 import { fixtureVillageState } from "./helpers/village-storage.fixture.ts";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.ts";
 
+const mara = (words, keep) => JSON.stringify({ beats: [{ who: "mara", parts: [{ words, keep }] }] });
 const host = await packagedSceneServer({ rawCompletion: true });
 try {
   const api = (method, url, payload) => host.app.inject({ method, url: "/api/villages" + url, payload });
@@ -35,16 +36,13 @@ try {
   await turn(
     "offer",
     '"What would you lend me?"',
-    "[mara]: " +
-      JSON.stringify({ words: terms }) +
-      "\n[keep]: " +
-      JSON.stringify({
-        class: "commitment",
-        for: ["mara", "player"],
-        text: "You can have my house.",
-        offer: { proposer: "mara", participants: ["mara", "player"] },
-        source: [{ segment: 1, act: "offer" }],
-      }),
+    mara(terms, {
+      class: "commitment",
+      for: ["mara", "player"],
+      text: "You can have my house.",
+      offer: { proposer: "mara", participants: ["mara", "player"] },
+      source: [{ segment: 1, act: "offer" }],
+    }),
   );
   const root = () => world().continuity.records.find((row) => row.offer);
   assert.equal(world().continuity.versions.find((v) => v.id === root().offer.termsVersionId).text, terms);
@@ -58,16 +56,12 @@ try {
         .flatMap((s) => JSON.parse(s).privateContinuity);
       const selected = rows.find((row) => row.offer && row.text === terms);
       assert.ok(selected);
-      return (
-        '[mara]: {"words":"I hear you."}' +
-        "\n[keep]: " +
-        JSON.stringify({
-          replace: selected.id,
-          for: ["player", "mara"],
-          accept: "player",
-          source: [{ spoken: 1, act: "accept" }],
-        })
-      );
+      return mara("I hear you.", {
+        replace: selected.id,
+        for: ["player", "mara"],
+        accept: "player",
+        source: [{ spoken: 1, act: "accept" }],
+      });
     },
     502,
   );
@@ -81,7 +75,7 @@ try {
   const held = (await api("GET", "/rooms/browser/operations/reply")).json().operation;
   assert.equal(held.input.message, '"No, keep it."');
   await api("GET", "/rooms/active");
-  await turn("fresh-send", held.input.message, '[mara]: {"words":"I hear you."}', 200);
+  await turn("fresh-send", held.input.message, mara("I hear you."), 200);
   const choices = await api("GET", "/rooms/browser/offers");
   assert.equal(choices.statusCode, 200, choices.body);
   const [choice] = choices.json().offers;
@@ -96,7 +90,7 @@ try {
     ["offer", "accept"],
   );
   assert.equal(calls, 3);
-  await turn("later", '"Good afternoon."', '[mara]: {"words":"Good afternoon."}');
+  await turn("later", '"Good afternoon."', mara("Good afternoon."));
   assert.ok(packet.includes('"state":"accepted"'));
 } finally {
   await host.stop();
