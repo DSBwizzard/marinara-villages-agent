@@ -505,7 +505,10 @@ export function RoomPanel({
       diagnostic: room.replyWarningDiagnostic,
     });
   const replyKey = JSON.stringify([worldScope, room.id, room.zoneArrivalId, replyId]);
-  const steps = useMemo(() => sceneReadingSteps(replyLines, replyKey), [replyLines, replyKey]);
+  const steps = useMemo(
+    () => sceneReadingSteps(replyLines, replyKey, !!room.visitorIntroduction),
+    [replyLines, replyKey, room.visitorIntroduction],
+  );
   const { checkpoint } = sceneReading;
   const ownsBookmark = useCallback(
     (bookmark: typeof checkpoint.current.bookmark) =>

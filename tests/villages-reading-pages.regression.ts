@@ -99,6 +99,7 @@ const staged = sceneReadingSteps(
     { ...mari, id: "frown", content: "Cold.", staging: [{ characterId: "mari", expression: "frown" }] },
   ],
   "intro",
+  true,
 );
 assert.deepEqual(
   staged.map(({ id, text }) => [id, text]),

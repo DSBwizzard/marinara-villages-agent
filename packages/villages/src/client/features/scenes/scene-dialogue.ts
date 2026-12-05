@@ -62,7 +62,7 @@ function quotedSpeech(words: string) {
   return !!close && close === words.at(-1);
 }
 
-function orderedReadingSteps(group: RoomLine[], replyKey: string): ReadingStep[] {
+function orderedReadingSteps(group: RoomLine[], replyKey: string, playsStaging: boolean): ReadingStep[] {
   const anchors = new Set(group.map((part) => part.id));
   const asides = group.filter((part) => part.asideFor && anchors.has(part.asideFor));
   const steps: ReadingStep[] = [];
@@ -70,7 +70,7 @@ function orderedReadingSteps(group: RoomLine[], replyKey: string): ReadingStep[]
   let paragraph = 0;
   for (const part of group) {
     if (asides.includes(part)) continue;
-    if (parts.length && lineStagingCues(part).length) {
+    if (playsStaging && parts.length && lineStagingCues(part).length) {
       steps.push(orderedReadingStep(parts, replyKey, paragraph, []));
       parts = [];
       paragraph++;
@@ -171,14 +171,14 @@ function orderedReadingStep(
 }
 
 /** Assemble player-visible reading steps after routing. Each source line keeps its own Episode and witnesses. */
-export function sceneReadingSteps(lines: RoomLine[], replyKey: string): ReadingStep[] {
+export function sceneReadingSteps(lines: RoomLine[], replyKey: string, playsStaging = false): ReadingStep[] {
   const steps: ReadingStep[] = [];
   for (let start = 0; start < lines.length;) {
     const group = lines[start].readingBeat;
     let end = start + 1;
     while (end < lines.length && lines[end].readingBeat === group) end++;
     const slice = lines.slice(start, end);
-    if (group) steps.push(...orderedReadingSteps(slice, replyKey));
+    if (group) steps.push(...orderedReadingSteps(slice, replyKey, playsStaging));
     else steps.push(...legacyReadingSteps(slice, replyKey));
     start = end;
   }
