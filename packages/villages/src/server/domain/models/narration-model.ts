@@ -12,6 +12,7 @@ export type SceneSpeechAction =
       trespass?: true;
       outingVenue?: string;
       residentsOnly?: true;
+      companyOnly?: true;
     };
 
 /** Exact final fitted evidence and native circumstances, retained by the existing operation checkpoint. */

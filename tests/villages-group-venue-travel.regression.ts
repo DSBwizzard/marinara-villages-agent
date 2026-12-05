@@ -1,18 +1,80 @@
-// Test cases: group-venue-travel/player, group-venue-travel/residents, group-venue-travel/recovery, group-venue-travel/identity, group-venue-travel/bystander, group-venue-travel/blocked, group-venue-travel/blocked-header, group-venue-travel/resident-only, group-venue-travel/gesture, group-venue-travel/full, group-venue-travel/fills, group-venue-travel/trip-overflow, group-venue-travel/one-seat, group-venue-travel/declined-route
+// Test cases: group-venue-travel/player, group-venue-travel/residents, group-venue-travel/recovery, group-venue-travel/identity, group-venue-travel/bystander, group-venue-travel/blocked, group-venue-travel/blocked-header, group-venue-travel/resident-only, group-venue-travel/gesture, group-venue-travel/full, group-venue-travel/fills, group-venue-travel/trip-overflow, group-venue-travel/one-seat, group-venue-travel/declined-route, group-venue-travel/restricted-walk, group-venue-travel/restricted-walk-consent, group-venue-travel/flexible-break, group-venue-travel/doorway-agreement, group-venue-travel/doorway-gesture
 import assert from "node:assert/strict";
-import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
+import { fixtureCrossing, sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { villagePresence } from "../packages/villages/src/server/domain/rules/village-projections.js";
-import { liveSceneEncounterConflicts } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
+import {
+  liveSceneEncounterConflicts,
+  sameSceneRoutine,
+} from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import { sceneLocationContext } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { fixtureSceneState } from "./helpers/village-storage.fixture.js";
 import { outingPartyFits, type outingPresence } from "../packages/villages/src/server/domain/rules/venue-outing.js";
 import { ZonedDate } from "../packages/villages/src/shared/helpers/zoned-date.js";
-import { activeOuting } from "../packages/villages/src/server/domain/rules/outing-presence.js";
+import { activeOuting, outingPositionAt } from "../packages/villages/src/server/domain/rules/outing-presence.js";
 import { followingMovementParty } from "../packages/villages/src/server/domain/rules/resident-movement.js";
+import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
+import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
+
+await runCase("group-venue-travel/flexible-break", async () => {
+  const host = await packagedSceneServer({});
+  try {
+    const world = await createVillageRepository(() => host.documents as never).readAuthority();
+    const person = world.villagers[0]!;
+    const day = person.agenda!.activeDay!;
+    const at = (minute: number) => new Date(Date.parse(day.dateKey + "T00:00:00Z") + minute * 60_000);
+    const current = { ...day.blocks[0]!, endMinute: 915 };
+    const tea = {
+      ...current,
+      startMinute: 915,
+      endMinute: 930,
+      activity: "Tea",
+      flexible: true,
+      venueId: "",
+      zoneId: "",
+      purpose: "ordinary" as const,
+    };
+    const meeting = { ...current, startMinute: 930, endMinute: 945, activity: "Meeting", essential: true };
+    day.blocks = [current, tea, meeting, { ...tea, startMinute: 945, endMinute: 1440 }];
+    const source = host.scene();
+    source.sceneAttendance!.capturedAt = at(914).toISOString();
+    delete source.continuity;
+    world.residentPlans.outings = { mara: outingPositionAt(world, person, "mill", "exterior", at(914), true) };
+    for (const minute of [914, 915, 929, 930, 945]) {
+      assert.equal(sameSceneRoutine(world, source, "mara", at(minute)), minute < 930);
+      assert.equal(!!activeOuting(world, person, at(minute)), minute < 930);
+    }
+    for (const changes of [
+      { zoneId: "common" },
+      { venueId: "mill" },
+      { essential: true },
+      { purpose: "work" as const },
+      { flexible: false },
+    ]) {
+      day.blocks[1] = { ...tea, ...changes };
+      assert.equal(sameSceneRoutine(world, source, "mara", at(915)), false);
+      assert.equal(activeOuting(world, person, at(915)), undefined);
+    }
+    day.blocks = [{ ...current, endMinute: 1440 }];
+    const captured = structuredClone(source);
+    captured.continuity = { facts: { villagers: structuredClone(world.villagers) } } as typeof captured.continuity;
+    world.residentPlans.outings.mara = outingPositionAt(world, person, "mill", "exterior", at(914), true);
+    day.blocks = [{ ...current, endMinute: 930 }, meeting, { ...current, startMinute: 945, endMinute: 1440 }];
+    for (const minute of [920, 930, 950]) {
+      assert.equal(
+        sameSceneRoutine(world, captured, "mara", at(minute)),
+        minute < 930,
+        "booking a future meeting only releases the resident when it starts",
+      );
+      assert.equal(!!activeOuting(world, person, at(minute)), minute < 930);
+    }
+  } finally {
+    await host.stop();
+  }
+});
 
 for (const scenario of [
   "player",
@@ -23,6 +85,10 @@ for (const scenario of [
   "blocked",
   "blocked-header",
   "resident-only",
+  "restricted-walk",
+  "restricted-walk-consent",
+  "doorway-agreement",
+  "doorway-gesture",
   "gesture",
   "full",
   "fills",
@@ -54,7 +120,7 @@ for (const scenario of [
             world.villagers.push(actor);
           }
         }
-        if (scenario === "resident-only") {
+        if (scenario === "resident-only" || scenario.startsWith("restricted-walk")) {
           const source = world.venues[0],
             common = source.zones!.find((row) => row.id === "common")!,
             entrance = source.zones!.find((row) => row.id === "exterior")!;
@@ -66,15 +132,21 @@ for (const scenario of [
           });
           common.connectedTo = ["passage"];
           entrance.connectedTo = ["passage"];
-          source.access!.bans.push({
-            id: "closed-to-player",
-            zoneId: "passage",
-            visitorId: "player",
-            issuerId: "mara",
-            active: true,
-            issuedAt: now,
-            sourceLineIds: [],
-          });
+          if (scenario.startsWith("restricted-walk")) {
+            const access = source.zones!.at(-1)!.access!;
+            access.mode = "permission-required";
+            access.managerIds = ["leo"];
+            access.memberRoles = [];
+          } else
+            source.access!.bans.push({
+              id: "closed-to-player",
+              zoneId: "passage",
+              visitorId: "player",
+              issuerId: "mara",
+              active: true,
+              issuedAt: now,
+              sourceLineIds: [],
+            });
         }
       },
       configureScene(scene, world) {
@@ -121,6 +193,13 @@ for (const scenario of [
           characterId: "leo",
           name: "Leo",
         });
+        if (scenario.startsWith("doorway-")) {
+          scene.activeIds = ["leo"];
+          scene.accompanying = [{ characterId: "mara", zoneId: "exterior" }];
+          scene.sceneAttendance!.occupants[0]!.zoneId = "exterior";
+          const blocks = world.villagers[0]!.agenda!.activeDay!.blocks;
+          for (const block of blocks) block.zoneId = "exterior";
+        }
       },
     });
     const repository = createVillageRepository(() => host.documents as never);
@@ -136,9 +215,7 @@ for (const scenario of [
       const entry = format.match(/^Venue company choices[^\n]*? (\{"speakers".*\})$/mu);
       assert(entry, "named destinations use the same option numbers as local following");
       const menu = JSON.parse(entry[1]);
-      const destination = menu.destinations.find(
-        ([name]: [string]) => name === (scenario === "resident-only" ? "The Orchard (Villagers only)" : "The Orchard"),
-      );
+      const destination = menu.destinations.find(([name]: [string]) => name === "The Orchard");
       if (scenario === "full") {
         assert.equal(destination, undefined, "a full Entrance cannot be offered for company");
         return {
@@ -151,6 +228,34 @@ for (const scenario of [
       const mara = option("mara"),
         leo = option("leo");
       assert(mara && leo && mara !== leo);
+      if (scenario.startsWith("doorway-")) {
+        const beats =
+          scenario === "doorway-gesture"
+            ? [{ who: "mara", visible: "She nods.", choice: mara }]
+            : [
+                { who: "mara", words: "I'll walk to the orchard with you.", choice: mara },
+                { visible: "Mara comes inside to join you.", choice: fixtureCrossing(format, "mara", "common") },
+              ];
+        return { content: JSON.stringify({ beats }), finishReason: "stop" };
+      }
+      if (scenario.startsWith("restricted-walk")) {
+        const risk = scenario === "restricted-walk-consent";
+        return {
+          content: JSON.stringify({
+            beats: [
+              {
+                who: "mara",
+                words: risk
+                  ? "I'll slip through the passage with you and then we'll go to the orchard."
+                  : "I'll join you for the orchard.",
+                choice: risk ? menu.multiStop[menu.speakers.indexOf("mara")] : mara,
+                ...(risk && { terms: { trespass: true } }),
+              },
+            ],
+          }),
+          finishReason: "stop",
+        };
+      }
       if (scenario === "residents") {
         assert.deepEqual(menu.tripOnly, [mara]);
         assert(menu.multiStop[menu.speakers.indexOf("mara")], "a wider outing is still a new choice");
@@ -262,7 +367,7 @@ for (const scenario of [
         assert.equal(calls, 1);
         return;
       }
-      if (["blocked", "blocked-header", "fills", "trip-overflow", "one-seat"].includes(scenario)) {
+      if (["blocked", "blocked-header", "fills", "trip-overflow", "one-seat", "doorway-gesture"].includes(scenario)) {
         assert.equal(host.scene().movementAgreements?.length ?? 0, 0);
         assert(!host.scene().lines.some((line) => line.content.includes("disappear")));
         assert(!host.scene().submissions.some((row) => row.acceptance.status === "applied"));
@@ -273,6 +378,87 @@ for (const scenario of [
       assert.equal(turn.statusCode, 200, turn.body);
       const saved = await active();
       assert.equal(saved.id, "browser");
+      if (scenario === "doorway-agreement") {
+        const row = host.scene().movementAgreements?.find((r) => r.actorId === "mara");
+        assert.equal(row?.outingVenue, "orchard");
+        assert.equal(row?.from, "exterior");
+        assert.equal(host.scene().accompanying?.find((r) => r.characterId === "mara")?.zoneId, "common");
+        const world = await repository.readAuthority({ memories: true });
+        const episode = world.episodes.records.find((e) =>
+          e.commandReceipts.some((r) => r.movementAgreement?.actorId === "mara" && r.witnesses.includes("player")),
+        )!;
+        for (const actor of ["mara", "leo"]) {
+          const recalled = actorEpisodeView(episode, world.continuity, continuityActor(world, actor)!, world.episodes);
+          assert(
+            recalled?.segments.some(
+              (line) => line.channel === "words" && line.text === "I'll walk to the orchard with you.",
+            ),
+          );
+        }
+        assert.equal((await travel(saved.sceneRevision, ["mara"])).statusCode, 200);
+        assert.equal(calls, 1);
+        return;
+      }
+      if (scenario.startsWith("restricted-walk")) {
+        const risk = scenario === "restricted-walk-consent";
+        const plan = host.scene().movementAgreements?.find((row) => row.actorId === "mara");
+        assert.equal(plan?.outingVenue, risk ? "*" : "orchard");
+        assert.equal(!!plan?.trespass, risk);
+        const projection = saved.outingVenues.find((row: { id: string }) => row.id === "orchard");
+        assert.equal(projection.allowed, false);
+        assert.equal((await travel(saved.sceneRevision, ["mara"])).statusCode, 409);
+        const move = (trespass: boolean) =>
+          host.app.inject({
+            method: "POST",
+            url: "/api/villages/rooms/zone",
+            payload: {
+              sessionId: saved.id,
+              zoneId: "passage",
+              operationId: trespass ? "cross-passage" : "normal-passage",
+              expectedSceneRevision: saved.sceneRevision,
+              follow: true,
+              trespass,
+            },
+          });
+        assert((await move(false)).statusCode >= 400);
+        const crossed = await move(true);
+        assert.equal(crossed.statusCode, 200, crossed.body);
+        assert.equal(host.scene().zoneId, "passage");
+        assert.equal(host.scene().actorTrespasses?.some((row) => row.actorId === "mara") ?? false, risk);
+        assert.equal(
+          host.scene().movementAgreements?.some((row) => row.actorId === "mara"),
+          true,
+        );
+        const next = await active();
+        const companion = next.outingVenues
+          .find((row: { id: string }) => row.id === "orchard")
+          .companions.find((row: { id: string }) => row.id === "mara");
+        assert.equal(companion.available, risk);
+        if (risk) {
+          const arrived = await travel(next.sceneRevision, ["mara"]);
+          assert.equal(arrived.statusCode, 200, arrived.body);
+          const id = arrived.json().session.id;
+          const destination = fixtureSceneState(host.records.get("villages-venue-visit-" + id).data, host.records);
+          assert(
+            destination.movementAgreements?.some(
+              (row) => row.actorId === "mara" && row.outingVenue === "*" && !row.trespass,
+            ),
+          );
+        } else assert.equal(companion.reason, "Meet up before leaving");
+        const world = await repository.readAuthority({ memories: true });
+        assert(
+          world.episodes.records.some((e) =>
+            e.commandReceipts.some(
+              (r) =>
+                r.movementAgreement?.actorId === "mara" &&
+                !!r.movementAgreement.trespass === risk &&
+                r.witnesses.includes("player"),
+            ),
+          ),
+        );
+        assert.equal(calls, 1);
+        return;
+      }
       if (group === "player") {
         assert.equal(host.scene().movementAgreements?.find((row) => row.actorId === "mara")?.outingVenue, "orchard");
         assert(

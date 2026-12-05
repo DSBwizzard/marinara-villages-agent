@@ -11,6 +11,7 @@ import {
   contactNeighbors,
   sceneAccessContext,
   physicallyUsableZone,
+  physicalVenuePath,
   sceneTrespassReason,
   type ContactMove,
 } from "./venue-contact.js";
@@ -35,9 +36,17 @@ export function followingMovementParty(
     at = sceneAccessContext(scene, undefined, state.timeZone).at!;
   const capturedState = sceneAccessState(state, scene),
     captured = sceneLayoutVenue(venue, scene);
-  const local = (scene.movementAgreements ?? []).filter(
+  const agreements = scene.movementAgreements ?? [];
+  const towardExit =
+    to === "exterior" ||
+    (agreements.some((row) => row.outingVenue) &&
+      contactNeighbors(captured, from, scene).includes(to) &&
+      (contactPath(capturedState, captured, from, "exterior", "player", scene, at)?.[1] === to ||
+        (physicalVenuePath(capturedState, captured, { ...scene, zoneId: to }, "exterior", at)?.length ?? Infinity) <
+          (physicalVenuePath(capturedState, captured, scene, "exterior", at)?.length ?? 0)));
+  const local = agreements.filter(
     (row) =>
-      (!row.outingVenue || row.outingVenue === "*" || to === "exterior") &&
+      (!row.outingVenue || row.outingVenue === "*" || towardExit) &&
       contactPosition(scene, row.actorId) === from &&
       !scene.departedIds?.includes(row.actorId) &&
       (row.following || (row.from === from && row.zoneId === to)),
@@ -243,6 +252,7 @@ export function followingMovementParty(
               row.actorId === actorId &&
               row.incarnation === continuityActor(state, actorId)?.incarnation &&
               row.trespass &&
+              (!row.outingVenue || towardExit) &&
               (row.following || (row.from === previous && row.zoneId === zoneId)),
           );
           const reason =

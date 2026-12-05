@@ -33,7 +33,12 @@ import { expirePlayerVisitsOnReturn, playerVisitAbsenceElapsed } from "../../dom
 import { narrationBlocker } from "../../domain/rules/scene-submissions.js";
 import { appendLine } from "../../domain/rules/scene-record.js";
 import { claimVisitPermission, evaluateZoneAccess } from "../../domain/rules/venue-access.js";
-import { contactPath, contactPosition, sceneAccessContext } from "../../domain/rules/venue-contact.js";
+import {
+  contactPath,
+  contactPosition,
+  retainsCompanyRefusal,
+  sceneAccessContext,
+} from "../../domain/rules/venue-contact.js";
 import { resolveVenueZone, zoneArea, zoneClosed } from "../../domain/rules/venue-zones.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 export interface LiveScenePorts {
@@ -707,12 +712,14 @@ export function createLiveScenes({
       state.accompanying = accompanying;
       state.departedIds = departedIds;
       state.companyRefusals = state.companyRefusals?.filter(
-        (row) => sameRoutine(row.actorId) && contactPosition(state, row.actorId) === state.zoneId,
+        (row) => sameRoutine(row.actorId) && retainsCompanyRefusal(state, row),
       );
       state.movementAgreements = state.movementAgreements?.filter(
         (row) =>
           sameRoutine(row.actorId) &&
-          contactPosition(state, row.actorId) === state.zoneId &&
+          (row.outingVenue
+            ? !!contactPosition(state, row.actorId)
+            : contactPosition(state, row.actorId) === state.zoneId) &&
           (row.following || row.from === state.zoneId),
       );
       state.departureDestinations = Object.fromEntries(

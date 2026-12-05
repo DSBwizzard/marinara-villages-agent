@@ -232,7 +232,6 @@ export function applyNarrationMovementDecision(
     memoryRequire(
       command.agrees &&
         !command.to &&
-        !command.trespass &&
         !!readset.outingVenues?.length &&
         readset.sceneSpeechActions?.some(
           (choice) =>
@@ -258,7 +257,10 @@ export function applyNarrationMovementDecision(
       actor &&
       continuityActor(state, actor.id)?.incarnation === actor.incarnation &&
       positions.player &&
-      positions[command.who] === positions.player,
+      (positions[command.who] === positions.player ||
+        (command.outingVenue &&
+          line?.kind === "dialogue" &&
+          contactNeighbors(venue, positions.player, context.scene).includes(positions[command.who]))),
     "following needs this current local actor",
   );
   const localScene = {
@@ -277,9 +279,9 @@ export function applyNarrationMovementDecision(
       outingAvailable(state, actor.id, instant) &&
         destinations.some(
           (id) =>
-            outingPartyFits(presence, id, committedOutingParty(state, scene, id, instant, presence), actor.id) &&
-            outingRoute(state, venue.id, positions.player, id, actor.id, instant, scene, true) &&
-            outingRoute(state, venue.id, positions.player, id, "player", instant, scene),
+            outingPartyFits(presence, id, committedOutingParty(state, scene, id, instant), actor.id) &&
+            outingRoute(state, venue.id, "exterior", id, actor.id, instant, scene) &&
+            outingRoute(state, venue.id, "exterior", id, "player", instant, scene),
         ),
       "the party needs a usable route and an available companion",
     );
@@ -349,10 +351,11 @@ export function applyNarrationMovementDecision(
       ),
     "movement agreement needs a current usable destination and explicit consent to unauthorized entry",
   );
+  const agreementZone = command.to ?? positions[command.who];
   const receipt: AcceptedEpisode["commandReceipts"][number] = {
     id: receiptId,
     kind: "movement-agreement",
-    targetId: command.to ?? positions.player,
+    targetId: agreementZone,
     revision: readset.sceneRevision,
     text:
       command.who +
@@ -373,8 +376,8 @@ export function applyNarrationMovementDecision(
     movementAgreement: {
       actorId: command.who,
       incarnation: actor.incarnation,
-      from: positions.player,
-      zoneId: command.to ?? positions.player,
+      from: positions[command.who],
+      zoneId: agreementZone,
       agrees: command.agrees,
       ...(!command.agrees && command.to && { refusedAtAccessRevision: venue.access!.revision }),
       segment,

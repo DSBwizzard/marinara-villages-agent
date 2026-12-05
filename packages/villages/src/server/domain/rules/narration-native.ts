@@ -490,7 +490,11 @@ export function prepareNarrationNative(
       memoryRequire(
         command.actors.every((actorId) =>
           readset.sceneSpeechActions?.some(
-            (choice) => choice.kind === "follow" && choice.actorId === actorId && choice.outingVenue === command.venue,
+            (choice) =>
+              choice.kind === "follow" &&
+              !choice.companyOnly &&
+              choice.actorId === actorId &&
+              choice.outingVenue === command.venue,
           ),
         ),
         "each traveler must have been offered the destination",

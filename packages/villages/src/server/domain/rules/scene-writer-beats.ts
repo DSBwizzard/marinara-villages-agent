@@ -262,15 +262,23 @@ function writerPart(
       !option ||
       !who ||
       !["words", "visible"].includes(kind) ||
-      (terms && (!only(terms, ["escort"]) || terms.escort !== true)) ||
-      (terms && option.kind !== "visit") ||
+      (terms &&
+        !(option.kind === "visit" && only(terms, ["escort"]) && terms.escort === true) &&
+        !(
+          option.kind === "follow" &&
+          option.outingVenue &&
+          !option.residentsOnly &&
+          kind === "words" &&
+          only(terms, ["trespass"]) &&
+          terms.trespass === true
+        )) ||
       option.actorId !== who
     )
       return null;
     qualifier =
       (option.kind === "visit" ? "grant-entry " : "follow ") +
       choice +
-      (terms ? " escort" : "") +
+      (terms?.escort ? " escort" : terms?.trespass ? " trespass" : "") +
       (kind === "visible" ? " gesture" : "");
   } else if (typeof choice === "string") {
     if (crossing) {
