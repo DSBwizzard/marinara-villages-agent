@@ -481,7 +481,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         input.catchup && retry?.previousFailure?.cause === "output_limit" ? retry.previousFailure : undefined,
       sourceRetry = input.catchup && isResidentSourceFailure(retry?.previousFailure),
       reasoningEffort =
-        sourceRetry || limitedReply?.responseDiagnostics?.responseLength === 0 ? ("none" as const) : undefined,
+        limitedReply?.responseDiagnostics?.responseLength === 0 || (sourceRetry && retry?.previousReasoning === "none")
+          ? ("none" as const)
+          : undefined,
       previousLimit =
         limitedReply?.requestedOutputTokens ?? limitedReply?.responseDiagnostics?.requestedOutputTokens ?? 4096,
       output = limitedReply || sourceRetry ? 8192 : 4096,

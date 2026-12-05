@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { Job } from "../../domain/models/background-model.js";
-import { supportWorkDiagnostic, type WorkFailure } from "../../domain/rules/work-failure.js";
+import { isResidentSourceFailure, supportWorkDiagnostic, type WorkFailure } from "../../domain/rules/work-failure.js";
 import { backgroundRecoveryState, catchupGenerationRetry } from "../../domain/rules/work-recovery.js";
 import { randomUUID } from "node:crypto";
 import { fail } from "../../adapters/http/route-support.js";
@@ -230,12 +230,15 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
         : undefined;
     const issue = batch.status === "failed" ? (current ? (job ? "generation" : "preparation") : "review") : null;
     const retryGeneration = issue === "generation" ? catchupGenerationRetry(job) : undefined;
+    const failureMessage = isResidentSourceFailure(job?.failure)
+      ? "The reply proposed a memory without the encounter or reflection that supports it."
+      : catchupFailureMessage(job?.failure?.cause);
     return {
       ...counts,
       status: batch.status,
       activity,
       automaticRetryReason: retryReason,
-      failureMessage: batch.status === "failed" ? catchupFailureMessage(job?.failure?.cause) : undefined,
+      failureMessage: batch.status === "failed" ? failureMessage : undefined,
       issue,
       ...(issue
         ? {
