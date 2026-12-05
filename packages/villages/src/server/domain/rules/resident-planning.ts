@@ -39,6 +39,7 @@ import type { VillageMoment } from "./village-clock.js";
 import { hashString } from "./village-clock.js";
 import { villagePresence } from "./village-projections.js";
 import { agendaAt, restingAgendaBlock } from "./agenda-plan.js";
+import { RESIDENT_SOURCE_REQUIRED, RESIDENT_SOURCE_STAGE, WorkFailureError } from "./work-failure.js";
 
 /** Only the admitted actors' current activities and place supply optional recall cues. */
 export function residentPlanningRecallContext(
@@ -145,6 +146,7 @@ const id = z.string().min(1).max(160),
   effectId = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/);
 const proposal = z
   .object({
+    type: z.literal("json_object").optional(),
     encounter: z.unknown().optional(),
     reflection: residentReflectionSchema.optional(),
     mail: z
@@ -180,7 +182,8 @@ const proposal = z
       .max(1)
       .default([]),
   })
-  .strict();
+  .strict()
+  .transform(({ type: _format, ...value }) => value);
 export type ResidentPlanningProposal = z.infer<typeof proposal>;
 export const unchangedPerception = z.object({ owner: id, unchanged: z.literal(true) }).strict();
 const newPerception = z
@@ -276,6 +279,11 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
   const text = [
     VILLAGE_SHARED_SETTING_RULE,
     "You are the GM for one captured resident opportunity. Return one JSON object. A quiet result {} is valid; no daily quota or obligation to act. The player is absent: never invent player participation, knowledge, actions or consent.",
+    ...(context.catchup
+      ? [
+          "Write the actual encounter or private reflection before proposing any keep rows. For an encounter, give each spoken line its own ID and have two captured residents speak. For a reflection, write the thought for one captured resident. A keep row must cite evidence from that new encounter or that person's thought. Past episodes inform the writing but cannot supply the new source by themselves.",
+        ]
+      : []),
     "Cards govern complete identity. The shared continuity contains individual knowledge and private GM history, never a shared resident mind. Current desires, perspectives and commitments guide initiative naturally without a separate lifecycle review. A refusal remains meaningful; an unchanged desire is no reason to repeat a declined invitation.",
     "For encounter dialogue: " + CHARACTER_DIALOGUE_DIRECTION,
     "Choose at most one source: encounter, reflection or mail. encounter:{opportunityId,lines:[{id?:label,speakerId,text}|{id?:label,kind:narration,text,actors?:[sole acting resident ID]}]} requires the offered encounter and two to eight short lines, with two actual speakers. Only captured participants hear ordinary words and witness explicitly grounded local actions. No player, whispers, travel, construction, official services or time skips. Current Room entries support freeform nonstructural changes; keep only affected complete entries. Omitted room details are not absent. Intentions are not completed deeds.",
@@ -407,6 +415,17 @@ export function readResidentPlanningProposal(
     [value.encounter, value.reflection, value.mail].filter(Boolean).length <= 1,
     "choose one resident fictional source",
   );
+  if (
+    context.catchup &&
+    !value.encounter &&
+    !value.reflection &&
+    (value.keep.length || value.requires.length || value.commands.length)
+  )
+    throw new WorkFailureError({
+      cause: "missing_result",
+      stage: RESIDENT_SOURCE_STAGE,
+      message: "Memory: " + RESIDENT_SOURCE_REQUIRED,
+    });
   memoryRequire(!value.mail || actors.includes(value.mail.senderId), "automatic correspondent was not offered");
   memoryRequire(!value.commands.length || !!value.encounter, "native commands require an actual resident encounter");
   memoryRequire(!value.planId || context.plans.some((plan) => plan.id === value.planId), "future plan was not offered");

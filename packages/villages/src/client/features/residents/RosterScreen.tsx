@@ -5,7 +5,7 @@ import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { ELEMENT_TAG } from "../../shared/constants.js";
-import { StorybookHeading, StorybookSearchIcon } from "../../shared/StorybookHeading.js";
+import { StorybookHeading } from "../../shared/StorybookHeading.js";
 import { PeopleBook } from "./PeopleBook.js";
 import { PersonDirectoryCard } from "./PersonDirectoryCard.js";
 import type { RosterScreenController } from "./screen-contracts.js";
@@ -24,7 +24,7 @@ export function RosterScreen({
   onDirectory?: () => Promise<boolean>;
   warmPortraits?: boolean;
 }) {
-  const [search, setSearch] = useState("");
+  const [npcSearch, setNpcSearch] = useState("");
   const [page, setPage] = useState(0);
   const [tab, setTab] = useState<"Villagers" | "Visitors" | "NPCs">("Villagers");
   const [addingVisitor, setAddingVisitor] = useState<HTMLElement | null>(null);
@@ -41,20 +41,18 @@ export function RosterScreen({
   const showNpcs = selectedTab === "NPCs";
   if (selectedId && tab !== selectedTab) {
     setTab(selectedTab);
-    setSearch("");
+    setNpcSearch("");
     setPage(0);
   }
   const chooseTab = async (next: typeof tab) => {
     if (next === selectedTab || (selectedId && onDirectory && !(await onDirectory()))) return;
     setTab(next);
-    setSearch("");
+    setNpcSearch("");
     setPage(0);
   };
   const notice = snapshot?.visitorNotice;
   const visitVenue = notice && snapshot.settings.venues.find((venue) => venue.id === notice.venueId);
-  const people = ((showVisitors ? snapshot?.visitors : snapshot?.villagers) ?? []).filter((person) =>
-    person.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
-  );
+  const people = (showVisitors ? snapshot?.visitors : snapshot?.villagers) ?? [];
   const pageCount = Math.max(1, Math.ceil(people.length / 4));
   const currentPage = Math.min(page, pageCount - 1);
   if (page !== currentPage) setPage(currentPage);
@@ -75,6 +73,15 @@ export function RosterScreen({
               >
                 <span aria-hidden="true">+</span>
               </button>
+            ) : selectedTab === "Villagers" && visitVenue && notice ? (
+              <button
+                type="button"
+                className={`${ELEMENT_TAG}-directory-find-visitor`}
+                title={notice.venueName}
+                onClick={() => controller.openVenue(visitVenue)}
+              >
+                Find visitor
+              </button>
             ) : null}
           </header>
           <nav className={`${ELEMENT_TAG}-people-sections`} aria-label="People sections">
@@ -89,29 +96,6 @@ export function RosterScreen({
               </button>
             ))}
           </nav>
-          {!showNpcs ? (
-            <div className={`${ELEMENT_TAG}-directory-filters`}>
-              <label className={`${ELEMENT_TAG}-directory-search`}>
-                <span className={`${ELEMENT_TAG}-sr-only`}>Find a person</span>
-                <StorybookSearchIcon />
-                <input
-                  type="search"
-                  autoComplete="off"
-                  placeholder="Find a person"
-                  value={search}
-                  onChange={(event) => {
-                    setSearch(event.target.value);
-                    setPage(0);
-                  }}
-                />
-              </label>
-              {selectedTab === "Villagers" && visitVenue && notice ? (
-                <button type="button" title={notice.venueName} onClick={() => controller.openVenue(visitVenue)}>
-                  Find visitor
-                </button>
-              ) : null}
-            </div>
-          ) : null}
           {error ? <ErrorNotice action="person" message={error} className={`${ELEMENT_TAG}-dossier-warning`} /> : null}
           {!showNpcs && snapshot?.arrivalHistory ? (
             <StartingHistoryPreparation
@@ -137,8 +121,8 @@ export function RosterScreen({
               <NpcEncounters
                 key={snapshot?.worldScope}
                 scope={snapshot?.worldScope ?? ""}
-                search={search}
-                onSearch={setSearch}
+                search={npcSearch}
+                onSearch={setNpcSearch}
                 selectedId={selectedId}
                 timeZone={snapshot?.clock?.timeZone}
               />
@@ -169,15 +153,7 @@ export function RosterScreen({
               </div>
             ) : (
               <p role={!snapshot ? "status" : undefined}>
-                {!snapshot
-                  ? "Reading people…"
-                  : search.trim()
-                    ? showVisitors
-                      ? "No matching visitors."
-                      : "No matching villagers."
-                    : showVisitors
-                      ? "No visitors yet."
-                      : "No villagers yet."}
+                {!snapshot ? "Reading people…" : showVisitors ? "No visitors yet." : "No villagers yet."}
               </p>
             )}
           </div>

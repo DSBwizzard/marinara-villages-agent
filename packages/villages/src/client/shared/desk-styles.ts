@@ -44,9 +44,7 @@ export const DESK_STYLES = `
 .${P}-desk-workspace:where(:not([data-desk="none"])) :where(h1,h2,h3,h4){font-family:var(--menu-font);color:var(--foreground)}
 .${P}-desk-workspace:where(:not([data-desk="none"])) :where(svg){color:inherit!important;animation:none}
 .${P}-desk-workspace .${P}-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.${P}-desk-workspace:where(:not([data-desk="none"])) .${P}-storybook-heading{display:flex;align-items:center;gap:12px;min-width:0;margin:0;color:inherit;font:600 var(--menu-heading-size)/1.12 var(--menu-font);letter-spacing:-.025em}
-.${P}-storybook-heading>.${P}-directory-flourish{flex:none;width:clamp(34px,4cqw,60px);height:auto;fill:var(--menu-sage,#969b7e)}
-.${P}-storybook-heading>.${P}-directory-flourish>path[fill="none"]{stroke:var(--menu-sage,#969b7e)}
+.${P}-desk-workspace:where(:not([data-desk="none"])) .${P}-storybook-heading{display:flex;align-items:center;min-width:0;margin:0;color:inherit;font:600 var(--menu-heading-size)/1.12 var(--menu-font);letter-spacing:-.025em}
 .${P}-workspace-body{display:grid;grid-template-columns:clamp(185px,25%,300px) minmax(0,1fr);gap:26px;height:100%;min-height:0;min-width:0;color:inherit;font:inherit;background:transparent}
 .${P}-workspace-body:not(:has(>.${P}-workspace-sidebar)){grid-template-columns:minmax(0,1fr)}
 .${P}-workspace-sidebar{min-height:0;min-width:0;overflow:auto;padding:0 20px 12px 0;border-right:1px solid var(--border)}
@@ -246,7 +244,6 @@ export const DESK_STYLES = `
  .${P}-workspace-content .${P}-venue-back{order:0;font-size:20px}
  .${P}-workspace-venue-header{padding-bottom:6px}
  .${P}-workspace-venue-header .${P}-storybook-heading{font-size:clamp(24px,6.5cqw,32px)}
- .${P}-workspace-venue-header .${P}-directory-flourish{display:none}
  .${P}-workspace-content .${P}-venue-sections{gap:clamp(10px,4cqw,18px)}
  .${P}-workspace-content .${P}-venue-sections button{flex:none;min-width:44px;padding:6px 0;font-size:clamp(16px,4.5cqw,19px);text-align:left}
  .${P}-workspace-content .${P}-venue-profile-body{padding-top:8px}
@@ -284,7 +281,6 @@ export const DESK_STYLES = `
  .${P}-desk-workspace[data-desk="places"] .${P}-home{height:100%;min-height:0;display:flex}
  .${P}-desk-workspace[data-desk="places"] .${P}-home>.${P}-room{height:100%;display:block;overflow:hidden;padding:0}
  .${P}-desk-workspace[data-desk="mailbox"] .villages-mailbox-dialog>header{padding-bottom:16px}
- .${P}-desk-workspace[data-desk="mailbox"] .villages-mailbox-title:has(.villages-letter-reading) .${P}-directory-flourish{display:none}
  .${P}-desk-workspace[data-desk="mailbox"] .villages-letter-compose-fields{margin:12px 0;gap:12px}
  .${P}-desk-workspace[data-desk="mailbox"] .villages-letter-compose-fields textarea{min-height:clamp(96px,16vh,144px)}
  .${P}-desk-workspace[data-desk="mailbox"] .villages-letter-layout{padding:0;gap:0}

@@ -649,6 +649,8 @@ await withBrowser(browser, async () => {
     await people.click();
     const selector = page.getByRole("main", { name: "Villagers directory" });
     await expect(page.locator(`.${P}-desk-workspace`)).toHaveAttribute("data-phase", "open");
+    await expect(selector.getByRole("searchbox")).toHaveCount(0);
+    await expect(selector.getByRole("heading", { name: "People", exact: true }).locator("svg")).toHaveCount(0);
     const bookBox = await page.locator(`.${P}-people-layout`).boundingBox();
     if (exerciseActions) {
       const villagerTile = selector.getByRole("button", { name: "Open Mara profile" });
@@ -668,9 +670,7 @@ await withBrowser(browser, async () => {
           Math.abs(visitorBox[dimension] - villagerBox[dimension]) < 1,
           "Visitor and Villager tile geometry matches within pixel rounding.",
         );
-      await visitors.getByRole("searchbox", { name: "Find a person" }).fill("missing");
-      await expect(visitorTile).toHaveCount(0);
-      await visitors.getByRole("searchbox", { name: "Find a person" }).fill("");
+      await expect(visitors.getByRole("searchbox")).toHaveCount(0);
       await visitors.getByRole("button", { name: "Add Visitor", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "Add Visitor", exact: true })).toBeVisible();
       await page.keyboard.press("Escape");
@@ -725,10 +725,6 @@ await withBrowser(browser, async () => {
       await expect(villagerPortrait).toHaveJSProperty("complete", true);
     }
     await page.screenshot({ path: resolve(output, `directory-${width}-${height}.png`) });
-    const search = selector.getByRole("searchbox", { name: "Find a person" });
-    await search.fill("Mara");
-    await expect(selector.getByRole("button", { name: /^Open .* profile$/ })).toHaveCount(1);
-    await search.fill("");
     await selector.getByRole("button", { name: "Open Mara profile" }).click();
     const profileBox = await page.locator(`.${P}-people-layout`).boundingBox();
     if (width > 704) {
@@ -825,10 +821,6 @@ await withBrowser(browser, async () => {
     await expect(fivePages.getByRole("button", { name: "Next people page" })).toBeDisabled();
     await fivePages.getByRole("button", { name: "Previous people page" }).click();
     await expect(tiles).toHaveCount(4);
-    await search.fill("No resident has this name");
-    await expect(selector.getByText("No matching villagers.", { exact: true })).toBeVisible();
-    await expect(fivePages).toHaveCount(0);
-    await search.fill("");
     await expect(fivePages.getByRole("status")).toHaveText("1 / 2");
     await closePeople();
     village.villagers = originalRoster;
@@ -865,16 +857,10 @@ await withBrowser(browser, async () => {
         .getByRole("button", { name: "People", exact: true })
         .click();
       await expect(pages.getByRole("status")).toHaveText("11 / 11");
-      await search.fill("Mara");
-      await expect(selector.getByRole("button", { name: "Open Mara profile" })).toBeVisible();
-      await expect(pages).toHaveCount(0);
-      await search.fill("");
-      await expect(pages.getByRole("status")).toHaveText("1 / 11");
-      await pages.getByRole("button", { name: "Next people page" }).click();
       await closePeople();
       await expect(people).toBeFocused();
       await people.click();
-      await expect(pages.getByRole("status")).toHaveText("2 / 11");
+      await expect(pages.getByRole("status")).toHaveText("11 / 11");
       village.villagers = savedVillagers;
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       await expect(pages).toHaveCount(0);

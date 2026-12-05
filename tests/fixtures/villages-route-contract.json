@@ -483,6 +483,10 @@
     },
     {
       "method": "post",
+      "path": "/clock/realtime"
+    },
+    {
+      "method": "post",
       "path": "/reconcile"
     },
     {

@@ -1,14 +1,43 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { request, messageFrom } from "../../shared/api.js";
-import type { AgendaWeek } from "../../../shared/contracts/agenda.js";
+import { ModalDialog } from "../../shared/ModalDialog.js";
+import type { AgendaTime, AgendaWeek } from "../../../shared/contracts/agenda.js";
+import { workTime } from "../../../shared/helpers/venue-work.js";
 
-type Appointment = { id: string; actorId: string; name: string; token: string; terms: string };
+type Appointment = {
+  id: string;
+  actorId: string;
+  name: string;
+  token: string;
+  terms: string;
+  activity?: string;
+  place?: string;
+  time?: Pick<AgendaTime, "date" | "startMinute" | "endMinute">;
+};
 type Offers = { offers: { token: string; terms: string; canWithdraw: boolean }[]; appointments?: Appointment[] };
 
-export function SceneOffers({ sceneId, disabled }: { sceneId: string; disabled: boolean }) {
+const appointmentDate = new Intl.DateTimeFormat(undefined, {
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+export function SceneOffers({
+  sceneId,
+  disabled,
+  noticeChips,
+}: {
+  sceneId: string;
+  disabled: boolean;
+  noticeChips: HTMLDivElement | null;
+}) {
   const path = "/rooms/" + encodeURIComponent(sceneId) + "/offers";
   const [choices, setChoices] = useState<Offers["offers"]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [appointmentsOpen, setAppointmentsOpen] = useState(false);
+  const [appointmentError, setAppointmentError] = useState("");
   const [confirmed, setConfirmed] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -34,6 +63,7 @@ export function SceneOffers({ sceneId, disabled }: { sceneId: string; disabled: 
     };
   }, [path, refresh]);
   async function confirm(offer: Appointment) {
+    setAppointmentError("");
     setBusy(true);
     try {
       const week = await request<AgendaWeek>(`/agendas/${encodeURIComponent(offer.actorId)}/appointments`, {
@@ -43,13 +73,13 @@ export function SceneOffers({ sceneId, disabled }: { sceneId: string; disabled: 
       if (mounted.current) {
         if (!week.confirmed?.some((entry) => entry.id === offer.id))
           throw new Error("Refresh to check the appointment.");
-        setAppointments([]);
+        setAppointments((entries) => entries.filter((entry) => entry.id !== offer.id));
+        setAppointmentsOpen(false);
         setConfirmed(`Appointment confirmed with ${offer.name}.`);
-        setError("");
         setRefresh((n) => n + 1);
       }
     } catch (cause) {
-      if (mounted.current) setError(messageFrom(cause, "Couldn’t confirm the appointment."));
+      if (mounted.current) setAppointmentError(messageFrom(cause, "Couldn’t confirm the appointment."));
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -71,16 +101,63 @@ export function SceneOffers({ sceneId, disabled }: { sceneId: string; disabled: 
   }
   return (
     <>
-      {!disabled &&
-        appointments.map((offer) => (
-          <section aria-label="Appointment" key={offer.token}>
-            <strong>{offer.name}</strong> <span>{offer.terms}</span>
-            <button type="button" disabled={busy} onClick={() => void confirm(offer)}>
-              Confirm appointment
-            </button>
-          </section>
-        ))}
-      {confirmed && <p role="status">{confirmed}</p>}
+      {noticeChips &&
+        createPortal(
+          <>
+            {!disabled && appointments.length > 0 && (
+              <button
+                type="button"
+                className="villages-scene-appointment-chip"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setAppointmentError("");
+                  setAppointmentsOpen(true);
+                }}
+              >
+                {appointments.length === 1 ? "Appointment" : "Appointments"}
+              </button>
+            )}
+            {confirmed && (
+              <span className="villages-scene-appointment-status" role="status">
+                {confirmed}
+              </span>
+            )}
+            {appointmentsOpen && appointments.length > 0 && (
+              <ModalDialog
+                compact
+                title={appointments.length === 1 ? "Appointment" : "Appointments"}
+                className="villages-scene-appointment"
+                onClose={() => setAppointmentsOpen(false)}
+              >
+                {appointments.map((offer) => (
+                  <section key={offer.token}>
+                    <strong>{offer.activity ? `${offer.activity} with ${offer.name}` : offer.name}</strong>
+                    {offer.time && offer.place ? (
+                      <>
+                        <p>
+                          <time dateTime={offer.time.date}>
+                            {appointmentDate.format(new Date(offer.time.date + "T00:00:00Z"))}
+                          </time>
+                          <span>
+                            {workTime(offer.time.startMinute)}–{workTime(offer.time.endMinute)}
+                          </span>
+                        </p>
+                        <p>{offer.place}</p>
+                      </>
+                    ) : (
+                      <p>{offer.terms}</p>
+                    )}
+                    <button type="button" disabled={disabled || busy} onClick={() => void confirm(offer)}>
+                      Confirm appointment
+                    </button>
+                  </section>
+                ))}
+                {appointmentError && <p role="alert">{appointmentError}</p>}
+              </ModalDialog>
+            )}
+          </>,
+          noticeChips,
+        )}
       {choices.map(({ token, terms, canWithdraw }) => (
         <section aria-label="Offer" key={token}>
           <strong>Offer</strong> <span>{terms}</span>

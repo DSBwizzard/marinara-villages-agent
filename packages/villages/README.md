@@ -36,7 +36,7 @@ Choose a specific language connection for **both System and GM** before continui
 
 An image connection is optional if you upload your map. Founding requires an uploaded or generated map; the initial grid is a placeholder. Sprite setup makes no model requests.
 
-System and GM requests inherit reasoning effort from their selected Engine connection. If you leave it unset, Engine and the provider use their defaults.
+System and GM requests normally inherit reasoning effort from their selected Engine connection. If you leave it unset, Engine and the provider use their defaults. For a blank catch-up reply that reached its output limit, Retry catch-up can request reasoning Off for that attempt.
 
 **Requests may cost money.** Founding, Scene replies, artwork, and enabled resident activity use your configured providers. Model choice affects writing quality and reliability; a successful connection is not a guarantee that every response will be usable.
 

@@ -54,6 +54,7 @@ import {
   canAutomaticallyRetryBackgroundJob,
   isBackgroundInput,
   isBackgroundRecoveryRecord,
+  rejectedResidentSourceStep,
 } from "../domain/rules/work-recovery.js";
 import type { mutateVillageState, readVillageState } from "../features/world/village-store.js";
 const KIND = "background-work";
@@ -1244,7 +1245,12 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     try {
       checkCurrent(job, await readForJob(job));
       if (!job.hasResult) {
-        const result = await backgroundCalls.run(complete, () => handlers.get(job!.kind)!.generate(job!.input));
+        const prior = job.retrying ? job.attemptHistory?.at(-1) : undefined;
+        const retry = prior && {
+          previousFailure: prior.failure,
+          previousReasoning: prior.steps.at(-1)?.timing?.reasoningRequested,
+        };
+        const result = await backgroundCalls.run(complete, () => handlers.get(job!.kind)!.generate(job!.input, retry));
         if (stopped || owner !== runOwner) throw new Paused("Background generation stopped.");
         stage = "storage";
         job = await updateJob((current) => ({ ...current!, result, hasResult: true }));
@@ -1473,6 +1479,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     let savedPrior = !running.has(id) ? await adoptLateResponses(id, foundPrior, documents) : foundPrior;
     let recovered: { result: unknown } | undefined;
     let refreshedInput: unknown;
+    const rejectedStep = rejectedResidentSourceStep(savedPrior);
     if (reviewing) {
       if (
         savedPrior.kind !== "starting-ties" ||
@@ -1513,7 +1520,17 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           savedPrior = await adoptLateResponses(id, savedPrior, documents);
           recovered = recoverSavedResult(savedPrior);
         }
+        if (!recovered && savedPrior.failure)
+          await handlers.get(savedPrior.kind)?.beforeRetry?.(refreshedInput ?? savedPrior.input, {
+            previousFailure: savedPrior.failure,
+            previousReasoning: savedPrior.steps.at(-1)?.timing?.reasoningRequested,
+          });
       }
+      if (rejectedStep !== undefined && savedPrior.failure)
+        await handlers.get(savedPrior.kind)?.beforeRetry?.(savedPrior.input, {
+          previousFailure: savedPrior.failure,
+          previousReasoning: savedPrior.steps[rejectedStep]?.timing?.reasoningRequested,
+        });
     }
     // Apply a saved partial response before discarding its bad rows. A lost effect
     // acknowledgement must not cause valid, purchased answers to be regenerated.
@@ -1543,12 +1560,25 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             throw conflict("That saved starting history changed during review.");
           job.input = { ...asRecord(job.input), startingHistoryReview };
         }
+        if (
+          rejectedStep !== rejectedResidentSourceStep(job) ||
+          (rejectedStep !== undefined &&
+            (job.id !== savedPrior.id ||
+              job.steps[rejectedStep]?.responseRef?.digest !== savedPrior.steps[rejectedStep]?.responseRef?.digest))
+        )
+          throw conflict("The saved resident reply changed. Refresh its status.");
         if (job.replacement) {
           if (!isBackgroundInput(job.replacement) || slotId(job.replacement) !== id)
             throw new Error("The saved background replacement is invalid. Restore it from a backup.");
           const next = fresh({ ...job.replacement, finite: true, retryActionId: actionId }, job);
           next.retryActions.push(action);
           return next;
+        }
+        if (rejectedStep !== undefined) {
+          // The application rejected this reply before writing a result. The job update retains its full receipt.
+          job.hasResult = false;
+          job.result = undefined;
+          job.failedStep = rejectedStep;
         }
         resetFailedAttempt(
           job,

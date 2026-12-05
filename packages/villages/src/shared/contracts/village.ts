@@ -161,6 +161,7 @@ export type ReturnCatchupView = {
   failureMessage?: string;
   diagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   savedWork?: true;
+  retryGeneration?: { instanceId: string; attempt: number };
 };
 
 export type AgendaCatchupView = {

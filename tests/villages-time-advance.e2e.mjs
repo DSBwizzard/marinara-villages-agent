@@ -73,6 +73,13 @@ await withBrowser(browser, async () => {
         }
         snapshot.clock = structuredClone(clock);
         snapshot.village.instant = clock.instant;
+      } else if (path.endsWith("/clock/realtime")) {
+        assert.deepEqual(route.request().postDataJSON(), { worldId: clock.worldId, revision: clock.revision });
+        clock.revision++;
+        clock.advanceMs = 0;
+        clock.instant = new Date(initial).toISOString();
+        snapshot.clock = structuredClone(clock);
+        snapshot.village.instant = clock.instant;
       }
       await fulfill(route, { status: 200, json: value });
     });
@@ -124,6 +131,12 @@ await withBrowser(browser, async () => {
       assert.ok(box && box.x >= 0 && box.x + box.width <= width, "Time controls fit the viewport.");
     }
     await page.screenshot({ path: `.build-tmp/time-control-${width}.png` });
+    const realtime = panel.getByRole("button", { name: "Return to real time", exact: true });
+    await realtime.click();
+    await expect(panel.getByRole("status")).toHaveText("Village time is back to real time.");
+    await expect(panel).toContainText("UTC (real time)");
+    await expect(realtime).toHaveCount(0);
+    assert.equal(clock.advanceMs, 0);
     await page.close();
   }
   console.log("Custom time advances, stale conflicts, saved-request retry and desktop/phone layouts passed.");

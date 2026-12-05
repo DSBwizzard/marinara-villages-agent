@@ -138,6 +138,35 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
 
 .${tag}-scene-notice-chips { display: flex; align-items: center; flex: 0 0 auto; gap: .375rem; }
 .${tag}-scene-notice-chips:empty { display: none; }
+.villages-scene-appointment-chip, .villages-scene-appointment-status {
+  display:inline-flex; align-items:center; min-height:44px; box-sizing:border-box; padding:.45rem .75rem;
+  border:1px solid var(--border); border-radius:.65rem; color:var(--foreground); background:var(--popover);
+  font: .875rem/1.3 var(--menu-font);
+}
+.villages-scene-appointment-chip { border-color:var(--menu-tab-line); cursor:pointer; }
+.villages-founding-dialog.villages-scene-appointment {
+  position:fixed; inset:0; margin:auto; width:min(27rem,calc(100% - 1.5rem)); height:fit-content; min-height:0;
+  max-height:calc(100dvh - 1.5rem); box-sizing:border-box; overflow:auto; padding:1rem; border:1px solid var(--border);
+  border-radius:1rem; background:var(--popover); color:var(--foreground); font:1rem/1.4 var(--menu-font);
+  box-shadow:0 .75rem 2rem #0006;
+}
+.villages-scene-appointment::backdrop { background:#11131c70; }
+.villages-founding-dialog.villages-scene-appointment > header { margin:0 0 .75rem; padding:0; background:transparent; }
+.villages-scene-appointment > header h3 { font-size:1.35rem; }
+.villages-scene-appointment > header button { width:44px; min-height:44px; margin-left:auto; }
+.villages-scene-appointment section { display:grid; gap:.4rem; overflow-wrap:anywhere; }
+.villages-scene-appointment section + section { margin-top:1rem; padding-top:1rem; border-top:1px solid var(--border); }
+.villages-scene-appointment section > p { display:flex; flex-wrap:wrap; column-gap:.65rem; margin:0; }
+.villages-scene-appointment section > button {
+  min-height:44px; margin-top:.5rem; border:1px solid var(--border); border-radius:.55rem;
+  background:var(--primary); color:var(--primary-foreground); font:inherit; cursor:pointer;
+}
+.villages-scene-appointment section > button:disabled { opacity:.6; cursor:default; }
+@media(max-width:540px) {
+  .villages-founding-dialog.villages-scene-appointment {
+    inset:auto 0 max(.75rem,env(safe-area-inset-bottom)); margin:0 auto;
+  }
+}
 .${tag}-room-screen .${tag}-scene-notice-chips .${tag}-room-notices { position: static; }
 .${tag}-room-screen .${tag}-scene-notice-chips :is(.${tag}-room-stars, .${tag}-scene-error-panel) { top: calc(100% + .5rem); left: 0; max-width: 100%; }
 .${tag}-room-screen .${tag}-scene-travel-card {

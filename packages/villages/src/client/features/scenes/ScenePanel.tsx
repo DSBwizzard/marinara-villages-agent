@@ -274,6 +274,7 @@ export function RoomPanel({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [actionsView, setActionsView] = useState<"menu" | "move" | null>(null);
   const [noticesOpen, setNoticesOpen] = useState(false);
+  const [noticeChips, setNoticeChips] = useState<HTMLDivElement | null>(null);
   const [dismissedTravelId, setDismissedTravelId] = useState<string>();
   const [selectedTravelId, setSelectedTravelId] = useState<string>();
   const [errorsOpen, setErrorsOpen] = useState(false);
@@ -706,7 +707,7 @@ export function RoomPanel({
           <span className={`${ELEMENT_TAG}-room-zone`}>{currentZoneLabel}</span>
           {room.currentTime ? <time className={`${ELEMENT_TAG}-room-time`}>{room.currentTime}</time> : null}
         </span>
-        <div className={`${ELEMENT_TAG}-scene-notice-chips`}>
+        <div ref={setNoticeChips} className={`${ELEMENT_TAG}-scene-notice-chips`}>
           {room.trespassing ? (
             <div ref={permissionRef}>
               <button
@@ -1286,7 +1287,12 @@ export function RoomPanel({
           </div>
         </DialogueReader>
         {!ended && !room.visitorIntroduction && room.status === "active" && (
-          <SceneOffers key={JSON.stringify([replyKey, room.sceneRevision])} sceneId={room.id} disabled={!canSend} />
+          <SceneOffers
+            key={JSON.stringify([replyKey, room.sceneRevision])}
+            sceneId={room.id}
+            disabled={!canSend}
+            noticeChips={noticeChips}
+          />
         )}
         <div className={`${ELEMENT_TAG}-scene-dock-tools`}>
           <button

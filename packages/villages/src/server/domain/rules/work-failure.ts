@@ -7,6 +7,9 @@ import {
   type SceneFailureMetadata,
 } from "../../../shared/contracts/scene-failure-diagnostic.js";
 
+export const RESIDENT_SOURCE_REQUIRED = "lasting resident meaning needs its actual encounter or reflection";
+export const RESIDENT_SOURCE_STAGE = "resident-planning-source";
+
 /** Technical failures are distinct from a valid negative or uncertain interpretation. */
 export type WorkFailure = {
   /** Exact bounded parser cause, available only in explicit owner diagnostics. */
@@ -39,6 +42,15 @@ export class WorkFailureError extends Error {
   constructor(public readonly failure: WorkFailure) {
     super(failure.message);
   }
+}
+
+export function isResidentSourceFailure(failure?: WorkFailure): boolean {
+  return (
+    (failure?.cause === "missing_result" && failure.stage === RESIDENT_SOURCE_STAGE) ||
+    (failure?.cause === "storage_application" &&
+      failure.stage === "application" &&
+      failure.message === "Memory: " + RESIDENT_SOURCE_REQUIRED)
+  );
 }
 
 const workProblemCodes: Partial<Record<WorkFailure["cause"], SupportCode>> = {
