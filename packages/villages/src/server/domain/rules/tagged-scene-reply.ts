@@ -116,7 +116,10 @@ function plainNarration(
           /^[#"“'‘]/u.test(syntax) ||
           (relaxed &&
             (/^[\[<{]|^\x60\x60\x60/u.test(syntax) ||
-              [...syntax.matchAll(/\[([^\]\r\n]{1,100})\]/gu)].some((match) => speakerOrControl(match[1])) ||
+              /\[[^\]\r\n]+\][ \t]*[:：]/u.test(syntax) ||
+              [...syntax.matchAll(/\[([^\]\r\n]+)\]/gu)].some(
+                (match) => speakerOrControl(match[1]) || isSceneQualifier(match[1].trim()),
+              ) ||
               (syntax.includes(":") && speakerOrControl(syntax.slice(0, syntax.indexOf(":")))))) ||
           (!relaxed && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'’()-]{0,55}:/u.test(syntax.replace(/(?<=\d):(?=\d)/gu, " ")))
         );
@@ -1560,18 +1563,25 @@ export function decodeTaggedSceneReply(
     return { value: null, issue: "missing_encounter_response" };
   if (requiredDecisionBeats.some((id) => !playable.some((beat) => beat.id === id)))
     return { value: null, issue: "invalid_action_option" };
-  if (!playable.length) {
-    if (requireEntranceViewpoint || (readset.groundedEntrance && !readset.witnessedSceneNarration))
-      return { value: null, issue: issue ?? "no_playable_lines" };
-    const plain = plainNarration(
-      otherTopic ? lines.filter((line) => !/^\[proposals\]\s*:/iu.test(line)).join("\n") : content,
+  const readSurroundings = (prose: string) =>
+    plainNarration(
+      prose,
       readset.relaxedNarrationProse === true,
       (label) =>
-        !!reservedControl(label) ||
+        /^(?:keep|cue|command|visit|beat|proposals?|narration!?|player|npc|new)$/iu.test(label.trim()) ||
+        /^return\s+(?:npc|new)$/iu.test(label.trim()) ||
+        /^(?:proposal|enter|return|action|follow|grant-entry)\s+[+-]?\d/iu.test(label.trim()) ||
         speakers.has(label) ||
+        capturedIdentities.has(aliasKey(label)) ||
         aliases.has(aliasKey(label)) ||
         ambiguous.has(aliasKey(label)) ||
         npcHandle.test(label),
+    );
+  if (!playable.length) {
+    if (requireEntranceViewpoint || (readset.groundedEntrance && !readset.witnessedSceneNarration))
+      return { value: null, issue: issue ?? "no_playable_lines" };
+    const plain = readSurroundings(
+      otherTopic ? lines.filter((line) => !/^\[proposals\]\s*:/iu.test(line)).join("\n") : content,
     );
     const narration = readset.orderedSceneBeats
       ? plain.narration?.map((part) => ({ ...part, readingBeat: "surroundings" }))
@@ -1589,9 +1599,15 @@ export function decodeTaggedSceneReply(
     // Direct quotation in an unmarked preface has no established speaker.
     if (lines.slice(0, leadingLines).some((line) => unmarkedQuotation.test(line)))
       return { value: null, issue: "structured_reply" };
-    const prefix = plainNarration(lines.slice(0, leadingLines).join("\n\n"), false, () => false);
-    if (!prefix.narration || prefix.narration.length !== leadingLines)
-      return { value: null, issue: prefix.issue ?? "structured_reply" };
+    // Leading unmarked lines map directly to physical lines. Preserve the writer's paragraph breaks.
+    const opening: string[] = [];
+    let remaining = leadingLines;
+    for (const line of content.trimStart().split(/\r\n|[\r\n\u2028\u2029]/u)) {
+      opening.push(line);
+      if (line.trim() && --remaining === 0) break;
+    }
+    const prefix = readSurroundings(opening.join("\n"));
+    if (!prefix.narration) return { value: null, issue: prefix.issue ?? "structured_reply" };
     preface = prefix.narration.map((beat, i) => ({ ...beat, id: "preface-" + (i + 1) }));
   }
   // Bind positional citations before any invalid beat can be removed or change a later line's number.
