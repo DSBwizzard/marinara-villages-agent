@@ -1,7 +1,7 @@
 import { foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
 import { assertTodayAgendas, todayAgendasPending } from "../../domain/rules/weekly-agenda.js";
 import { foundingHistoryReady } from "../../domain/rules/starting-history.js";
-import type { VillageTimeAdvance } from "../../../shared/contracts/clock.js";
+import type { VillageClockRevision, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
 import type {
   MemoryCorrectRequest,
   MemoryForgetRequest,
@@ -10,7 +10,12 @@ import type {
 } from "../../../shared/contracts/village.js";
 import type { villagesLogger } from "../../adapters/engine/runtime-host.js";
 import type { outsideVenueOperation } from "../../adapters/operations/operation-context.js";
-import { advanceVillageClock, villageNow, villageTimeAdvanceSettled } from "../../adapters/time/clock-gate.js";
+import {
+  advanceVillageClock,
+  returnVillageClockToRealTime,
+  villageNow,
+  villageTimeAdvanceSettled,
+} from "../../adapters/time/clock-gate.js";
 import { defaultVillageState } from "../../domain/decoding/village-codec.js";
 import type { VillageSnapshot, VillageState } from "../../domain/models/world.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
@@ -55,6 +60,7 @@ export interface WorldCoordinationPorts {
   rollActiveAgendas: typeof rollActiveAgendas;
   withClockReturn?: (
     work: (scene: import("../../domain/models/scene-model.js").VenueScene | null) => Promise<unknown>,
+    options?: { settleScene?: boolean },
   ) => Promise<unknown>;
   existingReturnActivities?: (state: VillageState, at: Date) => Promise<ReadonlySet<string>>;
 }
@@ -105,7 +111,12 @@ export function createWorldCoordination({
    * an unavailable model can never stop time, schedules or wishes.
    */
   let reconciliation: Promise<unknown> = Promise.resolve();
-  type ReconcileOptions = { now?: Date; advanceTime?: VillageTimeAdvance; returning?: boolean };
+  type ReconcileOptions = {
+    now?: Date;
+    advanceTime?: VillageTimeAdvance;
+    realTime?: VillageClockRevision;
+    returning?: boolean;
+  };
   function reconcileVillage(options: ReconcileOptions = {}): Promise<VillageSnapshot> {
     const result = reconciliation.then(async () => {
       try {
@@ -118,6 +129,12 @@ export function createWorldCoordination({
     return result;
   }
   async function reconcileAt(options: ReconcileOptions): Promise<VillageSnapshot> {
+    if (options.realTime) {
+      const change = options.realTime;
+      const reset = () => returnVillageClockToRealTime(change);
+      await (withClockReturn ? withClockReturn(reset, { settleScene: false }) : reset());
+      return buildVillageSnapshot();
+    }
     if (options.advanceTime) {
       const request = options.advanceTime;
       const departure = await readVillageAuthority({ memories: true });

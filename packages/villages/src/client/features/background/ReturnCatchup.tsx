@@ -4,6 +4,7 @@ import { AgendaWaiting } from "../../shared/agenda-access.js";
 import { messageFrom, request } from "../../shared/api.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
+import { createVillagesClientId } from "../../shared/request-id.js";
 import { requestNotice, supportReason, type SupportNotice } from "../../shared/support-report.js";
 
 const reviewActivities = {
@@ -96,6 +97,8 @@ export function ReturnCatchup({
   const [readProblem, setReadProblem] = useState<SupportNotice>();
   const [startProblem, setStartProblem] = useState<SupportNotice>();
   const [starting, setStarting] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryProblem, setRetryProblem] = useState<{ batchId: string; message: string }>();
   const previous = useRef({ blocked: false, preparing: false });
   const overlay = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -205,6 +208,24 @@ export function ReturnCatchup({
     }
   };
 
+  const retryCatchup = async () => {
+    if (!batch?.retryGeneration || retrying) return;
+    const batchId = batch.id;
+    setRetrying(true);
+    setRetryProblem(undefined);
+    try {
+      const result = await request<{ batch: ReturnCatchupView }>("/background/catchup/retry", {
+        method: "POST",
+        body: JSON.stringify({ batchId, ...batch.retryGeneration, actionId: createVillagesClientId() }),
+      });
+      setBatch((current) => (current?.id === batchId ? result.batch : current));
+    } catch (cause) {
+      setRetryProblem({ batchId, message: messageFrom(cause, "Couldn’t retry catch-up.") });
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   const reviewMessage =
     batch?.issue === "authority"
       ? (batch.failureMessage ?? "Villages couldn’t recover the saved departure.")
@@ -267,12 +288,22 @@ export function ReturnCatchup({
                           </>
                         ) : null}
                         {batch.status === "failed" ? (
-                          <ErrorNotice
-                            action="catchup"
-                            diagnostic={batch.diagnostic}
-                            outcome={batch.savedWork ? "held" : undefined}
-                            message={reviewMessage}
-                          />
+                          <>
+                            <ErrorNotice
+                              action="catchup"
+                              diagnostic={batch.diagnostic}
+                              outcome={batch.savedWork ? "held" : undefined}
+                              message={retryProblem?.batchId === batch.id ? retryProblem.message : reviewMessage}
+                            />
+                            {batch.retryGeneration ? (
+                              <>
+                                <p>Retry uses a new model request.</p>
+                                <button type="button" disabled={retrying} onClick={() => void retryCatchup()}>
+                                  {retrying ? "Retrying…" : "Retry catch-up"}
+                                </button>
+                              </>
+                            ) : null}
+                          </>
                         ) : batch.issue === "authority" ? (
                           <p role="status">Looking for a matching checkpoint…</p>
                         ) : batch.activity ? (

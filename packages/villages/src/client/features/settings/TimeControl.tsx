@@ -20,13 +20,14 @@ export function VillageTimeControl({
   const clock =
     snapshot?.clock?.worldId &&
     snapshot.clock.worldId === readClock?.worldId &&
-    snapshot.clock.revision >= readClock.revision &&
-    Date.parse(snapshot.clock.instant ?? "") >= Date.parse(readClock.instant ?? "")
+    (snapshot.clock.revision > readClock.revision ||
+      (snapshot.clock.revision === readClock.revision &&
+        Date.parse(snapshot.clock.instant ?? "") >= Date.parse(readClock.instant ?? "")))
       ? snapshot.clock
       : readClock;
   const [amount, setAmount] = useState("1");
   const [unit, setUnit] = useState<keyof typeof units>("days");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"advance" | "realtime" | null>(null);
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
   const [needsNewAction, setNeedsNewAction] = useState(false);
@@ -51,7 +52,7 @@ export function VillageTimeControl({
         ? pending.current
         : { worldId: clock.worldId, revision: clock.revision, milliseconds, actionId: createVillagesClientId() };
     pending.current = action;
-    setBusy(true);
+    setBusy("advance");
     setError("");
     setResult("");
     try {
@@ -74,7 +75,33 @@ export function VillageTimeControl({
         /* Retain the original failure and retry identity. */
       }
     } finally {
-      setBusy(false);
+      setBusy(null);
+    }
+  }
+  async function returnToRealTime() {
+    if (!clock?.worldId) return;
+    setBusy("realtime");
+    setError("");
+    setResult("");
+    try {
+      const next = await request<VillageSnapshot>("/clock/realtime", {
+        method: "POST",
+        body: JSON.stringify({ worldId: clock.worldId, revision: clock.revision }),
+      });
+      setClock(next.clock ?? null);
+      onAdvanced(next);
+      pending.current = null;
+      setNeedsNewAction(false);
+      setResult("Village time is back to real time.");
+    } catch (cause) {
+      setError(messageFrom(cause, "Village time could not return to real time. Refresh the clock before retrying."));
+      try {
+        setClock(await request<VillageClockView>("/clock"));
+      } catch {
+        /* Keep the failed reset visible. */
+      }
+    } finally {
+      setBusy(null);
     }
   }
   return (
@@ -91,8 +118,10 @@ export function VillageTimeControl({
       </p>
       {clock ? (
         <p>
-          {clock.timeZone} · Advanced{" "}
-          {((clock.advanceMs ?? 0) / 86_400_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} days
+          {clock.timeZone}
+          {clock.advanceMs
+            ? ` (advanced by ${(clock.advanceMs / 86_400_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} days)`
+            : " (real time)"}
         </p>
       ) : null}
       <div className={`${ELEMENT_TAG}-row`} style={{ flexWrap: "wrap" }}>
@@ -105,7 +134,7 @@ export function VillageTimeControl({
             min="0"
             step="any"
             value={amount}
-            disabled={busy}
+            disabled={!!busy}
             onChange={(event) => setAmount(event.currentTarget.value)}
             style={{ width: "6em" }}
           />
@@ -114,7 +143,7 @@ export function VillageTimeControl({
           autoComplete="off"
           aria-label="Time unit"
           value={unit}
-          disabled={busy}
+          disabled={!!busy}
           onChange={(event) => setUnit(event.currentTarget.value as keyof typeof units)}
         >
           {Object.keys(units).map((name) => (
@@ -126,10 +155,10 @@ export function VillageTimeControl({
         <button
           type="button"
           className={`${ELEMENT_TAG}-button`}
-          disabled={busy || needsNewAction || !clock?.worldId || !snapshot?.isFounded}
+          disabled={!!busy || needsNewAction || !clock?.worldId || !snapshot?.isFounded}
           onClick={() => void advance()}
         >
-          {busy ? "Advancing…" : "Advance time"}
+          {busy === "advance" ? "Advancing…" : "Advance time"}
         </button>
         {needsNewAction ? (
           <button
@@ -145,6 +174,19 @@ export function VillageTimeControl({
           </button>
         ) : null}
       </div>
+      {clock?.advanceMs ? (
+        <div className={`${ELEMENT_TAG}-row`}>
+          <button
+            type="button"
+            className={`${ELEMENT_TAG}-button`}
+            disabled={!!busy || !clock.worldId || !snapshot?.isFounded}
+            onClick={() => void returnToRealTime()}
+          >
+            {busy === "realtime" ? "Returning…" : "Return to real time"}
+          </button>
+          <span className={`${ELEMENT_TAG}-hint`}>Appointments keep their booked date and time.</span>
+        </div>
+      ) : null}
       <p className={`${ELEMENT_TAG}-hint`}>Normal background work may use models. Days are 24 hours.</p>
       {result ? <p role="status">{result}</p> : null}
       {error ? <ErrorNotice action="settings" message={error} /> : null}

@@ -51,7 +51,6 @@ export const LOCATIONS_DIRECTORY_STYLES = `
 @container village-desk (max-width:1000px){.${P}-locations-discover{flex-direction:column;align-items:stretch;gap:8px}}
 @container village-desk (max-width:700px){
  .${P}-locations-header{margin-bottom:10px}.${P}-locations-header .${P}-storybook-heading{font-size:32px}
- .${P}-locations-header .${P}-directory-flourish{display:none}
  .${P}-locations-map-filter{margin-bottom:12px}.${P}-locations-map-filter select{font-size:16px;min-height:40px}
  .${P}-locations-filters{gap:2px;margin-bottom:14px}.${P}-locations-filters button{flex-wrap:wrap;column-gap:6px;padding:6px 3px;font-size:15px;line-height:1.2}
  .${P}-locations-discover{padding:10px 12px;margin-bottom:16px;gap:6px;font-size:16px}

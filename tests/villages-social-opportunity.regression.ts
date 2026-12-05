@@ -441,6 +441,31 @@ working.returnCatchup!.batch!.status = "completed";
 rejectQueue(new Error("queue interrupted"));
 await pendingAdvance;
 assert.equal(working.returnCatchup!.batch!.status, "completed", "A late queue error cannot reopen a settled batch.");
+{
+  const village = structuredClone(tracking);
+  village.clock = { revision: 3, trustedAt: afterTwoHours.toISOString(), replayUntilDate: "" };
+  const original = structuredClone(village.returnCatchup);
+  const returnDuringReset = createReturnCatchup({
+    readSnapshot: async () => structuredClone(village),
+    mutate: async (change: (state: typeof village) => void) => {
+      change(village);
+      return structuredClone(village);
+    },
+    queue: async () => {
+      throw Error("A stale clock cannot start work.");
+    },
+    job: async () => null,
+    retryJob: async () => {},
+    hasPresence: () => true,
+    now: () => afterTwoHours,
+    async withReturnAdmission(commit) {
+      village.clock!.revision++;
+      return commit();
+    },
+  });
+  await assert.rejects(returnDuringReset.prepare(afterTwoHours, "old-clock-return", 3), /Village time changed/);
+  assert.deepEqual(village.returnCatchup, original, "A return measured before a clock change cannot commit.");
+}
 const inaccessible = structuredClone(capture);
 for (const resident of inaccessible.villagers) resident.agenda!.activeDay!.blocks[0]!.zoneId = "missing-zone";
 assert.ok(

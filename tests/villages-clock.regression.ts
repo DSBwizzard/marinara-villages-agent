@@ -351,6 +351,38 @@ async function verify() {
     }
     assert.equal(f.state.clock!.advanceMs, request.milliseconds + DAY);
     await f.repository.mutateAuthority((state) => {
+      state.simulatedThrough = new Date(restarted.now().getTime()).toISOString();
+      state.residentPlans.appointments = [
+        {
+          id: "appointment",
+          resident: { id: "resident", incarnation: "one" },
+          playerIncarnation: "one",
+          time: { date: "2026-10-17", startMinute: 1170, endMinute: 1230, venueId: "hall" },
+          activity: "Walk together",
+        },
+      ];
+    });
+    const previous = f.state;
+    const advanced = await restarted.observe();
+    const reset = { worldId: advanced.worldId!, revision: advanced.revision };
+    await assert.rejects(restarted.returnToRealTime!({ ...reset, revision: reset.revision - 1 }), /already changed/);
+    const realTime = await restarted.returnToRealTime!(reset);
+    assert.equal(realTime.instant, new Date(f.wall).toISOString());
+    assert.equal(realTime.advanceMs, 0);
+    assert.equal(realTime.revision, advanced.revision + 1);
+    assert.ok(calendarReplay(f.state, restarted.now()));
+    assert.equal(f.state.clock?.trustedAt, advanced.instant);
+    assert.equal(f.state.simulatedThrough, previous.simulatedThrough);
+    assert.deepEqual(f.state.residentPlans.appointments, previous.residentPlans.appointments);
+    assert.deepEqual(f.state.clock?.advanceReceipts, previous.clock?.advanceReceipts);
+    assert.equal((await restarted.returnToRealTime!(reset)).revision, realTime.revision);
+    assert.equal(
+      (await restarted.advance!(request)).advanceMs,
+      0,
+      "An old advance receipt cannot add back its offset.",
+    );
+    assert.equal((await createVillageClock(f.repository, f.sources).observe()).advanceMs, 0);
+    await f.repository.mutateAuthority((state) => {
       state.seed = "replacement";
       state.clock = null;
     });

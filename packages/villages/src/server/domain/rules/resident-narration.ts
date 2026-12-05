@@ -55,6 +55,7 @@ import { narrationResidenceContext, applyNarrationResidence } from "./narration-
 import { narrationAppointment } from "./narration-appointment.js";
 import { capturedSceneCalendar } from "./scene-calendar.js";
 import { readNarrationNativeCommand } from "./narration-command-contract.js";
+import { RESIDENT_SOURCE_REQUIRED } from "./work-failure.js";
 
 const id = z.string().min(1).max(160),
   label = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/);
@@ -80,6 +81,29 @@ const encounter = z
 const relationshipBlurb = z
   .object({ owner: id, answer: z.array(z.unknown()).min(1).max(3), protection: z.unknown().optional() })
   .strict();
+const privatePerspective = z.object({
+  id: label.optional(),
+  class: z.literal("perspective"),
+  current: z.boolean().optional(),
+  text: z.string(),
+});
+const savedPrivatePerspective = z.union([
+  privatePerspective
+    .extend({
+      for: id,
+      self: z.literal(true),
+      source: z
+        .array(z.object({ segment: label }).strict())
+        .min(1)
+        .max(7),
+    })
+    .strict()
+    .transform(({ for: owner, self: _self, ...row }) => ({ ...row, owner })),
+  privatePerspective
+    .extend({ for: z.tuple([id]), source: z.array(label).min(1).max(7) })
+    .strict()
+    .transform(({ for: [owner], ...row }) => ({ ...row, owner })),
+]);
 const output = z
   .object({
     encounter: encounter.optional(),
@@ -327,6 +351,35 @@ export function acceptResidentNarration(
   return selected.result;
 }
 
+function recoverPrivatePerspective(
+  raw: unknown,
+  capture: ResidentNarrationCapture,
+  lines: VenueLine[],
+  labels: Record<string, string>,
+): unknown {
+  const parsed = savedPrivatePerspective.safeParse(raw);
+  if (!parsed.success) return raw;
+  const { owner, source, ...perspective } = parsed.data;
+  const zoneId = capture.opportunity.zoneId;
+  const localActors = capture.actors.filter((actor) => actor.zoneId === zoneId).map((actor) => actor.id);
+  if (!localActors.includes(owner)) return raw;
+  const sources: z.infer<typeof narrationSourceSchema>[] = [];
+  for (const citation of source) {
+    const ref = typeof citation === "string" ? { segment: citation } : citation;
+    const line = lines.find((line) => line.id === labels[ref.segment]);
+    if (!line || line.zoneId !== zoneId || !line.heardBy.includes(owner)) return raw;
+    if (typeof citation === "string") {
+      if (line.kind !== "dialogue") return raw;
+      sources.push({ ...ref, perceive: { kind: "words", by: [owner] } });
+    } else if (line.kind === "narration") {
+      // Performer metadata and captured positions ground sight without treating private prose as observable.
+      if (!line.performedBy || !localActors.includes(line.performedBy) || line.narratorOnly) return raw;
+      sources.push({ ...ref, perceive: { kind: "seen", by: [owner] } });
+    } else sources.push(ref);
+  }
+  return { ...perspective, for: [owner], owner, source: [...sources, "self"] };
+}
+
 function prepareResidentNarration(
   state: VillageState,
   before: VillageState,
@@ -360,7 +413,7 @@ function prepareResidentNarration(
       value.encounter ||
       value.reflection ||
       (!value.keep.length && !value.requires.length && !value.commands.length),
-    "lasting resident meaning needs its actual encounter or reflection",
+    RESIDENT_SOURCE_REQUIRED,
   );
   const segments =
       value.encounter?.lines.map((line) => ({ ...line, kind: line.kind ?? "dialogue" })) ??
@@ -646,6 +699,8 @@ function prepareResidentNarration(
         relationship: { answer },
         ...(protection ? { protection } : {}),
       };
+    } else if (capture.historical && value.encounter) {
+      row = recoverPrivatePerspective(raw, capture, lines, labels);
     }
     let header: ReturnType<typeof readNarrationEffectHeader>;
     try {
