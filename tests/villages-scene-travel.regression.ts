@@ -1394,7 +1394,7 @@ await runCase("scene-travel/reading-steps", async () => {
   ];
   let calls = 0;
   host.model.chatComplete = async (messages) => {
-    assert.match(messages.map((msg) => msg.content).join("\n"), /several parts in one beat/);
+    assert(messages.some((msg) => msg.content.includes("[beat]") && msg.content.includes('{"parts":[')));
     calls++;
     return {
       content: [

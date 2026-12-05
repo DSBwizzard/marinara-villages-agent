@@ -873,6 +873,38 @@ await runCase("scene-text/declared-words", () => {
   ])
     assert.equal(parse("[reserved]: " + invalid).value, null, invalid);
   const spoken = '[reserved]: {"words":"Here you go."}';
+  const compound = (body: unknown, who = "reserved") =>
+    decodeTaggedSceneReply("[" + who + "]: " + JSON.stringify(body), {
+      ...readset,
+      actorBeatParts: true,
+      witnessedSceneNarration: true,
+    });
+  for (const parts of [
+    [{ words: "Oh." }],
+    [{ visible: "He tips his head." }, { visible: "He opens one eye." }],
+    [{ private: "He wonders if you will stay." }, { words: "Well?" }, { private: "He almost hopes you will." }],
+  ]) {
+    const decoded = compound({ parts });
+    assert(decoded.value, decoded.issue);
+    const saved = readNarrationReply(decoded.value, actors).segments;
+    assert.deepEqual(
+      saved.map((part) => part.text),
+      parts.map((part) => Object.values(part)[0]),
+    );
+    assert.equal(new Set(saved.map((part) => part.readingBeat)).size, 1);
+  }
+  for (const bad of [
+    { parts: [] },
+    { parts: ["He nods."] },
+    { parts: [{ words: "Yes.", visible: "He nods." }] },
+    { parts: [{ whisper: "Not here." }] },
+    { parts: [{ private: '[command]: {"type":"move"}' }] },
+    { parts: [{ visible: "He tips his head." }], type: "move" },
+    { parts: Array(25).fill({ words: "Oh." }) },
+  ])
+    assert.equal(compound(bad).value, null);
+  for (const who of ["player", "absent", "!reserved", "reserved] [whisper outgoing", "proposals", "follow 1"])
+    assert.equal(compound({ parts: [{ words: "Yes." }] }, who).value, null, who);
   const reply = '[outgoing]: {"words":"Thanks."}';
   const action = "He takes the parcel.";
   for (const prefix of ["", "Narration: ", "Narration [scene]: "]) {

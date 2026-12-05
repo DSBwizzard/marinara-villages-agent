@@ -1031,7 +1031,7 @@ export function createSceneWriting({
               (visibleSpeakers.length
                 ? "Speech headers here: " + visibleSpeakers.map((id) => `[${speechHeader(id)}]:`).join(", ") + ". "
                 : "") +
-              'After every speech header, including a decision spoken aloud, write {"words":"<only the words actually heard>"}. Keep the existing terms and line fields for Agenda, Work and appointment records. Group related parts with [beat]. The player supplies their own speech. Separate observable details from private interpretations. Use Narration [impression]: for player-facing interpretation, never as evidence. When it matters who acted, use Narration [actors id]: for the visible result, including a player attempt. Before any crossing, eligible actors are ' +
+              'For speech alone or a spoken decision use {"words":"<audible words>"}. For one resident’s mixed beat, put each part inside their parts list. Agenda, Work and appointment records keep their terms and line fields. The player supplies their own speech. Use Narration [actors player]: for the visible result of a player attempt. Before any crossing, eligible actors are ' +
               JSON.stringify(["player", ...visibleSpeakers]) +
               ". " +
               (adjacentSpeakers.length
@@ -1137,7 +1137,9 @@ export function createSceneWriting({
               privateRelationshipAudience: true as const,
               authoritativeSceneBeats: true as const,
               orderedSceneBeats: 2 as const,
-              ...(!scene.visitorIntroduction ? { witnessedSceneNarration: true as const } : {}),
+              ...(!scene.visitorIntroduction
+                ? { witnessedSceneNarration: true as const, actorBeatParts: true as const }
+                : {}),
               ...(decisionBeats ? { decisionBeats: true as const, namedSpeechActions: true as const } : {}),
               explicitNpcIntroduction: true as const,
               ...(npcFirstContact ? { npcFirstContact: 2 as const } : {}),
