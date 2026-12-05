@@ -427,6 +427,11 @@ await runCase("resident-planning/catchup", async () => {
   };
   await f.service.queueReturnOpportunity("return", opportunity, capture);
   const input = f.queued[0].input;
+  assert.throws(
+    () => readResidentPlanningProposal({ keep: [{ for: ["mara"], source: ["older-episode"] }] }, input.context),
+    /lasting resident meaning needs its actual encounter or reflection/,
+    "a model cannot file lastingly shared knowledge without the actual source",
+  );
   await f.service.handler.generate(input);
   assert.deepEqual(f.outputLimits, [4096], "ordinary catch-up keeps its existing output allowance");
   const previousFailure = {

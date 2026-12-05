@@ -5,7 +5,7 @@ import { settleMissedInvitedVisit } from "../../domain/rules/visitors.js";
 import { returnCaptureRevision } from "../../domain/rules/return-capture-revision.js";
 import { captureReturnContext, departureContinuityAvailable } from "../../domain/rules/return-catchup-capture.js";
 import { ReturnOpportunityUnavailable, returnCatchupSubject } from "../../domain/rules/return-catchup-authority.js";
-import { catchupOutputLimitRetry } from "../../domain/rules/work-recovery.js";
+import { catchupGenerationRetry } from "../../domain/rules/work-recovery.js";
 import {
   appendReturnRelationshipRefresh,
   discoverReturnBatch,
@@ -428,7 +428,7 @@ export function createReturnCatchup(ports: Ports) {
       const subjectId = returnCatchupSubject(batch.id, record.opportunityId);
       const job = await ports.job(kind, subjectId);
       if (expected) {
-        const current = catchupOutputLimitRetry(job);
+        const current = catchupGenerationRetry(job);
         if (!current || current.instanceId !== expected.instanceId || current.attempt !== expected.attempt)
           throw conflict("The catch-up attempt changed. Refresh its status.");
       }

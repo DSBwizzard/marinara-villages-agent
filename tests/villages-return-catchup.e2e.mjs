@@ -114,11 +114,11 @@ await withBrowser(browser, async () => {
         value = { agenda };
       } else if (path.endsWith("/background/catchup/retry") || path.endsWith("/background/retry")) {
         retryWrites++;
-        if (path.endsWith("/background/catchup/retry") && batch?.retryOutputLimit) {
+        if (path.endsWith("/background/catchup/retry") && batch?.retryGeneration) {
           const { batchId, actionId, instanceId, attempt } = route.request().postDataJSON();
           assert.equal(batchId, batch.id);
-          assert.equal(instanceId, batch.retryOutputLimit.instanceId);
-          assert.equal(attempt, batch.retryOutputLimit.attempt);
+          assert.equal(instanceId, batch.retryGeneration.instanceId);
+          assert.equal(attempt, batch.retryGeneration.attempt);
           assert.match(actionId, /^[a-zA-Z0-9-]+$/);
           batch = { id: batchId, status: "running", completed: 0, total: 1 };
           await fulfill(route, { status: 200, json: { batch } });
@@ -298,7 +298,7 @@ await withBrowser(browser, async () => {
       total: 1,
       issue: "generation",
       failureMessage: "The model’s reply was cut short.",
-      retryOutputLimit: { instanceId: "retry-instance", attempt: 1 },
+      retryGeneration: { instanceId: "retry-instance", attempt: 1 },
     };
     await expect(chip).toHaveAccessibleName("Catch-up blocked", { timeout: 8000 });
     if ((await chip.getAttribute("aria-expanded")) !== "true") await chip.click();

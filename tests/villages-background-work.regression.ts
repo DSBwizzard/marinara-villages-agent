@@ -1517,6 +1517,45 @@ async function main() {
       state.backgroundPace = "quiet";
       state.returnCatchup = {
         capture: captureReturnContext(state, villageNow()),
+        batch: { budgetDate: localDateKey(villageNow()), opportunityLimit: 6, id: "return-batch", status: "running" },
+      };
+    });
+    let validSource = false;
+    registerBackgroundHandler("resident-planning", {
+      async generate(input) {
+        await completeWithRoom(model as any, [{ role: "user", content: planningStep(input) }], 100, {
+          debugMode: false,
+        });
+        return { proposal: validSource ? { reflection: true } : { keep: [{ source: ["older-episode"] }] } };
+      },
+      valid: () => true,
+      apply(_state, input, result) {
+        if (!result.proposal.reflection)
+          throw new Error("Memory: lasting resident meaning needs its actual encounter or reflection");
+        effects.push(planningStep(input));
+      },
+    });
+    await villageBackgroundPresence("repair-saved-source", true);
+    await queueCatchupWork("missing-source");
+    await settleBackgroundWork();
+    const rejectedSource = await summary("missing-source");
+    assert.equal(rejectedSource.status, "failed");
+    assert.equal(calls.filter((step) => step === "missing-source").length, 1);
+    validSource = true;
+    await retryBackgroundJob(rejectedSource.id, rejectedSource.attempt, "retry-source", rejectedSource.instanceId);
+    await settleBackgroundWork();
+    assert.equal((await summary("missing-source")).status, "completed");
+    assert.equal(calls.filter((step) => step === "missing-source").length, 2);
+    assert.equal(effects.filter((step) => step === "missing-source").length, 1);
+    const originalSource = [...rows.values()].find(
+      (row) => row.kind === "background-history" && row.data.subjectId === "missing-source",
+    );
+    assert.ok(originalSource?.data.steps[0].responseRef, "a deliberately replaced source keeps its original receipt");
+    await reset();
+    await mutateVillageMemoryState((state) => {
+      state.backgroundPace = "quiet";
+      state.returnCatchup = {
+        capture: captureReturnContext(state, villageNow()),
         batch: {
           budgetDate: localDateKey(villageNow()),
           opportunityLimit: 6,

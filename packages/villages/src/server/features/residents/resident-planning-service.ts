@@ -59,7 +59,7 @@ import { venueResidentIds } from "../../domain/rules/venue-model.js";
 import { fitVenueWritingMessages, venueCardProfile } from "../../domain/rules/venue-writing.js";
 import { deriveVillageMoment } from "../../domain/rules/village-clock.js";
 import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
-import { completionFailure, WorkFailureError } from "../../domain/rules/work-failure.js";
+import { completionFailure, isResidentSourceFailure, WorkFailureError } from "../../domain/rules/work-failure.js";
 
 export type ResidentPlanningPorts = {
   activeVenueSession: () => Promise<import("../../domain/models/scene-model.js").VenueScene | null>;
@@ -479,10 +479,12 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       messages = buildResidentPlanningMessages(input.context),
       limitedReply =
         input.catchup && retry?.previousFailure?.cause === "output_limit" ? retry.previousFailure : undefined,
-      reasoningEffort = limitedReply?.responseDiagnostics?.responseLength === 0 ? ("none" as const) : undefined,
+      sourceRetry = input.catchup && isResidentSourceFailure(retry?.previousFailure),
+      reasoningEffort =
+        sourceRetry || limitedReply?.responseDiagnostics?.responseLength === 0 ? ("none" as const) : undefined,
       previousLimit =
         limitedReply?.requestedOutputTokens ?? limitedReply?.responseDiagnostics?.requestedOutputTokens ?? 4096,
-      output = limitedReply ? 8192 : 4096,
+      output = limitedReply || sourceRetry ? 8192 : 4096,
       requested = Math.min(model.maxOutputTokens ?? output, output),
       fitted = fitVenueWritingMessages(
         model,
@@ -515,7 +517,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       );
     },
     async beforeRetry(raw, retry) {
-      if (retry.previousFailure?.cause !== "output_limit") return;
+      if (retry.previousFailure?.cause !== "output_limit" && !isResidentSourceFailure(retry.previousFailure)) return;
       const input = readResidentPlanningInput(raw);
       if (input.catchup) await fitPlanningRequest(input, retry);
     },
@@ -572,9 +574,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         };
       } catch (error) {
         throw new WorkFailureError({
-          cause: "missing_result",
-          stage: "resident-planning",
-          message: String(error).slice(0, 2000),
+          ...(error instanceof WorkFailureError
+            ? error.failure
+            : { cause: "missing_result", stage: "resident-planning", message: String(error).slice(0, 2000) }),
           responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),
         });
       }

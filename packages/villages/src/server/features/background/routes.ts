@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Job } from "../../domain/models/background-model.js";
 import { supportWorkDiagnostic, type WorkFailure } from "../../domain/rules/work-failure.js";
-import { backgroundRecoveryState, catchupOutputLimitRetry } from "../../domain/rules/work-recovery.js";
+import { backgroundRecoveryState, catchupGenerationRetry } from "../../domain/rules/work-recovery.js";
 import { randomUUID } from "node:crypto";
 import { fail } from "../../adapters/http/route-support.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
@@ -229,7 +229,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
             : undefined))
         : undefined;
     const issue = batch.status === "failed" ? (current ? (job ? "generation" : "preparation") : "review") : null;
-    const retryOutputLimit = issue === "generation" ? catchupOutputLimitRetry(job) : undefined;
+    const retryGeneration = issue === "generation" ? catchupGenerationRetry(job) : undefined;
     return {
       ...counts,
       status: batch.status,
@@ -244,7 +244,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
                 ? (supportWorkDiagnostic(job?.failure) ?? { code: "WORK_FAILED" })
                 : { code: issue === "preparation" ? "WORK_PREPARATION_FAILED" : "WORLD_ACTION_BLOCKED" },
             ...(job && backgroundRecoveryState(job) === "recoverable" ? { savedWork: true as const } : {}),
-            ...(retryOutputLimit ? { retryOutputLimit } : {}),
+            ...(retryGeneration ? { retryGeneration } : {}),
           }
         : {}),
     };

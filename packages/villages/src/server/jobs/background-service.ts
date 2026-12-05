@@ -54,6 +54,7 @@ import {
   canAutomaticallyRetryBackgroundJob,
   isBackgroundInput,
   isBackgroundRecoveryRecord,
+  rejectedResidentSourceStep,
 } from "../domain/rules/work-recovery.js";
 import type { mutateVillageState, readVillageState } from "../features/world/village-store.js";
 const KIND = "background-work";
@@ -1478,6 +1479,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     let savedPrior = !running.has(id) ? await adoptLateResponses(id, foundPrior, documents) : foundPrior;
     let recovered: { result: unknown } | undefined;
     let refreshedInput: unknown;
+    const rejectedStep = rejectedResidentSourceStep(savedPrior);
     if (reviewing) {
       if (
         savedPrior.kind !== "starting-ties" ||
@@ -1524,6 +1526,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             previousReasoning: savedPrior.steps.at(-1)?.timing?.reasoningRequested,
           });
       }
+      if (rejectedStep !== undefined && savedPrior.failure)
+        await handlers.get(savedPrior.kind)?.beforeRetry?.(savedPrior.input, {
+          previousFailure: savedPrior.failure,
+          previousReasoning: savedPrior.steps[rejectedStep]?.timing?.reasoningRequested,
+        });
     }
     // Apply a saved partial response before discarding its bad rows. A lost effect
     // acknowledgement must not cause valid, purchased answers to be regenerated.
@@ -1559,6 +1566,18 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           const next = fresh({ ...job.replacement, finite: true, retryActionId: actionId }, job);
           next.retryActions.push(action);
           return next;
+        }
+        if (
+          rejectedStep !== rejectedResidentSourceStep(job) ||
+          (rejectedStep !== undefined &&
+            job.steps[rejectedStep]?.responseRef?.digest !== savedPrior.steps[rejectedStep]?.responseRef?.digest)
+        )
+          throw conflict("The saved resident reply changed. Refresh its status.");
+        if (rejectedStep !== undefined) {
+          // The application rejected this reply before writing a result. The job update retains its full receipt.
+          job.hasResult = false;
+          job.result = undefined;
+          job.failedStep = rejectedStep;
         }
         resetFailedAttempt(
           job,

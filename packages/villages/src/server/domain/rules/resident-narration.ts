@@ -55,6 +55,7 @@ import { narrationResidenceContext, applyNarrationResidence } from "./narration-
 import { narrationAppointment } from "./narration-appointment.js";
 import { capturedSceneCalendar } from "./scene-calendar.js";
 import { readNarrationNativeCommand } from "./narration-command-contract.js";
+import { RESIDENT_SOURCE_REQUIRED } from "./work-failure.js";
 
 const id = z.string().min(1).max(160),
   label = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/);
@@ -360,7 +361,7 @@ function prepareResidentNarration(
       value.encounter ||
       value.reflection ||
       (!value.keep.length && !value.requires.length && !value.commands.length),
-    "lasting resident meaning needs its actual encounter or reflection",
+    RESIDENT_SOURCE_REQUIRED,
   );
   const segments =
       value.encounter?.lines.map((line) => ({ ...line, kind: line.kind ?? "dialogue" })) ??
