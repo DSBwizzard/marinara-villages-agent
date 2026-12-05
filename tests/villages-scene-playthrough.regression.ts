@@ -3,6 +3,8 @@ import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { continuityRelationships } from "../packages/villages/src/server/domain/rules/continuity-library.js";
+import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
+import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { configureSceneCostWorld } from "./fixtures/scene-cost.fixture.js";
@@ -13,10 +15,11 @@ const reply = (text: string) => ({ segments: [dialogue(text)] });
 const narration = (text: string) => ({ id: "beat", kind: "narration", text });
 const inputEvidence = (input: string, kind = "spoken") => ({ input, ground: { kind, to: ["mara"] } });
 const ratingLines = { sfw: /\bSFW: Mature themes/, nsfw: /\bNSFW: Explicit adult intimacy/ };
+const markedPassage = "Narration: A tray rests on the bench.\n\nOn the tray: two cups.\n\nShopkeeper: six coppers.";
 
 for (const [scenario, raw] of [
   ["rejected-draft", '[!mara]: {"words":"My answer."}\n[follow 99]'],
-  ["untyped-speech", '[mara]: "Hello." She turns the tray. "Which one?"'],
+  ["untyped-speech", markedPassage + '\n[mara]: "Hello." She turns the tray. "Which one?"'],
 ])
   await runCase("scene-playthrough/" + scenario, async () => {
     let host = await packagedSceneServer({ rawCompletion: true });
@@ -60,7 +63,7 @@ for (const [scenario, raw] of [
       host.model.chatComplete = async () => {
         explicitCalls++;
         return {
-          content: '[mara]: {"words":"My answer."}',
+          content: (scenario === "untyped-speech" ? markedPassage + "\n" : "") + '[mara]: {"words":"My answer."}',
           finishReason: "stop",
           usage: { inputTokens: 10, outputTokens: 10 },
         };
@@ -70,6 +73,19 @@ for (const [scenario, raw] of [
       });
       assert.equal(accepted.statusCode, 200, accepted.body);
       assert.equal(explicitCalls, 1);
+      if (scenario === "untyped-speech") {
+        const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
+        const episode = world.episodes.records.find((row) => row.submissionId === "new-turn")!;
+        const view = actorEpisodeView(episode, world.continuity, continuityActor(world, "mara")!, world.episodes);
+        assert.deepEqual(
+          view?.segments.map(({ kind, channel, speakerId, text }) => [kind, channel, speakerId, text]),
+          [
+            ["narration", "sight", "__venue_scene__", markedPassage.slice("Narration: ".length)],
+            ["dialogue", "words", "mara", "My answer."],
+          ],
+        );
+        assert.ok(host.scene().lines.some((line) => line.content.includes("Shopkeeper: six coppers.")));
+      }
     } finally {
       await host.stop();
     }
