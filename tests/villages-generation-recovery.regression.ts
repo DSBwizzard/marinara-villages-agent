@@ -25,7 +25,7 @@ const release = configureVillagesRuntime({
         async chatComplete(_messages: any[], options: any) {
           calls++;
           assert.ok(options.maxTokens <= 2048);
-          assert.equal(options.reasoningEffort, "none");
+          assert(!Object.hasOwn(options, "reasoningEffort"));
           return {
             finishReason: mode === "truncated" ? "length" : "stop",
             content: JSON.stringify({

@@ -303,7 +303,7 @@ async function main() {
     assert.equal(usageDocument.data.requests.length, calls, "every founding request is accounted for");
     assert.ok(usageDocument.data.requests.every((request: any) => request.status === "complete"));
     assert.equal(options.maxTokens, 2048);
-    assert.equal(options.reasoningEffort, "none");
+    assert(!Object.hasOwn(options, "reasoningEffort"));
   } finally {
     release();
   }
