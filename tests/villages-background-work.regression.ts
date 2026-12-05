@@ -38,6 +38,7 @@ import {
   villageBackgroundPresence,
 } from "../packages/villages/src/server/jobs/background-work.js";
 import { residentPlanningInput } from "./fixtures/resident-planning.fixture.js";
+import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 import { retainAuthoredNote } from "./helpers/continuity.fixture.js";
 import { villagesLanguageModels } from "../packages/villages/src/server/adapters/models/language-models.js";
@@ -1523,10 +1524,13 @@ async function main() {
     let validSource = false;
     registerBackgroundHandler("resident-planning", {
       async generate(input) {
-        await completeWithRoom(model as any, [{ role: "user", content: planningStep(input) }], 100, {
+        const answer = await completeWithRoom(model as any, [{ role: "user", content: planningStep(input) }], 100, {
           debugMode: false,
         });
-        return { proposal: validSource ? { reflection: true } : { keep: [{ source: ["older-episode"] }] } };
+        return {
+          proposal: validSource ? { reflection: true } : { keep: [{ source: ["older-episode"] }] },
+          responseDigest: memoryHash(answer.content),
+        };
       },
       valid: () => true,
       apply(_state, input, result) {

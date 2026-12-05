@@ -1560,6 +1560,13 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             throw conflict("That saved starting history changed during review.");
           job.input = { ...asRecord(job.input), startingHistoryReview };
         }
+        if (
+          rejectedStep !== rejectedResidentSourceStep(job) ||
+          (rejectedStep !== undefined &&
+            (job.id !== savedPrior.id ||
+              job.steps[rejectedStep]?.responseRef?.digest !== savedPrior.steps[rejectedStep]?.responseRef?.digest))
+        )
+          throw conflict("The saved resident reply changed. Refresh its status.");
         if (job.replacement) {
           if (!isBackgroundInput(job.replacement) || slotId(job.replacement) !== id)
             throw new Error("The saved background replacement is invalid. Restore it from a backup.");
@@ -1567,12 +1574,6 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           next.retryActions.push(action);
           return next;
         }
-        if (
-          rejectedStep !== rejectedResidentSourceStep(job) ||
-          (rejectedStep !== undefined &&
-            job.steps[rejectedStep]?.responseRef?.digest !== savedPrior.steps[rejectedStep]?.responseRef?.digest)
-        )
-          throw conflict("The saved resident reply changed. Refresh its status.");
         if (rejectedStep !== undefined) {
           // The application rejected this reply before writing a result. The job update retains its full receipt.
           job.hasResult = false;

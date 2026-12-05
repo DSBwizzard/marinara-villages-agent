@@ -1,5 +1,6 @@
 import type { BackgroundInput, Job } from "../models/background-model.js";
 import { isBackgroundInstance } from "./background-revision.js";
+import { memoryHash } from "./memory-integrity.js";
 import { isResidentSourceFailure } from "./work-failure.js";
 
 export type WorkRecoveryState = "pending" | "recoverable" | "uncertain" | "completed" | "failed" | "abandoned";
@@ -119,8 +120,10 @@ export function rejectedResidentSourceStep(job: Job): number | undefined {
     job.status === "failed" &&
     record(input?.catchup) &&
     job.failure?.cause === "storage_application" &&
+    job.failure.stage === "application" &&
     isResidentSourceFailure(job.failure) &&
     job.hasResult &&
+    job.failedStep === null &&
     !job.partialResult &&
     !job.replacement &&
     proposal &&
@@ -133,6 +136,8 @@ export function rejectedResidentSourceStep(job: Job): number | undefined {
     step?.status === "completed" &&
     step.timing?.outcome === "complete" &&
     step.responseRef &&
+    typeof step.response?.content === "string" &&
+    result?.responseDigest === memoryHash(step.response.content) &&
     job.usageComplete
   )
     return 0;

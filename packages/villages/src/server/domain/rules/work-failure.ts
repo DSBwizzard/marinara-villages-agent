@@ -46,7 +46,7 @@ export class WorkFailureError extends Error {
 
 export function isResidentSourceFailure(failure?: WorkFailure): boolean {
   return (
-    failure?.stage === RESIDENT_SOURCE_STAGE ||
+    (failure?.cause === "missing_result" && failure.stage === RESIDENT_SOURCE_STAGE) ||
     (failure?.cause === "storage_application" &&
       failure.stage === "application" &&
       failure.message === "Memory: " + RESIDENT_SOURCE_REQUIRED)
