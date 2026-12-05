@@ -43,7 +43,7 @@ import { readVillageRoot } from "../adapters/storage/village-repository.js";
 import { connectionFailureKind } from "../domain/rules/connection-failure.js";
 import { badRequest, conflict } from "../domain/rules/errors.js";
 import { reserveEventAttempt } from "../domain/rules/event-attempts.js";
-import { postponeSleepingZoneReview } from "../domain/rules/sleeping-zone-touches.js";
+import { recordSkippedSleepingZoneReview } from "../domain/rules/sleeping-zone-touches.js";
 import { agendaRequestCount, remainingRequests } from "../domain/rules/generation-budgets.js";
 import { localDateKey } from "../domain/rules/resident-planning.js";
 import { responseDiagnostics } from "../domain/rules/response-diagnostics.js";
@@ -186,7 +186,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         if (state.narrative?.claims) {
           for (const claim of state.narrative.claims)
             if (claim.batchId === batchId && claim.roomArrangement)
-              postponeSleepingZoneReview(state, claim.roomArrangement, villageNow().toISOString());
+              recordSkippedSleepingZoneReview(state, claim.roomArrangement, villageNow().toISOString());
           state.narrative.claims = state.narrative.claims.filter((row) => row.batchId !== batchId);
         }
         for (const record of batch.records ?? []) {

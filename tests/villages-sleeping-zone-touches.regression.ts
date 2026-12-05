@@ -340,7 +340,7 @@ try {
   const recent = "Maren spent the evening learning to mend torn canvas.";
   reviewWorld.timeZone = "UTC";
   reviewWorld.backgroundPace = "quiet";
-  reviewWorld.villagers[0].sleepingZoneTouches!.reviewedAt = "2026-10-28T12:00:00.000Z";
+  reviewWorld.villagers[0].sleepingZoneTouches!.reviewedAt = "2026-11-07T10:00:00.000Z";
   reviewWorld.villagers[1].sleepingZoneTouches!.reviewedAt = "2026-11-07T11:00:00.000Z";
   ensureNarrative(reviewWorld, at);
   retainNativeFact(
@@ -359,7 +359,7 @@ try {
   discoverReturnBatch(reviewWorld, until, "room-review");
   const batch = reviewWorld.returnCatchup.batch!;
   const opportunity = batch.opportunities!.find((row) => row.sleepingZoneResidentId === "a")!;
-  assert(opportunity, "A due Room arrangement competes in a real Catch-Up batch.");
+  assert(opportunity, "Catch-Up can consider an arrangement reviewed less than a week ago.");
   assert.equal(batch.opportunityLimit, 2);
   batch.status = "running";
   const record = batch.records!.find(({ opportunityId }) => opportunityId === opportunity.id)!;
@@ -443,8 +443,15 @@ try {
   assert.match(description(reviewWorld, "cafe"), /small clay bird/);
   assert.equal(settings(reviewWorld).venues[1].destinations?.a, undefined);
   assert.equal(reviewWorld.eventAttempts?.attempts.length, 1);
+  batch.status = "completed";
   await review.reconcile(until);
   assert.equal(jobs.length, 0, "An immediately repeated review respects ordinary cadence.");
+  const nextCheck = new Date(until.getTime() + 60 * 60_000);
+  reviewWorld.villagers[1].sleepingZoneTouches!.reviewedAt = until.toISOString();
+  await review.reconcile(nextCheck);
+  const nextJob = jobs.pop();
+  assert(nextJob, "The next Quiet check can select the same assignment with one daily slot left.");
+  assert.equal(readWorldNarrativeInput(nextJob.input, reviewWorld.seed).sleepingZone?.residentId, "a");
   reviewWorld.narrative!.situations.push({
     scope: "zone",
     id: "leaking-roof",

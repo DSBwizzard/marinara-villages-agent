@@ -11,7 +11,7 @@ type Touches = NonNullable<VillageVillager["sleepingZoneTouches"]>;
 const roomOf = ({ placeId, zoneId }: Touches) => ({ kind: "room" as const, placeId, zoneId });
 const receiptId = (touches: Touches) =>
   "sleeping-zone-touches:" + touches.id + (touches.appearanceRevision ? ":" + touches.appearanceRevision : "");
-const WEEK = 7 * 24 * 60 * 60_000;
+const RECENT_EXPERIENCE_MS = 7 * 24 * 60 * 60_000;
 export const SLEEPING_ZONE_CHOICE =
   '{"item":"one supplied item","accent":"one supplied accent","placement":"one supplied placement"}';
 const items = [
@@ -161,7 +161,9 @@ export function captureSleepingZoneTouches(
         )
           .filter(
             ({ version }) =>
-              version.class === "experience" && version.at <= at && Date.parse(at) - Date.parse(version.at) <= WEEK,
+              version.class === "experience" &&
+              version.at <= at &&
+              Date.parse(at) - Date.parse(version.at) <= RECENT_EXPERIENCE_MS,
           )
           .sort((a, b) => b.version.at.localeCompare(a.version.at))
           .slice(0, 4)
@@ -254,7 +256,7 @@ export function readSleepingZoneArrangement(raw: Record<string, unknown>, packet
   return { quiet: false as const, text };
 }
 
-/** Resolve an elapsed assignment from saved residence and occupancy, without guessing a move date. */
+/** Resolve the occupied assignment for a new review at this check. */
 export function dueSleepingZoneReview(state: VillageState, resident: VillageVillager, at: string) {
   const prior = resident.sleepingZoneTouches;
   if (prior && prior.status !== "ready") return;
@@ -263,9 +265,8 @@ export function dueSleepingZoneReview(state: VillageState, resident: VillageVill
   if (!venue || !zoneId || (prior && (prior.placeId !== venue.id || prior.zoneId !== zoneId))) return;
   const zone = venueZones(venue).find(({ id }) => id === zoneId);
   if (!zone || zoneClosed(zone) || (zone.preparation && zone.preparation.status !== "ready")) return;
-  const assignedAt = prior?.assignedAt;
-  const reviewedAt = prior?.reviewedAt;
-  if ((reviewedAt || assignedAt) && Date.parse(at) - Date.parse((reviewedAt ?? assignedAt)!) < WEEK) return;
+  const previous = prior?.reviewedAt ?? prior?.assignedAt;
+  if (previous && Date.parse(at) <= Date.parse(previous)) return;
   const touches: Touches = prior ?? {
     id: memoryHash([state.seed, resident.incarnation, venue.id, zoneId, "existing-assignment"]).slice(0, 32),
     placeId: venue.id,
@@ -273,7 +274,6 @@ export function dueSleepingZoneReview(state: VillageState, resident: VillageVill
     knownToPlayer: false,
     status: "ready",
     attempt: 0,
-    ...(assignedAt ? { assignedAt } : {}),
   };
   return { touches, resident };
 }
@@ -291,7 +291,7 @@ export function dueSleepingZoneReviews(state: VillageState, at: string) {
     );
 }
 
-export function postponeSleepingZoneReview(state: VillageState, assignmentId: string, at: string) {
+export function recordSkippedSleepingZoneReview(state: VillageState, assignmentId: string, at: string) {
   for (const resident of state.villagers) {
     const due = dueSleepingZoneReview(state, resident, at);
     if (due?.touches.id !== assignmentId) continue;
