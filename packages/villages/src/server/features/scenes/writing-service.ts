@@ -769,7 +769,7 @@ export function createSceneWriting({
           : "",
         decisionBeats
           ? 'For a lasting Room detail, attach keep:{for:"room"} to its observed result. The game saves the evidence and determines who witnessed it. Omit for on a private score. Only its owner remembers.' +
-            " An existing private Memory becomes known to another person only through fresh evidence available to them. Choose each settled change and its exact terms before writing the deciding line. Put the line on its decision beat. Check both directions before sending: each settled agreement or disclosure has its matching decision, and each decision has words that actually express those terms. Use the refusal or withdrawal decision when ending an existing offer. A guess, question or unmet condition creates no new agreement."
+            " An existing private Memory becomes known to another person only through fresh evidence available to them. Put the choice and terms on the same part as the words or action that settles it. Each settled agreement or disclosure needs its matching decision. Use the refusal or withdrawal decision when ending an existing offer. A guess, question or unmet condition creates no new agreement."
           : "",
         scene.visitorIntroduction || tagged
           ? ""

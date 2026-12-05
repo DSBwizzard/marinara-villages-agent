@@ -594,8 +594,16 @@ export function RoomPanel({
       }),
     );
   }, [room.visitorIntroduction, room.activeIds, replyLines]);
+  const visibleAsides =
+    !historyOpen &&
+    !retrying &&
+    !readingPages.revealing &&
+    step &&
+    (!step.readingBeat || readingPages.index === readingPages.count - 1)
+      ? step.asides
+      : [];
   const stagingFrame =
-    introductionFrames?.get(step?.id ?? "") ??
+    introductionFrames?.get(visibleAsides.at(-1)?.id ?? step?.id ?? "") ??
     (tailFrame &&
     tailFrame.activeIds.length === room.activeIds.length &&
     room.activeIds.every((id) => tailFrame.activeIds.includes(id))
@@ -1024,14 +1032,9 @@ export function RoomPanel({
           ))}
         </div>
       ) : null}
-      {!historyOpen &&
-      !retrying &&
-      !readingPages.revealing &&
-      step &&
-      (!step.readingBeat || readingPages.index === readingPages.count - 1) &&
-      step.asides.length > 0 ? (
+      {visibleAsides.length > 0 ? (
         <SceneAsides
-          asides={step.asides}
+          asides={visibleAsides}
           mobile={mobile}
           positions={mobile ? mobileLayout : stageLayout}
           renderAside={(aside, index) => (

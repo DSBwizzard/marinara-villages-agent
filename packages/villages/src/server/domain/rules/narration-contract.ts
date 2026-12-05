@@ -64,6 +64,10 @@ export type NarrationSource = z.infer<typeof narrationSourceSchema>;
 export const NARRATION_SEGMENT_CHARACTERS = 2000;
 export const MAX_NARRATION_SEGMENTS = 24;
 const segmentText = z.string().min(1).max(NARRATION_SEGMENT_CHARACTERS);
+const paragraphStarts = z
+  .array(z.number().int().nonnegative().max(NARRATION_SEGMENT_CHARACTERS))
+  .max(NARRATION_SEGMENT_CHARACTERS)
+  .optional();
 export const residentReflectionSchema = z.object({ actorId: id, text: segmentText }).strict();
 const segment = z.discriminatedUnion("kind", [
   z
@@ -80,6 +84,7 @@ const segment = z.discriminatedUnion("kind", [
       offerWork: z.literal(true).optional(),
       text: segmentText,
       readingBeat: label.optional(),
+      paragraphStarts,
       id: label.optional(),
       delivery: z
         .enum(["ordinary", "whisper", "shout"])
@@ -111,6 +116,7 @@ const segment = z.discriminatedUnion("kind", [
       kind: z.literal("narration"),
       text: segmentText,
       readingBeat: label.optional(),
+      paragraphStarts,
       afterSpeech: label.optional(),
       narratorOnly: z.literal(true).optional(),
       actors: ids.optional(),
