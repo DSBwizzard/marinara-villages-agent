@@ -230,7 +230,10 @@ for (const scenario of [
         leo = option("leo");
       assert(mara && leo && mara !== leo);
       if (scenario === "resident-only")
-        assert.equal(menu.playerExit, "blocked", "Hide the name of an undiscovered passage.");
+        assert(
+          !format.includes('A way toward Entrance goes via "Passage"'),
+          "Hide the name of an undiscovered passage.",
+        );
       if (scenario.startsWith("doorway-")) {
         const beats =
           scenario === "doorway-gesture"
@@ -243,7 +246,11 @@ for (const scenario of [
       }
       if (scenario.startsWith("restricted-walk")) {
         const risk = scenario === "restricted-walk-consent";
-        assert.equal(menu.playerExit, "blocked; way toward Entrance via Passage");
+        assert(
+          format.includes(
+            'Move cannot take the player directly out from here with current access. A way toward Entrance goes via "Passage".',
+          ),
+        );
         assert(format.includes("reaffirming an unsaved plan"));
         assert(!menu.groupLimits);
         return {

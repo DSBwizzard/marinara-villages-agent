@@ -570,15 +570,15 @@ export function createSceneWriting({
     const venueChoice = (actorId: string, venueId: string) =>
       numbered.find((row) => row.actorId === actorId && row.outingVenue === venueId)?.number ?? null;
     const offeredVenues = outingVenues.filter((place) => numbered.some((row) => row.outingVenue === place.id));
-    const canLeave =
-      offeredVenues.length && contactPath(village, venue, scene.zoneId!, "exterior", "player", scene, outingAt);
-    const blockedExit = offeredVenues.length > 0 && !canLeave;
+    const hasSavedWalk = currentCompany.some((row) => row.outingVenue);
+    const blockedExit =
+      (offeredVenues.length > 0 || hasSavedWalk) &&
+      !contactPath(village, venue, scene.zoneId!, "exterior", "player", scene, outingAt);
     const nextExitZone = blockedExit && physicalVenuePath(village, venue, scene, "exterior", outingAt)?.[1];
     const knownStep =
       nextExitZone && sceneLayoutVenue(venue, scene).zones?.find((zone) => zone.id === nextExitZone && zone.seen);
     const venueMenu = {
       speakers: venueSpeakers,
-      ...(blockedExit && { playerExit: knownStep ? `blocked; way toward Entrance via ${knownStep.name}` : "blocked" }),
       destinations: offeredVenues.map((place) => [
         place.name +
           (numbered.some((row) => row.outingVenue === place.id && !row.residentsOnly) ? "" : " (Villagers only)"),
@@ -1178,10 +1178,13 @@ export function createSceneWriting({
                   JSON.stringify(followingMenu) +
                   ". A visible gesture may express local agreement. Trespass needs spoken consent. Move performs the crossing."
                 : "",
+              blockedExit
+                ? "Move cannot take the player directly out from here with current access." +
+                  (knownStep ? " A way toward Entrance goes via " + JSON.stringify(knownStep.name) + "." : "")
+                : "",
               outingVenues.length
                 ? "Venue company choices in speakers order. When agreeing to go or reaffirming an unsaved plan, attach the destination number as choice. Directions alone need none. " +
-                  (currentCompany.some((row) => row.outingVenue) ? "" : "These speakers have no saved Venue walk. ") +
-                  (blockedExit ? "You can agree now, but the player has no open route out. " : "") +
+                  (hasSavedWalk ? "" : "These speakers have no saved Venue walk. ") +
                   (blockedExit || movementOptions.destinations.some((row) => row.trespassZoneIds.length)
                     ? 'For spoken consent to trespass on the way out add terms:{"trespass":true}. '
                     : "") +
