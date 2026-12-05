@@ -1029,7 +1029,7 @@ export function createSceneWriting({
                 ? "This entrance requires a viewpoint for every visible part, even after speech or a reading break. Use Narration [scene]: for what the player can see from this side. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
                 : spontaneousOpening
                   ? "Use Narration: text for a local development, or reply with exactly [quiet]. Use only people already present. "
-                  : "Plain visible paragraphs may open, continue or close the Scene. ") +
+                  : "") +
               (visibleSpeakers.length
                 ? "Speech headers here: " + visibleSpeakers.map((id) => `[${speechHeader(id)}]:`).join(", ") + ". "
                 : "") +
@@ -1037,23 +1037,29 @@ export function createSceneWriting({
               JSON.stringify(["player", ...visibleSpeakers]) +
               ". " +
               (adjacentSpeakers.length
-                ? "For voices in a directly connected Zone use their ordinary speaker header: " +
-                  adjacentSpeakers.map((id) => "[" + speechHeader(id) + ']: {"words":"<audible words>"}').join(", ") +
-                  ". For the tone or direction of a voice, use " +
+                ? "These residents start one Zone away. They can speak from there. Across Zones neither side sees the other’s actions. For the tone or direction of a voice, use " +
                   (groundedEntrance ? "Narration [scene]:" : "Narration:") +
-                  " from the player’s position. Use the speaker header for the words. Across Zones neither side sees the other’s actions. " +
+                  " from the player’s position. " +
+                  (arrivalActors.length
+                    ? "If a resident stays there, use their words line. If they join the player, write the crossing itself on their entrance line before their visible gestures.\n"
+                    : "They stay in their current Zones.\n") +
+                  adjacentSpeakers
+                    .map((id) => {
+                      const speaker = "[" + speechHeader(id) + "]";
+                      const enter = arrivalActors.indexOf(id);
+                      return (
+                        speaker +
+                        ': {"words":"<audible words>"}' +
+                        (enter < 0 ? "" : "\n" + speaker + " [enter " + (enter + 1) + "]: <their crossing>")
+                      );
+                    })
+                    .join("\n") +
+                  "\n" +
                   (spoken
                     ? "Of the current cast, these residents heard the player's submitted speech before any arrival: " +
                       JSON.stringify(initialListeners) +
                       ". "
                     : "")
-                : "") +
-              (arrivalActors.length
-                ? "Put the first visible movement into the player's Zone on the crossing line itself:\n" +
-                  arrivalActors
-                    .map((id, index) => "[" + speechHeader(id) + "] [enter " + (index + 1) + "]: <their crossing>")
-                    .join("\n") +
-                  "\nThey are inside from this beat onward. Their next words object can follow the crossing directly in the same beat. If they stay on their own side of the doorway, use audible speech or surroundings instead. "
                 : "") +
               "Put a numbered decision on the part that expresses it. Write [keep], [command] and [cue] as separate records when needed." +
               (decisionBeats && canOfferAppointment

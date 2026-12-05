@@ -1284,7 +1284,7 @@ await runCase("scene-travel/permission-across-doorway", async () => {
 });
 
 await runCase("scene-travel/adjacent-arrival", async () => {
-  for (const scenario of ["ordinary", "contact", "unknown-wrapper"]) {
+  for (const scenario of ["ordinary", "contact", "unknown-wrapper", "unmarked-crossing"]) {
     const established = scenario === "contact";
     const host = await packagedSceneServer({
       rawCompletion: true,
@@ -1320,6 +1320,7 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       assert(messages.some(({ content }) => content.includes('"dialogueSpeakers":[]')));
       const crossing = reminder.split("\n").find((line) => line.endsWith(": <their crossing>"));
       assert.equal(crossing, "[mara] [enter 1]: <their crossing>");
+      assert(reminder.includes('[mara]: {"words":"<audible words>"}\n' + crossing));
       const packet = messages
         .flatMap(({ content }) => content.split("\n"))
         .find((line) => line.startsWith("{") && line.includes('"movements":'));
@@ -1338,8 +1339,11 @@ await runCase("scene-travel/adjacent-arrival", async () => {
           content: "[MOVE] " + JSON.stringify({ type: "move", who: "mara", to: "back-room", line: arrival }),
           finishReason: "stop",
         };
+      if (scenario === "unmarked-crossing")
+        return { content: '[mara]: {"words":"Give me a moment."}\n' + arrival, finishReason: "stop" };
       return {
         content:
+          (established ? "" : '[mara]: {"words":"Give me a moment."}\n') +
           (established ? "[Mara] [ENTER   1]: " + arrival : crossing.replace("<their crossing>", arrival)) +
           (established
             ? '\n\n{\n"words":"Is the weather holding?"\n}'
@@ -1357,7 +1361,7 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       const payload = { ...input, ...sceneResend(null, input, "step-inside") };
       const send = () => host.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload });
       const result = await send();
-      if (scenario === "unknown-wrapper") {
+      if (scenario === "unknown-wrapper" || scenario === "unmarked-crossing") {
         assert.equal(result.statusCode, 502, result.body);
         const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
         assert.equal(active.statusCode, 200, active.body);
@@ -1370,7 +1374,10 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         const held = recovered.json().operation;
         assert.equal(held.input.message, input.message);
         assert.deepEqual(held.input.composition, input.composition);
-        assert.equal(held.diagnostic.replyIssue, "unknown_update_kind");
+        assert.equal(
+          held.diagnostic.replyIssue,
+          scenario === "unknown-wrapper" ? "unknown_update_kind" : "invalid_dialogue_tag",
+        );
         assert(!host.scene().activeIds.includes("mara"));
         const state = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
         assert(!state.episodes.records.some((episode) => episode.submissionId === payload.submissionId));
@@ -1388,10 +1395,15 @@ await runCase("scene-travel/adjacent-arrival", async () => {
           .map((row) => [row.movement!.actorId, row.movement!.from, row.movement!.zoneId]),
         [["mara", "common", "back-room"]],
       );
-      assert.equal(ep.segments[0]!.content, arrival);
-      assert.equal(ep.segments[1]!.speakerId, "mara");
-      if (established) assert.equal(ep.segments[1]!.readingBeat, ep.segments[0]!.readingBeat);
-      assert(ep.segments[1]!.heardBy.includes("player") && !ep.segments[1]!.viaDoorway);
+      if (!established) {
+        assert.equal(ep.segments[0]!.content, "Give me a moment.");
+        assert(ep.segments[0]!.viaDoorway && ep.segments[0]!.heardBy.includes("player"));
+      }
+      const [crossing, after] = ep.segments.slice(-2);
+      assert.equal(crossing.content, arrival);
+      assert.equal(after.speakerId, "mara");
+      if (established) assert.equal(after.readingBeat, crossing.readingBeat);
+      assert(after.heardBy.includes("player") && !after.viaDoorway);
       const inputEvidence = ep.grounding.find(
         (row) => row.kind === "speech" && row.actorId === "player" && row.excerpt === words,
       );
