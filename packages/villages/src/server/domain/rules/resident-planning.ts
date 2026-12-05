@@ -145,6 +145,7 @@ const id = z.string().min(1).max(160),
   effectId = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/);
 const proposal = z
   .object({
+    type: z.literal("json_object").optional(),
     encounter: z.unknown().optional(),
     reflection: residentReflectionSchema.optional(),
     mail: z
@@ -180,7 +181,8 @@ const proposal = z
       .max(1)
       .default([]),
   })
-  .strict();
+  .strict()
+  .transform(({ type: _format, ...value }) => value);
 export type ResidentPlanningProposal = z.infer<typeof proposal>;
 export const unchangedPerception = z.object({ owner: id, unchanged: z.literal(true) }).strict();
 const newPerception = z
