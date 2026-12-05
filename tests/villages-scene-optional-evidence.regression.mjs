@@ -728,15 +728,21 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         }
         assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
         if (selected.slot) {
-          const details = (await api("GET", "/memories/inspect/" + version.rootId)).json();
           const correction = "I meant a different afternoon.";
-          const corrected = await api("POST", "/memories/" + version.rootId + "/correct", {
-            seed: details.seed,
-            target: details.target,
+          const page = await api("GET", "/repair/records?topic=memories");
+          assert.equal(page.statusCode, 200, page.body);
+          const record = page.json().records.find((r) => r.id.includes(version.rootId));
+          assert(record, "Repair exposes the selected existing record");
+          const review = await api("POST", "/repair/review", {
+            recordId: record.id,
+            action: "correct",
+            operationId: "calendar-correction",
+            values: { text: correction },
             knowers: ["player"],
-            operationId: "correct-agenda",
-            text: correction,
+            expectedRecord: record.token,
           });
+          assert.equal(review.statusCode, 200, review.body);
+          const corrected = await api("POST", "/repair/apply", { id: review.json().id, token: review.json().token });
           assert.equal(corrected.statusCode, 200, corrected.body);
           assert.equal((await api("GET", "/memories/" + version.rootId + "/evidence")).statusCode, 404);
           const notebook = (await api("GET", "/memories")).json();
