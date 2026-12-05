@@ -1624,7 +1624,8 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       const [crossing, after] = ep.segments.slice(-2);
       assert.equal(crossing.content, arrival);
       assert.equal(after.speakerId, "mara");
-      if (established) assert.equal(after.readingBeat, crossing.readingBeat);
+      if (established)
+        assert.notEqual(after.readingBeat, crossing.readingBeat, "new speech follows the completed crossing");
       assert(after.heardBy.includes("player") && !after.viaDoorway);
       const inputEvidence = ep.grounding.find(
         (row) => row.kind === "speech" && row.actorId === "player" && row.excerpt === words,
@@ -1724,7 +1725,7 @@ await runCase("scene-travel/reading-steps", async () => {
     return {
       content: writer(
         mara({ words: words[0] }, { visible: words[1], keep: { for: ["player"], class: "information" } }),
-        mara({ visible: words[2] }, { words: words[3] }),
+        mara({ visible: "\n\n" + words[2] }, { words: words[3] }),
       ),
       finishReason: "stop",
     };
@@ -1749,11 +1750,11 @@ await runCase("scene-travel/reading-steps", async () => {
       );
       assert.deepEqual(
         lines.map((part: { readingBeat: string }) => part.readingBeat),
-        [lines[0].id, lines[0].id, lines[2].id, lines[2].id],
+        [lines[0].id, lines[0].id, lines[2].id, lines[3].id],
       );
       assert.deepEqual(
         sceneReadingSteps(lines, "reply").map((step) => step.text),
-        ["“" + words[0] + "” " + words[1], words[2] + " “" + words[3] + "”"],
+        ["“" + words[0] + "” " + words[1], words[2], words[3]],
       );
       assert(!lines.some((line: object) => "performedBy" in line || "heardBy" in line));
     }

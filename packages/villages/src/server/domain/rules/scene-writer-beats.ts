@@ -11,12 +11,11 @@ const identifier = (value: unknown): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= 200 && !/[\[\]{}!\r\n\u2028\u2029]/u.test(value);
 
 export const SCENE_WRITER_FORMAT =
-  'Write one JSON object {"beats":[{"who":"speaker name or ID","parts":[{"words":"what they say"}]}]}. ' +
-  "Each beat is a reading step. Each part has words, visible, or private, in any order and quantity. " +
-  "Omit who for surroundings. Give a person’s visible action their who. Private impressions are for the player alone. " +
+  'Write one JSON object {"beats":[{"who":"name or ID","parts":[{"visible":"what they do"},{"words":"what they say"}]}]}. ' +
+  "Use any number or order of parts. Name each person once for their passage. Omit who for surroundings. Use private for impressions only the player reads. A blank line gives the reader a pause. " +
   'Use view:"scene" for the player’s side of an entrance, whisper:"recipient ID" for a whisper, or to:"listener ID" to address someone aloud. ' +
   "Write the prose once. On the part that makes a listed decision, add choice and any new terms. " +
-  'Use private for a player-facing impression. To give a character their own unspoken motive, put keep:{class:"desire",text:"their motive",source:["self"]} on their spoken or visible part. Ordinary prose needs no keep.';
+  'For a character’s own unspoken motive use keep:{class:"desire",text:"their motive",source:["self"]} on their spoken or visible part. Ordinary prose needs no keep.';
 
 export function writerObjectText(content: string): string {
   return content.trim().replace(/^\x60{3}(?:json)?[ \t]*\r?\n([^]*?)\r?\n\x60{3}$/iu, "$1");
@@ -33,6 +32,7 @@ export function* sceneWriterParts(
   content: string,
   readset: NarrationReadset,
   identify: (name: string) => string | undefined,
+  onParagraphs: (text: string, starts: number[]) => void,
 ): Generator<string[], boolean | "unknown_speaker"> {
   if (!modelJsonWithinBounds(content)) return false;
   const reply = parseSceneObject(content);
@@ -52,12 +52,29 @@ export function* sceneWriterParts(
     if (!object(beat) || !only(beat, ["who", "parts"]) || !Array.isArray(beat.parts) || !beat.parts.length)
       return false;
     const name = beat.who;
-    // A trailing aside shares the preceding reading step even when the speaker changes.
     if (!count || !beat.parts.every((part) => object(part) && part.aside === true)) yield ["[beat]"];
     for (const part of beat.parts) {
       const who = actorId(name);
       if (name !== undefined && (!who || !identifier(who))) return "unknown_speaker";
       if (++count > MAX_NARRATION_SEGMENTS || !object(part)) return false;
+      const channels = ["words", "visible", "private"].filter((key) => Object.hasOwn(part, key));
+      if (channels.length !== 1) return false;
+      const channel = channels[0]!;
+      const raw = part[channel];
+      if (typeof raw !== "string" || !raw.trim() || raw.length > NARRATION_SEGMENT_CHARACTERS) return false;
+      const multiline = raw.replace(/\r\n|[\r\u2028\u2029]/gu, "\n");
+      const starts: number[] = [];
+      if (/^\s*\n[ \t]*\n/u.test(multiline)) starts.push(0);
+      let prose = "";
+      for (const paragraph of multiline.trim().split(/\n(?:[ \t]*\n)+/u)) {
+        if (prose) {
+          prose += " ";
+          starts.push(prose.length);
+        }
+        prose += paragraph.trim().replace(/[ \t]*\n[ \t]*/gu, " ");
+      }
+      if (/\n[ \t]*\n\s*$/u.test(multiline)) starts.push(prose.length);
+      if (starts.length) onParagraphs(prose, starts);
       const actors =
         part.actors === undefined ? undefined : Array.isArray(part.actors) ? part.actors.map(actorId) : null;
       if (
@@ -79,6 +96,8 @@ export function* sceneWriterParts(
         recipientField ? { ...part, [recipientField]: recipient } : part,
         who,
         readset,
+        channel,
+        prose,
         actors as string[] | undefined,
         part === enforcement,
       );
@@ -136,6 +155,8 @@ function writerPart(
   part: Fields,
   who: string | undefined,
   readset: NarrationReadset,
+  kind: string,
+  prose: string,
   actors?: string[],
   encounterResponse = false,
 ): string[] | null {
@@ -157,13 +178,6 @@ function writerPart(
     ])
   )
     return null;
-  const channels = ["words", "visible", "private"].filter((key) => Object.hasOwn(part, key));
-  if (channels.length !== 1) return null;
-  const kind = channels[0]!;
-  const raw = part[kind];
-  if (typeof raw !== "string" || !raw.trim() || raw.length > NARRATION_SEGMENT_CHARACTERS) return null;
-  // One authored part remains one source even if the writer wraps its text.
-  const prose = raw.replace(/[ \t]*(?:[\r\n\u2028\u2029]+[ \t]*)+/gu, " ");
   if (
     (kind === "words" && (!who || who === "player")) ||
     (kind === "private" &&
