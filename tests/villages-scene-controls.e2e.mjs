@@ -108,6 +108,9 @@ await withBrowser(browser, async () => {
                     name: "Mara",
                     token: "tea-token",
                     terms: "Tea, tomorrow at 13:00, The Mill",
+                    activity: "Tea",
+                    time: { date: "2027-04-03", startMinute: 780, endMinute: 825 },
+                    place: "The Mill",
                   },
                 ]
               : [],
@@ -185,8 +188,9 @@ await withBrowser(browser, async () => {
       const dock = page.locator(`.${tag}-chat-vn`);
       const compactDock = await dock.boundingBox();
       const images = page.locator(`.${tag}-chat-cast-person > img`);
-      const appointment = page.getByRole("region", { name: "Appointment", exact: true });
-      if (count === 2) await expect(appointment).toHaveCount(0);
+      const appointmentChip = page.getByRole("button", { name: "Appointment", exact: true });
+      const appointment = page.getByRole("dialog", { name: "Appointment", exact: true });
+      if (count === 2) await expect(appointmentChip).toHaveCount(0);
       while (
         (await page.getByRole("button", { name: "Next paragraph", exact: true }).isVisible()) &&
         (await page.getByRole("button", { name: "Next paragraph", exact: true }).isEnabled())
@@ -194,10 +198,21 @@ await withBrowser(browser, async () => {
         await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
       await expect(composer).toBeVisible();
       if (count === 2) {
-        await expect(appointment).toContainText("Tea, tomorrow at 13:00, The Mill");
+        await composer.fill("A draft I want to keep.");
+        const dockWithDraft = await dock.boundingBox();
+        await appointmentChip.click();
+        await expect(appointment).toContainText("Tea with Mara");
+        await expect(appointment).toContainText("13:00–13:45");
+        await expect(appointment).toContainText("The Mill");
+        await appointment.getByRole("button", { name: "Close Appointment" }).click();
+        await expect(appointment).toHaveCount(0);
+        await expect(composer).toContainText("A draft I want to keep.");
+        assert.deepEqual(await dock.boundingBox(), dockWithDraft);
+        await appointmentChip.click();
         await appointment.getByRole("button", { name: "Confirm appointment" }).click();
         await expect(page.getByRole("status").filter({ hasText: "Appointment confirmed with Mara." })).toBeVisible();
         await expect(appointment).toHaveCount(0);
+        await expect(appointmentChip).toHaveCount(0);
         assert.equal(turns, 0);
       }
       if (count === 1) {
