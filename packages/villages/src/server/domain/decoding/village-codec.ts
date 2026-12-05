@@ -248,8 +248,25 @@ function coerceVillager(
   const person = coerceCardCharacter(value, applySpriteDefaults);
   if (!person) return null;
   const raw = asRecord(value);
+  const touches = asRecord(raw.sleepingZoneTouches);
+  if (raw.sleepingZoneTouches !== undefined)
+    memoryRequire(
+      /^[a-f0-9]{32}$/.test(asString(touches.id)) &&
+        !!asString(touches.placeId) &&
+        !!asString(touches.zoneId) &&
+        typeof touches.knownToPlayer === "boolean" &&
+        ["pending", "running", "failed", "ready"].includes(asString(touches.status)) &&
+        typeof touches.attempt === "number" &&
+        Number.isSafeInteger(touches.attempt) &&
+        touches.attempt >= 0 &&
+        (touches.basis === undefined || /^[a-f0-9]{64}$/.test(asString(touches.basis))),
+      "invalid sleeping Zone preparation",
+    );
   return {
     ...person,
+    ...(raw.sleepingZoneTouches !== undefined
+      ? { sleepingZoneTouches: touches as NonNullable<VillageVillager["sleepingZoneTouches"]> }
+      : {}),
     agendaGeneration: asString(raw.agendaGeneration),
     admission: readResidentAdmission(raw.admission) ?? { ...EMPTY_RESIDENT_ADMISSION },
     // Absent reads as null rather than as an empty agenda, and the difference

@@ -97,6 +97,16 @@ export type VisitorTrip = {
 
 export type VillageVillager = VillageCardCharacter & {
   admission: import("../../../shared/helpers/resident-admission.js").ResidentAdmission;
+  /** Private record of the current sleeping Zone's optional text preparation. */
+  sleepingZoneTouches?: {
+    id: string;
+    placeId: string;
+    zoneId: string;
+    knownToPlayer: boolean;
+    status: "pending" | "running" | "failed" | "ready";
+    attempt: number;
+    basis?: string;
+  };
   agendaGeneration?: string;
   /**
    * What they wish for, or null for a villager who has not been written for yet.
@@ -248,6 +258,8 @@ export type VillageVenueSpace = {
 
 export type VillageZoneKind = "exterior" | "public" | "personal" | "restricted";
 export type PrivateSpacePreparation = {
+  /** Projected for the player to retry one visible Room touch attempt. */
+  touchesRetryToken?: string;
   lore?: import("../../../shared/contracts/lore.js").LoreUse[];
   status: "pending" | "ready" | "failed";
   mode?: "renovation";

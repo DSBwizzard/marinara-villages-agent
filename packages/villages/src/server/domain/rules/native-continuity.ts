@@ -487,10 +487,10 @@ function seedRoomParagraphs(
   state.episodes = candidate.episodes;
 }
 
-function endRoomHeads(collection: VillageState["continuity"], key: string) {
+function endRoomHeads(collection: VillageState["continuity"], key: string, rootId?: string) {
   const records = collection.records.map((record) => {
     const head = record.heads[key];
-    if (!head?.current) return record;
+    if (!head?.current || (rootId && record.id !== rootId)) return record;
     return {
       ...record,
       revision: record.revision + 1,
@@ -500,6 +500,28 @@ function endRoomHeads(collection: VillageState["continuity"], key: string) {
   return records.some((record, index) => record !== collection.records[index])
     ? { ...collection, revision: collection.revision + 1, records }
     : collection;
+}
+
+/** End an exact native Room fact while retaining the Room and historical observations. */
+export function endNativeRoomFact(
+  state: VillageState,
+  room: Extract<ContinuityHolder, { kind: "room" }>,
+  receiptId: string,
+) {
+  const episodeId = nativeEpisodeId(state.seed, receiptId);
+  const episode = state.episodes.records.find((row) => row.id === episodeId);
+  if (!episode) return;
+  memoryRequire(
+    episode.room?.placeId === room.placeId &&
+      episode.room.zoneId === room.zoneId &&
+      episode.commandReceipts.some((receipt) => receipt.id === receiptId && nativeReceiptSupportsRoom(receipt, room)),
+    "native Room fact belongs to a different Room",
+  );
+  const root = state.continuity.receipts[episodeId + ":fact"]?.roots[0];
+  const key = continuityHolderKey(room);
+  const head = state.continuity.records.find(({ id }) => id === root)?.heads[key];
+  if (root && head && episode.continuityVersionIds.includes(head.versionId))
+    state.continuity = endRoomHeads(state.continuity, key, root);
 }
 
 export function roomWasRemoved(state: Pick<VillageState, "seed" | "episodes">, placeId: string, zoneId: string) {
