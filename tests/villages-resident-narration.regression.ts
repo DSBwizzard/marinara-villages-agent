@@ -1,4 +1,4 @@
-// Test cases: resident-narration/observed-performer, resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence, resident-narration/venue-outing
+// Test cases: resident-narration/observed-performer, resident-narration/catchup-dialogue-perspectives, resident-narration/catchup-private-replay, resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence, resident-narration/venue-outing
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import {
@@ -1201,6 +1201,115 @@ await runCase("resident-narration/observed-performer", () => {
   assert(evidence);
   assert.equal(perceivedContinuitySource(evidence, "leo"), false);
   f.cold();
+});
+
+await runCase("resident-narration/catchup-private-replay", () => {
+  const f = fixture();
+  const capture = captureResidentNarration(f.state, f.opportunity, true);
+  const privateText = { mara: "I was relieved to see him set the cup down.", leo: "I am still uneasy about the cup." };
+  const action = { id: "gesture", kind: "narration", actors: ["leo"], text: "Leo sets the blue cup on the table." };
+  const reply = {
+    ...f.ordinary,
+    encounter: { ...f.ordinary.encounter, lines: [...f.ordinary.encounter.lines, action] },
+    keep: Object.entries(privateText).map(([owner, text]) => ({
+      id: owner + "-perspective",
+      for: owner,
+      self: true,
+      class: "perspective",
+      current: true,
+      text,
+      source: [{ segment: "answer" }, { segment: "gesture" }],
+    })),
+  };
+  const saved = structuredClone(reply);
+  const responseDigest = memoryHash(saved);
+
+  for (const ungrounded of ["performer", "owner"]) {
+    const invalidState = structuredClone(f.state);
+    const invalid = structuredClone(saved);
+    if (ungrounded === "performer") {
+      invalid.encounter.lines = [...f.ordinary.encounter.lines, { ...action, actors: undefined }];
+    } else invalid.keep[1].for = "player";
+    const result = acceptResidentNarration(invalidState, capture, invalid, responseDigest, later);
+    assert(result.held, ungrounded + " must be bound to the captured opportunity");
+    assert.deepEqual(invalidState.continuity, f.state.continuity);
+    assert.deepEqual(invalidState.episodes, f.state.episodes);
+  }
+
+  const accepted = acceptResidentNarration(f.state, capture, reply, responseDigest, later);
+  assert(!accepted.held && accepted.episode, JSON.stringify(accepted.rejected));
+  assert.deepEqual(reply, saved);
+  assert.equal(accepted.episode.responseDigest, memoryHash([capture, saved, responseDigest]));
+  assert.equal(accepted.episode.continuityVersionIds.length, 2);
+  const replay = acceptResidentNarration(f.state, capture, reply, responseDigest, later);
+  assert(replay.replayed);
+  f.cold();
+  for (const [owner, text] of Object.entries(privateText)) {
+    const views = f.views(owner);
+    const memory = views.find((row) => row.version.text === text);
+    assert(memory);
+    const record = f.state.continuity.records.find((row) => row.id === memory.version.rootId)!;
+    assert.equal(record.owner?.id, owner);
+    assert.deepEqual(
+      Object.values(record.heads).map((head) => head.holder),
+      [record.owner],
+    );
+    const seen = memory.version.sources.find((source) => source.kind === "observation");
+    assert.equal(seen?.actorId, "leo");
+    assert.deepEqual(
+      seen?.perceptions.map(({ actorId, channel }) => [actorId, channel]),
+      [[owner, "sight"]],
+    );
+    assert(!f.views("player").some((row) => row.version.text === text));
+  }
+});
+
+await runCase("resident-narration/catchup-dialogue-perspectives", () => {
+  const f = fixture();
+  const capture = captureResidentNarration(f.state, f.opportunity, true);
+  const reply = {
+    ...f.ordinary,
+    keep: [
+      { id: "mara-memory", for: ["mara"], text: "I was glad he answered.", class: "perspective", source: ["answer"] },
+      {
+        id: "leo-memory",
+        for: ["leo"],
+        text: "I was surprised by her question.",
+        class: "perspective",
+        source: ["hello"],
+      },
+    ],
+  };
+  const saved = structuredClone(reply);
+  const digest = memoryHash(reply);
+  for (const fields of [{ for: ["player"] }, { for: ["mara", "leo"] }, { source: ["older-episode"] }]) {
+    const invalid = { ...reply, keep: [{ ...reply.keep[0], ...fields }, reply.keep[1]] };
+    const unchanged = structuredClone(f.state);
+    const result = acceptResidentNarration(unchanged, capture, invalid, memoryHash(invalid), later);
+    assert(result.held);
+    assert.deepEqual(unchanged.continuity, f.state.continuity);
+    assert.deepEqual(unchanged.episodes, f.state.episodes);
+  }
+  const result = acceptResidentNarration(f.state, capture, reply, digest, later);
+  assert(!result.held && result.episode, JSON.stringify(result.rejected));
+  assert.deepEqual(reply, saved);
+  assert.equal(result.episode.continuityVersionIds.length, 2);
+  assert(acceptResidentNarration(f.state, capture, saved, digest, later).replayed);
+  f.cold();
+  for (const [index, row] of reply.keep.entries()) {
+    const owner = row.for[0];
+    const other = reply.keep[1 - index].for[0];
+    const memory = f.views(owner).find(({ version }) => version.text === row.text);
+    assert(memory);
+    const speech = memory.version.sources.find(({ kind }) => kind === "speech");
+    assert.equal(speech?.actorId, other);
+    assert.deepEqual(
+      speech?.perceptions.map(({ actorId, channel }) => [actorId, channel]),
+      [[owner, "words"]],
+    );
+    assert(!f.views(other).some(({ version }) => version.text === row.text));
+    assert(!f.views("player").some(({ version }) => version.text === row.text));
+  }
 });
 
 await runCase("resident-narration/venue-outing", () => {
