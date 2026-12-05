@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { ZonedDate, validTimeZone } from "../../../shared/helpers/zoned-date.js";
 import { asRecord } from "./coerce.js";
+import { villageLighting } from "../../../shared/helpers/village-lighting.js";
 import { badGateway } from "./errors.js";
-import { VILLAGE_WEEKDAYS } from "./village-clock.js";
+import { dayPhaseForHour, VILLAGE_WEEKDAYS } from "./village-clock.js";
 import type { VenueScene } from "../models/scene-model.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 export const sceneDateKey = (date: Date) =>
@@ -28,6 +29,18 @@ export function capturedSceneCalendar(
     weekday: VILLAGE_WEEKDAYS[(local.getDay() + 6) % 7]!,
     time: `${String(local.getHours()).padStart(2, "0")}:${String(local.getMinutes()).padStart(2, "0")}`,
     timeZone,
+  };
+}
+
+/** The writer sees the local clock the player sees. Settlement retains the captured instant. */
+export function sceneWritingCalendar(calendar: ReturnType<typeof capturedSceneCalendar>) {
+  const { date, weekday, time } = calendar;
+  return {
+    date,
+    weekday,
+    time,
+    dayPhase: dayPhaseForHour(Number(time.slice(0, 2))),
+    outdoorLight: villageLighting(calendar.instant, calendar.timeZone),
   };
 }
 

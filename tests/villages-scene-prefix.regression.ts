@@ -118,8 +118,10 @@ await runCase("scene-prefix/current-native-context", async () => {
           .flatMap((row) => row.content.split("\n"))
           .filter((line: string) => line.startsWith('{"calendar":'))
           .map((line: string) => JSON.parse(line))[0];
-        assert(packet?.calendar.instant, "the exact captured native clock remains available");
-        calendars.push(packet.calendar.instant);
+        assert(packet?.calendar.time, "the writer sees the admitted local clock");
+        assert.equal(packet.calendar.instant, undefined);
+        assert(packet.calendar.outdoorLight);
+        calendars.push(packet.calendar.time);
         assert.equal(packet.calendar.date.length, 10);
         assert(Array.isArray(packet.protections));
         assert.equal(packet.protections.length > 0, change === "protected");
