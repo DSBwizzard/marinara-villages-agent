@@ -847,7 +847,6 @@ export function createWeeklyAgenda(ports: {
         checkpointId: step,
         usagePurpose: "background",
         temperature: null,
-        ...(firstWeek(step) ? { reasoningEffort: "none" as const } : {}),
       });
       return readWeek(completion, input, maxTokens, step);
     },

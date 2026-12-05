@@ -235,7 +235,8 @@ const writer = createFoundingDrafts({
       fitContext: (messages: unknown[], options: any) => ({ messages, maxTokens: options.maxTokens }),
     }),
   }),
-  completeWithRoom: async (_model: unknown, messages: any[]) => {
+  completeWithRoom: async (_model: unknown, messages: any[], _tokens: number, options: object) => {
+    assert(!Object.hasOwn(options, "reasoningEffort"));
     textCalls++;
     modelInput = JSON.parse(messages.at(-1).content);
     return { content: JSON.stringify(venueReply), finishReason: "stop" };

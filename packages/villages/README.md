@@ -36,6 +36,8 @@ Choose a specific language connection for **both System and GM** before continui
 
 An image connection is optional if you upload your map. Founding requires an uploaded or generated map; the initial grid is a placeholder. Sprite setup makes no model requests.
 
+System and GM requests inherit reasoning effort from their selected Engine connection. If you leave it unset, Engine and the provider use their defaults.
+
 **Requests may cost money.** Founding, Scene replies, artwork, and enabled resident activity use your configured providers. Model choice affects writing quality and reliability; a successful connection is not a guarantee that every response will be usable.
 
 ## Found your Village
@@ -168,7 +170,7 @@ Romantic Interest is shown in hearts from −20 to +20. Each point fills half a 
 
 The **Agenda** in **People → Overview** shows seven Village days. It starts blank and adds the full time block for activities a resident tells you about, along with mutually accepted plans. A dated agreement reserves flexible time on the resident’s actual Agenda. A resident who feels close to you shares their full current schedule. Use **Character Tools → Inspect Agenda** to view the full schedule at any warmth or regenerate the villager's Agenda. **Leave Inspect** returns to the known view. Empty space there may include undiscovered plans.
 
-The Agenda combines ordinary activities with dated commitments. At Founding, one System request per resident writes separate activities for each of the first seven days. Villages schedules them around **Sleeping**, named naps, breaks, work, and commitments. First Agendas, Initial Wishes and Founding relationship history request no reasoning tokens from the selected model. A First Agenda has a 4,096-token output ceiling. A later weekly refresh also uses the full character card. **Regenerate Agenda** refreshes one resident’s next seven days starting tomorrow and preserves dated Repair edits.
+The Agenda combines ordinary activities with dated commitments. At Founding, one System request per resident writes separate activities for each of the first seven days. Villages schedules them around **Sleeping**, named naps, breaks, work, and commitments. A First Agenda has a 4,096-token output ceiling. A later weekly refresh also uses the full character card. **Regenerate Agenda** refreshes one resident’s next seven days starting tomorrow and preserves dated Repair edits.
 
 Villages prepares the next week in the background on the last covered day. The chip on the left opens progress. Unprepared dates keep Sleeping, shifts and commitments and show **Personal plans pending** in the full Agenda. At midnight, prepared Agendas become available automatically. If today needs preparation, catch-up holds new Scene play while Villages prepares today and the next six days. An exchange the server already accepted can finish. If today’s work still needs to start, the chip offers **Prepare today’s Agendas**. Required weekly preparation runs while Villages is visible. Optional current-day activity uses its usual background allowance.
 
