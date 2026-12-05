@@ -34,7 +34,9 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import {
   currentRoomViews,
   generationActorViews,
+  unheardSpeechVersions,
   generationRoomViews,
+  selectRoomContinuity,
 } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { continuityPreparationContext } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import type { VillageState } from "../packages/villages/src/server/domain/models/world.js";
@@ -216,9 +218,26 @@ await runCase("episodes/scene-speaker-spans", () => {
     },
   );
   const reordered = { ...derived, versions: derived.versions.toReversed() };
-  assert.equal(generationActorViews(reordered, history, [player], at, undefined, forLeo.heardPlayerSpeech).length, 0);
   assert.equal(
-    generationActorViews(reordered, history, [player], at, undefined, select([mara.id]).heardPlayerSpeech).length,
+    generationActorViews(
+      reordered,
+      history,
+      [player],
+      at,
+      undefined,
+      unheardSpeechVersions(reordered, history, forLeo.heardPlayerSpeech),
+    ).length,
+    0,
+  );
+  assert.equal(
+    generationActorViews(
+      reordered,
+      history,
+      [player],
+      at,
+      undefined,
+      unheardSpeechVersions(reordered, history, select([mara.id]).heardPlayerSpeech),
+    ).length,
     2,
   );
   // A later independent observation remains available. A freeform summary written
@@ -250,7 +269,14 @@ await runCase("episodes/scene-speaker-spans", () => {
   const withLater = appendEpisode(history, later, "world");
   const audible = new Set([...forLeo.heardPlayerSpeech, continuitySourceUnit(current)]);
   assert.deepEqual(
-    generationActorViews(memories, withLater, [player], at, undefined, audible).map((row) => row.version.text),
+    generationActorViews(
+      memories,
+      withLater,
+      [player],
+      at,
+      undefined,
+      unheardSpeechVersions(memories, withLater, audible),
+    ).map((row) => row.version.text),
     [current.excerpt],
   );
 });
@@ -859,6 +885,25 @@ await runCase("episodes/generated-memory-ancestry", () => {
   zone.observed = captureRoomObservation(state, venue, zone, at);
   const pictureRequest = observedPictureKey(state, venue.id, zone);
   assert(usableRoomObservation(state, venue.id, zone));
+  const copy = currentRoomViews(state.continuity, state.episodes, room, at).find((view) =>
+    view.version.text.includes(text),
+  )!;
+  const selection = selectRoomContinuity(state.continuity, state.episodes, room, at, {
+    query: "",
+    bytes: 12000,
+    requiredIds: [],
+    wholeRoom: false,
+    withheldVersions: new Set([copy.version.id]),
+    recall(prose) {
+      assert(!prose.includes(text));
+      return 1;
+    },
+  });
+  assert(selection.packet.partial);
+  assert.deepEqual(
+    selection.packet.entries.map((entry) => entry.text),
+    ["A room with a bench."],
+  );
   assert(
     generationRoomViews(state.continuity, state.episodes, room, at).some(({ version }) => version.text.includes(text)),
   );

@@ -146,10 +146,12 @@ export function selectRoomContinuity(
     preferredIds?: string[];
     wholeRoom: boolean;
     recall?: RecallPriority;
+    withheldVersions?: ReadonlySet<string>;
   },
 ) {
   memoryRequire(Number.isSafeInteger(request.bytes) && request.bytes > 0, "invalid room context budget");
-  const all = generationRoomViews(collection, episodes, holder, at);
+  const current = generationRoomViews(collection, episodes, holder, at);
+  const all = current.filter((view) => view.repaired || !request.withheldVersions?.has(view.version.id));
   const required = new Set(
     request.wholeRoom ? all.map((row) => row.id) : [...request.requiredIds, ...(all[0] ? [all[0].id] : [])],
   );
@@ -159,8 +161,8 @@ export function selectRoomContinuity(
   );
   const selected = all.filter((row) => required.has(row.id));
   const packet = () => ({
-    partial: selected.length < all.length,
-    total: all.length,
+    partial: selected.length < current.length,
+    total: current.length,
     entries: selected.toSorted((a, b) => a.version.room!.order - b.version.room!.order).map(roomEntry),
   });
   const size = () => Buffer.byteLength(JSON.stringify(packet()));
@@ -244,7 +246,7 @@ function actorEntry(
   };
 }
 
-function unheardSpeechVersions(
+export function unheardSpeechVersions(
   collection: ContinuityCollection,
   episodes: EpisodeCollection,
   heard: ReadonlySet<string>,
@@ -297,10 +299,9 @@ export function generationActorViews(
   holders: Extract<ContinuityHolder, { kind: "actor" }>[],
   at: string,
   npcs?: Readonly<Record<string, unknown>>,
-  heardPlayerSpeech?: ReadonlySet<string>,
+  withheld?: ReadonlySet<string>,
 ) {
   const lineage = protectedGenerationSources(collection, episodes);
-  const withheld = heardPlayerSpeech && unheardSpeechVersions(collection, episodes, heardPlayerSpeech);
   let views = holders.flatMap((holder) =>
     continuityViews(
       collection,

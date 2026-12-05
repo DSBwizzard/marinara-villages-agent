@@ -27,6 +27,7 @@ import {
 } from "./continuity.js";
 import {
   generationActorViews,
+  unheardSpeechVersions,
   relationshipAttitudes,
   selectActorContinuity,
   selectRoomContinuity,
@@ -230,13 +231,14 @@ export function narrationContinuityContext(
     recall,
     new Set(writerIds),
   );
+  const withheldVersions = unheardSpeechVersions(state.continuity, state.episodes, history.heardPlayerSpeech);
   const views = generationActorViews(
     state.continuity,
     state.episodes,
     holders,
     at,
     state.worldPlaces.npcs,
-    history.heardPlayerSpeech,
+    withheldVersions,
   );
   // Required entries have no heuristic token ceiling; the Engine must fit them intact before purchase.
   const capacity = Buffer.byteLength(JSON.stringify(state.continuity)) * 2 + 1024;
@@ -309,6 +311,7 @@ export function narrationContinuityContext(
     requiredIds: [],
     preferredIds: repairs.flatMap((repair) => repair.entries),
     wholeRoom: false,
+    withheldVersions,
     recall,
   });
   const parts: Part[] = [];
