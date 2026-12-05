@@ -124,11 +124,7 @@ async function fixture(answer: (packet: HistoryPacket, promptBytes: number) => o
     maxOutputTokens: 8192,
     fitContext: (messages: any, options: any) => ({ messages, maxTokens: options.maxTokens }),
     chatComplete: async (messages: { content: string }[], options: { reasoningEffort?: string }) => {
-      assert.equal(
-        options.reasoningEffort,
-        "none",
-        "Starting history reserves output for the answer at Founding and on arrivals.",
-      );
+      assert(!Object.hasOwn(options, "reasoningEffort"));
       calls++;
       await beforeModel?.();
       const packet: HistoryPacket = JSON.parse(messages[1].content);
@@ -1080,7 +1076,7 @@ await runCase("starting-history/source-validation", async () => {
     let charges = 0;
     capped.model.chatComplete = async (_messages: unknown, options: { reasoningEffort?: string }) => {
       charges++;
-      assert.equal(options.reasoningEffort, "none");
+      assert(!Object.hasOwn(options, "reasoningEffort"));
       return { content: "", finishReason: "max_tokens", usage: { totalTokens: 8192 } };
     };
     await capped.feature.prepare();
