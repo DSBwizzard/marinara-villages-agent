@@ -2,7 +2,7 @@ import { relationshipPlayView } from "../../domain/rules/authored-relationships.
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
-import type { Handler } from "../../domain/models/background-model.js";
+import type { GenerationRetry, Handler } from "../../domain/models/background-model.js";
 import type { ResidentPlanningOpportunity, ReturnCatchupCapture, VillageState } from "../../domain/models/world.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
 import { continuityHolderKey, continuityVersionUnit } from "../../domain/rules/continuity.js";
@@ -59,7 +59,7 @@ import { venueResidentIds } from "../../domain/rules/venue-model.js";
 import { fitVenueWritingMessages, venueCardProfile } from "../../domain/rules/venue-writing.js";
 import { deriveVillageMoment } from "../../domain/rules/village-clock.js";
 import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
-import { completionFailure, WorkFailureError } from "../../domain/rules/work-failure.js";
+import { completionFailure, isResidentSourceFailure, WorkFailureError } from "../../domain/rules/work-failure.js";
 
 export type ResidentPlanningPorts = {
   activeVenueSession: () => Promise<import("../../domain/models/scene-model.js").VenueScene | null>;
@@ -471,6 +471,44 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       input,
     });
   }
+  async function fitPlanningRequest(input: ResidentPlanningInput, retry?: GenerationRetry) {
+    const relationship = input.context.narration.opportunity.kind === "relationship",
+      model = await ports.villagesLanguageModels().resolveForRequest({
+        connectionId: await ports.villagesConnectionIdFor(relationship ? "narration" : "system"),
+      }),
+      messages = buildResidentPlanningMessages(input.context),
+      limitedReply =
+        input.catchup && retry?.previousFailure?.cause === "output_limit" ? retry.previousFailure : undefined,
+      sourceRetry = input.catchup && isResidentSourceFailure(retry?.previousFailure),
+      reasoningEffort =
+        limitedReply?.responseDiagnostics?.responseLength === 0 || (sourceRetry && retry?.previousReasoning === "none")
+          ? ("none" as const)
+          : undefined,
+      previousLimit =
+        limitedReply?.requestedOutputTokens ?? limitedReply?.responseDiagnostics?.requestedOutputTokens ?? 4096,
+      output = limitedReply || sourceRetry ? 8192 : 4096,
+      requested = Math.min(model.maxOutputTokens ?? output, output),
+      fitted = fitVenueWritingMessages(
+        model,
+        [{ text: String(messages[0].content) }],
+        String(messages[1].content),
+        requested,
+        relationship ? "Narration" : "System",
+      ),
+      maxTokens = Math.min(requested, fitted.maxTokens ?? requested);
+    if (
+      limitedReply &&
+      (maxTokens < previousLimit ||
+        (maxTokens === previousLimit && (!reasoningEffort || retry?.previousReasoning === reasoningEffort)))
+    )
+      throw new WorkFailureError({
+        cause: "insufficient_budget",
+        stage: "resident-planning",
+        message: "The configured connection needs a higher output limit to retry catch-up.",
+        requestedOutputTokens: maxTokens,
+      });
+    return { model, messages: fitted.messages, maxTokens, reasoningEffort };
+  }
   const handler: Handler = {
     authority: "raw",
     reserve(state, raw) {
@@ -480,7 +518,12 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         "automatic activity opportunity was already used",
       );
     },
-    async generate(raw) {
+    async beforeRetry(raw, retry) {
+      if (retry.previousFailure?.cause !== "output_limit" && !isResidentSourceFailure(retry.previousFailure)) return;
+      const input = readResidentPlanningInput(raw);
+      if (input.catchup) await fitPlanningRequest(input, retry);
+    },
+    async generate(raw, retry) {
       const input = readResidentPlanningInput(raw),
         state = await ports.readVillageState({ memories: true }),
         relationship = input.context.narration.opportunity.kind === "relationship";
@@ -492,20 +535,10 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const overlapsScene = !relationship && input.context.narration.actors.some((actor) => conflicts.has(actor.id));
       if (input.catchup && overlapsScene) throw new ReturnOpportunityUnavailable("The resident entered a live Scene.");
       memoryRequire(!overlapsScene, "resident entered a live Scene");
-      const model = await ports.villagesLanguageModels().resolveForRequest({
-          connectionId: await ports.villagesConnectionIdFor(relationship ? "narration" : "system"),
-        }),
-        messages = buildResidentPlanningMessages(input.context),
-        output = 4096,
-        fitted = fitVenueWritingMessages(
-          model,
-          [{ text: String(messages[0].content) }],
-          String(messages[1].content),
-          Math.min(model.maxOutputTokens ?? output, output),
-          relationship ? "Narration" : "System",
-        ),
-        completion = await ports.completeWithRoom(model, fitted.messages, fitted.maxTokens ?? output, {
+      const { model, messages, maxTokens, reasoningEffort } = await fitPlanningRequest(input, retry),
+        completion = await ports.completeWithRoom(model, messages, maxTokens, {
           responseFormat: { type: "json_object" },
+          ...(reasoningEffort ? { reasoningEffort } : {}),
           checkpointId: "resident-planning:gm:" + input.context.narration.opportunity.id,
           beforeBackgroundDispatch: async () => {
             const latest = await ports.readVillageState({ memories: true });
@@ -527,14 +560,14 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           temperature: 0.85,
         }),
         payload = extractModelJsonObject(completion),
-        failure = completionFailure(completion, "resident-planning", fitted.maxTokens ?? output);
+        failure = completionFailure(completion, "resident-planning", maxTokens);
       if (!payload || failure)
         throw new WorkFailureError({
           ...failure,
           cause: failure?.cause ?? "invalid_json",
           stage: "resident-planning",
           message: failure?.message ?? "Resident activity returned no usable result. Retry unfinished work explicitly.",
-          responseDiagnostics: responseDiagnostics(model, completion, fitted.maxTokens ?? output, payload),
+          responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),
         });
       try {
         return {
@@ -543,10 +576,10 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         };
       } catch (error) {
         throw new WorkFailureError({
-          cause: "missing_result",
-          stage: "resident-planning",
-          message: String(error).slice(0, 2000),
-          responseDiagnostics: responseDiagnostics(model, completion, fitted.maxTokens ?? output, payload),
+          ...(error instanceof WorkFailureError
+            ? error.failure
+            : { cause: "missing_result", stage: "resident-planning", message: String(error).slice(0, 2000) }),
+          responseDiagnostics: responseDiagnostics(model, completion, maxTokens, payload),
         });
       }
     },
