@@ -277,7 +277,18 @@ export function sceneAppointmentChoices(world: VillageState, scene: VenueScene, 
       const detail =
         line.agendaDetail ??
         [activity, time.date, workTime(time.startMinute) + "–" + workTime(time.endMinute), place].join(", ");
-      return [{ id, actorId, name: line.name, token, terms: detail }];
+      return [
+        {
+          id,
+          actorId,
+          name: line.name,
+          token,
+          terms: detail,
+          activity,
+          place,
+          time: { date: time.date, startMinute: time.startMinute, endMinute: time.endMinute },
+        },
+      ];
     });
   });
 }
