@@ -58,6 +58,7 @@ export async function villagesRoutes(engine: FastifyInstance) {
         asRecord(body).spontaneousEvents === false) ||
       path === "/background/presence" ||
       path === "/background/catchup/retry" ||
+      path === "/clock/realtime" ||
       path === "/connections" ||
       path === "/background/catchup/agendas" ||
       (path === "/rooms/end" && !asRecord(body).retryOfAttemptId && !asRecord(body).abandonOperationId) ||
