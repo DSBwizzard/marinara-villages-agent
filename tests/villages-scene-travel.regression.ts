@@ -1284,7 +1284,8 @@ await runCase("scene-travel/permission-across-doorway", async () => {
 });
 
 await runCase("scene-travel/adjacent-arrival", async () => {
-  for (const established of [false, true]) {
+  for (const scenario of ["ordinary", "contact", "unknown-wrapper"]) {
+    const established = scenario === "contact";
     const host = await packagedSceneServer({
       rawCompletion: true,
       configure(world) {
@@ -1319,7 +1320,24 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       assert(messages.some(({ content }) => content.includes('"dialogueSpeakers":[]')));
       const crossing = reminder.split("\n").find((line) => line.endsWith(": <their crossing>"));
       assert.equal(crossing, "[mara] [enter 1]: <their crossing>");
+      const packet = messages
+        .flatMap(({ content }) => content.split("\n"))
+        .find((line) => line.startsWith("{") && line.includes('"movements":'));
+      assert(packet);
+      const routes = JSON.parse(packet).movements;
+      assert(routes.some((zone: { id: string }) => zone.id === "back-room"));
+      assert(!routes.find((zone: { id: string }) => zone.id === "back-room").eligible?.includes("mara"));
+      assert(
+        routes.some(
+          (zone: { id: string; eligible?: string[] }) => zone.id !== "back-room" && zone.eligible?.includes("mara"),
+        ),
+      );
       assert(reminder.includes("heard the player's submitted speech before any arrival: " + JSON.stringify(["mara"])));
+      if (scenario === "unknown-wrapper")
+        return {
+          content: "[MOVE] " + JSON.stringify({ type: "move", who: "mara", to: "back-room", line: arrival }),
+          finishReason: "stop",
+        };
       return {
         content:
           (established ? "[Mara] [ENTER   1]: " + arrival : crossing.replace("<their crossing>", arrival)) +
@@ -1339,6 +1357,26 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       const payload = { ...input, ...sceneResend(null, input, "step-inside") };
       const send = () => host.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload });
       const result = await send();
+      if (scenario === "unknown-wrapper") {
+        assert.equal(result.statusCode, 502, result.body);
+        const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+        assert.equal(active.statusCode, 200, active.body);
+        assert.equal(active.json().session.operation.stage, "draft");
+        const recovered = await host.app.inject({
+          method: "GET",
+          url: "/api/villages/rooms/browser/operations/" + payload.submissionId,
+        });
+        assert.equal(recovered.statusCode, 200, recovered.body);
+        const held = recovered.json().operation;
+        assert.equal(held.input.message, input.message);
+        assert.deepEqual(held.input.composition, input.composition);
+        assert.equal(held.diagnostic.replyIssue, "unknown_update_kind");
+        assert(!host.scene().activeIds.includes("mara"));
+        const state = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+        assert(!state.episodes.records.some((episode) => episode.submissionId === payload.submissionId));
+        assert.equal(calls, 1);
+        continue;
+      }
       assert.equal(result.statusCode, 200, result.body);
       assert.equal((await send()).statusCode, 200);
       const world = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });

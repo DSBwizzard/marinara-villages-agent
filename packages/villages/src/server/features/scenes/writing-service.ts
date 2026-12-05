@@ -593,6 +593,8 @@ export function createSceneWriting({
             .filter((row) => adjacentSpeakers.includes(row.characterId) && row.zoneIds.includes(playerZoneId))
             .map((row) => row.characterId)
         : [];
+    const movements = hasCrossing ? residentMovementPrompt(movementOptions, playerZoneId, arrivalActors) : undefined;
+    const hasCommandMove = movements?.some((zone) => zone.eligible?.length || zone.trespass?.length);
     const attendanceDirection =
       "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use current positions for each beat. " +
       (!speakers.length && tagged
@@ -723,9 +725,9 @@ export function createSceneWriting({
         canInviteForVisit && tagged
           ? "Use [grant-entry N]: for the listed player's visit, or [grant-entry N escort]: when the speaker accompanies the player. A group invitation must include the player. The grant covers only this Zone. Move still checks the route and any escort. An unmet condition stays ordinary dialogue."
           : "",
-        residentMovesInReply && hasCrossing && (!tagged || !context.codeRequestedMemory)
+        residentMovesInReply && hasCommandMove && (!tagged || !context.codeRequestedMemory)
           ? tagged
-            ? 'For an observed crossing use [command]: {"type":"move","who":"resident-id","to":"zone-id","line":"<your narration of the crossing>"}. Use a supplied route; trespass:true needs an eligible unauthorized route. For departure use type:"depart", who and line. Dialogue at the new position follows this beat. Stay with the player.'
+            ? 'For a route marked eligible or trespass under movements, use [command]: {"type":"move","who":"resident-id","to":"zone-id","line":"<your narration of the crossing>"}. Use trespass:true for a trespass route. For departure use type:"depart", who and line. Dialogue at the new position follows this beat. Stay with the player.'
             : 'Visible move: {"kind":"crossing","who":"resident-id","to":"zone-id","text":"They enter."}; trespass:true needs a supplied unauthorized adjacent route. Exit: {"kind":"departure","who":"resident-id","text":"They leave."}. Use supplied routes; movement precedes dialogue. Stay with the player.'
           : residentMovesInReply && selectedIds.length && !context.codeRequestedMemory
             ? 'For an observed departure use [command]: {"type":"depart","who":"<present actor id>","line":"<departure prose>"}.'
@@ -885,7 +887,7 @@ export function createSceneWriting({
                 }
               : {}),
             leadSpeakerId,
-            movements: hasCrossing ? residentMovementPrompt(movementOptions) : undefined,
+            movements,
             zoneContacts: scene.doorwayContacts?.map((contact) => contact.characterId) ?? [],
             protections: context.protections,
             roomReferences: context.roomReferences,
