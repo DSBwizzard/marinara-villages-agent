@@ -1,4 +1,6 @@
+import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { bindActivationService, createActivationBinding } from "../../adapters/engine/activation-scope.js";
+import { observeVillageClock, villageNow } from "../../adapters/time/clock-gate.js";
 import type { VillageState } from "../../domain/models/world.js";
 import type { createReturnCatchup } from "./return-catchup-service.js";
 
@@ -9,6 +11,14 @@ export function configureReturnCatchup(service: Service) {
 }
 export function prepareReturnCatchup(...args: Parameters<Service["prepare"]>) {
   return binding.get().prepare(...args);
+}
+export async function prepareCurrentReturnCatchup(id: string) {
+  const clock = await observeVillageClock();
+  return prepareReturnCatchup(
+    clock?.instant ? new ZonedDate(clock.instant, clock.timeZone) : villageNow(),
+    id,
+    clock?.revision,
+  );
 }
 export function recordReturnVisibility(...args: Parameters<Service["recordVisible"]>) {
   return binding.get().recordVisible(...args);

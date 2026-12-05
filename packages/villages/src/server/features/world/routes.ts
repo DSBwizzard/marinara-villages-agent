@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { VillageTimeAdvance } from "../../../shared/contracts/clock.js";
+import type { VillageClockRevision, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
 import { fail } from "../../adapters/http/route-support.js";
 import { observeVillageClock } from "../../adapters/time/clock-gate.js";
 import { badRequest } from "../../domain/rules/errors.js";
@@ -54,6 +54,14 @@ export function registerWorldMaintenanceRoutes(engine: FastifyInstance) {
       return await reconcileVillage({ advanceTime: request.body });
     } catch (error) {
       return fail(reply, error, "advancing Village time");
+    }
+  });
+  app.post<{ Body: VillageClockRevision }>("/clock/realtime", async (request, reply) => {
+    try {
+      if (!request.body || typeof request.body !== "object") throw badRequest("Refresh the Village clock first.");
+      return await reconcileVillage({ realTime: request.body });
+    } catch (error) {
+      return fail(reply, error, "returning the Village clock to real time");
     }
   });
   app.post<{ Body: { forceStory?: unknown; actionId?: unknown; expectedAttempt?: unknown } }>(

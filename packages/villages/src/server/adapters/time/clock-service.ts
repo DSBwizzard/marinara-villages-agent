@@ -6,6 +6,12 @@ import { badRequest, conflict } from "../../domain/rules/errors.js";
 
 // Keep a month inside the four-digit calendar for agenda planning and ordinary ticks.
 const MAX_VILLAGE_INSTANT = Date.UTC(9999, 10, 30);
+const villageDateKey = (date: Date) =>
+  String(date.getFullYear()).padStart(4, "0") +
+  "-" +
+  String(date.getMonth() + 1).padStart(2, "0") +
+  "-" +
+  String(date.getDate()).padStart(2, "0");
 
 /** Wall time plus a durable development advance. Operational clocks remain on the host. */
 export function createVillageClock(
@@ -48,20 +54,8 @@ export function createVillageClock(
       stored ? Date.parse(stored.trustedAt) : wall,
       stored && cached?.revision === stored.revision ? Date.parse(cached.trustedAt) : wall,
     );
-    const visitedDate = new ZonedDate(previous, zone);
-    const key =
-      String(visitedDate.getFullYear()).padStart(4, "0") +
-      "-" +
-      String(visitedDate.getMonth() + 1).padStart(2, "0") +
-      "-" +
-      String(visitedDate.getDate()).padStart(2, "0");
-    const currentDate = new ZonedDate(wall, zone);
-    const currentKey =
-      String(currentDate.getFullYear()).padStart(4, "0") +
-      "-" +
-      String(currentDate.getMonth() + 1).padStart(2, "0") +
-      "-" +
-      String(currentDate.getDate()).padStart(2, "0");
+    const key = villageDateKey(new ZonedDate(previous, zone));
+    const currentKey = villageDateKey(new ZonedDate(wall, zone));
     const replayUntilDate =
       currentKey < key
         ? [stored?.replayUntilDate ?? "", cached?.replayUntilDate ?? "", key].sort().at(-1)!
@@ -115,6 +109,44 @@ export function createVillageClock(
     advanceSettled() {
       for (const listener of listeners) listener();
     },
+    returnToRealTime: (request) =>
+      serial(async () => {
+        if (!request || typeof request.worldId !== "string" || !Number.isSafeInteger(request.revision))
+          throw badRequest("Refresh the Village clock before returning to real time.");
+        await observeUnlocked();
+        let committed: VillageClockRecord | null = null;
+        await repository.mutateAuthority((state) => {
+          committed = null;
+          const clock = state.clock;
+          if (!clock || JSON.stringify([state.seed, state.setupAt]) !== request.worldId)
+            throw conflict("The Village changed. Refresh its clock first.", "CLOCK_CHANGED");
+          if (!clock.advanceMs) return false;
+          if (clock.revision !== request.revision || !Number.isSafeInteger(clock.revision + 1))
+            throw conflict("Time already changed. Refresh the clock before trying again.", "CLOCK_CHANGED");
+          const status = state.returnCatchup?.batch?.status;
+          if (status && status !== "completed" && status !== "cancelled")
+            throw conflict("Finish Village catch-up before returning to real time.");
+          const wall = sources.wall();
+          const trusted = Math.max(wall + clock.advanceMs, Date.parse(clock.trustedAt));
+          const lastDay = villageDateKey(new ZonedDate(trusted, zone));
+          const replayUntilDate =
+            villageDateKey(new ZonedDate(wall, zone)) < lastDay && clock.replayUntilDate < lastDay
+              ? lastDay
+              : clock.replayUntilDate;
+          state.clock = {
+            ...clock,
+            advanceMs: 0,
+            revision: clock.revision + 1,
+            trustedAt: new Date(trusted).toISOString(),
+            replayUntilDate,
+          };
+          committed = state.clock;
+        });
+        if (committed) cached = committed;
+        const result = await observeUnlocked();
+        if (committed) for (const listener of listeners) listener();
+        return result;
+      }),
     advance: (request, effect) =>
       serial(async () => {
         if (

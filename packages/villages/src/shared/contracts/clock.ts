@@ -17,4 +17,5 @@ export type VillageClockView = {
   /** Receipt for the action explicitly requested by a client after an uncertain response. */
   advanceReceipt?: { actionId: string; milliseconds: number };
 };
-export type VillageTimeAdvance = { worldId: string; revision: number; actionId: string; milliseconds: number };
+export type VillageClockRevision = { worldId: string; revision: number };
+export type VillageTimeAdvance = VillageClockRevision & { actionId: string; milliseconds: number };

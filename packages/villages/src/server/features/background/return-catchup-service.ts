@@ -90,15 +90,15 @@ export function createReturnCatchup(ports: Ports) {
     tail = result.catch(() => {});
     return result;
   }
-  async function prepare(now: Date, id: string): Promise<void> {
+  async function prepare(now: Date, id: string, clockRevision?: number): Promise<void> {
     checks++;
     try {
-      await checkReturn(now, id);
+      await checkReturn(now, id, clockRevision);
     } finally {
       checks--;
     }
   }
-  async function checkReturn(now: Date, id: string): Promise<void> {
+  async function checkReturn(now: Date, id: string, expectedClockRevision?: number): Promise<void> {
     const wallTime = Date.now();
     const needsSceneSettlement = (world: VillageState): boolean => {
       const { batch, capture } = world.returnCatchup ?? {};
@@ -109,6 +109,9 @@ export function createReturnCatchup(ports: Ports) {
       );
     };
     const state = await readAuthority();
+    const clockRevision = state.clock?.revision;
+    if (expectedClockRevision !== undefined && expectedClockRevision !== clockRevision)
+      throw conflict("Village time changed. Check your return again.");
     const checkingScene = needsSceneSettlement(state);
     if (!checkingScene && !sceneChecks) sceneBlocked = false;
     if (checkingScene && !(await settleScene())) throw conflict("The saved Scene is still settling.");
@@ -120,6 +123,7 @@ export function createReturnCatchup(ports: Ports) {
       if (checkingScene && ports.stillSettled && !(await ports.stillSettled(scene)))
         throw conflict("The saved Scene is still settling.");
       await mutate((state) => {
+        if (state.clock?.revision !== clockRevision) throw conflict("Village time changed. Check your return again.");
         if (!checkingScene && needsSceneSettlement(state)) throw conflict("The Village return has changed. Try again.");
         const tracking = state.returnCatchup;
         const active = tracking?.batch && !["completed", "cancelled"].includes(tracking.batch.status);

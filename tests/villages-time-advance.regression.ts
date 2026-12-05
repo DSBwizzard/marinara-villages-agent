@@ -127,6 +127,7 @@ async function fixture() {
     return structuredClone(state);
   };
   const agendas = createResidentAgendas({ readVillageState, mutateVillageState, weeklyAgenda: { handler: {} } } as any);
+  const clockSceneChecks: boolean[] = [];
   const world = createWorldCoordination({
     readVillageAuthority: async () => structuredClone(state),
     readVillageState,
@@ -145,6 +146,13 @@ async function fixture() {
     retryResidencePrivateSpaceAdaptation: async () => {},
     queuePendingAgendas: async (value: VillageState) => value,
     listVillagerCards: async () => [],
+    withClockReturn: async (
+      work: (scene: typeof originalScene) => Promise<unknown>,
+      { settleScene = true }: { settleScene?: boolean } = {},
+    ) => {
+      clockSceneChecks.push(settleScene);
+      return work(scene);
+    },
   } as any);
   return {
     state,
@@ -155,6 +163,7 @@ async function fixture() {
     originalScene,
     agendas,
     world,
+    clockSceneChecks,
     readVillageState,
     mutateVillageState,
     wall: (at: number) => {
@@ -225,6 +234,30 @@ for (const duration of [90 * 60_000, day, 7 * day, 30 * day]) {
     results[0],
     "An offset and ordinary elapsed time have identical observable catch-up outcomes.",
   );
+}
+
+{
+  const f = await fixture();
+  try {
+    const before = await f.clock.observe();
+    await f.world.reconcileVillage({
+      advanceTime: {
+        worldId: before.worldId!,
+        revision: before.revision,
+        actionId: "visit-tomorrow",
+        milliseconds: day,
+      },
+    });
+    const advanced = await f.clock.observe();
+    const after = await f.world.reconcileVillage({
+      realTime: { worldId: advanced.worldId!, revision: advanced.revision },
+    });
+    assert.equal(after.village.instant, new Date(start).toISOString());
+    assert.deepEqual(f.clockSceneChecks, [true, false], "Returning to real time does not settle a saved Scene.");
+    assert.deepEqual(f.scene, f.originalScene);
+  } finally {
+    f.release();
+  }
 }
 
 // Attendance and offscreen meetings use the Village timezone and advanced date.
