@@ -25,7 +25,7 @@ import { contactPosition } from "./venue-contact.js";
 import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
 
 export const TAGGED_SCENE_FORMAT = [
-  "Use the turn's supplied narration and speech headers. When the turn requires an entrance viewpoint, scope each visible part to the scene, present actors or its crossing. Elsewhere, use Narration: or a plain paragraph to open, continue visible narration or follow local ordinary speech. Use the header to restart after private records, impressions, asides, decisions, whispers or distant voices. Label any part you need to cite; number only labeled parts. A unique displayed speaker name also works in brackets. Omit code fences.",
+  "Use the turn's supplied narration and speech headers. At entrances follow the current viewpoint instructions. Elsewhere, use Narration: or a plain paragraph to open, continue visible narration or follow local ordinary speech. Use the header to restart after private records, impressions, asides, decisions, whispers or distant voices. Label any part you need to cite; number only labeled parts. A unique displayed speaker name also works in brackets. Omit code fences.",
   "Write as much or as little as the moment calls for. Each part is either the named speaker’s actual words or visible narration, in any order. Use a speaker header for audible words. A speaker’s body is a JSON object with a single words field containing only what a listener could transcribe. Use narration for everything a witness would have to see. Quotation marks inside words belong to the speaker. To read several parts in one beat, put [beat] on a line before them. The next [beat] starts another. A single part needs no marker. Write narration in ordinary type, with italics for emphasis.",
   "For a whisper add [whisper recipient-id] before the colon, substituting the actual recipient. Use [shout] for a shout. For a floating aside, group it with its main utterance using [beat] and give it a separate speaker header with [aside].",
   "Use a decision's dedicated speech header when supplied. That single line speaks and records the decision. For other lasting proposals use [keep]: {…} or [command]: {…}. These lines are private. Mark dependent speech with ! immediately inside its opening bracket, or use Narration!: for dependent narration, directly before the proposal.",
@@ -269,6 +269,10 @@ export function decodeTaggedSceneReply(
       aliasKey,
       readset.normalizedSceneHeaders === 2,
     );
+  const isActorLabel = (label: string) => {
+    const key = aliasKey(label);
+    return speakers.has(label) || capturedIdentities.has(key) || aliases.has(key) || ambiguous.has(key);
+  };
   const isArrivalHeader = (label: string) =>
     !!readset.sceneArrivals &&
     /^enter(?:\s|:|\]|$)/iu.test(label) &&
@@ -323,6 +327,7 @@ export function decodeTaggedSceneReply(
   let localPublicSpeech: Beat | undefined;
   const requireEntranceViewpoint = readset.groundedEntrance === 2;
   let plainVisible = readset.witnessedSceneNarration === true;
+  let entranceViewpoint = false;
   const unnumberedNarration = new Set<string>();
   let leadingLines = 0;
   let readingGroup: string | undefined;
@@ -380,7 +385,9 @@ export function decodeTaggedSceneReply(
       readingGroup = "reading-" + (index + 1);
       continue;
     }
-    // Reading-step markers change playback grouping only.
+    // Reading-step markers change playback grouping only. Any other record must establish its own scope.
+    const continuingEntrance: boolean = entranceViewpoint;
+    entranceViewpoint = false;
     const previousSpeech = localPublicSpeech;
     localPublicSpeech = undefined;
     const mayStartVisible = plainVisible;
@@ -401,13 +408,7 @@ export function decodeTaggedSceneReply(
     if (readset.normalizedSceneHeaders === 2 && taggedHeader?.[2]) {
       const label = taggedHeader[2];
       const fullActor = label.startsWith("!") ? label.slice(1) : label;
-      if (
-        !speakers.has(fullActor) &&
-        !capturedIdentities.has(aliasKey(fullActor)) &&
-        !aliases.has(aliasKey(fullActor)) &&
-        !ambiguous.has(aliasKey(fullActor)) &&
-        !reservedControl(label)
-      ) {
+      if (!isActorLabel(fullActor) && !reservedControl(label)) {
         // Prefer a complete captured name, including spaces, before a real qualifier.
         for (const boundary of [...fullActor.slice(0, 161).matchAll(/[ \t]+/gu)].reverse()) {
           const actor = fullActor.slice(0, boundary.index);
@@ -470,7 +471,7 @@ export function decodeTaggedSceneReply(
     if (readset.normalizedSceneHeaders && taggedHeader?.[2] && !taggedHeader[3]) {
       const label = taggedHeader[2];
       const scope = /^(scene|actors\s+(.+))$/iu.exec(label);
-      if (scope && !speakers.has(label) && !aliases.has(aliasKey(label))) {
+      if (scope && !isActorLabel(label)) {
         taggedHeader[1] = "";
         taggedHeader[2] = "";
         taggedHeader[3] = scope[2] ? "[actors " + scope[2].trim() + "]" : "[scene]";
@@ -589,8 +590,9 @@ export function decodeTaggedSceneReply(
       if (malformed === "action") issue = "invalid_action_option";
       if (authoredDecisions && readset.normalizedSceneHeaders && line.startsWith("["))
         return { value: null, issue: "invalid_dialogue_tag" };
-      if (requireEntranceViewpoint) return { value: null, issue: "missing_entrance_viewpoint" };
+      if (requireEntranceViewpoint && !continuingEntrance) return { value: null, issue: "missing_entrance_viewpoint" };
       if (
+        continuingEntrance ||
         previousSpeech ||
         (mayStartVisible && !previousNarration && (readingGroup || positions.length || segments.length))
       ) {
@@ -610,6 +612,7 @@ export function decodeTaggedSceneReply(
           requires: [],
         };
         segments.push(ongoingNarration);
+        entranceViewpoint = continuingEntrance;
         anchor = undefined;
         continue;
       }
@@ -1081,8 +1084,11 @@ export function decodeTaggedSceneReply(
         issue = "unknown_speaker";
         continue;
       }
+      const inheritsSetting = continuingEntrance && narration === "" && !meta.length;
+      if (inheritsSetting && unmarkedQuotation.test(text)) return { value: null, issue: "structured_reply" };
       const setting =
-        (readset.groundedEntrance || readset.normalizedSceneHeaders) && meta.length === 1 && meta[0] === "scene";
+        ((readset.groundedEntrance || readset.normalizedSceneHeaders) && meta.length === 1 && meta[0] === "scene") ||
+        inheritsSetting;
       const actors = meta[0]?.startsWith("actors ")
         ? meta[0].slice(7).trim().split(/\s+/u).map(actorReference)
         : !setting && readset.namedSpeechActions && meta.length === 1 && speakers.has(meta[0])
@@ -1091,7 +1097,7 @@ export function decodeTaggedSceneReply(
       if (readset.spontaneousOpening && actors.some((actor) => !speakers.has(actor)))
         return { value: null, issue: "unknown_speaker" };
       const nativeAnchor = readset.groundedEntrance && narration === "!" && !meta.length;
-      if (requireEntranceViewpoint && !meta.length && !nativeAnchor)
+      if (requireEntranceViewpoint && !setting && !meta.length && !nativeAnchor)
         return { value: null, issue: "missing_entrance_viewpoint" };
       if (
         readset.groundedEntrance &&
@@ -1140,6 +1146,7 @@ export function decodeTaggedSceneReply(
         if (previousSpeech) anchor.afterSpeech = previousSpeech.id;
         ongoingNarration = anchor;
       }
+      entranceViewpoint = requireEntranceViewpoint && setting && !marked && !requirements.length;
       if (nativeAnchor) nativeAnchors.add(anchor);
     } else {
       const token = actorReference(markedSpeaker ? speaker.slice(1) : speaker);

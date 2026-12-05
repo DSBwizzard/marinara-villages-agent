@@ -738,24 +738,34 @@ try {
   const unbound = await entranceTurn(
     "entrance-unbound",
     "I tap the window and wait.",
-    "Narration [scene]: The tap makes the glass rattle once.\nNarration: Aqua opens the door and stands beside you.",
+    'Narration [scene]: The tap makes the glass rattle once.\n[aqua]: {"words":"One moment."}\nNarration: Aqua opens the door and stands beside you.',
     false,
     502,
   );
   assert.match(JSON.stringify(unbound), /missing_entrance_viewpoint/);
   assert.equal(episodeOf("entrance-unbound"), undefined);
   assert.deepEqual(savedEntrance().activeIds, []);
-  const visible = await entranceTurn("entrance-visible", "I wait by the window.", "[scene]: Rain beads on the glass.");
-  assert.match(JSON.stringify(visible.lines), /Rain beads on the glass/);
-  const weather = episodeOf("entrance-visible")!;
-  const observed = weather.grounding.find(
-    (record) => record.unitId === weather.segments[0].id && record.kind === "observation",
+  const windowParagraphs = ["Rain beads on the glass.", "A bolt scrapes.", "Light spills across the sill."];
+  const visible = await entranceTurn(
+    "entrance-visible",
+    "I wait by the window.",
+    "[scene]: " + windowParagraphs.join("\n\n"),
   );
+  assert(lastPrompt.includes("Consecutive narration paragraphs keep that viewpoint"));
   assert.deepEqual(
-    observed?.perceptions.map(({ actorId }) => actorId),
-    ["player"],
+    visible.lines.slice(-3).map((line: { content: string }) => line.content),
+    windowParagraphs,
   );
-  assert.equal(observed?.actorId, undefined);
+  assert.equal(savedEntrance().zoneId, "exterior");
+  const weather = episodeOf("entrance-visible")!;
+  for (const line of weather.segments) {
+    const observed = weather.grounding.find((record) => record.unitId === line.id && record.kind === "observation");
+    assert.deepEqual(
+      observed?.perceptions.map(({ actorId }) => actorId),
+      ["player"],
+    );
+    assert.equal(observed?.actorId, undefined);
+  }
   assert.deepEqual(weather.commandReceipts, []);
   const roomUpdate = '[keep]: {"id":"note","for":"room","text":"Rain pools beneath the window."}';
   const unscopedRoom = await entranceTurn(
@@ -771,6 +781,10 @@ try {
     "entrance-scoped-room",
     "I check the ground outside.",
     "Narration! [scene]: Rain pools beneath the window.\n" + roomUpdate,
+  );
+  assert(
+    windowParagraphs.every((paragraph) => lastPrompt.includes(paragraph)),
+    "the next Scene remembers the witnessed surroundings",
   );
   const roomFact = episodeOf("entrance-scoped-room")!;
   assert(roomFact.continuityVersionIds.length);
