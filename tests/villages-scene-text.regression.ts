@@ -878,7 +878,11 @@ await runCase("scene-text/declared-words", () => {
       assert.deepEqual([entry.kind, entry.text], ["dialogue", words]);
     }
   }
-  for (const mixed of ['"Yes." She turns the tray. "This one."', "‘Yes.’ She turns the tray. ‘This one.’"])
+  for (const mixed of [
+    '"Yes." She turns the tray. "This one."',
+    "‘Yes.’ She turns the tray. ‘This one.’",
+    '{"words":"Yes."} She turns the tray. {"words":"This one."}',
+  ])
     assert.equal(parse("[reserved]: " + mixed).issue, "missing_spoken_part");
   for (const invalid of [
     "{}",

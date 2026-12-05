@@ -1020,6 +1020,8 @@ export function decodeTaggedSceneReply(
     let hasWords = false;
     if (spokenRecord && text.startsWith("{")) {
       const record = modelJsonWithinBounds(text) ? parseSceneObject(text) : null;
+      if (!record && (speakers.has(speaker) || resolveAlias(speaker)))
+        return { value: null, issue: "missing_spoken_part" };
       if (record && Object.keys(record).length === 1 && typeof record.words === "string") {
         if (!publicSpokenPart(record.words)) return { value: null, issue: "missing_spoken_part" };
         text = record.words;
