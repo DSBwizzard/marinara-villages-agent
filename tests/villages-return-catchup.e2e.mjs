@@ -162,12 +162,16 @@ await withBrowser(browser, async () => {
     };
     const chip = page.getByRole("button", { name: catchupButtons, exact: true });
     const details = page.getByRole("region", { name: catchupButtons, exact: true });
+    const more = page
+      .getByRole("navigation", { name: "Village exploration" })
+      .getByRole("button", { name: "More", exact: true });
     const showDetails = async () => {
       if ((await chip.getAttribute("aria-expanded")) !== "true") {
         if (mobile) await chip.tap();
         else await chip.click();
       }
       await expect(details).toBeVisible();
+      await expect(details.getByRole("heading", { name: "While you were away" })).toBeVisible();
       await expect(details.getByRole("button", { name: noRecovery })).toHaveCount(0);
     };
     const closeDetails = async () => {
@@ -197,8 +201,18 @@ await withBrowser(browser, async () => {
     const prefix = "marinara-capability-villages";
     const map = page.locator("." + prefix + "-stage[data-exploration=true]");
     const mapHeader = page.locator("." + prefix + "-home-bar:visible");
-    await expect(chip).toHaveAccessibleName("Village unavailable");
-    await checkGeometry(map, mapHeader, "map");
+    if (mobile) {
+      await expect(more).toHaveAttribute("aria-description", "Village unavailable");
+      await expect(more.locator("span").filter({ hasText: "!" })).toBeVisible();
+      await expect(chip).toHaveCount(0);
+      await page.screenshot({ path: resolve(".build-tmp/catchup-map-more-" + width + ".png") });
+      await more.tap();
+      await expect(page.locator('[data-desk="settings"]')).toBeVisible();
+      await expect(details).toBeVisible();
+    } else {
+      await expect(chip).toHaveAccessibleName("Village unavailable");
+      await checkGeometry(map, mapHeader, "map");
+    }
     await showDetails();
     await expect(details).toContainText("The Village service is temporarily unavailable.");
     await details.getByRole("button", { name: "Copy error report" }).click();
@@ -208,6 +222,37 @@ await withBrowser(browser, async () => {
     await closeDetails();
 
     if (width !== 320) {
+      if (mobile) {
+        await page
+          .locator('[data-desk="settings"]')
+          .getByRole("button", { name: /Return to village|← Village/ })
+          .first()
+          .click();
+      }
+      await page.getByRole("button", { name: "The Market", exact: true }).click();
+      const venue = page.getByRole("region", { name: "Venue", exact: true });
+      const visit = venue.getByRole("button", { name: "Visit venue" });
+      const sections = venue.getByRole("navigation", { name: "Venue sections" });
+      await expect(visit).toBeVisible();
+      const visitBefore = await visit.boundingBox();
+      const tabsBefore = await sections.boundingBox();
+      await showDetails();
+      const panel = await details.boundingBox();
+      const trigger = await chip.boundingBox();
+      const back = venue.getByRole("button", { name: "Back to map" });
+      const backBox = await back.boundingBox();
+      assert(trigger.x > backBox.x + backBox.width, "The floating Venue chip is clear of the back button");
+      assert.deepEqual(await visit.boundingBox(), visitBefore);
+      assert.deepEqual(await sections.boundingBox(), tabsBefore);
+      assert(
+        mobile
+          ? panel.y >= tabsBefore.y + tabsBefore.height && panel.y + panel.height <= visitBefore.y
+          : panel.x >= tabsBefore.x + tabsBefore.width,
+        "The expanded Venue panel is clear of tabs and Visit",
+      );
+      await page.screenshot({ path: resolve(".build-tmp/catchup-chip-venue-" + width + ".png") });
+      await back.click();
+      await expect(map).toBeVisible();
       await page.getByRole("button", { name: "Mailbox", exact: true }).click();
       const mailbox = page.getByRole("dialog", { name: "Mailbox", exact: true });
       const desk = page.locator('[data-desk="mailbox"]');
@@ -241,6 +286,7 @@ await withBrowser(browser, async () => {
       await checkGeometry(repair, repair.locator(".repair-chrome"), "repair");
       await repair.getByRole("button", { name: /Return to village/i }).click();
       await expect(repair).toBeHidden();
+      if (mobile) await more.tap();
     }
 
     failPresence = false;
@@ -263,7 +309,9 @@ await withBrowser(browser, async () => {
     }
 
     agenda = null;
-    batch = { id: "batch", status: "running", completed: 0, total: 1, issue: "authority" };
+    batch = { id: "batch", status: "running", completed: 0, total: 1, activity: "relationships" };
+    await expect(details).toContainText("Updating relationships", { timeout: 8000 });
+    batch = { ...batch, issue: "authority" };
     await expect(details).toContainText("Looking for a matching checkpoint…", { timeout: 8000 });
     batch = {
       ...batch,
