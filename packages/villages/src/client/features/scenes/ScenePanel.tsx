@@ -1277,12 +1277,6 @@ export function RoomPanel({
               ) : (
                 <p className={`${ELEMENT_TAG}-chat-vn-text`} style={speechStyle(step.speakerId)}>
                   {drawVillagesNodes(readingPages.nodes, "vn-")}
-                  {step.agendaDetail && (
-                    <small>
-                      <br />
-                      Agenda — {step.agendaDetail}
-                    </small>
-                  )}
                 </p>
               )
             ) : (
