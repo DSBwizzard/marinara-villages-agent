@@ -4,12 +4,15 @@ export function sceneChatDraft(message: string, kind: "say" | "do" = "say") {
   return { message, composition: [{ kind, end: message.length }] };
 }
 
-export function crossingRows(prompt: string): [number, string, string | null, string, string?][] {
+export function crossingRows(prompt: string): [number, string, string | null, string, ...string[]][] {
   const line = prompt.split("\n").find((row) => row.includes("Crossing choices [N,"));
   return line ? JSON.parse(line.slice(line.indexOf("]: ", line.indexOf("Crossing choices [N,")) + 3)) : [];
 }
 export function fixtureCrossing(prompt: string, actor: string, to: string | null, trespass = false) {
-  const row = crossingRows(prompt).find(([, id, dest, , risk]) => id === actor && dest === to && !!risk === trespass);
+  const row = crossingRows(prompt).find(
+    ([, id, dest, label, ...conditions]) =>
+      id === actor && dest === to && label !== "return" && conditions.includes("trespass") === trespass,
+  );
   if (!row) throw Error("Fixture attempted an unadvertised crossing for " + actor + " to " + to);
   return "cross " + row[0];
 }

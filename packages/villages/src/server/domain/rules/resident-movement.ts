@@ -399,7 +399,7 @@ export function residentFollowingOptions(
   });
 }
 
-export type SceneCrossing = { actorId: string; from: string; to: string | null; trespass?: true };
+export type SceneCrossing = { actorId: string; from: string; to: string | null; trespass?: true; after?: number };
 
 /** Only crossings the player can witness belong in the Scene writer's menu. */
 export function sceneCrossingOptions(
@@ -425,7 +425,27 @@ export function sceneCrossingOptions(
     if (from === playerZone && contactPath(state, venue, from, "exterior", actorId, scene, at))
       choices.push({ actorId, from, to: null });
   }
-  return choices;
+  const returns: SceneCrossing[] = [];
+  const zones = venueZones(sceneLayoutVenue(venue, scene));
+  for (const [index, outward] of choices.entries()) {
+    const { actorId, from, to } = outward;
+    if (!to) continue;
+    if (groundedEntrance && to !== playerZone && !adjacent.includes(to)) continue;
+    // The actor vacates their original place. Live settlement still checks occupancy at both crossings.
+    const projected = {
+      ...scene,
+      accompanying: [
+        ...(scene.accompanying ?? []).filter((row) => row.characterId !== actorId),
+        { characterId: actorId, zoneId: to },
+      ],
+    };
+    const destination = zones.find((zone) => zone.id === from);
+    const back = { actorId, from: to, to: from, after: index + 1 };
+    if (contactPath(state, venue, to, from, actorId, projected, at, true)) returns.push(back);
+    else if (destination && actorTrespassReason(state, venue, destination, projected, actorId, to, at))
+      returns.push({ ...back, trespass: true });
+  }
+  return [...choices, ...returns];
 }
 
 /** Validate all captured occupants, including passive witnesses and offscreen destinations. */

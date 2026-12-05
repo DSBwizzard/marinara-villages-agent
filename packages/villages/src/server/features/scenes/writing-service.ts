@@ -663,7 +663,8 @@ export function createSceneWriting({
     const crossingLimits = movementOptions.zones
       .filter(
         (zone) =>
-          crossings.filter((c) => c.to === zone.id && !c.actorId.startsWith(NPC_PREFIX)).length > zone.remainingPlaces,
+          crossings.filter((c) => !c.after && c.to === zone.id && !c.actorId.startsWith(NPC_PREFIX)).length >
+          zone.remainingPlaces,
       )
       .map((zone) => [companyZoneName(zone.id), zone.remainingPlaces]);
     const attendanceDirection =
@@ -1099,14 +1100,15 @@ export function createSceneWriting({
                   JSON.stringify(adjacentSpeakers.map(speechHeader))
                 : "",
               crossings.length
-                ? 'For an actual crossing write {"choice":"cross N","visible":"what happens"}. N selects the actor and destination below. Later parts use the new position. Crossing choices [N, actor, Zone ID or null for leaving, destination, any trespass]: ' +
+                ? 'For a crossing use {"choice":"cross N","visible":"what happens"}. A return goes back the way the actor came after the listed crossing. Crossing choices [N, actor, Zone ID or null for leaving or returning, destination, any conditions]: ' +
                   JSON.stringify(
                     crossings.map((c, i) => [
                       i + 1,
                       c.actorId,
-                      c.to,
-                      c.to === null ? "leave Scene" : companyZoneName(c.to),
+                      c.after ? null : c.to,
+                      c.after ? "return" : c.to === null ? "leave Scene" : companyZoneName(c.to),
                       ...(c.trespass ? ["trespass"] : []),
+                      ...(c.after ? ["after " + c.after] : []),
                     ]),
                   )
                 : "",
