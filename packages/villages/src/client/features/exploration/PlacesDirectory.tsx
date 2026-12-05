@@ -1,6 +1,7 @@
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArtworkImage } from "../../shared/ArtworkImage.js";
+import { venueEntranceArtwork } from "../../shared/presentation.js";
 import { VillageIcon } from "../../shared/VillageIcon.js";
 import type {
   PlaceDetail,
@@ -575,10 +576,7 @@ function VenueTile({
   onOpen(): void;
 }) {
   const { id, name } = venue;
-  const entrance = venue.zones?.find((zone) => zone.kind === "exterior");
-  const image =
-    (night && entrance?.dayNight ? entrance.nightImage : undefined) ??
-    (entrance?.image === undefined ? venue.presentation.image : entrance.image);
+  const image = venueEntranceArtwork(venue, night);
   return (
     <button type="button" data-exploration-row={id} aria-label={name + ", Venue"} disabled={disabled} onClick={onOpen}>
       <span className={P + "-locations-tile-art"} aria-hidden="true">

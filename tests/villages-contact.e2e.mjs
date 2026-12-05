@@ -217,7 +217,7 @@ await withBrowser(browser, async () => {
     await expect(page.locator('[class$="-chat-cast-person"]')).toHaveCount(0);
     await readUntil(/still listening through the doorway/);
     await page.getByRole("button", { name: "Move", exact: true }).click();
-    const picker = page.getByRole("dialog", { name: "Move to Zone" });
+    const picker = page.getByRole("dialog", { name: "Move", exact: true });
     await picker.getByRole("button", { name: "Secret bedroom", exact: true }).click();
     await expect(picker.getByRole("button", { name: "Trespass…", exact: true })).toHaveCount(0);
     assert.equal(entered, undefined, "Inspecting a restricted Zone never admits entry");

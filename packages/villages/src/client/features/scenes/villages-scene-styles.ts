@@ -87,20 +87,38 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
 .villages-founding-dialog.villages-scene-move {
   ${STORYBOOK_NIGHT_PALETTE}; color-scheme:dark; --move-card:#514157; --move-line:#a5ac8b; --move-caution:#d9b37c;
   width:min(58rem,calc(100vw - 2rem)); height:fit-content; padding:1.25rem;
-  max-height:calc(100dvh - 2rem); border:1px solid var(--border); border-radius:1rem;
+  max-height:calc(100dvh - 2rem); overflow:auto; border:1px solid var(--border); border-radius:1rem;
   background:linear-gradient(145deg,color-mix(in srgb,var(--secondary) 42%,transparent),transparent 65%),var(--background); color:var(--foreground); font:16px/1.4 var(--menu-font); box-shadow:0 1.5rem 5rem #0005;
 }
-.villages-founding-dialog.villages-scene-move-day { ${STORYBOOK_DAY_PALETTE}; --move-card:#dae7d2; --move-line:#789483; --move-caution:#8b6035; }
+.villages-founding-dialog.villages-scene-move-day { ${STORYBOOK_DAY_PALETTE}; color-scheme:light; --move-card:#dae7d2; --move-line:#789483; --move-caution:#8b6035; }
 .villages-scene-move::backdrop { background:#11131c70; backdrop-filter:blur(4px); }
-.villages-founding-dialog.villages-scene-move > header { display:flex; align-items:center; gap:.75rem; margin:0; padding:0 0 1rem; background:transparent; }
-.villages-scene-move-heading { flex:1; min-width:0; }
-.villages-scene-move-heading h3 { margin:0!important; font:500 2rem/1.1 var(--menu-font)!important; }
-.villages-scene-move-heading small { display:block; color:var(--muted-foreground); margin-top:.35rem; }
+.villages-founding-dialog.villages-scene-move > header { display:flex; align-items:center; gap:.75rem; margin:0; padding:0; background:transparent; }
+.villages-founding-dialog.villages-scene-move > header h3 { flex:1; min-width:0; margin:0; font:600 2rem/1.1 var(--menu-font); }
 .villages-founding-dialog.villages-scene-move button { min-height:44px; border:1px solid var(--border); border-radius:.6rem; background:var(--secondary); color:inherit; font:inherit; padding:.45rem .8rem; }
 .villages-founding-dialog.villages-scene-move > header button { flex:none; width:auto; margin:0; background:transparent; }
 .villages-founding-dialog.villages-scene-move > header > button:last-child { width:44px; padding:0; font-size:1.5rem; }
 .villages-founding-dialog.villages-scene-move button:focus-visible { outline:2px solid var(--menu-tab-line); outline-offset:3px; }
-.villages-scene-move .villages-founding-editor-body { display:grid; gap:1rem; padding:0; }
+.villages-scene-move .villages-founding-editor-body { display:grid; gap:.75rem; padding:0; }
+.villages-scene-move-tabs { display:grid; grid-template-columns:1fr 1fr; margin:0 0 .75rem; border-bottom:1px solid var(--border); }
+.villages-founding-dialog.villages-scene-move .villages-scene-move-tabs button { margin:0 10%; padding-inline:0; border:0; border-bottom:3px solid transparent; border-radius:0; background:transparent; }
+.villages-founding-dialog.villages-scene-move .villages-scene-move-tabs button[aria-pressed="true"] { border-bottom-color:var(--menu-tab-line); font-weight:700; }
+.villages-scene-move-venues { display:grid; gap:.65rem; width:min(100%,32rem); margin-inline:auto; }
+.villages-scene-move-venues h4 { margin:0; font-size:1.55rem; overflow-wrap:anywhere; }
+.villages-scene-move-venues .villages-scene-move-map-name { font-size:1.25rem; font-weight:500; }
+.villages-scene-move-cards { --art-height:clamp(3rem,min(23vw,15dvh),8rem); display:grid; grid-template:repeat(2,calc(var(--art-height) + 3.3rem))/repeat(2,minmax(0,1fr)); gap:.55rem; padding:0; margin:0; list-style:none; }
+.villages-founding-dialog.villages-scene-move .villages-scene-move-cards button { display:flex; flex-direction:column; width:100%; height:100%; overflow:hidden; padding:0; background:var(--menu-card,var(--primary)); border-color:var(--menu-card-line,var(--border)); }
+.villages-scene-move-cards button > span { display:grid; position:relative; place-items:center; width:100%; height:var(--art-height); flex:none; }
+.villages-scene-move-cards svg { width:1.8rem; height:1.8rem; }
+.villages-scene-move-cards img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.villages-scene-move-cards strong { display:grid; place-content:center; flex:1; width:100%; padding:.25rem; overflow-wrap:anywhere; line-height:1.15; }
+.villages-scene-move-pages { display:flex; gap:.75rem; justify-content:center; }
+.villages-founding-dialog.villages-scene-move .villages-scene-move-pages button { width:44px; padding:0; font-size:1.25rem; }
+.villages-founding-dialog.villages-scene-move button:disabled { opacity:.55; }
+.villages-founding-dialog.villages-scene-move .villages-scene-move-all { justify-self:start; padding-inline:0; border:0; background:transparent; color:var(--muted-foreground); }
+.villages-scene-move-entrance { display:block; width:100%; aspect-ratio:2.1; object-fit:cover; border:1px solid var(--border); border-radius:.65rem; }
+.villages-scene-move-venues fieldset { margin:0; border:1px solid var(--border); border-radius:.55rem; }
+.villages-scene-move-venues fieldset label { display:flex; flex-direction:row; align-items:center; min-height:44px; gap:.5rem; }
+.villages-scene-move-venues fieldset input[type=checkbox] { width:1.2rem; height:1.2rem; min-height:0; flex:none; margin:0; accent-color:var(--primary); }
 .villages-scene-move .villages-founding-editor-body p { margin:0; }
 .villages-scene-move-location { font-size:.875rem; color:var(--muted-foreground); }
 .villages-scene-move .villages-zone-map { margin:0; }
@@ -116,7 +134,7 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
 .villages-scene-move .villages-zone-map-tile[aria-current="location"] small::before { content:""; display:inline-block; width:.4rem; height:.4rem; margin-right:.35rem; border-radius:50%; background:currentColor; vertical-align:middle; }
 .villages-scene-move .villages-zone-map-tile strong { position:relative; white-space:normal; overflow-wrap:anywhere; font-size:clamp(12px,1rem,18px); line-height:1.15; }
 .villages-scene-move .villages-zone-map-label { position:relative; max-width:100%; }
-.villages-scene-move .villages-zone-map-tile small { font-size:clamp(10px,.8rem,14px); color:var(--foreground); }
+.villages-scene-move .villages-zone-map-tile small { white-space:normal; overflow-wrap:anywhere; font-size:clamp(10px,.8rem,14px); color:var(--foreground); }
 .villages-scene-move .villages-zone-map-art { position:absolute; z-index:-2; inset:0; width:100%; height:100%; object-fit:cover; opacity:.65; pointer-events:none; }
 .villages-scene-move .villages-zone-map-tile:has(.villages-zone-map-art)::before { content:""; position:absolute; z-index:-1; inset:0; background:linear-gradient(90deg,var(--tile-surface) 12%,color-mix(in srgb,var(--tile-surface) 94%,transparent) 48%,color-mix(in srgb,var(--tile-surface) 25%,transparent)); pointer-events:none; }
 .villages-scene-move-zone { padding-top:1rem; border-top:1px solid var(--border); }
@@ -127,7 +145,8 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
 .villages-scene-move-confirm button { flex:none; min-width:5rem; }
 .villages-founding-dialog.villages-scene-move .villages-scene-move-primary { background:var(--primary); border-color:var(--move-line); color:var(--primary-foreground); }
 @media(max-width:540px) {
- .villages-founding-dialog.villages-scene-move { padding:.85rem; width:calc(100vw - 1rem); }
+ .villages-founding-dialog.villages-scene-move { padding:.85rem; width:calc(100vw - 1rem); margin:.85rem auto auto; }
+ .villages-scene-move .villages-zone-map-canvas { min-height:0; height:min(420px,max(220px,calc(100dvh - 10rem))); }
  .villages-scene-move .villages-zone-map-canvas button.villages-zone-map-tile { padding:.3rem; }
  .villages-scene-move-confirm p { flex-basis:100%; }
  .villages-scene-move-confirm button { flex:1; }
