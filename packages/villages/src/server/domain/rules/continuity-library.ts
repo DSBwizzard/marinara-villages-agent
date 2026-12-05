@@ -25,6 +25,7 @@ import {
   continuityProtectionUnits,
   continuityViews,
   continuityVersionId,
+  continuityRootId,
   continuityVersionUnit,
   continuityProtectionFingerprint,
   continuityConstraints,
@@ -652,6 +653,28 @@ export function inspectContinuityRelationships(
     }));
 }
 
+function notebookRows(
+  state: VillageState,
+  holder: Extract<ContinuityHolder, { kind: "actor" }>,
+  inspection: boolean,
+  at: string,
+) {
+  const rows = projections(state, holder, inspection, at);
+  if (inspection) return rows;
+  // A text correction clears the slot's authority. Its original holder and record still identify the Agenda entry.
+  const disclosures = new Set(
+    state.continuity.versions
+      .filter(
+        (version) =>
+          version.agenda?.kind === "told" &&
+          version.rootId === continuityRootId(state.seed, version.operationId) &&
+          version.id === continuityVersionId(state.seed, version.operationId, holder),
+      )
+      .map((version) => version.rootId),
+  );
+  return rows.filter(({ record, version }) => version.agenda?.kind !== "told" && !disclosures.has(record.id));
+}
+
 /** Every public count, cursor and revision depends only on this holder's visible projection. */
 export function continuityMemoryLibrary(state: VillageState, input: MemoryQuery, at: string): MemoryLibrary {
   const characterId = input.inspection ? input.characterId || "player" : "player",
@@ -662,7 +685,7 @@ export function continuityMemoryLibrary(state: VillageState, input: MemoryQuery,
     throw badRequest("Invalid memory page.");
   if (!holder) throw notFound("That person's continuity is unavailable.");
   const terms = recallTerms(query);
-  const rows = projections(state, holder, input.inspection === true, at)
+  const rows = notebookRows(state, holder, input.inspection === true, at)
     .map((row) => row.entry)
     .filter((row) => input.inspection || ["experience", "information", "open-matter"].includes(row.kind))
     .filter((row) =>
@@ -709,7 +732,7 @@ export function inspectContinuityMemory(
 ): MemoryInspection {
   const holder = continuityActor(state, inspection ? characterId : "player");
   if (!holder) throw notFound("That person's continuity is unavailable.");
-  const selected = projections(state, holder, inspection, at).find((row) => row.entry.id === id);
+  const selected = notebookRows(state, holder, inspection, at).find((row) => row.entry.id === id);
   if (!selected) throw notFound("That memory is unavailable.");
   const { record, entry } = selected;
   const holders = inspection

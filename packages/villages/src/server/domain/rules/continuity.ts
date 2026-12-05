@@ -1427,9 +1427,12 @@ export function protectContinuity(
             .filter((row) => row.rootId === record.id || row.parentId === record.id)
             .flatMap((row) => [
               continuityVersionUnit(row.id),
-              ...row.sources
-                .filter((source) => holder.kind === "room" || perceivedContinuitySource(source, holder.id))
-                .map(unit),
+              // Correcting the recorded disclosure invalidates that version. Its witnessed words remain evidence.
+              ...("text" in action && row.rootId === record.id && row.agenda?.kind === "told"
+                ? []
+                : row.sources
+                    .filter((source) => holder.kind === "room" || perceivedContinuitySource(source, holder.id))
+                    .map(unit)),
             ]),
         ]),
       ],
