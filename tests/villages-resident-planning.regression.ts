@@ -103,6 +103,7 @@ function fixture(now = new Date(), maxOutputTokens = 4096) {
   const queued: any[] = [],
     calls: any[] = [],
     outputLimits: number[] = [],
+    reasoningHints: Array<string | null | undefined> = [],
     background = createBackgroundContext();
   let payload: any = {},
     prior: any = null,
@@ -131,6 +132,7 @@ function fixture(now = new Date(), maxOutputTokens = 4096) {
       await options?.beforeBackgroundDispatch?.();
       calls.push(messages);
       outputLimits.push(_tokens);
+      reasoningHints.push(options.reasoningEffort);
       const complete = background.backgroundCalls.getStore();
       return complete ? complete(_model, messages, _tokens, options) : model.chatComplete(messages, options);
     },
@@ -166,6 +168,7 @@ function fixture(now = new Date(), maxOutputTokens = 4096) {
     queued,
     calls,
     outputLimits,
+    reasoningHints,
     service,
     background,
     views,
@@ -432,10 +435,26 @@ await runCase("resident-planning/catchup", async () => {
     message: "The reply reached its limit.",
   } as const;
   await assert.rejects(
-    f.service.handler.beforeRetry!(input, { ...previousFailure, requestedOutputTokens: 6000 }),
+    f.service.handler.beforeRetry!(input, { previousFailure: { ...previousFailure, requestedOutputTokens: 6000 } }),
     /higher output limit/,
   );
-  await f.service.handler.beforeRetry!(input, previousFailure);
+  await f.service.handler.beforeRetry!(input, { previousFailure });
+  const emptyAtLimit = {
+    ...previousFailure,
+    responseDiagnostics: {
+      model: "fixture",
+      connectionId: "fixture",
+      finishReason: "length",
+      requestedOutputTokens: 6000,
+      responseLength: 0,
+      parseStatus: "invalid" as const,
+    },
+  };
+  await assert.rejects(
+    f.service.handler.beforeRetry!(input, { previousFailure: emptyAtLimit, previousReasoning: "none" }),
+    /higher output limit/,
+  );
+  await f.service.handler.beforeRetry!(input, { previousFailure: emptyAtLimit });
   assert.deepEqual(f.outputLimits, [4096], "retry preflight does not send another request");
   f.payload({
     ...f.encounter(input),
@@ -449,8 +468,9 @@ await runCase("resident-planning/catchup", async () => {
     ],
     requires: ["learn"],
   });
-  const result = await f.service.handler.generate(input, { previousFailure });
+  const result = await f.service.handler.generate(input, { previousFailure: emptyAtLimit });
   assert.deepEqual(f.outputLimits, [4096, 6000], "the explicit retry honors the model’s smaller output ceiling");
+  assert.deepEqual(f.reasoningHints, [undefined, "none"], "only the explicit empty reply retry changes reasoning");
   f.service.handler.apply(f.state, input, result, { retrying: false });
   assert.equal(f.state.returnCatchup.batch!.records![0].status, "settled");
   assert.equal(f.state.returnCatchup.capture!.continuityRevision, f.state.continuity.revision);

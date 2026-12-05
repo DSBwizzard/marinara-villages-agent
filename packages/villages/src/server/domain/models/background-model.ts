@@ -105,11 +105,12 @@ export type Job = BackgroundInput & {
   partialResult?: boolean;
   failedAt?: string;
 };
+export type GenerationRetry = { previousFailure?: WorkFailure; previousReasoning?: string };
 export type Handler = {
   authority?: "raw";
   reserve?(state: VillageState, input: any, attemptId: string): void;
-  generate(input: any, retry?: { previousFailure?: WorkFailure }): Promise<unknown>;
-  beforeRetry?(input: any, failure: WorkFailure): Promise<void>;
+  generate(input: any, retry?: GenerationRetry): Promise<unknown>;
+  beforeRetry?(input: any, retry: GenerationRetry): Promise<void>;
   valid(state: VillageState, input: any, admission?: { activityAttemptId: string; activityDate?: string }): boolean;
   apply(state: VillageState, input: any, result: any, context: { retrying: boolean }): void | WorkFailure;
   /** Pure local validation of saved replies on deliberate retry, before discarding failed steps. */
