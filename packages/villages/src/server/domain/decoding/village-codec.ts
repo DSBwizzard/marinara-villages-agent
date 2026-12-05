@@ -248,8 +248,29 @@ function coerceVillager(
   const person = coerceCardCharacter(value, applySpriteDefaults);
   if (!person) return null;
   const raw = asRecord(value);
+  const touches = asRecord(raw.sleepingZoneTouches);
+  if (raw.sleepingZoneTouches !== undefined)
+    memoryRequire(
+      /^[a-f0-9]{32}$/.test(asString(touches.id)) &&
+        !!asString(touches.placeId) &&
+        !!asString(touches.zoneId) &&
+        typeof touches.knownToPlayer === "boolean" &&
+        ["pending", "running", "failed", "ready"].includes(asString(touches.status)) &&
+        typeof touches.attempt === "number" &&
+        Number.isSafeInteger(touches.attempt) &&
+        touches.attempt >= 0 &&
+        (touches.assignedAt === undefined || !!asIsoString(touches.assignedAt)) &&
+        (touches.reviewedAt === undefined || !!asIsoString(touches.reviewedAt)) &&
+        (touches.appearanceRevision === undefined ||
+          (Number.isSafeInteger(touches.appearanceRevision) && Number(touches.appearanceRevision) >= 0)) &&
+        (touches.basis === undefined || /^[a-f0-9]{64}$/.test(asString(touches.basis))),
+      "invalid sleeping Zone preparation",
+    );
   return {
     ...person,
+    ...(raw.sleepingZoneTouches !== undefined
+      ? { sleepingZoneTouches: touches as NonNullable<VillageVillager["sleepingZoneTouches"]> }
+      : {}),
     agendaGeneration: asString(raw.agendaGeneration),
     admission: readResidentAdmission(raw.admission) ?? { ...EMPTY_RESIDENT_ADMISSION },
     // Absent reads as null rather than as an empty agenda, and the difference
@@ -1116,6 +1137,11 @@ export function decodeReturnCatchup(
           typeof row.id !== "string" ||
           !/^[a-zA-Z0-9-]{1,100}$/.test(row.id) ||
           !["encounter", "routine", "world", "relationship", "activity"].includes(String(row.kind)) ||
+          (row.sleepingZoneResidentId !== undefined &&
+            (row.kind !== "world" ||
+              typeof row.sleepingZoneResidentId !== "string" ||
+              !row.sleepingZoneResidentId ||
+              row.sleepingZoneResidentId === "player")) ||
           typeof row.startsAt !== "string" ||
           !Number.isFinite(Date.parse(row.startsAt)) ||
           row.endsAt !== row.startsAt ||

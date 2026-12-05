@@ -10,6 +10,7 @@ import { initializeVenueAccess } from "./venue-access.js";
 import { keepAgendaPlaces } from "./resident-agenda.js";
 import { normalizeVillageMutation } from "./world-mutation.js";
 import { conflict, badRequest } from "./errors.js";
+import { clearSleepingZoneTouches } from "./sleeping-zone-touches.js";
 
 export function homeRepairRecords(state: VillageState, at = state.simulatedThrough || state.setupAt): RepairRecord[] {
   const people = [
@@ -205,6 +206,10 @@ export function applyHomeRepair(
           throw conflict("Choose a home area with an accessible route from Entrance.");
         if (assignment.sleep) (destination.knownSleepDestinations ??= {})[actor!] = assignment.sleep;
       }
+      const resident = state.villagers.find((entry) => entry.characterId === actor);
+      const touches = resident?.sleepingZoneTouches;
+      if (resident && touches && (touches.placeId !== homeId || touches.zoneId !== values.sleepZoneId))
+        clearSleepingZoneTouches(state, resident);
       keepAgendaPlaces(state);
     },
     { now: () => new Date(at), seed: () => request.operationId },

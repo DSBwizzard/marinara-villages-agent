@@ -388,6 +388,15 @@ assert.equal(direct.state.playerPersonaIdentity, "Private Persona Direct");
 assert.equal(direct.state.villagers[0]!.cardSnapshot.description, "Private card Direct");
 assert.equal(direct.state.villagers[0]!.spriteManager?.assignments[0].automatic, true);
 assert.equal(direct.state.villagers[0]!.agenda!.personalizationPending, true);
+const assignedSleep = direct.state.villagers[0]!.sleepingZoneTouches;
+assert.equal(assignedSleep?.status, "pending");
+assert.equal(assignedSleep?.knownToPlayer, true);
+assert.equal(
+  direct.state.venues.find(({ id }) => id === assignedSleep?.placeId)?.destinations?.[
+    direct.state.villagers[0].characterId
+  ]?.sleep,
+  assignedSleep?.zoneId,
+);
 assert.equal(direct.state.foundingPreparation!.status, "pending");
 assert.equal(direct.state.venues.length, 4);
 assert.equal(observableRoomDescription(direct.state, "same", "private:same", direct.state.setupAt), "A narrow oak bed");

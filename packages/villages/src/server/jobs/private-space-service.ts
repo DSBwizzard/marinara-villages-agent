@@ -34,6 +34,7 @@ import type { villagesConnectionIdFor } from "../features/settings/connections.j
 import type { mutateVillageState, readVillageState } from "../features/world/village-store.js";
 import type { CapabilityLanguageModelMessage } from "@marinara-engine/shared";
 import { randomUUID } from "node:crypto";
+import { prepareSleepingZoneTouches, retrySleepingZoneTouches } from "./sleeping-zone-touch-preparation.js";
 export function privatePreparationRooms(village: Pick<VillageState, "venues">) {
   return village.venues.flatMap((venue) =>
     venueZones(venue)
@@ -125,7 +126,10 @@ export function createPrivateSpacePreparation(ports: PrivateSpacePreparationPort
   let preparation: Promise<void> | null = null;
   function preparePrivateSpaces(signal?: AbortSignal): Promise<void> {
     if (preparation) return preparation;
-    preparation = withVillageClockWork(() => prepare(signal)).finally(() => {
+    preparation = withVillageClockWork(async () => {
+      await prepare(signal);
+      await prepareSleepingZoneTouches(ports, signal);
+    }).finally(() => {
       preparation = null;
     });
     return preparation;
@@ -475,9 +479,10 @@ export function createPrivateSpacePreparation(ports: PrivateSpacePreparationPort
       }
     }
   }
-  async function retryPrivateSpaces(): Promise<void> {
+  async function retryPrivateSpaces(touchesRetryToken?: string): Promise<void> {
     await mutateVillageState((state) => {
-      for (const { zone } of privatePreparationRooms(state)) retryPrivateInterior(zone);
+      if (touchesRetryToken) retrySleepingZoneTouches(state, touchesRetryToken);
+      else for (const { zone } of privatePreparationRooms(state)) retryPrivateInterior(zone);
     });
     await preparePrivateSpaces();
   }

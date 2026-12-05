@@ -18,6 +18,8 @@ import { snapshotFromCard } from "../../domain/rules/resident-card-snapshot.js";
 import { historyReviewed } from "../../domain/rules/starting-history.js";
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { clearVisitorLodging, setVisitorVisits } from "../../domain/rules/visitors.js";
+import { clearSleepingZoneTouches } from "../../domain/rules/sleeping-zone-touches.js";
+import type { VillageMemoryWrite } from "../../domain/models/world-repository.js";
 
 export interface ResidentRosterPorts {
   automaticSprites?(id: string): Promise<SpriteManagerState | null>;
@@ -26,7 +28,7 @@ export interface ResidentRosterPorts {
     revision?: number,
   ): Promise<import("../../../shared/contracts/sprites.js").SpriteManagerState | null>;
   readVillageState(): Promise<VillageState>;
-  mutateVillageState(update: (state: VillageState) => void): Promise<VillageState>;
+  mutateVillageState(update: (state: VillageState) => void, options?: VillageMemoryWrite): Promise<VillageState>;
   findVillagerCard(id: string): Promise<VillagerCard | null>;
   queueVillagerAgenda(characterId: string): Promise<void>;
   queueStartingTies?(): Promise<void>;
@@ -191,9 +193,10 @@ export function createResidentRoster({
   /** Remove a villager from the village roster. */
   async function removeVillager(characterId: string): Promise<void> {
     let removed = false;
-    await mutateVillageState((state) => {
+    const remove = (state: VillageState) => {
       const departing = state.villagers.find((villager) => villager.characterId === characterId);
       if (departing) {
+        clearSleepingZoneTouches(state, departing);
         if (state.startingHistory.cardPassages) delete state.startingHistory.cardPassages[characterId];
         state.startingHistory.conflicts = state.startingHistory.conflicts.filter(
           (row) => !row.actorIds.includes(characterId),
@@ -247,6 +250,12 @@ export function createResidentRoster({
           zone.controllerIds = zone.controllerIds?.filter((id) => id !== characterId);
       }
       retireBackgroundResident(state, characterId);
+    };
+    await mutateVillageState(remove, {
+      memories: (state) =>
+        state.villagers.some(
+          (resident) => resident.characterId === characterId && resident.sleepingZoneTouches?.status === "ready",
+        ),
     });
     if (!removed) throw notFound("That villager does not live here.");
   }

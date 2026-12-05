@@ -186,10 +186,11 @@ export function discoverReturnBatch(
   }
   if (prior?.id === id || tracking.history?.some((row) => row.id === id)) return;
   if (prior) tracking.history = rememberFinishedBatch(tracking.history ?? [], prior);
-  const actorIds = new Set(opportunities.flatMap((row) => row.actorIds));
-  const venueIds = new Set(opportunities.map((row) => row.venueId).filter(Boolean));
+  const publicAccounts = opportunities.filter((row) => !row.sleepingZoneResidentId);
+  const actorIds = new Set(publicAccounts.flatMap((row) => row.actorIds));
+  const venueIds = new Set(publicAccounts.map((row) => row.venueId).filter(Boolean));
   const zoneIds = new Set(
-    opportunities.filter((row) => row.venueId && row.zoneId).map((row) => JSON.stringify([row.venueId, row.zoneId])),
+    publicAccounts.filter((row) => row.venueId && row.zoneId).map((row) => JSON.stringify([row.venueId, row.zoneId])),
   );
   const residents = Object.fromEntries(
     capture.world.villagers

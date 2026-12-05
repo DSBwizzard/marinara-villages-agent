@@ -117,6 +117,11 @@ export function readNarrativeState(value: unknown): NarrativeState | undefined {
       string(c.id, 600);
       string(c.attemptId, 600);
       string(c.fingerprint, 128);
+      if (
+        c.roomArrangement !== undefined &&
+        (typeof c.roomArrangement !== "string" || !/^[a-f0-9]{32}$/u.test(c.roomArrangement))
+      )
+        fail();
       if (c.batchId !== undefined) string(c.batchId, 100);
       if (c.sceneId !== undefined) {
         string(c.sceneId, 300);
@@ -238,10 +243,11 @@ const opportunity = z
     kind: z.literal("world"),
     startsAt: instant,
     endsAt: instant,
-    actorIds: z.tuple([]),
+    actorIds: z.array(z.string()).max(0),
     venueId: id,
     zoneId: id,
     facts: z.array(z.string()),
+    sleepingZoneResidentId: id.optional(),
   })
   .strict();
 const worldInput = z
@@ -257,6 +263,34 @@ const worldInput = z
     opportunity: opportunity.optional(),
     captureRevision: digest.optional(),
     returnUntil: instant.optional(),
+    sleepingZone: z
+      .object({
+        residentId: id,
+        assignmentId: z.string().regex(/^[a-f0-9]{32}$/u),
+        basis: digest,
+        packet: z
+          .object({
+            setting: z.string().max(800),
+            worldRules: z.string().max(800),
+            room: z
+              .object({ name: z.string(), purpose: z.string(), form: z.string(), existingDetails: z.string() })
+              .strict(),
+            inspiration: z.object({ personality: z.string(), summary: z.string(), backstory: z.string() }).strict(),
+            arrangement: z.array(z.string().max(240)).max(7),
+            capacity: z.number().int().min(3).max(7),
+            recent: z.array(z.string().max(210)).max(4),
+            choices: z
+              .object({
+                items: z.array(z.string().max(100)).max(64),
+                accents: z.array(z.string().max(100)).max(16),
+                placements: z.array(z.string().max(100)).max(16),
+              })
+              .strict(),
+          })
+          .strict(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -281,6 +315,7 @@ export function readWorldNarrativeInput(raw: unknown, seed: string) {
           input.opportunity.endsAt === grant.at &&
           input.opportunity.venueId === room.venueId &&
           input.opportunity.zoneId === room.zoneId &&
+          input.opportunity.sleepingZoneResidentId === input.sleepingZone?.residentId &&
           grant.at <= input.returnUntil!)),
     "invalid World development capture",
   );

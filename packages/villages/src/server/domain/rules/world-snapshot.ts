@@ -1,5 +1,6 @@
 import { VILLAGE_BACKGROUND_PACES } from "../../../shared/helpers/activity-policy.js";
 import { observedZone } from "./zone-observation.js";
+import { sleepingZoneTouchesRetryToken } from "./sleeping-zone-touches.js";
 import type { VenueScene } from "../models/scene-model.js";
 import {
   contactCanEnter,
@@ -357,6 +358,9 @@ export function villageSettings(
           residenceAccess?.placeId === venue.id &&
           residenceAccess?.zoneId === originalZone.id &&
           originalZone.observed?.context === zonePictureContext(village, venue, originalZone, previewAt.toISOString());
+        const touchesRetryToken = village.villagers
+          .map((resident) => sleepingZoneTouchesRetryToken(resident, venue, originalZone.id))
+          .find(Boolean);
         const zone = {
           ...visible,
           observed: undefined,
@@ -387,14 +391,21 @@ export function villageSettings(
             originalZone.picture?.failed === true,
           pictureProblem: present ? originalZone.picture?.problem : undefined,
           pictureUpdating: present && !!originalZone.picture?.claim && originalZone.picture?.failed !== true,
-          preparation: originalZone.preparation
-            ? {
-                status: originalZone.preparation.status,
-                error:
-                  visible.preparation?.error ||
-                  (originalZone.preparation.status === "failed" ? "Room preparation failed." : undefined),
-              }
-            : undefined,
+          preparation:
+            touchesRetryToken && (!originalZone.preparation || originalZone.preparation.status === "ready")
+              ? {
+                  status: "failed" as const,
+                  error: "Room touches could not be prepared. The previous request may have been charged.",
+                  touchesRetryToken,
+                }
+              : originalZone.preparation
+                ? {
+                    status: originalZone.preparation.status,
+                    error:
+                      visible.preparation?.error ||
+                      (originalZone.preparation.status === "failed" ? "Room preparation failed." : undefined),
+                  }
+                : undefined,
           access: undefined,
           controllerIds: undefined,
           accessView: liveSceneWorld

@@ -9,7 +9,7 @@ export interface ResidencePorts {
   mutateVillageState: typeof mutateVillageState;
   buildVillageSnapshot: typeof buildVillageSnapshot;
 }
-/** Residence assignment changes access and ownership, never the physical room. */
+/** Commit the reviewed assignment and queue its Room details in the same Village write. */
 export function createResidences(ports: ResidencePorts) {
   const { mutateVillageState, buildVillageSnapshot } = ports;
 
@@ -57,9 +57,17 @@ export function createResidences(ports: ResidencePorts) {
     now = villageNow(),
   ): Promise<VillageSnapshot> {
     const characterId = residenceCharacterId(characterValue);
-    await mutateVillageState((state) => {
-      completeResidenceMove(state, characterId, force, now);
-    });
+    await mutateVillageState(
+      (state) => {
+        completeResidenceMove(state, characterId, force, now);
+      },
+      {
+        memories: (state) =>
+          state.villagers.some(
+            (resident) => resident.characterId === characterId && resident.sleepingZoneTouches?.status === "ready",
+          ),
+      },
+    );
     return buildVillageSnapshot(now);
   }
 
