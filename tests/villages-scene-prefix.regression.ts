@@ -95,8 +95,8 @@ await runCase("scene-prefix/current-native-context", async () => {
         assert.equal(frame?.role, "user");
         assert(!frame.cacheBreakpoint);
         frames.push(frame.content.split("\n").find((line: string) => line.startsWith('{"location":')));
-        assert(!stable.includes('"movements":'));
-        assert(changing.includes('"movements":'));
+        assert(!stable.includes("Crossing choices [N,"));
+        assert(changing.includes("Crossing choices [N,"));
         for (const authored of [
           "AUTHORED RIVERSIDE SETTING",
           "AUTHORED WORLD RULE",
@@ -129,7 +129,7 @@ await runCase("scene-prefix/current-native-context", async () => {
         assert(!changing.includes("PRIVATE FORGOTTEN OBSERVATORY GREETING."));
         assert(changing.includes("Scoped native access authority"));
         return {
-          content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Morning." }] }] }),
+          content: JSON.stringify({ beats: [{ who: "mara", words: "Morning." }] }),
           finishReason: "stop",
         };
       };
@@ -177,7 +177,7 @@ await runCase("scene-prefix/current-native-context", async () => {
           .map(({ role, content }) => ({ role, content })),
       );
       return {
-        content: JSON.stringify({ beats: [{ who: "bryn", parts: [{ words: "Morning." }] }] }),
+        content: JSON.stringify({ beats: [{ who: "bryn", words: "Morning." }] }),
         finishReason: "stop",
       };
     };

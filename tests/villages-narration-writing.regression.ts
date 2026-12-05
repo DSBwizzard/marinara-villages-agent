@@ -64,7 +64,8 @@ import {
   decodeContinuityPagesSync,
 } from "../packages/villages/src/server/adapters/storage/continuity-pages.js";
 
-const writer = (...beats: { who?: string; parts: object[] }[]) => JSON.stringify({ beats });
+const writer = (...beats: { who?: string; parts: object[] }[]) =>
+  JSON.stringify({ beats: beats.flatMap(({ who, parts }) => parts.map((part) => ({ who, ...part }))) });
 const says = (who: string, words: string) => ({ who, parts: [{ words }] });
 const visible = (text: string) => ({ parts: [{ visible: text, view: "scene" }] });
 const at = "2026-11-09T12:00:00.000Z";
@@ -2332,7 +2333,7 @@ await runCase("narration-writing/history-prefix", async () => {
         .every((row) => !row.content.includes('{"interaction":')),
     );
     const tail = request.fitted.messages.slice(request.fitted.messages.indexOf(cacheBoundary!) + 1);
-    assert(tail.some((row) => row.role === "user" && row.content.includes('"movements":')));
+    assert(tail.some((row) => row.content.includes("Crossing choices [N,")));
     assert(tail.some((row) => row.role === "user" && row.content.includes("## Current Scene circumstances")));
     assert.equal(tail.at(-3)?.content, "## Current player submission");
     assert.equal(tail.at(-2)?.content, keyword);

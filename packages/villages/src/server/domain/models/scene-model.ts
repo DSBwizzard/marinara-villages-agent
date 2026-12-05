@@ -10,6 +10,7 @@ export const encounterBeats = { quiet: "encounter-quiet", response: "encounter-r
 export type VenueLine = {
   agendaDetail?: string;
   readingBeat?: string;
+  paragraphStarts?: number[];
   id: string;
   inputOf?: string;
   speakerId: string;
@@ -183,6 +184,7 @@ export type VenueSession = VenueScene;
 export type ActiveVenue = { sessionId: string; placeId: string; playbackSceneId?: string; settlingSourceId?: string };
 export type GreetingTrace = (stage: string, elapsedMs: number, detail?: string) => void;
 export type VenueReplyLine = {
+  readingBeat?: string;
   performedBy?: string;
   narratorOnly?: true;
   zoneId?: string;

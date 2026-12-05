@@ -295,20 +295,16 @@ async function checkNarrationAndSpeech(separate: boolean) {
       finishReason: "stop",
       content: JSON.stringify({
         beats: [
-          ...(separate
-            ? [{ parts: [{ visible: opening }] }, { parts: [{ private: impression }] }]
-            : [{ parts: [{ visible: opening }, { private: impression }] }]),
-          { who: "mara", parts: [{ visible: action }, { words: speech }] },
-          { parts: [{ visible: ambient }] },
+          { visible: opening },
+          { private: separate ? "\n\n" + impression : impression },
+          { who: "mara", visible: action },
+          { who: "mara", words: speech },
+          { visible: ambient },
           {
             who: "mara",
-            parts: [
-              {
-                words: whisper,
-                whisper: "player",
-                keep: { for: ["mara"], class: "information", source: [{ segment: 2, perceive: { kind: "seen" } }] },
-              },
-            ],
+            words: whisper,
+            whisper: "player",
+            keep: { for: ["mara"], class: "information", source: [{ segment: 2, perceive: { kind: "seen" } }] },
           },
         ],
       }),
@@ -477,7 +473,7 @@ await runCase("packaged-scene/first-contact", async () => {
     const reminder = messages.at(-1)!.content;
     if (calls === 1)
       return {
-        content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "I will." }] }] }),
+        content: JSON.stringify({ beats: [{ who: "mara", words: "I will." }] }),
         finishReason: "stop",
       };
     if (calls === 3) {
@@ -493,14 +489,10 @@ await runCase("packaged-scene/first-contact", async () => {
           beats: [
             {
               who: seller.id,
-              parts: [
-                {
-                  words: preference,
-                  keep: [
-                    { ...desire, text: preference },
-                    { ...desire, text: inventedPreference, source: [{ spoken: 1 }] },
-                  ],
-                },
+              words: preference,
+              keep: [
+                { ...desire, text: preference },
+                { ...desire, text: inventedPreference, source: [{ spoken: 1 }] },
               ],
             },
           ],
@@ -514,29 +506,21 @@ await runCase("packaged-scene/first-contact", async () => {
       content: JSON.stringify({
         beats: [
           {
-            parts: [
-              {
-                visible: "The greens seller looks up from his crates.",
-                choice: "npc.admit",
-                terms: {
-                  localKey: "new:seller",
-                  name: "Emil",
-                  label: "Vendor",
-                  characterization: "A greens seller.",
-                  firstContact: [2],
-                },
-              },
-            ],
+            visible: "The greens seller looks up from his crates.",
+            choice: "npc.admit",
+            terms: {
+              localKey: "new:seller",
+              name: "Emil",
+              label: "Vendor",
+              characterization: "A greens seller.",
+              firstContact: [2],
+            },
           },
+          { who: "new:seller", words: "The courier went east." },
           {
             who: "new:seller",
-            parts: [
-              { words: "The courier went east." },
-              {
-                visible: "He points to a small bunch.",
-                keep: { class: "information", for: ["npc:new:seller"], source: [{ spoken: 2 }] },
-              },
-            ],
+            visible: "He points to a small bunch.",
+            keep: { class: "information", for: ["npc:new:seller"], source: [{ spoken: 2 }] },
           },
         ],
       }),

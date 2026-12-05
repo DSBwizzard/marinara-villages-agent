@@ -336,7 +336,7 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
       assert(messages.some(({ content }) => content.includes('choice:"bedroom"') && content.includes("Common")));
       return {
         content: JSON.stringify({
-          beats: [{ who: "mara", parts: [{ words, choice: calls === 1 ? undefined : "bedroom" }] }],
+          beats: [{ who: "mara", words, choice: calls === 1 ? undefined : "bedroom" }],
         }),
         finishReason: "stop",
       };

@@ -380,7 +380,9 @@ await withBrowser(browser, async () => {
     await expect(reading).toContainText("“Oh.” She walks to the counter. “Tea?”");
     await expect(reading.locator("em")).toHaveCount(0);
     await nextStep.click();
-    await expect(reading).toContainText("The kettle cools.");
+    await expect(reading).toHaveText("Steam rises.");
+    await nextStep.click();
+    await expect(reading).toHaveText("The kettle cools.");
     await expect(nextStep).toBeHidden();
     assert.deepEqual(errors, []);
     await page.close();
