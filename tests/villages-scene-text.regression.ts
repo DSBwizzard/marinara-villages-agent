@@ -873,6 +873,49 @@ await runCase("scene-text/declared-words", () => {
   ])
     assert.equal(parse("[reserved]: " + invalid).value, null, invalid);
   const spoken = '[reserved]: {"words":"Here you go."}';
+  assert.equal(
+    decodeTaggedSceneReply('{"words":"Morning."} She raises her cup. {"words":"Tea?"}', {
+      ...readset,
+      actorBeatParts: true,
+    }).issue,
+    "missing_spoken_part",
+  );
+  const compound = (body: unknown, who = "reserved") =>
+    decodeTaggedSceneReply("[" + who + "]: " + JSON.stringify(body), {
+      ...readset,
+      actorBeatParts: true,
+      witnessedSceneNarration: true,
+    });
+  for (const parts of [
+    [{ words: "Oh." }],
+    [{ visible: "He tips his head." }, { visible: "He opens one eye." }],
+    [{ private: "He wonders if you will stay." }, { words: "Well?" }, { private: "He almost hopes you will." }],
+  ]) {
+    const decoded = compound({ parts });
+    assert(decoded.value, decoded.issue);
+    const saved = readNarrationReply(decoded.value, actors).segments;
+    assert.deepEqual(
+      saved.map((part) => part.text),
+      parts.map((part) => Object.values(part)[0]),
+    );
+    assert.equal(new Set(saved.map((part) => part.readingBeat)).size, 1);
+  }
+  for (const bad of [
+    { parts: [] },
+    { parts: ["He nods."] },
+    { parts: [{ words: "Yes.", visible: "He nods." }] },
+    { parts: [{ whisper: "Not here." }] },
+    { parts: [{ private: '[command]: {"type":"move"}' }] },
+    { parts: Array(25).fill({ words: "Oh." }) },
+  ])
+    assert.equal(compound(bad).value, null);
+  for (const extra of [{ line: "..." }, { line: "Come in." }, { type: "move" }]) {
+    const result = compound({ parts: [{ words: "One moment." }, { visible: "He checks the weight." }], ...extra });
+    assert.equal(result.issue, "extra_beat_field");
+    assert.equal(result.value, null);
+  }
+  for (const who of ["player", "absent", "!reserved", "reserved] [whisper outgoing", "proposals", "follow 1"])
+    assert.equal(compound({ parts: [{ words: "Yes." }] }, who).value, null, who);
   const reply = '[outgoing]: {"words":"Thanks."}';
   const action = "He takes the parcel.";
   for (const prefix of ["", "Narration: ", "Narration [scene]: "]) {

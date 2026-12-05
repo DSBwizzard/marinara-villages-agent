@@ -7,11 +7,8 @@ export function sceneChatDraft(message: string, kind: "say" | "do" = "say") {
 /** Retain the same proposals in packaged fixtures when the active prompt asks for tagged text. */
 export function sceneFixtureText(messages: { content: string }[], content: string) {
   const reminder = messages.at(-1)?.content ?? "";
-  if (
-    !reminder.includes("After every speech header") &&
-    !reminder.includes("Put each lasting change on its own tag line.")
-  )
-    return content;
+  const typedSpeech = reminder.includes('{"words":"<audible words>"}');
+  if (!typedSpeech && !reminder.includes("Put each lasting change on its own tag line.")) return content;
   const entrance = reminder.includes("Narration [scene]:");
   const visits = JSON.parse(
     reminder
@@ -54,8 +51,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
   });
   const notes = Array.isArray(raw.keep) ? raw.keep : [];
   const spokenNotes = new Set();
-  const groupAsides =
-    reminder.includes("After every speech header") && raw.segments.some((part: any) => part.presentation === "aside");
+  const groupAsides = typedSpeech && raw.segments.some((part: any) => part.presentation === "aside");
   const lines = raw.segments.flatMap((line: any, i: number) => {
     const required: string[] = Array.isArray(line.requires) ? line.requires : [];
     const bound = notes.filter((row: any) => required.includes(row.id));
@@ -122,7 +118,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
     );
     return [
       ...(groupAsides && line.presentation !== "aside" ? ["[beat]"] : []),
-      `${spokenMark}${line.encounter ? " [encounter " + line.encounter + "]" : ""}: ${line.offerAppointment ? "" : line.kind === "dialogue" && reminder.includes("After every speech header") ? JSON.stringify({ words: line.text }) : line.text.replace(/\r?\n/gu, " ")}`,
+      `${spokenMark}${line.encounter ? " [encounter " + line.encounter + "]" : ""}: ${line.offerAppointment ? "" : line.kind === "dialogue" && typedSpeech ? JSON.stringify({ words: line.text }) : line.text.replace(/\r?\n/gu, " ")}`,
       ...(Object.keys(cue).length ? ["[cue]: " + JSON.stringify(cue)] : []),
       ...commands.map(({ at: _at, ...row }: any) => "[command]: " + JSON.stringify(source(row))),
       ...bound.map((row: any) => "[keep]: " + JSON.stringify(source(row))),

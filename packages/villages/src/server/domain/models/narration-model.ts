@@ -53,6 +53,7 @@ export type NarrationReadset = {
   spontaneousOpening?: true;
   normalizedSceneHeaders?: true | 2;
   orderedSceneBeats?: true | 2;
+  actorBeatParts?: true;
   retainVisibleActions?: true;
   witnessedSceneNarration?: true;
   narrationSpriteTarget?: true;
