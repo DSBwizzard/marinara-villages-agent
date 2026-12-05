@@ -125,16 +125,16 @@ ${tag}[data-scene-keyboard] .${tag}-chat-vn { padding-bottom: 0; }
 .villages-scene-move .villages-zone-map-canvas { height:clamp(420px,52dvh,540px); min-height:420px; border:0; border-radius:0; background:transparent; }
 .villages-scene-move .villages-zone-map-canvas polyline { stroke:var(--move-line); stroke-width:1.5; }
 .villages-scene-move .villages-zone-map-canvas button.villages-zone-map-tile {
-  --tile-surface:var(--move-card); width:32%; min-height:44px; text-align:left; align-items:flex-start;
+  --tile-surface:var(--move-card); width:32%; min-height:44px; text-align:left; align-items:flex-start; justify-content:safe center;
   padding:.5rem .75rem; isolation:isolate; border-color:var(--move-line); background:var(--tile-surface);
 }
 .villages-scene-move .villages-zone-map-tile:has([data-zone-access="trespass"]) { border-color:var(--move-caution); }
 .villages-scene-move .villages-zone-map-tile:has([data-zone-access="blocked"]) { border-style:dashed; }
 .villages-scene-move .villages-zone-map-canvas button[aria-pressed="true"] { --tile-surface:var(--menu-selected); border-color:var(--menu-tab-line); box-shadow:inset 0 0 0 1px var(--menu-tab-line); }
 .villages-scene-move .villages-zone-map-tile[aria-current="location"] small::before { content:""; display:inline-block; width:.4rem; height:.4rem; margin-right:.35rem; border-radius:50%; background:currentColor; vertical-align:middle; }
-.villages-scene-move .villages-zone-map-tile strong { position:relative; white-space:normal; overflow-wrap:anywhere; font-size:clamp(12px,1rem,18px); line-height:1.15; }
+.villages-scene-move .villages-zone-map-tile strong { position:relative; flex:none; white-space:normal; overflow-wrap:anywhere; font-size:clamp(12px,1rem,18px); line-height:1.15; }
 .villages-scene-move .villages-zone-map-label { position:relative; max-width:100%; }
-.villages-scene-move .villages-zone-map-tile small { white-space:normal; overflow-wrap:anywhere; font-size:clamp(10px,.8rem,14px); color:var(--foreground); }
+.villages-scene-move .villages-zone-map-tile small { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; white-space:normal; overflow-wrap:anywhere; font-size:clamp(10px,.8rem,14px); line-height:1.1; color:var(--foreground); }
 .villages-scene-move .villages-zone-map-art { position:absolute; z-index:-2; inset:0; width:100%; height:100%; object-fit:cover; opacity:.65; pointer-events:none; }
 .villages-scene-move .villages-zone-map-tile:has(.villages-zone-map-art)::before { content:""; position:absolute; z-index:-1; inset:0; background:linear-gradient(90deg,var(--tile-surface) 12%,color-mix(in srgb,var(--tile-surface) 94%,transparent) 48%,color-mix(in srgb,var(--tile-surface) 25%,transparent)); pointer-events:none; }
 .villages-scene-move-zone { padding-top:1rem; border-top:1px solid var(--border); }
