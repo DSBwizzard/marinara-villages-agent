@@ -634,22 +634,6 @@ export function createSceneWriting({
         scene.visitorIntroduction
           ? `Use one typed part per line, in any order. A standalone [beat] groups following parts as one reading step until the next [beat]. Use [${PROFESSOR_MARI_ID}]: {"words":"<Mari’s audible words>"} for her dialogue. Mark the first line of her farewell as [${PROFESSOR_MARI_ID}] [farewell]: {"words":"<her farewell>"}. Use Narration: text for an optional visible arrival beat. Omit code fences.`
           : TAGGED_SCENE_FORMAT,
-        pendingProposals.length
-          ? "Open resident proposals " +
-            JSON.stringify(
-              pendingProposals.map((p, i) => [
-                i + 1,
-                p.actor,
-                p.kind,
-                ...(p.kind === "work"
-                  ? [p.venue, p.id]
-                  : p.kind === "housing"
-                    ? [p.venue, p.person]
-                    : [p.refs[0], ...(p.canAgree ? [] : ["slot unavailable"])]),
-              ]),
-            ) +
-            ". Decide privately whether this exchange discusses a listed proposal. For each one addressed, use [proposal N agree], [proposal N decline], [proposal N question], or [proposal N defer] followed by a colon and the spoken words record. This line is the answer. Use question or defer for conditions or undecided terms. If none are addressed, include [proposals]: other and continue normally. The player decides for themselves."
-          : "",
         tagged
           ? 'Put a stated desire’s [keep] directly after the owner’s words and omit source to cite that answer. For a private unspoken desire use source:["self"] and for:[owner]. Supporting NPCs keep desires as motives. Others remember what they witnessed. For a Villager Wish spoken to the player: [keep]: {"owner":"resident-id","for":["resident-id","player"],"class":"desire","text":"What they want and any conditions."} List only actual knowers, and keep only meaningful changes. Use supplied IDs to revise or close existing meanings. A promise alone does not fulfill a Wish. Private evidence cannot teach another person. Room facts use for:"room". Follow supplied Forget and Correct protections.'
           : "",
@@ -1078,7 +1062,23 @@ export function createSceneWriting({
               (followingOptions.length
                 ? '\nFor company use [follow N]: {"words":"<their actual answer>"} in place of the speaker header, or [follow N gesture]: <their visible agreement>. The number belongs on that part, even when someone else speaks afterward. Trespass requires spoken consent. Local company ends at this Venue. Choose a named destination for Venue travel, or multiStop for explicit open-ended company. Following grants no access. Leave the crossing to Move.'
                 : "")
-            : 'Return "segments" and any "keep" or "commands" in one JSON object.'),
+            : 'Return "segments" and any "keep" or "commands" in one JSON object.') +
+        (pendingProposals.length
+          ? "\nOpen resident proposals " +
+            JSON.stringify(
+              pendingProposals.map((p, i) => [
+                i + 1,
+                p.actor,
+                p.kind,
+                ...(p.kind === "work"
+                  ? [p.venue, p.id]
+                  : p.kind === "housing"
+                    ? [p.venue, p.person]
+                    : [p.refs[0], ...(p.canAgree ? [] : ["slot unavailable"])]),
+              ]),
+            ) +
+            '. If the resident answers a listed proposal, write their answer as [proposal N agree]: {"words":"<their spoken answer>"}, replacing agree with decline, question or defer as appropriate. Use question or defer for unsettled terms. The player decides for themselves.'
+          : ""),
     );
     if (loreInspection) {
       const included = new Set((fitted.lore ?? []).map(({ bookId, id }) => JSON.stringify([bookId, id])));

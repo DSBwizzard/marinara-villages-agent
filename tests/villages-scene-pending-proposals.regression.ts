@@ -103,7 +103,8 @@ await runCase("scene-proposals/work", async () => {
     try {
       await proposeWork();
       for (const [input, reply] of [
-        ["How was your day?", "[proposals]: other" + '\n[mara]: {"words":"The wind knocked over my flowerpots."}'],
+        ["How was your day?", '[mara]: {"words":"The wind knocked over my flowerpots."}'],
+        ["Would Fridays suit?", '[mara]: {"words":"You can count on me."}'],
         ["Would Fridays suit?", '[proposal 1 question]: {"words":"When do you open the shutters?"}'],
         ["I open them at nine.", '[mara] [proposal 1 defer]: {"words":"Let me check with my sister first."}'],
       ]) {
@@ -203,6 +204,8 @@ await runCase("scene-proposals/overlap", async () => {
     await proposeHome();
 
     const proposals = (prompt: string) => {
+      const reminder = prompt.slice(prompt.lastIndexOf("## Scene reply reminder"));
+      assert(reminder.includes(menu) && !reminder.includes("[proposals]: other"));
       const blocks = prompt.split("\n").filter((line) => line.startsWith(menu));
       assert.equal(blocks.length, 1, "one shared decision list covers all three gameplay systems");
       const packet = blocks[0].slice(menu.length).split(". ", 1)[0];
@@ -226,7 +229,7 @@ await runCase("scene-proposals/overlap", async () => {
       "Are we still doing the thing on Friday?",
       (prompt) => {
         proposals(prompt);
-        return '[proposals]: other\n[mara]: {"words":"Do you mean the maps or the counter?"}';
+        return '[mara]: {"words":"Do you mean the maps or the counter?"}';
       },
       [invitation, terms.activity],
     );
@@ -243,7 +246,7 @@ await runCase("scene-proposals/overlap", async () => {
         const appointment = proposals(prompt).find(([, , kind]) => kind === "appointment")!;
         return "[proposal " + appointment[0] + " agree]: " + JSON.stringify({ words: assent });
       },
-      [invitation, terms.activity],
+      [invitation, terms.activity, "Do you mean the maps or the counter?"],
     );
     assert(reply.json().session.lines.some((line: { content: string }) => line.content === assent));
     const accepted = await open();
@@ -278,7 +281,7 @@ await runCase("scene-proposals/overlap", async () => {
 });
 await runCase("scene-proposals/invalid", async () => {
   for (const reply of [
-    '[mara]: {"words":"Shutters at sunrise."}',
+    '[proposal 1]: {"words":"Shutters at sunrise."}',
     "[proposals]: other" + '\n[proposal 1 agree]: {"words":"Shutters at sunrise."}',
     '[nobody] [proposal 1 agree]: {"words":"Shutters at sunrise."}',
     '[proposal 8 agree]: {"words":"Shutters at sunrise."}',
