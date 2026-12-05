@@ -80,20 +80,29 @@ const encounter = z
 const relationshipBlurb = z
   .object({ owner: id, answer: z.array(z.unknown()).min(1).max(3), protection: z.unknown().optional() })
   .strict();
-const savedPrivatePerspective = z
-  .object({
-    id: label.optional(),
-    for: id,
-    self: z.literal(true),
-    class: z.literal("perspective"),
-    current: z.boolean().optional(),
-    text: z.string(),
-    source: z
-      .array(z.object({ segment: label }).strict())
-      .min(1)
-      .max(7),
-  })
-  .strict();
+const privatePerspective = z.object({
+  id: label.optional(),
+  class: z.literal("perspective"),
+  current: z.boolean().optional(),
+  text: z.string(),
+});
+const savedPrivatePerspective = z.union([
+  privatePerspective
+    .extend({
+      for: id,
+      self: z.literal(true),
+      source: z
+        .array(z.object({ segment: label }).strict())
+        .min(1)
+        .max(7),
+    })
+    .strict()
+    .transform(({ for: owner, self: _self, ...row }) => ({ ...row, owner })),
+  privatePerspective
+    .extend({ for: z.tuple([id]), source: z.array(label).min(1).max(7) })
+    .strict()
+    .transform(({ for: [owner], ...row }) => ({ ...row, owner })),
+]);
 const output = z
   .object({
     encounter: encounter.optional(),
@@ -349,15 +358,19 @@ function recoverPrivatePerspective(
 ): unknown {
   const parsed = savedPrivatePerspective.safeParse(raw);
   if (!parsed.success) return raw;
-  const { for: owner, self: _self, source, ...perspective } = parsed.data;
+  const { owner, source, ...perspective } = parsed.data;
   const zoneId = capture.opportunity.zoneId;
   const localActors = capture.actors.filter((actor) => actor.zoneId === zoneId).map((actor) => actor.id);
   if (!localActors.includes(owner)) return raw;
   const sources: z.infer<typeof narrationSourceSchema>[] = [];
-  for (const ref of source) {
+  for (const citation of source) {
+    const ref = typeof citation === "string" ? { segment: citation } : citation;
     const line = lines.find((line) => line.id === labels[ref.segment]);
     if (!line || line.zoneId !== zoneId || !line.heardBy.includes(owner)) return raw;
-    if (line.kind === "narration") {
+    if (typeof citation === "string") {
+      if (line.kind !== "dialogue") return raw;
+      sources.push({ ...ref, perceive: { kind: "words", by: [owner] } });
+    } else if (line.kind === "narration") {
       // Performer metadata and captured positions ground sight without treating private prose as observable.
       if (!line.performedBy || !localActors.includes(line.performedBy) || line.narratorOnly) return raw;
       sources.push({ ...ref, perceive: { kind: "seen", by: [owner] } });

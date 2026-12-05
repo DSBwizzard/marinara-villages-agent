@@ -1,4 +1,4 @@
-// Test cases: resident-narration/observed-performer, resident-narration/catchup-private-replay, resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence, resident-narration/venue-outing
+// Test cases: resident-narration/observed-performer, resident-narration/catchup-dialogue-perspectives, resident-narration/catchup-private-replay, resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence, resident-narration/venue-outing
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import {
@@ -1261,6 +1261,54 @@ await runCase("resident-narration/catchup-private-replay", () => {
       [[owner, "sight"]],
     );
     assert(!f.views("player").some((row) => row.version.text === text));
+  }
+});
+
+await runCase("resident-narration/catchup-dialogue-perspectives", () => {
+  const f = fixture();
+  const capture = captureResidentNarration(f.state, f.opportunity, true);
+  const reply = {
+    ...f.ordinary,
+    keep: [
+      { id: "mara-memory", for: ["mara"], text: "I was glad he answered.", class: "perspective", source: ["answer"] },
+      {
+        id: "leo-memory",
+        for: ["leo"],
+        text: "I was surprised by her question.",
+        class: "perspective",
+        source: ["hello"],
+      },
+    ],
+  };
+  const saved = structuredClone(reply);
+  const digest = memoryHash(reply);
+  for (const fields of [{ for: ["player"] }, { for: ["mara", "leo"] }, { source: ["older-episode"] }]) {
+    const invalid = { ...reply, keep: [{ ...reply.keep[0], ...fields }, reply.keep[1]] };
+    const unchanged = structuredClone(f.state);
+    const result = acceptResidentNarration(unchanged, capture, invalid, memoryHash(invalid), later);
+    assert(result.held);
+    assert.deepEqual(unchanged.continuity, f.state.continuity);
+    assert.deepEqual(unchanged.episodes, f.state.episodes);
+  }
+  const result = acceptResidentNarration(f.state, capture, reply, digest, later);
+  assert(!result.held && result.episode, JSON.stringify(result.rejected));
+  assert.deepEqual(reply, saved);
+  assert.equal(result.episode.continuityVersionIds.length, 2);
+  assert(acceptResidentNarration(f.state, capture, saved, digest, later).replayed);
+  f.cold();
+  for (const [index, row] of reply.keep.entries()) {
+    const owner = row.for[0];
+    const other = reply.keep[1 - index].for[0];
+    const memory = f.views(owner).find(({ version }) => version.text === row.text);
+    assert(memory);
+    const speech = memory.version.sources.find(({ kind }) => kind === "speech");
+    assert.equal(speech?.actorId, other);
+    assert.deepEqual(
+      speech?.perceptions.map(({ actorId, channel }) => [actorId, channel]),
+      [[owner, "words"]],
+    );
+    assert(!f.views(other).some(({ version }) => version.text === row.text));
+    assert(!f.views("player").some(({ version }) => version.text === row.text));
   }
 });
 
