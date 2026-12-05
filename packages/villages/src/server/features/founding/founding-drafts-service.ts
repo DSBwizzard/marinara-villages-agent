@@ -355,7 +355,6 @@ export function createFoundingDrafts(ports: FoundingDraftsServicePorts) {
     const completion = await completeWithRoom(model, fitted.messages, fitted.maxTokens ?? 4000, {
       responseFormat: { type: "json_object" },
       temperature: 0.7,
-      reasoningEffort: "none",
       debugMode: false,
     });
     if (["length", "max_tokens"].includes(completion.finishReason ?? ""))
