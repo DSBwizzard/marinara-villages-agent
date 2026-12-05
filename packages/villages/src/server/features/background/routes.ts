@@ -282,14 +282,46 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       if (!batch) return { batch: null, history: [] };
       const withJobs = async (period: typeof batch) => ({
         ...period,
+        opportunities: period.opportunities?.map((row) =>
+          row.sleepingZoneResidentId
+            ? {
+                id: row.id,
+                kind: row.kind,
+                startsAt: row.startsAt,
+                endsAt: row.endsAt,
+                actorIds: [],
+                venueId: "",
+                facts: [],
+              }
+            : row,
+        ),
+        records: period.records?.map((row) =>
+          row.error &&
+          period.opportunities?.some(
+            (opportunity) => opportunity.id === row.opportunityId && opportunity.sleepingZoneResidentId,
+          )
+            ? { ...row, error: "Room review needs attention." }
+            : row,
+        ),
         jobs: await Promise.all(
-          (period.opportunities ?? []).map(async (opportunity) => ({
-            opportunityId: opportunity.id,
-            activity: await backgroundJobSnapshot(
+          (period.opportunities ?? []).map(async (opportunity) => {
+            const job = await backgroundJobSnapshot(
               opportunity.kind === "world" ? "world-development" : "resident-planning",
               returnCatchupSubject(period.id, opportunity.id),
-            ),
-          })),
+            );
+            const activity =
+              job && opportunity.sleepingZoneResidentId
+                ? {
+                    id: job.id,
+                    kind: job.kind,
+                    status: job.status,
+                    attempt: job.attempt,
+                    requests: job.requests,
+                    tokens: job.tokens,
+                  }
+                : job;
+            return { opportunityId: opportunity.id, activity };
+          }),
         ),
       });
       const current = await withJobs(batch);

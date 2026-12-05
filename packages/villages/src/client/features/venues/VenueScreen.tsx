@@ -660,14 +660,19 @@ export function VenueScreen({
                           editable={!!venue}
                         />
                         {venue && selected.preparation?.status === "failed" ? (
-                          <button
-                            type="button"
-                            className={`${ELEMENT_TAG}-button`}
-                            disabled={controller.busy}
-                            onClick={() => void controller.retryPrivateSpacePreparation()}
-                          >
-                            Retry private-space preparation
-                          </button>
+                          <>
+                            <p>{selected.preparation.error}</p>
+                            <button
+                              type="button"
+                              className={`${ELEMENT_TAG}-button`}
+                              disabled={controller.busy}
+                              onClick={() =>
+                                void controller.retryPrivateSpacePreparation(selected.preparation?.touchesRetryToken)
+                              }
+                            >
+                              Retry Room preparation
+                            </button>
+                          </>
                         ) : null}
                       </>
                     }

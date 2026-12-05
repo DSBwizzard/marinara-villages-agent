@@ -331,7 +331,7 @@ export type VillageVenue = {
       access?: import("../helpers/venue-access.js").ZoneAccessPolicy;
       accessView?: import("../helpers/venue-access.js").ZoneAccessView;
       controllerIds?: string[];
-      preparation?: { status: "pending" | "ready" | "failed"; error?: string };
+      preparation?: { status: "pending" | "ready" | "failed"; error?: string; touchesRetryToken?: string };
       seen?: boolean;
     }
   >;

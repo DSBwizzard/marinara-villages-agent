@@ -10,8 +10,8 @@ export function configurePrivateSpacePreparation(service: PrivateSpacePreparatio
 export function preparePrivateSpaces(signal?: AbortSignal): Promise<void> {
   return preparationBinding.get().preparePrivateSpaces(signal);
 }
-export async function retryPrivateSpaces(): Promise<void> {
-  return preparationBinding.get().retryPrivateSpaces();
+export async function retryPrivateSpaces(touchesRetryToken?: string): Promise<void> {
+  return preparationBinding.get().retryPrivateSpaces(touchesRetryToken);
 }
 export function startPrivateSpacePreparation(): () => void {
   return preparationBinding.get().startPrivateSpacePreparation();

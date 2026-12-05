@@ -185,12 +185,15 @@ export function useVenueScreenCommands(ports: {
       access.finish(claim);
     }
   };
-  const retryPrivateSpacePreparation = async () => {
+  const retryPrivateSpacePreparation = async (touchesRetryToken?: string) => {
     const claim = beginGlobal();
     if (!claim) return;
     setBusy(true);
     try {
-      const next = await request<VillageSnapshot>("/private-spaces/retry", { method: "POST" });
+      const next = await request<VillageSnapshot>("/private-spaces/retry", {
+        method: "POST",
+        ...(touchesRetryToken ? { body: JSON.stringify({ touchesRetryToken }) } : {}),
+      });
       if (global.owns(claim)) setSnapshot(next);
     } catch (cause) {
       if (global.owns(claim)) setSettingsError(messageFrom(cause, "Private preparation failed."));

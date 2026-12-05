@@ -3,10 +3,11 @@ import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy
 import type { VillageState } from "../models/world.js";
 import { localDateKey, planningAllowance } from "./resident-planning.js";
 
+type AttemptOrigin = "resident" | "world" | "scene" | "room-arrangement";
 export type EventAttemptLedger = {
   highWaterDate: string;
   lastAttemptAt: string;
-  attempts: { id: string; date: string; at: string; batchId?: string; origin?: "resident" | "world" | "scene" }[];
+  attempts: { id: string; date: string; at: string; batchId?: string; origin?: AttemptOrigin }[];
 };
 export const emptyEventAttempts = (): EventAttemptLedger => ({ highWaterDate: "", lastAttemptAt: "", attempts: [] });
 export function activityDate(state: Pick<VillageState, "timeZone">, now: Date): string {
@@ -65,7 +66,7 @@ export function reserveEventAttempt(
   date: string,
   now: number,
   batchId?: string,
-  origin: "resident" | "world" | "scene" = "resident",
+  origin: AttemptOrigin = "resident",
 ): void {
   const ledger = (state.eventAttempts ??= emptyEventAttempts());
   if (batchId && (state.returnCatchup?.batch?.id !== batchId || state.returnCatchup.batch.status !== "running"))

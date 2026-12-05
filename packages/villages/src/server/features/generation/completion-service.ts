@@ -178,6 +178,7 @@ export function createModelCompletions(ports: ModelCompletionPorts) {
     // An empty result is still a purchased response; replacement requires explicit authorization.
     if (!options.savedRequest) return ask(maxTokens);
     if (!ports.mutateDocument) throw new Error("Saved model request storage is unavailable.");
+    if (options.savedRequest.beforeClaim) await options.savedRequest.beforeClaim();
     const receipt = await claimSavedResponse(ports.mutateDocument, options.savedRequest, messages, () => {
       try {
         villagesLogger().warn("[villages] Could not retain rejected generation diagnostics");

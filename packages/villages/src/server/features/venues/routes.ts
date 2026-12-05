@@ -27,9 +27,10 @@ export function registerVenueAccessRoutes(engine: FastifyInstance) {
       return fail(reply, error, "editing the Zone layout");
     }
   });
-  app.post("/private-spaces/retry", async (_request, reply) => {
+  app.post<{ Body?: { touchesRetryToken?: string } }>("/private-spaces/retry", async (request, reply) => {
     try {
-      await retryPrivateSpaces();
+      const token = request.body?.touchesRetryToken;
+      await retryPrivateSpaces(typeof token === "string" && token ? token : undefined);
       return await buildVillageSnapshot();
     } catch (error) {
       return fail(reply, error, "preparing private spaces");
