@@ -873,6 +873,13 @@ await runCase("scene-text/declared-words", () => {
   ])
     assert.equal(parse("[reserved]: " + invalid).value, null, invalid);
   const spoken = '[reserved]: {"words":"Here you go."}';
+  assert.equal(
+    decodeTaggedSceneReply('{"words":"Morning."} She raises her cup. {"words":"Tea?"}', {
+      ...readset,
+      actorBeatParts: true,
+    }).issue,
+    "missing_spoken_part",
+  );
   const compound = (body: unknown, who = "reserved") =>
     decodeTaggedSceneReply("[" + who + "]: " + JSON.stringify(body), {
       ...readset,

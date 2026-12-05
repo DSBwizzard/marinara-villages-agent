@@ -593,6 +593,7 @@ export function createSceneWriting({
             .filter((row) => adjacentSpeakers.includes(row.characterId) && row.zoneIds.includes(playerZoneId))
             .map((row) => row.characterId)
         : [];
+    const localBeatExample = visibleSpeakers[0] ?? arrivalActors[0];
     const attendanceDirection =
       "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use current positions for each beat. " +
       (!speakers.length && tagged
@@ -733,7 +734,7 @@ export function createSceneWriting({
         !npcIntroduction
           ? ""
           : tagged
-            ? 'Register an identifiable local person when first showing them present, even silently. A passing mention or anonymous crowd needs no admission. For a known candidate use their listed arrival. For a new person use [command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","label":"Baker","characterization":"A baker.","line":"<your visible arrival prose>"}. Use that same localKey in later references: [new:baker]: {"words":"<audible words>"} or Narration [actors new:baker]: <gesture>. Keep IDs outside prose.'
+            ? 'Register an identifiable local person when first showing them present, even silently. A passing mention or anonymous crowd needs no admission. For a known candidate use their listed arrival. For a new person use [command]: {"type":"npc.admit","localKey":"new:baker","name":"Mira","label":"Baker","characterization":"A baker.","line":"<your visible arrival prose>"}. Use that same localKey in later references: [new:baker]: {"parts":[{"visible":"<their gesture>"}]}. Keep IDs outside prose.'
             : nativeCommands
               ? NARRATION_NATIVE
               : narrationNpcCommands(positions),
@@ -1031,12 +1032,14 @@ export function createSceneWriting({
               (visibleSpeakers.length
                 ? "Speech headers here: " + visibleSpeakers.map((id) => `[${speechHeader(id)}]:`).join(", ") + ". "
                 : "") +
-              'For speech alone or a spoken decision use {"words":"<audible words>"}. For one resident’s mixed beat, put each part inside their parts list. Agenda, Work and appointment records keep their terms and line fields. The player supplies their own speech. Use Narration [actors player]: for the visible result of a player attempt. Before any crossing, eligible actors are ' +
+              'Spoken decisions and whispers use {"words":"<audible words>"}. Agenda, Work and appointment records keep their terms and line fields. The player supplies their own speech. Use Narration [actors player]: for the visible result of a player attempt. Before any crossing, eligible actors are ' +
               JSON.stringify(["player", ...visibleSpeakers]) +
               ". " +
               (adjacentSpeakers.length
                 ? "For voices in a directly connected Zone use their ordinary speaker header: " +
-                  adjacentSpeakers.map((id) => "[" + speechHeader(id) + ']: {"words":"<audible words>"}').join(", ") +
+                  adjacentSpeakers
+                    .map((id) => "[" + speechHeader(id) + ']: {"parts":[{"words":"<audible words>"}]}')
+                    .join(", ") +
                   ". For the tone or direction of a voice, use " +
                   (groundedEntrance ? "Narration [scene]:" : "Narration:") +
                   " from the player’s position. Use the speaker header for the words. Across Zones neither side sees the other’s actions. " +
@@ -1052,6 +1055,12 @@ export function createSceneWriting({
                     .map((id, index) => id + " → [enter " + (index + 1) + "]: <prose describing their crossing>")
                     .join(", ") +
                   ". They are inside from this beat onward. If they stay on their own side of the doorway, use audible speech or surroundings instead. "
+                : "") +
+              (localBeatExample
+                ? (visibleSpeakers.length ? "An ordinary beat here: " : "After their crossing, an ordinary beat: ") +
+                  "[" +
+                  speechHeader(localBeatExample) +
+                  ']: {"parts":[{"visible":"<their gesture>"},{"words":"<what they say>"}]}. Keep the whole beat inside the list. Use one or more parts in any order. '
                 : "") +
               "Put a numbered decision on the part that expresses it. Write [keep], [command] and [cue] as separate records when needed." +
               (decisionBeats && canOfferAppointment

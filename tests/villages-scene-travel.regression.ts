@@ -897,7 +897,7 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     calls++;
     assert.equal((options as { responseFormat?: unknown }).responseFormat, undefined);
     const prompt = messages.map(({ content }) => content).join("\n");
-    assert.ok(prompt.includes('[mara]: {"words":"<audible words>"}'));
+    assert.ok(prompt.includes('[mara]: {"parts":[{"words":"<audible words>"}]}'));
     const choices = JSON.parse(prompt.match(/Visit invitations available in this Scene: ([^\n]+)/)![1]);
     const choice = choices.find(
       (row: { actorId: string; zoneId: string }) => row.actorId === "mara" && row.zoneId === "common",
@@ -1188,7 +1188,7 @@ await runCase("scene-travel/permission-across-doorway", async () => {
     assert.match(reminder, /eligible actors are \["player"\]/);
     assert.match(reminder, /tone or direction of a voice, use Narration(?: \[scene\])?:/);
     assert(reminder.includes("Across Zones neither side sees the other’s actions."));
-    assert(reminder.includes('[mara]: {"words":"<audible words>"}'));
+    assert(reminder.includes('[mara]: {"parts":[{"words":"<audible words>"}]}'));
     const choices = JSON.parse(reminder.match(/Visit invitations available in this Scene: ([^\n]+)/)![1]);
     const grant = choices.find((row: { zoneId: string }) => row.zoneId === "back-room");
     assert(grant);
@@ -1318,10 +1318,13 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       const reminder = messages.at(-1)!.content;
       assert(messages.some(({ content }) => content.includes('"dialogueSpeakers":[]')));
       assert(reminder.includes("mara → [enter 1]:"));
+      assert(reminder.includes('After their crossing, an ordinary beat: [mara]: {"parts":['));
       assert(reminder.includes("heard the player's submitted speech before any arrival: " + JSON.stringify(["mara"])));
       return {
         content:
-          (established ? "[enter 1]: " : "[enter 1] ") + arrival + '\n[mara]: {"words":"Is the weather holding?"}',
+          (established ? "[enter 1]: " : "[enter 1] ") +
+          arrival +
+          '\n[mara]: {"parts":[{"words":"Is the weather holding?"}]}',
         finishReason: "stop",
       };
     };
@@ -1394,7 +1397,8 @@ await runCase("scene-travel/reading-steps", async () => {
   ];
   let calls = 0;
   host.model.chatComplete = async (messages) => {
-    assert(messages.some((msg) => msg.content.includes("[beat]") && msg.content.includes('{"parts":[')));
+    assert(messages.some((msg) => msg.content.includes("[beat]")));
+    assert(messages.at(-1)!.content.includes('An ordinary beat here: [mara]: {"parts":['));
     calls++;
     return {
       content: [

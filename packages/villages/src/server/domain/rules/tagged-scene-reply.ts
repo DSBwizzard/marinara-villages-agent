@@ -26,8 +26,8 @@ import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js
 
 export const TAGGED_SCENE_FORMAT = [
   "Use the turn's supplied narration and speech headers. When the turn requires an entrance viewpoint, scope each visible part to the scene, present actors or its crossing. Elsewhere, use Narration: or a plain paragraph to open, continue visible narration or follow local ordinary speech. Use the header to restart after private records, impressions, asides, decisions, whispers or distant voices. Label any part you need to cite; number only labeled parts. A unique displayed speaker name also works in brackets. Omit code fences.",
-  'Name a resident once per ordinary beat. For speech alone use {"words":"<audible words>"}. For a mixed beat use {"parts":[{"visible":"<their visible action>"},{"words":"<what they say>"}]}. Each part has one field: words (heard), visible (seen), or private (player-facing interpretation, outside witness recall). Use any order, omit or repeat kinds freely. Each part counts once for citations. Use [beat] to group separate headers. Write narration in ordinary type, with italics for emphasis.',
-  "For a whisper add [whisper recipient-id] before the colon, substituting the actual recipient. Use [shout] for a shout. For a floating aside, group it with its main utterance using [beat] and give it a separate speaker header with [aside].",
+  "Start each ordinary resident beat with their speaker header and one parts list. Even a single word is one part. Give each part exactly one field: words (heard), visible (seen), or private (a player-facing impression outside witness recall). Use any order and length the scene needs. Each part counts once for citations. Use [beat] to group separate headers. Write narration in ordinary type, with italics for emphasis.",
+  "For qualified speech use a words record. For a whisper add [whisper recipient-id] before the colon, substituting the actual recipient. Use [shout] for a shout. For a floating aside, group it with its main utterance using [beat] and give it a separate speaker header with [aside].",
   "Use a decision's dedicated speech header when supplied. That single line speaks and records the decision. For other lasting proposals use [keep]: {…} or [command]: {…}. These lines are private. Mark dependent speech with ! immediately inside its opening bracket, or use Narration!: for dependent narration, directly before the proposal.",
   "The preceding beat anchors a proposal and supplies its default evidence. When a keep depends on a different event, give its source explicitly.",
   "Do not repeat an outcome in other prose. Player movement and Village time come from the game. Show what people attempt and how they react.",
@@ -576,6 +576,8 @@ export function decodeTaggedSceneReply(
     const header =
       taggedHeader ?? (namedAlias && namedSpeaker ? [line, undefined, namedAlias.id, "", namedSpeaker[2]] : null);
     if (!header) {
+      if (readset.actorBeatParts && /^\{\s*"(?:parts|words)"\s*:/u.test(line))
+        return { value: null, issue: "missing_spoken_part" };
       if (readset.sceneArrivals && /^enter[ \t]+[+-]?\d+\s*:/iu.test(line))
         return { value: null, issue: "invalid_action_option" };
       if (authoredDecisions && /^\s*\{?\s*"(?:staging|expression|look)"\s*:/u.test(line)) {
