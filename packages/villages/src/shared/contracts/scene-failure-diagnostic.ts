@@ -130,6 +130,7 @@ export const sceneReplyIssues = {
   structured_reply: "the reply contains unrecognized markup or structured data",
   unknown_speaker: "dialogue uses a speaker the Scene did not admit",
   missing_spoken_part: "a resident beat was missing its speaker or a clearly identified part",
+  extra_beat_field: "the GM added a field outside the resident’s speech, action or impression",
   invalid_dialogue_tag: "a dialogue tag or recipient was invalid",
   missing_entrance_viewpoint: "the reply did not identify the viewpoint of narration at the entrance",
   invalid_action_option: "a Scene action was unavailable or used an invalid header",

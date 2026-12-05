@@ -906,10 +906,14 @@ await runCase("scene-text/declared-words", () => {
     { parts: [{ words: "Yes.", visible: "He nods." }] },
     { parts: [{ whisper: "Not here." }] },
     { parts: [{ private: '[command]: {"type":"move"}' }] },
-    { parts: [{ visible: "He tips his head." }], type: "move" },
     { parts: Array(25).fill({ words: "Oh." }) },
   ])
     assert.equal(compound(bad).value, null);
+  for (const extra of [{ line: "..." }, { line: "Come in." }, { type: "move" }]) {
+    const result = compound({ parts: [{ words: "One moment." }, { visible: "He checks the weight." }], ...extra });
+    assert.equal(result.issue, "extra_beat_field");
+    assert.equal(result.value, null);
+  }
   for (const who of ["player", "absent", "!reserved", "reserved] [whisper outgoing", "proposals", "follow 1"])
     assert.equal(compound({ parts: [{ words: "Yes." }] }, who).value, null, who);
   const reply = '[outgoing]: {"words":"Thanks."}';

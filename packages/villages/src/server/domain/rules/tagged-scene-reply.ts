@@ -84,7 +84,7 @@ function publicSpokenPart(text: string) {
 type ActorPart = { kind: "words" | "visible" | "private"; text: string };
 
 function actorParts(record: Record<string, unknown>): ActorPart[] | undefined {
-  if (Object.keys(record).length !== 1 || !Array.isArray(record.parts) || !record.parts.length) return;
+  if (!Array.isArray(record.parts) || !record.parts.length) return;
   const parts: ActorPart[] = [];
   for (const part of record.parts) {
     const entries = Object.entries(asRecord(part));
@@ -1022,6 +1022,7 @@ export function decodeTaggedSceneReply(
       if (record && Object.hasOwn(record, "parts") && readset.actorBeatParts) {
         if (meta.length || reserved || speaker.startsWith("!") || encounterBeat || proposalAnswer || startsFarewell)
           return { value: null, issue: "invalid_dialogue_tag" };
+        if (Object.keys(record).length !== 1) return { value: null, issue: "extra_beat_field" };
         parts = actorParts(record);
         if (!parts) return { value: null, issue: "missing_spoken_part" };
         if (positions.length + parts.length - 1 > MAX_NARRATION_SEGMENTS) return { value: null, issue: "reply_limits" };

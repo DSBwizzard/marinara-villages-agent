@@ -44,6 +44,8 @@ await runCase("scene-playthrough/actor-beat", async () => {
   host.model.chatComplete = async (messages) => {
     calls++;
     assert(messages.some((message) => message.content.includes('{"parts":[')));
+    assert(messages.at(-1)!.content.includes("Give a decision its own header."));
+    assert(!messages.at(-1)!.content.includes("terms and line fields"));
     if (calls === 2) nextContext = messages.map((message) => message.content).join("\n");
     return {
       content:
@@ -52,7 +54,7 @@ await runCase("scene-playthrough/actor-beat", async () => {
             JSON.stringify({ parts: [{ words }, { private: thought }, { visible: gesture }, { words: "See it?" }] })
           : calls === 2
             ? '[mara]: {"words":"Yes."}'
-            : '[mara]: {"parts":[{"words":"Yes."},"She watches you."]}',
+            : '[mara]: {"parts":[{"words":"Yes."},{"visible":"She watches you."}],"line":"..."}',
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -108,7 +110,7 @@ await runCase("scene-playthrough/actor-beat", async () => {
     assert.equal(calls, 2);
     const held = await send(input("ambiguous"));
     assert.equal(held.statusCode, 502);
-    assert.equal(held.json().sceneFailure.diagnostic.replyIssue, "missing_spoken_part");
+    assert.equal(held.json().sceneFailure.diagnostic.replyIssue, "extra_beat_field");
     assert.equal(host.scene().operation?.input.message, first.message);
     const after = fixtureVillageState(host.records.get("villages-village").data, host.records);
     assert(!after.episodes.records.some((row) => row.submissionId === "ambiguous"));

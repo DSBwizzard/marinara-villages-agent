@@ -1032,7 +1032,7 @@ export function createSceneWriting({
               (visibleSpeakers.length
                 ? "Speech headers here: " + visibleSpeakers.map((id) => `[${speechHeader(id)}]:`).join(", ") + ". "
                 : "") +
-              'Spoken decisions and whispers use {"words":"<audible words>"}. Agenda, Work and appointment records keep their terms and line fields. The player supplies their own speech. Use Narration [actors player]: for the visible result of a player attempt. Before any crossing, eligible actors are ' +
+              'Use the supplied form for each decision. Spoken numbered choices and whispers use {"words":"<audible words>"}. The player supplies their own speech. Use Narration [actors player]: for the visible result of a player attempt. Before any crossing, eligible actors are ' +
               JSON.stringify(["player", ...visibleSpeakers]) +
               ". " +
               (adjacentSpeakers.length
@@ -1060,11 +1060,11 @@ export function createSceneWriting({
                 ? (visibleSpeakers.length ? "An ordinary beat here: " : "After their crossing, an ordinary beat: ") +
                   "[" +
                   speechHeader(localBeatExample) +
-                  ']: {"parts":[{"visible":"<their gesture>"},{"words":"<what they say>"}]}. Keep the whole beat inside the list. Use one or more parts in any order. '
+                  ']: {"parts":[{"visible":"<their gesture>"},{"words":"<what they say>"}]}. The parts list is the entire ordinary reply to this header. '
                 : "") +
-              "Put a numbered decision on the part that expresses it. Write [keep], [command] and [cue] as separate records when needed." +
+              "Give a decision its own header. Write [keep], [command] and [cue] as separate records when needed." +
               (decisionBeats && canOfferAppointment
-                ? " For a new offer, use the owner's [appointment] header with the terms and line. An existing confirmed date can be mentioned in ordinary speech. Future plans with supporting NPCs stay informal."
+                ? " An existing confirmed date can be mentioned in ordinary speech. Future plans with supporting NPCs stay informal."
                 : "") +
               (canInviteForVisit
                 ? "\nVisit invitations available in this Scene: " +
