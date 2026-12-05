@@ -87,11 +87,12 @@ type Beat = { id: string; kind: "narration" | "dialogue"; text: string; requires
 
 function plainNarration(
   content: string,
-  relaxed: boolean,
-  speakerOrControl: (label: string) => boolean,
+  mode: "strict" | "relaxed" | "marked" = "strict",
+  speakerOrControl: (label: string) => boolean = () => false,
 ): { narration?: Beat[]; issue?: SceneReplyIssue } {
   // A damaged control or JSON reply cannot fall back to prose.
   const normalized = content.normalize("NFKC").replace(/\p{Cf}/gu, "");
+  const relaxed = mode === "relaxed";
   const structured = relaxed ? /^\s*[\[<]|[{}]|\[\s*["'\[“‘]|\x60\x60\x60/mu : /[\[\]{}<>\x60]/u;
   if (structured.test(normalized)) return { issue: "structured_reply" };
   const paragraphs: string[] = [];
@@ -102,7 +103,7 @@ function plainNarration(
       .normalize("NFKC")
       .replace(/\p{Cf}/gu, "")
       .trimStart();
-    if (quotedSpeakerHeader.test(visibleText) || /^["“'‘]/u.test(visibleText)) {
+    if ((mode !== "marked" && quotedSpeakerHeader.test(visibleText)) || /^["“'‘]/u.test(visibleText)) {
       if (!paragraphs.length) return { issue: "structured_reply" };
       break;
     }
@@ -116,9 +117,10 @@ function plainNarration(
           /^[#"“'‘]/u.test(syntax) ||
           (relaxed &&
             (/^[\[<{]|^\x60\x60\x60/u.test(syntax) ||
-              [...syntax.matchAll(/\[([^\]\r\n]{1,100})\]/gu)].some((match) => speakerOrControl(match[1])) ||
-              (syntax.includes(":") && speakerOrControl(syntax.slice(0, syntax.indexOf(":")))))) ||
-          (!relaxed && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'’()-]{0,55}:/u.test(syntax.replace(/(?<=\d):(?=\d)/gu, " ")))
+              [...syntax.matchAll(/\[([^\]\r\n]{1,100})\]/gu)].some((match) => speakerOrControl(match[1])))) ||
+          (mode === "strict"
+            ? /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'’()-]{0,55}:/u.test(syntax.replace(/(?<=\d):(?=\d)/gu, " "))
+            : syntax.includes(":") && speakerOrControl(syntax.slice(0, syntax.indexOf(":")).trim()))
         );
       })
     )
@@ -286,6 +288,13 @@ export function decodeTaggedSceneReply(
     return "action";
   };
   const knownNames = new Map(Object.entries(readset.npcSpeakerNames ?? {}));
+  const speakerLabel = (label: string) =>
+    speakers.has(label) || aliases.has(aliasKey(label)) || ambiguous.has(aliasKey(label)) || npcHandle.test(label);
+  const markedNarrationHeader = (label: string) =>
+    speakerLabel(label) ||
+    capturedIdentities.has(aliasKey(label)) ||
+    /^(?:keep|cue|command|visit|beat|proposals?|narration!?|player|npc|new)$/iu.test(label) ||
+    /^(?:proposal|enter|return|action|follow|grant-entry)\s+[+-]?\d/iu.test(label);
   const newcomers = new Map<string, string>();
   // A response-local key can also be written with the NPC namespace after its declaration.
   const actorReference = (id: string) => {
@@ -392,6 +401,13 @@ export function decodeTaggedSceneReply(
         ? line.replace(/^(\[enter [1-9]\d?\])[ \t]+(?=[^\s\[:])/iu, "$1: ")
         : line;
     const taggedHeader = /^(?:Narration(!?)|\[([^\]\r\n]+)\])((?:\s*\[[^\]\r\n]+\])*)\s*:\s*(.*)$/iu.exec(headerLine);
+    if (taggedHeader?.[1] === "" && !taggedHeader[3] && !taggedHeader[4] && readset.relaxedNarrationProse) {
+      const next = lines[index + 1];
+      if (next && plainNarration(next, "marked", markedNarrationHeader).narration?.length) {
+        taggedHeader[4] = next;
+        index++;
+      }
+    }
     if (readset.normalizedSceneHeaders === 2 && taggedHeader?.[2]) {
       const marked = taggedHeader[2].startsWith("!");
       const token = marked ? taggedHeader[2].slice(1) : taggedHeader[2];
@@ -595,7 +611,7 @@ export function decodeTaggedSceneReply(
         (mayStartVisible && !previousNarration && (readingGroup || positions.length || segments.length))
       ) {
         // A closed public words record ends speech. Plain prose has no performer or decision anchor.
-        const plain = plainNarration(line, false, () => false);
+        const plain = plainNarration(line);
         if (!plain.narration?.length || unmarkedQuotation.test(line))
           return { value: null, issue: plain.issue ?? "structured_reply" };
         if (segments.length >= MAX_NARRATION_SEGMENTS) return { value: null, issue: "reply_limits" };
@@ -614,7 +630,8 @@ export function decodeTaggedSceneReply(
         continue;
       }
       if (previousNarration) {
-        const plain = plainNarration(line, false, () => false);
+        const markedPassage = readset.relaxedNarrationProse && !unnumberedNarration.has(previousNarration.id);
+        const plain = plainNarration(line, markedPassage ? "marked" : "strict", markedNarrationHeader);
         if (!plain.narration?.length || (unnumberedNarration.has(previousNarration.id) && unmarkedQuotation.test(line)))
           return { value: null, issue: plain.issue ?? "structured_reply" };
         const continued = previousNarration.text + "\n\n" + line;
@@ -1565,13 +1582,8 @@ export function decodeTaggedSceneReply(
       return { value: null, issue: issue ?? "no_playable_lines" };
     const plain = plainNarration(
       otherTopic ? lines.filter((line) => !/^\[proposals\]\s*:/iu.test(line)).join("\n") : content,
-      readset.relaxedNarrationProse === true,
-      (label) =>
-        !!reservedControl(label) ||
-        speakers.has(label) ||
-        aliases.has(aliasKey(label)) ||
-        ambiguous.has(aliasKey(label)) ||
-        npcHandle.test(label),
+      readset.relaxedNarrationProse ? "relaxed" : "strict",
+      (label) => !!reservedControl(label) || speakerLabel(label),
     );
     const narration = readset.orderedSceneBeats
       ? plain.narration?.map((part) => ({ ...part, readingBeat: "surroundings" }))
@@ -1589,7 +1601,7 @@ export function decodeTaggedSceneReply(
     // Direct quotation in an unmarked preface has no established speaker.
     if (lines.slice(0, leadingLines).some((line) => unmarkedQuotation.test(line)))
       return { value: null, issue: "structured_reply" };
-    const prefix = plainNarration(lines.slice(0, leadingLines).join("\n\n"), false, () => false);
+    const prefix = plainNarration(lines.slice(0, leadingLines).join("\n\n"));
     if (!prefix.narration || prefix.narration.length !== leadingLines)
       return { value: null, issue: prefix.issue ?? "structured_reply" };
     preface = prefix.narration.map((beat, i) => ({ ...beat, id: "preface-" + (i + 1) }));

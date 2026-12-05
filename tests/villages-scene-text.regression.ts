@@ -875,6 +875,28 @@ await runCase("scene-text/declared-words", () => {
   const spoken = '[reserved]: {"words":"Here you go."}';
   const reply = '[outgoing]: {"words":"Thanks."}';
   const action = "He takes the parcel.";
+  const marked = { ...readset, relaxedNarrationProse: true as const };
+  const continuation = (line: string) => decodeTaggedSceneReply("Narration: A sign hangs here.\n\n" + line, marked);
+  const opening = decodeTaggedSceneReply("Narration:\nOn the bench: a folded map.", marked);
+  assert.equal(readNarrationReply(opening.value, actors).segments[0].text, "On the bench: a folded map.");
+  for (const prose of [
+    'The chalkboard reads: "Six coppers."',
+    "To the left: a bench.",
+    "Keep in mind: the step tilts.",
+  ])
+    assert.equal(
+      readNarrationReply(continuation(prose).value, actors).segments[0].text,
+      "A sign hangs here.\n\n" + prose,
+    );
+  for (const line of [
+    "command: internal detail",
+    "proposals: other",
+    "[unknown]: Hi.",
+    "reserved: Untyped words.",
+    "npc:unknown: Hi.",
+    "note: <span>private</span>",
+  ])
+    assert.equal(continuation(line).value, null, line);
   for (const prefix of ["", "Narration: ", "Narration [scene]: "]) {
     const parsed = parse(spoken + "\n" + prefix + action);
     assert(parsed.value, parsed.issue);
