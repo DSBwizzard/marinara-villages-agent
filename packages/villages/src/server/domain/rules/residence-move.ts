@@ -40,6 +40,7 @@ export function completeResidenceMove(state: VillageState, characterId: string, 
         residence.agreement!.sleepZoneId,
         residence.agreement!.requestId,
         known,
+        now.toISOString(),
       );
   };
   const remember = () => {

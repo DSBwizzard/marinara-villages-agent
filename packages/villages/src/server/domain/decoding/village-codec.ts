@@ -259,6 +259,10 @@ function coerceVillager(
         typeof touches.attempt === "number" &&
         Number.isSafeInteger(touches.attempt) &&
         touches.attempt >= 0 &&
+        (touches.assignedAt === undefined || !!asIsoString(touches.assignedAt)) &&
+        (touches.reviewedAt === undefined || !!asIsoString(touches.reviewedAt)) &&
+        (touches.appearanceRevision === undefined ||
+          (Number.isSafeInteger(touches.appearanceRevision) && Number(touches.appearanceRevision) >= 0)) &&
         (touches.basis === undefined || /^[a-f0-9]{64}$/.test(asString(touches.basis))),
       "invalid sleeping Zone preparation",
     );
@@ -1133,6 +1137,11 @@ export function decodeReturnCatchup(
           typeof row.id !== "string" ||
           !/^[a-zA-Z0-9-]{1,100}$/.test(row.id) ||
           !["encounter", "routine", "world", "relationship", "activity"].includes(String(row.kind)) ||
+          (row.sleepingZoneResidentId !== undefined &&
+            (row.kind !== "world" ||
+              typeof row.sleepingZoneResidentId !== "string" ||
+              !row.sleepingZoneResidentId ||
+              row.sleepingZoneResidentId === "player")) ||
           typeof row.startsAt !== "string" ||
           !Number.isFinite(Date.parse(row.startsAt)) ||
           row.endsAt !== row.startsAt ||

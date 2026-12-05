@@ -43,6 +43,7 @@ import { readVillageRoot } from "../adapters/storage/village-repository.js";
 import { connectionFailureKind } from "../domain/rules/connection-failure.js";
 import { badRequest, conflict } from "../domain/rules/errors.js";
 import { reserveEventAttempt } from "../domain/rules/event-attempts.js";
+import { postponeSleepingZoneReview } from "../domain/rules/sleeping-zone-touches.js";
 import { agendaRequestCount, remainingRequests } from "../domain/rules/generation-budgets.js";
 import { localDateKey } from "../domain/rules/resident-planning.js";
 import { responseDiagnostics } from "../domain/rules/response-diagnostics.js";
@@ -182,8 +183,12 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         const batch = state.returnCatchup?.batch;
         if (!batch || batch.id !== batchId) throw conflict("Village catch-up changed. Refresh its status.");
         if (["completed", "cancelled"].includes(batch.status)) return;
-        if (state.narrative?.claims)
+        if (state.narrative?.claims) {
+          for (const claim of state.narrative.claims)
+            if (claim.batchId === batchId && claim.roomArrangement)
+              postponeSleepingZoneReview(state, claim.roomArrangement, villageNow().toISOString());
           state.narrative.claims = state.narrative.claims.filter((row) => row.batchId !== batchId);
+        }
         for (const record of batch.records ?? []) {
           if (record.status === "settled" || record.status === "rejected") continue;
           record.status = "rejected";
@@ -1044,7 +1049,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
                 job!.automaticDate!,
                 villageNow().getTime(),
                 catchupBatchId(job!),
-                job!.kind === "world-development" ? "world" : "resident",
+                job!.kind === "world-development"
+                  ? asRecord(job!.input).sleepingZone
+                    ? "room-arrangement"
+                    : "world"
+                  : "resident",
               );
           });
           ports.activityChanged?.();

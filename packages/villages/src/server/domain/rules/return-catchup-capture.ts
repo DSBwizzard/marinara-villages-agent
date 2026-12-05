@@ -88,6 +88,7 @@ export function departureContinuityAvailable(
   if (current.seed !== capture.world.seed || current.setupAt !== capture.world.setupAt) return false;
   if (opportunity && capture.evidence) {
     const keys = opportunity.actorIds.map(residentKey);
+    if (opportunity.sleepingZoneResidentId) keys.push(residentKey(opportunity.sleepingZoneResidentId));
     if (opportunity.venueId && opportunity.zoneId) keys.push(roomKey(opportunity.venueId, opportunity.zoneId));
     return keys.length > 0 && keys.every((key) => capture.evidence![key] === evidenceFor(current, key));
   }

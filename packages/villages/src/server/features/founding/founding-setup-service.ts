@@ -305,7 +305,7 @@ export function createFoundingSetup({
         for (const resident of state.villagers) {
           const sleep = venue.destinations?.[resident.characterId]?.sleep;
           if (sleep && venueResidentIds(venue).includes(resident.characterId))
-            assignSleepingZoneTouches(state, resident, venue, sleep, "founding:" + at, true);
+            assignSleepingZoneTouches(state, resident, venue, sleep, "founding:" + at, true, at);
         }
       const shared = openingPlayspace(state, [...assignedResidents], villageNow());
       if (!shared.length) throw badRequest("Choose a starting Zone everyone can enter.");

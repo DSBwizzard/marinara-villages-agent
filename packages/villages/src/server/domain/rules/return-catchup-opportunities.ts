@@ -9,9 +9,10 @@ import { hashString } from "./village-clock.js";
 import { villagePresence } from "./village-projections.js";
 import { restingAgendaBlock } from "./agenda-plan.js";
 import { canEnter } from "./social-rules.js";
-import { admitDueWorldDevelopment } from "./narrative-development.js";
+import { admitDueWorldDevelopment, admitNarrative } from "./narrative-development.js";
 import { preferredActivityLane } from "./activity-arbitration.js";
 import { cloneVillageContext } from "./world-context-copy.js";
+import { dueSleepingZoneReviews } from "./sleeping-zone-touches.js";
 
 const HOUR = 60 * 60_000;
 
@@ -192,6 +193,37 @@ export function returnCatchupOpportunities(
       }
     }
     chosen.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  }
+  if (
+    residentsEligible &&
+    !chosen.some((row) => row.kind === "world") &&
+    (chosen.length < cap || preferredActivityLane(captured) === "world")
+  ) {
+    const at = until.toISOString();
+    for (const home of dueSleepingZoneReviews(captured, at)) {
+      const opportunity: ResidentPlanningOpportunity = {
+        id: "return-room-" + home.touches.id,
+        kind: "world",
+        startsAt: at,
+        endsAt: at,
+        actorIds: [],
+        venueId: home.touches.placeId,
+        zoneId: home.touches.zoneId,
+        sleepingZoneResidentId: home.resident.characterId,
+        facts: ["An established room arrangement is due for review."],
+      };
+      if (
+        eligible(opportunity) &&
+        admitNarrative(captured, at, opportunity.id, "world", {
+          venueId: opportunity.venueId,
+          zoneId: home.touches.zoneId,
+        })
+      ) {
+        if (chosen.length === cap) chosen.pop();
+        chosen.push(opportunity);
+        break;
+      }
+    }
   }
   if (supported.length !== candidates.length) omissions.add("Some departure evidence changed.");
   if (supported.length > chosen.length) omissions.add("Further opportunities exceeded the remaining allowance.");

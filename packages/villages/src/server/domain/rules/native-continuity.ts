@@ -502,8 +502,8 @@ function endRoomHeads(collection: VillageState["continuity"], key: string, rootI
     : collection;
 }
 
-/** End an exact native Room fact while retaining the Room and historical observations. */
-export function endNativeRoomFact(
+/** Locate the current version of a native detail if another source has not since changed it. */
+export function currentNativeRoomFact(
   state: VillageState,
   room: Extract<ContinuityHolder, { kind: "room" }>,
   receiptId: string,
@@ -520,8 +520,18 @@ export function endNativeRoomFact(
   const root = state.continuity.receipts[episodeId + ":fact"]?.roots[0];
   const key = continuityHolderKey(room);
   const head = state.continuity.records.find(({ id }) => id === root)?.heads[key];
-  if (root && head && episode.continuityVersionIds.includes(head.versionId))
-    state.continuity = endRoomHeads(state.continuity, key, root);
+  if (root && head?.current && episode.continuityVersionIds.includes(head.versionId))
+    return { root, key, versionId: head.versionId };
+}
+
+/** End an exact native Room fact while retaining the Room and historical observations. */
+export function endNativeRoomFact(
+  state: VillageState,
+  room: Extract<ContinuityHolder, { kind: "room" }>,
+  receiptId: string,
+) {
+  const fact = currentNativeRoomFact(state, room, receiptId);
+  if (fact) state.continuity = endRoomHeads(state.continuity, fact.key, fact.root);
 }
 
 export function roomWasRemoved(state: Pick<VillageState, "seed" | "episodes">, placeId: string, zoneId: string) {

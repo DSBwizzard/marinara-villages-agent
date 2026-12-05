@@ -106,6 +106,9 @@ export type VillageVillager = VillageCardCharacter & {
     status: "pending" | "running" | "failed" | "ready";
     attempt: number;
     basis?: string;
+    assignedAt?: string;
+    reviewedAt?: string;
+    appearanceRevision?: number;
   };
   agendaGeneration?: string;
   /**
@@ -413,6 +416,7 @@ export type { VillageBackgroundPace } from "../../../shared/contracts/village.js
 export type ResidentPlanningOpportunity = {
   id: string;
   kind: "encounter" | "routine" | "world" | "relationship" | "activity";
+  sleepingZoneResidentId?: string;
   startsAt: string;
   endsAt: string;
   actorIds: string[];

@@ -113,6 +113,7 @@ export type NarrativeState = {
     venueId: string;
     zoneId: string;
     fingerprint: string;
+    roomArrangement?: string;
     batchId?: string;
     sceneId?: string;
     submissionId?: string;
