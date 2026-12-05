@@ -56,7 +56,7 @@ import { narrationAccessPrompt } from "../packages/villages/src/server/domain/ru
 import { narrationResidencePrompt } from "../packages/villages/src/server/domain/rules/narration-residence.js";
 import { requestResidenceMove } from "../packages/villages/src/server/domain/rules/residence-move.js";
 
-function fixture(now = new Date()) {
+function fixture(now = new Date(), maxOutputTokens = 4096) {
   const at = now.toISOString(),
     state = defaultVillageState();
   Object.assign(state, {
@@ -102,6 +102,8 @@ function fixture(now = new Date()) {
   );
   const queued: any[] = [],
     calls: any[] = [],
+    outputLimits: number[] = [],
+    reasoningHints: Array<string | null | undefined> = [],
     background = createBackgroundContext();
   let payload: any = {},
     prior: any = null,
@@ -109,7 +111,7 @@ function fixture(now = new Date()) {
   const model: any = {
     connectionId: "fixture",
     model: "fixture",
-    maxOutputTokens: 4096,
+    maxOutputTokens,
     maxContext: 100000,
     chatComplete: async () => ({ finishReason: "stop", content: JSON.stringify(payload) }),
     fitContext: (messages: any, options: any) => ({ messages, ...options }),
@@ -129,6 +131,8 @@ function fixture(now = new Date()) {
       assert(messages.some((row) => row.role === "system" && /\bJSON\b/i.test(String(row.content))));
       await options?.beforeBackgroundDispatch?.();
       calls.push(messages);
+      outputLimits.push(_tokens);
+      reasoningHints.push(options.reasoningEffort);
       const complete = background.backgroundCalls.getStore();
       return complete ? complete(_model, messages, _tokens, options) : model.chatComplete(messages, options);
     },
@@ -163,6 +167,8 @@ function fixture(now = new Date()) {
     room,
     queued,
     calls,
+    outputLimits,
+    reasoningHints,
     service,
     background,
     views,
@@ -392,7 +398,7 @@ await runCase("resident-planning/independent", async () => {
   assert.equal(f.calls.length, 1);
 });
 await runCase("resident-planning/catchup", async () => {
-  const f = fixture(),
+  const f = fixture(new Date(), 6000),
     departure = new Date(f.now.getTime() - 2 * 3600000),
     capture = captureReturnContext(f.state, departure),
     eventAt = new Date(f.now.getTime() - 3600000).toISOString(),
@@ -421,6 +427,40 @@ await runCase("resident-planning/catchup", async () => {
   };
   await f.service.queueReturnOpportunity("return", opportunity, capture);
   const input = f.queued[0].input;
+  assert.throws(
+    () => readResidentPlanningProposal({ keep: [{ for: ["mara"], source: ["older-episode"] }] }, input.context),
+    /lasting resident meaning needs its actual encounter or reflection/,
+    "a model cannot file lastingly shared knowledge without the actual source",
+  );
+  await f.service.handler.generate(input);
+  assert.deepEqual(f.outputLimits, [4096], "ordinary catch-up keeps its existing output allowance");
+  const previousFailure = {
+    cause: "output_limit",
+    stage: "resident-planning",
+    message: "The reply reached its limit.",
+  } as const;
+  await assert.rejects(
+    f.service.handler.beforeRetry!(input, { previousFailure: { ...previousFailure, requestedOutputTokens: 6000 } }),
+    /higher output limit/,
+  );
+  await f.service.handler.beforeRetry!(input, { previousFailure });
+  const emptyAtLimit = {
+    ...previousFailure,
+    responseDiagnostics: {
+      model: "fixture",
+      connectionId: "fixture",
+      finishReason: "length",
+      requestedOutputTokens: 6000,
+      responseLength: 0,
+      parseStatus: "invalid" as const,
+    },
+  };
+  await assert.rejects(
+    f.service.handler.beforeRetry!(input, { previousFailure: emptyAtLimit, previousReasoning: "none" }),
+    /higher output limit/,
+  );
+  await f.service.handler.beforeRetry!(input, { previousFailure: emptyAtLimit });
+  assert.deepEqual(f.outputLimits, [4096], "retry preflight does not send another request");
   const reply = {
     ...f.encounter(input),
     keep: [
@@ -437,7 +477,9 @@ await runCase("resident-planning/catchup", async () => {
   assert.throws(() => readResidentPlanningProposal({ ...reply, unexpected: true }, input.context));
   const wrappedReply = { ...reply, type: "json_object" };
   f.payload(wrappedReply);
-  const result = await f.service.handler.generate(input);
+  const result = await f.service.handler.generate(input, { previousFailure: emptyAtLimit });
+  assert.deepEqual(f.outputLimits, [4096, 6000], "the explicit retry honors the model’s smaller output ceiling");
+  assert.deepEqual(f.reasoningHints, [undefined, "none"], "only the explicit empty reply retry changes reasoning");
   assert.deepEqual(result.proposal, readResidentPlanningProposal(reply, input.context));
   const recovered = f.service.handler.recoverSavedResult(input, [
     {
@@ -455,7 +497,7 @@ await runCase("resident-planning/catchup", async () => {
   assert.equal(f.views("mara")[0].version.text, "Quiet, thank you.");
   assert.doesNotMatch(f.calls[0].find(({ role }: { role: string }) => role === "system").content, /visible-action/);
   assert(!f.state.socialOutbox?.length);
-  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls.length, 2);
   assert.equal(coerceVillageState(f.state).returnCatchup!.capture!.episodeRevision, f.state.episodes.revision);
 });
 await runCase("resident-planning/live-perception", async () => {
