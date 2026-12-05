@@ -54,8 +54,10 @@ export function captureContinuityContext(
   const actors = actorIds.map((id) => continuityActor(state, id));
   memoryRequire(actors.every(Boolean), "continuity context actor is unavailable");
   const holders = actors.filter((actor) => actor !== undefined),
-    views = generationActorViews(state.continuity, state.episodes, holders, at),
+    views = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs),
     selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
+      views,
+      supportingNpcs: state.worldPlaces.npcs,
       query,
       bytes: 24000,
       requiredIds: [...nativeCircumstanceRoots(state, at, views, scope)],

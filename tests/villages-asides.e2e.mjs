@@ -362,6 +362,26 @@ await withBrowser(browser, async () => {
     await nextStep.click();
     await expect(reading).toHaveText("I hate this tea.");
     await expect(nextStep).toBeHidden();
+    session.id = "ordered-reading";
+    session.lines = [
+      { ...greeting, readingBeat: "greeting", content: "Oh." },
+      { ...action, readingBeat: "greeting", continuesSpeechId: undefined },
+      { ...greeting, id: "again", readingBeat: "greeting", content: "Tea?" },
+      {
+        ...action,
+        id: "quiet",
+        readingBeat: "quiet",
+        continuesSpeechId: undefined,
+        content: "Steam rises.\n\nThe kettle cools.",
+      },
+    ];
+    await page.goto("http://asides.test/");
+    await page.addScriptTag({ path: resolve("packages/villages/client.js") });
+    await expect(reading).toContainText("“Oh.” She walks to the counter. “Tea?”");
+    await expect(reading.locator("em")).toHaveCount(0);
+    await nextStep.click();
+    await expect(reading).toContainText("The kettle cools.");
+    await expect(nextStep).toBeHidden();
     assert.deepEqual(errors, []);
     await page.close();
   }

@@ -14,8 +14,10 @@ export function isSceneAside(line: SpeechLine): boolean {
 }
 
 /** Main text and its chatter are one playback moment, including orphaned anchors. */
-export function groupSceneMoments<T extends SpeechLine & { id?: string; asideFor?: string }>(lines: readonly T[]) {
-  const main = lines.filter((line) => !isSceneAside(line));
+export function groupSceneMoments<T extends SpeechLine & { id?: string; asideFor?: string; readingBeat?: string }>(
+  lines: readonly T[],
+) {
+  const main = lines.filter((line) => line.readingBeat || !isSceneAside(line));
   if (!main.length && lines.length) main.push(lines[0]);
   const moments = main.map((line) => ({ line, asides: [] as T[] }));
   const byLine = new Map(moments.map((moment) => [moment.line, moment]));

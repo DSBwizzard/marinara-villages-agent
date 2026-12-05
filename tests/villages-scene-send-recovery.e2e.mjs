@@ -76,7 +76,6 @@ await withBrowser(browser, async () => {
     let loseOperationRead = false;
     let staleRecovery = null;
     let dropTurn = false;
-    const undelivered = new Set();
     let savedChangeRecovery = null;
     let replays = 0;
     const turns = [];
@@ -104,6 +103,12 @@ await withBrowser(browser, async () => {
           await held;
         }
         if (hideReads) return fulfill(route, { status: 503, json: { error: "Read unavailable" } });
+        if (
+          path.endsWith("/rooms/active") &&
+          session.operation?.attemptId === "failed-attempt" &&
+          session.operation.input?.mode === "chat"
+        )
+          Object.assign(session.operation, { status: "complete", stage: "draft", error: "" });
         value = { session: active ? session : null };
         if (path.endsWith("/rooms/active") && staleRecovery) {
           value = { session: staleRecovery };
@@ -126,7 +131,24 @@ await withBrowser(browser, async () => {
       } else if (/\/rooms\/[^/]+\/operations?/.test(path)) {
         if (hideReads) return fulfill(route, { status: 503, json: { error: "Read unavailable" } });
         if (loseOperationRead) return fulfill(route, { status: 404, json: { error: "Operation unavailable" } });
-        value = { operation: undelivered.has(path.split("/").at(-1)) ? null : session.operation };
+        const requested = path.includes("/operations/") ? path.split("/").at(-1) : undefined;
+        const published = requested && session.submissions.some(({ id }) => id === requested);
+        const original = published ? turns.findLast(({ submissionId }) => submissionId === requested) : undefined;
+        value = {
+          operation: original
+            ? {
+                id: requested,
+                status: "complete",
+                input: null,
+                committed: true,
+                replyReady: true,
+                submittedMessage: original.message,
+                submittedComposition: original.composition,
+              }
+            : !requested || session.operation?.id === requested
+              ? session.operation
+              : null,
+        };
       } else if (/\/rooms\/[^/]+\/recovery$/.test(path)) {
         if (hideReads) return fulfill(route, { status: 503, json: { error: "Read unavailable" } });
         value = { visit: session };
@@ -143,10 +165,8 @@ await withBrowser(browser, async () => {
         turns.push(input);
         if (dropTurn) {
           dropTurn = false;
-          undelivered.add(input.submissionId);
           return abort(route, "failed");
         }
-        undelivered.delete(input.submissionId);
         if (liveStale) {
           liveStale = false;
           session.activeIds = ["eli"];
@@ -473,7 +493,7 @@ await withBrowser(browser, async () => {
     const copied = await page.evaluate(() => window.copiedSceneError);
     assert.match(copied, /Send message\nRequest: POST \/api\/villages\/rooms\/turn\nResult: HTTP 400/u);
     assert.match(copied, /Cause: missing_result/u);
-    assert.match(copied, /Saved request: interrupted, stage turn-reply/u);
+    assert.match(copied, /Saved request: unpublished, draft restored/u);
     assert(!copied.includes(turns[0].submissionId));
     assert.doesNotMatch(copied, /send-recovery|failed-attempt|The Mill|Original draft|Original error/u);
     await page.screenshot({ path: `.build-tmp/scene-status/friendly-error-${mobile ? "mobile" : "desktop"}.png` });
@@ -489,8 +509,8 @@ await withBrowser(browser, async () => {
     await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
     assert.equal(turns.length, 2);
-    assert.equal(turns[1].replaceOfOperationId, turns[0].submissionId);
-    assert.equal(turns[1].retryOfAttemptId, "failed-attempt");
+    assert.equal(turns[1].replaceOfOperationId, undefined);
+    assert.equal(turns[1].retryOfAttemptId, undefined);
     assert.notEqual(turns[1].submissionId, turns[0].submissionId);
 
     failure = "normal";
@@ -513,8 +533,8 @@ await withBrowser(browser, async () => {
     await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
     assert.equal(turns[3].message, "Same draft");
-    assert.equal(turns[3].submissionId, turns[2].submissionId);
-    assert.equal(turns[3].retryOfAttemptId, "failed-attempt");
+    assert.notEqual(turns[3].submissionId, turns[2].submissionId);
+    assert.equal(turns[3].retryOfAttemptId, undefined);
 
     // Reload restores the failed input, but later edits remain in the box.
     failure = "normal";
@@ -561,7 +581,7 @@ await withBrowser(browser, async () => {
     await send.click();
     await expect(composer).toHaveText("");
     await expect(composer).toBeEnabled();
-    assert.equal(turns.at(-1).retryOfAttemptId, "failed-attempt");
+    assert.equal(turns.at(-1).retryOfAttemptId, undefined);
 
     for (const lost of [true, "late", "operation", "delayed"]) {
       loseSuccessResponse = lost;
@@ -590,23 +610,28 @@ await withBrowser(browser, async () => {
         await expect(chip).toHaveCount(0, { timeout: 12_000 });
         await page.keyboard.press("Escape");
       }
-      const next = page.getByRole("button", { name: "Next paragraph", exact: true });
+      // The composer can be idle before read-only recovery joins the saved reply.
       await expect
         .poll(
-          async () =>
-            ((await next.count()) > 0 && (await next.isEnabled())) ||
-            ((await composer.isVisible()) &&
-              (await composer.isEnabled()) &&
-              (await composer.textContent()).trim() === ""),
-          { message: "Recover the dropped reply (" + lost + ")" },
+          () =>
+            page.evaluate(() =>
+              Object.keys(sessionStorage).some((key) => key.startsWith("villages:scene:") && key.endsWith(":send")),
+            ),
+          { message: "Recover the dropped reply (" + lost + ")", timeout: 12_000 },
         )
-        .toBe(true);
+        .toBe(false);
+      const next = page.getByRole("button", { name: "Next paragraph", exact: true });
       while ((await next.count()) > 0 && (await next.isEnabled())) await next.click();
       await expect(composer).toBeEnabled();
       await expect(composer).toHaveText("");
       await expect(page.locator("." + tag + "-room-error")).toHaveCount(0);
-      assert.equal(session.submissions.filter((entry) => entry.id === turns.at(-1).submissionId).length, 1);
       assert.equal(turns.length, beforeLost + 1, "recovery never resends a completed turn");
+      assert.notEqual(
+        turns.at(-1).submissionId,
+        turns.at(-2).submissionId,
+        "a fresh Send after recovery has a fresh identity (" + (mobile ? "phone" : "desktop") + ", " + lost + ")",
+      );
+      assert.equal(session.submissions.filter((entry) => entry.id === turns.at(-1).submissionId).length, 1);
       loseOperationRead = false;
     }
 

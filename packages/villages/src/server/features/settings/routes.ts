@@ -20,6 +20,7 @@ import { refreshPlayerPersona } from "./persona-cache.js";
 import { buildVillagePersonaCatalog, readVillagePersonaPreview } from "./personas.js";
 import { readUsageMeter, resetUsagePeriod, saveLinkApiGroup, saveUsageRate } from "./usage-meter.js";
 import { previewVillageBurst } from "./usage-preview.js";
+import { readVillageBackgroundPace } from "./village-settings-service.js";
 import {
   setScenerySettings,
   villageSettings,
@@ -236,6 +237,7 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
         );
       if (body.townMapImage !== undefined || body.townMapView !== undefined)
         throw conflict("Edit the village map in World Configuration.");
+      const pace = body.backgroundPace === undefined ? undefined : readVillageBackgroundPace(body.backgroundPace);
       let snapshot = await buildVillageSnapshot();
       if (
         body.sceneryArtStyle !== undefined ||
@@ -257,7 +259,7 @@ export function registerVillageSettingsRoutes(engine: FastifyInstance) {
       if (body.worldName !== undefined) snapshot = await setVillageWorldName(body.worldName);
       if (body.setting !== undefined)
         throw badRequest("Use REPAIR to correct the local geography. Physical changes belong to gameplay.");
-      if (body.backgroundPace !== undefined) snapshot = await setVillageBackgroundPace(body.backgroundPace);
+      if (pace !== undefined) snapshot = await setVillageBackgroundPace(pace);
       if (body.narrativeConsequence !== undefined)
         snapshot = await setVillageNarrativeConsequence(body.narrativeConsequence);
       if (body.sendOnEnter !== undefined) snapshot = await setVillageSendOnEnter(body.sendOnEnter);

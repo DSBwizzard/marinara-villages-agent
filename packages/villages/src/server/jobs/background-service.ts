@@ -659,15 +659,6 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
   }
   function checkCurrent(job: Job, state: VillageState): void {
     if (state.backgroundReceipts[slotId(job)] === job.id) return;
-    if (
-      ((job.kind === "world-development" && !catchupBatchId(job)) ||
-        (job.kind === "weekly-agenda" &&
-          job.automaticDate &&
-          !job.retrying &&
-          asRecord(job.input).coverage !== true)) &&
-      state.backgroundPace === "off"
-    )
-      throw new Paused("Pace is Off. The admitted world source is preserved.");
     const batchId = catchupBatchId(job),
       batch = state.returnCatchup?.batch;
     const holding = batch && !["completed", "cancelled"].includes(batch.status);
@@ -1002,8 +993,6 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         }
         const dispatchState = await readForJob(job!);
         checkCurrent(job!, dispatchState);
-        if (catchupBatchId(job!) && dispatchState.backgroundPace === "off")
-          throw new Paused("Catch-up is paused while Background Pace is Off.");
         if (options.beforeBackgroundDispatch) {
           const fittedTokens = await options.beforeBackgroundDispatch();
           if (fittedTokens !== undefined) {
@@ -1039,8 +1028,6 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
             );
             const reserved = state.eventAttempts?.attempts.some((row) => row.id === job!.id);
             if (!reserved && !activityDispatched(job!)) handlers.get(job!.kind)!.reserve?.(state, job!.input, job!.id);
-            if (catchupBatchId(job!) && state.backgroundPace === "off")
-              throw new Paused("Catch-up is paused while Background Pace is Off.");
             if (
               !catchupBatchId(job!) &&
               !reserved &&
@@ -1143,8 +1130,6 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
                 await withCatchupAdmission(async () => {
                   const live = await readForJob(job!);
                   checkCurrent(job!, live);
-                  if (live.backgroundPace === "off")
-                    throw new Paused("Catch-up is paused while Background Pace is Off.");
                   assertActive();
                   if (!hasVillagePresence()) throw new Paused("Waiting until Villages is visible.");
                   job = await updateJob((current) => {

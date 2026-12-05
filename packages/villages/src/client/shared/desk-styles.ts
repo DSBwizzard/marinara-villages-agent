@@ -306,7 +306,9 @@ export const DESK_STYLES = `
 @container village-desk (max-width:704px){
  .${P}-desk-workspace:is([data-phone-navigation],[data-desk="places"]:not([data-venue]):has(.${P}-locations-directory:not([data-view="desktop"]))){display:flex;background-size:auto calc(100% - var(--menu-bottom-nav-height));background-position:right top}
  .${P}-desk-workspace:is([data-phone-navigation],[data-desk="places"]:not([data-venue]):has(.${P}-locations-directory:not([data-view="desktop"])))>.${P}-desk-header{display:none}
- .${P}-desk-workspace[data-phone-navigation]>.${P}-desk-stage{padding:12px 12px 0;margin:0;overflow:hidden}
+ .${P}-desk-workspace[data-phone-navigation]>.${P}-desk-stage,
+ .${P}-desk-workspace[data-desk="places"] .${P}-locations-directory:is([data-view="venues"],[data-view="other"])>.${P}-directory-head{padding:12px 12px 0}
+ .${P}-desk-workspace[data-phone-navigation]>.${P}-desk-stage{margin:0;overflow:hidden}
  .${P}-desk-workspace[data-phone-navigation]>.${P}-desk-phone-return{flex:none;align-self:start;margin:0 12px 6px;padding:5px 10px;border:1px solid var(--border);border-radius:6px;background:var(--popover);color:inherit}
  .${P}-desk-workspace[data-desk="places"]:not([data-venue]):has(.${P}-locations-directory:not([data-view="desktop"]))>.${P}-desk-stage{padding:0;margin:0;overflow:hidden}
  .${P}-desk-workspace[data-desk="places"] .${P}-home[data-mobile="true"]>.${P}-room{display:flex;height:auto;padding:0 0 var(--villages-exploration-inset,0px)}

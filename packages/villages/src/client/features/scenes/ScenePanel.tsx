@@ -200,8 +200,6 @@ export function RoomPanel({
   sprites,
   onDraft,
   onSend,
-  onRetryReply,
-  retryPending,
   sendOnEnter,
   spriteCardFlipEnabled,
   onViewVenue,
@@ -252,8 +250,6 @@ export function RoomPanel({
   sprites: Record<string, ResidentSprite | null>;
   onDraft: (value: string, composition: SceneComposition) => void;
   onSend: () => void;
-  onRetryReply?: () => void;
-  retryPending?: boolean;
   sendOnEnter: boolean;
   spriteCardFlipEnabled: boolean;
   onViewVenue: () => void;
@@ -273,14 +269,15 @@ export function RoomPanel({
   movementPositions?: ZoneLayout;
   movementLighting?: "day" | "night";
   onMovementTarget: (id: string, trespass?: boolean, companions?: string[]) => void;
-  onTravel?: () => void;
+  onTravel?: (choice: { venueId: string; companions: string[] } | { offerId: string }) => void;
   currentZoneLabel: string;
 }) {
-  const retrying = !!retryPending || (room.operation?.kind === "retry" && room.operation.status === "running");
+  const retrying = room.operation?.kind === "retry" && room.operation.status === "running";
   const [historyOpen, setHistoryOpen] = useState(false);
   const [actionsView, setActionsView] = useState<"menu" | "move" | null>(null);
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [dismissedTravelId, setDismissedTravelId] = useState<string>();
+  const [selectedTravelId, setSelectedTravelId] = useState<string>();
   const [errorsOpen, setErrorsOpen] = useState(false);
   const [permissionOpen, setPermissionOpen] = useState(false);
   const permissionId = useId();
@@ -402,6 +399,7 @@ export function RoomPanel({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [closeMemory, openMemory]);
 
+  const agendaWaiting = useAgendaWaiting();
   const connectionFailure = [error, ...sceneErrors.map((item) => item.message)].some(isSceneConnectionError);
   const openingActions =
     !ended &&
@@ -416,7 +414,12 @@ export function RoomPanel({
         >
           Back to map
         </button>
-        <button type="button" className={`${ELEMENT_TAG}-button`} onClick={onRetryGreeting} disabled={busy}>
+        <button
+          type="button"
+          className={`${ELEMENT_TAG}-button`}
+          onClick={onRetryGreeting}
+          disabled={busy || agendaWaiting}
+        >
           {room.operation?.recoverable ? "Recover saved opening" : "Retry opening"}
         </button>
         {room.id && !connectionFailure ? (
@@ -617,12 +620,12 @@ export function RoomPanel({
   const canDraft = !ended && room.status === "active" && !room.visitorIntroduction;
   const waitingToCompose = busy || canReadNext;
   const canCompose = canDraft && !historyOpen && !waitingToCompose;
-  const agendaWaiting = useAgendaWaiting();
-  const canRetryReply = canCompose && !!room.retryReply && !!onRetryReply;
   const canSend = canCompose && !contactRecovery && !agendaWaiting;
   const spoken = sceneDraftSpeech(draft, draftComposition);
   const sendLabel = busy ? "Sending" : "Send";
   const travel = room.travel;
+  const visits = travel ? [travel, ...(travel.alternatives ?? [])] : [];
+  const selectedVisit = visits.find((visit) => visit.id === selectedTravelId) ?? travel;
   const submitComposer = () => {
     if (!canSend || !draft.trim()) return;
     setActionsView(null);
@@ -885,19 +888,6 @@ export function RoomPanel({
               <button
                 type="button"
                 role="menuitem"
-                aria-label="Retry Turn"
-                title="Retry Turn"
-                disabled={!canRetryReply}
-                onClick={() => {
-                  setActionsView(null);
-                  onRetryReply?.();
-                }}
-              >
-                <SceneActionIcon name={canRetryReply ? "retry" : "retry-unavailable"} />
-              </button>
-              <button
-                type="button"
-                role="menuitem"
                 aria-label="View Venue"
                 title="View Venue"
                 disabled={busy}
@@ -969,6 +959,14 @@ export function RoomPanel({
         <SceneMoveDialog
           key={worldScope + ":" + room.id}
           zones={movementZones}
+          destinations={room.outingVenues}
+          onTravel={
+            onTravel &&
+            ((choice) => {
+              setActionsView(null);
+              onTravel(choice);
+            })
+          }
           positions={movementPositions}
           currentId={room.zoneId}
           venueName={room.placeName}
@@ -1040,7 +1038,12 @@ export function RoomPanel({
           ))}
         </div>
       ) : null}
-      {!historyOpen && !retrying && !readingPages.revealing && step && step.asides.length > 0 ? (
+      {!historyOpen &&
+      !retrying &&
+      !readingPages.revealing &&
+      step &&
+      (!step.readingBeat || readingPages.index === readingPages.count - 1) &&
+      step.asides.length > 0 ? (
         <SceneAsides
           asides={step.asides}
           mobile={mobile}
@@ -1159,14 +1162,39 @@ export function RoomPanel({
         ) : null}
       </div>
 
-      {canCompose && !turnRecovery && !openMemory && travel && onTravel && dismissedTravelId !== travel.id ? (
+      {canCompose &&
+      !turnRecovery &&
+      !openMemory &&
+      travel &&
+      selectedVisit &&
+      onTravel &&
+      dismissedTravelId !== travel.id ? (
         <div
           className={`${ELEMENT_TAG}-room-star ${ELEMENT_TAG}-scene-travel-card`}
           aria-label="Travel offer"
           role="group"
         >
-          <strong aria-live="polite">{travel.label}</strong>
-          <button type="button" className={`${ELEMENT_TAG}-scene-visit`} disabled={!canSend} onClick={onTravel}>
+          {visits.length > 1 ? (
+            <select
+              aria-label="Choose an invitation"
+              value={selectedVisit.id}
+              onChange={(event) => setSelectedTravelId(event.target.value)}
+            >
+              {visits.map((visit) => (
+                <option key={visit.id} value={visit.id}>
+                  {visit.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <strong aria-live="polite">{travel.label}</strong>
+          )}
+          <button
+            type="button"
+            className={`${ELEMENT_TAG}-scene-visit`}
+            disabled={!canSend}
+            onClick={() => onTravel({ offerId: selectedVisit.id })}
+          >
             Visit <span aria-hidden="true">›</span>
           </button>
           <button type="button" aria-label="Dismiss travel offer" onClick={() => setDismissedTravelId(travel.id)}>
@@ -1355,10 +1383,14 @@ export function RoomPanel({
               <div role="status">
                 <p>Saved Contact action · {recoveryDestination}</p>
                 <p>{contactRecovery.operation.input?.message || "Saved action"}</p>
-                <button type="button" disabled={busy} onClick={onRetryContact}>
+                <button type="button" disabled={busy || agendaWaiting} onClick={onRetryContact}>
                   Retry original action
                 </button>
-                <button type="button" disabled={!canCompose || busy || !draft.trim()} onClick={onReplaceContact}>
+                <button
+                  type="button"
+                  disabled={!canCompose || agendaWaiting || busy || !draft.trim()}
+                  onClick={onReplaceContact}
+                >
                   Replace with draft
                 </button>
                 <button type="button" disabled={busy} onClick={onReviewContact}>

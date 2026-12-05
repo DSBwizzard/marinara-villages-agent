@@ -36,7 +36,7 @@ try {
     "offer",
     '"What would you lend me?"',
     "[mara]: " +
-      terms +
+      JSON.stringify({ words: terms }) +
       "\n[keep]: " +
       JSON.stringify({
         class: "commitment",
@@ -59,7 +59,8 @@ try {
       const selected = rows.find((row) => row.offer && row.text === terms);
       assert.ok(selected);
       return (
-        "[mara]: I hear you.\n[keep]: " +
+        '[mara]: {"words":"I hear you."}' +
+        "\n[keep]: " +
         JSON.stringify({
           replace: selected.id,
           for: ["player", "mara"],
@@ -79,10 +80,8 @@ try {
   );
   const held = (await api("GET", "/rooms/browser/operations/reply")).json().operation;
   assert.equal(held.input.message, '"No, keep it."');
-  await turn("retry", held.input.message, "[mara]: I hear you.", 200, {
-    replaceOfOperationId: held.id,
-    retryOfAttemptId: held.attemptId,
-  });
+  await api("GET", "/rooms/active");
+  await turn("fresh-send", held.input.message, '[mara]: {"words":"I hear you."}', 200);
   const choices = await api("GET", "/rooms/browser/offers");
   assert.equal(choices.statusCode, 200, choices.body);
   const [choice] = choices.json().offers;
@@ -97,7 +96,7 @@ try {
     ["offer", "accept"],
   );
   assert.equal(calls, 3);
-  await turn("later", '"Good afternoon."', "[mara]: Good afternoon.");
+  await turn("later", '"Good afternoon."', '[mara]: {"words":"Good afternoon."}');
   assert.ok(packet.includes('"state":"accepted"'));
 } finally {
   await host.stop();

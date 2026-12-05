@@ -1,6 +1,7 @@
 import type { VillageState } from "../models/world.js";
+import { residentTrip } from "./resident-trip.js";
 import type { NarrationReadset } from "../models/narration-model.js";
-import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
+import { sceneDraftSpeech, sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { npcNameKey } from "./npc-index.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
@@ -86,7 +87,7 @@ export function prepareNarrationNative(
       memoryRequire(command.type === "npc.admit", "invalid NPC command");
       if (!command.existingId) {
         memoryRequire(++newNpcCount <= 1, "a reply may introduce at most one new NPC");
-        if (readset.explicitNpcIntroduction && command.label && command.name)
+        if (readset.explicitNpcIntroduction && !readset.metNpcIds && command.label && command.name)
           memoryRequire(
             npcNameKey(command.label) !== npcNameKey(command.name),
             "an NPC's public role must differ from their private name",
@@ -101,6 +102,7 @@ export function prepareNarrationNative(
         intro = rawSegments[segment] as Record<string, unknown> | undefined;
       memoryRequire(
         intro?.kind === "narration" &&
+          !intro.narratorOnly &&
           typeof intro.text === "string" &&
           admissions.length < 4 &&
           !admissions.some((row) => row.localKey === command.localKey),
@@ -151,6 +153,28 @@ export function prepareNarrationNative(
         intro.text,
         fitted?.npc,
       );
+      if (command.firstContact) {
+        const composition = readset.source.composition;
+        memoryRequire(
+          readset.npcFirstContact &&
+            !command.existingId &&
+            composition &&
+            !crossings.length &&
+            arrival.zoneId === readset.source.scene.zoneId,
+          "first contact needs a new local NPC during ordinary speech",
+        );
+        const spoken = sceneDraftSpeech(readset.source.input, composition);
+        memoryRequire(
+          command.firstContact.every((n) => spoken[n - 1]) &&
+            new Set(command.firstContact).size === command.firstContact.length,
+          "first contact must cite distinct submitted speech",
+        );
+        const heard =
+          readset.npcFirstContact === 2
+            ? spoken.map((_, index) => index + 1).slice(Math.min(...command.firstContact) - 1)
+            : command.firstContact;
+        arrival.firstContact = { operationId: readset.source.operationId, composition, spoken: heard };
+      }
       memoryRequire(!actors.some((actor) => actor.id === arrival.npc.id), "NPC identity is already in this reply");
       memoryRequire(
         !rawSegments.slice(0, segment).some((value) => {
@@ -187,7 +211,8 @@ export function prepareNarrationNative(
   const accessBefore = new Map(
     narrationAccessScopes(
       state,
-      readset.source.actors.map((actor) => actor.id),
+      ["player", ...(readset.source.scene.contactGeneration?.actorIds ?? readset.source.scene.activeIds)],
+      scene.placeId,
     ).map((scope) => [scope.venueId, scope]),
   );
   const native: NarrationPublication["native"] = {
@@ -205,6 +230,8 @@ export function prepareNarrationNative(
       const header = readNarrationEffectHeader(raw, "command-" + index);
       const effect = { ...header, failure: excluded.get(header.id) };
       const proposed = asRecord(raw);
+      if (proposed.type === "venue.trip" || (proposed.type === "move.decide" && proposed.outingVenue))
+        delete effect.independent;
       if (
         proposed.type === "circumstance" &&
         effect.independent &&
@@ -231,7 +258,11 @@ export function prepareNarrationNative(
           command.type === "scene.end" && readset.playerNavigation === "conclude"
             ? reply.segments.length - 1
             : reply.segments.findIndex((line) => line.id === command.at);
-        memoryRequire(segment >= 0, "native command needs its actual supplied segment");
+        const at = reply.segments[segment];
+        memoryRequire(
+          at && !(at.kind === "narration" && at.narratorOnly),
+          "native command needs its actual supplied segment",
+        );
         if (command.type === "circumstance" && command.situation) {
           const damage = new Set(command.conditions?.flatMap((row) => row.roomKeeps ?? []));
           const required = [...new Set([...effect.requires, ...damage])];
@@ -407,7 +438,12 @@ export function prepareNarrationNative(
           text: arrival.source,
           witnesses: narrationWitnesses(sources),
           observedBy: narrationWitnesses(sources, ["sight"]),
-          admission: { npc: arrival.npc, zoneId: arrival.zoneId, segment: arrival.segment },
+          admission: {
+            npc: arrival.npc,
+            zoneId: arrival.zoneId,
+            segment: arrival.segment,
+            ...(arrival.firstContact ? { firstContact: arrival.firstContact } : {}),
+          },
         },
         sources,
         admission: arrival,
@@ -441,9 +477,57 @@ export function prepareNarrationNative(
         sceneEffect: { contactEndedIds: [] },
       };
     }
+    if (command.type === "venue.trip") {
+      memoryRequire(
+        command.actors.every((actorId) =>
+          readset.sceneSpeechActions?.some(
+            (choice) => choice.kind === "follow" && choice.actorId === actorId && choice.outingVenue === command.venue,
+          ),
+        ),
+        "each traveler must have been offered the destination",
+      );
+      const positions = narrationPositions(context, { index: row.segment, side: "after" });
+      const end = narrationPositions(context, { index: context.lines.length - 1, side: "after" });
+      memoryRequire(
+        reply.segments.slice(row.segment + 1).every((line) => line.kind === "narration") &&
+          command.actors.every((id) => positions[id] === positions.player && end[id] === positions.player),
+        "the group leaves at the end of its shared exchange",
+      );
+      return {
+        receipt: residentTrip(
+          candidate,
+          command,
+          scene.placeId,
+          positions.player,
+          readset.outingVenues,
+          narrationCommunication(context),
+          sources,
+          receiptId,
+          readset.sceneRevision,
+          at,
+          scene,
+        ),
+        sources,
+        sceneEffect: { contactEndedIds: [] },
+      };
+    }
+    if (command.type === "move.decide" && command.outingVenue && beat.kind === "narration")
+      memoryRequire(
+        beat.actors?.length === 1 && beat.actors[0] === command.who,
+        "the deciding Villager must perform the visible gesture",
+      );
     if (command.type === "move.decide")
       return {
-        receipt: applyNarrationMovementDecision(candidate, command, readset, context, sources, receiptId, row.segment),
+        receipt: applyNarrationMovementDecision(
+          candidate,
+          command,
+          readset,
+          context,
+          sources,
+          receiptId,
+          row.segment,
+          Object.values(native.receipts),
+        ),
         sources,
         sceneEffect: { contactEndedIds: [] },
       };

@@ -36,7 +36,6 @@ const world = coerceVillageState({
   seed: "founding-http",
   name: "Synthetic place",
   setting: "Shared converted rooms",
-  backgroundPace: "off",
   timeZone: "UTC",
   setupAt: now,
   foundedAt: now,
@@ -120,7 +119,7 @@ const model = {
     assert.equal(options.responseFormat?.type, "json_object");
     const wish = messages[0].content.includes("{wish:null}"),
       packet = JSON.parse(messages[1].content);
-    assert.equal(options.reasoningEffort, wish || packet.setup ? "none" : undefined);
+    assert(!Object.hasOwn(options, "reasoningEffort"));
     assert.equal(options.maxTokens, wish ? 1536 : 4096);
     const plan = wish ? undefined : keyedStarterReply(packet);
     const setup = {

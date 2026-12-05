@@ -1,4 +1,5 @@
 import { bindActivationService, createActivationBinding } from "../../adapters/engine/activation-scope.js";
+import type { VillageState } from "../../domain/models/world.js";
 import type { createReturnCatchup } from "./return-catchup-service.js";
 
 type Service = ReturnType<typeof createReturnCatchup>;
@@ -17,6 +18,9 @@ export function checkingReturnCatchup(): boolean {
 }
 export function settlingReturnScene(): boolean {
   return binding.maybe()?.settlingScene() ?? false;
+}
+export function returnDepartureRecovery(state: VillageState) {
+  return binding.get().departureRecovery?.(state);
 }
 export function advanceReturnCatchup() {
   return binding.get().advance();

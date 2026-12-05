@@ -36,6 +36,8 @@ import {
   agendaCoverage,
   agendaReadyOn,
   hasUnfilledAgendaDate,
+  legacyWeeklyAgendaOwnsResident,
+  matchesWeeklyAgendaResident as sameResident,
   maxActivityMinutes,
   minActivityMinutes,
   applyWeeklyAgenda,
@@ -576,14 +578,7 @@ export function createWeeklyAgenda(ports: {
       if (resident.agenda?.personalizationPending) continue;
       const id = resident.characterId;
       const subjectId = resident.incarnation;
-      if (
-        old?.seed === state.seed &&
-        ["queued", "running", "paused", "failed", "interrupted"].includes(old.status) &&
-        (old.input as Input).start <= endKey &&
-        startKey <= (old.input as Input).end &&
-        (old.input as Input).residents?.some((row) => sameResident(resident, row))
-      )
-        continue;
+      if (legacyWeeklyAgendaOwnsResident(old, resident, state.seed, startKey, endKey)) continue;
       const manual = await ports.job("agenda", id);
       if (manual?.seed === state.seed && ["queued", "running"].includes(manual.status)) continue;
       if (
@@ -623,12 +618,6 @@ export function createWeeklyAgenda(ports: {
     }
   }
 
-  const sameResident = (resident: VillageState["villagers"][number], plan: Input["residents"][number]) =>
-    resident.characterId === plan.id &&
-    resident.incarnation === plan.incarnation &&
-    resident.agendaGeneration === plan.generation &&
-    resident.agenda?.generatedAt === plan.generatedAt &&
-    !resident.agenda.personalizationPending;
   const guards: Pick<Handler, "valid" | "refreshRetryInput"> = {
     async refreshRetryInput(input: Input, readState) {
       if (input.coverage) {
@@ -668,7 +657,6 @@ export function createWeeklyAgenda(ports: {
             ),
           ));
       return (
-        (coverage || input.weekActionId !== undefined || state.backgroundPace !== "off") &&
         !calendarReplay(state, now) &&
         (today < input.start ||
           (coverage && today <= input.end) ||
@@ -859,7 +847,6 @@ export function createWeeklyAgenda(ports: {
         checkpointId: step,
         usagePurpose: "background",
         temperature: null,
-        ...(firstWeek(step) ? { reasoningEffort: "none" as const } : {}),
       });
       return readWeek(completion, input, maxTokens, step);
     },

@@ -63,6 +63,14 @@ export const supportProblems = {
     reason: "The required context exceeded the available space.",
   },
   WORK_PREPARATION_FAILED: { stage: "Prepare background work" },
+  CATCHUP_CHECKPOINT_UNMATCHED: {
+    stage: "Recover saved departure",
+    reason: "No checkpoint matches the saved catch-up work.",
+  },
+  CATCHUP_DEPARTURE_RECOVERY_FAILED: {
+    stage: "Recover saved departure",
+    reason: "Villages couldn’t restore the saved departure.",
+  },
   WORLD_ACTION_BLOCKED: {
     stage: "Check current Village state",
     reason: "The current Village state blocks this action.",

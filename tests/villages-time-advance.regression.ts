@@ -37,7 +37,6 @@ const start = Date.parse("2026-10-24T12:00:00Z");
 async function fixture() {
   const state = socialWorldFixture();
   state.simulatedThrough = new Date(start).toISOString();
-  state.backgroundPace = "off";
   for (const resident of state.villagers) {
     resident.agenda = unwrittenVillageAgenda(new Date(start));
     resident.agenda.personalizationPending = false;

@@ -50,7 +50,14 @@ const base = {
 };
 export const nativeCommand = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("circumstance"), ...narrationCircumstanceFields }).strict(),
-  z.object({ ...base, type: z.literal("npc.admit"), ...npcAdmissionFields }).strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal("npc.admit"),
+      ...npcAdmissionFields,
+      firstContact: z.array(z.number().int().positive()).min(1).max(1024).optional(),
+    })
+    .strict(),
   z.object({ ...base, type: z.literal("npc.introduce"), who: id, name: z.string().trim().min(1).max(100) }).strict(),
   z.object({ ...base, type: z.literal("contact.end"), who: id }).strict(),
   z.object({ ...base, type: z.literal("scene.end") }).strict(),
@@ -60,9 +67,22 @@ export const nativeCommand = z.discriminatedUnion("type", [
       ...base,
       type: z.literal("move.decide"),
       who: id,
+      outingVenue: id.optional(),
       to: id.optional(),
       agrees: z.boolean(),
       trespass: z.literal(true).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal("venue.trip"),
+      venue: id,
+      actors: z
+        .array(id)
+        .min(2)
+        .max(4)
+        .refine((rows) => new Set(rows).size === rows.length && !rows.includes("player")),
     })
     .strict(),
   z.object({ ...base, type: z.literal("depart"), who: id.refine((value) => value !== "player") }).strict(),
@@ -164,7 +184,7 @@ export const NARRATION_NATIVE =
   'place.discover {existingId} or {place:{name,description,form?,report?,controllers?,zones?,people?:[{ref,existingId,role}]}} discovers existing infrastructure using established people only. appointment {by,when:{dayOffset}|{weekday,afterToday?}|{date:"YYYY-MM-DD"},minute?} uses current spoken agreement and the supplied calendar.';
 
 export const NARRATION_ACCESS_COMMANDS =
-  'Access commands use supplied venue and zone IDs. For a visit invitation to the player, use the supplied [grant-entry N] line. Use access.decide {by,venue,zone,decision:{outcome:"standing|refuse|dismiss|ban-zone|ban-venue",visitor,accompanies?} or {outcome:"access-management",management:exact native action fields without operationId, expectedRevision, zoneId or sceneId}}. For a visitor other than the player, access.decide also accepts invite-now, invite-later and invite-outside-hours. Use permission.revoke {by,visitor,venue,zone} to withdraw standing permission. Put the deciding words on a [!resident-id] line. Only accompaniment is an allowed access condition.';
+  'Access commands use supplied venue and zone IDs. Use access.decide {by,venue,zone,decision:{outcome:"standing|refuse|dismiss|ban-zone|ban-venue",visitor,accompanies?} or {outcome:"access-management",management:exact native action fields without operationId, expectedRevision, zoneId or sceneId}}. For a visitor other than the player, access.decide also accepts invite-now, invite-later and invite-outside-hours. Use permission.revoke {by,visitor,venue,zone} to withdraw standing permission. Put the deciding words on a [!resident-id] line. Only accompaniment is an allowed access condition.';
 export const NARRATION_HOUSING_COMMANDS =
   "Housing commands: residence.request {by,venue}; residence.decide {by,person,venue,approved}. Cite the request or current resident decision about its exact terms. The player decides through Housing Requests.";
 

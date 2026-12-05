@@ -306,10 +306,6 @@
     },
     {
       "method": "post",
-      "path": "/rooms/retry"
-    },
-    {
-      "method": "post",
       "path": "/rooms/leave"
     },
     {
@@ -604,10 +600,6 @@
     {
       "method": "post",
       "path": "/repair/checkpoints"
-    },
-    {
-      "method": "post",
-      "path": "/repair/catchup/departure"
     },
     {
       "method": "post",

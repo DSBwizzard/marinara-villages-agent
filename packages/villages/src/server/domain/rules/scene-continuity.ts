@@ -3,6 +3,8 @@ import type { VillageState, VillageVenue } from "../models/world.js";
 import { capturePlaceContext } from "./places.js";
 import { requireSceneZoneId, sceneLayoutVenue } from "./scene-layout.js";
 import { contactNeighbors, contactPosition } from "./venue-contact.js";
+import type { ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { scheduledPublicHours } from "./venue-access.js";
 import { venueZones } from "./venue-zones.js";
 import { immutableMemoryValue, memoryHash } from "./memory-integrity.js";
 import { continuityActor } from "./continuity-actors.js";
@@ -14,11 +16,17 @@ export function sceneLocationContext(
   actorIds: readonly string[],
   activities: readonly { actorId: string; doing: string }[] = [],
   authority?: VillageState,
+  requestTime?: ZonedDate,
 ) {
   const current = sceneLayoutVenue(venue, scene);
   const zones = venueZones(current);
   const origin = requireSceneZoneId(scene);
   const adjacent = contactNeighbors(venue, origin, scene);
+  const visitorHours = zones.flatMap((zone) => {
+    if (!requestTime || (zone.id !== origin && !adjacent.includes(zone.id))) return [];
+    const hours = scheduledPublicHours(current, zone, requestTime);
+    return hours ? [{ zone: zone.name, ...hours }] : [];
+  });
   const knownZone = (id: string) => {
     const zone = zones.find((row) => row.id === id);
     return zone && (id === origin || zone.seen) ? { id: zone.id, name: zone.name, kind: zone.kind } : undefined;
@@ -35,7 +43,9 @@ export function sceneLocationContext(
       : undefined;
   return {
     venue: scene.placeName,
+
     player: { zone: knownZone(origin) ?? { id: origin } },
+    ...(visitorHours.length ? { publicVisitingHours: visitorHours } : {}),
     residents: [...new Set(actorIds)]
       .filter((id) => !scene.departedIds?.includes(id))
       .map((characterId) => {
@@ -67,6 +77,11 @@ export function sceneLocationContext(
               : adjacent.includes(position)
                 ? "adjacent Zone, apart from player"
                 : "offstage, apart from player",
+          ...(scene.arrival?.outing?.party[characterId]?.incarnation &&
+          scene.arrival.outing.party[characterId].incarnation ===
+            scene.continuity?.facts.villagers.find((row) => row.characterId === characterId)?.incarnation
+            ? { arrivedWithPlayer: { from: scene.arrival.outing.from, at: scene.startedAt } }
+            : {}),
           ...(knownZone(position) ? { zone: knownZone(position) } : {}),
           ...(traveler && priorIdentity?.incarnation === traveler.incarnation
             ? { arrivedWithPlayerFrom: arrivedFrom }

@@ -1,4 +1,4 @@
-// Test cases: npc-admission/identity, npc-admission/references, npc-admission/existing, npc-admission/fences, npc-admission/native, npc-admission/returning, npc-admission/late-arrival, npc-admission/authority, npc-admission/moving-arrival, npc-admission/unused-context, npc-admission/name, npc-admission/improvised, npc-admission/compact, npc-admission/passerby, npc-admission/improvised-limit, npc-admission/improvised-collision, npc-admission/premature-action, npc-admission/directory, npc-admission/overview-eligibility, npc-admission/ordinary-references, npc-admission/tagged-turn
+// Test cases: npc-admission/desire-memory, npc-admission/identity, npc-admission/references, npc-admission/existing, npc-admission/fences, npc-admission/native, npc-admission/returning, npc-admission/late-arrival, npc-admission/authority, npc-admission/moving-arrival, npc-admission/unused-context, npc-admission/name, npc-admission/improvised, npc-admission/compact, npc-admission/passerby, npc-admission/improvised-limit, npc-admission/improvised-collision, npc-admission/premature-action, npc-admission/directory, npc-admission/overview-eligibility, npc-admission/ordinary-references, npc-admission/tagged-turn, npc-admission/first-contact-validation
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -19,6 +19,15 @@ import {
 } from "../packages/villages/src/server/domain/rules/narration-context.js";
 import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
 import { applyAcceptedSceneDelta } from "../packages/villages/src/server/domain/rules/scene-delta.js";
+import {
+  continuityMemoryLibrary,
+  continuityWishes,
+} from "../packages/villages/src/server/domain/rules/continuity-library.js";
+import {
+  narrationSceneNotices,
+  visibleSceneNotices,
+} from "../packages/villages/src/server/domain/rules/narration-notices.js";
+import { worldRepairRecords } from "../packages/villages/src/server/domain/rules/repair-records.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import {
   continuityViews,
@@ -33,11 +42,12 @@ import {
 } from "../packages/villages/src/server/adapters/storage/continuity-pages.js";
 import { readAcceptedEpisode } from "../packages/villages/src/server/domain/decoding/episode-codec.js";
 import { initializeVenueAccess } from "../packages/villages/src/server/domain/rules/venue-access.js";
+import { npcEncounterIndex, readNpcPeople } from "../packages/villages/src/server/domain/rules/npc-encounters.js";
 import {
-  npcEncounterIndex,
-  readNpcPeople,
-  savedNpcNameReveal,
-} from "../packages/villages/src/server/domain/rules/npc-encounters.js";
+  repairableSceneLines,
+  repairSceneLine,
+  sceneLineCorrections,
+} from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
 import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
 import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
 const at = "2026-11-10T08:00:00.000Z";
@@ -228,6 +238,20 @@ await runCase("npc-admission/tagged-turn", () => {
     };
     assert(captured.npcCandidates.some((row) => row.npc.id === id && row.met));
     const entrance = { ...captured, groundedEntrance: true as const };
+    const modern = {
+      ...entrance,
+      normalizedSceneHeaders: 2 as const,
+      orderedSceneBeats: 2 as const,
+      decisionBeats: true as const,
+    };
+    const arrival = "[return " + id + "]: The host comes through the door.\n";
+    const words = ' [whisper player]: {"words":"Good morning."}';
+    const reference = decodeTaggedSceneReply(arrival + "[" + f.existing.name + "]" + words, modern);
+    assert(reference.value, reference.issue);
+    for (const spelling of ["name=" + f.existing.name, "id=" + id]) {
+      assert.deepEqual(decodeTaggedSceneReply(arrival + "[" + spelling + "]" + words, modern), reference);
+      assert.equal(decodeTaggedSceneReply("[" + spelling + "]" + words, modern).value, null);
+    }
     assert.equal(decodeTaggedSceneReply(`[return ${id}]: Someone calls to [npc:private].`, entrance).value, null);
     assert.deepEqual(
       (
@@ -357,6 +381,114 @@ await runCase("npc-admission/tagged-turn", () => {
     "Visible Seller steps away. Another Seller steps away.",
   );
 });
+await runCase("npc-admission/desire-memory", () => {
+  const f = fixture();
+  const raw = rawArrival();
+  const spoken = "I could use some company.";
+  const privateText = "The pin reminds me of my sister.";
+  raw.segments[1].text = spoken;
+  raw.keep = [
+    { id: "private", for: ["new:visitor"], owner: "new:visitor", class: "desire", text: privateText, source: ["self"] },
+    {
+      id: "shared",
+      current: false,
+      for: ["new:visitor", "player"],
+      owner: "new:visitor",
+      class: "desire",
+      text: "I plan to guard the pin.",
+      source: [{ segment: "hello" }],
+    },
+  ];
+  const result = acceptNarration(f.state, f.publication(raw), "npc-desire", at);
+  assert(!result.held, JSON.stringify(result.rejected));
+  const episode = result.episode!;
+  const npc = episode.commandReceipts[0].targetId;
+  const actor = continuityActor(f.state, npc)!;
+  const player = continuityActor(f.state, "player")!;
+  const own = continuityViews(f.state.continuity, actor, at, new Set());
+  const shared = continuityViews(f.state.continuity, player, at, new Set());
+  assert(own.some(({ version }) => version.class === "motivation" && version.text === privateText));
+  assert(shared.some(({ version }) => version.class === "experience" && version.text === spoken));
+  assert(!JSON.stringify(shared).includes("guard the pin") && !JSON.stringify(shared).includes(privateText));
+  assert.deepEqual(continuityWishes(f.state, npc, true, at), []);
+  assert.deepEqual(continuityWishes(f.state, npc, false, at), []);
+  assert(continuityMemoryLibrary(f.state, {}, at).entries.some((row) => row.text === spoken));
+  const notices = narrationSceneNotices(f.state, episode);
+  assert(notices.some((row) => row.kind === "memory"));
+  assert(notices.every((row) => !row.wishUpdate));
+  const saved = shared.find(({ version }) => version.text === spoken)!;
+  const oldNotice = {
+    id: "notice:" + memoryHash(["wish", saved.version.id]),
+    kind: "wish" as const,
+    text: "Wish shared",
+    wishUpdate: { actorId: npc, wishId: saved.id, state: "revealed" as const },
+  };
+  assert.deepEqual(visibleSceneNotices(f.state, [oldNotice]), []);
+  const records = worldRepairRecords(f.state, true, npc, at);
+  assert(!records.some((row) => row.title === "Add Wish"));
+  assert(records.some((row) => row.title === privateText && !row.actions.some(({ id }) => id === "fulfill")));
+  applyAcceptedSceneDelta(f.scene, episode);
+  const recall = narrationContinuityContext(
+    f.state,
+    zoneEventScene(f.scene, f.venue),
+    f.venue,
+    "read-again",
+    "How is the pin?",
+    at,
+  );
+  assert(recall.parts.some(({ block }) => block.text.includes(privateText)));
+
+  const privateRoot = own.find(({ version }) => version.text === privateText)!.id;
+  const reclassify = {
+    segments: [{ id: "line", kind: "dialogue", speakerId: npc, text: "It is an old pin." }],
+    keep: [
+      { id: "reclassify", replace: privateRoot, for: [npc], class: "perspective", text: privateText, source: ["self"] },
+    ],
+  };
+  const revised = acceptNarration(
+    f.state,
+    f.publication(reclassify, "How is the pin?", "reclassify"),
+    "owner-revised",
+    at,
+  );
+  assert(!revised.held && !revised.rejected.length, JSON.stringify(revised.rejected));
+  assert(
+    continuityViews(f.state.continuity, actor, at, new Set()).some(
+      (v) => v.id === privateRoot && v.version.class === "motivation",
+    ),
+  );
+  const disclose = {
+    segments: [{ id: "line", kind: "dialogue", speakerId: npc, text: "It was good seeing you." }],
+    keep: [{ id: "learn", replace: privateRoot, for: ["player"], class: "information", source: [{ segment: "line" }] }],
+  };
+  const update = acceptNarration(f.state, f.publication(disclose, "How is the pin?", "share-later"), "later", at);
+  assert(!update.held && !update.rejected.length, JSON.stringify(update.rejected));
+  const heard = continuityViews(f.state.continuity, player, at, new Set()).find((v) => v.id === privateRoot)!;
+  assert(heard && heard.version.class === "experience" && heard.version.text === "It was good seeing you.");
+  assert(!heard.current && !heard.version.closed && !heard.version.about.length);
+
+  // A previously saved shared desire can carry an inference that its public source did not support.
+  const prior = f.state.continuity.versions.find((v) => v.id === saved.version.id)!;
+  prior.class = "desire";
+  prior.text = "An unsupported conclusion about a stolen brooch.";
+  const historical = narrationContinuityContext(
+    f.state,
+    zoneEventScene(f.scene, f.venue),
+    f.venue,
+    "older",
+    "brooch",
+    at,
+  );
+  assert(!JSON.stringify(historical.parts).includes(prior.text));
+  assert(historical.parts.some(({ block }) => block.text.includes(spoken)));
+  assert(
+    continuityMemoryLibrary(f.state, {}, at).entries.some((row) => row.kind === "experience" && row.text === spoken),
+  );
+  assert.deepEqual(visibleSceneNotices(f.state, [oldNotice]), []);
+  const witnessRepair = worldRepairRecords(f.state, true, "player", at).find((row) => row.title === spoken)!;
+  assert(witnessRepair && !witnessRepair.actions.some(({ id }) => id === "teach" || id === "fulfill"));
+});
+
 await runCase("npc-admission/native", () => {
   const f = fixture(),
     raw = rawArrival(),
@@ -940,10 +1072,7 @@ await runCase("npc-admission/name", () => {
   const earlier = acceptNarration(saved.state, saved.publication(savedReply), "earlier-name", at).episode!;
   const savedNpc = saved.state.worldPlaces.npcs[earlier.commandReceipts[0].targetId];
   assert.equal(savedNpc.label, "Mara");
-  assert.deepEqual(savedNpcNameReveal(saved.state, savedNpc), {
-    sceneId: earlier.sceneId,
-    lineId: earlier.segments[1].id,
-  });
+  assert.equal(npcEncounterIndex(saved.state).get(savedNpc.id)?.name, savedNpc.name);
   assert.equal(earlier.segments[1].name, "Mara", "recovering the public name leaves the saved line intact");
 
   const meeting = fixture();
@@ -992,10 +1121,7 @@ await runCase("npc-admission/name", () => {
 
   const savedQuote = reply('"Rasha Dunmore." She taps the glass.', "saved-quote", false);
   assert.equal(savedQuote.segments[0].name, "Mara");
-  assert.deepEqual(savedNpcNameReveal(meeting.state, meeting.state.worldPlaces.npcs[npc.id]), {
-    sceneId: savedQuote.sceneId,
-    lineId: savedQuote.segments[0].id,
-  });
+  assert.equal(npcEncounterIndex(meeting.state).get(npc.id)?.name, npc.name);
 
   const nameReadset = {
     ...strictProse,
@@ -1423,6 +1549,60 @@ await runCase("npc-admission/directory", () => {
 });
 
 await runCase("npc-admission/overview-eligibility", () => {
+  for (const crossing of [false, true]) {
+    const f = fixture();
+    if (crossing) {
+      f.scene.zoneId = "exterior";
+      f.scene.sceneAttendance!.occupants.push({
+        characterId: f.existing.id,
+        name: "Server",
+        doing: "Working",
+        zoneId: "parlor",
+      });
+    }
+    const readset = {
+      ...f.publication({}).readset,
+      metNpcIds: [],
+      decisionBeats: true as const,
+      authoritativeSceneBeats: true as const,
+      normalizedSceneHeaders: 2 as const,
+      explicitSceneEvidence: true as const,
+      taggedSceneReply: true as const,
+      explicitNpcIntroduction: true as const,
+      groundedEntrance: true as const,
+      sceneResidentMovement: true as const,
+      sceneArrivals: [f.existing.id],
+      npcSpeakerNames: {},
+    };
+    const words = "The server steps in and sets down a tray.";
+    const text = crossing
+      ? "[enter 1]: " + words
+      : "[command]: " +
+        JSON.stringify({ type: "npc.admit", localKey: "new:server", name: "Lina", label: "Server", line: words });
+    const decoded = decodeTaggedSceneReply(text, readset);
+    assert(decoded.value, JSON.stringify(decoded));
+    const result = acceptNarration(
+      f.state,
+      { raw: decoded.value, readset, responseDigest: memoryHash(text) },
+      "silent-arrival",
+      at,
+    );
+    assert(!result.held, JSON.stringify(result.rejected));
+    const episode = readAcceptedEpisode(result.episode!, f.state.seed);
+    assert.equal(episode.commandReceipts.length, 1);
+    assert.equal(episode.commandReceipts[0].kind, crossing ? "movement" : "npc");
+    assert.equal(episode.segments[0].performedBy, undefined);
+    assert.equal(npcEncounterIndex(f.state).size, 1);
+    assert.deepEqual(
+      repairableSceneLines(f.state, f.scene.id, [episode]).map(({ line }) => line.content),
+      [words],
+    );
+    const correction = "Only the empty tray was there.";
+    repairSceneLine(f.state, episode.id + ":" + episode.segments[0].id, correction, "correct-arrival", at);
+    assert.equal(npcEncounterIndex(f.state).size, 0);
+    assert.equal(sceneLineCorrections(f.state, f.scene.id).get(episode.segments[0].id), correction);
+    assert.equal(f.state.episodes.records.at(-1)!.segments[0].content, words);
+  }
   const f = fixture(),
     raw = improvisedArrival();
   raw.segments.pop();
@@ -1448,4 +1628,28 @@ await runCase("npc-admission/overview-eligibility", () => {
   );
   assert.equal(npcEncounterIndex(f.state).size, 0, "protected encounters cannot unlock authored profiles");
   assert.equal(readNpcPeople(f.state, { scope: villageWorldScope(f.state), query: "Tomas" }).items.length, 0);
+});
+
+await runCase("npc-admission/first-contact-validation", () => {
+  for (const [scope, numbers] of [
+    ["ordinary", [2]],
+    ["ordinary", [1, 1]],
+    ["late", [1]],
+    ["existing", [1]],
+  ] as const) {
+    const f = fixture();
+    const raw = rawArrival();
+    if (scope !== "existing") {
+      delete raw.commands[0].existingId;
+      Object.assign(raw.commands[0], { name: "Vera", label: "Vendor", characterization: "A seller." });
+    }
+    raw.commands[0].firstContact = numbers;
+    const input = '"Hello." I hope nobody knows.';
+    const pub = f.publication(raw, input, "invalid-first-contact");
+    Object.assign(pub.readset, { taggedSceneReply: true, ...(scope === "late" ? {} : { npcFirstContact: true }) });
+    pub.readset.source.composition = [{ kind: "say", end: input.length }];
+    const before = memoryHash(f.state);
+    assert(acceptNarration(f.state, pub, "rejected-first-contact", at).held, scope);
+    assert.equal(memoryHash(f.state), before);
+  }
 });

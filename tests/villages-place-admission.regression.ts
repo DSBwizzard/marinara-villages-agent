@@ -170,7 +170,11 @@ const full = await packagedSceneServer({
     for (const id of ["one", "two"]) {
       const place = establishPlace(
         world,
-        { name: id, description: "An existing garden." },
+        {
+          name: id,
+          description: "An existing garden.",
+          zones: [{ id: "path", name: "Garden path", kind: "public", description: "A gravel path." }],
+        },
         id,
         "map",
         "witnessed",

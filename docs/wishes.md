@@ -1,6 +1,6 @@
 # Social Wishes
 
-Wishes are retained personal desires that create opportunities for play. Ordinary wants qualify when the character and circumstances make them meaningful. Traits, hypothetical preferences and player suggestions alone need not become Wishes.
+Villagers can have Wishes. Supporting NPCs remember their own desires as motives. Other people can remember what an NPC said or did. An NPC can help fulfill a Wish owned by a Villager. Ordinary wants qualify when the character and circumstances make them meaningful. Traits, hypothetical preferences and player suggestions alone need not become Wishes.
 
 ## One retained meaning
 

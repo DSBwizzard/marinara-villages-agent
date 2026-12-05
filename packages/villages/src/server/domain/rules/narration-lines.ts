@@ -10,6 +10,7 @@ import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import type { ContactMove } from "./venue-contact.js";
 import { routeZoneEvents } from "./zone-events.js";
 import {
+  unfamiliarNpcLabel,
   fenceIntroductionWitnesses,
   npcNameInText,
   playerHeardNpcSpeech,
@@ -33,7 +34,9 @@ export function narrationLines(
   npcIdentity?: (id: string) => Pick<NpcIdentity, "name" | "label"> | undefined,
   nameFormat: Pick<
     NarrationReadset,
+    | "orderedSceneBeats"
     | "taggedSceneReply"
+    | "metNpcIds"
     | "npcSpeakerNames"
     | "explicitNpcIntroduction"
     | "explicitSceneEvidence"
@@ -46,7 +49,14 @@ export function narrationLines(
   const ids = reply.segments.map((row) => narrationLineId(episodeId, row.id));
   const lines: VenueReplyLine[] = reply.segments.map((row) =>
     row.kind === "narration"
-      ? { kind: "narration", speakerId: "__venue_scene__", content: row.text, heardBy: [], staging: row.staging }
+      ? {
+          kind: "narration",
+          speakerId: "__venue_scene__",
+          content: row.text,
+          heardBy: [],
+          staging: row.staging,
+          ...(row.narratorOnly ? { narratorOnly: true as const } : {}),
+        }
       : {
           kind: row.delivery === "whisper" ? "whisper" : row.presentation === "aside" ? "side" : "dialogue",
           speakerId: row.speakerId,
@@ -65,6 +75,7 @@ export function narrationLines(
     moves,
     playerMoves,
     nameFormat.explicitSceneEvidence,
+    nameFormat.orderedSceneBeats,
   );
   if (scene.pendingNpcAdmissions?.length) fenceIntroductionWitnesses(lines, scene.pendingNpcAdmissions);
   if (settleSceneSpriteCues(lines, presentation, episodeId)) onExpressionRejected?.();
@@ -76,6 +87,7 @@ export function narrationLines(
       ]),
     ).values(),
   ];
+  const met = nameFormat.metNpcIds && new Set(nameFormat.metNpcIds);
   const publicNames = new Map<string, string>();
   const nameReveals = new Map<number, string>();
   const newlyHeard = new Set(scene.pendingNpcAdmissions?.map(({ npc }) => npc.id));
@@ -116,9 +128,19 @@ export function narrationLines(
       const npc = row.kind === "dialogue" ? npcIdentity?.(line.speakerId) : undefined;
       const firstAtAdmission =
         npc && !line.contactHidden && line.heardBy.includes("player") && newlyHeard.delete(line.speakerId);
-      if (nameFormat.explicitNpcIntroduction && row.kind === "dialogue" && row.introduceName)
+      if (met) {
+        for (const arrival of scene.pendingNpcAdmissions ?? [])
+          if (arrival.segment === index && !line.contactHidden && line.heardBy.includes("player"))
+            met.add(arrival.npc.id);
+        if (line.kind === "narration" && !line.contactHidden && line.heardBy.includes("player"))
+          for (const move of moves)
+            if (move.segment === index && line.physicalIdsAfter?.includes(move.characterId)) met.add(move.characterId);
+        if (npc && !line.viaDoorway && playerHeardNpcSpeech(line)) met.add(line.speakerId);
+      }
+      if (!met && nameFormat.explicitNpcIntroduction && row.kind === "dialogue" && row.introduceName)
         memoryRequire(npc && playerHeardNpcSpeech(line), "the player did not hear the NPC introduction");
       if (
+        !met &&
         npc &&
         row.kind === "dialogue" &&
         npc.label !== npc.name &&
@@ -141,8 +163,12 @@ export function narrationLines(
         ...line,
         ...(agendaDetail ? { agendaDetail } : {}),
         id: ids[index],
+        ...(row.readingBeat && nameFormat.orderedSceneBeats
+          ? { readingBeat: memoryHash([episodeId, "reading", row.readingBeat]).slice(0, 32) }
+          : {}),
         role: "assistant",
         name:
+          (met && npc ? (met.has(line.speakerId) ? npc.name : unfamiliarNpcLabel(npc)) : undefined) ??
           publicNames.get(line.speakerId) ??
           (npc && npc.label === npc.name ? npc.label : undefined) ??
           person?.name ??

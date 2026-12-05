@@ -21,8 +21,10 @@ import {
   banSchema,
 } from "./venue-access.js";
 
+import { canOfferPlayerVisit } from "./scene-visit-speech.js";
+
 /** Native authority only; remote descriptions, people and positions never enter this packet. */
-export function narrationAccessScopes(state: VillageState, actors: string[]) {
+export function narrationAccessScopes(state: VillageState, actors: string[], workVenueId?: string) {
   return [
     ...state.venues,
     ...Object.values(state.worldPlaces.places)
@@ -54,7 +56,19 @@ export function narrationAccessScopes(state: VillageState, actors: string[]) {
         const workOffers = (venue.access!.workOffers ?? [])
           .filter((row) => row.requiredIds.includes(actorId))
           .map(({ previous: _previous, ...row }) => row);
-        if (!venueManager && !zones.length && !permissions.length && !work.length && !workOffers.length) return [];
+        const canProposeOwnWork =
+          venue.id === workVenueId &&
+          state.venues.includes(venue) &&
+          state.villagers.some((row) => row.characterId === actorId);
+        if (
+          !canProposeOwnWork &&
+          !venueManager &&
+          !zones.length &&
+          !permissions.length &&
+          !work.length &&
+          !workOffers.length
+        )
+          return [];
         return [
           {
             actorId,
@@ -383,6 +397,14 @@ export function applyNarrationAccess(
   } else if (decision.type === "permission.grant" || decision.outcome !== "access-management") {
     const outcome = decision.type === "permission.grant" ? "standing" : decision.outcome;
     memoryRequire(decision.zone || outcome === "ban-venue", "access decision needs its exact Zone");
+    if (
+      decision.visitor === "player" &&
+      (outcome === "invite-now" || outcome === "invite-later" || outcome === "invite-outside-hours")
+    )
+      memoryRequire(
+        decision.zone && canOfferPlayerVisit(venue, decision.zone),
+        "the invitation must be usable on this visit",
+      );
     const meaning =
       outcome === "refuse" || outcome === "dismiss"
         ? {

@@ -465,12 +465,12 @@ await runCase("resident-planning/live-perception", async () => {
   });
   const result = await f.service.handler.generate(input);
   assert.equal(f.calls.length, 1);
-  const paused = structuredClone(f.state);
-  paused.backgroundPace = "off";
-  assert.equal(f.service.handler.valid(paused, input), false);
-  f.service.handler.apply(paused, input, result, { retrying: false });
-  assert(!paused.processedActionIds.includes(input.context.narration.opportunity.id));
-  assert.equal(perceptionPrompt(paused, ["mara", "leo"]).length, 2);
+  const changedSetting = structuredClone(f.state);
+  changedSetting.setting = "A changed Village setting";
+  assert.equal(f.service.handler.valid(changedSetting, input), false);
+  f.service.handler.apply(changedSetting, input, result, { retrying: false });
+  assert(!changedSetting.processedActionIds.includes(input.context.narration.opportunity.id));
+  assert.equal(perceptionPrompt(changedSetting, ["mara", "leo"]).length, 2);
   f.service.handler.apply(f.state, input, result, { retrying: false });
   assert.equal(continuityRelationships(f.state, f.at)[0].scores[0].answer, line);
   assert.equal(perceptionPrompt(f.state, ["mara", "leo"]).length, 0);

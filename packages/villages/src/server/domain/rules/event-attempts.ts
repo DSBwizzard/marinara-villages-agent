@@ -19,7 +19,7 @@ export function nextEventAttemptAt(state: VillageState, now: Date): number | nul
   const batch = state.returnCatchup?.batch;
   const date = activityDate(state, now);
   const ledger = state.eventAttempts ?? emptyEventAttempts();
-  if (!policy.reviews || !state.setupAt || (batch && !["completed", "cancelled"].includes(batch.status))) return null;
+  if (!state.setupAt || (batch && !["completed", "cancelled"].includes(batch.status))) return null;
   if (date < ledger.highWaterDate) return null;
   const last = Date.parse(ledger.lastAttemptAt);
   let next = Number.isFinite(last) ? last + policy.intervalMs : now.getTime();
@@ -41,7 +41,6 @@ export function eventAttemptAvailable(state: VillageState, date: string, now: nu
       batch.id === batchId &&
       batch.status === "running" &&
       batch.budgetDate === date &&
-      state.backgroundPace !== "off" &&
       (batch.dailyReviewLimit ?? planningAllowance(state.backgroundPace, state.seed, date)) >
         ledger.attempts.filter((row) => row.date === date).length &&
       batch.opportunityLimit > ledger.attempts.filter((row) => row.batchId === batchId).length

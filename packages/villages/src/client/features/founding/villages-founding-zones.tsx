@@ -89,8 +89,9 @@ export function FoundingConnections({
   const [editing, setEditing] = useState(false);
   const editingLayout = (editing || layoutOnly) && !readOnly;
   const zones = foundingLayoutZones(venue);
+  const canRemove = zones.length > 2 && !!selectedZoneId && selectedZoneId !== "exterior";
   const remove = () => {
-    if (!selectedZoneId || selectedZoneId === "exterior") return;
+    if (!canRemove || !selectedZoneId) return;
     onPatch(removeFoundingZone(venue, selectedZoneId));
     onSelect?.("exterior");
   };
@@ -140,11 +141,7 @@ export function FoundingConnections({
                 <button type="button" disabled={busy || zones.length >= 7} onClick={() => onAdd?.(false)}>
                   Add Zone
                 </button>
-                <button
-                  type="button"
-                  disabled={busy || !selectedZoneId || selectedZoneId === "exterior"}
-                  onClick={remove}
-                >
+                <button type="button" disabled={busy || !canRemove} onClick={remove}>
                   Remove Zone
                 </button>
               </>

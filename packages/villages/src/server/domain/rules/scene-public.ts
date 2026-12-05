@@ -1,4 +1,6 @@
 import { readPlayerIdentity } from "./village-projections.js";
+import { playerOuting, outingPresence } from "./venue-outing.js";
+import type { VillageState } from "../models/world.js";
 import { contactPosition } from "./venue-contact.js";
 import type { VenueRecordEvent, VenueScene, VenueSubmission } from "../models/scene-model.js";
 import { asRecord, asTrimmedString } from "./coerce.js";
@@ -64,11 +66,12 @@ export function sceneTurnPublished(value: unknown) {
 export function sceneTurnNotices(turn?: VenueSubmission): VenueRecordEvent[] {
   return turn?.acceptance.status === "applied" ? (turn.recordEvents ?? []) : [];
 }
-export function sceneTravelOffer(scene: VenueScene) {
-  if (scene.status !== "active") return undefined;
-  return scene.submissions
-    .findLast((turn) => sceneTurnNotices(turn).some((event) => event.travel))
-    ?.recordEvents?.findLast((event) => event.travel);
+export function sceneTravelOffers(scene: VenueScene) {
+  if (scene.status !== "active") return [];
+  const latest = scene.submissions.findLast((turn) => sceneTurnNotices(turn).some((event) => event.travel));
+  return sceneTurnNotices(latest)
+    .filter((event) => event.travel)
+    .reverse();
 }
 function unpublishedLines(submissions: unknown[]) {
   return new Set(
@@ -136,6 +139,7 @@ function publicLine(value: unknown, visible?: Set<string>) {
     "presenceChange",
   ];
   return {
+    ...(line.readingBeat && typeof line.id === "string" ? { readingBeat: line.id } : {}),
     ...Object.fromEntries(fields.filter((key) => line[key] !== undefined).map((key) => [key, line[key]])),
     ...(Array.isArray(line.staging)
       ? { staging: line.staging.filter((cue) => !visible || visible.has(asTrimmedString(asRecord(cue).characterId))) }
@@ -185,21 +189,35 @@ const sceneFields = [
   "status",
   "sceneRevision",
 ] as const;
-function authority(scene: VenueScene, describeReply?: (turn: VenueSubmission) => SceneFailureDiagnostic | undefined) {
+function authority(
+  scene: VenueScene,
+  describeReply?: (turn: VenueSubmission) => SceneFailureDiagnostic | undefined,
+  offers: VenueRecordEvent[] = [],
+) {
   if (scene.pendingAccessClaim) throw conflict("That Scene is still settling its entry invitation.");
   const arrival =
     scene.status !== "closed" &&
     scene.lines.findLast((line) => line.id.startsWith("arrival-") && line.heardBy.includes("player"));
   const facts = scene.continuity?.facts;
   const visible = new Set(scene.activeIds);
-  const travel = sceneTravelOffer(scene);
-  const destination = travel?.travel;
+  const choices = offers.map((event) => {
+    const destination = event.travel!;
+    const venue = findLocation(facts, destination.venueId);
+    const room = offers.some((other) => other !== event && other.travel?.venueId === destination.venueId)
+      ? venue?.zones?.find((zone) => zone.id === destination.zoneId)
+      : undefined;
+    return { id: event.id, label: room ? venue!.name + " / " + room.name : (venue?.name ?? destination.label) };
+  });
+  const [travel, ...alternatives] = choices;
   const replyIds = new Set(publicSceneLiveReply(scene).lines.map((line) => line.id));
   const replyTurn = scene.submissions.findLast(
     (turn) => sceneTurnPublished(turn) && turn.replyLineIds?.some((id) => replyIds.has(id)),
   );
   const presentationAt =
     replyTurn && replyTurn.at > (scene.continuity?.capturedAt ?? "") ? replyTurn.at : scene.continuity?.capturedAt;
+  const travelAt = new Date(presentationAt ?? scene.startedAt);
+  const presence =
+    facts && scene.status === "active" && scene.zoneId ? outingPresence(facts as VillageState, travelAt) : undefined;
   const rejected = replyTurn?.acceptance.rejected ?? [];
   return {
     ...(rejected.length
@@ -237,16 +255,7 @@ function authority(scene: VenueScene, describeReply?: (turn: VenueSubmission) =>
         : [];
     }),
     ...(scene.status === "opening" && scene.visitEvent ? { visitEventOpening: true as const } : {}),
-    ...(travel && destination
-      ? {
-          travel: {
-            id: travel.id,
-            label: /^(Go with |Go to )/.test(destination.label)
-              ? (findLocation(facts, destination.venueId)?.name ?? "Destination")
-              : destination.label,
-          },
-        }
-      : {}),
+    ...(travel && { travel: { ...travel, ...(alternatives.length && { alternatives }) } }),
     activeIds: [...scene.activeIds],
     participants: scene.participants
       .filter((person) => visible.has(person.characterId))
@@ -259,6 +268,17 @@ function authority(scene: VenueScene, describeReply?: (turn: VenueSubmission) =>
     ...(facts
       ? {
           capturedContext: true,
+          ...(scene.status === "active" &&
+            scene.zoneId &&
+            facts.venues.some((place) => place.id === scene.placeId) && {
+              outingVenues: facts.venues
+                .filter((place) => place.id !== scene.placeId && place.zones?.some((zone) => zone.kind === "exterior"))
+                .map((place) => ({
+                  id: place.id,
+                  name: place.name,
+                  ...playerOuting(facts as VillageState, scene, place.id, travelAt, presence),
+                })),
+            }),
           playerName: readPlayerIdentity(facts).name || facts.playerName || "You",
           currentTime: (() => {
             const moment = deriveVillageMoment({
@@ -289,8 +309,9 @@ function authority(scene: VenueScene, describeReply?: (turn: VenueSubmission) =>
 export function publicSceneAuthority(
   scene: VenueScene,
   describeReply?: (turn: VenueSubmission) => SceneFailureDiagnostic | undefined,
+  offers?: VenueRecordEvent[],
 ) {
-  return authority(scene, describeReply);
+  return authority(scene, describeReply, offers);
 }
 
 /** Arrival supersedes earlier replies; held and private lines never enter the live card. */
@@ -333,6 +354,8 @@ export function publicSceneLiveReply(scene: VenueScene) {
     const speech = turnLines[index - 1];
     if (
       speech?.kind === "dialogue" &&
+      !speech.readingBeat &&
+      !action.readingBeat &&
       (!speech.delivery || speech.delivery === "ordinary") &&
       speech.presentation !== "aside" &&
       !speech.viaDoorway &&
@@ -360,11 +383,19 @@ export function publicSceneLiveReply(scene: VenueScene) {
 
 /** Explicit public fields: the private fit, sources, native authority and purchased proposals never cross this boundary. */
 export function publicSceneResponse<T>(value: T, visibleIds?: Set<string>): T {
-  if (Array.isArray(value))
+  if (Array.isArray(value)) {
+    const firstVisible = new Map<string, string>();
     return value.flatMap((line) => {
       const view = publicLine(line, visibleIds);
-      return view ? [view] : [];
+      if (!view) return [];
+      if ("readingBeat" in view && view.readingBeat && typeof line.readingBeat === "string") {
+        const first = firstVisible.get(line.readingBeat) ?? view.readingBeat;
+        firstVisible.set(line.readingBeat, first);
+        return [{ ...view, readingBeat: first }];
+      }
+      return [view];
     }) as T;
+  }
   const row = asRecord(value);
   if (Array.isArray(row.lines) && Array.isArray(row.submissions)) {
     const scene = row as VenueScene,
@@ -372,10 +403,7 @@ export function publicSceneResponse<T>(value: T, visibleIds?: Set<string>): T {
       visible = new Set(scene.activeIds ?? []);
     return {
       ...authority(scene),
-      lines: scene.lines.filter(visibleLine).flatMap((line) => {
-        const view = publicLine(line, visible);
-        return view ? [view] : [];
-      }),
+      lines: publicSceneResponse(scene.lines.filter(visibleLine), visible),
       submissions: scene.submissions.map((turn) => ({
         id: turn.id,
         ...(sceneTurnPublished(turn) ? { message: turn.message } : {}),

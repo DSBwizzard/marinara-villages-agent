@@ -659,7 +659,12 @@ export function createRepairService(ports: RepairPorts) {
                 ? (section === "relationships" && repairParts(r.id)[0] === "relationship") ||
                   (r.topic === "memories" &&
                     (section === "memories" ||
-                      (section === "wishes" ? /^(desire|commitment)/u : /^perspective/u).test(r.summary)))
+                      (section === "wishes"
+                        ? !npc &&
+                          r.fields.some(
+                            (field) => field.key === "class" && ["desire", "commitment"].includes(String(field.value)),
+                          )
+                        : r.fields.some((field) => field.key === "class" && field.value === "perspective"))))
                 : r.topic === "people" &&
                   repairParts(r.id)[1] === personId &&
                   (section === "agenda"
@@ -1360,22 +1365,22 @@ export function createRepairService(ports: RepairPorts) {
     await gate.commit(id, result.transaction);
     return result.value;
   }
-  async function recoverDeparture(batchId: string, operationId: string): Promise<void> {
-    validateId(batchId);
-    validateId(operationId);
-    const result = await gate.simulate(async () => {
+  async function recoverDeparture(target: { seed: string; setupAt: string; batchId: string }) {
+    return gate.commitDepartureRecovery(randomUUID(), async () => {
       const state = await read();
       const tracking = state.returnCatchup;
       const batch = tracking?.batch;
       const recoverFirst = !tracking?.capture;
       const recoverSecond = !!tracking?.deferredCaptureDamaged;
       if (
+        state.seed !== target.seed ||
+        state.setupAt !== target.setupAt ||
         !batch ||
-        batch.id !== batchId ||
+        batch.id !== target.batchId ||
         (!recoverFirst && !recoverSecond) ||
         ["completed", "cancelled"].includes(batch.status)
       )
-        throw conflict("This catch-up does not need departure recovery.");
+        return "settled";
       const header = (value: ReturnCatchupBatch) =>
         memoryHash([
           value.id,
@@ -1478,11 +1483,10 @@ export function createRepairService(ports: RepairPorts) {
           }))
         )
           throw conflict("Catch-up changed during departure recovery.");
-        return;
+        return "recovered";
       }
-      throw conflict("No checkpoint matches this catch-up and its saved requests.");
+      return "unmatched";
     });
-    await gate.commit(operationId, result.transaction);
   }
   async function restore(id: string, operationId: string): Promise<RepairReview> {
     validateId(id);
@@ -1798,7 +1802,7 @@ export function createRepairService(ports: RepairPorts) {
     undo: owned(undo),
     createCheckpoint: owned(createCheckpoint),
     restore: owned(restore),
-    recoverDeparture: owned(recoverDeparture),
+    recoverDeparture,
     deleteCheckpoint: owned(deleteCheckpoint),
     runScheduledCheckpoint: owned(runScheduledCheckpoint),
   };

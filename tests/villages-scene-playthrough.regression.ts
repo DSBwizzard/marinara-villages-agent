@@ -1,4 +1,4 @@
-// Test cases: scene-playthrough/sfw, scene-playthrough/nsfw, scene-playthrough/rejected-draft
+// Test cases: scene-playthrough/sfw, scene-playthrough/nsfw, scene-playthrough/rejected-draft, scene-playthrough/untyped-speech
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -14,51 +14,66 @@ const narration = (text: string) => ({ id: "beat", kind: "narration", text });
 const inputEvidence = (input: string, kind = "spoken") => ({ input, ground: { kind, to: ["mara"] } });
 const ratingLines = { sfw: /\bSFW: Mature themes/, nsfw: /\bNSFW: Explicit adult intimacy/ };
 
-await runCase("scene-playthrough/rejected-draft", async () => {
-  let host = await packagedSceneServer({ rawCompletion: true });
-  const input = { mode: "chat" as const, sessionId: "browser", ...sceneChatDraft('"A question."') };
-  const send = (extra: Record<string, unknown>) =>
-    host.app.inject({
-      method: "POST",
-      url: "/api/villages/rooms/turn",
-      payload: { ...input, expectedSceneRevision: host.scene().sceneRevision, ...extra },
-    });
-  try {
-    const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
-    assert.equal(active.statusCode, 200);
-    host.model.chatComplete = async () => ({
-      content: "[!mara]: My answer.\n[follow 99]",
-      finishReason: "stop",
-      usage: { inputTokens: 10, outputTokens: 10 },
-    });
-    assert.equal((await send({ submissionId: "bad-turn" })).statusCode, 502);
-    const failed = structuredClone(host.scene().operation!);
-    assert.equal(failed.failure?.cause, "invalid_reply");
-    for (let restart = 0; restart < 2; restart++) {
-      const records = host.records;
+for (const [scenario, raw] of [
+  ["rejected-draft", '[!mara]: {"words":"My answer."}\n[follow 99]'],
+  ["untyped-speech", '[mara]: "Hello." She turns the tray. "Which one?"'],
+])
+  await runCase("scene-playthrough/" + scenario, async () => {
+    let host = await packagedSceneServer({ rawCompletion: true });
+    const input = { mode: "chat" as const, sessionId: "browser", ...sceneChatDraft('"A question."') };
+    const send = (extra: Record<string, unknown>) =>
+      host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: { ...input, expectedSceneRevision: host.scene().sceneRevision, ...extra },
+      });
+    try {
+      const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      assert.equal(active.statusCode, 200);
+      host.model.chatComplete = async () => ({
+        content: raw,
+        finishReason: "stop",
+        usage: { inputTokens: 10, outputTokens: 10 },
+      });
+      const held = await send({ submissionId: "bad-turn" });
+      assert.equal(held.statusCode, 502);
+      if (scenario === "untyped-speech") {
+        assert.equal(held.json().sceneFailure.diagnostic.replyIssue, "missing_spoken_part");
+        const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
+        assert.ok(!world.episodes.records.some((episode) => episode.submissionId === "bad-turn"));
+        assert.ok(!JSON.stringify(host.scene().lines).includes("She turns the tray"));
+      }
+      const failed = structuredClone(host.scene().operation!);
+      assert.equal(failed.failure?.cause, "invalid_reply");
+      for (let restart = 0; restart < 2; restart++) {
+        const records = host.records;
+        await host.stop();
+        host = await packagedSceneServer({ records, rawCompletion: true });
+        const opened = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+        assert.equal(opened.statusCode, 200);
+        assert.equal(opened.json().session.operation.stage, "draft");
+        assert.equal(host.scene().abandonedOperations?.at(-1)?.attemptId, failed.attemptId);
+        assert.equal(host.scene().operation?.input.message, input.message);
+        assert.equal(host.calls(), 0);
+      }
+      let explicitCalls = 0;
+      host.model.chatComplete = async () => {
+        explicitCalls++;
+        return {
+          content: '[mara]: {"words":"My answer."}',
+          finishReason: "stop",
+          usage: { inputTokens: 10, outputTokens: 10 },
+        };
+      };
+      const accepted = await send({
+        submissionId: "new-turn",
+      });
+      assert.equal(accepted.statusCode, 200, accepted.body);
+      assert.equal(explicitCalls, 1);
+    } finally {
       await host.stop();
-      host = await packagedSceneServer({ records, rawCompletion: true });
-      const opened = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
-      assert.equal(opened.statusCode, 200);
-      assert.deepEqual(host.scene().operation, failed);
-      assert.equal(host.calls(), 0);
     }
-    let explicitCalls = 0;
-    host.model.chatComplete = async () => {
-      explicitCalls++;
-      return { content: "[mara]: My answer.", finishReason: "stop", usage: { inputTokens: 10, outputTokens: 10 } };
-    };
-    const accepted = await send({
-      submissionId: "new-turn",
-      replaceOfOperationId: failed.id,
-      retryOfAttemptId: failed.attemptId,
-    });
-    assert.equal(accepted.statusCode, 200, accepted.body);
-    assert.equal(explicitCalls, 1);
-  } finally {
-    await host.stop();
-  }
-});
+  });
 
 for (const rating of ["sfw", "nsfw"] as const)
   await runCase(`scene-playthrough/${rating}`, async () => {
@@ -111,7 +126,10 @@ for (const rating of ["sfw", "nsfw"] as const)
       targetId: "",
       expectedSceneRevision: host.scene().sceneRevision,
     });
-    const operation = async (id: string) => (await ok(api("GET", `/rooms/browser/operations/${id}`))).operation;
+    const operation = async (id: string) => {
+      await ok(api("GET", "/rooms/active"));
+      return (await ok(api("GET", `/rooms/browser/operations/${id}`))).operation;
+    };
     const send = async (id: string, message: string, makeReply: typeof nextReply) => {
       const prior = completions;
       nextReply = makeReply;

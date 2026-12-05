@@ -18,6 +18,7 @@ import { MISSING_CONTINUITY_TEXT } from "../../domain/rules/narration-contract.j
 import {
   SCENE_ATTEMPT_NOT_OBSERVED,
   SCENE_PRIVATE_INPUT_NOT_EVIDENCE,
+  SCENE_IMPRESSION_NOT_EVIDENCE,
   UNKNOWN_SCENE_LINE,
   UNKNOWN_SPOKEN_LINE,
 } from "../../domain/rules/narration-sources.js";
@@ -45,7 +46,9 @@ const ruleChecks = new Map([
     "self belongs only to an admitted non-player's private perspective",
     { code: "missing_private_state_evidence", path: ["source"] },
   ],
+  [SCENE_IMPRESSION_NOT_EVIDENCE, { code: "continuity_evidence_not_witnessed", path: ["source"] }],
   [UNWITNESSED_CONTINUITY_SUPPORT, { code: "continuity_evidence_not_witnessed", path: ["source"] }],
+  ["narration actor incarnation changed", { code: "scene_actor_changed", path: ["source"] }],
   ["continuity actor was not admitted", { code: "continuity_actor_not_admitted", path: ["for"] }],
   [ACTOR_MEMORY_TARGETS_ROOM, { code: "room_target_in_actor_memory", path: ["for"] }],
   [MISSING_CONTINUITY_TEXT, { code: "missing_continuity_text", path: ["text"] }],
@@ -172,7 +175,12 @@ export function sceneErrorDetails(scene: VenueScene) {
     remaining -= body.length;
     return true;
   };
-  const operation = scene.operation;
+  const operation =
+    scene.operation?.stage === "draft"
+      ? scene.abandonedOperations?.find(
+          (row) => row.id === scene.operation!.id && row.attemptId === scene.operation!.attemptId,
+        )
+      : scene.operation;
   if (operation && (operation.error || operation.status === "interrupted"))
     add("operation:" + operation.id + ":" + operation.attemptId, {
       id: operation.id,
@@ -182,7 +190,6 @@ export function sceneErrorDetails(scene: VenueScene) {
       status: operation.status,
       startedAt: operation.startedAt,
       sceneRevision: operation.sceneRevision,
-      error: operation.error,
       cause: operation.failure?.cause,
       failureStage: operation.failure?.stage,
       diagnostic: sceneFailureMetadata(operation.failure)?.diagnostic,
@@ -197,7 +204,7 @@ export function sceneErrorDetails(scene: VenueScene) {
         submissionId: turn.id,
         at: turn.at,
         status: turn.acceptance.status,
-        rejected: turn.acceptance.rejected,
+        diagnostic: describeSceneReplyValidation(turn),
         episodeId: turn.episodeId,
         responseDigest: turn.narration?.responseDigest,
       })

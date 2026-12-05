@@ -237,15 +237,15 @@ await withBrowser(browser, async () => {
     const last = await text.textContent();
     await page.getByRole("button", { name: "Venue actions" }).click();
     const menu = page.getByRole("menu", { name: "Venue actions" });
-    await expect(menu.getByRole("menuitem")).toHaveCount(7);
+    await expect(menu.getByRole("menuitem")).toHaveCount(6);
     await expect(menu.getByRole("menuitem").first()).toHaveAttribute("aria-label", "Settings");
     await expect(menu.getByRole("menuitem", { name: "Transcript" })).toHaveCount(0);
-    await expect(menu.getByRole("menuitem", { name: "Retry Turn" })).toBeDisabled();
+    await expect(menu.getByRole("menuitem", { name: "Retry Turn" })).toHaveCount(0);
     const items = await menu
       .getByRole("menuitem")
       .evaluateAll((nodes) => nodes.map((n) => ({ x: n.offsetLeft, delay: getComputedStyle(n).animationDelay })));
     assert.equal(new Set(items.map((i) => i.x)).size, mobile ? 3 : 1);
-    assert.equal(items[6].delay, "0.12s");
+    assert.equal(items[5].delay, "0.1s");
     await page.keyboard.press("ArrowDown");
     await expect(menu.getByRole("menuitem", { name: "View Venue", exact: true })).toBeFocused();
     await page.emulateMedia({ reducedMotion: "reduce" });

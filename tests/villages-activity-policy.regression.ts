@@ -62,9 +62,18 @@ assert.equal(
   false,
   "catch-up cannot borrow the new day's allowance",
 );
-resumed.backgroundPace = "off";
-assert.equal(eventAttemptAvailable(resumed, "2026-10-29", later, "six"), false, "Off pauses a saved allowance");
-resumed.backgroundPace = "quiet";
+const legacyQuiet = structuredClone(bounded);
+legacyQuiet.returnCatchup!.batch!.opportunityLimit = 2;
+legacyQuiet.returnCatchup!.batch!.dailyReviewLimit = 2;
+legacyQuiet.eventAttempts!.attempts = [scheduled.eventAttempts.attempts[0]!, bounded.eventAttempts!.attempts[0]!];
+const migrated = coerceVillageState({ ...legacyQuiet, backgroundPace: "off" });
+assert.equal(migrated.backgroundPace, "balanced");
+assert.deepEqual(migrated.returnCatchup?.batch, legacyQuiet.returnCatchup?.batch);
+assert.equal(
+  eventAttemptAvailable(migrated, "2026-10-29", later, "six"),
+  false,
+  "The captured Quiet budget stays exhausted even with an unused batch slot",
+);
 reserveEventAttempt(resumed, "six-5", "2026-10-29", later, "six");
 assert.equal(
   resumed.eventAttempts!.attempts.at(-1)?.date,

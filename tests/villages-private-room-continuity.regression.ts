@@ -76,7 +76,8 @@ async function setup() {
         if (control.trim) messages.pop();
         return { messages, maxTokens: 1024 };
       },
-      chatComplete: async (messages: any[]) => {
+      chatComplete: async (messages: any[], options: object) => {
+        assert(!Object.hasOwn(options, "reasoningEffort"));
         prompts.push(messages[1].content);
         return {
           content: JSON.stringify({

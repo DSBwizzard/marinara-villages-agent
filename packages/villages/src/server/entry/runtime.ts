@@ -137,6 +137,7 @@ import { configureTownMapReview, prepareVillageMap } from "../features/media/tow
 import { createNarrative } from "../features/narrative/narrative-service.js";
 
 import { createRepairService } from "../features/repair/repair-service.js";
+import { createDepartureRecovery } from "../features/repair/departure-recovery.js";
 import { configureRepairs } from "../features/repair/repair.js";
 import {
   configureRetainedStorageCleanup,
@@ -259,6 +260,7 @@ import { configureTownMapGeneration, generatedMapLore } from "../jobs/town-map-g
 import { createTownMapGeneration } from "../jobs/town-map-service.js";
 import { createVenueCoordinator } from "../jobs/venue-coordinator-service.js";
 import {
+  returnSceneDraft,
   cancelVenueOperation,
   configureVenueCoordinator,
   coordinatedCompletion,
@@ -501,6 +503,28 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
   const releaseWishes = configureWishes(wishService);
   const releaseLiveScenes = configureLiveScenes(
     createLiveScenes({
+      async releaseFailedDraft(scene) {
+        const operation = scene.operation!;
+        const turn = scene.submissions.find((entry) => entry.id === operation.id);
+        if (turn?.acceptance.status === "held") {
+          if (
+            !turn.narration ||
+            turn.replyCommit ||
+            turn.episodeId ||
+            turn.replyLineIds?.length ||
+            turn.narration.readset.source.operationId !== operation.id ||
+            Object.keys(operation.checkpointClaims ?? {}).length ||
+            Object.values(operation.attempts).some(
+              (attempt) => attempt.status === "dispatching" || attempt.status === "interrupted",
+            )
+          )
+            return;
+          if ((await abandonSavedExchange(scene, operation.id)) !== "abandoned") return;
+          scene = await readSession(scene.id);
+          if (scene.operation?.token !== operation.token) return;
+        }
+        await returnSceneDraft(scene);
+      },
       activityChanged: requestVillageRefresh,
       readActive,
       readSession,
@@ -645,7 +669,6 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
       }),
     withSceneNavigation: (operation) => sceneWork().serializeNavigation(operation),
     ...createSceneQueryService({
-      retryTarget: sceneRetry.target,
       readSession,
       readVillageState,
       villagesDocuments,
@@ -949,12 +972,14 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     rollActiveAgendas,
   });
   const releaseWorldCoordination = configureWorldCoordination(worldCoordination);
-  const releaseRepairs = configureRepairs(
-    createRepairService({
-      gate: repairGate(),
-      repository: villageRepository,
-      replaySaved: replaySceneChanges,
-    }),
+  const repair = createRepairService({
+    gate: repairGate(),
+    repository: villageRepository,
+    replaySaved: replaySceneChanges,
+  });
+  const releaseRepairs = configureRepairs(repair);
+  const departureRecovery = createDepartureRecovery(repairGate(), repair.recoverDeparture, (error) =>
+    runtimeDebug("automatic departure recovery failed", { error: String(error) }),
   );
   const retainedCleanup = createRetainedStorageCleanup(
     repairGate(),
@@ -1023,6 +1048,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
     stillSettled: returnSceneStillSettled,
     queueStartingHistory: startingTies.queue,
     readScene: readReturnScene,
+    recoverDeparture: departureRecovery.request,
 
     hasPresence: hasVillagePresence,
     now: villageNow,
@@ -1063,6 +1089,7 @@ function connectVillagesRuntime(next: CapabilityRuntimeHost, backendIdentity?: o
   const releaseGraph = () => {
     releaseRetainedCleanup();
     retainedCleanup.dispose();
+    departureRecovery.dispose();
     releaseRepairs();
     releaseSettings();
     releaseFoundingSetup();

@@ -165,10 +165,9 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       relationship = opportunity.kind === "relationship";
     memoryRequire(
       relationship ||
-        ((context.setting === villageCurrentSetting(state) ||
-          context.setting === villageCurrentSetting(relationshipPlayView(state))) &&
-          (!!catchup || state.backgroundPace !== "off")),
-      "resident planning setting or pace changed",
+        context.setting === villageCurrentSetting(state) ||
+        context.setting === villageCurrentSetting(relationshipPlayView(state)),
+      "resident planning setting changed",
     );
     if (context.activity) {
       const activity = state.residentPlans.activities?.[opportunity.id];
@@ -255,7 +254,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     }
   }
   function relationshipContextCurrent(state: VillageState, context: ResidentPlanningContext) {
-    if (state.backgroundPace === "off" || context.setting !== villageCurrentSetting(state)) return false;
+    if (context.setting !== villageCurrentSetting(state)) return false;
     if (
       context.perception &&
       memoryHash(context.perception) !== memoryHash(perceptionPrompt(state, context.narration.opportunity.actorIds))

@@ -244,6 +244,14 @@ await runCase("narration-residence/private-room", () => {
   assert(prompt.includes("personal"));
   assert(!prompt.includes("green bedroom"));
   assert(!prompt.includes("PRIVATE ROOM CONTENTS"));
+  const solo = narrationResidencePrompt(turn.readset.residence, true, false);
+  const facts = JSON.parse(solo.slice(solo.indexOf("{"), solo.lastIndexOf("}") + 1));
+  assert(
+    facts.homes.every(
+      (home: { householdIds?: string[]; managerIds?: string[] }) => !home.householdIds && !home.managerIds,
+    ),
+  );
+  assert.deepEqual(facts.requests[0].requiredIds, turn.readset.residence.requests[0].requiredIds);
   assert.deepEqual(turn.readset.residence.requests[0].householdIds, ["a"]);
   assert.equal(turn.accept().held, false);
   assert.equal(f.state.residences[0].agreement!.sleepZoneId, "blue");

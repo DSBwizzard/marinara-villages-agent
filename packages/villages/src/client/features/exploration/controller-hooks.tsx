@@ -15,7 +15,7 @@ export function useExplorationOutsideClick(ports: {
     if (screen !== "home" || (!exploreSheet && !openPlaceId)) return;
     const keepsExplorationOpen = (target: EventTarget | null) =>
       target instanceof Element &&
-      !!target.closest(`.${ELEMENT_TAG}-desk-workspace:not([data-desk="none"]), .villages-agenda-activity`);
+      !!target.closest(`.${ELEMENT_TAG}-desk-workspace:not([data-desk="none"]), .villages-catchup-overlay`);
     const outside = (event: PointerEvent) => {
       if (
         keepsExplorationOpen(event.target) ||

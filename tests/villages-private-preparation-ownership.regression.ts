@@ -37,7 +37,6 @@ function world(name: string) {
     wishSystemVersion: 3,
     setupAt: stamp,
     foundedAt: stamp,
-    backgroundPace: "off",
     villagers: [],
     venues: [
       ...[
