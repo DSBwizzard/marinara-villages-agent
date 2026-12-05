@@ -380,6 +380,30 @@ await runCase("scene-text/header-format", () => {
   const parse = (value: string) => decodeTaggedSceneReply(value, captured);
   const current = (raw: string) =>
     decodeTaggedSceneReply(raw, { ...captured, normalizedSceneHeaders: 2, orderedSceneBeats: 2 });
+  const words = '{"words":"Another thought."}';
+  const sameSpeaker = current("[Lane]: " + words + "\n" + words);
+  assert(sameSpeaker.value, sameSpeaker.issue);
+  assert.deepEqual(
+    (sameSpeaker.value.segments as { speakerId: string; readingBeat: string }[]).map(({ speakerId, readingBeat }) => [
+      speakerId,
+      readingBeat,
+    ]),
+    [
+      ["reserved", "beat-1"],
+      ["reserved", "beat-1"],
+    ],
+  );
+  for (const prefix of [
+    "[Lane] [whisper player]: " + words,
+    "[follow 1]: " + words,
+    "[Lane]: " + words + "\n[beat]",
+    "[Lane]: " + words + "\n[cue]: {}",
+    "Narration: The floor creaks.",
+  ])
+    assert.equal(current(prefix + "\n" + words).value, null, prefix);
+  assert.equal(current("[Lane]: " + words + '\n{"look":"expectant"}').value?.cueRejected, true);
+  assert.equal(current("[Lane] [enter 1]: The door opens.\n" + words).value, null);
+  assert.equal(current("[Lane]: " + words + '\n{"words":"Hi","secret":"private"}').value, null);
   {
     const opaque = "d751".repeat(16);
     const id = "npc:" + opaque;
@@ -854,7 +878,11 @@ await runCase("scene-text/declared-words", () => {
       assert.deepEqual([entry.kind, entry.text], ["dialogue", words]);
     }
   }
-  for (const mixed of ['"Yes." She turns the tray. "This one."', "‘Yes.’ She turns the tray. ‘This one.’"])
+  for (const mixed of [
+    '"Yes." She turns the tray. "This one."',
+    "‘Yes.’ She turns the tray. ‘This one.’",
+    '{"words":"Yes."} She turns the tray. {"words":"This one."}',
+  ])
     assert.equal(parse("[reserved]: " + mixed).issue, "missing_spoken_part");
   for (const invalid of [
     "{}",

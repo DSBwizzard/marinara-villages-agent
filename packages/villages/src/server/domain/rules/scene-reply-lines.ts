@@ -108,7 +108,11 @@ export function sceneReplyLines(
       result.push(lines[i]);
       continue;
     }
-    const parsed = sceneHeader(lines[i], actorIds);
+    const parsed =
+      sceneHeader(lines[i], actorIds) ??
+      (orderedSceneBeats === 2 && lines[i].startsWith("{")
+        ? { header: "", body: lines[i], record: true, colon: false, decision: false }
+        : undefined);
     if (!parsed) {
       if (fenced || /^(?:`{3}|(?:\*\*|__)(?:\[|Narration!))/iu.test(lines[i])) return null;
       result.push(lines[i]);
@@ -148,7 +152,7 @@ export function sceneReplyLines(
         body = depth === 0 && modelJsonWithinBounds(record) && parseSceneObject(record) ? parts.join(" ") : "{";
       }
     }
-    result.push(parsed.header + ": " + body);
+    result.push(parsed.header ? parsed.header + ": " + body : body);
   }
   return result;
 }

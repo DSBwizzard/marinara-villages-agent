@@ -389,9 +389,14 @@ export function residentFollowingOptions(
 }
 
 /** Display eligibility and capacity once per destination. The native move checks still use the full options. */
-export function residentMovementPrompt(options: ReturnType<typeof residentMovementOptions>) {
+export function residentMovementPrompt(
+  options: ReturnType<typeof residentMovementOptions>,
+  playerZoneId: string,
+  arrivalActors: readonly string[],
+) {
   return options.zones.map(({ id, name, connectedTo }) => {
     const eligible = options.destinations.filter((row) => row.zoneIds.includes(id)).map((row) => row.characterId);
+    const commandActors = id === playerZoneId ? eligible.filter((actor) => !arrivalActors.includes(actor)) : eligible;
     const trespass = options.destinations
       .filter((row) => row.trespassZoneIds.includes(id))
       .map((row) => row.characterId);
@@ -404,7 +409,7 @@ export function residentMovementPrompt(options: ReturnType<typeof residentMoveme
       id,
       name,
       connectedTo,
-      ...(eligible.length ? { eligible } : {}),
+      ...(commandActors.length ? { eligible: commandActors } : {}),
       ...(trespass.length ? { trespass } : {}),
       ...(maxVillagers < villagers(eligible) ? { maxVillagers } : {}),
     };

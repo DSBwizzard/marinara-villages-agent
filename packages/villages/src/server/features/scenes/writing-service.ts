@@ -593,6 +593,8 @@ export function createSceneWriting({
             .filter((row) => adjacentSpeakers.includes(row.characterId) && row.zoneIds.includes(playerZoneId))
             .map((row) => row.characterId)
         : [];
+    const movements = hasCrossing ? residentMovementPrompt(movementOptions, playerZoneId, arrivalActors) : undefined;
+    const hasCommandMove = movements?.some((zone) => zone.eligible?.length || zone.trespass?.length);
     const attendanceDirection =
       "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use current positions for each beat. " +
       (!speakers.length && tagged
@@ -723,9 +725,9 @@ export function createSceneWriting({
         canInviteForVisit && tagged
           ? "Use [grant-entry N]: for the listed player's visit, or [grant-entry N escort]: when the speaker accompanies the player. A group invitation must include the player. The grant covers only this Zone. Move still checks the route and any escort. An unmet condition stays ordinary dialogue."
           : "",
-        residentMovesInReply && hasCrossing && (!tagged || !context.codeRequestedMemory)
+        residentMovesInReply && hasCommandMove && (!tagged || !context.codeRequestedMemory)
           ? tagged
-            ? 'For an observed crossing use [command]: {"type":"move","who":"resident-id","to":"zone-id","line":"<your narration of the crossing>"}. Use a supplied route; trespass:true needs an eligible unauthorized route. For departure use type:"depart", who and line. Dialogue at the new position follows this beat. Stay with the player.'
+            ? 'For a route marked eligible or trespass under movements, use [command]: {"type":"move","who":"resident-id","to":"zone-id","line":"<your narration of the crossing>"}. Use trespass:true for a trespass route. For departure use type:"depart", who and line. Dialogue at the new position follows this beat. Stay with the player.'
             : 'Visible move: {"kind":"crossing","who":"resident-id","to":"zone-id","text":"They enter."}; trespass:true needs a supplied unauthorized adjacent route. Exit: {"kind":"departure","who":"resident-id","text":"They leave."}. Use supplied routes; movement precedes dialogue. Stay with the player.'
           : residentMovesInReply && selectedIds.length && !context.codeRequestedMemory
             ? 'For an observed departure use [command]: {"type":"depart","who":"<present actor id>","line":"<departure prose>"}.'
@@ -885,7 +887,7 @@ export function createSceneWriting({
                 }
               : {}),
             leadSpeakerId,
-            movements: hasCrossing ? residentMovementPrompt(movementOptions) : undefined,
+            movements,
             zoneContacts: scene.doorwayContacts?.map((contact) => contact.characterId) ?? [],
             protections: context.protections,
             roomReferences: context.roomReferences,
@@ -1027,7 +1029,7 @@ export function createSceneWriting({
                 ? "This entrance requires a viewpoint for every visible part, even after speech or a reading break. Use Narration [scene]: for what the player can see from this side. Narration [actors id]: describes ordinary visible gestures, including those of a newly admitted NPC. A crossing, departure or admission carries its own prose in the command’s line. Admit anyone new before they act or speak. Reserve ! for a beat that requires a separate update immediately after it. "
                 : spontaneousOpening
                   ? "Use Narration: text for a local development, or reply with exactly [quiet]. Use only people already present. "
-                  : "Plain visible paragraphs may open, continue or close the Scene. ") +
+                  : "") +
               (visibleSpeakers.length
                 ? "Speech headers here: " + visibleSpeakers.map((id) => `[${speechHeader(id)}]:`).join(", ") + ". "
                 : "") +
@@ -1035,23 +1037,29 @@ export function createSceneWriting({
               JSON.stringify(["player", ...visibleSpeakers]) +
               ". " +
               (adjacentSpeakers.length
-                ? "For voices in a directly connected Zone use their ordinary speaker header: " +
-                  adjacentSpeakers.map((id) => "[" + speechHeader(id) + ']: {"words":"<audible words>"}').join(", ") +
-                  ". For the tone or direction of a voice, use " +
+                ? "These residents start one Zone away. They can speak from there. Across Zones neither side sees the other’s actions. For the tone or direction of a voice, use " +
                   (groundedEntrance ? "Narration [scene]:" : "Narration:") +
-                  " from the player’s position. Use the speaker header for the words. Across Zones neither side sees the other’s actions. " +
+                  " from the player’s position. " +
+                  (arrivalActors.length
+                    ? "If a resident stays there, use their words line. If they join the player, write the crossing itself on their entrance line before their visible gestures.\n"
+                    : "They stay in their current Zones.\n") +
+                  adjacentSpeakers
+                    .map((id) => {
+                      const speaker = "[" + speechHeader(id) + "]";
+                      const enter = arrivalActors.indexOf(id);
+                      return (
+                        speaker +
+                        ': {"words":"<audible words>"}' +
+                        (enter < 0 ? "" : "\n" + speaker + " [enter " + (enter + 1) + "]: <their crossing>")
+                      );
+                    })
+                    .join("\n") +
+                  "\n" +
                   (spoken
                     ? "Of the current cast, these residents heard the player's submitted speech before any arrival: " +
                       JSON.stringify(initialListeners) +
                       ". "
                     : "")
-                : "") +
-              (arrivalActors.length
-                ? "For an actual crossing into the player's Zone, use the resident's listed line: " +
-                  arrivalActors
-                    .map((id, index) => id + " → [enter " + (index + 1) + "]: <prose describing their crossing>")
-                    .join(", ") +
-                  ". They are inside from this beat onward. If they stay on their own side of the doorway, use audible speech or surroundings instead. "
                 : "") +
               "Put a numbered decision on the part that expresses it. Write [keep], [command] and [cue] as separate records when needed." +
               (decisionBeats && canOfferAppointment
