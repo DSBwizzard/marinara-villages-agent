@@ -1047,11 +1047,11 @@ export function createSceneWriting({
                     : "")
                 : "") +
               (arrivalActors.length
-                ? "For an actual crossing into the player's Zone, use the resident's listed line: " +
+                ? "Put the first visible movement into the player's Zone on the crossing line itself:\n" +
                   arrivalActors
-                    .map((id, index) => id + " → [enter " + (index + 1) + "]: <prose describing their crossing>")
-                    .join(", ") +
-                  ". They are inside from this beat onward. Their next words object can follow the crossing directly in the same beat. If they stay on their own side of the doorway, use audible speech or surroundings instead. "
+                    .map((id, index) => "[" + speechHeader(id) + "] [enter " + (index + 1) + "]: <their crossing>")
+                    .join("\n") +
+                  "\nThey are inside from this beat onward. Their next words object can follow the crossing directly in the same beat. If they stay on their own side of the doorway, use audible speech or surroundings instead. "
                 : "") +
               "Put a numbered decision on the part that expresses it. Write [keep], [command] and [cue] as separate records when needed." +
               (decisionBeats && canOfferAppointment

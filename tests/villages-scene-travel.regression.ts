@@ -1317,12 +1317,12 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       calls++;
       const reminder = messages.at(-1)!.content;
       assert(messages.some(({ content }) => content.includes('"dialogueSpeakers":[]')));
-      assert(reminder.includes("mara → [enter 1]:"));
+      const crossing = reminder.split("\n").find((line) => line.endsWith(": <their crossing>"));
+      assert.equal(crossing, "[mara] [enter 1]: <their crossing>");
       assert(reminder.includes("heard the player's submitted speech before any arrival: " + JSON.stringify(["mara"])));
       return {
         content:
-          (established ? "[Mara] [ENTER   1]: " : "[enter 1] ") +
-          arrival +
+          (established ? "[Mara] [ENTER   1]: " + arrival : crossing.replace("<their crossing>", arrival)) +
           (established
             ? '\n\n{\n"words":"Is the weather holding?"\n}'
             : '\n[mara]: {"words":"Is the weather holding?"}'),
