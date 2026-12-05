@@ -60,6 +60,7 @@ export interface WorldCoordinationPorts {
   rollActiveAgendas: typeof rollActiveAgendas;
   withClockReturn?: (
     work: (scene: import("../../domain/models/scene-model.js").VenueScene | null) => Promise<unknown>,
+    options?: { settleScene?: boolean },
   ) => Promise<unknown>;
   existingReturnActivities?: (state: VillageState, at: Date) => Promise<ReadonlySet<string>>;
 }
@@ -131,7 +132,7 @@ export function createWorldCoordination({
     if (options.realTime) {
       const change = options.realTime;
       const reset = () => returnVillageClockToRealTime(change);
-      await (withClockReturn ? withClockReturn(reset) : reset());
+      await (withClockReturn ? withClockReturn(reset, { settleScene: false }) : reset());
       return buildVillageSnapshot();
     }
     if (options.advanceTime) {

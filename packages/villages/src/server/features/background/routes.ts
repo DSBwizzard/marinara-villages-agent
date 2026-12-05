@@ -28,7 +28,7 @@ import { buildVillageSnapshot } from "../world/snapshot.js";
 import { reconcileVillage } from "../world/village.js";
 import {
   advanceReturnCatchup,
-  prepareReturnCatchup,
+  prepareCurrentReturnCatchup,
   recordReturnVisibility,
   retryReturnCatchup,
   returnDepartureRecovery,
@@ -252,7 +252,7 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       // Catch up before admitting recurring work. An old paused story must not spend on a missed day.
       const snapshot = await villageBackgroundPresence(request.body.sessionId, request.body.visible, {
         beforeResume: async () => {
-          await prepareReturnCatchup(villageNow(), randomUUID());
+          await prepareCurrentReturnCatchup(randomUUID());
           return reconcileVillage({ returning: true });
         },
         onVisible: () => recordReturnVisibility(villageNow()),

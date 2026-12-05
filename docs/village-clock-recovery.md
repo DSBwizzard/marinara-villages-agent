@@ -4,7 +4,7 @@ Village time normally follows the Engine computer's current date and time. Durin
 
 Advancing runs the ordinary absence catch-up rules across Village mechanics: schedules, access, relationships, memories, Wishes, approved moves, construction and enabled background work. It does not force a daily replay, consent or creative progress. Normal model work may incur costs; configured pacing, explicit pauses, failure holds and request accounting still apply. Active Scenes retain their captured time and facts. The control is available in every development instance, including staging, and must be removed before active playtesters are admitted. Keep the saved development advance when removing the control.
 
-**Return to real time** clears the development advance and switches Village time back to the Engine clock. Appointments keep their booked local date and time, and completed events remain in the world. Villages holds automatic calendar work on dates it has already visited. Use a saved-world checkpoint to roll back events.
+End the active Scene and finish catch-up before using **Return to real time**. The control clears the development advance and switches Village time back to the Engine clock. Appointments keep their booked local date and time, and completed events remain in the world. Villages holds automatic calendar work on dates it has already visited. Use a saved-world checkpoint to roll back events.
 
 Villages does not try to detect clock manipulation, compare wall time with an elapsed timer, or pause gameplay for clock confirmation. Sleep, Docker suspension and any length of shutdown resume normally using the existing offline catch-up rules. Some optional work still requires the usual explicit provider permissions.
 
