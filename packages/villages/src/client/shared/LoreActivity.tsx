@@ -1,31 +1,13 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useEffectEvent,
-  useId,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import { createPortal } from "react-dom";
-import type { LoreActivityList, LoreUse } from "../../shared/contracts/lore.js";
-import { request, messageFrom } from "./api.js";
-import { useVillageActivity, useVisibleInterval, useFocusRevision } from "./activity.js";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import type { LoreUse } from "../../shared/contracts/lore.js";
+import { useVillageActivity } from "./activity.js";
 
-const empty: LoreActivityList = { scope: "", revision: 0, records: [] };
-const LoreActivityContext = createContext<{
-  anchor(node: HTMLDivElement | null, entries?: readonly LoreUse[]): void;
-} | null>(null);
+const LoreActivityContext = createContext(false);
 
-/** Scenes supply their reply's provenance; other screens show the latest request. */
 export function LoreActivitySlot({ entries }: { entries?: readonly LoreUse[] }) {
-  const activity = useContext(LoreActivityContext);
+  const enabled = useContext(LoreActivityContext);
   const { visible } = useVillageActivity();
-  const anchor = activity?.anchor;
-  const attach = useCallback((node: HTMLDivElement | null) => anchor?.(node, entries), [anchor, entries]);
-  return visible && activity ? <div className="villages-lore-chip-slot" ref={attach} /> : null;
+  return enabled && visible && entries?.length ? <LoreChip key={JSON.stringify(entries)} entries={entries} /> : null;
 }
 
 export function LoreActivity({
@@ -37,87 +19,16 @@ export function LoreActivity({
   enabled?: boolean;
   daylight?: boolean;
 }) {
-  const { visible } = useVillageActivity();
-  const focus = useFocusRevision(visible);
-  const [target, setTarget] = useState<{ node: HTMLDivElement; entries?: readonly LoreUse[] } | null>(null);
-  const anchor = useCallback((node: HTMLDivElement | null, entries?: readonly LoreUse[]) => {
-    setTarget(node ? { node, entries } : null);
-  }, []);
-  const [summary, setSummary] = useState(empty);
-  const [activity, setActivity] = useState(empty);
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const sequence = useRef(0);
-  const scope = useRef("");
-  const readActivity = enabled && target?.entries === undefined;
-  async function readSummary(signal: AbortSignal) {
-    const id = ++sequence.current;
-    const next = await request<LoreActivityList>("/debug/lore?activity=summary", { signal });
-    if (
-      signal.aborted ||
-      id !== sequence.current ||
-      typeof next.scope !== "string" ||
-      !Number.isSafeInteger(next.revision)
-    )
-      return;
-    if (scope.current !== next.scope) {
-      scope.current = next.scope;
-      setActivity(empty);
-      setError("");
-    }
-    setSummary((prior) =>
-      prior.scope === next.scope ? { ...next, revision: Math.max(prior.revision, next.revision) } : next,
-    );
-  }
-  useVisibleInterval(readSummary, 5000, readActivity);
-  const readOnFocus = useEffectEvent(readSummary);
-  useEffect(() => {
-    if (!readActivity || !visible) return;
-    const controller = new AbortController();
-    void readOnFocus(controller.signal).catch(() => {});
-    return () => controller.abort();
-  }, [readActivity, visible, focus]);
-  useEffect(() => {
-    if (!readActivity || !visible || !summary.scope || !summary.revision) return;
-    const controller = new AbortController();
-    const expectedScope = summary.scope;
-    void request<LoreActivityList>("/debug/lore", {
-      method: "POST",
-      signal: controller.signal,
-      body: JSON.stringify({ action: "activity" }),
-    })
-      .then((next) => {
-        if (controller.signal.aborted || scope.current !== expectedScope || next.scope !== expectedScope) return;
-        setActivity(next);
-        setError("");
-      })
-      .catch((cause) => {
-        if (!controller.signal.aborted) setError(messageFrom(cause, "Could not load Lorebook entries."));
-      });
-    return () => controller.abort();
-  }, [readActivity, visible, summary.scope, summary.revision, attempt]);
-  const record = activity.scope === summary.scope ? activity.records[0] : undefined;
-  const entries = target?.entries ?? record?.entries ?? [];
-  const chip =
-    enabled && visible && (entries.length > 0 || (readActivity && !!error)) ? (
-      <LoreChip
-        key={JSON.stringify([summary.scope, entries])}
-        entries={entries}
-        error={readActivity ? error : ""}
-        onRetry={() => setAttempt((value) => value + 1)}
-      />
-    ) : null;
   return (
-    <LoreActivityContext value={{ anchor }}>
+    <LoreActivityContext value={enabled}>
       <div className="villages-lore-host" data-daylight={daylight || undefined}>
         <div className="villages-lore-workarea">{children}</div>
-        {target ? createPortal(chip, target.node) : chip ? <div className="villages-lore-global">{chip}</div> : null}
       </div>
     </LoreActivityContext>
   );
 }
 
-function LoreChip({ entries, error, onRetry }: { entries: readonly LoreUse[]; error: string; onRetry(): void }) {
+function LoreChip({ entries }: { entries: readonly LoreUse[] }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -148,7 +59,7 @@ function LoreChip({ entries, error, onRetry }: { entries: readonly LoreUse[]; er
         ref={trigger}
         aria-expanded={open}
         aria-controls={id}
-        aria-label={`Lorebooks · ${entries.length} ${entries.length === 1 ? "entry" : "entries"}`}
+        aria-label={`Lorebooks, ${entries.length} ${entries.length === 1 ? "entry" : "entries"}`}
         onClick={() => setOpen((value) => !value)}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -171,14 +82,6 @@ function LoreChip({ entries, error, onRetry }: { entries: readonly LoreUse[]; er
               ×
             </button>
           </div>
-          {error ? (
-            <p role="alert">
-              {error}
-              <button type="button" onClick={onRetry}>
-                Retry
-              </button>
-            </p>
-          ) : null}
           <ul>
             {entries.map((entry) => (
               <li key={JSON.stringify([entry.bookId, entry.id])}>{entry.name}</li>
