@@ -9,7 +9,7 @@ import type {
   ZoneAccessDecision,
   ZoneAccessPolicy,
 } from "../../../shared/helpers/venue-access.js";
-import type { VillageVenue, VillageVenueZone } from "../models/world.js";
+import type { VillageState, VillageVenue, VillageVenueZone } from "../models/world.js";
 import { badRequest, conflict, VillagesRequestError } from "./errors.js";
 import { z } from "zod";
 
@@ -217,6 +217,26 @@ export function initializeVenueAccess(venue: VillageVenue): void {
 }
 export function venueManagers(venue: VillageVenue): string[] {
   return venue.access ? (venue.access.managerIds.length ? venue.access.managerIds : ["player"]) : [];
+}
+/** Lodging lets a Visitor use a room. It does not make them a Venue or room controller. */
+export function canAssignVenueControl(state: Pick<VillageState, "visitors">, personId: string): boolean {
+  return !state.visitors?.some((visitor) => visitor.characterId === personId);
+}
+
+export function assertNewVenueControllers(state: VillageState, ids?: string[] | null, prior?: string[] | null) {
+  if (ids?.some((id) => !prior?.includes(id) && !canAssignVenueControl(state, id)))
+    throw badRequest("Visitors can stay as guests. Choose another person to manage the Venue or room.");
+}
+
+export function assertAccessManagerChoice(state: VillageState, venue: VillageVenue, command: AccessCommand) {
+  if (command.action === "venue-policy" || command.action === "recover-managers" || command.action === "zone-policy") {
+    const room = venue.zones?.find((row) => row.id === command.zoneId);
+    assertNewVenueControllers(
+      state,
+      command.action === "zone-policy" ? command.policy.managerIds : command.managerIds,
+      room ? room.access?.managerIds : venue.access?.managerIds,
+    );
+  }
 }
 function assignedZoneManagers(venue: VillageVenue, zone: VillageVenueZone): string[] {
   const sleepers = zone.kind === "personal" || zone.ownerId ? venueSleepers(venue, zone.id) : [];

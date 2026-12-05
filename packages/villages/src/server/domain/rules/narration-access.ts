@@ -12,6 +12,7 @@ import { findLocation, findNpc, sceneActorIds } from "./places.js";
 import { findCardCharacter } from "./visitors.js";
 import {
   applyAccessCommand,
+  assertAccessManagerChoice,
   managesAccess,
   mayInvite,
   readAccessCommand,
@@ -343,6 +344,7 @@ export function applyNarrationAccess(
     known = ["player", ...sceneActorIds(state)];
   const apply = (meaning: object, id = receiptId) => {
     const command = readAccessCommand({ ...meaning, operationId: id, expectedRevision: venue.access!.revision });
+    assertAccessManagerChoice(state, venue, command);
     if ("zoneId" in command)
       memoryRequire(visible(command.zoneId ?? null), "the Zone was not supplied for this decision");
     if (readset.explicitSceneEvidence && decision.by === "player" && command.action === "work-decide")

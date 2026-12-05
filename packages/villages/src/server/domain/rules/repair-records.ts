@@ -29,7 +29,7 @@ import { venueZones } from "./venue-zones.js";
 import { normalizeVillageMutation } from "./world-mutation.js";
 import { retainNativeFact } from "./native-continuity.js";
 import { addRepairMemory, moveRepairMemoryFacets } from "./repair-memory.js";
-import { initializeVenueAccess, venueManagers, zoneManagers } from "./venue-access.js";
+import { canAssignVenueControl, initializeVenueAccess, venueManagers, zoneManagers } from "./venue-access.js";
 import { arrangementRepairRecords, applyArrangementRepair } from "./repair-arrangements.js";
 import { relationshipRepairRecords, applyRelationshipRepair } from "./repair-relationships.js";
 import { accessRepairRecords, applyAccessRepair } from "./repair-access.js";
@@ -289,6 +289,8 @@ export function worldRepairRecords(
       .filter((npc) => !npc.disabled)
       .map((npc) => ({ id: npc.id, name: npc.label || npc.name })),
   ];
+  const venueControllers = (current?: readonly string[] | null) =>
+    people.filter((person) => canAssignVenueControl(state, person.id) || current?.includes(person.id));
   const memoryFields = (
     kind: string,
     subjects: { id: string; incarnation: string }[],
@@ -595,7 +597,7 @@ export function worldRepairRecords(
       "places",
       venue.name + ", Runs this Venue",
       "Runs this Venue",
-      people.map((person) => ({
+      venueControllers(venue.access?.managerIds).map((person) => ({
         key: "manager:" + person.id,
         label: person.name,
         type: "boolean",
@@ -661,20 +663,18 @@ export function worldRepairRecords(
               { value: "inherit", label: "Venue managers" },
               { value: "custom", label: "Selected managers" },
             ]),
-            ...people.flatMap((p) => [
-              {
-                key: `manager:${p.id}`,
-                label: `${p.name}, manager`,
-                value: (zone.access!.managerIds ?? []).includes(p.id),
-                type: "boolean" as const,
-              },
-              {
-                key: `member:${p.id}`,
-                label: `${p.name}, member`,
-                value: zone.access!.memberIds.includes(p.id),
-                type: "boolean" as const,
-              },
-            ]),
+            ...venueControllers(zone.access.managerIds).map((p) => ({
+              key: `manager:${p.id}`,
+              label: `${p.name}, manager`,
+              value: (zone.access!.managerIds ?? []).includes(p.id),
+              type: "boolean" as const,
+            })),
+            ...people.map((p) => ({
+              key: `member:${p.id}`,
+              label: `${p.name}, member`,
+              value: zone.access!.memberIds.includes(p.id),
+              type: "boolean" as const,
+            })),
           ],
           { location: { kind: "venue", id: venue.id, zoneId: zone.id } },
         );
@@ -745,7 +745,7 @@ export function worldRepairRecords(
                   ]),
                   group: "Control",
                 },
-                ...people.map((p) => ({
+                ...venueControllers(zone.controllerIds).map((p) => ({
                   key: "controller:" + p.id,
                   label: p.name + ", controller",
                   type: "boolean" as const,
