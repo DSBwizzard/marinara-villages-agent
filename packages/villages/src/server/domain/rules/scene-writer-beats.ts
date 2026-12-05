@@ -11,10 +11,10 @@ const identifier = (value: unknown): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= 200 && !/[\[\]{}!\r\n\u2028\u2029]/u.test(value);
 
 export const SCENE_WRITER_FORMAT =
-  'Write one JSON object {"beats":[{"who":"name or ID","parts":[{"visible":"what they do"},{"words":"what they say"}]}]}. ' +
-  "Use any number or order of parts. Name each person once for their passage. Omit who for surroundings. Use private for impressions only the player reads. A blank line gives the reader a pause. " +
+  'Write one JSON object {"beats":[{"who":"<speaker ID>","words":"<spoken line>"},{"who":"<performer ID>","visible":"<visible action>"}]}. ' +
+  "In any order, use words only for what someone says aloud, visible for what the player sees, or private for an impression. Omit who for surroundings. A blank line gives the reader a pause. " +
   'Use view:"scene" for the player’s side of an entrance, whisper:"recipient ID" for a whisper, or to:"listener ID" to address someone aloud. ' +
-  "Write the prose once. On the part that makes a listed decision, add choice and any new terms. " +
+  "On that same object add choice when the character makes a listed decision. Supply terms only when the choice asks for them. " +
   'For a character’s own unspoken motive use keep:{class:"desire",text:"their motive",source:["self"]} on their spoken or visible part. Ordinary prose needs no keep.';
 
 export function writerObjectText(content: string): string {
@@ -33,6 +33,7 @@ export function* sceneWriterParts(
   readset: NarrationReadset,
   identify: (name: string) => string | undefined,
   onParagraphs: (text: string, starts: number[]) => void,
+  positionAtBeat: (id: string) => string,
 ): Generator<string[], boolean | "unknown_speaker"> {
   if (!modelJsonWithinBounds(content)) return false;
   const reply = parseSceneObject(content);
@@ -47,16 +48,30 @@ export function* sceneWriterParts(
         : undefined)
     );
   };
-  const enforcement = readset.automaticTrespass === 2 ? encounterEnforcement(reply.beats, readset, actorId) : undefined;
-  for (const beat of reply.beats) {
+  if (reply.beats.length > MAX_NARRATION_SEGMENTS) return false;
+  // Admitted replies use the shape they were originally asked to write. Normalize only their structure here.
+  const flat = readset.writerBeats === 2;
+  const beats = flat
+    ? reply.beats.map((row: unknown) => {
+        if (!object(row)) return null;
+        const { who, ...part } = row;
+        return { who, parts: [part] };
+      })
+    : reply.beats;
+  const enforcement = readset.automaticTrespass === 2 ? encounterEnforcement(beats, readset, actorId) : undefined;
+  for (const beat of beats) {
     if (!object(beat) || !only(beat, ["who", "parts"]) || !Array.isArray(beat.parts) || !beat.parts.length)
       return false;
     const name = beat.who;
     if (!count || !beat.parts.every((part) => object(part) && part.aside === true)) yield ["[beat]"];
     for (const part of beat.parts) {
-      const who = actorId(name);
+      const crossingIndex =
+        flat && object(part) && typeof part.choice === "string" && /^cross ([1-9]\d*)$/u.exec(part.choice);
+      const crossing = crossingIndex ? readset.sceneCrossings?.[Number(crossingIndex[1]) - 1] : undefined;
+      const who = actorId(name === undefined ? crossing?.actorId : name);
       if (name !== undefined && (!who || !identifier(who))) return "unknown_speaker";
       if (++count > MAX_NARRATION_SEGMENTS || !object(part)) return false;
+      if (crossing && (who !== crossing.actorId || positionAtBeat(who) !== crossing.from)) return false;
       const channels = ["words", "visible", "private"].filter((key) => Object.hasOwn(part, key));
       if (channels.length !== 1) return false;
       const channel = channels[0]!;
@@ -100,6 +115,7 @@ export function* sceneWriterParts(
         prose,
         actors as string[] | undefined,
         part === enforcement,
+        crossing,
       );
       if (!result) return false;
       yield result;
@@ -159,6 +175,7 @@ function writerPart(
   prose: string,
   actors?: string[],
   encounterResponse = false,
+  crossing?: NonNullable<NarrationReadset["sceneCrossings"]>[number],
 ): string[] | null {
   if (
     !only(part, [
@@ -247,7 +264,15 @@ function writerPart(
       (terms ? " escort" : "") +
       (kind === "visible" ? " gesture" : "");
   } else if (typeof choice === "string") {
-    if (["agenda", "appointment", "work"].includes(choice)) {
+    if (crossing) {
+      if (kind !== "visible" || !who || terms || part.view !== undefined) return null;
+      command =
+        crossing.to === null
+          ? { type: "depart", who }
+          : { type: "move", who, to: crossing.to, ...(crossing.trespass ? { trespass: true } : {}) };
+    } else if (readset.writerBeats === 2 && (choice === "move" || choice === "depart" || choice.startsWith("enter "))) {
+      return null;
+    } else if (["agenda", "appointment", "work"].includes(choice)) {
       if (kind !== "words" || !terms) return null;
       qualifier = choice;
       if (choice === "work" && !Object.hasOwn(terms, "accessZoneIds")) {

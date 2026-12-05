@@ -43,7 +43,7 @@ import { fittedNarrationReadset, narrationContinuityContext } from "../../domain
 import { narrationCircumstancePrompt } from "../../domain/rules/narration-circumstance.js";
 import { venueWritingDirection } from "../../domain/rules/narration-style.js";
 import { unfamiliarNpcLabel } from "../../domain/rules/npc-participation.js";
-import { findLocation, findNpc, npcProfile } from "../../domain/rules/places.js";
+import { findLocation, findNpc, npcProfile, NPC_PREFIX } from "../../domain/rules/places.js";
 import { worldCharacterReferences } from "../../domain/rules/npc-cast.js";
 import { findCardCharacter, introductoryVisitorStay, visitorLodging } from "../../domain/rules/visitors.js";
 import { renderPlayerBackgroundContext } from "../../domain/rules/player-background.js";
@@ -57,7 +57,7 @@ import { villageCurrentSetting } from "../../domain/rules/prompt-preset.js";
 import {
   residentFollowingOptions,
   residentMovementOptions,
-  residentMovementPrompt,
+  sceneCrossingOptions,
 } from "../../domain/rules/resident-movement.js";
 import { sceneReplyIssues } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { sceneCompany } from "../../domain/rules/scene-delta.js";
@@ -449,7 +449,6 @@ export function createSceneWriting({
         ? `${zone.name} (${id})`
         : zone.name;
     };
-    const hasCrossing = movementOptions.destinations.some((row) => row.zoneIds.length || row.trespassZoneIds.length);
     const capturedCompany = sceneCompany(scene, []);
     const currentCompany = capturedCompany.movementAgreements.filter(
       (row) =>
@@ -657,13 +656,16 @@ export function createSceneWriting({
     const visibleSpeakers = speakers.filter((id) => contactPosition(scene, id) === scene.zoneId);
     const adjacentSpeakers = speakers.filter((id) => neighbors.includes(contactPosition(scene, id)));
     const bedrooms = tagged && mode === "chat" && !rememberFor ? bedroomChoices(authority, initialListeners) : [];
-    const arrivalActors =
-      tagged && residentMovesInReply && !context.codeRequestedMemory
-        ? movementOptions.destinations
-            .filter((row) => adjacentSpeakers.includes(row.characterId) && row.zoneIds.includes(playerZoneId))
-            .map((row) => row.characterId)
+    const crossings =
+      offerSpeechActions && !scene.visitorIntroduction
+        ? sceneCrossingOptions(village, venue, scene, movementOptions, requestTime, groundedEntrance)
         : [];
-    const movements = hasCrossing ? residentMovementPrompt(movementOptions, playerZoneId, arrivalActors) : undefined;
+    const crossingLimits = movementOptions.zones
+      .filter(
+        (zone) =>
+          crossings.filter((c) => c.to === zone.id && !c.actorId.startsWith(NPC_PREFIX)).length > zone.remainingPlaces,
+      )
+      .map((zone) => [companyZoneName(zone.id), zone.remainingPlaces]);
     const attendanceDirection =
       "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use positions at the time of each beat. A resident can bluff. Their words establish what they said. " +
       (!speakers.length && tagged
@@ -782,9 +784,6 @@ export function createSceneWriting({
           : "",
         canInviteForVisit && tagged
           ? "For a listed player visit attach its numeric choice to the resident’s inviting words or visible gesture. Conditions stay ordinary conversation until met."
-          : "",
-        residentMovesInReply && hasCrossing && !context.codeRequestedMemory
-          ? 'Use listed routes. On the resident’s visible crossing use choice:"move", terms:{to:zoneId}; for a trespass route include trespass:true. For leaving use choice:"depart". Later parts use the new position.'
           : "",
         npcIntroduction
           ? 'An identifiable new local person needs an observed admission before acting or speaking. On their arrival use choice:"npc.admit", terms:{localKey:"new:baker",name,label,characterization}, or the supplied existing candidate. Use that key as who afterward. Mentioning someone elsewhere does not admit them.'
@@ -915,7 +914,7 @@ export function createSceneWriting({
             ? NARRATION_CIRCUMSTANCE_COMMANDS
             : "",
           sprites.length
-            ? "Optional cue on a part: {expression,look:{target}} on words, or {staging:[{characterId,expression,look:{target}}]} on a visible action. Use supplied sprite choices."
+            ? "Optional cue on a part: cue:{expression,look:{target}} on words, or cue:{staging:[{characterId,expression,look:{target}}]} on a visible action. Use supplied sprite choices."
             : "",
           JSON.stringify({
             calendar: sceneWritingCalendar(calendar),
@@ -931,7 +930,6 @@ export function createSceneWriting({
                 }
               : {}),
             leadSpeakerId,
-            movements,
             zoneContacts: scene.doorwayContacts?.map((contact) => contact.characterId) ?? [],
             protections: context.protections,
             roomReferences: context.roomReferences,
@@ -1100,9 +1098,20 @@ export function createSceneWriting({
                 ? "Audible one Zone away (cannot see gestures until a crossing): " +
                   JSON.stringify(adjacentSpeakers.map(speechHeader))
                 : "",
-              arrivalActors.length
-                ? 'For a crossing into the player’s Zone, put choice:"enter N" on the actor’s visible crossing. N is their place in this list: ' +
-                  JSON.stringify(arrivalActors.map(speechHeader))
+              crossings.length
+                ? 'For an actual crossing write {"choice":"cross N","visible":"what happens"}. N selects the actor and destination below. Later parts use the new position. Crossing choices [N, actor, Zone ID or null for leaving, destination, any trespass]: ' +
+                  JSON.stringify(
+                    crossings.map((c, i) => [
+                      i + 1,
+                      c.actorId,
+                      c.to,
+                      c.to === null ? "leave Scene" : companyZoneName(c.to),
+                      ...(c.trespass ? ["trespass"] : []),
+                    ]),
+                  )
+                : "",
+              crossingLimits.length
+                ? "Available Villager places by destination: " + JSON.stringify(crossingLimits)
                 : "",
               bedrooms.length
                 ? 'Private to each resident; choice:"bedroom" on words sharing their sleeping place: ' +
@@ -1214,7 +1223,7 @@ export function createSceneWriting({
         ...(taggedReply
           ? {
               taggedSceneReply: true as const,
-              writerBeats: true as const,
+              writerBeats: 2 as const,
               normalizedSceneHeaders: 2 as const,
               retainVisibleActions: true as const,
               narrationSpriteTarget: true as const,
@@ -1243,7 +1252,7 @@ export function createSceneWriting({
         explicitSceneEvidence: true,
         playerNavigation: mode === "leave" ? "conclude" : "explicit",
         ...(residentMovesInReply ? { sceneResidentMovement: true as const } : {}),
-        ...(tagged && residentMovesInReply && !context.codeRequestedMemory ? { sceneArrivals: arrivalActors } : {}),
+        ...(crossings.length ? { sceneCrossings: crossings } : {}),
         ...(bedrooms.length ? { bedroomChoices: bedrooms } : {}),
         ...(pendingProposals.length ? { pendingProposals } : {}),
         ...(fitted.evidenceIds.includes("native-access") ? { visibleAccessZones: localVisitZones } : {}),

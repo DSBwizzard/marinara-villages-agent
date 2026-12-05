@@ -351,7 +351,7 @@ export function applyNarrationAccess(
     readset.visibleAccessZones.includes(zoneId);
   memoryRequire(visible(decision.zone), UNSUPPLIED_ACCESS_ZONE);
   const observedVisit =
-    readset.writerBeats === true &&
+    !!readset.writerBeats &&
     decision.type === "access.decide" &&
     "visitor" in decision &&
     decision.visitor === "player" &&

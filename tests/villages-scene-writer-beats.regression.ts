@@ -22,7 +22,7 @@ const repo = createVillageRepository(() => host.documents as never);
 const world = () => repo.readAuthority({ memories: true });
 async function send(
   input: string,
-  beats: object[] | ((prompt: string) => object[]),
+  beats: { who?: string; parts: object[] }[] | ((prompt: string) => { who?: string; parts: object[] }[]),
   expectedStatus: "published" | "held" | "partial" = "published",
 ) {
   let calls = 0;
@@ -31,7 +31,11 @@ async function send(
     calls++;
     prompt = messages.map((m) => m.content).join("\n");
     return {
-      content: JSON.stringify({ beats: typeof beats === "function" ? beats(prompt) : beats }),
+      content: JSON.stringify({
+        beats: (typeof beats === "function" ? beats(prompt) : beats).flatMap(({ who, parts }) =>
+          parts.map((p) => ({ who, ...p })),
+        ),
+      }),
       finishReason: "stop",
     };
   };
@@ -285,7 +289,7 @@ try {
       choice: "access.decide",
       terms: { venue: "mill", zone: "common", decision: { outcome: "standing", visitor: "player" } },
     };
-    return { content: JSON.stringify({ beats: [{ who: "Mara", parts: [part] }] }), finishReason: "stop" };
+    return { content: JSON.stringify({ beats: [{ who: "Mara", ...part }] }), finishReason: "stop" };
   };
   const current = await doorway.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
   assert.equal(current.statusCode, 200, current.body);

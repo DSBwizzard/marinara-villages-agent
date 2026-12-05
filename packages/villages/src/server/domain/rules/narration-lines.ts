@@ -77,7 +77,7 @@ export function narrationLines(
     playerMoves,
     nameFormat.explicitSceneEvidence,
     nameFormat.orderedSceneBeats,
-    nameFormat.writerBeats,
+    !!nameFormat.writerBeats,
   );
   if (scene.pendingNpcAdmissions?.length) fenceIntroductionWitnesses(lines, scene.pendingNpcAdmissions);
   if (settleSceneSpriteCues(lines, presentation, episodeId)) onExpressionRejected?.();

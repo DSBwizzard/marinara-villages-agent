@@ -59,7 +59,7 @@ for (const phase of ["attendance", "dispatch"] as const) {
           content:
             phase === "attendance" && purchase.length === 1
               ? "{broken"
-              : JSON.stringify({ beats: [{ parts: [{ visible: "Rain taps against the window.", view: "scene" }] }] }),
+              : JSON.stringify({ beats: [{ visible: "Rain taps against the window.", view: "scene" }] }),
           finishReason: "stop",
           usage: { inputTokens: 10, outputTokens: 10 },
         };

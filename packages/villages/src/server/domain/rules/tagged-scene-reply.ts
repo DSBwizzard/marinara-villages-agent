@@ -401,7 +401,7 @@ export function decodeTaggedSceneReply(
   };
   const requiredDecisionBeats: string[] = [];
   // Some providers prefix a tagged line with zero-width space. Preserve it inside prose.
-  const structuredBeats = readset.writerBeats === true;
+  const structuredBeats = !!readset.writerBeats;
   // A paragraph break belongs to the display of one source. It never creates a citation position.
   const paragraphs = new Map<number, { text: string; starts: number[] }>();
   if (structuredBeats) content = writerObjectText(content);
@@ -411,6 +411,7 @@ export function decodeTaggedSceneReply(
         readset,
         (name) => (name === "player" || speakers.has(name) || newcomers.has(name) ? name : resolveAlias(name)?.id),
         (text, starts) => paragraphs.set(positions.length, { text, starts }),
+        positionAtBeat,
       )
     : undefined;
   const lines = writer

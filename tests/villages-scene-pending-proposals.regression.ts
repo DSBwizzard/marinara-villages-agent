@@ -65,6 +65,8 @@ async function fixture() {
       expectedSceneRevision: host.scene().sceneRevision,
     });
     assert.equal(calls, 1, response.body.slice(0, 1200));
+    if (expected.some((text) => text.includes(',"offer",') || text.includes(',"appointment",')))
+      assert(!prompt.includes("choose its fitted offer ID"));
     for (const text of expected) assert(prompt.includes(text), "Missing fitted prompt evidence " + text);
     for (const text of excluded) assert(!prompt.includes(text), "Unexpected fitted entry " + text);
     if (success) {
@@ -114,7 +116,7 @@ async function fixture() {
   return { host, repo, world, send, proposeWork, proposeHome, post };
 }
 const mara = (words: string, choice?: string, terms?: unknown, keep?: unknown) =>
-  JSON.stringify({ beats: [{ who: "mara", parts: [{ words, choice, terms, keep }] }] });
+  JSON.stringify({ beats: [{ who: "mara", words, choice, terms, keep }] });
 const menu = "Open resident proposals ";
 const workRow = '[1,"mara","work","mill","friday-counter",["agree","decline","question","defer"]]';
 const homeRow = '[1,"mara","housing","guesthouse","mara",["agree","decline","question","defer"]]';
@@ -486,13 +488,8 @@ await runCase("scene-proposals/continuity", async () => {
                 assert(ref);
                 return JSON.stringify({
                   beats: [
-                    {
-                      who: "mara",
-                      parts: [
-                        { words: "I can take the first shift." },
-                        { words: "Count me in.", choice: "proposal 1 agree" },
-                      ],
-                    },
+                    { who: "mara", words: "I can take the first shift." },
+                    { who: "mara", words: "Count me in.", choice: "proposal 1 agree" },
                   ],
                 });
               }

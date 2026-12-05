@@ -617,6 +617,8 @@ export function narrationContinuityContext(
           (part.provenance[key] ??= []).push(continuitySourceUnit(source));
           const informal = view.offer?.state === "offered" && !row.offer;
           const appointment = row.offer && recalledAppointment(state, view, local);
+          if (row.offer?.state === "offered" && !row.closed && !appointment && !requiredOfferHolders.has(row.id))
+            part.openOffer = true;
           if (!informal)
             part.targets.push({
               id: view.id,
@@ -651,7 +653,6 @@ export function narrationContinuityContext(
       );
     const packet: Part = {
       ...part,
-      ...(entries.some((row) => row.offer?.state === "offered" && !row.closed) ? { openOffer: true } : {}),
       ...(plainRecall ? { plainRecall: true as const } : {}),
       block: {
         text: JSON.stringify(

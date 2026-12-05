@@ -1,5 +1,5 @@
 // Test cases: gm-effects/npc, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish
-import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
+import { sceneChatDraft, fixtureCrossing } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -62,21 +62,17 @@ await runCase("gm-effects/provider-reply", async () => {
       ++calls === 1
         ? JSON.stringify({
             beats: [
+              { who: "mara", words: "I'll tell you why I prefer this spot." },
               {
                 who: "mara",
-                parts: [
-                  { words: "I'll tell you why I prefer this spot." },
+                words: note,
+                keep: [
+                  keep[0],
                   {
-                    words: note,
-                    keep: [
-                      keep[0],
-                      {
-                        class: "experience",
-                        for: ["mara"],
-                        text: "Private malformed field",
-                        source: [{ spoken: 999 }],
-                      },
-                    ],
+                    class: "experience",
+                    for: ["mara"],
+                    text: "Private malformed field",
+                    source: [{ spoken: 999 }],
                   },
                 ],
               },
@@ -87,15 +83,11 @@ await runCase("gm-effects/provider-reply", async () => {
           : JSON.stringify({
               beats: [
                 {
-                  parts: [
-                    {
-                      visible: "Another person steps through the door.",
-                      choice: "npc.admit",
-                      terms: { localKey: "bad key", name: "Private Invented Name" },
-                    },
-                  ],
+                  visible: "Another person steps through the door.",
+                  choice: "npc.admit",
+                  terms: { localKey: "bad key", name: "Private Invented Name" },
                 },
-                { who: "bad key", parts: [{ words: "Unadmitted speech." }] },
+                { who: "bad key", words: "Unadmitted speech." },
               ],
             }),
     finishReason: "stop",
@@ -177,16 +169,14 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
         beats: [
           {
             who: "mara",
-            parts: [
-              response === 1
-                ? { words: wish, keep: { owner: "mara", class: "desire", text: wish } }
-                : response === 2
-                  ? {
-                      words: "I’ll remember where you like to sit.",
-                      keep: { for: ["mara"], class: "information", source: [{ spoken: 1 }] },
-                    }
-                  : { words: "That sounds pleasant." },
-            ],
+            ...(response === 1
+              ? { words: wish, keep: { owner: "mara", class: "desire", text: wish } }
+              : response === 2
+                ? {
+                    words: "I’ll remember where you like to sit.",
+                    keep: { for: ["mara"], class: "information", source: [{ spoken: 1 }] },
+                  }
+                : { words: "That sounds pleasant." }),
           },
         ],
       }),
@@ -489,14 +479,8 @@ for (const scenario of scenarios)
       } else if (scenario === "capacity")
         raw = {
           beats: ["mara", "bryn"].map((who) => ({
-            who,
-            parts: [
-              {
-                visible: (who === "mara" ? "Mara" : "Bryn") + " steps into the entrance.",
-                choice: "move",
-                terms: { to: "exterior" },
-              },
-            ],
+            visible: (who === "mara" ? "Mara" : "Bryn") + " steps into the entrance.",
+            choice: fixtureCrossing(messages.at(-1)!.content, who, "exterior"),
           })),
         };
       else if (scenario === "past-appointment")
@@ -504,16 +488,12 @@ for (const scenario of scenarios)
           beats: [
             {
               who: "mara",
-              parts: [
-                {
-                  words: "Meet me yesterday at 19:30.",
-                  choice: "appointment",
-                  terms: {
-                    activity: "Meet",
-                    time: { date: "2001-01-01", startMinute: 1170, endMinute: 1200, destination: 1 },
-                  },
-                },
-              ],
+              words: "Meet me yesterday at 19:30.",
+              choice: "appointment",
+              terms: {
+                activity: "Meet",
+                time: { date: "2001-01-01", startMinute: 1170, endMinute: 1200, destination: 1 },
+              },
             },
           ],
         };

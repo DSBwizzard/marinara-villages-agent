@@ -53,12 +53,15 @@ await runCase("scene-playthrough/actor-beat", async () => {
         calls === 1
           ? JSON.stringify({
               beats: [
-                { who: "Mara", parts: [{ words }, { private: thought }, { visible: gesture }, { words: "See it?" }] },
+                { who: "Mara", words },
+                { who: "Mara", private: thought },
+                { who: "Mara", visible: gesture },
+                { who: "Mara", words: "See it?" },
               ],
             })
           : calls === 2
-            ? JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Yes." }] }] })
-            : JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Yes.", visible: "She watches you." }] }] }),
+            ? JSON.stringify({ beats: [{ who: "mara", words: "Yes." }] })
+            : JSON.stringify({ beats: [{ who: "mara", words: "Yes.", visible: "She watches you." }] }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -139,8 +142,8 @@ await runCase("scene-playthrough/ordinary-opening", async () => {
     return {
       content: JSON.stringify({
         beats: [
-          { parts: opening.split("\n\n").map((visible) => ({ visible })) },
-          ...(calls === 1 ? [] : [{ who: "mara", parts: [{ words: spoken }] }]),
+          ...opening.split("\n\n").map((visible) => ({ visible })),
+          ...(calls === 1 ? [] : [{ who: "mara", words: spoken }]),
         ],
       }),
       finishReason: "stop",
@@ -183,11 +186,8 @@ await runCase("scene-playthrough/ordinary-opening", async () => {
 });
 
 for (const [scenario, raw] of [
-  ["rejected-draft", JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "My answer.", choice: 999 }] }] })],
-  [
-    "untyped-speech",
-    JSON.stringify({ beats: [{ who: "mara", parts: ['"Hello." She turns the tray. "Which one?"'] }] }),
-  ],
+  ["rejected-draft", JSON.stringify({ beats: [{ who: "mara", words: "My answer.", choice: 999 }] })],
+  ["untyped-speech", JSON.stringify({ beats: ['"Hello." She turns the tray. "Which one?"'] })],
 ])
   await runCase("scene-playthrough/" + scenario, async () => {
     let host = await packagedSceneServer({ rawCompletion: true });
@@ -233,8 +233,8 @@ for (const [scenario, raw] of [
         return {
           content: JSON.stringify({
             beats: [
-              ...(scenario === "untyped-speech" ? [{ parts: [{ visible: markedPassage }] }] : []),
-              { who: "mara", parts: [{ words: "My answer." }] },
+              ...(scenario === "untyped-speech" ? [{ visible: markedPassage }] : []),
+              { who: "mara", words: "My answer." },
             ],
           }),
           finishReason: "stop",
@@ -456,7 +456,7 @@ for (const rating of ["sfw", "nsfw"] as const)
         "invented-permission",
         assumedPermission,
         () => ({
-          beats: [{ parts: [{ visible: "Permission is granted for the workshop.", choice: 1 }] }],
+          beats: [{ visible: "Permission is granted for the workshop.", choice: 1 }],
         }),
         assumedPermission,
         /"replyIssue":"structured_reply"/u,
@@ -499,7 +499,7 @@ for (const rating of ["sfw", "nsfw"] as const)
       const beforeRoom = village().continuity.versions.filter((row) => row.room).length;
       const clang = "The bucket clangs against the door. Mara looks up.";
       await send("incidental-room", spill, () => ({
-        beats: [{ parts: [{ visible: clang, keep: unprovenRoom }] }],
+        beats: [{ visible: clang, keep: unprovenRoom }],
       }));
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom);
       const publishedWorld = village();
@@ -536,14 +536,10 @@ for (const rating of ["sfw", "nsfw"] as const)
         return {
           beats: [
             {
-              parts: [
-                {
-                  visible: failedOutcome,
-                  choice: "circumstance",
-                  terms: { independent: true, conditions: [{ id: "unavailable-condition", clear: true }] },
-                  keep: { for: "room" },
-                },
-              ],
+              visible: failedOutcome,
+              choice: "circumstance",
+              terms: { independent: true, conditions: [{ id: "unavailable-condition", clear: true }] },
+              keep: { for: "room" },
             },
           ],
         };
@@ -565,7 +561,7 @@ for (const rating of ["sfw", "nsfw"] as const)
       const witnessedSpill = "The bucket tips and water pools by the door.";
       nextReply = (messages) => {
         assert(!messages.some((row) => row.content.includes(failedOutcome)));
-        return { beats: [{ parts: [{ visible: witnessedSpill, keep: { for: "room" } }] }] };
+        return { beats: [{ visible: witnessedSpill, keep: { for: "room" } }] };
       };
       await ok(api("POST", "/rooms/turn", { ...retry, ...sceneResend(cached, retry, retry.submissionId) }));
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom + 1);
