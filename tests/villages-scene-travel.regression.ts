@@ -1524,6 +1524,8 @@ await runCase("scene-travel/adjacent-arrival", async () => {
     "return",
     "return-unseen",
     "return-first",
+    "truncated-after-crossing",
+    "extra-root-choice",
     "unknown-wrapper",
     "unmarked-crossing",
     "contradictory-actor",
@@ -1573,7 +1575,24 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       assert(!reminder.includes('choice:"enter N"'));
       assert(reminder.includes("heard the player before any crossing: " + JSON.stringify(["mara"])));
       const selected = fixtureCrossing(reminder, "mara", "back-room");
+      const example = messages
+        .flatMap(({ content }) => content.split("\n"))
+        .find((line) => line.startsWith('{"beats":') && line.includes("cross N"));
+      assert(example, "the request illustrates the advertised decision inside a complete reply");
+      const replyShape = JSON.parse(example);
+      assert.deepEqual(Object.keys(replyShape), ["beats"]);
+      assert(
+        replyShape.beats.some(
+          (entry: { choice?: string; visible?: string }) => entry.choice === "cross N" && entry.visible,
+        ),
+      );
       const crossing = { visible: arrival, choice: selected };
+      if (scenario === "truncated-after-crossing" || scenario === "extra-root-choice") {
+        const content = JSON.stringify({ beats: [crossing], choice: selected, terms: { actor: "mara" } });
+        return scenario === "extra-root-choice"
+          ? { content, finishReason: "stop" }
+          : { content: content.slice(0, -4), finishReason: "length" };
+      }
       if (scenario === "return" || scenario === "return-unseen" || scenario === "return-first") {
         const back = routes.find(
           ([, id, to, label, ...conditions]) =>
@@ -1706,10 +1725,12 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         const held = recovered.json().operation;
         assert.equal(held.input.message, input.message);
         assert.deepEqual(held.input.composition, input.composition);
-        assert.equal(
-          held.diagnostic.replyIssue,
-          scenario === "unmarked-crossing" ? "invalid_dialogue_tag" : "structured_reply",
-        );
+        if (scenario === "truncated-after-crossing") assert.match(result.body, /output limit/i);
+        else
+          assert.equal(
+            held.diagnostic.replyIssue,
+            scenario === "unmarked-crossing" ? "invalid_dialogue_tag" : "structured_reply",
+          );
         assert(!host.scene().activeIds.includes("mara"));
         const state = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
         assert(!state.episodes.records.some((episode) => episode.submissionId === payload.submissionId));

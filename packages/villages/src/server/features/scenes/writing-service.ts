@@ -49,7 +49,7 @@ import { findCardCharacter, introductoryVisitorStay, visitorLodging } from "../.
 import { renderPlayerBackgroundContext } from "../../domain/rules/player-background.js";
 import { narrationAccessPrompt } from "../../domain/rules/narration-access.js";
 import { narrationResidencePrompt } from "../../domain/rules/narration-residence.js";
-import { SCENE_WRITER_FORMAT, quietSceneOpening } from "../../domain/rules/scene-writer-beats.js";
+import { sceneWriterFormat, quietSceneOpening } from "../../domain/rules/scene-writer-beats.js";
 import { bedroomChoices } from "../../domain/rules/bedroom-knowledge.js";
 import { narrationPlacePrompt } from "../../domain/rules/narration-place.js";
 import { NARRATION_CIRCUMSTANCE_COMMANDS } from "../../domain/rules/narration-command-contract.js";
@@ -705,7 +705,7 @@ export function createSceneWriting({
         venueWritingDirection(village.narrationStyle, player.name, !nativeCommands),
       ]),
       format: blocksFor([
-        SCENE_WRITER_FORMAT,
+        sceneWriterFormat(crossings.length > 0),
         tagged
           ? "Use keep only for a lasting change. A new desire or perspective belongs to its owner. A supporting NPC’s desire is a motive Memory. Use self for a private feeling or undisclosed backstory. Existing protected or corrected meanings keep their restrictions."
           : "",
@@ -1100,7 +1100,7 @@ export function createSceneWriting({
                   JSON.stringify(adjacentSpeakers.map(speechHeader))
                 : "",
               crossings.length
-                ? 'For a crossing use {"choice":"cross N","visible":"what happens"}. A return goes back the way the actor came after the listed crossing. Crossing choices [N, actor, Zone ID or null for leaving or returning, destination, any conditions]: ' +
+                ? "A return goes back the way the actor came after the listed crossing. Crossing choices [N, actor, Zone ID or null for leaving or returning, destination, any conditions]: " +
                   JSON.stringify(
                     crossings.map((c, i) => [
                       i + 1,

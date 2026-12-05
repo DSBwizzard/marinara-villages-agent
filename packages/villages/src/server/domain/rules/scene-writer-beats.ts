@@ -10,12 +10,21 @@ const only = (value: Fields, keys: string[]) => Object.keys(value).every((key) =
 const identifier = (value: unknown): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= 200 && !/[\[\]{}!\r\n\u2028\u2029]/u.test(value);
 
-export const SCENE_WRITER_FORMAT =
-  'Write one JSON object {"beats":[{"who":"<speaker ID>","words":"<spoken line>"},{"who":"<performer ID>","visible":"<visible action>"}]}. ' +
-  "In any order, use words only for what someone says aloud, visible for what the player sees, or private for an impression. Omit who for surroundings. A blank line gives the reader a pause. " +
-  'Use view:"scene" for the player’s side of an entrance, whisper:"recipient ID" for a whisper, or to:"listener ID" to address someone aloud. ' +
-  "On that same object add choice when the character makes a listed decision. Supply terms only when the choice asks for them. " +
-  'For a character’s own unspoken motive use keep:{class:"desire",text:"their motive",source:["self"]} on their spoken or visible part. Ordinary prose needs no keep.';
+export function sceneWriterFormat(canCross: boolean) {
+  const visible = canCross
+    ? { visible: "<crossing>", choice: "cross N" }
+    : { who: "<performer ID>", visible: "<visible action>" };
+  const example = { beats: [{ who: "<speaker ID>", words: "<spoken line>" }, visible] };
+  return (
+    "Reply with one object in this form.\n" +
+    JSON.stringify(example) +
+    "\n" +
+    "In any order, use words only for what someone says aloud, visible for what the player sees, or private for an impression. Omit who for surroundings. A blank line gives the reader a pause. " +
+    'Use view:"scene" for the player’s side of an entrance, whisper:"recipient ID" for a whisper, or to:"listener ID" to address someone aloud. ' +
+    "Put each choice once, inside the entry where the character decides. Include terms there only if the choice asks for them. Close the reply after the final entry. " +
+    'For a character’s own unspoken motive use keep:{class:"desire",text:"their motive",source:["self"]} on their spoken or visible part. Ordinary prose needs no keep.'
+  );
+}
 
 export function writerObjectText(content: string): string {
   return content.trim().replace(/^\x60{3}(?:json)?[ \t]*\r?\n([^]*?)\r?\n\x60{3}$/iu, "$1");
