@@ -50,7 +50,6 @@ export type DossierVenue = {
   connections: string[];
   publicConnections: string[];
 };
-export type DossierLink = { id: string; title: string; detail: string; onOpen: () => void; playerVisible?: boolean };
 
 export function DossierIcon({ name }: { name: DossierSection | "inspect" }) {
   if (name === "arrangements" || name === "venues" || name === "overview") return <VillageIcon name="places" />;
@@ -125,7 +124,6 @@ export function VillagerDossier({
   portrait,
   request,
   venues,
-  links,
   controls,
   spriteManager,
   arrangements,
@@ -153,7 +151,6 @@ export function VillagerDossier({
   portrait: ReactNode;
   request: Request;
   venues: DossierVenue[];
-  links: DossierLink[];
   controls: ReactNode;
   spriteManager?: ReactNode;
   arrangements?: ReactNode;
@@ -301,22 +298,6 @@ export function VillagerDossier({
     ) : (
       <p>No known Venues.</p>
     );
-  const relatedLinks = links.filter((link) => inspect || link.playerVisible === true);
-  const related = (
-    <div className={`${P}-dossier-links`}>
-      {relatedLinks.length ? (
-        relatedLinks.map((link) => (
-          <button key={link.id} type="button" onClick={link.onOpen}>
-            <strong>{link.title}</strong>
-            <small>{link.detail}</small>
-            <span aria-hidden="true">›</span>
-          </button>
-        ))
-      ) : (
-        <p>No housing requests.</p>
-      )}
-    </div>
-  );
   return (
     <>
       {spriteManager ? (
@@ -569,7 +550,6 @@ export function VillagerDossier({
                           <Sheet title="Relevant Venues" icon="venues">
                             {venueCards()}
                           </Sheet>
-                          {!visitor ? <Sheet title="Housing Requests">{related}</Sheet> : null}
                         </>
                       </RetainedView>
                     ) : null}

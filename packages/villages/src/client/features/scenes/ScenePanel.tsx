@@ -213,7 +213,6 @@ export function RoomPanel({
   unresolvedChanges,
   onUseMailbox,
   onMap,
-  onProposals,
   onSettings,
   movementZones,
   movementPositions,
@@ -263,7 +262,6 @@ export function RoomPanel({
   unresolvedChanges?: SceneChangeIssue[];
   onUseMailbox?: () => void;
   onMap?: () => void;
-  onProposals?: () => void;
   onSettings: () => void;
   movementZones: SceneMoveZone[];
   movementPositions?: ZoneLayout;
@@ -923,19 +921,6 @@ export function RoomPanel({
                 }}
               >
                 <SceneActionIcon name="map" />
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                aria-label="Housing Requests"
-                title="Housing Requests"
-                disabled={!onProposals}
-                onClick={() => {
-                  setActionsView(null);
-                  onProposals?.();
-                }}
-              >
-                <SceneActionIcon name="proposals" />
               </button>
               <button
                 type="button"

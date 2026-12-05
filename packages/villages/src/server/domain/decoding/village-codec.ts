@@ -5,7 +5,7 @@ import {
 } from "../../../shared/helpers/activity-policy.js";
 import { readAgendaPurpose } from "../rules/agenda-flexibility.js";
 import { VillagesRequestError } from "../rules/errors.js";
-import { readResidenceAgreement } from "../rules/residence-agreement.js";
+import { readResidenceAgreement, restoreResidenceRequests } from "../rules/residence-agreement.js";
 import { readLoreUse } from "../../../shared/helpers/lore.js";
 import { emptyPlaceRegistry, findLocation, readPlaceRegistry } from "../rules/places.js";
 import { MAX_IDENTITY_DESCRIPTION_LENGTH } from "../../../shared/contracts/resident-description.js";
@@ -1541,6 +1541,7 @@ export function coerceVillageState(
         })
       : [],
   };
+  restoreResidenceRequests(state);
   for (const episode of episodes.records) {
     const removed = removedEpisodeRoom(episode);
     if (removed)

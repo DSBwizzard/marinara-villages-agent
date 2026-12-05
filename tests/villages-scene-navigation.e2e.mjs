@@ -182,7 +182,7 @@ import {ConfirmationProvider} from './packages/villages/src/client/shared/confir
     function Harness(){const c=useVillageController({element:document.getElementById('root')});window.navigation=c;
       return <><pre id="screen">{!c.room && c.sceneRestoration.status!=='ready'?c.sceneRestoration.status:c.screen}</pre>{c.screen==='person'&&<VillagerDossier navigation={c.personProfile}
         villager={{characterId:'mara',name:'Mara',summary:'A resident',tags:[]}} portrait={null} request={request}
-        venues={[{id:'mill',name:'The Mill',connections:['Home'],publicConnections:['Home']}]} links={[{id:'project',title:'A project',onOpen:noop}]}
+        venues={[{id:'mill',name:'The Mill',connections:['Home','Private bedroom'],publicConnections:['Home']}]}
         controls={<button>Character card</button>} inspectors={{overview:<button>Manage village</button>}}
         onInspectSection={noop} onVenue={noop}/>}</>;
     } createRoot(document.getElementById('root')).render(<ConfirmationProvider><Harness/></ConfirmationProvider>);
@@ -261,10 +261,10 @@ import {ConfirmationProvider} from './packages/villages/src/client/shared/confir
   await clickCharacterTool(page, "Venue connections");
   await expect(page.getByRole("heading", { name: "The Mill", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "View Venue", exact: true })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "A project" })).toHaveCount(0);
+  await expect(page.getByText(/Private bedroom/)).toHaveCount(0);
   await clickCharacterTool(page, "Inspect");
   await expect(page.getByRole("button", { name: "View Venue", exact: true })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "A project" })).toBeEnabled();
+  await expect(page.getByText(/Private bedroom/)).toBeVisible();
   await clickCharacterTool(page, "Leave Inspect");
   await page.getByRole("button", { name: "Wishes", exact: true }).click();
   await page.getByRole("button", { name: "Open Wish: Share gardening stories", exact: true }).click();

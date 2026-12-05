@@ -28,6 +28,7 @@ export type AcceptedEpisode = {
   inputForReplyOnly?: true;
   actors: { id: string; incarnation: string; zoneId: string }[];
   segments: VenueLine[];
+  arrangementDiscussions?: { requestId: string; termsKey: string; lineId: string }[];
   grounding: ContinuityEvidence[];
   continuityVersionIds: string[];
   rejectedEffects?: { id: string; reason: string }[];

@@ -226,6 +226,6 @@ export type RoomStep = {
 /**
  * Pages reachable from the village menu.
  */
-type MenuTab = "villagers" | "housingRequests" | "village" | "visual" | "general" | "advanced" | "progress";
+type MenuTab = "villagers" | "village" | "visual" | "general" | "advanced" | "progress";
 
 export type MenuPage = "index" | "repair" | MenuTab;

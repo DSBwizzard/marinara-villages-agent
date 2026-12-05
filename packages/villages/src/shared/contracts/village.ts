@@ -207,17 +207,6 @@ export type VillageSnapshot = {
     dayIndex: number;
     nextTransitionAt: string;
   };
-  residences: {
-    agreement?: ResidenceAgreement;
-    holdReason?: string;
-    characterId: string;
-    venueId: string;
-    proposedVenueId: string;
-    proposedPrivateZoneId?: string;
-    status: "current" | "pending" | "moving";
-    requestedBy?: "player" | "villager";
-    completesAt?: string;
-  }[];
   villagers: VillageVillagerView[];
   visitors?: VillageVisitorView[];
   visitorNotice?: { venueId: string; venueName: string; name?: string };
