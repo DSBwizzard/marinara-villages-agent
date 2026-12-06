@@ -1,5 +1,6 @@
 // Test cases: npc-admission/desire-memory, npc-admission/identity, npc-admission/references, npc-admission/existing, npc-admission/fences, npc-admission/native, npc-admission/returning, npc-admission/late-arrival, npc-admission/authority, npc-admission/moving-arrival, npc-admission/unused-context, npc-admission/name, npc-admission/improvised, npc-admission/compact, npc-admission/passerby, npc-admission/improvised-limit, npc-admission/improvised-collision, npc-admission/premature-action, npc-admission/directory, npc-admission/overview-eligibility, npc-admission/ordinary-references, npc-admission/tagged-turn, npc-admission/first-contact-validation
 import assert from "node:assert/strict";
+import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { coerceSession } from "../packages/villages/src/server/domain/decoding/scene-codec.js";
@@ -1631,6 +1632,80 @@ await runCase("npc-admission/overview-eligibility", () => {
 });
 
 await runCase("npc-admission/first-contact-validation", () => {
+  const draft = sceneDraftMessage([
+    { kind: "do", text: "I put a hand on the shop door." },
+    { kind: "say", text: '"Will you come along?" I wonder if the messenger is hiding.' },
+    { kind: "do", text: "I turn to the lamplighter." },
+  ]);
+  for (const claim of [
+    undefined,
+    [1],
+    { input: "the messenger" },
+    { input: "the lamplighter" },
+    { input: "a passerby" },
+    { input: "Will you come along?" },
+  ]) {
+    const f = fixture();
+    const raw = rawArrival();
+    delete raw.commands[0].existingId;
+    Object.assign(raw.commands[0], {
+      name: "Linn",
+      label: "Messenger",
+      characterization: "A courier.",
+      firstContact: claim,
+    });
+    const pub = f.publication(raw, draft.message, "late-listener");
+    Object.assign(pub.readset, { taggedSceneReply: true, npcFirstContact: "approach" });
+    pub.readset.source.composition = draft.composition;
+    const before = memoryHash(f.state);
+    const result = acceptNarration(f.state, pub, "late-listener", at);
+    if (claim === undefined) {
+      assert(result.episode && !result.held, JSON.stringify(result.rejected));
+      const ep = readAcceptedEpisode(result.episode, f.state.seed);
+      const actor = continuityActor(f.state, ep.commandReceipts.find((receipt) => receipt.admission)!.targetId)!;
+      const history = actorEpisodeView(ep, f.state.continuity, actor, f.state.episodes)!;
+      assert.deepEqual(history.input, []);
+      assert(history.segments.some((line) => line.speakerId === actor.id));
+    } else {
+      assert(result.held);
+      assert.equal(memoryHash(f.state), before, "An unsupported listener cannot save an Episode or a witness.");
+    }
+  }
+  const repeated = sceneDraftMessage([
+    { kind: "do", text: "I step up beside the porter." },
+    { kind: "say", text: '"One." I wonder what the porter thinks.' },
+    { kind: "do", text: "I return to the porter." },
+    { kind: "say", text: '"Two."' },
+    { kind: "do", text: "I wave goodbye to the porter." },
+  ]);
+  for (const occurrence of [undefined, 2, 3]) {
+    const f = fixture();
+    const raw = rawArrival();
+    delete raw.commands[0].existingId;
+    Object.assign(raw.commands[0], {
+      name: "Remi",
+      label: "Porter",
+      characterization: "A porter.",
+      firstContact: { input: "the porter", occurrence },
+    });
+    const pub = f.publication(raw, repeated.message, "repeated-approach");
+    Object.assign(pub.readset, { taggedSceneReply: true, npcFirstContact: "approach" });
+    pub.readset.source.composition = repeated.composition;
+    const before = memoryHash(f.state);
+    const result = acceptNarration(f.state, pub, "repeated-approach", at);
+    if (occurrence === 2) {
+      assert(result.episode && !result.held, JSON.stringify(result.rejected));
+      const ep = readAcceptedEpisode(result.episode, f.state.seed);
+      const actor = continuityActor(f.state, ep.commandReceipts.find((receipt) => receipt.admission)!.targetId)!;
+      assert.deepEqual(
+        actorEpisodeView(ep, f.state.continuity, actor, f.state.episodes)!.input.map((line) => line.text),
+        ["Two."],
+      );
+    } else {
+      assert(result.held);
+      assert.equal(memoryHash(f.state), before);
+    }
+  }
   for (const [scope, numbers] of [
     ["ordinary", [2]],
     ["ordinary", [1, 1]],

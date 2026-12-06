@@ -15,12 +15,14 @@ import {
   assertContinuityProvenance,
   continuityHolderKey,
   continuityProtectionUnits,
+  continuityVersionUnit,
   acceptedVersionSources,
   continuitySourceUnit,
   witnessedSubject,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
 import { dueRelationshipAnswers } from "./continuity-library.js";
+import { checkReadingOrder } from "./continuity-retrieval.js";
 import { appendEpisode, protectedGenerationSources } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
@@ -1134,9 +1136,19 @@ export function acceptNarrationContinuity(
           continuity = next;
         }
         const receipt = native.receipts[id];
+        if (receipt?.reading)
+          checkReadingOrder(
+            state.continuity,
+            receipt.reading,
+            source.lines,
+            selection.acceptedIds.flatMap((key) => {
+              const update = prepared.get(key);
+              return update?.roomOutcome ? [{ target: update.write.target, moment: update.roomOutcome.moment }] : [];
+            }),
+          );
         if (
           receipt &&
-          (receipt.outing || ["circumstance", "access"].includes(receipt.kind)) &&
+          (receipt.outing || ["circumstance", "access", "room-reading"].includes(receipt.kind)) &&
           receipt.witnesses.length
         ) {
           const evidence = bindNarrationSource("native:" + id, source);
@@ -1145,7 +1157,7 @@ export function acceptNarrationContinuity(
             {
               id: "native-" + memoryHash(id).slice(0, 32),
               holders: source.actors.filter((actor) => receipt.witnesses.includes(actor.id)),
-              class: "experience",
+              class: receipt.reading ? "information" : "experience",
               current: false,
               text: receipt.text,
               sourceIds: [evidence.id],
@@ -1376,7 +1388,12 @@ export function acceptNarrationContinuity(
   const dependencies = Object.fromEntries(
     selection.acceptedIds
       .filter((id) => native.receipts[id])
-      .map((id) => ["native:" + native.receipts[id].id, (native.sources[id] ?? []).map(continuitySourceUnit)]),
+      .map((id) => {
+        const receipt = native.receipts[id];
+        const units = (native.sources[id] ?? []).map(continuitySourceUnit);
+        if (receipt.reading) units.push(continuityVersionUnit(receipt.reading.versionId));
+        return ["native:" + receipt.id, units];
+      }),
   );
   // Only an accepted creation or an explicit re-presentation can introduce exact terms.
   for (const key of selection.acceptedIds) {

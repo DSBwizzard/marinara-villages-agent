@@ -66,6 +66,18 @@ export function contactPosition(
   );
 }
 
+export function retainsCompanyRefusal(scene: VenueScene, row: { actorId: string; incarnation: string }) {
+  const position = contactPosition(scene, row.actorId);
+  return (
+    !!position &&
+    (position === scene.zoneId ||
+      scene.movementAgreements?.some(
+        (agreement) =>
+          agreement.actorId === row.actorId && agreement.incarnation === row.incarnation && agreement.outingVenue,
+      ))
+  );
+}
+
 function newerEscort(
   grant: AccessPermission,
   access: VenueAccessState,
@@ -263,6 +275,7 @@ export function physicalVenuePath(
   to: string,
   at: Date,
   permittedApproach = false,
+  companion?: string,
 ): string[] | undefined {
   const start = scene.zoneId;
   if (!start) return;
@@ -273,6 +286,7 @@ export function physicalVenuePath(
     if (last === to) return path;
     for (const next of contactNeighbors(venue, last, scene)) {
       if (seen.has(next)) continue;
+      if (companion && !acceptsCompanyHop(state, scene, companion, last, next, to)) continue;
       const zone = resolveVenueZone(venue, next);
       if (!zone || !physicallyUsableZone(state, venue, zone, at)) continue;
       if (permittedApproach && next !== to && !contactCanEnter(state, venue, next, "player", scene, at)) continue;

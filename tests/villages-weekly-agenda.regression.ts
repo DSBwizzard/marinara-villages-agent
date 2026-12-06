@@ -159,7 +159,7 @@ function fixture({ oldCompactCapture = false, composed = false } = {}) {
   return { world, resident, publish, scene };
 }
 
-const maraReply = (...parts: object[]) => JSON.stringify({ beats: [{ who: "mara", parts }] });
+const maraReply = (...parts: object[]) => JSON.stringify({ beats: parts.map((part) => ({ who: "mara", ...part })) });
 
 await runCase("weekly-agenda/coverage", () => {
   const { world, resident } = fixture();
@@ -1080,20 +1080,16 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
             beats: [
               {
                 who: "mara",
-                parts: [
-                  {
-                    words: offer,
-                    choice: "appointment",
-                    terms: {
-                      activity: "Look through maps",
-                      time: valid
-                        ? { ...compact, destination }
-                        : calls === 3
-                          ? { ...compact, destination: packet.agendaDestinations.length + 1 }
-                          : { ...compact, destination, startMinute: 600, endMinute: 630 },
-                    },
-                  },
-                ],
+                words: offer,
+                choice: "appointment",
+                terms: {
+                  activity: "Look through maps",
+                  time: valid
+                    ? { ...compact, destination }
+                    : calls === 3
+                      ? { ...compact, destination: packet.agendaDestinations.length + 1 }
+                      : { ...compact, destination, startMinute: 600, endMinute: 630 },
+                },
               },
               ...(calls === 5
                 ? [

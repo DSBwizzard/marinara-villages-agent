@@ -47,13 +47,14 @@ await withBrowser(browser, async () => {
       submissions: [],
     };
     const savedLines = [
-      "A story can bump into you here.",
+      "A story can bump into you here.\n\nYou look unconvinced.",
       "Anyway, wondering why I'm here?",
       "Me too!",
       "I'm off to see the stalls.",
       "Do keep in touch.",
     ].map((content, i) => ({
       id: "mari-" + i,
+      readingBeat: i === 0 ? "welcome" : "farewell",
       role: "assistant",
       speakerId: mari.characterId,
       name: mari.name,
@@ -64,6 +65,15 @@ await withBrowser(browser, async () => {
         { characterId: mari.characterId, expression: ["Neutral", "Thinking", "Surprised", "Neutral", "Neutral"][i] },
       ],
     }));
+    savedLines.splice(1, 0, {
+      ...savedLines[0],
+      id: "aside",
+      kind: "side",
+      asideFor: "mari-0",
+      presentation: "aside",
+      content: "Give it a minute.",
+      staging: [{ characterId: mari.characterId, expression: "Surprised" }],
+    });
     await page.route("**/api/capability-packages/villages/assets/mari-visitor-sprites/*.png", (route) =>
       fulfill(route, {
         contentType: "image/png",
@@ -119,6 +129,11 @@ await withBrowser(browser, async () => {
       if (image.naturalWidth !== 1024 || image.naturalHeight !== 1536) throw Error("Wrong Mari sprite");
     });
     await expect(page.getByRole("textbox", { name: /Message at/ })).toHaveCount(0);
+    await expect(page.getByText("Give it a minute.", { exact: true })).toBeHidden();
+    await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
+    await expect(paragraph).toContainText("You look unconvinced.");
+    await expect(page.getByText("Give it a minute.", { exact: true })).toBeVisible();
+    await expect(page.locator('img[src$="/Surprised.png"]').first()).toBeVisible();
     await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
     await expect(paragraph).toContainText("Anyway, wondering why I'm here?");
     await expect(page.locator('img[src$="/Thinking.png"]').first()).toBeVisible();

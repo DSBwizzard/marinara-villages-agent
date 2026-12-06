@@ -10,13 +10,28 @@ const only = (value: Fields, keys: string[]) => Object.keys(value).every((key) =
 const identifier = (value: unknown): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= 200 && !/[\[\]{}!\r\n\u2028\u2029]/u.test(value);
 
-export const SCENE_WRITER_FORMAT =
-  'Write one JSON object {"beats":[{"who":"speaker name or ID","parts":[{"words":"what they say"}]}]}. ' +
-  "Each beat is a reading step. Each part has words, visible, or private, in any order and quantity. " +
-  "Omit who for surroundings. Give a person’s visible action their who. Private impressions are for the player alone. " +
-  'Use view:"scene" for the player’s side of an entrance, whisper:"recipient ID" for a whisper, or to:"listener ID" to address someone aloud. ' +
-  "Write the prose once. On the part that makes a listed decision, add choice and any new terms. " +
-  'Use private for a player-facing impression. To give a character their own unspoken motive, put keep:{class:"desire",text:"their motive",source:["self"]} on their spoken or visible part. Ordinary prose needs no keep.';
+export function sceneWriterFormat(situation: {
+  crossing: boolean;
+  speaker: boolean;
+  performer: boolean;
+  entrance: boolean;
+}) {
+  const visible = situation.crossing
+    ? { visible: "<crossing>", choice: "cross N" }
+    : situation.performer
+      ? { who: "<performer ID>", visible: "<visible action>" }
+      : { visible: "<what the player observes>", ...(situation.entrance && { view: "scene" }) };
+  const example = { beats: [...(situation.speaker ? [{ who: "<speaker ID>", words: "<spoken line>" }] : []), visible] };
+  return (
+    "Reply with one object in this form.\n" +
+    JSON.stringify(example) +
+    "\n" +
+    "In any order, use words only for what someone says aloud, visible for what the player sees, or private for an impression. Omit who for surroundings. A blank line gives the reader a pause. " +
+    'Use view:"scene" for the player’s side of an entrance, whisper:"recipient ID" for a whisper, or to:"listener ID" to address someone aloud. ' +
+    "Put each choice once, inside the entry where the character decides. Include terms there only if the choice asks for them. Close the reply after the final entry. " +
+    'For a character’s own unspoken motive use keep:{class:"desire",text:"their motive",source:["self"]} on their spoken or visible part. Ordinary prose needs no keep.'
+  );
+}
 
 export function writerObjectText(content: string): string {
   return content.trim().replace(/^\x60{3}(?:json)?[ \t]*\r?\n([^]*?)\r?\n\x60{3}$/iu, "$1");
@@ -33,6 +48,8 @@ export function* sceneWriterParts(
   content: string,
   readset: NarrationReadset,
   identify: (name: string) => string | undefined,
+  onParagraphs: (text: string, starts: number[]) => void,
+  positionAtBeat: (id: string) => string,
 ): Generator<string[], boolean | "unknown_speaker"> {
   if (!modelJsonWithinBounds(content)) return false;
   const reply = parseSceneObject(content);
@@ -47,17 +64,50 @@ export function* sceneWriterParts(
         : undefined)
     );
   };
-  const enforcement = readset.automaticTrespass === 2 ? encounterEnforcement(reply.beats, readset, actorId) : undefined;
-  for (const beat of reply.beats) {
+  if (reply.beats.length > MAX_NARRATION_SEGMENTS) return false;
+  // Admitted replies use the shape they were originally asked to write. Normalize only their structure here.
+  const flat = readset.writerBeats === 2;
+  const beats = flat
+    ? reply.beats.map((row: unknown) => {
+        if (!object(row)) return null;
+        const { who, ...part } = row;
+        return { who, parts: [part] };
+      })
+    : reply.beats;
+  const enforcement = readset.automaticTrespass === 2 ? encounterEnforcement(beats, readset, actorId) : undefined;
+  for (const beat of beats) {
     if (!object(beat) || !only(beat, ["who", "parts"]) || !Array.isArray(beat.parts) || !beat.parts.length)
       return false;
     const name = beat.who;
-    // A trailing aside shares the preceding reading step even when the speaker changes.
     if (!count || !beat.parts.every((part) => object(part) && part.aside === true)) yield ["[beat]"];
     for (const part of beat.parts) {
-      const who = actorId(name);
+      const crossingIndex =
+        flat && object(part) && typeof part.choice === "string" && /^cross ([1-9]\d*)$/u.exec(part.choice);
+      const crossing = crossingIndex ? readset.sceneCrossings?.[Number(crossingIndex[1]) - 1] : undefined;
+      const who = actorId(name === undefined ? crossing?.actorId : name);
       if (name !== undefined && (!who || !identifier(who))) return "unknown_speaker";
       if (++count > MAX_NARRATION_SEGMENTS || !object(part)) return false;
+      if (crossing && (who !== crossing.actorId || positionAtBeat(who) !== crossing.from)) return false;
+      const channels = ["words", "visible", "private", ...(readset.lastingRoomBeats ? ["room"] : [])].filter((key) =>
+        Object.hasOwn(part, key),
+      );
+      if (channels.length !== 1) return false;
+      const channel = channels[0]!;
+      const raw = part[channel];
+      if (typeof raw !== "string" || !raw.trim() || raw.length > NARRATION_SEGMENT_CHARACTERS) return false;
+      const multiline = raw.replace(/\r\n|[\r\u2028\u2029]/gu, "\n");
+      const starts: number[] = [];
+      if (/^\s*\n[ \t]*\n/u.test(multiline)) starts.push(0);
+      let prose = "";
+      for (const paragraph of multiline.trim().split(/\n(?:[ \t]*\n)+/u)) {
+        if (prose) {
+          prose += " ";
+          starts.push(prose.length);
+        }
+        prose += paragraph.trim().replace(/[ \t]*\n[ \t]*/gu, " ");
+      }
+      if (/\n[ \t]*\n\s*$/u.test(multiline)) starts.push(prose.length);
+      if (starts.length) onParagraphs(prose, starts);
       const actors =
         part.actors === undefined ? undefined : Array.isArray(part.actors) ? part.actors.map(actorId) : null;
       if (
@@ -79,8 +129,11 @@ export function* sceneWriterParts(
         recipientField ? { ...part, [recipientField]: recipient } : part,
         who,
         readset,
+        channel === "room" ? "visible" : channel,
+        prose,
         actors as string[] | undefined,
         part === enforcement,
+        crossing,
       );
       if (!result) return false;
       yield result;
@@ -136,9 +189,42 @@ function writerPart(
   part: Fields,
   who: string | undefined,
   readset: NarrationReadset,
+  kind: string,
+  prose: string,
   actors?: string[],
   encounterResponse = false,
+  crossing?: NonNullable<NarrationReadset["sceneCrossings"]>[number],
 ): string[] | null {
+  // The Room result supplies both the visible line and the essential physical write.
+  const lastingResult = readset.lastingRoomBeats && Object.hasOwn(part, "room");
+  if (lastingResult) {
+    if (
+      !only(part, ["room", "inscription", "replace", "remove", "hidden", "view", "choice", "terms"]) ||
+      (part.remove !== undefined && (part.remove !== true || !identifier(part.replace))) ||
+      (part.replace !== undefined && !identifier(part.replace)) ||
+      (part.hidden !== undefined && part.hidden !== true) ||
+      (part.inscription === null && (!part.replace || part.remove)) ||
+      (part.inscription != null && typeof part.inscription !== "string")
+    )
+      return null;
+    const { room, inscription, replace, remove, hidden, ...rest } = part;
+    part = {
+      ...rest,
+      visible: room,
+      keep: {
+        for: "room",
+        roomResult: true,
+        ...(replace ? { replace } : {}),
+        ...(remove ? { retire: "ended" } : {}),
+        ...(hidden ? { visibility: "concealed" } : {}),
+        ...(inscription !== undefined ? { inscription } : {}),
+      },
+    };
+  }
+  if (Object.hasOwn(part, "read")) {
+    if (!readset.lastingRoomBeats || !who || !only(part, ["visible", "read"]) || !identifier(part.read)) return null;
+    part = { visible: part.visible, choice: "room.read", terms: { entry: part.read } };
+  } else if (part.choice === "room.read") return null;
   if (
     !only(part, [
       "words",
@@ -157,13 +243,6 @@ function writerPart(
     ])
   )
     return null;
-  const channels = ["words", "visible", "private"].filter((key) => Object.hasOwn(part, key));
-  if (channels.length !== 1) return null;
-  const kind = channels[0]!;
-  const raw = part[kind];
-  if (typeof raw !== "string" || !raw.trim() || raw.length > NARRATION_SEGMENT_CHARACTERS) return null;
-  // One authored part remains one source even if the writer wraps its text.
-  const prose = raw.replace(/[ \t]*(?:[\r\n\u2028\u2029]+[ \t]*)+/gu, " ");
   if (
     (kind === "words" && (!who || who === "player")) ||
     (kind === "private" &&
@@ -179,7 +258,12 @@ function writerPart(
   )
     return null;
   const notes = part.keep === undefined ? [] : Array.isArray(part.keep) ? part.keep : [part.keep];
-  if (notes.length > 16 || !notes.every(object)) return null;
+  if (
+    notes.length > 16 ||
+    !notes.every(object) ||
+    (!lastingResult && notes.some((note) => Object.hasOwn(note, "roomResult") || Object.hasOwn(note, "inscription")))
+  )
+    return null;
   const terms = object(part.terms) ? part.terms : undefined;
   if (part.terms !== undefined && !terms) return null;
   if (
@@ -210,7 +294,7 @@ function writerPart(
       : undefined);
   if (who && who !== "player" && !actors && !addressee && only(part, [kind]) && readset.actorBeatParts)
     return ["[" + who + "]: " + JSON.stringify({ parts: [{ [kind]: prose }] })];
-  const choice = part.choice;
+  const choice = typeof part.choice === "string" && /^[1-9]\d*$/u.test(part.choice) ? Number(part.choice) : part.choice;
   let qualifier = "";
   let command: Fields | undefined;
   let body = kind === "words" ? JSON.stringify({ words: prose }) : prose;
@@ -222,18 +306,34 @@ function writerPart(
       !option ||
       !who ||
       !["words", "visible"].includes(kind) ||
-      (terms && (!only(terms, ["escort"]) || terms.escort !== true)) ||
-      (terms && option.kind !== "visit") ||
+      (terms &&
+        !(option.kind === "visit" && only(terms, ["escort"]) && terms.escort === true) &&
+        !(
+          option.kind === "follow" &&
+          (option.outingVenue || option.helpTrespass || option.trespass) &&
+          !option.residentsOnly &&
+          kind === "words" &&
+          only(terms, ["trespass"]) &&
+          terms.trespass === true
+        )) ||
       option.actorId !== who
     )
       return null;
     qualifier =
       (option.kind === "visit" ? "grant-entry " : "follow ") +
       choice +
-      (terms ? " escort" : "") +
+      (terms?.escort ? " escort" : terms?.trespass ? " trespass" : "") +
       (kind === "visible" ? " gesture" : "");
   } else if (typeof choice === "string") {
-    if (["agenda", "appointment", "work"].includes(choice)) {
+    if (crossing) {
+      if (kind !== "visible" || !who || terms || part.view !== undefined) return null;
+      command =
+        crossing.to === null
+          ? { type: "depart", who }
+          : { type: "move", who, to: crossing.to, ...(crossing.trespass ? { trespass: true } : {}) };
+    } else if (readset.writerBeats === 2 && (choice === "move" || choice === "depart" || choice.startsWith("enter "))) {
+      return null;
+    } else if (["agenda", "appointment", "work"].includes(choice)) {
       if (kind !== "words" || !terms) return null;
       qualifier = choice;
       if (choice === "work" && !Object.hasOwn(terms, "accessZoneIds")) {
@@ -259,6 +359,17 @@ function writerPart(
       )
         return null;
       qualifier = choice;
+    } else if (choice === "room.read") {
+      if (
+        !readset.lastingRoomBeats ||
+        !who ||
+        kind !== "visible" ||
+        !terms ||
+        !only(terms, ["entry"]) ||
+        !identifier(terms.entry)
+      )
+        return null;
+      command = { type: choice, who, entry: terms.entry };
     } else if (choice === "end-work") {
       if (
         kind !== "words" ||
@@ -371,7 +482,8 @@ function writerPart(
   if (kind === "words" || (who && qualifier && qualifier !== "encounter response"))
     header = "[" + (marked ? "!" : "") + who + "]";
   else if (kind === "private") header += " [impression]";
-  else if (actors || (who && !command)) header += " [actors " + (actors?.join(" ") ?? who) + "]";
+  else if (actors || (who && (!command || command.type === "room.read")))
+    header += " [actors " + (actors?.join(" ") ?? who) + "]";
   else if (part.view) header += " [scene]";
   const records = [
     header + (qualifier ? " [" + qualifier + "]" : "") + delivery + (part.aside ? " [aside]" : "") + ": " + body,

@@ -53,6 +53,7 @@ import {
   contactNeighbors,
   contactPath,
   contactPosition,
+  retainsCompanyRefusal,
   liveSceneMovePermission,
   sceneAccessContext,
   sceneMoveAccompanying,
@@ -426,7 +427,7 @@ export function createSceneCommands({
     const plan = (state: VillageState, current: NonNullable<typeof venue>) =>
       follow
         ? followingMovementParty(state, current, session, zoneId, escort)
-        : prepareMovementParty(state, current, session, zoneId, companions, escort);
+        : prepareMovementParty(state, current, session, zoneId, companions, escort, trespass);
     const liveVenue = findLocation(liveVillage, venue.id);
     if (!liveVenue) throw conflict("That Place is no longer available.");
     let party = follow ? plan(liveVillage, liveVenue) : plan(village, venue);
@@ -589,12 +590,16 @@ export function createSceneCommands({
         (row) => !party.moves.some((member) => member.actorId === row.actorId),
       );
       state.actorTrespasses.push(...party.moves.flatMap((member) => (member.trespass ? [member.trespass] : [])));
-      state.companyRefusals = state.companyRefusals?.filter((row) => contactPosition(state, row.actorId) === zone.id);
+      state.companyRefusals = state.companyRefusals?.filter((row) => retainsCompanyRefusal(state, row));
       for (const row of state.companyRefusals ?? []) {
         if (Object.hasOwn(row.refusedAt, zone.id)) row.refusedAt[zone.id] = liveVenue.access!.revision;
       }
       state.movementAgreements = (state.movementAgreements ?? []).filter((row) =>
-        row.following ? contactPosition(state, row.actorId) === zone.id : row.from === zone.id,
+        row.outingVenue
+          ? !!contactPosition(state, row.actorId)
+          : row.following
+            ? contactPosition(state, row.actorId) === zone.id
+            : row.from === zone.id,
       );
       state.doorwayContacts = movedAttentionContacts(venue, session, state);
       for (const person of people) {
@@ -1110,7 +1115,7 @@ export function createSceneCommands({
         travel?.outing &&
         travel.source.movementAgreements
           ?.filter((row) => row.outingVenue === "*" && travelers.includes(row.actorId))
-          .map((row) => ({ ...row, from: zone.id, zoneId: zone.id })),
+          .map(({ trespass: _originConsent, ...row }) => ({ ...row, from: zone.id, zoneId: zone.id })),
       pendingAccessClaim: initialPermissionId,
       version: 5,
       sceneRevision: 0,

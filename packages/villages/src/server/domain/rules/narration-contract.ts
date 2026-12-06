@@ -64,6 +64,10 @@ export type NarrationSource = z.infer<typeof narrationSourceSchema>;
 export const NARRATION_SEGMENT_CHARACTERS = 2000;
 export const MAX_NARRATION_SEGMENTS = 24;
 const segmentText = z.string().min(1).max(NARRATION_SEGMENT_CHARACTERS);
+const paragraphStarts = z
+  .array(z.number().int().nonnegative().max(NARRATION_SEGMENT_CHARACTERS))
+  .max(NARRATION_SEGMENT_CHARACTERS)
+  .optional();
 export const residentReflectionSchema = z.object({ actorId: id, text: segmentText }).strict();
 const segment = z.discriminatedUnion("kind", [
   z
@@ -80,6 +84,7 @@ const segment = z.discriminatedUnion("kind", [
       offerWork: z.literal(true).optional(),
       text: segmentText,
       readingBeat: label.optional(),
+      paragraphStarts,
       id: label.optional(),
       delivery: z
         .enum(["ordinary", "whisper", "shout"])
@@ -111,6 +116,7 @@ const segment = z.discriminatedUnion("kind", [
       kind: z.literal("narration"),
       text: segmentText,
       readingBeat: label.optional(),
+      paragraphStarts,
       afterSpeech: label.optional(),
       narratorOnly: z.literal(true).optional(),
       actors: ids.optional(),
@@ -181,6 +187,7 @@ export function isSceneDecisionKeep(note: Record<string, unknown>) {
   // The flattened offer also requests a decision, even when its terms are incomplete.
   return (
     note.class === "offer" ||
+    note.roomResult === true ||
     ["agenda", "offer", "accept", "closeOffer"].some((key) => Object.hasOwn(note, key)) ||
     (Object.hasOwn(note, "retire") && note.for !== "room")
   );
@@ -255,6 +262,8 @@ const proposal = z
       .strict()
       .optional(),
     visibility: z.enum(["observable", "concealed"]).optional(),
+    roomResult: z.literal(true).optional(),
+    inscription: z.string().min(1).max(1200).nullable().optional(),
     knownBy: ids.optional(),
     expiresInMinutes: z.number().int().min(1).max(10080).optional(),
     protection: z
@@ -421,4 +430,4 @@ export const RESIDENT_KEEP =
 export const SCENE_KEEP_SOURCES =
   'Cite current lines with one-based positions, e.g. "source":[{"segment":2}]. A witnessed action uses the line showing its result with perceive:{kind:"seen",by:[witnesses]}; a native result can use "native:effect-id". For player speech copy the supplied {spoken:N} source. Only for a submission without a composition packet, cite {input:exact spoken excerpt,ground:{kind:"spoken",to:[hearers],at:"start"}}. Both select the whole utterance. Add occurrence for repeated excerpts. Player attempts and private input cannot serve as witnessed evidence. Other sources are a supplied h: alias or "self" for the portrayed resident’s own private state. Separate offers use full terms, offer:{proposer,participants} and act:"offer" on the deciding segment.';
 export const SCENE_OFFER_DECISION =
-  'Only the player can confirm or decline on their own behalf using the offer in the Scene. Leave their decision open. For a resident decision choose one fitted offer ID for replace, omit text, and cite that resident’s deciding words with act. Use accept:resident-id or closeOffer:{by:resident-id,reason:"refused"|"withdrawn"}. New terms require a new proposal.';
+  'Only the player can confirm or decline on their own behalf using the offer in the Scene. Leave their decision open. For an open offer outside the listed proposals, choose its fitted offer ID for replace, omit text, and cite that resident’s deciding words with act. Use accept:resident-id or closeOffer:{by:resident-id,reason:"refused"|"withdrawn"}. New terms require a new proposal.';

@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
+import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
+import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
+import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
+import { applyAcceptedSceneDelta } from "../packages/villages/src/server/domain/rules/scene-delta.js";
+import type { AcceptedEpisode } from "../packages/villages/src/server/domain/models/episode-model.js";
+
+const host = await packagedSceneServer({
+  configure(world) {
+    const zones = world.venues[0].zones!;
+    const common = zones.find((zone) => zone.id === "common")!;
+    common.connectedTo = ["exterior", "hall"];
+    zones.push(
+      { ...structuredClone(common), id: "hall", name: "Hall", connectedTo: ["common", "garden"] },
+      { ...structuredClone(common), id: "garden", name: "Garden", connectedTo: ["hall"] },
+    );
+  },
+});
+const app = host.app;
+const current = async () => (await app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
+async function move(zoneId: string) {
+  const scene = await current();
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/villages/rooms/zone",
+    payload: { operationId: randomUUID(), sessionId: scene.id, zoneId, expectedSceneRevision: scene.sceneRevision },
+  });
+  assert.equal(res.statusCode, 200, res.body);
+}
+async function send(input: string, line: string, spoken = false) {
+  const scene = await current();
+  let calls = 0;
+  let transcript = "";
+  host.model.chatComplete = async (messages) => {
+    calls++;
+    transcript = messages
+      .filter((m) => m.content.includes("## Witnessed Scene transcript") || m.content.startsWith('{"at":'))
+      .map((m) => m.content)
+      .join("\n");
+    const segment = spoken ? { kind: "dialogue", speakerId: "mara", text: line } : { kind: "narration", text: line };
+    return { content: JSON.stringify({ segments: [segment] }), finishReason: "stop" };
+  };
+  const submissionId = randomUUID();
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/villages/rooms/turn",
+    payload: {
+      sessionId: scene.id,
+      submissionId,
+      mode: "chat",
+      expectedSceneRevision: scene.sceneRevision,
+      message: input,
+      composition: [{ kind: "say", end: input.length }],
+    },
+  });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(calls, 1);
+  return { transcript, submissionId };
+}
+try {
+  const line = "I can hear the mill wheel from the counter.";
+  const first = await send('"What is that noise?"', line, true);
+  await move("hall");
+  const atDoor = structuredClone(host.scene());
+  const admitted = (
+    await createVillageRepository(() => host.documents as never).readAuthority({ memories: true })
+  ).episodes.records.find((ep) => ep.submissionId === first.submissionId)!;
+  // A later arrival must not bridge an earlier gap. An arrival before the crossing can bridge it.
+  for (const arrivesFirst of [false, true]) {
+    const scene = structuredClone(atDoor);
+    const npc = {
+      id: "npc:guest",
+      name: "Pat",
+      label: "Guest",
+      revision: 1,
+      characterization: "",
+      facts: [],
+      associations: [],
+      availability: "",
+      disabled: false,
+      source: "introduced",
+      updatedAt: admitted.acceptedAt,
+    };
+    const common = { revision: 1, text: "", witnesses: ["player"] };
+    const crossing = (from: string, zoneId: string, segment: number): AcceptedEpisode["commandReceipts"][number] => ({
+      ...common,
+      kind: "movement",
+      targetId: "player",
+      id: "cross-" + segment,
+      movement: { actorId: "player", from, zoneId, path: [from, zoneId], area: "public", privateOwnerId: "", segment },
+    });
+    const episode: AcceptedEpisode = {
+      ...admitted,
+      id: "next",
+      actors: [...admitted.actors, { id: npc.id, incarnation: "guest", zoneId: "hall" }],
+      segments: Array.from({ length: 3 }, (_, i) => ({ ...admitted.segments[0], id: "beat-" + i })),
+      commandReceipts: [
+        {
+          ...common,
+          id: "arrival",
+          kind: "npc",
+          targetId: npc.id,
+          admission: { npc, zoneId: "hall", segment: arrivesFirst ? 0 : 1 },
+        },
+        crossing("hall", "garden", arrivesFirst ? 1 : 0),
+        crossing("garden", "hall", 2),
+      ],
+      sceneDelta: { expectedRevision: scene.sceneRevision, contactEndedIds: [], receiptIds: [] },
+    };
+    applyAcceptedSceneDelta(scene, episode);
+    assert.equal(scene.conversationThrough, arrivesFirst ? undefined : admitted.id);
+  }
+  assert(
+    (await send('"Still there?"', "Every turn of it.", true)).transcript.includes(line),
+    "An adjoining doorway keeps the conversation in earshot.",
+  );
+  await move("garden");
+  await move("hall");
+  await move("common");
+  const returned = await send('"I am back."', "Welcome back.", true);
+  assert(!returned.transcript.includes(line), "Returning without a Send must not resume the old live transcript.");
+  assert(!returned.transcript.includes("Every turn of it."));
+  const next = await send('"Thank you."', "The wheel keeps turning.");
+  assert(next.transcript.includes("Welcome back."));
+  await move("hall");
+  await move("garden");
+  const solo = await send('"Can anyone hear?"', "Water drips from the eaves.");
+  assert(!solo.transcript.includes("Welcome back."));
+  assert((await send('"Hello?"', "A drop lands on the path.")).transcript.includes("Water drips from the eaves."));
+  const state = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+  const recall = (submission: string, id: string) =>
+    actorEpisodeView(
+      state.episodes.records.find((ep) => ep.submissionId === submission)!,
+      state.continuity,
+      continuityActor(state, id),
+      state.episodes,
+    )?.segments.map((p) => p.text) ?? [];
+  assert(recall(first.submissionId, "player").includes(line));
+  assert(recall(first.submissionId, "mara").includes(line));
+  assert.deepEqual(recall(solo.submissionId, "mara"), []);
+} finally {
+  await host.stop();
+}

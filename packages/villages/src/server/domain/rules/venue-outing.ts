@@ -74,15 +74,17 @@ export function playerOuting(
       const person = state.villagers.find(
         (resident) => resident.characterId === row.actorId && resident.incarnation === row.incarnation,
       );
-      if (!person || contactPosition(scene, row.actorId) !== scene.zoneId) return [];
+      if (!person || !contactPosition(scene, row.actorId)) return [];
       const reason =
         !sameSceneRoutine(state, scene, row.actorId, at) || !outingAvailable(state, row.actorId, at)
           ? "Their schedule changed"
-          : !outingRoute(state, scene.placeId, scene.zoneId!, destination, row.actorId, at, scene, true)
-            ? "They cannot take this route"
-            : !outingCapacity(presence, destination, [row.actorId])
-              ? "The Entrance is full"
-              : undefined;
+          : contactPosition(scene, row.actorId) !== scene.zoneId
+            ? "Meet up before leaving"
+            : !outingRoute(state, scene.placeId, scene.zoneId!, destination, row.actorId, at, scene, true)
+              ? "They cannot take this route"
+              : !outingCapacity(presence, destination, [row.actorId])
+                ? "The Entrance is full"
+                : undefined;
       return [{ id: row.actorId, name: person.cardSnapshot.name, available: !reason, ...(reason && { reason }) }];
     });
   const allowed = outingRoute(state, scene.placeId, scene.zoneId!, destination, "player", at, scene);
@@ -101,20 +103,18 @@ export function outingPartyFits(
   const party = [...new Set([...committed, actor])];
   return party.length <= outingCapacity(presence, destination, party);
 }
-export function committedOutingParty(
-  state: VillageState,
-  scene: VenueScene,
-  destination: string,
-  at: Date,
-  presence: ReturnType<typeof outingPresence>,
-) {
-  if (
-    !scene.movementAgreements?.some(
-      (row) => row.following && (row.outingVenue === destination || row.outingVenue === "*"),
+export function committedOutingParty(state: VillageState, scene: VenueScene, destination: string, at: Date) {
+  return (scene.movementAgreements ?? [])
+    .filter(
+      (row) =>
+        row.following &&
+        (row.outingVenue === destination || row.outingVenue === "*") &&
+        contactPosition(scene, row.actorId) &&
+        state.villagers.some(
+          (resident) => resident.characterId === row.actorId && resident.incarnation === row.incarnation,
+        ) &&
+        sameSceneRoutine(state, scene, row.actorId, at) &&
+        outingAvailable(state, row.actorId, at),
     )
-  )
-    return [];
-  return playerOuting(state, scene, destination, at, presence)
-    .companions.filter((row) => row.available)
-    .map((row) => row.id);
+    .map((row) => row.actorId);
 }

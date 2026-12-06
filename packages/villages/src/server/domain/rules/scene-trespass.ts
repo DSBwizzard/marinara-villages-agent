@@ -24,6 +24,7 @@ export function prepareMovementParty(
   zoneId: string,
   selected: string[],
   escort = scene.accompanying,
+  playerTrespass = false,
 ) {
   const zone = venue.zones?.find((row) => row.id === zoneId),
     from = scene.zoneId ?? "",
@@ -43,6 +44,7 @@ export function prepareMovementParty(
       !zone ||
       !capturedZone ||
       !agreement ||
+      (playerTrespass && !agreement.trespass) ||
       actorId === "player" ||
       !acceptsCompanyHop(state, scene, actorId, from, zoneId, zoneId) ||
       contactPosition(scene, actorId) !== from ||

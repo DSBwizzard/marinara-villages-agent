@@ -34,7 +34,7 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import {
   currentRoomViews,
   generationActorViews,
-  unheardSpeechVersions,
+  unavailableEvidenceVersions,
   generationRoomViews,
   selectRoomContinuity,
 } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
@@ -226,7 +226,7 @@ await runCase("episodes/scene-speaker-spans", () => {
       [player],
       at,
       undefined,
-      unheardSpeechVersions(reordered, history, forLeo.heardPlayerSpeech),
+      unavailableEvidenceVersions(reordered, history, [leo], forLeo.heardPlayerSpeech),
     ).length,
     0,
   );
@@ -237,7 +237,7 @@ await runCase("episodes/scene-speaker-spans", () => {
       [player],
       at,
       undefined,
-      unheardSpeechVersions(reordered, history, select([mara.id]).heardPlayerSpeech),
+      unavailableEvidenceVersions(reordered, history, [mara], select([mara.id]).heardPlayerSpeech),
     ).length,
     2,
   );
@@ -276,7 +276,7 @@ await runCase("episodes/scene-speaker-spans", () => {
       [player],
       at,
       undefined,
-      unheardSpeechVersions(memories, withLater, audible),
+      unavailableEvidenceVersions(memories, withLater, [leo], audible),
     ).map((row) => row.version.text),
     [current.excerpt],
   );

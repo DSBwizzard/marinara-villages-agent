@@ -26,7 +26,7 @@ import {
 } from "../packages/villages/src/server/features/scenes/scene-terminal.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
-import { sceneChatDraft, sceneFixtureText } from "./helpers/tagged-scene.fixture.js";
+import { sceneChatDraft, sceneFixtureText, fixtureCrossing } from "./helpers/tagged-scene.fixture.js";
 import {
   authorSceneFixture,
   authorVillageFixture,
@@ -247,7 +247,7 @@ const documents = {
 };
 
 let completions = 0;
-let answer: { content: string; finishReason: string } | undefined;
+let answer: { content: string | ((prompt: string) => string); finishReason: string } | undefined;
 let lastInput = "";
 let lastPrompt = "";
 const contactMessage = "I call out across the terrace.";
@@ -269,7 +269,7 @@ const model = {
       assert.doesNotMatch(prompt, /"kind":"knock"|doorway contact/iu);
     }
     if (prompt.includes("return an empty beats array")) {
-      assert(prompt.includes('{"beats":[{"who"'));
+      assert(prompt.includes('{"beats":['));
       assert.doesNotMatch(messages.at(-1)!.content, /one JSON object/);
       assert.doesNotMatch(prompt, /npcReturnCandidate|npcArrivalCandidate|new:baker/);
       assert.equal(options?.responseFormat, undefined);
@@ -279,12 +279,16 @@ const model = {
     answer = undefined;
     return {
       ...selected,
-      content: sceneFixtureText(messages, selected.content),
+      content: sceneFixtureText(
+        messages,
+        typeof selected.content === "string" ? selected.content : selected.content(prompt),
+      ),
       usage: { inputTokens: 10, outputTokens: 10 },
     };
   },
 };
-const writer = (...beats: { who?: string; parts: object[] }[]) => JSON.stringify({ beats });
+const writer = (...beats: { who?: string; parts: object[] }[]) =>
+  JSON.stringify({ beats: beats.flatMap(({ who, parts }) => parts.map((part) => ({ who, ...part }))) });
 const person = (who: string, ...parts: object[]) => ({ who, parts });
 const setting = (visible: string) => ({ parts: [{ visible, view: "scene" }] });
 const quiet = writer();
@@ -720,7 +724,13 @@ try {
   await setSpontaneousEvents(false);
   const entranceId = placeArrival.id;
   const savedEntrance = () => fixtureSceneState(records.get("villages-venue-visit-" + entranceId)!.data, records);
-  async function entranceTurn(submissionId: string, message: string, content: string, contact = false, status = 200) {
+  async function entranceTurn(
+    submissionId: string,
+    message: string,
+    content: string | ((prompt: string) => string),
+    contact = false,
+    status = 200,
+  ) {
     const { session: current } = await request("/rooms/active");
     assert.equal(current.id, entranceId);
     const payload = {
@@ -885,12 +895,13 @@ try {
   const missingCrossingProse = await entranceTurn(
     "entrance-crossing-without-prose",
     "I wait outside the entrance.",
-    writer(
-      setting("Water drips off the entrance post."),
-      person("aqua", { visible: "", choice: "move", terms: { to: "exterior" } }),
-      person("distant", { visible: "Distant Resident stops beside you." }),
-      person("aqua", { words: "I can talk out here." }),
-    ),
+    (prompt) =>
+      writer(
+        setting("Water drips off the entrance post."),
+        person("aqua", { visible: "", choice: fixtureCrossing(prompt, "aqua", "exterior") }),
+        person("distant", { visible: "Distant Resident stops beside you." }),
+        person("aqua", { words: "I can talk out here." }),
+      ),
     false,
     502,
   );
@@ -939,14 +950,15 @@ try {
     502,
   );
   assert.equal(episodeOf("entrance-unknown-actor"), undefined);
-  const steppedOut = await entranceTurn(
-    "entrance-crossing",
-    "I wait beside the entrance.",
+  const steppedOut = await entranceTurn("entrance-crossing", "I wait beside the entrance.", (prompt) =>
     writer(
       person(
         "aqua",
         { words: "Words from before the crossing." },
-        { visible: "Aqua rounds the corner of the terrace and stops beside the entrance post.", choice: "enter 1" },
+        {
+          visible: "Aqua rounds the corner of the terrace and stops beside the entrance post.",
+          choice: fixtureCrossing(prompt, "aqua", "exterior"),
+        },
         { words: "I can talk out here." },
         { visible: "Aqua brushes dust from a sleeve." },
       ),
@@ -974,13 +986,13 @@ try {
   const steppedBack = await entranceTurn(
     "entrance-crossing-back",
     "I wait while Aqua heads back to the terrace.",
-    writer(
-      person("aqua", {
-        visible: "Aqua lifts a hand in farewell and heads back onto the terrace.",
-        choice: "move",
-        terms: { to: "terrace" },
-      }),
-    ),
+    (prompt) =>
+      writer(
+        person("aqua", {
+          visible: "Aqua lifts a hand in farewell and heads back onto the terrace.",
+          choice: fixtureCrossing(prompt, "aqua", "terrace"),
+        }),
+      ),
   );
   assert.deepEqual(steppedBack.activeIds, []);
   assert.deepEqual(steppedBack.participants, []);
@@ -1151,14 +1163,10 @@ try {
   provide({
     beats: [
       {
-        parts: [
-          {
-            visible: "The room reopens.",
-            choice: "circumstance",
-            terms: { conditions: [{ id: "unavailable-condition", clear: true }] },
-            keep: rejectedKeep,
-          },
-        ],
+        visible: "The room reopens.",
+        choice: "circumstance",
+        terms: { conditions: [{ id: "unavailable-condition", clear: true }] },
+        keep: rejectedKeep,
       },
     ],
   });

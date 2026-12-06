@@ -40,7 +40,13 @@ export function zoneEventScene(
   const neighbors = contactNeighbors(venue, scene.zoneId ?? "exterior", scene);
   const near = occupants.filter((person) => neighbors.includes(contactPosition(scene, person.characterId)));
   const move = scene.navigationReceipts?.at(-1);
-  const previous = move && scene.submissions.findLast((turn) => turn.acceptance.status === "applied");
+  const cutoff =
+    scene.conversationThrough &&
+    scene.submissions.findLastIndex((turn) => turn.episodeId === scene.conversationThrough);
+  const currentTurns =
+    typeof cutoff === "number" ? (cutoff < 0 ? [] : scene.submissions.slice(cutoff + 1)) : scene.submissions;
+  const currentLines = scene.conversationThrough && new Set(currentTurns.flatMap((turn) => turn.replyLineIds ?? []));
+  const previous = move && currentTurns.findLast((turn) => turn.acceptance.status === "applied");
   const previousSpeakers = new Set<string>();
   if (
     move &&
@@ -64,7 +70,13 @@ export function zoneEventScene(
   }
   const continuing = new Set(
     scene.lines
-      .filter((line) => !line.contactHidden && line.kind !== "narration" && line.role !== "user")
+      .filter(
+        (line) =>
+          (!currentLines || currentLines.has(line.id)) &&
+          !line.contactHidden &&
+          line.kind !== "narration" &&
+          line.role !== "user",
+      )
       .slice(-2)
       .map((line) => line.speakerId),
   );
@@ -181,6 +193,7 @@ export function routeZoneEvents(
   playerMoves: readonly { zoneId: string; segment: number }[] = [],
   explicitSceneEvidence = false,
   orderedSceneBeats: boolean | 2 = false,
+  automaticReading = false,
 ) {
   const venue = scene.contactGeneration?.venue;
   if (!venue) return false;
@@ -360,12 +373,39 @@ export function routeZoneEvents(
     .filter(({ line }) => !line.contactHidden || line.soundOnly?.player);
   if (orderedSceneBeats === true) return withheldAdjacentPassage;
   if (orderedSceneBeats === 2) {
+    if (automaticReading) {
+      let previous: { actor?: string; channel: string; pause: boolean; group: string } | undefined;
+      for (const { line, index } of visible) {
+        const row = asRecord(segments[index]);
+        const audibleOnly = line.contactHidden === true;
+        const channel = audibleOnly
+          ? "sound"
+          : line.narratorOnly
+            ? "private"
+            : line.kind === "narration"
+              ? "visible"
+              : "words";
+        const actor = audibleOnly ? undefined : channel === "words" ? line.speakerId : line.performedBy;
+        const starts = !audibleOnly && Array.isArray(row.paragraphStarts) ? row.paragraphStarts : [];
+        const samePassage =
+          previous &&
+          previous.actor === actor &&
+          (channel === previous.channel || (previous.channel === "words" && channel === "visible"));
+        const aside = isSceneAside(line);
+        const continues = previous && (aside || (!previous.pause && starts[0] !== 0 && samePassage));
+        const group: string = (continues && previous.group) || "passage-" + index;
+        line.readingBeat = group;
+        if (!aside || !previous) previous = { actor, channel, group, pause: starts.at(-1) === line.content.length };
+        else previous.pause = true;
+      }
+    }
     // Only trailing visible asides can float without changing the authored order.
     let start = 0;
+    const groupOf = (i: number) => visible[i].line.readingBeat ?? asRecord(segments[visible[i].index]).readingBeat;
     while (start < visible.length) {
-      const key = asRecord(segments[visible[start].index]).readingBeat;
+      const key = groupOf(start);
       let end = start + 1;
-      while (end < visible.length && key && asRecord(segments[visible[end].index]).readingBeat === key) end++;
+      while (end < visible.length && key && groupOf(end) === key) end++;
       const group = visible.slice(start, end);
       const lastMain = group.findLastIndex(({ line }) => line.presentation !== "aside" && line.kind !== "side");
       if (lastMain >= 0 && group.length - lastMain - 1 <= MAX_SCENE_ASIDES)

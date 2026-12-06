@@ -1,6 +1,11 @@
 import { trespassReactionIdPattern } from "../models/scene-model.js";
 import { z } from "zod";
-import { MAX_SCENE_PARTS, validSceneComposition, sceneDraftSpeech } from "../../../shared/helpers/scene-composer.js";
+import {
+  MAX_SCENE_PARTS,
+  validSceneComposition,
+  sceneDraftSpeech,
+  speechAfterApproach,
+} from "../../../shared/helpers/scene-composer.js";
 import type { AcceptedEpisode, EpisodeCollection } from "../models/episode-model.js";
 import { continuityEvidenceSchema, continuityHolderSchema } from "./continuity-codec.js";
 import { readSceneLines } from "../rules/scene-transcript.js";
@@ -88,6 +93,7 @@ const episode = z
               "departure",
               "structure",
               "room",
+              "room-reading",
               "discovery",
               "npc",
               "npc-introduction",
@@ -105,6 +111,7 @@ const episode = z
             revision: z.number().int().nonnegative().safe(),
             text: z.string().min(1).max(16000),
             witnesses: ids.max(32),
+            reading: z.object({ versionId: id, lineId: id }).strict().optional(),
             observedBy: ids.max(32).optional(),
             endedContacts: ids.min(1).max(32).optional(),
             outing: z
@@ -162,6 +169,10 @@ const episode = z
                       .min(1)
                       .max(MAX_SCENE_PARTS),
                     spoken: z.array(z.number().int().positive()).min(1).max(1024),
+                    approach: z
+                      .object({ start: z.number().int().nonnegative(), end: z.number().int().positive() })
+                      .strict()
+                      .optional(),
                   })
                   .strict()
                   .optional(),
@@ -250,10 +261,15 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
     memoryRequire(
       !value.sceneId &&
         !value.privateInput &&
-        (source.kind === "encounter" || !value.commandReceipts.length) &&
+        (source.kind === "encounter" ||
+          !value.commandReceipts.length ||
+          (source.kind === "routine" &&
+            source.venueId &&
+            value.actors.length === 1 &&
+            value.commandReceipts.every((r) => r.kind === "room-reading"))) &&
         value.commandReceipts.every(
           (receipt) =>
-            ["access", "residence", "appointment"].includes(receipt.kind) ||
+            ["access", "residence", "appointment", "room-reading"].includes(receipt.kind) ||
             (receipt.outing?.from === source.venueId && receipt.outing.fromZone === source.zoneId),
         ) &&
         value.actors.length > 0 &&
@@ -282,6 +298,21 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
     "an unobserved native episode cannot invent Scene participation",
   );
   for (const receipt of value.commandReceipts) {
+    memoryRequire((receipt.kind === "room-reading") === !!receipt.reading, "reading needs its physical source");
+    if (receipt.reading) {
+      const line = value.segments.find((row) => row.id === receipt.reading!.lineId);
+      memoryRequire(
+        value.room &&
+          line?.kind === "narration" &&
+          line.performedBy === receipt.targetId &&
+          line.zoneId === value.room.zoneId &&
+          receipt.witnesses.length === 1 &&
+          receipt.witnesses[0] === receipt.targetId &&
+          !receipt.observedBy?.length &&
+          value.dependencies["native:" + receipt.id]?.includes(continuityVersionUnit(receipt.reading.versionId)),
+        "written contents belong to their actual local reader",
+      );
+    }
     memoryRequire(
       receipt.targetId.length <= 160 ||
         (value.room && nativeReceiptSupportsRoom(receipt, value.room)) ||
@@ -827,6 +858,13 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         "invalid first-contact submission",
       );
       const spoken = sceneDraftSpeech(value.privateInput, contact.composition);
+      if (contact.approach) {
+        const heard = speechAfterApproach(value.privateInput, contact.composition, contact.approach);
+        memoryRequire(
+          heard.length === contact.spoken.length && heard.every((n, i) => contact.spoken[i] === n),
+          "first contact lost its player-authored approach",
+        );
+      }
       for (const n of contact.spoken) {
         const span = spoken[n - 1];
         memoryRequire(span && !addressed.has(span.start + ":" + span.end), "invalid first-contact speech reference");
@@ -874,6 +912,20 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
     for (const receipt of value.commandReceipts) {
       const units = new Set(value.dependencies["native:" + receipt.id] ?? []),
         proofs = value.grounding.filter((source) => units.has(continuitySourceUnit(source)));
+      if (receipt.reading) {
+        const [seen] = proofs;
+        memoryRequire(
+          units.size === 2 &&
+            proofs.length === 1 &&
+            seen?.kind === "observation" &&
+            seen.unitId === receipt.reading.lineId &&
+            seen.actorId === receipt.targetId &&
+            seen.perceptions.some((person) => person.actorId === receipt.targetId && person.channel === "sight") &&
+            value.grounding.some((source) => source.kind === "native" && source.committedReceiptId === receipt.id),
+          "resident reading lost its own observed action",
+        );
+        continue;
+      }
       memoryRequire(
         value.grounding.some((source) => source.kind === "native" && source.committedReceiptId === receipt.id) &&
           proofs.length > 0 &&

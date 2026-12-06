@@ -7,14 +7,14 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import { sceneAppointmentChoices } from "../packages/villages/src/server/domain/rules/agenda-overview.ts";
 import { runCase } from "../scripts/test-cases.mjs";
 
-const says = (who, words, extra = {}) => ({ who, parts: [{ words, ...extra }] });
-const seen = (visible, who) => ({ who, parts: [{ visible }] });
+const says = (who, words, extra = {}) => ({ who, words, ...extra });
+const seen = (visible, who) => ({ who, visible });
 const decision = (who, choice, { line, ...terms }) => says(who, line, { choice, terms });
 const scene = (...items) => {
   const beats = [];
   for (const item of structuredClone(items)) {
-    if (item.keep) {
-      const part = beats.at(-1).parts.at(-1);
+    if (Object.keys(item).length === 1 && item.keep) {
+      const part = beats.at(-1);
       (part.keep ??= []).push(item.keep);
     } else beats.push(item);
   }

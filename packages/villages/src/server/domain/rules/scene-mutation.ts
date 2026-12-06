@@ -1,7 +1,7 @@
 import { readNarrationSubmission } from "../decoding/narration-submission.js";
 import type { VenueScene } from "../models/scene-model.js";
 import { notFound } from "./errors.js";
-import { sceneFingerprint } from "./scene-record.js";
+import { lastAppliedEpisode, sceneFingerprint, sceneHearingAudience } from "./scene-record.js";
 import { isImmutableSceneLine } from "./scene-transcript.js";
 import { isImmutableSceneSubmission, mutableSceneSubmission } from "./scene-submissions.js";
 import { isImmutableMemoryValue } from "./memory-integrity.js";
@@ -58,7 +58,9 @@ export function applySceneMutation(
   if (session.id !== id) throw notFound("That Scene is no longer available.");
   for (const turn of session.submissions) readNarrationSubmission(turn);
   const snapshot = mutationSnapshot(session);
-  const before = sceneFingerprint(session);
+  const previousAudience = sceneHearingAudience(session);
+  const priorEpisode = lastAppliedEpisode(session);
+  const before = sceneFingerprint(session, previousAudience);
   const priorChanges = new Map(
     session.submissions.map((turn) => [
       turn.id,
@@ -82,7 +84,17 @@ export function applySceneMutation(
       mutableSceneSubmission(session, turn.id)!.changeSequence = session.changeSequence =
         (session.changeSequence ?? 0) + 1;
   }
-  const fingerprint = sceneFingerprint(session);
+  const audience = sceneHearingAudience(session);
+  if (
+    previousAudience.length &&
+    !previousAudience.some(([id, , incarnation]) =>
+      audience.some(([current, , life]) => id === current && (!incarnation || !life || incarnation === life)),
+    )
+  ) {
+    const through = audience.length ? priorEpisode : lastAppliedEpisode(session);
+    if (through) session.conversationThrough = through;
+  }
+  const fingerprint = sceneFingerprint(session, audience);
   if (
     before[0] !== fingerprint[0] ||
     before[1].length !== fingerprint[1].length ||
