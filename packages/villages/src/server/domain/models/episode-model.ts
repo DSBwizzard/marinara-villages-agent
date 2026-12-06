@@ -5,6 +5,7 @@ export type NpcFirstContact = {
   operationId: string;
   composition: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
   spoken: number[];
+  approach?: { start: number; end: number };
 };
 
 export type AcceptedEpisode = {

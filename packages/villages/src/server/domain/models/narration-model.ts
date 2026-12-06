@@ -66,7 +66,7 @@ export type NarrationReadset = {
   metNpcIds?: string[];
   npcSpeakerNames?: Record<string, string>;
   explicitNpcIntroduction?: true;
-  npcFirstContact?: true | 2;
+  npcFirstContact?: true | 2 | "approach";
   relaxedNarrationProse?: true;
   explicitSceneEvidence?: true;
   compactSceneDecisions?: true;
