@@ -420,11 +420,29 @@ export function selectEpisodeHistory(
   bytes: number,
   sceneId?: string,
   recall?: RecallPriority,
-  present?: { zoneId: string; ids: readonly string[] },
+  present?: { zoneId: string; ids: readonly string[]; alone?: boolean; conversationThrough?: string },
   sceneSpeakers?: ReadonlySet<string>,
 ) {
   memoryRequire(Number.isSafeInteger(bytes) && bytes >= 0, "invalid episode context budget");
   const holderKeys = new Set(holders.map(continuityHolderKey));
+  const after = sceneId
+    ? collection.records.findLastIndex((episode) => {
+        if (episode.sceneId !== sceneId) return false;
+        if (episode.id === present?.conversationThrough) return true;
+        if (!present?.alone) return false;
+        const player = episode.actors.find((actor) => actor.id === "player");
+        return (
+          episode.actors.some((actor) => actor.id !== "player" && actor.zoneId === player?.zoneId) ||
+          episode.segments.some((line) => line.kind === "dialogue" && line.heardBy.includes("player")) ||
+          episode.grounding.some(
+            (source) =>
+              source.kind === "speech" &&
+              source.unitId === "input" &&
+              source.perceptions?.some((p) => p.actorId !== "player" && p.channel === "words"),
+          )
+        );
+      })
+    : -1;
   const eligible = collection.records.flatMap((episode, index) =>
     episode.actors.some((actor) => holderKeys.has(continuityHolderKey({ kind: "actor", ...actor })))
       ? [{ episode, index }]
@@ -492,12 +510,12 @@ export function selectEpisodeHistory(
         episode,
         view,
         bytes: !sceneId || episode.sceneId === sceneId ? Buffer.byteLength(JSON.stringify(view)) : 0,
-        score: prose ? (recall?.(prose, episode.sceneId === sceneId ? 3 : 1) ?? 0) : 0,
+        score: prose ? (recall?.(prose, episode.sceneId === sceneId && index > after ? 3 : 1) ?? 0) : 0,
       },
     ];
   });
   if (sceneId) {
-    const current = candidates.filter((row) => row.episode.sceneId === sceneId);
+    const current = candidates.filter((row) => row.episode.sceneId === sceneId && row.index > after);
     const sceneWindow = appendHistoryWithin(current, bytes, (row) => row.bytes);
     const sceneIds = new Set(sceneWindow.map((row) => row.view.id));
     const recalled = candidates.filter(({ score }) => score > 0).sort((a, b) => b.score - a.score || b.index - a.index);
@@ -524,7 +542,7 @@ export function selectEpisodeHistory(
         .filter(sharedWords)
         .map((row) => row.view),
       encounterRecall: present?.ids.length
-        ? lastSharedEncounter(incidental, { sceneId, ...present }, holderKeys, recall)
+        ? lastSharedEncounter(incidental, { sceneId, ...present, after }, holderKeys, recall)
         : [],
       heardPlayerSpeech,
       partial: sceneWindow.length < candidates.length,
