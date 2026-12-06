@@ -54,6 +54,7 @@ import { nativeCircumstanceRoots } from "./native-continuity.js";
 import { sceneRepairOffers } from "./narration-circumstance.js";
 import { sceneSpriteSelection } from "./sprite-expressions.js";
 import { contactPosition } from "./venue-contact.js";
+import { sceneHearingAudience } from "./scene-record.js";
 import { recalledAppointment, sceneConfirmedAppointments } from "./agenda-overview.js";
 
 type Part = {
@@ -138,6 +139,7 @@ function sourceScene(scene: VenueScene) {
     openingGatheringId: scene.openingGatheringId,
     visitorIntroduction: scene.visitorIntroduction,
     lastActivityAt: scene.lastActivityAt,
+    conversationThrough: scene.conversationThrough,
     status: scene.status,
     participants: scene.participants,
     activeIds: scene.activeIds,
@@ -231,7 +233,12 @@ export function narrationContinuityContext(
     256_000,
     scene.id,
     recall,
-    { zoneId: scene.zoneId, ids: writerIds.filter((id) => contactPosition(scene, id) === scene.zoneId) },
+    {
+      zoneId: scene.zoneId,
+      ids: writerIds.filter((id) => contactPosition(scene, id) === scene.zoneId),
+      alone: sceneHearingAudience(scene).length === 0,
+      conversationThrough: scene.conversationThrough,
+    },
     new Set(writerIds),
   );
   const withheldVersions = unheardSpeechVersions(state.continuity, state.episodes, history.heardPlayerSpeech);
@@ -393,9 +400,9 @@ export function narrationContinuityContext(
   parts.push(...transcript);
   const sharedRecall = history.sharedRecall ?? [];
   const calendar = capturedSceneCalendar({ startedAt: at }, state.timeZone);
-  const previousExchange = state.episodes.records.findLast((episode) => episode.sceneId === scene.id);
+  const previousExchange = history.episodes.at(-1);
   const elapsedMinutes =
-    previousExchange && Math.floor((Date.parse(calendar.instant) - Date.parse(previousExchange.capturedAt)) / 60_000);
+    previousExchange && Math.floor((Date.parse(calendar.instant) - Date.parse(previousExchange.at)) / 60_000);
   const local = new ZonedDate(at, calendar.timeZone);
   const confirmedAppointments = sceneConfirmedAppointments(state, writerIds, views, local);
   if (confirmedAppointments.length)
