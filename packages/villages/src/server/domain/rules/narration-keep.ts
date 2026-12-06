@@ -19,7 +19,8 @@ import {
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
 import { narrationSourceSchema, readContinuityProposal, readNarrationEffectHeader } from "./narration-contract.js";
-import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
+import { sceneDraftParts, sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
+import { exactInputSpan } from "./source-span.js";
 import {
   assertNarrationSourceOrder,
   bindNarrationSource,
@@ -260,7 +261,7 @@ export function prepareContinuityKeep(
       (proposal.for === "room" &&
         proposal.text === undefined &&
         proposal.retire === undefined &&
-        !proposal.visibility &&
+        (!proposal.visibility || proposal.roomResult === true) &&
         !proposal.knownBy &&
         proposal.expiresInMinutes === undefined) ||
       ((!owner || shared || (otherSubject && observed.length > 0)) &&
@@ -526,7 +527,7 @@ export function prepareNarrationKeep(
       }
     }
   }
-  return prepareContinuityKeep(raw, ordinal, collection, admission, {
+  const result = prepareContinuityKeep(raw, ordinal, collection, admission, {
     ...sourceContext,
     operationId: sourceContext.episodeId,
     ordinaryDialogue,
@@ -562,4 +563,51 @@ export function prepareNarrationKeep(
       return version.rootId;
     },
   });
+  const note = asRecord(raw);
+  if (note.roomResult || note.inscription !== undefined) {
+    const outcome = result.roomOutcome;
+    memoryRequire(
+      writerBeats &&
+        note.roomResult === true &&
+        note.for === "room" &&
+        outcome?.kind === "observation" &&
+        outcome.unitId !== "input" &&
+        outcome.episodeId === sourceContext.episodeId &&
+        outcome.positions?.player === admission.room?.zoneId &&
+        outcome.perceptions.some((p) => p.actorId === "player" && p.channel === "sight"),
+      "a lasting change needs its local, observed result",
+    );
+    if (!result.write.retire) result.write.text = outcome.excerpt;
+    if (note.inscription === null) {
+      const record = collection.records.find((row) => row.id === result.write.target?.id);
+      const head = admission.room && record?.heads[continuityHolderKey(admission.room)];
+      memoryRequire(
+        head?.current && collection.versions.some((row) => row.id === head.versionId && row.room?.inscription),
+        "erasing needs the actual writing",
+      );
+      result.write.room = { ...result.write.room, inscription: null };
+    } else if (note.inscription !== undefined) {
+      const words = note.inscription;
+      memoryRequire(
+        typeof words === "string" && words.trim() && !result.write.retire,
+        "invalid writing on Room result",
+      );
+      const matches = sceneDraftParts(sourceContext.input, sceneInputComposition(sourceContext)).filter(
+        (part) => part.kind === "do" && part.text.includes(words),
+      );
+      memoryRequire(matches.length === 1, "written words need their exact submitted action");
+      const part = matches[0];
+      const span = exactInputSpan({ text: words }, part.text);
+      result.write.room = {
+        ...result.write.room,
+        inscription: {
+          episodeId: sourceContext.episodeId,
+          start: part.start + span.start,
+          end: part.start + span.end,
+          digest: memoryHash(words),
+        },
+      };
+    }
+  }
+  return result;
 }

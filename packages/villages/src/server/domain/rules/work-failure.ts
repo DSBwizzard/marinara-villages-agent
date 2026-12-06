@@ -7,6 +7,9 @@ import {
   type SceneFailureMetadata,
 } from "../../../shared/contracts/scene-failure-diagnostic.js";
 
+/** The captured opportunity ended. Background work can retire without retrying. */
+export class ObsoleteBackgroundWork extends Error {}
+
 export const RESIDENT_SOURCE_REQUIRED = "lasting resident meaning needs its actual encounter or reflection";
 export const RESIDENT_SOURCE_STAGE = "resident-planning-source";
 

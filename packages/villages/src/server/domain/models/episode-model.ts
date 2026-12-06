@@ -47,6 +47,7 @@ export type AcceptedEpisode = {
       | "departure"
       | "structure"
       | "room"
+      | "room-reading"
       | "discovery"
       | "npc"
       | "npc-introduction"
@@ -63,6 +64,7 @@ export type AcceptedEpisode = {
     revision: number;
     text: string;
     witnesses: string[];
+    reading?: { versionId: string; lineId: string };
     observedBy?: string[];
     endedContacts?: string[];
     movementAgreement?: import("../rules/scene-trespass.js").MovementAgreement & {
