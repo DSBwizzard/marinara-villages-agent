@@ -106,6 +106,8 @@ export type VenueScene = {
     };
   };
   version: 5;
+  /** The last Episode of a conversation whose participants left earshot. */
+  conversationThrough?: string;
   changeSequence?: number;
   villageSeed?: string;
   sceneRevision: number;

@@ -40,7 +40,13 @@ export function zoneEventScene(
   const neighbors = contactNeighbors(venue, scene.zoneId ?? "exterior", scene);
   const near = occupants.filter((person) => neighbors.includes(contactPosition(scene, person.characterId)));
   const move = scene.navigationReceipts?.at(-1);
-  const previous = move && scene.submissions.findLast((turn) => turn.acceptance.status === "applied");
+  const cutoff =
+    scene.conversationThrough &&
+    scene.submissions.findLastIndex((turn) => turn.episodeId === scene.conversationThrough);
+  const currentTurns =
+    typeof cutoff === "number" ? (cutoff < 0 ? [] : scene.submissions.slice(cutoff + 1)) : scene.submissions;
+  const currentLines = scene.conversationThrough && new Set(currentTurns.flatMap((turn) => turn.replyLineIds ?? []));
+  const previous = move && currentTurns.findLast((turn) => turn.acceptance.status === "applied");
   const previousSpeakers = new Set<string>();
   if (
     move &&
@@ -64,7 +70,13 @@ export function zoneEventScene(
   }
   const continuing = new Set(
     scene.lines
-      .filter((line) => !line.contactHidden && line.kind !== "narration" && line.role !== "user")
+      .filter(
+        (line) =>
+          (!currentLines || currentLines.has(line.id)) &&
+          !line.contactHidden &&
+          line.kind !== "narration" &&
+          line.role !== "user",
+      )
       .slice(-2)
       .map((line) => line.speakerId),
   );
