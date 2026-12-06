@@ -138,7 +138,21 @@ const version = z
     offerEvents: ids.optional(),
     closed: closed.optional(),
     room: z
-      .object({ order: revision.min(1), visibility: z.enum(["observable", "concealed"]), expiresAt: at.optional() })
+      .object({
+        order: revision.min(1),
+        visibility: z.enum(["observable", "concealed"]),
+        expiresAt: at.optional(),
+        inscription: z
+          .object({
+            episodeId: id,
+            start: z.number().int().nonnegative(),
+            end: z.number().int().positive(),
+            digest: z.string().regex(/^[a-f0-9]{64}$/u),
+          })
+          .strict()
+          .refine((span) => span.end > span.start)
+          .optional(),
+      })
       .strict()
       .optional(),
   })

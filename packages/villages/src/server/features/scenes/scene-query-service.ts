@@ -135,6 +135,34 @@ export function createSceneQueryService({ readSession, readVillageState, village
     ]);
     return { documents, scope, scene, transcript, head, nameOwner };
   }
+  // A visible reading action and the player's own copy of its words have different audiences.
+  let lastReadings: { owner: string; words: Map<string, string> } | undefined;
+  async function showReadings(
+    owner: Awaited<ReturnType<typeof readPublicOwner>>,
+    rawLines: VenueScene["lines"],
+    lines: ScenePlaybackWindow["lines"],
+  ) {
+    const playerActions = new Set(rawLines.filter((line) => line.performedBy === "player").map((line) => line.id));
+    if (!lines.some((line) => playerActions.has(line.id))) return lines;
+    if (lastReadings?.owner !== owner.nameOwner) {
+      const world = await readVillageState({ memories: true });
+      if (villageWorldScope(world) !== owner.scope) throw conflict("That Village changed. Reopen the Scene.");
+      const words = new Map<string, string>();
+      for (const ep of world.episodes.records) {
+        if (ep.sceneId !== owner.scene.id) continue;
+        for (const receipt of ep.commandReceipts) {
+          if (receipt.reading && receipt.targetId === "player" && receipt.witnesses.includes("player")) {
+            words.set(receipt.reading.lineId, receipt.text);
+          }
+        }
+      }
+      lastReadings = { owner: owner.nameOwner, words };
+    }
+    const words = lastReadings.words;
+    return lines.map((line) =>
+      words.has(line.id) ? { ...line, content: line.content + "\n" + words.get(line.id) } : line,
+    );
+  }
   async function showLineCorrections(
     scene: Pick<VenueScene, "id" | "status">,
     scope: string,
@@ -153,11 +181,8 @@ export function createSceneQueryService({ readSession, readVillageState, village
     const parsed = historyQuery.safeParse(value);
     if (!parsed.success) throw badRequest("Invalid Scene history query.");
     const query = parsed.data;
-    const { documents, scope, scene, transcript, head } = await readPublicOwner(
-      id,
-      query.scope,
-      SCENE_PUBLIC_HISTORY_POLICY,
-    );
+    const owner = await readPublicOwner(id, query.scope, SCENE_PUBLIC_HISTORY_POLICY);
+    const { documents, scope, scene, transcript, head } = owner;
     let direction: "older" | "newer" = "older",
       anchor = head.count;
     if (query.cursor) {
@@ -188,7 +213,7 @@ export function createSceneQueryService({ readSession, readVillageState, village
     const projected = await showLineCorrections(
       scene,
       scope,
-      projectSceneHistoryPage(source, entries, scene.participants),
+      await showReadings(owner, source, projectSceneHistoryPage(source, entries, scene.participants)),
     );
     let first = 0,
       last = projected.length,
@@ -326,7 +351,7 @@ export function createSceneQueryService({ readSession, readVillageState, village
       ...authority,
       movementCompanions: authority.movementCompanions.map((p) => ({ ...p, name: publicName(p.id, p.name) })),
       ...(active ? { liveReplyId: reply.id } : {}),
-      lines: active ? currentLines : lines,
+      lines: active ? await showReadings(owner, scene.lines, currentLines) : lines,
       playback,
       participants: people.map((p) => ({ ...p, name: publicName(p.characterId, p.name) })),
       operation: operationSummary(scene.operation),
@@ -334,12 +359,13 @@ export function createSceneQueryService({ readSession, readVillageState, village
     };
   }
   async function playbackWindow(
-    { documents, scope, scene, transcript, head }: Awaited<ReturnType<typeof readPublicOwner>>,
+    owner: Awaited<ReturnType<typeof readPublicOwner>>,
     encodedCursor?: string,
     fromBeginning = false,
     replacement?: ReadonlySet<string>,
     tailOnly = false,
   ): Promise<ScenePlaybackWindow & { retryStart?: Pick<ScenePlaybackMoment, "id" | "index" | "anchorCursor"> }> {
+    const { documents, scope, scene, transcript, head } = owner;
     const id = scene.id;
     const presentation = head.presentation;
     let direction: "older" | "newer" | "around" = fromBeginning ? "newer" : "older",
@@ -381,7 +407,7 @@ export function createSceneQueryService({ readSession, readVillageState, village
     const projected = await showLineCorrections(
       scene,
       scope,
-      projectSceneHistoryPage(lines, positions, scene.participants),
+      await showReadings(owner, lines, projectSceneHistoryPage(lines, positions, scene.participants)),
     );
     const byId = new Map(projected.map((line) => [line.id, line]));
     const cursor = (direction: "older" | "newer" | "around", index: number) => {

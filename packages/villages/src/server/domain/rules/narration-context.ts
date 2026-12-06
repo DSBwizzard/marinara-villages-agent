@@ -28,7 +28,7 @@ import {
 } from "./continuity.js";
 import {
   generationActorViews,
-  unheardSpeechVersions,
+  unavailableEvidenceVersions,
   relationshipAttitudes,
   selectActorContinuity,
   selectRoomContinuity,
@@ -234,7 +234,12 @@ export function narrationContinuityContext(
     { zoneId: scene.zoneId, ids: writerIds.filter((id) => contactPosition(scene, id) === scene.zoneId) },
     new Set(writerIds),
   );
-  const withheldVersions = unheardSpeechVersions(state.continuity, state.episodes, history.heardPlayerSpeech);
+  const withheldVersions = unavailableEvidenceVersions(
+    state.continuity,
+    state.episodes,
+    holders.filter((actor) => writerIds.includes(actor.id) && actor.id !== "player"),
+    history.heardPlayerSpeech,
+  );
   const views = generationActorViews(
     state.continuity,
     state.episodes,
@@ -707,7 +712,14 @@ export function narrationContinuityContext(
       targets: [target],
       provenance: { [continuityHolderKey(room)]: [continuityVersionUnit(versionId)] },
       block: {
-        text: JSON.stringify({ roomEntry: entry }),
+        text: JSON.stringify({
+          roomEntry: entry,
+          ...(entry.readable
+            ? {
+                read: "If someone actually reads it, put read:roomEntry.id on their visible action. Only the reader learns the contents.",
+              }
+            : {}),
+        }),
         evidenceId: "room-context:" + entry.id,
         ...(!required ? { optional: "memory" as const } : {}),
       },

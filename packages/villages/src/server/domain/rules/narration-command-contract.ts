@@ -59,6 +59,7 @@ export const nativeCommand = z.discriminatedUnion("type", [
     })
     .strict(),
   z.object({ ...base, type: z.literal("npc.introduce"), who: id, name: z.string().trim().min(1).max(100) }).strict(),
+  z.object({ ...base, type: z.literal("room.read"), who: id, entry: id }).strict(),
   z.object({ ...base, type: z.literal("contact.end"), who: id }).strict(),
   z.object({ ...base, type: z.literal("scene.end") }).strict(),
   z.object({ ...base, type: z.literal("move"), who: id, to: id, trespass: z.literal(true).optional() }).strict(),

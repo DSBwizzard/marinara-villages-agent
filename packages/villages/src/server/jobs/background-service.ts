@@ -48,7 +48,12 @@ import { localDateKey } from "../domain/rules/resident-planning.js";
 import { responseDiagnostics } from "../domain/rules/response-diagnostics.js";
 import { VILLAGE_WEEKDAYS } from "../domain/rules/village-clock.js";
 import { weeklyAgendaDue } from "../domain/rules/weekly-agenda.js";
-import { supportWorkDiagnostic, type WorkFailure, WorkFailureError } from "../domain/rules/work-failure.js";
+import {
+  ObsoleteBackgroundWork as Obsolete,
+  supportWorkDiagnostic,
+  type WorkFailure,
+  WorkFailureError,
+} from "../domain/rules/work-failure.js";
 import {
   backgroundRecoveryState,
   canAutomaticallyRetryBackgroundJob,
@@ -146,7 +151,6 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
   } = ports;
   const handlers = new Map<BackgroundKind, Handler>();
   class Paused extends Error {}
-  class Obsolete extends Error {}
   function registerBackgroundHandler(kind: BackgroundKind, handler: Handler): void {
     handlers.set(kind, handler);
   }

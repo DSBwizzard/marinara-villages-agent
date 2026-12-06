@@ -57,8 +57,11 @@ export type ContinuityVersion = {
   administrative?: { holder: ContinuityHolder; at: string; subjectsFrom?: string };
   offerEvents?: string[];
   closed?: { reason: "fulfilled" | "withdrawn" | "ended" };
-  room?: { order: number; visibility: "observable" | "concealed"; expiresAt?: string };
+  room?: { order: number; visibility: "observable" | "concealed"; expiresAt?: string; inscription?: RoomInscription };
 };
+
+/** Only the physical description enters Room projections. The writing belongs to the original action. */
+export type RoomInscription = { episodeId: string; start: number; end: number; digest: string };
 
 export type ContinuityHead = { holder: ContinuityHolder; versionId: string; revision: number; current: boolean };
 export type ContinuityProtection = {
@@ -157,7 +160,12 @@ export type ContinuityWrite = {
   offer?: { proposer: string; participants: string[] };
   accept?: string;
   closeOffer?: { by: string; reason: "refused" | "withdrawn" };
-  room?: { visibility?: "observable" | "concealed"; knownBy?: string[]; expiresInMinutes?: number };
+  room?: {
+    visibility?: "observable" | "concealed";
+    knownBy?: string[];
+    expiresInMinutes?: number;
+    inscription?: RoomInscription | null;
+  };
   screening?: { fingerprint: string; roots: string[]; disposition: "clear" | "conflict" | "uncertain" };
 };
 

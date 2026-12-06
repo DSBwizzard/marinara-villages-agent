@@ -768,7 +768,14 @@ export function createSceneWriting({
           ? "Use the attached part as the source for a Memory unless a different event supports it. Heard words establish claims; observed results establish actions. A private feeling can cite self. A private recollection never establishes a shared fact."
           : "",
         decisionBeats
-          ? 'For a lasting Room detail, attach keep:{for:"room"} to its observed result. The game saves the evidence and determines who witnessed it. Omit for on a private score. Only its owner remembers.' +
+          ? "Use room instead of visible for a lasting physical result. Describe what remains. Add hidden:true if concealed." +
+            (composition?.some((part) => part.kind === "attempt")
+              ? " For writing, add inscription with the exact words written in the player’s Do."
+              : "") +
+            (context.parts.some((part) => part.block.evidenceId?.startsWith("room-context:"))
+              ? " Use replace with the fitted Room ID to change an entry, remove:true to remove it, or inscription:null to erase the writing."
+              : "") +
+            " Omit for on a private score. Only its owner remembers." +
             " An existing private Memory becomes known to another person only through fresh evidence available to them. Choose each settled change and its exact terms before writing the deciding line. Put the line on its decision beat. Check both directions before sending: each settled agreement or disclosure has its matching decision, and each decision has words that actually express those terms. Use the refusal or withdrawal decision when ending an existing offer. A guess, question or unmet condition creates no new agreement."
           : "",
         scene.visitorIntroduction || tagged
@@ -1224,7 +1231,9 @@ export function createSceneWriting({
               ...(!scene.visitorIntroduction
                 ? { witnessedSceneNarration: true as const, actorBeatParts: true as const }
                 : {}),
-              ...(decisionBeats ? { decisionBeats: true as const, namedSpeechActions: true as const } : {}),
+              ...(decisionBeats
+                ? { decisionBeats: true as const, namedSpeechActions: true as const, lastingRoomBeats: true as const }
+                : {}),
               explicitNpcIntroduction: true as const,
               ...(npcFirstContact ? { npcFirstContact: 2 as const } : {}),
             }

@@ -126,14 +126,20 @@ export const emptyContinuity = (): ContinuityCollection => ({
   receipts: {},
 });
 export const continuityVersionUnit = (id: string) => JSON.stringify(["version", id]);
-export function continuityProtectionFingerprint(collection: ContinuityCollection, holders: ContinuityHolder[]) {
+export function continuityProtectionFingerprint(
+  collection: ContinuityCollection,
+  holders: ContinuityHolder[],
+  rootId?: string,
+) {
   return memoryHash(
     collection.records.flatMap((record) =>
-      holders.flatMap((holder) => {
-        const key = continuityHolderKey(holder),
-          protection = record.protection[key];
-        return protection ? [[record.id, key, protection]] : [];
-      }),
+      rootId && rootId !== record.id
+        ? []
+        : holders.flatMap((holder) => {
+            const key = continuityHolderKey(holder),
+              protection = record.protection[key];
+            return protection ? [[record.id, key, protection]] : [];
+          }),
     ),
   );
 }
@@ -1097,10 +1103,12 @@ export function applyContinuityWrite(
         "invalid room expiry",
       );
       memoryRequire(duration === undefined || !original, "temporary expiry cannot restore a replaced description");
+      const inscription = write.room?.inscription === undefined ? prior?.room?.inscription : write.room.inscription;
       version.room = {
         order:
           prior?.room?.order ?? collection.versions.reduce((max, row) => Math.max(max, row.room?.order ?? 0), 0) + 1,
         visibility: write.room?.visibility ?? prior?.room?.visibility ?? "observable",
+        ...(!write.retire && inscription ? { inscription } : {}),
         ...(duration !== undefined
           ? { expiresAt: new Date(Date.parse(context.at) + duration * 60000).toISOString() }
           : prior?.room?.expiresAt
