@@ -55,7 +55,12 @@ export const nativeCommand = z.discriminatedUnion("type", [
       ...base,
       type: z.literal("npc.admit"),
       ...npcAdmissionFields,
-      firstContact: z.array(z.number().int().positive()).min(1).max(1024).optional(),
+      firstContact: z
+        .union([
+          z.object({ input: z.string().min(1).max(4000), occurrence: z.number().int().positive().optional() }).strict(),
+          z.array(z.number().int().positive()).min(1).max(1024),
+        ])
+        .optional(),
     })
     .strict(),
   z.object({ ...base, type: z.literal("npc.introduce"), who: id, name: z.string().trim().min(1).max(100) }).strict(),

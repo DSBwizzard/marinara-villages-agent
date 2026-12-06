@@ -11,6 +11,7 @@ import { admissionLoreContext } from "../../../shared/helpers/resident-admission
 import { recordLoreUse } from "../../adapters/observability/runtime-debug.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import {
+  sceneApproachRanges,
   sceneDraftParts,
   sceneSayPieces,
   sceneCompositionFields,
@@ -595,7 +596,10 @@ export function createSceneWriting({
     const memoryResident = JSON.stringify(requestedMemory?.recipientId ?? "resident-id");
     const memoryKeep = `{"id":"remember-fact","for":[${memoryResident}],"class":"information","text":"Player said: <exact submitted words>","source":[{"input":"<exact submitted words>","ground":{"kind":"spoken","delivery":"whisper","targetId":${memoryResident},"to":[${memoryResident}],"at":"start"}}]}`;
     const npcIntroduction = !context.codeRequestedMemory && !scene.visitorIntroduction && !spontaneousOpening;
-    const npcFirstContact = npcIntroduction && classifyProposals && Array.isArray(inputComposition) && spoken > 0;
+    const approaches =
+      npcIntroduction && classifyProposals && Array.isArray(inputComposition)
+        ? sceneApproachRanges(input, inputComposition)
+        : [];
     const scheduledCast = village.villagers.some(
       (resident) => resident.agenda && selectedIds.includes(resident.characterId),
     );
@@ -1042,8 +1046,11 @@ export function createSceneWriting({
                   ". {spoken:N} cites the player’s utterance. A resident’s answer has its own source."
                 : ".\nNobody in the captured cast heard these words."
               : ".\nThis submission contains no player speech to cite.") +
-            (npcFirstContact
-              ? " If the player addresses someone already here who becomes a new NPC in this reply, add firstContact:[N] to their npc.admit. N is the first numbered utterance addressed to them. They hear ordinary speech from that point onward. "
+            (approaches.length
+              ? ' If a Do brings the player face to face with a new NPC before speaking, cite the player’s description of that person with firstContact:{input:"<their words in that Do>"} on the visible introduction. They hear the speech that follows.' +
+                (approaches.length > 1
+                  ? " For repeated wording, occurrence counts matches in Do passages followed by speech, starting at 1."
+                  : "")
               : "") +
             " Other crossings and arrivals you author happen after this submission. An attempt is what the player tries. Private text guides this reply only. Use it to choose observable details. Keep the thought itself, including paraphrases, out of shared narration. Single quotes inside it are private too. A resident needs their own evidence to mention, hint at, or react to the underlying secret. A Do attempt alone is not proof of a completed action.\n"
           : "") +
@@ -1226,7 +1233,7 @@ export function createSceneWriting({
                 : {}),
               ...(decisionBeats ? { decisionBeats: true as const, namedSpeechActions: true as const } : {}),
               explicitNpcIntroduction: true as const,
-              ...(npcFirstContact ? { npcFirstContact: 2 as const } : {}),
+              ...(approaches.length ? { npcFirstContact: "approach" as const } : {}),
             }
           : {}),
         ...(tagged && !requestedMemory && readset.repairs.length ? { terminalSceneRepair: true as const } : {}),

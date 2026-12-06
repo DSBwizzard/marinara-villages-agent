@@ -509,7 +509,7 @@ await runCase("packaged-scene/first-contact", async () => {
       };
     }
     assert(messages.some(({ content }) => content.includes("In player-facing narration you may name an NPC")));
-    assert(reminder.includes("N is the first numbered utterance addressed to them"));
+    assert(reminder.includes("cite the player’s description of that person"));
     return {
       content: JSON.stringify({
         beats: [
@@ -523,7 +523,7 @@ await runCase("packaged-scene/first-contact", async () => {
                   name: "Emil",
                   label: "Vendor",
                   characterization: "A greens seller.",
-                  firstContact: [2],
+                  firstContact: { input: "the fellow weighing greens" },
                 },
               },
             ],
@@ -563,8 +563,8 @@ await runCase("packaged-scene/first-contact", async () => {
     const turn = request(
       "meet-the-seller",
       sceneDraftMessage([
-        { kind: "say", text: JSON.stringify(early) + " I wonder about the key." },
-        { kind: "do", text: 'I fold the note labeled "for no one".' },
+        { kind: "say", text: JSON.stringify(early) + " I wonder whether the fellow weighing greens saw the key." },
+        { kind: "do", text: 'I fold the note labeled "for no one" and step beside the fellow weighing greens.' },
         { kind: "say", text: JSON.stringify(greeting) + " I hope this works." },
         { kind: "do", text: "I straighten my coat." },
         { kind: "say", text: JSON.stringify(question) + " " + JSON.stringify(overheard) },
