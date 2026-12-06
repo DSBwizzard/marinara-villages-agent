@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-03T19:31:28.013Z",
+  "generatedAt": "2026-12-06T02:41:56.417Z",
   "packages": [
     {
       "manifest": {
@@ -15,7 +15,7 @@
         },
         "id": "villages",
         "name": "Villages",
-        "version": "0.8.18",
+        "version": "0.8.19",
         "description": "A text-first shared-life sim in any setting that reconstructs elapsed life when you return. Install the package, restart Marinara Engine when prompted, then open Villages from Home. Add characters from your library, then talk to them in the village tab.",
         "engine": {
           "min": "2.5.2",
@@ -96,13 +96,13 @@
           },
           {
             "path": "server.mjs",
-            "sha256": "7d1609fb48dfb5812893011ec87471f6037ddb788680ed3356b25aad8a6bf108",
-            "bytes": 2221049
+            "sha256": "d91ceec085fe2df32a9d946c2be6c3ddfb1df9174aa69b1a0469792b72c1a75b",
+            "bytes": 2258323
           },
           {
             "path": "client.js",
-            "sha256": "d97847053b92762570d1926a6f39d16793ce5cb9cf00534212cd1b5b39944076",
-            "bytes": 2454783
+            "sha256": "0b408b9ec018c2aa5d06eb927617d6a54a69e19bb777bb5f29c663e09bf5a492",
+            "bytes": 2444510
           },
           {
             "path": "letter-fonts/PROVENANCE.txt",
@@ -405,14 +405,14 @@
       },
       "category": "misc",
       "artifact": {
-        "url": "https://github.com/DSBwizzard/marinara-villages-agent/releases/download/agent-catalog-artifacts-cf8fb75ebadc5a0c/villages-0.8.18-cf8fb75ebadc5a0c.zip",
-        "bytes": 29665054,
-        "sha256": "cf8fb75ebadc5a0c7d77c8b8bbe107b67a9b7576433057aa42c7e2fdffd38ab7"
+        "url": "https://github.com/DSBwizzard/marinara-villages-agent/releases/download/agent-catalog-artifacts-a919d67e58095076/villages-0.8.19-a919d67e58095076.zip",
+        "bytes": 29673418,
+        "sha256": "a919d67e580950761a469cb774f53457798da8ae4f6c00cee9c0b958702c3667"
       }
     }
   ],
   "provenance": {
     "kind": "custom",
-    "url": "https://github.com/DSBwizzard/marinara-villages-agent/actions/runs/47183987834"
+    "url": "https://github.com/DSBwizzard/marinara-villages-agent/actions/runs/47597373338"
   }
 }
