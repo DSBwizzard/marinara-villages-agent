@@ -85,6 +85,23 @@ export function assertContinuityRetention(continuity: ContinuityCollection, epis
       if (!births.has(version.rootId)) births.set(version.rootId, sequence);
     }
     for (const receipt of episode.commandReceipts) {
+      if (receipt.reading) {
+        const version = versions.get(receipt.reading.versionId);
+        const writing = version?.room?.inscription;
+        const original = writing && byEpisode.get(writing.episodeId);
+        memoryRequire(
+          version &&
+            writing &&
+            episode.room &&
+            original?.room &&
+            continuityHolderKey(original.room) === continuityHolderKey(episode.room) &&
+            version.createdRevision <= episode.admittedContinuityRevision &&
+            roots.get(version.rootId)?.heads[continuityHolderKey(episode.room)] &&
+            original.privateInput.slice(writing.start, writing.end) === receipt.text &&
+            memoryHash(receipt.text) === writing.digest,
+          "reading lost its admitted Room version or exact words",
+        );
+      }
       if (!receipt.conditionDamage) continue;
       const room = episode.room,
         proof = episode.dependencies["native:" + receipt.id]?.[0];
@@ -383,6 +400,21 @@ export function assertContinuityRetention(continuity: ContinuityCollection, epis
         assertContinuitySoundIdentity(version, holder, roots.get(version.rootId)!.owner, previous.get(key));
       const repair = repairs.get(version.id),
         before = previous.get(key);
+      if (version.room?.inscription) {
+        const writing = version.room.inscription;
+        const original = byEpisode.get(writing.episodeId);
+        memoryRequire(
+          holder.kind === "room" &&
+            original?.room &&
+            continuityHolderKey(original.room) === continuityHolderKey(holder) &&
+            original.inputForReplyOnly &&
+            writing.end <= original.privateInput.length &&
+            memoryHash(original.privateInput.slice(writing.start, writing.end)) === writing.digest &&
+            (original.continuityVersionIds.includes(version.id) ||
+              (before?.room?.inscription && memoryHash(before.room.inscription) === memoryHash(writing))),
+          "physical writing lost its exact submitted words or Room ancestry",
+        );
+      }
       const damagedAt = damage.get(version.id);
       if (damagedAt !== undefined)
         memoryRequire(

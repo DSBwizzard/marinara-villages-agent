@@ -4,10 +4,23 @@ export function sceneChatDraft(message: string, kind: "say" | "do" = "say") {
   return { message, composition: [{ kind, end: message.length }] };
 }
 
+export function crossingRows(prompt: string): [number, string, string | null, string, ...string[]][] {
+  const line = prompt.split("\n").find((row) => row.includes("Crossing choices [N,"));
+  return line ? JSON.parse(line.slice(line.indexOf("]: ", line.indexOf("Crossing choices [N,")) + 3)) : [];
+}
+export function fixtureCrossing(prompt: string, actor: string, to: string | null, trespass = false) {
+  const row = crossingRows(prompt).find(
+    ([, id, dest, label, ...conditions]) =>
+      id === actor && dest === to && label !== "return" && conditions.includes("trespass") === trespass,
+  );
+  if (!row) throw Error("Fixture attempted an unadvertised crossing for " + actor + " to " + to);
+  return "cross " + row[0];
+}
+
 /** Retain the same proposals in packaged fixtures when the active prompt asks for tagged text. */
 export function sceneFixtureText(messages: { content: string }[], content: string) {
   const reminder = messages.at(-1)?.content ?? "";
-  const writer = messages.some((row) => row.content.includes('{"beats":[{"who"'));
+  const writer = messages.some((row) => row.content.includes('{"beats":['));
   const typedSpeech = reminder.includes('{"words":"<audible words>"}');
   if (!writer && !typedSpeech && !reminder.includes("Put each lasting change on its own tag line.")) return content;
   const entrance = reminder.includes("Narration [scene]:");
@@ -55,8 +68,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
     const beats = raw.segments.map((line: any) => {
       const part: any = line.kind === "dialogue" ? { words: line.text } : { visible: line.text };
       if (line.kind === "crossing" || line.kind === "departure") {
-        part.choice = line.kind === "crossing" ? "move" : "depart";
-        if (line.to) part.terms = { to: line.to, ...(line.trespass && { trespass: true }) };
+        part.choice = fixtureCrossing(reminder, line.who, line.kind === "departure" ? null : line.to, !!line.trespass);
       } else if (line.kind === "narration" && !line.actors && reminder.includes('give surroundings view:"scene"')) {
         part.view = "scene";
       }
@@ -88,6 +100,10 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       beat.who ??= by ?? who;
       const part = beat.parts[0];
       if (beat.who) delete part.view;
+      if (type === "move" || type === "depart") {
+        part.choice = fixtureCrossing(reminder, who, type === "move" ? terms.to : null, !!terms.trespass);
+        continue;
+      }
       if (type === "npc.introduce" && who === beat.who) {
         part.choice = "introduce";
         continue;
@@ -121,7 +137,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       part.choice = raw.visit.option;
       if (raw.visit.escort) part.terms = { escort: true };
     }
-    return JSON.stringify({ beats });
+    return JSON.stringify({ beats: beats.map(({ who, parts }: any) => ({ who, ...parts[0] })) });
   }
   const spokenNotes = new Set();
   const groupAsides = typedSpeech && raw.segments.some((part: any) => part.presentation === "aside");

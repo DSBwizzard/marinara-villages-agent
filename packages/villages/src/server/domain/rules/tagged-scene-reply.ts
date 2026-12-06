@@ -36,7 +36,8 @@ const isEffectLabel = (value: unknown): value is string =>
 const controlPrefix = /^\s*!?\s*(keep|command|visit|cue)(?:[\s:\]]|$)/iu;
 const actionPrefix = /^\s*!?\s*action(?=[ \t]+[+-]?\d)/iu;
 const namedActionPrefix = /^\s*!?\s*(?:grant-entry|follow|action)(?=[\s:\]]|$)/iu;
-const numberedDecision = /^(action|grant-entry|follow)[ \t]+([1-9]\d*)(?:[ \t]+(escort|gesture|escort gesture))?$/iu;
+const numberedDecision =
+  /^(action|grant-entry|follow)[ \t]+([1-9]\d*)(?:[ \t]+(escort|gesture|escort gesture|trespass))?$/iu;
 const unmarkedQuotation = /["“”«»「」『』‘]|(?:^|[^\p{L}\p{N}])'\S/u;
 const quotedSpeakerHeader = /^([^:\r\n]{1,100}):\s*(["“].*["”])$/u;
 const namedSpeakerHeader = /^([^:\r\n]{1,100}):[ \t]+(\S.*)$/u;
@@ -401,11 +402,17 @@ export function decodeTaggedSceneReply(
   };
   const requiredDecisionBeats: string[] = [];
   // Some providers prefix a tagged line with zero-width space. Preserve it inside prose.
-  const structuredBeats = readset.writerBeats === true;
+  const structuredBeats = !!readset.writerBeats;
+  // A paragraph break belongs to the display of one source. It never creates a citation position.
+  const paragraphs = new Map<number, { text: string; starts: number[] }>();
   if (structuredBeats) content = writerObjectText(content);
   const writer = structuredBeats
-    ? sceneWriterParts(content, readset, (name) =>
-        name === "player" || speakers.has(name) || newcomers.has(name) ? name : resolveAlias(name)?.id,
+    ? sceneWriterParts(
+        content,
+        readset,
+        (name) => (name === "player" || speakers.has(name) || newcomers.has(name) ? name : resolveAlias(name)?.id),
+        (text, starts) => paragraphs.set(positions.length, { text, starts }),
+        positionAtBeat,
       )
     : undefined;
   const lines = writer
@@ -1290,6 +1297,15 @@ export function decodeTaggedSceneReply(
       const modifier = action?.[3]?.toLowerCase();
       const escort = modifier === "escort" || (structuredBeats && modifier === "escort gesture");
       const gesture = modifier === "gesture" || (structuredBeats && modifier === "escort gesture");
+      const agreedTrespass = modifier === "trespass";
+      if (
+        agreedTrespass &&
+        (!structuredBeats ||
+          choice?.kind !== "follow" ||
+          !(choice.outingVenue || choice.helpTrespass || choice.trespass) ||
+          choice.residentsOnly)
+      )
+        return { value: null, issue: "invalid_action_option" };
       if (modifier === "escort gesture" && !structuredBeats) return { value: null, issue: "invalid_action_option" };
       if (
         reserved === "action" &&
@@ -1390,6 +1406,7 @@ export function decodeTaggedSceneReply(
             option.actorId !== speakerId ||
             !option.outingVenue ||
             option.outingVenue === "*" ||
+            option.companyOnly ||
             meta.length !== 1 ||
             choice ||
             !text
@@ -1584,7 +1601,7 @@ export function decodeTaggedSceneReply(
             agrees: choice.agrees,
             ...(choice.to ? { to: choice.to } : {}),
             ...(choice.outingVenue ? { outingVenue: choice.outingVenue } : {}),
-            ...(choice.trespass ? { trespass: true } : {}),
+            ...(choice.trespass || agreedTrespass ? { trespass: true } : {}),
             source: [{ segment: id, ...(gesture ? { perceive: { kind: "seen", by: ["player"] } } : {}) }],
           });
           bind(beat, effectId);
@@ -1644,6 +1661,10 @@ export function decodeTaggedSceneReply(
       localPublicSpeech = anchor;
   }
   const all = positions.map((id) => segments.find((beat) => beat.id === id) ?? { id });
+  for (const [position, layout] of paragraphs) {
+    const part = all[position];
+    if (part && "text" in part && part.text === layout.text) part.paragraphStarts = layout.starts;
+  }
   if (proposals.length) {
     // A fully specified native decision already identifies its topic. Give it the same evidence and publication checks.
     const bound = bindSceneSourcePositions({ segments: all, commands, keep }, true, readset.recognizeDirectOfferSpeech);

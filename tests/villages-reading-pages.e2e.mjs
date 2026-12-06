@@ -150,6 +150,26 @@ await withBrowser(browser, async () => {
     );
     await page.screenshot({ path: `artifacts/compact-scene-dialogue-${width}x${height}.png` });
     const line = session.lines.at(-1);
+    Object.assign(line, { readingBeat: "tea", content: "Tea?" });
+    session.lines.push({
+      ...line,
+      id: "cup",
+      kind: "narration",
+      speakerId: "__venue_scene__",
+      name: "",
+      content: "She sets it down.\n\nShe waits.",
+    });
+    session.submissions[0].replyLineIds.push("cup");
+    await page.reload();
+    await page.addScriptTag({ path: resolve("packages/villages/client.js") });
+    await expect(text).toHaveText("“Tea?” She sets it down.");
+    await expect(draft).toBeHidden();
+    await next.click();
+    await expect(text).toHaveText("She waits.");
+    await expect(draft).toBeEnabled();
+    session.lines.pop();
+    session.submissions[0].replyLineIds.pop();
+    delete line.readingBeat;
     Object.assign(line, { kind: "narration", speakerId: "__venue_scene__", name: "", content: "A quiet afternoon." });
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });

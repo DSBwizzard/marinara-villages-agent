@@ -198,6 +198,10 @@ function projections(
       ),
     ),
     versions = new Map(state.continuity.versions.map((version) => [version.id, version]));
+  const protectedUnits =
+    !inspection && state.episodes.records.some((ep) => ep.commandReceipts.some((receipt) => receipt.reading))
+      ? protectedGenerationSources(state.continuity, state.episodes)
+      : undefined;
   return state.continuity.records.flatMap((record) => {
     const head = record.heads[key],
       protection = record.protection[key];
@@ -209,6 +213,10 @@ function projections(
       text: original.text,
       sources: protection?.repair ? [] : original.sources.map((source) => actorContinuityEvidence(source, holder.id)),
     };
+    if (
+      version.sources.some((source) => source.committedReceiptId && protectedUnits?.has(continuitySourceUnit(source)))
+    )
+      return [];
     const npcOwner = !!record.owner && Object.hasOwn(state.worldPlaces.npcs, record.owner.id);
     if (
       !inspection &&

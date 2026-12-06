@@ -14,6 +14,7 @@ import {
 } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { findLocation } from "./places.js";
 import { SCENE_EXPRESSION_REJECTION } from "./sprite-expressions.js";
+import { sceneParagraphStarts } from "./scene-transcript.js";
 /** The ordinary change feed carries visible notices and recovery controls, never owner diagnostics. */
 export function publicSceneChanges(value: unknown) {
   const row = asRecord(value);
@@ -138,13 +139,24 @@ function publicLine(value: unknown, visible?: Set<string>) {
     "agendaDetail",
     "presenceChange",
   ];
+  const starts = sceneParagraphStarts(line.paragraphStarts, line.content);
   return {
     ...(line.readingBeat && typeof line.id === "string" ? { readingBeat: line.id } : {}),
     ...Object.fromEntries(fields.filter((key) => line[key] !== undefined).map((key) => [key, line[key]])),
+    ...(starts && typeof line.content === "string" ? { content: displayParagraphs(line.content, starts) } : {}),
     ...(Array.isArray(line.staging)
       ? { staging: line.staging.filter((cue) => !visible || visible.has(asTrimmedString(asRecord(cue).characterId))) }
       : {}),
   };
+}
+function displayParagraphs(content: string, starts: number[]): string {
+  const paragraphs: string[] = [];
+  let from = 0;
+  for (const start of starts) {
+    paragraphs.push(content.slice(from, start - 1));
+    from = start;
+  }
+  return [...paragraphs, content.slice(from)].join("\n\n");
 }
 export function publicSceneHistoryPositions(scene: VenueScene) {
   const visible = sceneLineVisibility(scene.submissions);
