@@ -911,7 +911,7 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     calls++;
     assert.equal((options as { responseFormat?: unknown }).responseFormat, undefined);
     const prompt = messages.map(({ content }) => content).join("\n");
-    assert.ok(prompt.includes('{"beats":[{"who"'));
+    assert.ok(prompt.includes('{"beats":['));
     const choices = visitOptions(prompt);
     const choice = choices.find(
       (row: { actorId: string; zoneId: string }) => row.actorId === "mara" && row.zoneId === "common",
@@ -1851,7 +1851,7 @@ await runCase("scene-travel/reading-steps", async () => {
   ];
   let calls = 0;
   host.model.chatComplete = async (messages) => {
-    assert(messages.some((msg) => msg.content.includes('{"beats":[{"who"')));
+    assert(messages.some((msg) => msg.content.includes('{"beats":[')));
     calls++;
     return {
       content: writer(

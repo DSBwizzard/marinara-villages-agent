@@ -142,11 +142,7 @@ export const narrationResidenceContextSchema = z
       .max(256),
   })
   .strict();
-export function narrationResidencePrompt(
-  context: ReturnType<typeof narrationResidenceContext>,
-  commands = true,
-  includeHomeAuthorities = true,
-) {
+export function narrationResidencePrompt(context: ReturnType<typeof narrationResidenceContext>, commands = true) {
   if (!context.homes.length && !context.requests.length) return "";
   return (
     "Native housing requests (not room descriptions or character knowledge): " +
@@ -158,9 +154,10 @@ export function narrationResidencePrompt(
           id,
           name,
           kind,
-          ...(includeHomeAuthorities && { managerIds }),
+          managerIds,
         })),
-        ...(includeHomeAuthorities && { householdIds, managerIds }),
+        householdIds,
+        managerIds,
       })),
       requests: context.requests.map(({ person, venue, requiredIds, approvals, status, sleepZone, householdIds }) => ({
         person,

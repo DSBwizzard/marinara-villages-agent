@@ -20,7 +20,7 @@ export function fixtureCrossing(prompt: string, actor: string, to: string | null
 /** Retain the same proposals in packaged fixtures when the active prompt asks for tagged text. */
 export function sceneFixtureText(messages: { content: string }[], content: string) {
   const reminder = messages.at(-1)?.content ?? "";
-  const writer = messages.some((row) => row.content.includes('{"beats":[{"who"'));
+  const writer = messages.some((row) => row.content.includes('{"beats":['));
   const typedSpeech = reminder.includes('{"words":"<audible words>"}');
   if (!writer && !typedSpeech && !reminder.includes("Put each lasting change on its own tag line.")) return content;
   const entrance = reminder.includes("Narration [scene]:");

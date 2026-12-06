@@ -336,9 +336,10 @@ export function createSceneWriting({
                   .map((piece) => (piece.kind === "spoken" ? { ...piece, source: { spoken: ++spoken } } : piece))
               : [{ kind: "attempt" as const, text }],
           );
+    const canDiscussHousing = village.villagers.some(({ characterId }) => speakers.includes(characterId));
     const residence = {
       ...context.residence,
-      homes: context.residence.homes
+      homes: (canDiscussHousing ? context.residence.homes : [])
         .filter(
           (home) =>
             home.id === scene.placeId ||
@@ -357,7 +358,7 @@ export function createSceneWriting({
         .filter((home) => home.sleepZones.length)
         .slice(0, 12),
     };
-    const housing = narrationResidencePrompt(residence, nativeCommands, selectedIds.length > 0);
+    const housing = narrationResidencePrompt(residence, nativeCommands && canDiscussHousing);
     const sortedAccess = context.access.toSorted(
       (a, b) => Number(b.venueId === scene.placeId) - Number(a.venueId === scene.placeId),
     );
@@ -712,7 +713,7 @@ export function createSceneWriting({
           (npcIntroduction
             ? "Before giving anyone words or gestures, introduce their visible arrival using the supplied arrival form. "
             : "") +
-          "People mentioned in history and appointments stay wherever the Village placed them. "
+          "Historical speakers cannot answer from elsewhere. "
         : "");
     const openOffers = context.parts.flatMap(({ openOffer, block }) =>
       openOffer && block.evidenceId ? [block.evidenceId] : [],
@@ -740,7 +741,12 @@ export function createSceneWriting({
         venueWritingDirection(village.narrationStyle, player.name, !nativeCommands),
       ]),
       format: blocksFor([
-        sceneWriterFormat(crossings.length > 0),
+        sceneWriterFormat({
+          crossing: crossings.length > 0,
+          speaker: initialListeners.length > 0 || !!scene.visitorIntroduction,
+          performer: visibleSpeakers.length > 0 || !!scene.visitorIntroduction,
+          entrance: groundedEntrance,
+        }),
         tagged
           ? "Use keep only for a lasting change. A new desire or perspective belongs to its owner. A supporting NPC’s desire is a motive Memory. Use self for a private feeling or undisclosed backstory. Existing protected or corrected meanings keep their restrictions."
           : "",
@@ -903,7 +909,7 @@ export function createSceneWriting({
           tagged && !requestedMemory && workWriters.some((row) => row.work.length)
             ? 'To propose ending a listed shift use choice:"end-work", terms:{venue,characterId}. The usual approvals still apply.'
             : "",
-          (nativeCommands || tagged) && !requestedMemory && housing
+          (nativeCommands || tagged) && !requestedMemory && canDiscussHousing && housing
             ? 'On the resident’s words use choice:"residence.request", terms:{person,venue,zone} to propose a move. Use the supplied proposal answers for decisions. The player confirms their own agreement.' +
               (residence.homes.some((h) => h.sleepZones.some((z) => z.kind === "personal"))
                 ? " Private rooms: the proposer must be a listed room speaker. If the player just offered their own spare room aloud, the listener may propose it for themselves, including spoken:N in terms for that utterance."

@@ -10,11 +10,18 @@ const only = (value: Fields, keys: string[]) => Object.keys(value).every((key) =
 const identifier = (value: unknown): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= 200 && !/[\[\]{}!\r\n\u2028\u2029]/u.test(value);
 
-export function sceneWriterFormat(canCross: boolean) {
-  const visible = canCross
+export function sceneWriterFormat(situation: {
+  crossing: boolean;
+  speaker: boolean;
+  performer: boolean;
+  entrance: boolean;
+}) {
+  const visible = situation.crossing
     ? { visible: "<crossing>", choice: "cross N" }
-    : { who: "<performer ID>", visible: "<visible action>" };
-  const example = { beats: [{ who: "<speaker ID>", words: "<spoken line>" }, visible] };
+    : situation.performer
+      ? { who: "<performer ID>", visible: "<visible action>" }
+      : { visible: "<what the player observes>", ...(situation.entrance && { view: "scene" }) };
+  const example = { beats: [...(situation.speaker ? [{ who: "<speaker ID>", words: "<spoken line>" }] : []), visible] };
   return (
     "Reply with one object in this form.\n" +
     JSON.stringify(example) +

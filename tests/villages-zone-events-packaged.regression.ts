@@ -269,7 +269,7 @@ const model = {
       assert.doesNotMatch(prompt, /"kind":"knock"|doorway contact/iu);
     }
     if (prompt.includes("return an empty beats array")) {
-      assert(prompt.includes('{"beats":[{"who"'));
+      assert(prompt.includes('{"beats":['));
       assert.doesNotMatch(messages.at(-1)!.content, /one JSON object/);
       assert.doesNotMatch(prompt, /npcReturnCandidate|npcArrivalCandidate|new:baker/);
       assert.equal(options?.responseFormat, undefined);
