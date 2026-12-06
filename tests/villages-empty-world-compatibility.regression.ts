@@ -5,11 +5,14 @@ import {
   defaultVillageState,
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 
-// Fresh-world contract: neither an empty setup nor a played old world is converted.
+// Reject unsupported storage even when the Village has no progress.
 const unsupportedFormats = [
   ...[0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19].map((version) => ({ version })),
-  { version: 20, projects: [] },
   { version: 20, projects: [{ id: "old-project" }] },
+  { version: 20, projects: null },
+  { version: 20, projects: [], pendingDecisions: [{ id: "old-request" }] },
+  { version: 20, projects: [], venues: [{ id: "legacy-worksite", constructionStatus: "worksite" }] },
+  { version: 20, projects: [], backgroundPace: "off" },
 ];
 for (const format of unsupportedFormats) {
   for (const played of [false, true]) {

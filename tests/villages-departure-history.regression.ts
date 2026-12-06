@@ -1,5 +1,5 @@
 import { defaultVillageFixture as defaultVillageState } from "./helpers/venues.fixture.js";
-// Test cases: departure-history/growth, departure-history/ownership, departure-history/publication, departure-history/comparison
+// Test cases: departure-history/growth, departure-history/ownership, departure-history/publication, departure-history/comparison, departure-history/empty-projects
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
@@ -232,6 +232,58 @@ await runCase("departure-history/publication", async () => {
     assert.deepEqual(f.rows, unchanged);
   } finally {
     f.documents.update = update;
+    f.close();
+  }
+});
+
+await runCase("departure-history/empty-projects", async () => {
+  const f = await fixture();
+  try {
+    const initial = await f.repository.readAuthority({ memories: true });
+    const record = f.root();
+    const memoryHead = structuredClone(record.data.memoryHead);
+    const original = initial.returnCatchup!.capture!;
+    const capture = { ...original, world: { ...original.world, projects: [] } };
+    const construction = { id: "legacy-worksite", occupancy: {}, constructionStatus: "worksite" };
+    assert.throws(
+      () => decodeReturnCatchup({ capture: { ...capture, world: { ...capture.world, venues: [construction] } } }),
+      /departure capture/,
+    );
+    const deferredCapture = { ...capture, at: "2026-10-31T12:00:00.000Z" };
+    const tracking = {
+      capture,
+      deferredCapture,
+      deferredCaptureRevision: returnCaptureRevision(deferredCapture),
+      batch: {
+        id: "existing-return",
+        status: "running" as const,
+        from: capture.at,
+        budgetDate: at.slice(0, 10),
+        opportunityLimit: 0,
+      },
+    };
+    record.data = { ...record.data, projects: [], pendingDecisions: [], returnCatchup: tracking };
+    const before = structuredClone(record.data);
+    const read = await f.repository.readAuthority({ memories: true });
+    assert.equal(read.foundedAt, initial.foundedAt);
+    assert.equal(read.seed, initial.seed);
+    assert.deepEqual(read.clock, initial.clock);
+    assert.deepEqual(read.residentPlans, initial.residentPlans);
+    assert.deepEqual(read.continuity, initial.continuity);
+    assert.deepEqual(read.episodes, initial.episodes);
+    assert.deepEqual(read.returnCatchup, tracking);
+    assert.deepEqual(f.root().data, before, "Reading does not rewrite the save");
+
+    await f.repository.mutateAuthority((state) => {
+      state.menuAppearance = "night";
+    });
+    assert.equal(Object.hasOwn(f.root().data, "projects"), false);
+    assert.deepEqual(f.root().data.memoryHead, memoryHead);
+    const restarted = await createVillageRepository(() => f.gate.documents).readAuthority({ memories: true });
+    assert.equal(restarted.menuAppearance, "night");
+    assert.deepEqual(restarted.returnCatchup, tracking, "Saved catch-up inputs and capture revisions survive restart");
+    assert.deepEqual(restarted.episodes, initial.episodes);
+  } finally {
     f.close();
   }
 });

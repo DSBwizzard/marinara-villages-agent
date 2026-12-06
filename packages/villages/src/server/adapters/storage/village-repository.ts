@@ -2,12 +2,15 @@ import { agendaChangeSources, recordAgendaChanges } from "../../domain/rules/age
 import { villageNow } from "../time/clock-gate.js";
 import type { CapabilityDocumentStore } from "@marinara-engine/shared";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { coerceVillageState, defaultVillageState } from "../../domain/decoding/village-codec.js";
+import {
+  assertSupportedVillageFormat,
+  coerceVillageState,
+  defaultVillageState,
+} from "../../domain/decoding/village-codec.js";
 import type { VillageMemoryWrite, VillageRepository } from "../../domain/models/world-repository.js";
 import type { VillageState } from "../../domain/models/world.js";
 import { asRecord } from "../../domain/rules/coerce.js";
 import { memoryObject, memoryRequire } from "../../domain/rules/memory-integrity.js";
-import { VillagesRequestError } from "../../domain/rules/errors.js";
 import { VILLAGES_PACKAGE_ID } from "../engine/runtime-host.js";
 import { assertVenueOwnership } from "../operations/operation-context.js";
 import { MAX_WRITE_ATTEMPTS } from "./document-store.js";
@@ -37,12 +40,7 @@ export function readVillageRoot(record: CapabilityDocumentRecord | null) {
   );
   const raw = record.data;
   memoryObject(raw);
-  if (raw.version !== 20 || Object.hasOwn(raw, "projects"))
-    throw new VillagesRequestError(
-      500,
-      "Unsupported Village format. Start a fresh Village.",
-      "VILLAGE_FORMAT_UNSUPPORTED",
-    );
+  assertSupportedVillageFormat(raw);
   memoryRequire(!historyFields.some((key) => Object.hasOwn(raw, key)), "history cannot be stored in the Village root");
   readMemoryHead(raw.memoryHead);
   if (raw.sceneRetry !== undefined) {
