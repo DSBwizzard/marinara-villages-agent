@@ -222,6 +222,44 @@ try {
     afterWhisper.episodes,
   );
   assert(!playerView?.segments.some((part) => part.text === aside));
+
+  await repo.mutateAuthority((state) => {
+    const mill = state.venues[0];
+    mill.access!.managerIds = [];
+    mill.zones!.find((zone) => zone.id === "common")!.access!.managerIds = ["mara"];
+  });
+  const release = "I’m stepping down as manager of the common room.";
+  const clear = await send('"Does anyone still manage this room?"', [
+    {
+      who: "mara",
+      parts: [
+        {
+          words: release,
+          choice: "zone-policy",
+          terms: { venue: "mill", zone: "common", changes: { managerIds: [] } },
+        },
+      ],
+    },
+  ]);
+  assert.equal(clear.episode!.commandReceipts.filter((receipt) => receipt.kind === "access").length, 1);
+  assert(clear.episode!.segments.find((segment) => segment.content === release)?.heardBy.includes("player"));
+  const vacant = (await world()).venues[0];
+  assert.deepEqual(vacant.access!.managerIds, []);
+  assert.deepEqual(vacant.zones!.find((zone) => zone.id === "common")!.access!.managerIds, []);
+
+  const afterRelease = await send('"Then we can just finish our tea?"', [
+    { who: "mara", parts: [{ words: "Of course." }] },
+  ]);
+  assert(afterRelease.prompt.includes(release));
+  const fittedAccess = (prompt: string) => prompt.split("\n").find((line) => line.startsWith("Scoped native access"))!;
+  const beforeAccess = fittedAccess(clear.prompt);
+  const afterAccess = fittedAccess(afterRelease.prompt);
+  assert(beforeAccess.includes('"id":"common","name":"Common","manages":true'));
+  assert(!afterAccess.includes('"id":"common","name":"Common"'));
+  assert(!afterAccess.includes('"venuePolicy":{"managerIds":[]}'));
+  console.log(
+    `Fitted access authority after the Zone became vacant: ${Buffer.byteLength(beforeAccess)} to ${Buffer.byteLength(afterAccess)} bytes.`,
+  );
 } finally {
   await host.stop();
 }

@@ -760,6 +760,7 @@ await runCase("native-repair/checkpoint", async () => {
   const f = await fixture();
   await f.repository.mutateAuthority((state) => {
     state.venues = [...[venueFixture({ id: "hall", name: "Hall" })], ...sharedVenuesFixture()];
+    state.venues[0].access!.managerIds = ["player"];
   });
   const checkpoint = await f.api.createCheckpoint("Before edit", "before-edit"),
     record = await wishRecord(f),
@@ -1071,6 +1072,47 @@ await runCase("repair-familiar/targets", async () => {
   });
   await f.api.apply(review.id, review.token);
   assert.deepEqual((await f.read()).venues[0].access?.managerIds, ["leo"]);
+
+  const zone = venue.zones!.find((zone) => zone.kind !== "exterior")!;
+  const zoneAccess = await f.api.inspect(repairId("access", venue.id, zone.id));
+  const appoint = await f.api.prepare({
+    operationId: "appoint-zone-manager",
+    recordId: zoneAccess.id,
+    expectedRecord: zoneAccess.token!,
+    action: "correct",
+    values: { inheritManagers: "custom", "manager:mara": true },
+    knowers: [],
+  });
+  await f.api.apply(appoint.id, appoint.token);
+
+  const managed = await f.api.inspect(management.id);
+  const vacancy = await f.api.prepare({
+    operationId: "clear-venue-manager",
+    recordId: managed.id,
+    expectedRecord: managed.token!,
+    action: "correct",
+    values: { "manager:leo": false },
+    knowers: [],
+  });
+  assert(vacancy.changes.some(({ after }) => after.includes(`Venue control: Nobody\n${zone.name}: Mara`)));
+  await f.api.apply(vacancy.id, vacancy.token);
+  assert.deepEqual((await f.read()).venues[0].access!.managerIds, []);
+
+  const delegated = await f.api.inspect(zoneAccess.id);
+  const clearZone = await f.api.prepare({
+    operationId: "clear-zone-manager",
+    recordId: delegated.id,
+    expectedRecord: delegated.token!,
+    action: "correct",
+    values: { "manager:mara": false },
+    knowers: [],
+  });
+  assert(clearZone.changes.some(({ after }) => after.includes(`${zone.name}: Nobody`)));
+  await f.api.apply(clearZone.id, clearZone.token);
+  f.reopen();
+  const vacant = (await f.read()).venues[0];
+  assert.deepEqual(vacant.zones!.find((row) => row.id === zone.id)!.access!.managerIds, []);
+  assert.deepEqual((await f.api.inspect(management.id)).source, ["Venue control: Nobody", `${zone.name}: Nobody`]);
 });
 
 await runCase("repair-familiar/work-booking", async () => {

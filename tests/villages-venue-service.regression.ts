@@ -60,6 +60,7 @@ async function main() {
     let scene: Pick<VenueScene, "id" | "placeId" | "zoneId"> | null = null;
     f.ports.sceneQueries = () => ({ activeVenueSession: async () => scene });
     const venue = f.state.venues[0];
+    venue.access!.managerIds = ["player"];
     const common = venue.zones!.find((zone) => zone.id !== "exterior")!;
     venue.zones!.push({ ...structuredClone(common), id: "annex", name: "Annex", connectedTo: ["exterior"] });
     venue.zones!.find((zone) => zone.id === "exterior")!.connectedTo!.push("annex");
@@ -153,6 +154,7 @@ async function main() {
   assert.throws(venueCommands, /not configured/);
 
   const access = fixture("Access");
+  access.state.venues[0].access!.managerIds = ["player"];
   const accessCommands = createVenueCommands(access.ports);
   await assert.rejects(
     accessCommands.changeVenueAccess("venue", {
@@ -169,7 +171,7 @@ async function main() {
     operationId: "policy",
     expectedRevision: 0,
     zoneId: null,
-    managerIds: ["player"],
+    managerIds: [],
   });
   assert.deepEqual(
     access.events,
@@ -177,6 +179,16 @@ async function main() {
     "effectful Scene reconciliation stays before and after the write",
   );
   assert.equal(access.state.venues[0].access!.revision, 1);
+  await assert.rejects(
+    accessCommands.changeVenueAccess("venue", {
+      action: "venue-policy",
+      operationId: "claim-vacant-venue",
+      expectedRevision: 1,
+      zoneId: null,
+      managerIds: ["player"],
+    }),
+    /You do not manage access/,
+  );
 
   const deletion = fixture("Deletion");
   deletion.ports.sceneQueries = () => ({
