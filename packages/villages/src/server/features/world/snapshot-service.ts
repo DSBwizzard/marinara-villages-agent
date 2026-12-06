@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { observeVillageClock, villageNow } from "../../adapters/time/clock-gate.js";
 import type { VillageSnapshot } from "../../domain/models/world.js";
-import { foundingCompletedIds, foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
+import { canEnterFoundedVillage, foundingCompletedIds } from "../../domain/rules/founding-tasks.js";
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
 import { todayAgendasPending } from "../../domain/rules/weekly-agenda.js";
@@ -236,7 +236,7 @@ export function createVillageSnapshot({
       foundingPreparation: village.foundingPreparation
         ? {
             ...village.foundingPreparation,
-            canPlay: foundingReadyForPlay(village) && (!!residenceAccess || foundersReady),
+            canPlay: canEnterFoundedVillage(village) && (!!residenceAccess || foundersReady),
             startingHistoryReady: foundersReady,
             ...(!foundersReady && village.startingHistory.loreReview
               ? { startingLoreReview: village.startingHistory.loreReview }

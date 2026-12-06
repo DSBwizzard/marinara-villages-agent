@@ -5,6 +5,7 @@ import { keyedFoundingSetup, keyedStarterReply, starterAgendaReply } from "./hel
 import { backgroundRevision } from "../packages/villages/src/server/domain/rules/background-revision.js";
 import { continuityWishes } from "../packages/villages/src/server/domain/rules/continuity-library.js";
 import {
+  canEnterFoundedVillage,
   foundingReadyForPlay,
   foundingSlot,
   foundingTaskRevision,
@@ -418,6 +419,72 @@ async function main() {
     assert.equal((await readVillageState({ memories: true })).foundingPreparation?.status, "failed");
     await assert.rejects(assertFoundedVillageReady(), /Finish Founding preparation/);
     assert.equal((await foundingPreparationSnapshot()).foundingPreparation?.canPlay, false);
+    await mutateVillageState((state) => {
+      state.opening = {
+        id: "saved-opening",
+        version: 3,
+        stage: "complete",
+        openingVenueId: "hall",
+        gatheringSceneId: "saved-gathering",
+        residentIds: state.villagers.map(({ characterId }) => characterId),
+      };
+      const marker = state.foundingPreparation!;
+      for (const resident of state.villagers)
+        state.startingHistory.reviewed[resident.characterId] = resident.incarnation;
+      for (const { zone } of privatePreparationRooms(state)) zone.preparation = { status: "ready" };
+      marker.tasksVersion = 1;
+      marker.tasks = Object.fromEntries(
+        state.villagers.map(({ characterId }) => [
+          characterId,
+          {
+            routine: {
+              contract: 1,
+              revision: "saved-routine",
+              jobId: foundingSlot("routine", characterId),
+              status: "failed",
+              attempt: 2,
+              error: "Routine interrupted",
+            },
+            wish: {
+              contract: 1,
+              revision: "saved-wish",
+              jobId: foundingSlot("wish", characterId),
+              status: "completed",
+              attempt: 1,
+              error: "",
+              receipt: "saved-wish",
+            },
+          },
+        ]),
+      );
+    });
+    const reopened = await readVillageState();
+    const savedPreparation = structuredClone(reopened.foundingPreparation);
+    await assertFoundedVillageReady();
+    const resumedSnapshot = await foundingPreparationSnapshot();
+    assert.equal(resumedSnapshot.isFounded, true);
+    assert.equal(resumedSnapshot.foundingPreparation?.canPlay, true);
+    assert.equal(resumedSnapshot.foundingPreparation?.status, "failed");
+    assert.deepEqual((await readVillageState()).foundingPreparation, savedPreparation);
+    assert.equal(calls.length, 0, "Reopening leaves failed routines available for explicit retry");
+    assert.equal(foundingReadyForPlay(reopened), false, "Automatic catch-up keeps its existing preparation gate");
+    const unfinished = structuredClone(reopened);
+    unfinished.opening!.stage = "gathering";
+    assert.equal(canEnterFoundedVillage(unfinished), false);
+    unfinished.opening!.stage = "complete";
+    unfinished.foundingPreparation!.tasks!.aqua.wish!.status = "failed";
+    assert.equal(canEnterFoundedVillage(unfinished), false);
+    unfinished.foundingPreparation!.tasks!.aqua.wish!.status = "completed";
+    const tasks = unfinished.foundingPreparation!.tasks!;
+    delete tasks.aqua;
+    assert.equal(canEnterFoundedVillage(unfinished), false, "A founder needs both saved task records");
+    tasks.aqua = structuredClone(reopened.foundingPreparation!.tasks!.aqua);
+    delete unfinished.startingHistory.reviewed.aqua;
+    assert.equal(canEnterFoundedVillage(unfinished), false, "A founder needs reviewed starting history");
+    unfinished.startingHistory.reviewed.aqua = reopened.startingHistory.reviewed.aqua!;
+    privatePreparationRooms(unfinished)[0]!.zone.preparation = { status: "failed" };
+    assert.equal(canEnterFoundedVillage(unfinished), false);
+
     install();
     mode = "held";
     failVenue = "aqua";
