@@ -11,6 +11,7 @@ import {
   mayInvite,
   applyAccessCommand,
   canAssignVenueControl,
+  zoneManagers,
 } from "./venue-access.js";
 import { normalizeVillageMutation } from "./world-mutation.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
@@ -18,6 +19,12 @@ import { badRequest, conflict } from "./errors.js";
 
 type Located = RepairRecord & { location: { kind: "place" | "venue"; id: string; zoneId?: string } };
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export function repairManagerNames(ids: string[], people: { id: string; name: string }[]): string {
+  return (
+    ids.map((id) => people.find((person) => person.id === id)?.name ?? "Unavailable person").join(", ") || "Nobody"
+  );
+}
+
 export function accessRepairRecords(state: VillageState, at: string): Located[] {
   const people = [
     { id: "player", name: "You" },
@@ -176,6 +183,8 @@ export function accessRepairRecords(state: VillageState, at: string): Located[] 
             })),
           ],
           zone.id,
+          undefined,
+          ["Zone control: " + repairManagerNames(zoneManagers(venue, zone), people)],
         );
     }
     for (const zone of [undefined, ...venueZones(venue).filter((z) => z.kind !== "exterior")]) {

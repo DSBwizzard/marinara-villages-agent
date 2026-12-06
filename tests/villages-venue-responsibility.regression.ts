@@ -59,10 +59,11 @@ for (const resident of venue.residentIds!) {
 }
 assert.equal(managesAccess(venue, "bed", "a"), true);
 assert.equal(managesAccess(venue, "bed", "b"), true, "Shared-bedroom privacy survives without a Venue operator");
-assert.equal(managesAccess(venue, "bed", "player"), false, "Fallback Venue editing never takes over a bedroom");
+assert.equal(managesAccess(venue, "bed", "player"), false);
 assert.equal(evaluateZoneAccess(venue, venue.zones![2]!, "player", { at }).allowed, false);
 const bedroomPolicy = structuredClone(venue.zones![2]!.access);
-command("player", { action: "venue-policy", zoneId: null, managerIds: ["operator"] });
+assert.throws(() => command("player", { action: "venue-policy", zoneId: null, managerIds: ["player"] }), /manage/);
+venue.access!.managerIds = ["operator"];
 assert.deepEqual(projectVenueAccess(venue, "player")!.runnerIds, ["operator"]);
 assert.deepEqual(venue.zones![2]!.access, bedroomPolicy, "Appointing an operator preserves room privacy");
 initializeVenueAccess(venue);
@@ -169,8 +170,22 @@ assert.throws(() => command("player", unclaim));
 command("operator", { action: "venue-policy", zoneId: null, managerIds: ["player"] } as any);
 command("player", unclaim);
 assert.deepEqual(venue.access!.managerIds, []);
-assert.equal(managesAccess(venue, null, "player"), true, "The player can manage an unclaimed Venue");
-assert.equal(managesAccess(venue, "bed", "player"), false, "Unclaimed Venue responsibility never overrides a bedroom");
+assert.equal(projectVenueAccess(venue, "player")!.canManage, false);
+assert.throws(() => command("player", { action: "venue-policy", zoneId: null, managerIds: ["player"] }), /manage/);
+assert.equal(managesAccess(venue, "floor", "a"), true, "A separate Zone assignment survives the Venue vacancy");
+assert.equal(managesAccess(venue, "bed", "b"), true, "Shared-bedroom residents keep control of their bedroom");
+const floor = venue.zones!.find((zone) => zone.id === "floor")!;
+command("a", { action: "zone-policy", zoneId: floor.id, policy: { ...floor.access!, managerIds: [] } } as any);
+assert.deepEqual(floor.access!.managerIds, []);
+const vacantFloor = projectZoneAccess(venue, floor, "player", { at });
+assert.equal(vacantFloor.decision.canManage, false);
+assert.equal(vacantFloor.decision.canInvite, false);
+assert.equal(vacantFloor.decision.allowed, false);
+assert.equal(vacantFloor.policy, undefined);
+assert.throws(
+  () => command("player", { action: "zone-policy", zoneId: floor.id, policy: floor.access! } as any),
+  /manage/,
+);
 const emptyVenue = venueFixture({
   id: "empty",
   zones: [{ id: "room", kind: "public", name: "Room", description: "", image: null }],
@@ -180,24 +195,26 @@ const state = defaultVillageState();
 state.venues = [emptyVenue];
 assert.deepEqual(
   captureResidenceAgreement(state, emptyVenue, "guest", "room", "new-home", at.toISOString()).requiredIds,
-  ["guest", "player"],
-  "An unclaimed Venue still requires the player's Home approval",
+  ["guest"],
+  "A vacant Venue has no manager who must approve a move",
 );
 const unclaimedRoom = emptyVenue.zones!.find((zone) => zone.id === "room")!;
 unclaimedRoom.access!.mode = "permission-required";
-assert.equal(managesAccess(emptyVenue, "room", "player"), true);
+assert.equal(managesAccess(emptyVenue, "room", "player"), false);
 assert.equal(
   evaluateZoneAccess(emptyVenue, unclaimedRoom, "player", { at }).allowed,
   false,
-  "Fallback editing authority does not grant physical entry",
+  "Vacancy does not grant private entry",
 );
 unclaimedRoom.access!.mode = "public";
 unclaimedRoom.access!.visitorHours = [{ days: ["Monday"], start: "17:00", end: "23:00" }];
 assert.equal(
   evaluateZoneAccess(emptyVenue, unclaimedRoom, "player", { at }).allowed,
   false,
-  "Fallback editing authority does not bypass visiting hours",
+  "Vacancy does not bypass visiting hours",
 );
+unclaimedRoom.access!.visitorHours = "always";
+assert.equal(evaluateZoneAccess(emptyVenue, unclaimedRoom, "player", { at }).reason, "public");
 unclaimedRoom.access!.managerIds = ["guest"];
 assert.equal(
   managesAccess(emptyVenue, "room", "player"),

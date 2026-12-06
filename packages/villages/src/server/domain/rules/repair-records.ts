@@ -32,7 +32,7 @@ import { addRepairMemory, moveRepairMemoryFacets } from "./repair-memory.js";
 import { canAssignVenueControl, initializeVenueAccess, venueManagers, zoneManagers } from "./venue-access.js";
 import { arrangementRepairRecords, applyArrangementRepair } from "./repair-arrangements.js";
 import { relationshipRepairRecords, applyRelationshipRepair } from "./repair-relationships.js";
-import { accessRepairRecords, applyAccessRepair } from "./repair-access.js";
+import { accessRepairRecords, applyAccessRepair, repairManagerNames } from "./repair-access.js";
 import { readPlayerIdentity } from "./village-projections.js";
 
 export function retainAdministrativeCircumstance(
@@ -606,20 +606,10 @@ export function worldRepairRecords(
       {
         location: { kind: "venue", id: venue.id },
         source: [
-          "Venue control: " +
-            venueManagers(venue)
-              .map((id) => people.find((person) => person.id === id)?.name ?? "Unavailable person")
-              .join(", "),
+          "Venue control: " + repairManagerNames(venueManagers(venue), people),
           ...venueZones(venue)
             .filter((zone) => zone.kind !== "exterior")
-            .map(
-              (zone) =>
-                zone.name +
-                ": " +
-                zoneManagers(venue, zone)
-                  .map((id) => people.find((person) => person.id === id)?.name ?? "Unavailable person")
-                  .join(", "),
-            ),
+            .map((zone) => zone.name + ": " + repairManagerNames(zoneManagers(venue, zone), people)),
         ],
       },
     );
@@ -1347,8 +1337,6 @@ export function applyWorldRepair(state: VillageState, record: RepairRecord, requ
           const ids = ["player", ...sceneActorIds(state)],
             managers = ids.filter((p) => values[`manager:${p}`] === true),
             members = ids.filter((p) => values[`member:${p}`] === true);
-          if (str("inheritManagers") === "custom" && !managers.length)
-            throw badRequest("Choose at least one manager or inherit Venue managers.");
           z.access!.mode = str("mode") as "public" | "permission-required";
           z.access!.managerIds = str("inheritManagers") === "inherit" ? null : managers;
           z.access!.memberIds = members;

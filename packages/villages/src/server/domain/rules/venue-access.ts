@@ -218,7 +218,7 @@ export function initializeVenueAccess(venue: VillageVenue): void {
   }
 }
 export function venueManagers(venue: VillageVenue): string[] {
-  return venue.access ? (venue.access.managerIds.length ? venue.access.managerIds : ["player"]) : [];
+  return venue.access?.managerIds ?? [];
 }
 /** Lodging lets a Visitor use a room. It does not make them a Venue or room controller. */
 export function canAssignVenueControl(state: Pick<VillageState, "visitors">, personId: string): boolean {
@@ -240,27 +240,17 @@ export function assertAccessManagerChoice(state: VillageState, venue: VillageVen
     );
   }
 }
-function assignedZoneManagers(venue: VillageVenue, zone: VillageVenueZone): string[] {
+export function zoneManagers(venue: VillageVenue, zone: VillageVenueZone): string[] {
   const sleepers = zone.kind === "personal" || zone.ownerId ? venueSleepers(venue, zone.id) : [];
   if (sleepers.length) return [...new Set([...sleepers, ...(zone.ownerId ? [zone.ownerId] : [])])];
-  const assigned =
-    zone.kind !== "personal" && !zone.ownerId
-      ? [...new Set([...(venue.access?.managerIds ?? []), ...(zone.access?.managerIds ?? [])])]
-      : (zone.access?.managerIds ?? venue.access?.managerIds ?? []);
-  return assigned;
-}
-export function zoneManagers(venue: VillageVenue, zone: VillageVenueZone): string[] {
-  const assigned = assignedZoneManagers(venue, zone);
-  return assigned.length ? assigned : venue.access ? ["player"] : [];
+  return zone.kind !== "personal" && !zone.ownerId
+    ? [...new Set([...venueManagers(venue), ...(zone.access?.managerIds ?? [])])]
+    : (zone.access?.managerIds ?? venueManagers(venue));
 }
 export function managesAccess(venue: VillageVenue, zoneId: string | null, actor: string): boolean {
   if (zoneId === null) return venueManagers(venue).includes(actor);
   const zone = venue.zones?.find((row) => row.id === zoneId);
-  return (
-    !!zone &&
-    zone.kind !== "exterior" &&
-    (zoneManagers(venue, zone).includes(actor) || (!assignedZoneManagers(venue, zone).length && actor === "player"))
-  );
+  return !!zone && zone.kind !== "exterior" && zoneManagers(venue, zone).includes(actor);
 }
 export function mayInvite(venue: VillageVenue, zone: VillageVenueZone, actor: string): boolean {
   return (
@@ -305,7 +295,7 @@ function members(venue: VillageVenue, zone: VillageVenueZone, at?: Date): string
           at.getHours() * 60 + at.getMinutes() < work.endMinute,
       )
       .map((work) => work.characterId),
-    ...assignedZoneManagers(venue, zone),
+    ...zoneManagers(venue, zone),
     ...(policy?.memberIds ?? []),
     ...(policy?.memberRoles.includes("residents")
       ? [...(venue.residentIds ?? []), ...(venue.occupancy.playerHome ? ["player"] : [])]
@@ -475,7 +465,7 @@ export function evaluateZoneAccess(
   }
   if (!bans.length && policy.mode === "public" && !policy.accompanied)
     return restricted
-      ? !assignedZoneManagers(venue, zone).length
+      ? !zoneManagers(venue, zone).length
         ? result(
             true,
             "public",
@@ -496,7 +486,7 @@ export function reconcileVenueAccess(venue: VillageVenue, knownActors?: string[]
   if (!venue.access) return;
   const known = knownActors && new Set(knownActors);
   if (known) {
-    // An empty list means default stewardship. Preserve a broken explicit assignment for Repair.
+    // Preserve a broken explicit assignment for Repair.
     const retainManagers = (ids: string[]) => {
       const remaining = ids.filter((actor) => known.has(actor));
       return remaining.length ? remaining : ids;
@@ -708,8 +698,6 @@ export function applyAccessCommand(
       if (zone.access?.managerIds?.length && !zone.access.managerIds.some((id) => knownActors.includes(id)))
         throw badRequest("Correct a missing manager in Repair.");
       assertIds([...(command.policy.managerIds ?? []), ...command.policy.memberIds, ...command.policy.inviterIds]);
-      if (command.policy.managerIds?.length === 0)
-        throw badRequest("Choose a person to change visitor rules or use Venue visitor rules.");
       zone!.access = {
         ...command.policy,
         visitorHours: structuredClone(zoneVisitingHours(command.policy.visitorHours, ledger.visitorHours)),
