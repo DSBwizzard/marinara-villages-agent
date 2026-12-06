@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { build } from "../../scripts/esbuild.mjs";
 import { fulfill } from "./browser-diagnostics.mjs";
 import { expect } from "./fast-browser-expect.mjs";
-import { snapshot as fixture } from "./villages-scene-browser.fixture.mjs";
+import { snapshot as fixture, venueSnapshotFixture } from "./villages-scene-browser.fixture.mjs";
 
 /** Actual editor and always-mounted command owner; held HTTP never reaches a provider. */
 export async function verifyVenueLayoutDraft(browser) {
@@ -49,7 +49,7 @@ createRoot(document.getElementById('root')).render(<StrictMode><ConfirmationProv
     });
     const seed = structuredClone(fixture);
     seed.isFounded = true;
-    const original = seed.settings.venues[0];
+    const original = venueSnapshotFixture(seed.settings.venues[0], ["player"]);
     const zones = ["exterior", "common", "other"].map((id, index) => ({
       ...original.spaces?.[0],
       id,
@@ -66,7 +66,6 @@ createRoot(document.getElementById('root')).render(<StrictMode><ConfirmationProv
       zones: structuredClone(zones),
       spaces: structuredClone(zones.slice(1)),
       privateSpaces: [],
-      accessView: { ...original.accessView, canManage: true },
       zoneLayout: { exterior: { x: 0, y: 0 }, common: { x: 0, y: 24 }, other: { x: 68, y: 12 } },
       occupancy: { playerHome: false, residentCharacterId: null, homeKind: null },
     }));

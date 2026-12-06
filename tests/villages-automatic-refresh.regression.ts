@@ -486,6 +486,7 @@ async function main() {
           ...sharedVenuesFixture(),
         ];
         const home = state.venues[0]!;
+        home.access = { ...home.access!, managerIds: ["player"] };
         const nook = home.zones!.find((zone) => zone.ownerId === "housing-resident")!;
         initializeRoomContinuity(state, home.id, nook.id, nook.description, "original-nook", start.toISOString());
       },

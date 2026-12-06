@@ -88,6 +88,7 @@ assert.deepEqual(world, beforeOffer, "A room name cannot create overnight access
 assert.equal(home.access?.permissions.length, 0);
 const legacy = structuredClone(world);
 const legacyHome = legacy.venues.find((venue) => venue.id === home.id)!;
+legacyHome.access!.managerIds = ["player"];
 const legacyVisitor = legacy.visitors!.find((person) => person.characterId === visitor.characterId)!;
 legacyVisitor.trip!.lodging = { venueId: home.id, zoneId: zone.id, hostId: "player" };
 legacyHome.access!.permissions.push({

@@ -339,8 +339,8 @@ await housing();
   ];
   const access = evaluateZoneAccess(target, zone, "player", { environment: state.narrative, at: new Date(at) });
   assert.equal(access.allowed, true);
-  assert.equal(access.canManage, true);
-  assert.equal(access.canInvite, true);
+  assert.equal(access.canManage, false);
+  assert.equal(access.canInvite, false);
   assert.match(access.explanation, /inspection/i);
   assert.equal(
     accessibleVenueRoute(state, target, "player", zone.id, new Date(at)),
