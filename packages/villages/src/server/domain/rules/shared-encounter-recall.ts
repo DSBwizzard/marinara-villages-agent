@@ -100,8 +100,8 @@ export function incidentalHistory<T extends { episode: AcceptedEpisode; view: Pr
 }
 
 export function lastSharedEncounter(
-  candidates: { episode: AcceptedEpisode; view: ProjectedHistory }[],
-  current: { sceneId: string; zoneId: string; ids: readonly string[] },
+  candidates: { episode: AcceptedEpisode; view: ProjectedHistory; index: number }[],
+  current: { sceneId: string; zoneId: string; ids: readonly string[]; after: number },
   holderKeys: Set<string>,
   recall?: RecallPriority,
 ) {
@@ -136,6 +136,7 @@ export function lastSharedEncounter(
     while (
       i >= 0 &&
       exchanges[i].episode.sceneId === current.sceneId &&
+      exchanges[i].index > current.after &&
       sharedZones(exchanges[i].episode).end === current.zoneId
     )
       i--;

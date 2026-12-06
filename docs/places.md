@@ -2,6 +2,8 @@
 
 Location is the umbrella for playable destinations. Venue is a status admitting a Location to village mechanics.
 
+A conversation continues while someone from it remains within ordinary earshot, including one connected Zone away. When the last participant leaves earshot, the next exchange starts from the current surroundings. The transcript, each witness’s memories, and any agreements keep their original meaning.
+
 After Founding, Home and Work show current arrangements. To change one, discuss it in a Scene. A witnessed offer can name the sleeping room or the job, shift and rooms the worker can use. Each required person agrees to the exact terms. The player can answer their own offer card in the Scene. REPAIR can correct an arrangement administratively.
 
 Villagers can travel between established Venues. In a Scene, each traveler agrees to the destination or to an outing with several stops. **Move** shows the companions who agreed and any limits on the party. The player can leave someone behind. A Villager's agreement grants no access to restricted Zones. Two or more Villagers can also travel together during a Scene or their own encounter. Their arrival determines attendance until their next Agenda change. Only travelers know the full journey from experience.
