@@ -750,7 +750,7 @@ async function main() {
 
     const villageKey = keyOf("villages", "villages-village");
     const village = documentsByKey.get(villageKey);
-    documentsByKey.set(villageKey, { ...village, data: { ...village.data, projects: [] } });
+    documentsByKey.set(villageKey, { ...village, data: { ...village.data, projects: [{ id: "legacy-work" }] } });
     const archivedScene = await documents.create({
       packageId: "villages",
       id: SESSION_PREFIX + "legacy-scene",

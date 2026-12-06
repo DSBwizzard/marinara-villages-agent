@@ -34,4 +34,4 @@ A Village can have 16 Venues. Each admission uses one slot. Locations without Ve
 
 Private Location/NPC records and source receipts use the existing immutable history pages and Village CAS. Every NPC is inspectable through REPAIR. Its identity, appearance, Map, location associations, availability and disabled state can be corrected; Memories use the existing correction/Forget controls. Corrections use reviewed changes, Undo and checkpoints. Disabling a record stops its future use. Existing Scenes retain their admitted sources and witnesses; identity edits do not rewrite played dialogue or Memories. Legacy directory visibility flags remain readable but no longer control People.
 
-The current build requires a fresh format-20 Village. Older saves are rejected and their storage remains intact.
+The current build reads format-20 Villages. The [saved-state contract](architecture-migration.md#saved-work-and-compatibility) covers compatibility for earlier saves.
