@@ -248,6 +248,9 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
                 : { code: issue === "preparation" ? "WORK_PREPARATION_FAILED" : "WORLD_ACTION_BLOCKED" },
             ...(job && backgroundRecoveryState(job) === "recoverable" ? { savedWork: true as const } : {}),
             ...(retryGeneration ? { retryGeneration } : {}),
+            ...(issue === "preparation" && !saved && opportunity
+              ? { retryPreparation: { opportunityId: opportunity.id } }
+              : {}),
           }
         : {}),
     };
@@ -306,24 +309,27 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
       return fail(reply, error, "inspecting Village catch-up");
     }
   });
-  app.post<{ Body: { batchId?: unknown; actionId?: unknown; instanceId?: unknown; attempt?: unknown } }>(
-    "/background/catchup/retry",
-    async (request, reply) => {
-      try {
-        if (typeof request.body?.batchId !== "string" || typeof request.body.actionId !== "string")
-          throw badRequest("Choose catch-up work to retry.");
-        const { instanceId, attempt } = request.body;
-        if (instanceId !== undefined || attempt !== undefined) {
-          if (typeof instanceId !== "string" || typeof attempt !== "number" || !Number.isSafeInteger(attempt))
-            throw badRequest("Choose the saved catch-up attempt to retry.");
-          await retryReturnCatchup(request.body.batchId, request.body.actionId, { instanceId, attempt });
-        } else await retryReturnCatchup(request.body.batchId, request.body.actionId);
-        return { batch: await returnView() };
-      } catch (error) {
-        return fail(reply, error, "retrying Village catch-up");
-      }
-    },
-  );
+  app.post<{
+    Body: { batchId?: unknown; actionId?: unknown; instanceId?: unknown; attempt?: unknown; opportunityId?: unknown };
+  }>("/background/catchup/retry", async (request, reply) => {
+    try {
+      if (typeof request.body?.batchId !== "string" || typeof request.body.actionId !== "string")
+        throw badRequest("Choose catch-up work to retry.");
+      const { instanceId, attempt, opportunityId } = request.body;
+      if (opportunityId !== undefined) {
+        if (typeof opportunityId !== "string" || !opportunityId || instanceId !== undefined || attempt !== undefined)
+          throw badRequest("Choose the unfinished catch-up activity.");
+        await retryReturnCatchup(request.body.batchId, request.body.actionId, { opportunityId });
+      } else if (instanceId !== undefined || attempt !== undefined) {
+        if (typeof instanceId !== "string" || typeof attempt !== "number" || !Number.isSafeInteger(attempt))
+          throw badRequest("Choose the saved catch-up attempt to retry.");
+        await retryReturnCatchup(request.body.batchId, request.body.actionId, { instanceId, attempt });
+      } else throw badRequest("Choose the saved catch-up activity or attempt.");
+      return { batch: await returnView() };
+    } catch (error) {
+      return fail(reply, error, "retrying Village catch-up");
+    }
+  });
   app.post("/background/catchup/agendas", async (_request, reply) => {
     try {
       const view = await agendaView();

@@ -162,6 +162,7 @@ export type ReturnCatchupView = {
   diagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   savedWork?: true;
   retryGeneration?: { instanceId: string; attempt: number };
+  retryPreparation?: { opportunityId: string };
 };
 
 export type AgendaCatchupView = {
