@@ -187,6 +187,7 @@ export function isSceneDecisionKeep(note: Record<string, unknown>) {
   // The flattened offer also requests a decision, even when its terms are incomplete.
   return (
     note.class === "offer" ||
+    note.roomResult === true ||
     ["agenda", "offer", "accept", "closeOffer"].some((key) => Object.hasOwn(note, key)) ||
     (Object.hasOwn(note, "retire") && note.for !== "room")
   );
@@ -261,6 +262,8 @@ const proposal = z
       .strict()
       .optional(),
     visibility: z.enum(["observable", "concealed"]).optional(),
+    roomResult: z.literal(true).optional(),
+    inscription: z.string().min(1).max(1200).nullable().optional(),
     knownBy: ids.optional(),
     expiresInMinutes: z.number().int().min(1).max(10080).optional(),
     protection: z

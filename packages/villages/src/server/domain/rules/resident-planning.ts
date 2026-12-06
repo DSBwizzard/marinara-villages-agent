@@ -38,6 +38,7 @@ import { renderPlayerBackgroundContext } from "./player-background.js";
 import type { VillageMoment } from "./village-clock.js";
 import { hashString } from "./village-clock.js";
 import { villagePresence } from "./village-projections.js";
+import { unreadRoomWriting } from "./continuity-retrieval.js";
 import { agendaAt, restingAgendaBlock } from "./agenda-plan.js";
 import { RESIDENT_SOURCE_REQUIRED, RESIDENT_SOURCE_STAGE, WorkFailureError } from "./work-failure.js";
 
@@ -101,6 +102,35 @@ export function residentPlanningOpportunity(
       facts: [moment.localTime + " local time", "Residents currently share this Zone."],
     };
   }
+  if (village.continuity.versions.some((version) => version.room?.inscription)) {
+    for (const [key, ids] of currentPlaces) {
+      if (ids.length !== 1) continue;
+      const resident = residents.find((row) => row.characterId === ids[0])!;
+      const [placeId, zoneId] = JSON.parse(key) as [string, string];
+      if (
+        [...presence.values()].filter((place) => place.id === placeId && (place.zoneId ?? "exterior") === zoneId)
+          .length !== 1
+      )
+        continue;
+      const entry = unreadRoomWriting(
+        village,
+        { kind: "room", placeId, zoneId },
+        { id: resident.characterId, incarnation: resident.incarnation },
+        moment.instant,
+      );
+      if (!entry) continue;
+      return {
+        id: entry.opportunityId,
+        kind: "routine",
+        actorIds: ids,
+        venueId: placeId,
+        zoneId,
+        startsAt,
+        endsAt: moment.instant,
+        facts: [],
+      };
+    }
+  }
   return null;
 }
 export function residentEncounterPlace(
@@ -147,6 +177,10 @@ const id = z.string().min(1).max(160),
 const proposal = z
   .object({
     type: z.literal("json_object").optional(),
+    discovery: z
+      .object({ visible: z.string().trim().min(1).max(600), read: z.literal(true).optional() })
+      .strict()
+      .optional(),
     encounter: z.unknown().optional(),
     reflection: residentReflectionSchema.optional(),
     mail: z
@@ -198,6 +232,26 @@ const newPerception = z
 export function buildResidentPlanningMessages(context: ResidentPlanningContext): CapabilityLanguageModelMessage[] {
   const capture = readResidentNarrationCapture(context.narration),
     offered = capture.opportunity;
+  if (capture.room?.soloEntry) {
+    const entry = capture.room.packet.entries.find((row) => row.id === capture.room!.soloEntry)!;
+    return [
+      {
+        role: "system",
+        content:
+          'One Villager is here alone. They can overlook the object (return {}), notice it (return {"discovery":{"visible":"their observed action"}}), or read it (add "read":true to discovery). Write only the action. Reading gives them the written words afterward.',
+      },
+      {
+        role: "user",
+        content: JSON.stringify({
+          resident: context.residents[0],
+          time: context.moment.localTime,
+          room: capture.room.holder,
+          object: entry.text,
+          concealed: !!entry.concealed,
+        }),
+      },
+    ];
+  }
   if (context.activity)
     return [
       {
@@ -334,6 +388,14 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         room: capture.room
           ? {
               ...capture.room.packet,
+              ...(!capture.historical &&
+              capture.opportunity.kind === "encounter" &&
+              capture.room.packet.entries.some((row) => row.readable)
+                ? {
+                    reading:
+                      "If a resident reads a marked entry, add read:entryId to their own visible action. Only that person learns its words.",
+                  }
+                : {}),
               protections: capture.room.protections.map(({ id, for: holder, forgotten }) => ({
                 id,
                 for: holder,
@@ -362,6 +424,24 @@ export function readResidentPlanningProposal(
 ): ResidentPlanningProposal {
   const value = proposal.parse(payload),
     actors = context.narration.opportunity.actorIds;
+  if (context.narration.room?.soloEntry) {
+    memoryRequire(
+      !value.encounter &&
+        !value.reflection &&
+        !value.mail &&
+        !value.keep.length &&
+        !value.requires.length &&
+        !value.commands.length &&
+        !value.planId &&
+        !value.planAgreement &&
+        !value.planWishId &&
+        !value.routineIdea &&
+        !value.housingRequests.length,
+      "solo discovery accepts one local action or silence",
+    );
+    return value;
+  }
+  memoryRequire(!value.discovery, "discovery needs a captured solo opportunity");
   memoryRequire(!value.planAgreement || value.planId, "meetup agreements need the selected plan");
   if (context.activity) {
     memoryRequire(

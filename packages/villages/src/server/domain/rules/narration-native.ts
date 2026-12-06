@@ -52,6 +52,7 @@ import { nativeCommand, readNarrationNativeCommand } from "./narration-command-c
 import { applyNarrationAccess, assertNarrationDecision, narrationAccessScopes } from "./narration-access.js";
 import { asRecord } from "./coerce.js";
 import { sceneCompany } from "./scene-delta.js";
+import { roomReadingReceipt } from "./continuity-retrieval.js";
 import { canEscortFromScene, isPlayerVisitInvitation } from "./scene-visit-speech.js";
 import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
 
@@ -409,6 +410,21 @@ export function prepareNarrationNative(
     if (command.type === "residence.request" || command.type === "residence.decide" || command.type === "appointment")
       memoryRequire(!readset.visitorIds?.includes(command.by), "the deciding character was a Visitor in this exchange");
     const receiptId = "native-" + memoryHash([readset.source.episodeId, effect.id]).slice(0, 40);
+    if (command.type === "room.read") {
+      const room = readset.admission.room;
+      memoryRequire(readset.lastingRoomBeats && room, "reading needs an admitted Room");
+      return {
+        receipt: roomReadingReceipt(candidate, room, readset.admission.supplied, {
+          id: receiptId,
+          reader: command.who,
+          entry: command.entry,
+          line: context.lines[row.segment],
+          sources,
+          at,
+        }),
+        sources,
+      };
+    }
     if (command.type === "circumstance") {
       if (!command.situation) {
         return {

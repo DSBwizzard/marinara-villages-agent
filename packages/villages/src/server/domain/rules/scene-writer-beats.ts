@@ -88,7 +88,9 @@ export function* sceneWriterParts(
       if (name !== undefined && (!who || !identifier(who))) return "unknown_speaker";
       if (++count > MAX_NARRATION_SEGMENTS || !object(part)) return false;
       if (crossing && (who !== crossing.actorId || positionAtBeat(who) !== crossing.from)) return false;
-      const channels = ["words", "visible", "private"].filter((key) => Object.hasOwn(part, key));
+      const channels = ["words", "visible", "private", ...(readset.lastingRoomBeats ? ["room"] : [])].filter((key) =>
+        Object.hasOwn(part, key),
+      );
       if (channels.length !== 1) return false;
       const channel = channels[0]!;
       const raw = part[channel];
@@ -127,7 +129,7 @@ export function* sceneWriterParts(
         recipientField ? { ...part, [recipientField]: recipient } : part,
         who,
         readset,
-        channel,
+        channel === "room" ? "visible" : channel,
         prose,
         actors as string[] | undefined,
         part === enforcement,
@@ -193,6 +195,36 @@ function writerPart(
   encounterResponse = false,
   crossing?: NonNullable<NarrationReadset["sceneCrossings"]>[number],
 ): string[] | null {
+  // The Room result supplies both the visible line and the essential physical write.
+  const lastingResult = readset.lastingRoomBeats && Object.hasOwn(part, "room");
+  if (lastingResult) {
+    if (
+      !only(part, ["room", "inscription", "replace", "remove", "hidden", "view", "choice", "terms"]) ||
+      (part.remove !== undefined && (part.remove !== true || !identifier(part.replace))) ||
+      (part.replace !== undefined && !identifier(part.replace)) ||
+      (part.hidden !== undefined && part.hidden !== true) ||
+      (part.inscription === null && (!part.replace || part.remove)) ||
+      (part.inscription != null && typeof part.inscription !== "string")
+    )
+      return null;
+    const { room, inscription, replace, remove, hidden, ...rest } = part;
+    part = {
+      ...rest,
+      visible: room,
+      keep: {
+        for: "room",
+        roomResult: true,
+        ...(replace ? { replace } : {}),
+        ...(remove ? { retire: "ended" } : {}),
+        ...(hidden ? { visibility: "concealed" } : {}),
+        ...(inscription !== undefined ? { inscription } : {}),
+      },
+    };
+  }
+  if (Object.hasOwn(part, "read")) {
+    if (!readset.lastingRoomBeats || !who || !only(part, ["visible", "read"]) || !identifier(part.read)) return null;
+    part = { visible: part.visible, choice: "room.read", terms: { entry: part.read } };
+  } else if (part.choice === "room.read") return null;
   if (
     !only(part, [
       "words",
@@ -226,7 +258,12 @@ function writerPart(
   )
     return null;
   const notes = part.keep === undefined ? [] : Array.isArray(part.keep) ? part.keep : [part.keep];
-  if (notes.length > 16 || !notes.every(object)) return null;
+  if (
+    notes.length > 16 ||
+    !notes.every(object) ||
+    (!lastingResult && notes.some((note) => Object.hasOwn(note, "roomResult") || Object.hasOwn(note, "inscription")))
+  )
+    return null;
   const terms = object(part.terms) ? part.terms : undefined;
   if (part.terms !== undefined && !terms) return null;
   if (
@@ -322,6 +359,17 @@ function writerPart(
       )
         return null;
       qualifier = choice;
+    } else if (choice === "room.read") {
+      if (
+        !readset.lastingRoomBeats ||
+        !who ||
+        kind !== "visible" ||
+        !terms ||
+        !only(terms, ["entry"]) ||
+        !identifier(terms.entry)
+      )
+        return null;
+      command = { type: choice, who, entry: terms.entry };
     } else if (choice === "end-work") {
       if (
         kind !== "words" ||
@@ -434,7 +482,8 @@ function writerPart(
   if (kind === "words" || (who && qualifier && qualifier !== "encounter response"))
     header = "[" + (marked ? "!" : "") + who + "]";
   else if (kind === "private") header += " [impression]";
-  else if (actors || (who && !command)) header += " [actors " + (actors?.join(" ") ?? who) + "]";
+  else if (actors || (who && (!command || command.type === "room.read")))
+    header += " [actors " + (actors?.join(" ") ?? who) + "]";
   else if (part.view) header += " [scene]";
   const records = [
     header + (qualifier ? " [" + qualifier + "]" : "") + delivery + (part.aside ? " [aside]" : "") + ": " + body,

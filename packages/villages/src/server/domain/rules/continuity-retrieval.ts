@@ -23,7 +23,7 @@ import {
   latestRomanticInterests,
   relationshipKey,
 } from "./continuity.js";
-import { memoryRequire } from "./memory-integrity.js";
+import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import type { RecallPriority } from "./recall-priority.js";
 import { recallTerms } from "./text-recall.js";
 import { protectedGenerationSources, recentSharedEpisodes } from "./episodes.js";
@@ -99,6 +99,7 @@ function targets(views: ContinuityView[]): ContinuityTarget[] {
 const roomEntry = (view: ContinuityView) => ({
   id: view.id,
   text: view.version.text,
+  ...(view.version.room?.inscription ? { readable: true } : {}),
   ...(view.version.room?.visibility === "concealed" ? { concealed: true, knownBy: view.roomKnownBy ?? [] } : {}),
   ...(view.version.room?.expiresAt ? { expiresAt: view.version.room.expiresAt } : {}),
 });
@@ -130,6 +131,122 @@ export function generationRoomViews(
   const protectedSources = protectedGenerationSources(collection, episodes, "room");
   return currentRoomViews(collection, episodes, holder, at).filter(
     ({ version }) => !protectedSources.has(continuityVersionUnit(version.id)),
+  );
+}
+
+/** A solo slot fits one current writing the scheduled Villager has never read in this form. */
+export function unreadRoomWriting(
+  state: Pick<import("../models/world.js").VillageState, "continuity" | "episodes" | "processedActionIds" | "seed">,
+  room: Extract<ContinuityHolder, { kind: "room" }>,
+  reader: { id: string; incarnation: string },
+  at: string,
+) {
+  const all = generationRoomViews(state.continuity, state.episodes, room, at);
+  const current = all.filter((view) => view.version.room?.inscription);
+  if (!current.length) return;
+  const readVersions = new Set(
+    state.episodes.records
+      .filter((ep) => ep.actors.some((a) => a.id === reader.id && a.incarnation === reader.incarnation))
+      .flatMap((ep) =>
+        ep.commandReceipts.flatMap((r) => (r.targetId === reader.id && r.reading ? [r.reading.versionId] : [])),
+      ),
+  );
+  const settled = new Set(
+    state.episodes.records.flatMap((episode) => (episode.opportunity ? [episode.opportunity.id] : [])),
+  );
+  const known = new Set(
+    state.continuity.versions.filter((v) => readVersions.has(v.id)).map((v) => memoryHash(v.room?.inscription)),
+  );
+  for (const view of current) {
+    const writing = view.version.room!.inscription;
+    if (known.has(memoryHash(writing))) continue;
+    const opportunityId =
+      "discovery-" + memoryHash([state.seed, reader.id, reader.incarnation, view.id, writing]).slice(0, 32);
+    if (!settled.has(opportunityId) && !state.processedActionIds.includes(opportunityId))
+      return {
+        id: view.id,
+        opportunityId,
+        supplied: targets([view]),
+        packet: { total: all.length, partial: all.length > 1, entries: [roomEntry(view)] },
+      };
+  }
+}
+
+/** Resolve the current physical writing only when its exact fitted Room entry is still available. */
+export function roomReadingReceipt(
+  { continuity: collection, episodes }: Pick<import("../models/world.js").VillageState, "continuity" | "episodes">,
+  holder: Extract<ContinuityHolder, { kind: "room" }>,
+  supplied: ContinuityTarget[],
+  read: {
+    id: string;
+    reader: string;
+    entry: string;
+    line: import("../models/scene-model.js").VenueLine;
+    sources: import("../models/continuity-model.js").ContinuityEvidence[];
+    at: string;
+  },
+) {
+  const { id, reader, entry, line, sources, at } = read;
+  const [seen] = sources;
+  memoryRequire(
+    line.kind === "narration" &&
+      line.performedBy === reader &&
+      line.zoneId === holder.zoneId &&
+      sources.length === 1 &&
+      seen.unitId === line.id &&
+      seen.kind === "observation" &&
+      seen.positions?.[reader] === holder.zoneId &&
+      seen.perceptions.some((person) => person.actorId === reader && person.channel === "sight"),
+    "reading needs its local performer and observed action",
+  );
+  const view = generationRoomViews(collection, episodes, holder, at).find((row) => row.id === entry);
+  const target = supplied.find((row) => row.id === entry);
+  const writing = view?.version.room?.inscription;
+  memoryRequire(
+    view &&
+      writing &&
+      target &&
+      target.recordRevision === view.recordRevision &&
+      target.heads[continuityHolderKey(holder)] === view.headRevision,
+    "the fitted writing has changed",
+  );
+  const original = episodes.records.find((row) => row.id === writing.episodeId);
+  const words = original?.privateInput.slice(writing.start, writing.end);
+  memoryRequire(
+    original?.room &&
+      continuityHolderKey(original.room) === continuityHolderKey(holder) &&
+      original.privateInput.length >= writing.end &&
+      words &&
+      memoryHash(words) === writing.digest,
+    "the original written words are unavailable",
+  );
+  return {
+    id,
+    kind: "room-reading" as const,
+    targetId: reader,
+    revision: view.recordRevision,
+    witnesses: [reader],
+    text: words,
+    reading: { versionId: view.version.id, lineId: line.id },
+  };
+}
+
+/** The read names a fitted version. An earlier accepted change in this reply invalidates that choice. */
+export function checkReadingOrder(
+  collection: ContinuityCollection,
+  reading: { versionId: string; lineId: string },
+  lines: { id: string }[],
+  roomChanges: { target?: ContinuityTarget; moment?: { index: number } }[],
+) {
+  const version = collection.versions.find((row) => row.id === reading.versionId);
+  const index = lines.findIndex((line) => line.id === reading.lineId);
+  memoryRequire(
+    version &&
+      index >= 0 &&
+      !roomChanges.some(
+        (change) => change.target?.id === version.rootId && change.moment && change.moment.index <= index,
+      ),
+    "the writing changed before this reading",
   );
 }
 
@@ -246,19 +363,34 @@ function actorEntry(
   };
 }
 
-export function unheardSpeechVersions(
+export function unavailableEvidenceVersions(
   collection: ContinuityCollection,
   episodes: EpisodeCollection,
-  heard: ReadonlySet<string>,
+  readers: Extract<ContinuityHolder, { kind: "actor" }>[],
+  heard?: ReadonlySet<string>,
 ) {
   const unheard = new Set<string>();
   const anchors = new Map<string, string>();
   const generatedFrom = new Map<string, string[][]>();
   for (const episode of episodes.records) {
+    const absentReadings = new Set(
+      episode.commandReceipts
+        .filter(
+          (receipt) =>
+            receipt.reading &&
+            !readers.some(
+              (reader) =>
+                reader.id === receipt.targetId &&
+                episode.actors.some((actor) => actor.id === reader.id && actor.incarnation === reader.incarnation),
+            ),
+        )
+        .map((receipt) => receipt.id),
+    );
     for (const source of episode.grounding) {
       const unit = continuitySourceUnit(source);
+      if (source.committedReceiptId && absentReadings.has(source.committedReceiptId)) unheard.add(unit);
       if (source.kind === "knowledge") anchors.set(unit, source.unitId);
-      if (source.kind === "speech" && source.unitId === "input" && !heard.has(unit)) unheard.add(unit);
+      if (source.kind === "speech" && source.unitId === "input" && heard && !heard.has(unit)) unheard.add(unit);
     }
     for (const entries of Object.values(episode.holderDependencies ?? {})) {
       for (const [output, units] of Object.entries(entries)) {
@@ -273,9 +405,7 @@ export function unheardSpeechVersions(
   const withheld = new Set<string>();
   for (const version of collection.versions.toSorted((a, b) => a.createdRevision - b.createdRevision)) {
     const direct = version.sources.some((source) =>
-      source.kind === "knowledge"
-        ? withheld.has(source.unitId)
-        : source.kind === "speech" && source.unitId === "input" && !heard.has(continuitySourceUnit(source)),
+      source.kind === "knowledge" ? withheld.has(source.unitId) : unheard.has(continuitySourceUnit(source)),
     );
     // A verbatim witnessed account has its own evidence. Freeform summaries can also
     // inherit words from the writing context, even if the writer cited something else.
