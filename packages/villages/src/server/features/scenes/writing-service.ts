@@ -49,7 +49,7 @@ import { findCardCharacter, introductoryVisitorStay, visitorLodging } from "../.
 import { renderPlayerBackgroundContext } from "../../domain/rules/player-background.js";
 import { narrationAccessPrompt } from "../../domain/rules/narration-access.js";
 import { narrationResidencePrompt } from "../../domain/rules/narration-residence.js";
-import { sceneWriterFormat, quietSceneOpening } from "../../domain/rules/scene-writer-beats.js";
+import { sceneWriterFormat, sceneWriterRules, quietSceneOpening } from "../../domain/rules/scene-writer-beats.js";
 import { bedroomChoices } from "../../domain/rules/bedroom-knowledge.js";
 import { narrationPlacePrompt } from "../../domain/rules/narration-place.js";
 import { NARRATION_CIRCUMSTANCE_COMMANDS } from "../../domain/rules/narration-command-contract.js";
@@ -724,6 +724,7 @@ export function createSceneWriting({
       : [];
     const blocks = buildVenueSceneBlocks({
       direction: blocksFor([
+        ...(taggedReply ? [sceneWriterRules] : []),
         ...(nativeCommands
           ? [
               tagged ? ordinarySceneDirection(true) : narrationDirection,
@@ -734,9 +735,7 @@ export function createSceneWriting({
         ...(relationshipSources.size
           ? [
               PLAY_RELATIONSHIP_RULE +
-                (tagged
-                  ? " Attach a lasting relationship change to its evidence using keep, replace and the supplied ID."
-                  : ""),
+                (tagged ? " A changed private perspective belongs in memories with its evidence." : ""),
             ]
           : []),
         venueWritingDirection(village.narrationStyle, player.name, !nativeCommands),
@@ -747,12 +746,14 @@ export function createSceneWriting({
           speaker: initialListeners.length > 0 || !!scene.visitorIntroduction,
           performer: visibleSpeakers.length > 0 || !!scene.visitorIntroduction,
         }),
-        tagged ? "A supporting NPC’s lasting desire is a private motive Memory. Existing protections apply." : "",
+        npcIntroduction || Object.keys(npcSpeakerNames).length || context.npcCandidates.length
+          ? "Supporting NPCs: Keep future plans and favors conversational. They may help now, follow locally, or remember a desire privately. They have no Agenda, bookings or relationship scores. Associations grant neither presence nor authority."
+          : "",
         scoredRelationships ? RELATIONSHIP_DIRECTION : "",
         scoredRelationships && !scene.visitorIntroduction
-          ? nativeCommands
-            ? RELATIONSHIP_KEEP
-            : SCENE_RELATIONSHIP_KEEP
+          ? taggedReply || !nativeCommands
+            ? SCENE_RELATIONSHIP_KEEP
+            : RELATIONSHIP_KEEP
           : "",
       ]),
       metadata: blocksFor([
@@ -810,14 +811,14 @@ export function createSceneWriting({
           ? "The attached part supplies its evidence. Speech establishes what was said. A witnessed result establishes what happened."
           : "",
         decisionBeats
-          ? "Use room instead of visible for a lasting physical result. Describe what remains. Add hidden:true if concealed." +
+          ? 'Use room instead of visible for a lasting physical result. If someone leaves an object, mark or damage behind, write the result once as {room: "<what remains>"}. Add hidden:true if concealed.' +
             (composition?.some((part) => part.kind === "attempt")
               ? " For writing, add inscription with the exact words written in the player’s Do."
               : "") +
             (context.parts.some((part) => part.block.evidenceId?.startsWith("room-context:"))
               ? " Use replace with the fitted Room ID to change an entry, remove:true to remove it, or inscription:null to erase the writing."
               : "") +
-            " Omit for on a private score. Only its owner remembers." +
+            " Only the owner knows a private score." +
             " An existing private Memory becomes known to another person only through fresh evidence available to them. Put the choice and terms on the same part as the words or action that settles it. Each settled agreement or disclosure needs its matching decision. Use the refusal or withdrawal decision when ending an existing offer. A guess, question or unmet condition creates no new agreement."
           : "",
         scene.visitorIntroduction || tagged
@@ -833,8 +834,8 @@ export function createSceneWriting({
           ? "For a listed player visit attach its numeric choice to the resident’s inviting words or visible gesture. Conditions stay ordinary conversation until met."
           : "",
         npcIntroduction
-          ? 'On a supporting character’s visible arrival use choice:"npc.admit". For a new person give terms:{localKey:"new:baker",name,label,characterization} and use that key as who afterward. ' +
-            (context.npcCandidates.length ? "For a listed NPC use terms:{existingId:their supplied ID}. " : "") +
+          ? 'A supporting character’s first beat identifies them once, e.g. {"who":"new:baker","parts":[{"visible":"<their arrival>","choice":"npc.admit","terms":{"name":"<name>","label":"<role>","characterization":"<brief character>"}},{"words":"<what they say>"}]}. An empty place can stay empty. ' +
+            (context.npcCandidates.length ? "For a listed NPC use their ID as who and omit arrival terms. " : "") +
             "Villagers and Visitors belong to the scheduled cast. Calling for one outside earshot can go unanswered."
           : "",
         followingBySpeaker.size &&
@@ -1032,7 +1033,7 @@ export function createSceneWriting({
                   ...(agendaOptions.length
                     ? [
                         decisionBeats
-                          ? 'Agenda entries are [slot, resident, activity, date, start, end, destination]. Share one with choice:"agenda", terms:{slot:number}.'
+                          ? 'Agenda entries are [slot, resident, activity, date, start, end, destination]. On the words that share it put choice:"agenda", terms:{slot:number}.'
                           : 'Agenda discovery: information keep for:["player"],about:[actorId],agenda:{actorId,kind:"told",time:{date,startMinute,endMinute,venueId,zoneId?}}. Copy the supplied slot and cite the villager’s words sharing it with the player. Omit text and any separate recap of the slot.',
                       ]
                     : []),
@@ -1041,7 +1042,7 @@ export function createSceneWriting({
                         tagged
                           ? "Appointment speakers: " +
                             bookableSpeakers.map(({ characterId }) => characterId).join(", ") +
-                            '. Add choice:"appointment" and terms:{activity,time:{date,startMinute,endMinute,destination}} for a new meeting, including a first response suggesting another time. Revise an existing meeting with its numbered counter choice. Availability alone uses agenda. Choose a free interval and a listed destination available to that speaker. The player confirms exact terms. Other plans stay tentative.'
+                            '. Put choice:"appointment" on the spoken offer itself, with terms:{activity,time:{date,startMinute,endMinute,destination}}. Destination is the number beside the chosen Zone in agendaDestinations. Choose a free interval. The player confirms. To revise an open offer use its counter choice. Availability alone uses agenda.'
                           : 'For a joint plan use a commitment offer for both parties, about:[actorId], agenda:{actorId,kind:"offer",activity,time:{date,startMinute,endMinute,venueId,zoneId?}}. Use a supplied Venue/Zone. Cite each actual decision with act.',
                       ]
                     : []),

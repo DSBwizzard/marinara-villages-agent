@@ -425,7 +425,7 @@ await runCase("narration-writing/new-encounter", async () => {
   const newWithMaraPresent = await turn("mara-present", request, writer(visible("Shoppers mill about.")));
   assert(newWithMaraPresent.publication.readset.source.scene.contactGeneration?.actorIds?.includes(f.id));
   assert(newWithMaraPresent.prompt.includes(request));
-  assert.match(newWithMaraPresent.prompt, /localKey:"new:[^"]+"/u);
+  assert.match(newWithMaraPresent.prompt, /"who":"new:[^"]+"/u);
 
   f.scene.activeIds = [];
   f.scene.participants = [];

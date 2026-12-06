@@ -24,6 +24,7 @@ async function send(
   input: string,
   beats: { who?: string; parts: object[] }[] | ((prompt: string) => { who?: string; parts: object[] }[]),
   expectedStatus: "published" | "held" | "partial" = "published",
+  memories?: object[],
 ) {
   let calls = 0;
   let prompt = "";
@@ -33,6 +34,7 @@ async function send(
     return {
       content: JSON.stringify({
         beats: typeof beats === "function" ? beats(prompt) : beats,
+        ...(memories && { memories }),
       }),
       finishReason: "stop",
     };
@@ -215,8 +217,8 @@ try {
   assert(final.prompt.includes(spoken));
   await send(
     '"About that smile?"',
-    [{ who: "mara", parts: [{ private: suspicion, keep: { class: "perspective" } }] }],
-    "held",
+    [{ who: "mara", parts: [{ words: "Did I smile?" }, { private: suspicion, keep: { class: "perspective" } }] }],
+    "partial",
   );
   await send(
     '"Can someone else run it?"',
@@ -224,12 +226,70 @@ try {
     "held",
   );
   assert.deepEqual((await world()).venues[0].access!.managerIds, ["player"]);
+  const ownerOnly = "She wants to ring the mill bell herself.";
+  const privateResult = await send(
+    '"Your bell sounds lovely."',
+    [{ who: "mara", parts: [{ words: "It carries." }] }],
+    "published",
+    [{ class: "desire", owner: "mara", source: ["self"], text: ownerOnly }],
+  );
+  const privateWorld = await world();
+  const motiveVersion = privateWorld.continuity.versions.find(
+    (v) => privateResult.episode!.continuityVersionIds.includes(v.id) && v.text === ownerOnly,
+  );
+  assert(motiveVersion);
+  const motiveHolders = privateWorld.continuity.records.find((r) => r.id === motiveVersion.rootId)!;
+  assert.deepEqual(
+    Object.values(motiveHolders.heads).map((head) => head.holder.id),
+    ["mara"],
+  );
+  await send('"What did you say?"', [{ who: "mara", parts: [{ words: "Only the bell." }] }], "held", [
+    { class: "perspective", owner: "mara", source: ["self"], choice: "handover" },
+  ]);
+  await send('"Keep the bell?"', [{ who: "mara", parts: [{ words: "Of course." }] }], "held", [
+    { class: "desire", owner: "mara", replace: motiveVersion.rootId, text: null, source: ["self"] },
+  ]);
+  await send('"Still listening?"', [{ who: "mara", parts: [{ words: "Yes." }] }], "partial", [
+    { class: "perspective", owner: "mara", text: "A passing impression.", source: ["self"], confidence: 0.8 },
+  ]);
+  const warmth = {
+    class: "perspective",
+    owner: "mara",
+    about: ["player"],
+    text: "It matters that they listened.",
+    relationship: { impact: "small-positive" },
+    source: [{ spoken: 1 }],
+  };
+  const scored = await send(
+    '"I stayed to hear you play."',
+    [{ who: "mara", parts: [{ words: "You did." }] }],
+    "published",
+    [warmth],
+  );
+  const scoredWorld = await world();
+  assert(
+    scoredWorld.continuity.versions.some(
+      (v) =>
+        scored.episode!.continuityVersionIds.includes(v.id) &&
+        (v.relationshipScore ?? 0) > 0 &&
+        v.sources.some(
+          (s) => s.actorId === "player" && s.perceptions.some((p) => p.actorId === "mara" && p.channel === "words"),
+        ),
+    ),
+  );
+  await send(
+    "I privately hope she'll like my compliment.",
+    [{ who: "mara", parts: [{ words: "Listen." }] }],
+    "partial",
+    [warmth],
+  );
   const entrance = {
+    who: "new:pat",
     parts: [
       {
         visible: "A woman with a parcel comes in.",
         choice: "npc.admit",
-        terms: { localKey: "new:pat", name: "Pat", label: "Mara", characterization: "A parcel carrier." },
+        terms: { name: "Pat", label: "Mara", characterization: "A parcel carrier." },
       },
     ],
   };
@@ -239,14 +299,30 @@ try {
     "held",
   );
   assert(!Object.values((await world()).worldPlaces.npcs).some((n) => n.name === "Pat"));
+  await send(
+    '"Who is arriving?"',
+    [{ ...entrance, parts: [{ ...entrance.parts[0], terms: { ...entrance.parts[0].terms, localKey: "new:other" } }] }],
+    "held",
+  );
   const together = "Together they lift the parcel onto the bench.";
   const joint = await send('"Can I help?"', [
-    entrance,
-    { who: "new:pat", parts: [{ words: "One end each." }] },
+    { ...entrance, parts: [...entrance.parts, { words: "One end each." }] },
     { parts: [{ actors: ["player", "new:pat"], visible: together }] },
   ]);
   const settled = await world();
   const pat = Object.values(settled.worldPlaces.npcs).find((n) => n.name === "Pat")!;
+  assert(
+    joint.episode!.segments.some(
+      (s) => s.content === "One end each." && s.speakerId === pat.id && s.heardBy.includes("player"),
+    ),
+  );
+  const arrivalView = actorEpisodeView(
+    joint.episode!,
+    settled.continuity,
+    continuityActor(settled, pat.id)!,
+    settled.episodes,
+  );
+  assert(!arrivalView?.input.some((part) => JSON.stringify(part).includes("Can I help?")));
   for (const id of ["mara", "player", pat.id]) {
     const view = actorEpisodeView(joint.episode!, settled.continuity, continuityActor(settled, id)!, settled.episodes);
     assert(
