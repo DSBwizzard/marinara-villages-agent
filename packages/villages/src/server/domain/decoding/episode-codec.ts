@@ -1,6 +1,11 @@
 import { trespassReactionIdPattern } from "../models/scene-model.js";
 import { z } from "zod";
-import { MAX_SCENE_PARTS, validSceneComposition, sceneDraftSpeech } from "../../../shared/helpers/scene-composer.js";
+import {
+  MAX_SCENE_PARTS,
+  validSceneComposition,
+  sceneDraftSpeech,
+  speechAfterApproach,
+} from "../../../shared/helpers/scene-composer.js";
 import type { AcceptedEpisode, EpisodeCollection } from "../models/episode-model.js";
 import { continuityEvidenceSchema, continuityHolderSchema } from "./continuity-codec.js";
 import { readSceneLines } from "../rules/scene-transcript.js";
@@ -162,6 +167,10 @@ const episode = z
                       .min(1)
                       .max(MAX_SCENE_PARTS),
                     spoken: z.array(z.number().int().positive()).min(1).max(1024),
+                    approach: z
+                      .object({ start: z.number().int().nonnegative(), end: z.number().int().positive() })
+                      .strict()
+                      .optional(),
                   })
                   .strict()
                   .optional(),
@@ -827,6 +836,13 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
         "invalid first-contact submission",
       );
       const spoken = sceneDraftSpeech(value.privateInput, contact.composition);
+      if (contact.approach) {
+        const heard = speechAfterApproach(value.privateInput, contact.composition, contact.approach);
+        memoryRequire(
+          heard.length === contact.spoken.length && heard.every((n, i) => contact.spoken[i] === n),
+          "first contact lost its player-authored approach",
+        );
+      }
       for (const n of contact.spoken) {
         const span = spoken[n - 1];
         memoryRequire(span && !addressed.has(span.start + ":" + span.end), "invalid first-contact speech reference");

@@ -1,7 +1,13 @@
 import type { VillageState } from "../models/world.js";
 import { residentTrip } from "./resident-trip.js";
 import type { NarrationReadset } from "../models/narration-model.js";
-import { sceneDraftSpeech, sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
+import {
+  sceneApproachRanges,
+  sceneDraftSpeech,
+  sceneInputComposition,
+  speechAfterApproach,
+} from "../../../shared/helpers/scene-composer.js";
+import { exactInputSpan } from "./source-span.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { npcNameKey } from "./npc-index.js";
 import { readNarrationEffectHeader } from "./narration-contract.js";
@@ -164,17 +170,35 @@ export function prepareNarrationNative(
             arrival.zoneId === readset.source.scene.zoneId,
           "first contact needs a new local NPC during ordinary speech",
         );
-        const spoken = sceneDraftSpeech(readset.source.input, composition);
-        memoryRequire(
-          command.firstContact.every((n) => spoken[n - 1]) &&
-            new Set(command.firstContact).size === command.firstContact.length,
-          "first contact must cite distinct submitted speech",
-        );
-        const heard =
-          readset.npcFirstContact === 2
-            ? spoken.map((_, index) => index + 1).slice(Math.min(...command.firstContact) - 1)
-            : command.firstContact;
-        arrival.firstContact = { operationId: readset.source.operationId, composition, spoken: heard };
+        if (!Array.isArray(command.firstContact)) {
+          memoryRequire(readset.npcFirstContact === "approach", "player approach was not offered");
+          const { start, end } = exactInputSpan(
+            { text: command.firstContact.input, occurrence: command.firstContact.occurrence },
+            readset.source.input,
+            sceneApproachRanges(readset.source.input, composition),
+          );
+          const heard = speechAfterApproach(readset.source.input, composition, { start, end });
+          memoryRequire(heard.length, "first contact needs the person in a player action before spoken words");
+          arrival.firstContact = {
+            operationId: readset.source.operationId,
+            composition,
+            spoken: heard,
+            approach: { start, end },
+          };
+        } else {
+          const spoken = sceneDraftSpeech(readset.source.input, composition);
+          memoryRequire(
+            readset.npcFirstContact !== "approach" &&
+              command.firstContact.every((n) => spoken[n - 1]) &&
+              new Set(command.firstContact).size === command.firstContact.length,
+            "first contact must cite distinct submitted speech",
+          );
+          const heard =
+            readset.npcFirstContact === 2
+              ? spoken.map((_, index) => index + 1).slice(Math.min(...command.firstContact) - 1)
+              : command.firstContact;
+          arrival.firstContact = { operationId: readset.source.operationId, composition, spoken: heard };
+        }
       }
       memoryRequire(!actors.some((actor) => actor.id === arrival.npc.id), "NPC identity is already in this reply");
       memoryRequire(

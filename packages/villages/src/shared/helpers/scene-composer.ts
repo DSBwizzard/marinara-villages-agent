@@ -140,3 +140,19 @@ export function sceneDraftSpeech(message: string, composition?: SceneComposition
       : [],
   );
 }
+
+export function sceneApproachRanges(message: string, parts: ScenePartEnd[]) {
+  const lastSpeech = sceneDraftSpeech(message, parts).at(-1)?.start ?? -1;
+  return sceneDraftParts(message, parts).flatMap(({ kind, text, start }) =>
+    kind === "do" && start < lastSpeech ? [{ start, end: start + text.length }] : [],
+  );
+}
+
+/** A player-authored introduction establishes earshot for subsequent declared speech only. */
+export function speechAfterApproach(message: string, parts: ScenePartEnd[], range: { start: number; end: number }) {
+  const approach = sceneApproachRanges(message, parts).find(
+    (part) => range.start >= part.start && range.end > range.start && range.end <= part.end,
+  );
+  if (!approach) return [];
+  return sceneDraftSpeech(message, parts).flatMap((speech, i) => (speech.start >= approach.end ? [i + 1] : []));
+}
