@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgendaCatchupView, ReturnCatchupView } from "../../../shared/contracts/village.js";
-import { AgendaWaiting } from "../../shared/agenda-access.js";
+import { AgendaWaiting, CatchupMapStatus } from "../../shared/agenda-access.js";
 import { messageFrom, request } from "../../shared/api.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { ErrorNotice } from "../../shared/ErrorNotice.js";
@@ -20,6 +20,12 @@ const styles = `
     display:flex; flex-direction:column; align-items:flex-start; gap:.4rem;
     color:#f7e2b9; font:14px/1.4 system-ui,sans-serif; pointer-events:none;
   }
+  .villages-catchup-overlay[data-venue] { align-items:flex-end; }
+  .villages-catchup-overlay[data-mobile-venue] .villages-catchup-details {
+    position:absolute; inset-block-start:var(--catchup-details-top,3rem); inset-inline-end:0;
+    max-height:min(var(--catchup-details-height,24rem),calc(100% - var(--catchup-details-top,3rem)));
+
+  }
   .villages-catchup-overlay button {
     min-height:44px; padding:.35rem .75rem; border:1px solid #b48b9c; border-radius:.55rem;
     background:#44344a; color:inherit; font:inherit; cursor:pointer;
@@ -33,13 +39,14 @@ const styles = `
   .villages-catchup-chip > span { font-size:.75em; color:#d6c7af; }
   .villages-catchup-details {
     pointer-events:auto; box-sizing:border-box; display:grid; align-content:start; gap:.75rem;
-    width:min(22rem,100%); min-height:0; max-height:24rem; overflow:auto; overscroll-behavior:contain;
+    width:min(22rem,100%); min-height:0; max-height:min(24rem,100%); overflow:auto; overscroll-behavior:contain;
     padding:.85rem; border:1px solid #b48b9c; border-radius:.7rem; background:#35283f;
     box-shadow:0 .6rem 1.6rem #0006; overflow-wrap:anywhere;
   }
   .villages-catchup-tasks { display:grid; gap:.6rem; list-style:none; margin:0; padding:0; }
   .villages-catchup-tasks li { display:grid; gap:.3rem; }
-  .villages-catchup-details p { margin:0; }
+  .villages-catchup-details p,.villages-catchup-details h2 { margin:0; }
+  .villages-catchup-details h2 { font:700 1em/1.4 system-ui,sans-serif; }
   .villages-catchup-details [role=alert] { color:#ffcecb; }
   .villages-catchup-details [role=alert] + button { margin-top:.3rem; }
   .villages-catchup-details small { color:#ded0bc; }
@@ -47,9 +54,18 @@ const styles = `
   .villages-catchup-details > button { justify-self:start; }
 `;
 
-function positionOverlay(overlay: HTMLDivElement) {
+function positionOverlay(overlay: HTMLDivElement, venue: boolean, mobile: boolean) {
   const frame = overlay.parentElement!;
   const desk = frame.querySelector<HTMLElement>(`.${ELEMENT_TAG}-desk-workspace:not([data-desk="none"])`);
+  const venueProfile = venue
+    ? [...frame.querySelectorAll<HTMLElement>(`.${ELEMENT_TAG}-venue-profile`)].find((profile) =>
+        profile.checkVisibility(),
+      )
+    : null;
+  const venueNavigation = venueProfile?.querySelector<HTMLElement>(`.${ELEMENT_TAG}-venue-navigation`);
+  const venueSections = venueProfile?.querySelector<HTMLElement>(`.${ELEMENT_TAG}-venue-sections`);
+  const venueHeader = venueProfile?.querySelector<HTMLElement>(`.${ELEMENT_TAG}-workspace-venue-header`);
+  const artwork = venueProfile?.querySelector<HTMLElement>(`.${ELEMENT_TAG}-venue-photo`);
   const stage = desk?.querySelector<HTMLElement>(`.${ELEMENT_TAG}-desk-stage`);
   const deskHeader = desk?.querySelector<HTMLElement>(`.${ELEMENT_TAG}-desk-header`);
   const selectors = desk
@@ -62,16 +78,43 @@ function positionOverlay(overlay: HTMLDivElement) {
     const desktopDesk = stageLeft > bounds.left;
     const innerLeft = Math.max(0, stageLeft - bounds.left);
     const chrome = desktopDesk ? headers : [deskHeader, ...headers];
-    const top = Math.max(
+    const chromeBottom = Math.max(
       0,
       ...chrome.flatMap((node) => (node?.checkVisibility() ? [node.getBoundingClientRect().bottom - bounds.top] : [])),
     );
+    const top =
+      venue && mobile && venueNavigation?.checkVisibility()
+        ? Math.max(0, venueNavigation.getBoundingClientRect().top - bounds.top - 4)
+        : chromeBottom;
     overlay.style.insetBlockStart = `calc(${top}px + .5rem)`;
+    if (venue && mobile) {
+      const artworkBox =
+        artwork?.checkVisibility() && venueProfile?.querySelector(`.${ELEMENT_TAG}-workspace-about`)
+          ? artwork.getBoundingClientRect()
+          : null;
+      const anchor = overlay.getBoundingClientRect().top;
+      const contentTop = artworkBox?.top ?? (venueSections ?? venueHeader)?.getBoundingClientRect().bottom ?? anchor;
+      overlay.style.setProperty("--catchup-details-top", Math.max(50, contentTop - anchor + 4) + "px");
+      if (artworkBox) overlay.style.setProperty("--catchup-details-height", Math.max(0, artworkBox.height - 8) + "px");
+      else overlay.style.removeProperty("--catchup-details-height");
+    }
     overlay.style.insetInlineStart = `calc(${innerLeft}px + .75rem)`;
   };
   place();
   const observer = new ResizeObserver(place);
-  for (const node of [frame, stage, deskHeader, ...headers]) if (node) observer.observe(node);
+  for (const node of [
+    frame,
+    stage,
+    deskHeader,
+    venueProfile,
+    venueNavigation,
+    venueHeader,
+    venueSections,
+    artwork,
+    ...headers,
+  ]) {
+    if (node) observer.observe(node);
+  }
   return () => observer.disconnect();
 }
 
@@ -81,6 +124,9 @@ export function ReturnCatchup({
   pendingOnSnapshot,
   onSettled,
   destination,
+  compactMap,
+  venue,
+  mobile,
   children,
 }: {
   enabled: boolean;
@@ -88,6 +134,9 @@ export function ReturnCatchup({
   pendingOnSnapshot: boolean;
   onSettled: () => Promise<void>;
   destination: string;
+  compactMap: boolean;
+  venue: boolean;
+  mobile: boolean;
   children: ReactNode;
 }) {
   const [batch, setBatch] = useState<ReturnCatchupView | null>(null);
@@ -173,8 +222,8 @@ export function ReturnCatchup({
   const visible = enabled && !!label;
 
   useLayoutEffect(() => {
-    if (visible && overlay.current) return positionOverlay(overlay.current);
-  }, [visible, destination]);
+    if (visible && !compactMap && overlay.current) return positionOverlay(overlay.current, venue, mobile);
+  }, [visible, destination, compactMap, venue, mobile]);
 
   useEffect(() => {
     if (!visible) setExpanded(false);
@@ -239,10 +288,14 @@ export function ReturnCatchup({
 
   return (
     <AgendaWaiting value={playBlocked}>
-      {children}
-      {visible ? (
+      <CatchupMapStatus value={compactMap && visible ? { label, open: () => setExpanded(true) } : null}>
+        {children}
+      </CatchupMapStatus>
+      {visible && !compactMap ? (
         <div
           className="villages-catchup-overlay"
+          data-venue={venue || undefined}
+          data-mobile-venue={(venue && mobile) || undefined}
           ref={overlay}
           onKeyDown={(event) => {
             if (!expanded || event.key !== "Escape") return;
@@ -266,6 +319,7 @@ export function ReturnCatchup({
           </button>
           {expanded ? (
             <section id={detailsId} className="villages-catchup-details" aria-label={label}>
+              <h2>While you were away</h2>
               {unavailable ? (
                 <ErrorNotice action="catchup" message={unavailable} />
               ) : checkProblem ? (
@@ -278,13 +332,12 @@ export function ReturnCatchup({
                     ) : null}
                     {batch ? (
                       <li>
-                        <strong>Reviewing the absence</strong>
                         {batch.total > 0 ? (
                           <>
                             <small>
                               {batch.completed} of {batch.total} complete
                             </small>
-                            <progress aria-label="Absence review" value={batch.completed} max={batch.total} />
+                            <progress aria-label="Catch-up progress" value={batch.completed} max={batch.total} />
                           </>
                         ) : null}
                         {batch.status === "failed" ? (
@@ -308,7 +361,9 @@ export function ReturnCatchup({
                           <p role="status">Looking for a matching checkpoint…</p>
                         ) : batch.activity ? (
                           <p>{reviewActivities[batch.activity]}</p>
-                        ) : null}
+                        ) : (
+                          <p>Checking what changed in the Village</p>
+                        )}
                       </li>
                     ) : null}
                     {agenda || waiting ? (
@@ -328,7 +383,7 @@ export function ReturnCatchup({
                           </small>
                         ) : null}
                         {batch && waiting && !agenda?.working && !agenda?.failure ? (
-                          <p>Waiting for the absence review</p>
+                          <p>Waiting for Village catch-up to finish</p>
                         ) : null}
                         {agenda?.failure ? (
                           <ErrorNotice

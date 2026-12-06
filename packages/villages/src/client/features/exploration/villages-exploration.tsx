@@ -1,6 +1,7 @@
+import { CatchupMapStatus } from "../../shared/agenda-access.js";
 import { VillageIcon } from "../../shared/VillageIcon.js";
 import type { MobileMapBox, MobileMapSize } from "./villages-mobile-map";
-import { type CSSProperties, type DOMAttributes, type ReactNode, useLayoutEffect } from "react";
+import { type CSSProperties, type DOMAttributes, type ReactNode, useContext, useLayoutEffect } from "react";
 
 const P = "marinara-capability-villages";
 
@@ -108,6 +109,8 @@ export function ExplorationNavigation({
   disabled: boolean;
   onChoose: (tab: ExplorationTab, button: HTMLButtonElement) => void;
 }) {
+  const catchup = useContext(CatchupMapStatus);
+  const moreStatus = compact && active === "map" ? catchup : null;
   return (
     <nav className={P + "-explore-nav"} data-compact={compact || undefined} aria-label="Village exploration">
       {EXPLORATION_DESTINATIONS.map((tab) => (
@@ -117,10 +120,19 @@ export function ExplorationNavigation({
           disabled={disabled}
           data-explore-tab={tab}
           aria-pressed={active === tab}
-          onClick={(event) => onChoose(tab, event.currentTarget)}
+          aria-description={tab === "more" && moreStatus ? moreStatus.label : undefined}
+          onClick={(event) => {
+            if (tab === "more") moreStatus?.open();
+            onChoose(tab, event.currentTarget);
+          }}
         >
           {tab === "more" ? <VillageIcon name="settings" /> : <MapIcon name={tab} />}
           <span>{tab === "places" ? "Locations" : tab[0].toUpperCase() + tab.slice(1)}</span>
+          {tab === "more" && moreStatus ? (
+            <span className={P + "-catchup-dot"} aria-hidden="true">
+              !
+            </span>
+          ) : null}
         </button>
       ))}
     </nav>
