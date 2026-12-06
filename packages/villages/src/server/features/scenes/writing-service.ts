@@ -710,9 +710,6 @@ export function createSceneWriting({
           (mode === "greet"
             ? "This is a new visit. Begin with what the player observes on arrival. Previous exchanges are history. "
             : "Waiting or calling for someone can end with just what the player observes. ") +
-          (npcIntroduction
-            ? "Before giving anyone words or gestures, introduce their visible arrival using the supplied arrival form. "
-            : "") +
           "Historical speakers cannot answer from elsewhere. "
         : "");
     const openOffers = context.parts.flatMap(({ openOffer, block }) =>
@@ -828,7 +825,9 @@ export function createSceneWriting({
           ? "For a listed player visit attach its numeric choice to the resident’s inviting words or visible gesture. Conditions stay ordinary conversation until met."
           : "",
         npcIntroduction
-          ? 'An identifiable new local person needs an observed admission before acting or speaking. On their arrival use choice:"npc.admit", terms:{localKey:"new:baker",name,label,characterization}, or the supplied existing candidate. Use that key as who afterward. Mentioning someone elsewhere does not admit them.'
+          ? 'On a supporting character’s visible arrival use choice:"npc.admit". For a new person give terms:{localKey:"new:baker",name,label,characterization} and use that key as who afterward. ' +
+            (context.npcCandidates.length ? "For a listed NPC use terms:{existingId:their supplied ID}. " : "") +
+            "Villagers and Visitors belong to the scheduled cast. Calling for one outside earshot can go unanswered."
           : "",
         followingBySpeaker.size &&
         (movementOptions.playerTrespassZoneIds.length ||

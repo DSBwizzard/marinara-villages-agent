@@ -487,8 +487,6 @@ export function narrationContinuityContext(
             id: npc.id,
             profile: npcProfile(npc),
             ...(met !== undefined ? { metByPlayer: met } : {}),
-            presence:
-              'On their visible arrival use choice:"npc.admit", terms:{existingId:the supplied ID}. They can act, speak and hear from this beat onward.',
           },
         }),
         evidenceId: "npc-candidate:" + npc.id,

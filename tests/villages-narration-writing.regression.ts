@@ -347,6 +347,32 @@ await runCase("narration-writing/wait-for-absent-villager", async () => {
   assert.deepEqual(f.scene.activeIds, []);
   assert.equal(f.state.episodes.records.length, 0);
 
+  f.nextOperation("duplicate-villager");
+  f.respondWith(
+    writer(
+      {
+        parts: [
+          {
+            visible: "A woman steps into the doorway.",
+            choice: "npc.admit",
+            terms: {
+              localKey: "new:shopkeeper",
+              name: "Mara",
+              label: "Shopkeeper",
+              characterization: "Keeps the shop.",
+            },
+          },
+        ],
+      },
+      says("new:shopkeeper", "Come through."),
+    ),
+  );
+  const duplicate = await f.writing.generate(f.scene, input, "chat");
+  const before = memoryHash(f.state);
+  const held = acceptNarration(f.state, duplicate, "duplicate-villager", duplicate.readset.capturedAt);
+  assert(held.held && !held.episode);
+  assert.equal(memoryHash(f.state), before, "A duplicate cannot add a person, a Memory, an invitation, or an Episode.");
+
   f.nextOperation("still-waiting");
   f.respondWith(writer(visible("The light slips lower across the step.")));
   const publication = await f.writing.generate(f.scene, input, "chat");
@@ -364,7 +390,7 @@ await runCase("narration-writing/wait-for-absent-villager", async () => {
     .map(({ content }) => content)
     .join("\n");
   assert(!prompt.includes("[return " + f.id + "]") && !prompt.includes("[return supplied-id]"));
-  assert.equal(f.calls.purchases, 2, "one call per deliberate Send");
+  assert.equal(f.calls.purchases, 3, "one call per deliberate Send");
 });
 
 await runCase("narration-writing/new-encounter", async () => {
@@ -713,7 +739,8 @@ await runCase("narration-writing/departed-speaker", async () => {
   const reminder = opening.fitted.messages.at(-1)!.content;
   assert(reminder.includes(emptyCast));
   assert(reminder.includes("This is a new visit"));
-  assert(reminder.includes("visible arrival using the supplied arrival form"));
+  assert(!reminder.includes("Before giving anyone words or gestures"));
+  assert(f.messages().some(({ content }) => content.includes("Calling for one outside earshot can go unanswered.")));
   assert(
     decodeTaggedSceneReply("Narration: A cart rolls by.\nMara: 'Shall we finish our old bargain?'", opening.readset)
       .issue,
