@@ -928,6 +928,32 @@ function coercePlanningUsage(value: unknown): VillageState["planningUsage"] {
     throw new Error("Invalid saved planning allowance.");
   return { dateKey: usage.dateKey, count: usage.count };
 }
+function hasRetiredEntries(record: Record<string, unknown>, key: "projects" | "pendingDecisions"): boolean {
+  const entries = record[key];
+  return Object.hasOwn(record, key) && (!Array.isArray(entries) || entries.length !== 0);
+}
+
+function hasIncompatibleProjects(record: Record<string, unknown>): boolean {
+  if (!Object.hasOwn(record, "projects")) return false;
+  return (
+    hasRetiredEntries(record, "projects") ||
+    (Array.isArray(record.venues) && record.venues.some((venue) => asRecord(venue).constructionStatus === "worksite"))
+  );
+}
+
+export function assertSupportedVillageFormat(raw: Record<string, unknown>): void {
+  if (
+    raw.version !== 20 ||
+    hasIncompatibleProjects(raw) ||
+    (Object.hasOwn(raw, "projects") && (hasRetiredEntries(raw, "pendingDecisions") || raw.backgroundPace === "off"))
+  )
+    throw new VillagesRequestError(
+      500,
+      "Unsupported Village format. Start a fresh Village.",
+      "VILLAGE_FORMAT_UNSUPPORTED",
+    );
+}
+
 export function decodeReturnCatchup(
   value: unknown,
   holdDamagedDeparture = false,
@@ -957,6 +983,8 @@ export function decodeReturnCatchup(
       if (
         typeof capture.at !== "string" ||
         !Number.isFinite(Date.parse(capture.at)) ||
+        // Preserve the empty list in historical captures so saved work keeps its comparison identity.
+        hasIncompatibleProjects(world) ||
         Object.keys(capture).some(
           (key) => !["at", "continuityRevision", "episodeRevision", "evidence", "world"].includes(key),
         ) ||
@@ -983,6 +1011,7 @@ export function decodeReturnCatchup(
               "villagers",
               "venues",
               "residences",
+              "projects",
               "residentPlans",
               "worldPlaces",
               "opening",
@@ -1270,17 +1299,13 @@ export function coerceVillageState(
   { applySpriteDefaults = true, preserveCapturedAgenda = false, holdDamagedDeparture = false } = {},
 ): VillageState {
   const raw = asRecord(value);
-  if (value != null && (raw.version !== 20 || Object.hasOwn(raw, "projects")))
-    throw new VillagesRequestError(
-      500,
-      "Unsupported Village format. Start a fresh Village.",
-      "VILLAGE_FORMAT_UNSUPPORTED",
-    );
-  if (value != null)
+  if (value != null) {
+    assertSupportedVillageFormat(raw);
     memoryRequire(
       raw.continuity && raw.episodes && raw.startingHistory && raw.mailbox && raw.residentPlans,
       "current Village continuity data is missing",
     );
+  }
   const fallback = defaultVillageState();
   const venues = coerceVenues(raw.venues);
   const villagers = Array.isArray(raw.villagers)
