@@ -312,16 +312,20 @@ async function checkNarrationAndSpeech(separate: boolean) {
       finishReason: "stop",
       content: JSON.stringify({
         beats: [
-          { visible: opening },
-          { private: separate ? "\n\n" + impression : impression },
-          { who: "mara", visible: action },
-          { who: "mara", words: speech },
-          { visible: ambient },
+          { parts: [{ visible: opening }] },
+          { parts: [{ private: separate ? "\n\n" + impression : impression }] },
+          { who: "mara", parts: [{ visible: action }] },
+          { who: "mara", parts: [{ words: speech }] },
+          { parts: [{ visible: ambient }] },
           {
             who: "mara",
-            words: whisper,
-            whisper: "player",
-            keep: { for: ["mara"], class: "information", source: [{ segment: 2, perceive: { kind: "seen" } }] },
+            parts: [
+              {
+                words: whisper,
+                whisper: "player",
+                keep: { for: ["mara"], class: "information", source: [{ segment: 2, perceive: { kind: "seen" } }] },
+              },
+            ],
           },
         ],
       }),
@@ -510,11 +514,10 @@ await runCase("packaged-scene/lasting-room", async () => {
           beats: [
             {
               who: "mara",
-              words: "Blue mugs chip easily.",
-              keep: { for: ["mara"], class: "information" },
+              parts: [{ words: "Blue mugs chip easily.", keep: { for: ["mara"], class: "information" } }],
             },
-            { room: physical, inscription: words },
-            { room: "A yellow ribbon hangs from the latch." },
+            { parts: [{ room: physical, inscription: words }] },
+            { parts: [{ room: "A yellow ribbon hangs from the latch." }] },
           ],
         }),
         finishReason: "stop",
@@ -739,7 +742,7 @@ await runCase("packaged-scene/lasting-room", async () => {
       assert(!prompt.includes(words), "seeing the slip must not reveal what it says");
       return {
         content: JSON.stringify({
-          beats: [{ who: "mara", visible: "Mara unfolds the slip and reads it.", read: roomId }],
+          beats: [{ who: "mara", parts: [{ visible: "Mara unfolds the slip and reads it.", read: roomId }] }],
         }),
         finishReason: "stop",
       };
@@ -770,7 +773,7 @@ await runCase("packaged-scene/lasting-room", async () => {
       calls++;
       return {
         content: JSON.stringify({
-          beats: [{ who: "player", visible: "You open the slip and read it.", read: roomId }],
+          beats: [{ who: "player", parts: [{ visible: "You open the slip and read it.", read: roomId }] }],
         }),
         finishReason: "stop",
       };
@@ -818,7 +821,7 @@ await runCase("packaged-scene/lasting-room", async () => {
       calls++;
       return {
         content: JSON.stringify({
-          beats: [{ room: "The bench is bare again.", replace: roomId, remove: true }],
+          beats: [{ parts: [{ room: "The bench is bare again.", replace: roomId, remove: true }] }],
         }),
         finishReason: "stop",
       };
@@ -850,8 +853,8 @@ await runCase("packaged-scene/lasting-room", async () => {
       return {
         content: JSON.stringify({
           beats: [
-            { room: "The heat leaves only ash.", replace: roomId, remove: true },
-            { who: "mara", visible: "Mara reads the vanished scrap.", read: roomId },
+            { parts: [{ room: "The heat leaves only ash.", replace: roomId, remove: true }] },
+            { who: "mara", parts: [{ visible: "Mara reads the vanished scrap.", read: roomId }] },
           ],
         }),
         finishReason: "stop",
@@ -863,7 +866,7 @@ await runCase("packaged-scene/lasting-room", async () => {
     assert.equal(calls, 5);
     host.model.chatComplete = async () => ({
       content: JSON.stringify({
-        beats: [{ room: "A sealed letter rests on the counter.", inscription: "an invented password" }],
+        beats: [{ parts: [{ room: "A sealed letter rests on the counter.", inscription: "an invented password" }] }],
       }),
       finishReason: "stop",
     });
@@ -879,10 +882,10 @@ await runCase("packaged-scene/lasting-room", async () => {
       second.model.chatComplete = async () => ({
         content: JSON.stringify({
           beats: [
-            { room: scratch },
-            { room: "A tiny folded card sits in the coin tray.", hidden: true, inscription: duplicate },
-            { who: "mara", words: duplicate },
-            { visible: "The empty cup rattles briefly against the wall." },
+            { parts: [{ room: scratch }] },
+            { parts: [{ room: "A tiny folded card sits in the coin tray.", hidden: true, inscription: duplicate }] },
+            { who: "mara", parts: [{ words: duplicate }] },
+            { parts: [{ visible: "The empty cup rattles briefly against the wall." }] },
           ],
         }),
         finishReason: "stop",
@@ -937,7 +940,7 @@ await runCase("packaged-scene/first-contact", async () => {
     const reminder = messages.at(-1)!.content;
     if (calls === 1)
       return {
-        content: JSON.stringify({ beats: [{ who: "mara", words: "I will." }] }),
+        content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "I will." }] }] }),
         finishReason: "stop",
       };
     if (calls === 3) {
@@ -946,17 +949,21 @@ await runCase("packaged-scene/first-contact", async () => {
       const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
       const seller = Object.values(world.worldPlaces.npcs).find((npc) => npc.name === "Emil")!;
       assert(reminder.includes("{spoken:N} cites the player’s utterance"));
-      assert(messages.some(({ content }) => content.includes("attached part as the source")));
+      assert(messages.some(({ content }) => content.includes("attached part supplies its evidence")));
       const desire = { owner: seller.id, for: [seller.id], class: "desire" };
       return {
         content: JSON.stringify({
           beats: [
             {
               who: seller.id,
-              words: preference,
-              keep: [
-                { ...desire, text: preference },
-                { ...desire, text: inventedPreference, source: [{ spoken: 1 }] },
+              parts: [
+                {
+                  words: preference,
+                  keep: [
+                    { ...desire, text: preference },
+                    { ...desire, text: inventedPreference, source: [{ spoken: 1 }] },
+                  ],
+                },
               ],
             },
           ],
@@ -970,21 +977,29 @@ await runCase("packaged-scene/first-contact", async () => {
       content: JSON.stringify({
         beats: [
           {
-            visible: "The greens seller looks up from his crates.",
-            choice: "npc.admit",
-            terms: {
-              localKey: "new:seller",
-              name: "Emil",
-              label: "Vendor",
-              characterization: "A greens seller.",
-              firstContact: { input: "the fellow weighing greens" },
-            },
+            parts: [
+              {
+                visible: "The greens seller looks up from his crates.",
+                choice: "npc.admit",
+                terms: {
+                  localKey: "new:seller",
+                  name: "Emil",
+                  label: "Vendor",
+                  characterization: "A greens seller.",
+                  firstContact: { input: "the fellow weighing greens" },
+                },
+              },
+            ],
           },
-          { who: "new:seller", words: "The courier went east." },
+          { who: "new:seller", parts: [{ words: "The courier went east." }] },
           {
             who: "new:seller",
-            visible: "He points to a small bunch.",
-            keep: { class: "information", for: ["npc:new:seller"], source: [{ spoken: 2 }] },
+            parts: [
+              {
+                visible: "He points to a small bunch.",
+                keep: { class: "information", for: ["npc:new:seller"], source: [{ spoken: 2 }] },
+              },
+            ],
           },
         ],
       }),

@@ -67,7 +67,6 @@ type Part = {
   sharedLoreWords?: string[];
   plainRecall?: true;
   readOnly?: true;
-  openOffer?: true;
 };
 
 function sharedLoreWords(
@@ -627,8 +626,6 @@ export function narrationContinuityContext(
           (part.provenance[key] ??= []).push(continuitySourceUnit(source));
           const informal = view.offer?.state === "offered" && !row.offer;
           const appointment = row.offer && recalledAppointment(state, view, local);
-          if (row.offer?.state === "offered" && !row.closed && !appointment && !requiredOfferHolders.has(row.id))
-            part.openOffer = true;
           if (!informal)
             part.targets.push({
               id: view.id,

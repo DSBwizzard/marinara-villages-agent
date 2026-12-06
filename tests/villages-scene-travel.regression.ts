@@ -1,3 +1,4 @@
+import { fixtureBeats } from "./helpers/scene-beats.fixture.mjs";
 // Test cases: scene-travel/prepared-place, scene-travel/unprepared-place, scene-travel/invitation, scene-travel/revoked, scene-travel/restore, scene-travel/prose-only, scene-travel/group-visit, scene-travel/overheard, scene-travel/boundary, scene-travel/open-park-boundary, scene-travel/trespass, scene-travel/crossing-rejected, scene-travel/departure-rejected, scene-travel/resident-crossing, scene-travel/resident-departure, scene-travel/follow-after-move, scene-travel/local-permission, scene-travel/doorway-after-hours, scene-travel/mixed-speech-actions, scene-travel/declined-room, scene-travel/permission-across-doorway, scene-travel/adjacent-arrival, scene-travel/reading-steps, scene-travel/multiple-invitations
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { sceneChatDraft, fixtureCrossing, crossingRows } from "./helpers/tagged-scene.fixture.js";
@@ -36,8 +37,7 @@ function companyOptions(prompt: string): Record<string, [number, string][]> {
   assert(data, "The fitted Scene supplies available company decisions");
   return JSON.parse(data[1]!);
 }
-const writer = (...beats: { who?: string; parts: object[] }[]) =>
-  JSON.stringify({ beats: beats.flatMap(({ who, parts }) => parts.map((part) => ({ who, ...part }))) });
+const writer = (...beats: { who?: string; parts: object[] }[]) => JSON.stringify({ beats });
 const mara = (...parts: object[]) => ({ who: "mara", parts });
 
 const localCrossings = {
@@ -356,7 +356,7 @@ for (const scenario of [
           content:
             scenario === "crossing-rejected"
               ? JSON.stringify({
-                  beats: [{ who: "player", visible: "You step out of the Mill.", choice: "cross 99999" }],
+                  beats: [{ who: "player", parts: [{ visible: "You step out of the Mill.", choice: "cross 99999" }] }],
                 })
               : JSON.stringify({
                   segments: [{ kind: "narration", id: "door", text: "You step out of the Mill." }],
@@ -1582,13 +1582,13 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       const replyShape = JSON.parse(example);
       assert.deepEqual(Object.keys(replyShape), ["beats"]);
       assert(
-        replyShape.beats.some(
-          (entry: { choice?: string; visible?: string }) => entry.choice === "cross N" && entry.visible,
-        ),
+        replyShape.beats
+          .flatMap((beat: { parts: object[] }) => beat.parts)
+          .some((entry: { choice?: string; visible?: string }) => entry.choice === "cross N" && entry.visible),
       );
       const crossing = { visible: arrival, choice: selected };
       if (scenario === "truncated-after-crossing" || scenario === "extra-root-choice") {
-        const content = JSON.stringify({ beats: [crossing], choice: selected, terms: { actor: "mara" } });
+        const content = JSON.stringify({ beats: fixtureBeats([crossing]), choice: selected, terms: { actor: "mara" } });
         return scenario === "extra-root-choice"
           ? { content, finishReason: "stop" }
           : { content: content.slice(0, -4), finishReason: "length" };
@@ -1607,14 +1607,14 @@ await runCase("scene-travel/adjacent-arrival", async () => {
           content: JSON.stringify({
             beats:
               scenario === "return-first"
-                ? [exit]
-                : [
+                ? fixtureBeats([exit])
+                : fixtureBeats([
                     crossing,
                     { who: "mara", visible: handoff },
                     { who: "mara", words: "For your eyes only." },
                     exit,
                     { view: "scene", visible: later },
-                  ],
+                  ]),
           }),
           finishReason: "stop",
         };
@@ -1629,7 +1629,7 @@ await runCase("scene-travel/adjacent-arrival", async () => {
               : scenario === "spoken-crossing"
                 ? [{ words: arrival, choice: selected }]
                 : undefined;
-      if (invalid) return { content: JSON.stringify({ beats: invalid }), finishReason: "stop" };
+      if (invalid) return { content: JSON.stringify({ beats: fixtureBeats(invalid) }), finishReason: "stop" };
       if (scenario === "unknown-wrapper")
         return {
           content: "[MOVE] " + JSON.stringify({ type: "move", who: "mara", to: "back-room", line: arrival }),
@@ -1639,11 +1639,11 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         return { content: writer(mara({ words: "Give me a moment." }, { visible: arrival })), finishReason: "stop" };
       return {
         content: JSON.stringify({
-          beats: [
+          beats: fixtureBeats([
             ...(established ? [] : [{ who: "mara", words: "Give me a moment." }]),
             crossing,
             { who: "mara", words: "Is the weather holding?" },
-          ],
+          ]),
         }),
         finishReason: "stop",
       };
@@ -1694,7 +1694,7 @@ await runCase("scene-travel/adjacent-arrival", async () => {
             { actor: "mara", couldSeePlayerBefore: true, couldSeePlayerAfter: false },
           ]);
           return {
-            content: JSON.stringify({ beats: [{ who: "mara", words: "Take your time." }] }),
+            content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Take your time." }] }] }),
             finishReason: "stop",
           };
         };

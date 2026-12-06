@@ -1,3 +1,4 @@
+import { fixtureBeats } from "./helpers/scene-beats.fixture.mjs";
 import assert from "node:assert/strict";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.ts";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.ts";
@@ -18,7 +19,7 @@ const scene = (...items) => {
       (part.keep ??= []).push(item.keep);
     } else beats.push(item);
   }
-  return JSON.stringify({ beats });
+  return JSON.stringify({ beats: fixtureBeats(beats) });
 };
 const spoken = says("mara", "The kettle is blue.");
 const action = seen("You set the kettle on the bench.", "player");
@@ -269,7 +270,7 @@ await runCase("optional-updates/room-fact", async () => {
     ({ versions }) =>
       assert.deepEqual(
         versions.map((v) => v.text),
-        ["The kettle whistles."],
+        [],
       ),
     (prompt) => {
       assert.ok(!prompt.includes("The window is boarded shut."));

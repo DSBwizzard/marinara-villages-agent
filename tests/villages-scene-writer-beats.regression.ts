@@ -32,9 +32,7 @@ async function send(
     prompt = messages.map((m) => m.content).join("\n");
     return {
       content: JSON.stringify({
-        beats: (typeof beats === "function" ? beats(prompt) : beats).flatMap(({ who, parts }) =>
-          parts.map((p) => ({ who, ...p })),
-        ),
+        beats: typeof beats === "function" ? beats(prompt) : beats,
       }),
       finishReason: "stop",
     };
@@ -337,7 +335,7 @@ try {
       choice: "access.decide",
       terms: { venue: "mill", zone: "common", decision: { outcome: "standing", visitor: "player" } },
     };
-    return { content: JSON.stringify({ beats: [{ who: "Mara", ...part }] }), finishReason: "stop" };
+    return { content: JSON.stringify({ beats: [{ who: "Mara", parts: [{ ...part }] }] }), finishReason: "stop" };
   };
   const current = await doorway.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
   assert.equal(current.statusCode, 200, current.body);

@@ -130,17 +130,21 @@ try {
         beats: [
           {
             who: "__professor_mari__",
-            words: "Juniper Crossing! A village with an entrance this inviting? The interface almost undersold you.",
-            cue: { expression: "playful", look: { target: "player" } },
+            parts: [
+              {
+                words:
+                  "Juniper Crossing! A village with an entrance this inviting? The interface almost undersold you.",
+                cue: { expression: "playful", look: { target: "player" } },
+              },
+            ],
           },
           {
             who: "__professor_mari__",
-            words: "I'm going to see what the bakers are doing to your economy.",
-            choice: "farewell",
+            parts: [{ words: "I'm going to see what the bakers are doing to your economy.", choice: "farewell" }],
           },
           {
             who: "__professor_mari__",
-            words: "I'll be around until tomorrow. Do try the unsupervised dialogue options.",
+            parts: [{ words: "I'll be around until tomorrow. Do try the unsupervised dialogue options." }],
           },
         ],
       }),
@@ -291,9 +295,12 @@ try {
     return {
       content: JSON.stringify({
         beats: [
-          { who: "__professor_mari__", visible: "Mari pauses by the gate." },
-          { who: "__professor_mari__", words: "A fresh hello." },
-          { who: "__professor_mari__", words: "A fresh farewell. I'll be here another day.", choice: "farewell" },
+          { who: "__professor_mari__", parts: [{ visible: "Mari pauses by the gate." }] },
+          { who: "__professor_mari__", parts: [{ words: "A fresh hello." }] },
+          {
+            who: "__professor_mari__",
+            parts: [{ words: "A fresh farewell. I'll be here another day.", choice: "farewell" }],
+          },
         ],
       }),
       finishReason: "stop",
@@ -423,8 +430,11 @@ for (const advanceDays of [0, 60]) {
       return {
         content: JSON.stringify({
           beats: [
-            { who: "__professor_mari__", words: "Juniper Crossing! Good to see the garden." },
-            { who: "__professor_mari__", words: "I'll be looking around for another day.", choice: "farewell" },
+            { who: "__professor_mari__", parts: [{ words: "Juniper Crossing! Good to see the garden." }] },
+            {
+              who: "__professor_mari__",
+              parts: [{ words: "I'll be looking around for another day.", choice: "farewell" }],
+            },
           ],
         }),
         finishReason: "stop",

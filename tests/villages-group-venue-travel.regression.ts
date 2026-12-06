@@ -1,3 +1,4 @@
+import { fixtureBeats } from "./helpers/scene-beats.fixture.mjs";
 // Test cases: group-venue-travel/player, group-venue-travel/residents, group-venue-travel/recovery, group-venue-travel/identity, group-venue-travel/bystander, group-venue-travel/blocked, group-venue-travel/blocked-header, group-venue-travel/resident-only, group-venue-travel/gesture, group-venue-travel/full, group-venue-travel/fills, group-venue-travel/trip-overflow, group-venue-travel/one-seat, group-venue-travel/declined-route, group-venue-travel/restricted-walk, group-venue-travel/restricted-walk-consent, group-venue-travel/flexible-break, group-venue-travel/doorway-agreement, group-venue-travel/doorway-gesture, group-venue-travel/restricted-walk-keyholder, group-venue-travel/restricted-walk-keyholder-consent
 import assert from "node:assert/strict";
 import { fixtureCrossing, sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
@@ -226,7 +227,7 @@ for (const scenario of [
       if (scenario === "full") {
         assert.equal(destination, undefined, "a full Entrance cannot be offered for company");
         return {
-          content: JSON.stringify({ beats: [{ who: "mara", words: "I can stay and talk awhile." }] }),
+          content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "I can stay and talk awhile." }] }] }),
           finishReason: "stop",
         };
       }
@@ -248,7 +249,7 @@ for (const scenario of [
                 { who: "mara", words: "I'll walk to the orchard with you.", choice: mara },
                 { visible: "Mara comes inside to join you.", choice: fixtureCrossing(format, "mara", "common") },
               ];
-        return { content: JSON.stringify({ beats }), finishReason: "stop" };
+        return { content: JSON.stringify({ beats: fixtureBeats(beats) }), finishReason: "stop" };
       }
       if (scenario.startsWith("restricted-walk")) {
         assert(
@@ -268,12 +269,16 @@ for (const scenario of [
           return {
             content: JSON.stringify({
               beats: [
-                { who: "mara", words: "I'll walk to the orchard with you.", choice: mara },
+                { who: "mara", parts: [{ words: "I'll walk to the orchard with you.", choice: mara }] },
                 {
                   who: "mara",
-                  words: risk ? help : "I'll come through the passage with you if they let you in.",
-                  choice: crossing[0],
-                  ...(risk && { terms: { trespass: true } }),
+                  parts: [
+                    {
+                      words: risk ? help : "I'll come through the passage with you if they let you in.",
+                      choice: crossing[0],
+                      ...(risk && { terms: { trespass: true } }),
+                    },
+                  ],
                 },
               ],
             }),
@@ -286,11 +291,15 @@ for (const scenario of [
             beats: [
               {
                 who: "mara",
-                words: risk
-                  ? "I'll slip through the passage with you and then we'll go to the orchard."
-                  : "I'll join you for the orchard.",
-                choice: risk ? menu.multiStop[menu.speakers.indexOf("mara")] : mara,
-                ...(risk && { terms: { trespass: true } }),
+                parts: [
+                  {
+                    words: risk
+                      ? "I'll slip through the passage with you and then we'll go to the orchard."
+                      : "I'll join you for the orchard.",
+                    choice: risk ? menu.multiStop[menu.speakers.indexOf("mara")] : mara,
+                    ...(risk && { terms: { trespass: true } }),
+                  },
+                ],
               },
             ],
           }),
@@ -321,8 +330,8 @@ for (const scenario of [
         return {
           content: JSON.stringify({
             beats: [
-              { who: "mara", words: "I'll pick apples with you.", choice: mara },
-              { who: "leo", words: "I'll come along too.", choice: leo },
+              { who: "mara", parts: [{ words: "I'll pick apples with you.", choice: mara }] },
+              { who: "leo", parts: [{ words: "I'll come along too.", choice: leo }] },
             ],
           }),
           finishReason: "stop",
@@ -340,7 +349,7 @@ for (const scenario of [
         });
       return {
         content: JSON.stringify({
-          beats:
+          beats: fixtureBeats(
             scenario === "blocked-header"
               ? [{ choice: mara }, { visible: "They disappear through the entrance together." }]
               : group === "player" && scenario !== "trip-overflow"
@@ -361,6 +370,7 @@ for (const scenario of [
                     { who: "leo", words: "I'll bring my basket, Mara.", choice: "trip " + (leo ?? mara) },
                     { visible: "They disappear through the entrance together." },
                   ],
+          ),
         }),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },

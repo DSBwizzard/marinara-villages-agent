@@ -667,7 +667,7 @@ for (const scenario of [
     if (scenario === "ordinary-id") {
       assert.doesNotMatch(JSON.stringify(messages), /Automatic trespass encounter/);
       return {
-        content: JSON.stringify({ beats: [{ who: "mara", words: "Lovely weather." }] }),
+        content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Lovely weather." }] }] }),
         finishReason: "stop",
       };
     }
@@ -692,34 +692,34 @@ for (const scenario of [
       const parts =
         scenario === "other-zone-ban" ? [ban] : [{ words: "I see you there.", choice: "encounter response" }, ban];
       return {
-        content: JSON.stringify({ beats: parts.map((part) => ({ who: "mara", ...part })) }),
+        content: JSON.stringify({ beats: [{ who: "mara", parts }] }),
         finishReason: "stop",
       };
     }
     if (scenario === "unattributed")
       return {
         content: JSON.stringify({
-          beats: [{ visible: "A spoke clicks against the frame.", choice: "encounter response" }],
+          beats: [{ parts: [{ visible: "A spoke clicks against the frame.", choice: "encounter response" }] }],
         }),
         finishReason: "stop",
       };
     if (scenario === "gesture")
       return {
         content: JSON.stringify({
-          beats: [{ who: "mara", visible: "Mara raises an eyebrow.", choice: "encounter response" }],
+          beats: [{ who: "mara", parts: [{ visible: "Mara raises an eyebrow.", choice: "encounter response" }] }],
         }),
         finishReason: "stop",
       };
     if (scenario === "failure") throw Error("Synthetic uncertain provider response");
     if (scenario === "unaddressed")
       return {
-        content: JSON.stringify({ beats: [{ who: "mara", words: "The afternoon went quickly." }] }),
+        content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "The afternoon went quickly." }] }] }),
         finishReason: "stop",
       };
     if (scenario === "quiet" || scenario.startsWith("recover-"))
       return {
         content: JSON.stringify({
-          beats: [{ visible: "The wheel keeps turning behind the screen.", choice: "encounter quiet" }],
+          beats: [{ parts: [{ visible: "The wheel keeps turning behind the screen.", choice: "encounter quiet" }] }],
         }),
         finishReason: "stop",
       };
@@ -1010,7 +1010,12 @@ for (const select of [true, false]) {
     assert(follow, "This resident has an admitted action for that crossing");
     return {
       content: JSON.stringify({
-        beats: [{ who: "mara", choice: follow[0], words: "I'll cross into the Common without permission with you." }],
+        beats: [
+          {
+            who: "mara",
+            parts: [{ choice: follow[0], words: "I'll cross into the Common without permission with you." }],
+          },
+        ],
       }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
@@ -1142,13 +1147,17 @@ for (const scenario of ["ordinary", "sneaking", "staying", "escorted"]) {
         beats: [
           {
             who: "mara",
-            ...(scenario === "sneaking"
-              ? {
-                  words: "I'll sneak around this place with you for this outing.",
-                  choice: "move.decide",
-                  terms: { agrees: true, trespass: true },
-                }
-              : { choice: follow[0], words: "I'll come with you." }),
+            parts: [
+              {
+                ...(scenario === "sneaking"
+                  ? {
+                      words: "I'll sneak around this place with you for this outing.",
+                      choice: "move.decide",
+                      terms: { agrees: true, trespass: true },
+                    }
+                  : { choice: follow[0], words: "I'll come with you." }),
+              },
+            ],
           },
         ],
       }),

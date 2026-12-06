@@ -1,3 +1,4 @@
+import { fixtureBeats } from "./helpers/scene-beats.fixture.mjs";
 // Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory, weekly-agenda/founding-replies, weekly-agenda/no-bookable-window
 import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
@@ -10,6 +11,7 @@ import { sceneDraftMessage, type ScenePartEnd } from "../packages/villages/src/s
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
+import { agendaVenues as archiveAgendaVenues } from "../packages/villages/src/server/domain/decoding/agenda-codec.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
 import { createWeeklyAgenda } from "../packages/villages/src/server/features/residents/weekly-agenda-service.js";
@@ -21,6 +23,7 @@ import {
   cancelAgendaAppointment,
   confirmAgendaAppointment,
   sceneAgendaContext,
+  sceneAgendaPlaces,
   agendaWeek,
   repairSceneAppointment,
   applySceneAppointment,
@@ -159,7 +162,7 @@ function fixture({ oldCompactCapture = false, composed = false } = {}) {
   return { world, resident, publish, scene };
 }
 
-const maraReply = (...parts: object[]) => JSON.stringify({ beats: parts.map((part) => ({ who: "mara", ...part })) });
+const maraReply = (...parts: object[]) => JSON.stringify({ beats: [{ who: "mara", parts }] });
 
 await runCase("weekly-agenda/coverage", () => {
   const { world, resident } = fixture();
@@ -1031,6 +1034,33 @@ await runCase("weekly-agenda/compact-context", () => {
   );
   assert(shared.agendaOptions.some((slot) => slot.actorId === other.characterId && slot.time.date === tomorrow));
   assert(shared.agendaOptions.every((slot) => slot.time.zoneId !== "store"));
+  const mill = world.venues[0]!;
+  const storage = {
+    ...structuredClone(mill.zones![1]!),
+    id: "store",
+    name: "Store",
+    seen: true,
+    kind: "restricted" as const,
+  };
+  storage.access = { ...storage.access!, mode: "permission-required", managerIds: ["mara"] };
+  mill.zones!.push(storage, { ...structuredClone(storage), id: "secret", seen: false });
+  const places = sceneAgendaPlaces(world, fixture().scene, ["mara"], [], when);
+  assert.deepEqual(places[0]!.zones.find((z) => z.id === "store")?.speakers, []);
+  assert(!places[0]!.zones.some((z) => z.id === "secret"));
+  const disclosed = sceneAgendaContext({ ...world, villagers: [restricted] }, cast, when, "mill", places);
+  assert(disclosed.agendaOptions.some((s) => s.time.zoneId === "store"));
+  const market = venueFixture({ id: "market", name: "Market", category: "public" });
+  const enlarged = {
+    ...world,
+    venues: [...world.venues, ...Array.from({ length: 12 }, (_, i) => ({ ...market, id: "market-" + i }))],
+  };
+  const wide = sceneAgendaPlaces(enlarged, fixture().scene, ["mara"], [], when);
+  const readsetVenues = wide.map((v) => ({
+    id: v.id,
+    zones: v.zones.filter((z) => z.speakers.includes("mara")).map((z) => z.id),
+  }));
+  assert(archiveAgendaVenues.safeParse(readsetVenues).success);
+  assert(readsetVenues.find((v) => v.id === "market-11")?.zones.includes("exterior"));
   assert(!JSON.stringify(agendaWeek(world, "mara", when, true)).includes("recentChanges"));
 
   const storedRest = { ...day[1]!, activity: "Settling down to sleep" };
@@ -1071,13 +1101,13 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       )?.[0];
       assert(Number.isSafeInteger(destination), "The fitted packet provides the actual visit destination");
       if (calls > 0) {
-        assert(packet.agendaOptions.some((slot: { time: { date: string } }) => slot.time.date === tomorrow));
+        assert(packet.agendaOptions.some((slot: unknown[]) => slot[3] === tomorrow));
         calls++;
         const valid = calls === 2 || calls === 5;
         const compact = { date: schedule.date, startMinute: schedule.startMinute, endMinute: schedule.endMinute };
         return {
           content: JSON.stringify({
-            beats: [
+            beats: fixtureBeats([
               {
                 who: "mara",
                 words: offer,
@@ -1121,16 +1151,15 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
                     },
                   ]
                 : []),
-            ],
+            ]),
           }),
           finishReason: "stop",
         };
       }
       calls++;
       const slot = packet.agendaOptions.find(
-        (entry: { number: number; activity: string; time: { date: string } }) =>
-          entry.activity === "Sort maps" && entry.time.date === "2026-11-10",
-      )?.number;
+        (entry: unknown[]) => entry[2] === "Sort maps" && entry[3] === "2026-11-10",
+      )?.[0];
       assert(Number.isSafeInteger(slot));
       return {
         content: maraReply(

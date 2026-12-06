@@ -308,6 +308,12 @@ export function acceptNarrationContinuity(
               ?.workOffers.find((o) => o.id === proposal.id);
             if (offer)
               discussions.push({ requestId: offer.id, termsKey: workTermsKey(proposal.venue, offer), lineId: line.id });
+          } else if (proposal?.kind === "appointment" && proposal.meeting) {
+            discussions.push({
+              requestId: proposal.id,
+              termsKey: memoryHash(proposal.meeting.termsVersionId),
+              lineId: line.id,
+            });
           } else if (proposal?.kind === "housing") {
             const move = readset.residence.requests.find(
               (m) => m.person === proposal.person && m.venue === proposal.venue,
@@ -322,7 +328,7 @@ export function acceptNarrationContinuity(
           segment.speakerId === proposal.actor &&
           !line.contactHidden &&
           line.heardBy?.includes("player") &&
-          currentSceneProposal(authority, readset, proposal)
+          currentSceneProposal(authority, readset, proposal, acceptedAt, String(answer))
         );
       });
     if (!valid)
@@ -715,7 +721,24 @@ export function acceptNarrationContinuity(
         !roomArray || Object.keys(note).every((field) => roomFactFields.has(field)),
         ACTOR_MEMORY_TARGETS_ROOM,
       );
+      memoryRequire(
+        readset.writerBeats !== 3 || !(roomArray || note.for === "room") || note.roomResult === true,
+        "A lasting Room change needs its own witnessed result.",
+      );
       let proposal = roomArray ? { ...note, for: "room" } : raw;
+      if (readset.writerBeats === 3 && (note.accept || note.closeOffer)) {
+        memoryRequire(
+          Array.isArray(proposalAnswers) &&
+            proposalAnswers
+              .map(asRecord)
+              .some(
+                (a) =>
+                  (a.answer === "counter" && note.id === "counter-" + a.beat) ||
+                  (["agree", "decline", "withdraw"].includes(String(a.answer)) && note.id === "decision-" + a.beat),
+              ),
+          "An offer decision must identify the current proposal.",
+        );
+      }
       if (Array.isArray(proposalAnswers) && Array.isArray(note.for)) {
         const answer = proposalAnswers.map(asRecord).find((row) => note.id === "decision-" + row.beat);
         if (answer && (note.accept || note.closeOffer)) {

@@ -26,7 +26,7 @@ export type NarrationReadset = {
     activity: string;
     time: import("../../../shared/contracts/agenda.js").AgendaTime;
   }[];
-  agendaVenues?: { id: string; zones: string[]; name?: string; zoneNames?: string[] }[];
+  agendaVenues?: import("zod").infer<typeof import("../decoding/agenda-codec.js").agendaVenues>;
   format: 1;
   setupAt: string;
   capturedAt: string;
@@ -59,7 +59,7 @@ export type NarrationReadset = {
   orderedSceneBeats?: true | 2;
   actorBeatParts?: true;
   /** The admitted wire format: true groups entries by actor, 2 places the actor on each entry. */
-  writerBeats?: true | 2;
+  writerBeats?: true | 2 | 3;
   lastingRoomBeats?: true;
   retainVisibleActions?: true;
   witnessedSceneNarration?: true;

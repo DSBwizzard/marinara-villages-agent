@@ -137,7 +137,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       part.choice = raw.visit.option;
       if (raw.visit.escort) part.terms = { escort: true };
     }
-    return JSON.stringify({ beats: beats.map(({ who, parts }: any) => ({ who, ...parts[0] })) });
+    return JSON.stringify({ beats });
   }
   const spokenNotes = new Set();
   const groupAsides = typedSpeech && raw.segments.some((part: any) => part.presentation === "aside");

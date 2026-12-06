@@ -1,6 +1,7 @@
 import type { AgendaAppointmentOffer, AgendaTime, AgendaWeek } from "../../../shared/contracts/agenda.js";
 import { workTime } from "../../../shared/helpers/venue-work.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { actorEpisodeViews } from "./episodes.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import type { ContinuityEvidence, ContinuityView, ContinuityWrite } from "../models/continuity-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
@@ -15,7 +16,7 @@ import { continuityProtectionUnits, continuityViews, latestRelationshipScores, r
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { conflict, notFound } from "./errors.js";
 import { findLocation } from "./places.js";
-import { evaluateZoneAccess } from "./venue-access.js";
+import { evaluateZoneAccess, effectiveHours } from "./venue-access.js";
 import { ordinaryUseRestricted } from "./narrative-environment.js";
 import { resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import { zoneActivityFits } from "./venue-presence.js";
@@ -46,6 +47,40 @@ function flexibleAgendaRanges(blocks: VillageAgendaBlock[], start: number) {
     else ranges.push([from, block.endMinute]);
   }
   return ranges;
+}
+
+/** Meeting choices share the town map. An Explore destination also needs a known identity for both parties. */
+export function sceneAgendaPlaces(
+  world: VillageState,
+  scene: VenueScene,
+  residents: string[],
+  places: readonly { id: string }[],
+  at: Date,
+) {
+  if (!residents.length) return [];
+  const ids = new Set([scene.placeId, ...world.venues.map((v) => v.id), ...places.map((p) => p.id)]);
+  return [...ids].flatMap((id) => {
+    const venue = findLocation(world, id);
+    const known = world.worldPlaces.places[id]?.knownBy;
+    if (!venue || (known && !known.includes("player") && id !== scene.placeId)) return [];
+    const zones = (venue.zones ?? []).flatMap((zone) => {
+      if (!(zone.kind === "exterior" || (id === scene.placeId && zone.id === scene.zoneId) || zone.seen)) return [];
+      const canVisit = (actor: string) => {
+        const access = evaluateZoneAccess(venue, zone, actor, { at, environment: world.narrative });
+        return (
+          access.allowed ||
+          (zone.access?.mode === "public" && !zone.access.accompanied && access.reason === "outside-hours")
+        );
+      };
+      const speakers =
+        zoneClosed(zone) || !canVisit("player")
+          ? []
+          : residents.filter((actor) => (!known || known.includes(actor) || id === scene.placeId) && canVisit(actor));
+      const publicHours = zone.access?.mode === "public" ? effectiveHours(venue, zone) : null;
+      return [{ id: zone.id, name: zone.name, speakers, publicHours }];
+    });
+    return zones.length ? [{ id, name: venue.name, zones }] : [];
+  });
 }
 
 export function sceneAgendaContext(
@@ -258,6 +293,9 @@ export function sceneAppointmentChoices(world: VillageState, scene: VenueScene, 
   const lines = scene.lines.filter(
     (line) => line.speakerId !== "player" && published(line) && !line.contactHidden && line.heardBy.includes("player"),
   );
+  if (!lines.length) return [];
+  const player = continuityActor(world, "player");
+  let heard: ReturnType<typeof actorEpisodeViews> | undefined;
   return [...new Set(lines.map((line) => line.speakerId))].flatMap((actorId) => {
     if (!world.villagers.some((resident) => resident.characterId === actorId)) return [];
     const { pending } = knownAgenda(world, actorId, now, true);
@@ -268,6 +306,20 @@ export function sceneAppointmentChoices(world: VillageState, scene: VenueScene, 
         (candidate) =>
           candidate.speakerId === actorId &&
           (assentLines.includes(candidate.id) ||
+            (heard ??= player ? actorEpisodeViews(world.episodes, world.continuity, player) : []).some(
+              ({ episode, view }) =>
+                episode.arrangementDiscussions?.some(
+                  (row) =>
+                    row.requestId === id && row.termsKey === memoryHash(termsVersionId) && row.lineId === candidate.id,
+                ) &&
+                view?.segments.some(
+                  (s) =>
+                    s.channel === "words" &&
+                    s.speakerId === actorId &&
+                    s.id === candidate.id &&
+                    s.text === candidate.content,
+                ),
+            ) ||
             (candidate.agendaDetail &&
               terms?.sources.some(
                 (source) => source.kind === "speech" && source.actorId === actorId && source.unitId === candidate.id,
@@ -629,9 +681,12 @@ export function sceneAgendaEvidence(
       venue &&
         zone &&
         time.endMinute - time.startMinute <= 180 &&
-        readset.agendaVenues.some(
-          (venue) => venue.id === time.venueId && venue.zones.includes(time.zoneId ?? "exterior"),
-        ) &&
+        readset.agendaVenues.some((venue) => {
+          const index = venue.zones.indexOf(time.zoneId ?? "exterior");
+          return (
+            venue.id === time.venueId && index >= 0 && (!venue.speakers || venue.speakers[index]?.includes(actorId))
+          );
+        }) &&
         calendarAt(
           new ZonedDate(readset.calendar.instant, readset.calendar.timeZone),
           time.date,

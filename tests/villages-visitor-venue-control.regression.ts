@@ -66,9 +66,13 @@ try {
           beats: [
             {
               who: "mara",
-              words: "I can leave the mill in your hands.",
-              choice: "handover",
-              terms: { venue: "mill", managerIds: [who] },
+              parts: [
+                {
+                  words: "I can leave the mill in your hands.",
+                  choice: "handover",
+                  terms: { venue: "mill", managerIds: [who] },
+                },
+              ],
             },
           ],
         }),

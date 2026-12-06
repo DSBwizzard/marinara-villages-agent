@@ -68,8 +68,8 @@ await withBrowser({ close: server.stop }, async () => {
           ...(await complete(...args)),
           content: JSON.stringify({
             beats: [
-              { who: "mara", words: mainText },
-              { who: "mara", words: asideText, aside: true },
+              { who: "mara", parts: [{ words: mainText }] },
+              { who: "mara", parts: [{ words: asideText, aside: true }] },
             ],
           }),
         };
@@ -90,14 +90,18 @@ await withBrowser({ close: server.stop }, async () => {
             beats: [
               {
                 who: "mara",
-                words: "Private model narration.",
-                keep: {
-                  id: "private-effect-id",
-                  class: "offer",
-                  for: ["mara"],
-                  text: "Private continuity note",
-                  source: 99,
-                },
+                parts: [
+                  {
+                    words: "Private model narration.",
+                    keep: {
+                      id: "private-effect-id",
+                      class: "offer",
+                      for: ["mara"],
+                      text: "Private continuity note",
+                      source: 99,
+                    },
+                  },
+                ],
               },
             ],
           }),
@@ -106,7 +110,9 @@ await withBrowser({ close: server.stop }, async () => {
         return {
           finishReason: "stop",
           content: JSON.stringify({
-            beats: [{ who: "mara", words: "I see.", cue: { expression: "unavailable-fixture-expression" } }],
+            beats: [
+              { who: "mara", parts: [{ words: "I see.", cue: { expression: "unavailable-fixture-expression" } }] },
+            ],
           }),
         };
       if (rejected === "optional-continuity")
@@ -116,13 +122,17 @@ await withBrowser({ close: server.stop }, async () => {
             beats: [
               {
                 who: "mara",
-                visible: "Mara puts down her cup and listens.",
-                keep: {
-                  id: "private-optional-effect",
-                  text: "Private continuity fixture.",
-                },
+                parts: [
+                  {
+                    visible: "Mara puts down her cup and listens.",
+                    keep: {
+                      id: "private-optional-effect",
+                      text: "Private continuity fixture.",
+                    },
+                  },
+                ],
               },
-              { who: "mara", words: "The bell is ringing." },
+              { who: "mara", parts: [{ words: "The bell is ringing." }] },
             ],
           }),
         };
@@ -133,13 +143,17 @@ await withBrowser({ close: server.stop }, async () => {
             beats: [
               {
                 who: "mara",
-                words: "Private fixture dialogue.",
-                choice: "access.decide",
-                terms: {
-                  venue: "mill",
-                  zone: "unavailable-fixture-zone",
-                  decision: { outcome: "standing", visitor: "player" },
-                },
+                parts: [
+                  {
+                    words: "Private fixture dialogue.",
+                    choice: "access.decide",
+                    terms: {
+                      venue: "mill",
+                      zone: "unavailable-fixture-zone",
+                      decision: { outcome: "standing", visitor: "player" },
+                    },
+                  },
+                ],
               },
             ],
           }),

@@ -506,7 +506,9 @@ export function decodeTaggedSceneReply(
       const withActor = /^\s*\[proposal\s+([^\]]+)\]\s*$/iu.exec(taggedHeader[3]);
       const mark = /^proposal\s+(.+)$/iu.exec(label);
       if (mark || withActor) {
-        const parts = /^([1-9]\d*)\s+(agree|decline|question|defer|present)$/iu.exec((mark ?? withActor)![1].trim());
+        const parts = /^([1-9]\d*)\s+(agree|decline|question|defer|present|withdraw)$/iu.exec(
+          (mark ?? withActor)![1].trim(),
+        );
         const n = Number(parts?.[1]),
           option = proposals[n - 1];
         if (
@@ -1505,7 +1507,19 @@ export function decodeTaggedSceneReply(
               bind(beat, effectId);
             }
           } else if (appointment && readset.agendaVenues?.length) {
-            const { protection, ...fields } = termsRecord;
+            const { protection, counter, ...fields } = termsRecord;
+            const prior = typeof counter === "number" ? proposals[counter - 1] : undefined;
+            if (
+              counter !== undefined &&
+              (readset.writerBeats !== 3 ||
+                !prior ||
+                prior.kind !== "appointment" ||
+                !prior.meeting ||
+                prior.actor !== speakerId ||
+                declaredProposals.has(Number(counter)) ||
+                keep.length >= 31)
+            )
+              return { value: null, issue: "invalid_action_option" };
             const { destination, ...timeFields } = asRecord(fields.time);
             const location =
               readset.indexedAppointmentDestinations &&
@@ -1524,6 +1538,31 @@ export function decodeTaggedSceneReply(
             if (terms.success && terms.data.time.venueId) {
               const { activity, time } = terms.data;
               const people = [speakerId, "player"];
+              if (prior?.kind === "appointment") {
+                const previous = prior.meeting!;
+                if (
+                  activity === previous.activity &&
+                  time.date === previous.time.date &&
+                  time.startMinute === previous.time.startMinute &&
+                  time.endMinute === previous.time.endMinute &&
+                  time.venueId === previous.time.venueId &&
+                  (time.zoneId ?? "exterior") === (previous.time.zoneId ?? "exterior")
+                )
+                  return { value: null, issue: "invalid_action_option" };
+                const closeId = "counter-" + id;
+                if (ids.has(closeId)) return { value: null, issue: "invalid_action_option" };
+                keep.push({
+                  id: closeId,
+                  for: prior.holders,
+                  replace: prior.id,
+                  closeOffer: { by: speakerId, reason: prior.signed ? "withdrawn" : "refused" },
+                  source: [{ segment: id, act: prior.signed ? "withdraw" : "refuse" }],
+                });
+                ids.add(closeId);
+                bind(beat, closeId);
+                declaredProposals.add(Number(counter));
+                answers.set(Number(counter), { beat: id, answer: "counter" });
+              }
               const when = `${time.date} from ${workTime(time.startMinute)} to ${workTime(time.endMinute)}`;
               keep.push({
                 id: effectId,
@@ -1618,7 +1657,7 @@ export function decodeTaggedSceneReply(
         return { value: null, issue: "missing_proposal_answer" };
       const { number, answer } = proposalAnswer;
       answers.set(number, { beat: id, answer });
-      if (answer === "agree" || answer === "decline") {
+      if (answer === "agree" || answer === "decline" || answer === "withdraw") {
         const effect = proposalEffect(proposals[number - 1], answer, id);
         const list = effect.command ? commands : keep;
         const record = effect.command ?? effect.keep!;
@@ -1676,7 +1715,7 @@ export function decodeTaggedSceneReply(
         (effect.retire || effect.current === false || effect.text === null) &&
         proposals.some(
           (p) =>
-            (p.kind === "offer" || p.kind === "appointment") &&
+            (p.kind === "offer" || p.kind === "appointment" || p.kind === "booking") &&
             typeof effect.replace === "string" &&
             (p.id === effect.replace || p.refs.includes(effect.replace)),
         )
@@ -1688,9 +1727,10 @@ export function decodeTaggedSceneReply(
       if (
         previous &&
         effect.id === "decision-" + previous.beat &&
-        (previous.answer === "agree" || previous.answer === "decline")
+        (previous.answer === "agree" || previous.answer === "decline" || previous.answer === "withdraw")
       )
         continue;
+      if (previous?.answer === "counter" && effect.id === "counter-" + previous.beat) continue;
       if (structuredBeats) return { value: null, issue: "missing_proposal_answer" };
       const decidingSources = Array.isArray(effect.source)
         ? effect.source

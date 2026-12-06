@@ -263,7 +263,7 @@ export function prepareContinuityKeep(
         proposal.retire === undefined &&
         (!proposal.visibility || proposal.roomResult === true) &&
         !proposal.knownBy &&
-        proposal.expiresInMinutes === undefined) ||
+        (proposal.expiresInMinutes === undefined || proposal.roomResult === true)) ||
       ((!owner || shared || (otherSubject && observed.length > 0)) &&
         (typeof proposal.text === "string" || !proposal.replace)) ||
       (["information", "experience"].includes(sourceOwner.class) &&
@@ -434,7 +434,7 @@ export function prepareNarrationKeep(
   recognizeDirectOfferSpeech?: NarrationReadset["recognizeDirectOfferSpeech"],
   explicitSceneEvidence?: true,
   decisionBeats?: true,
-  writerBeats?: true | 2,
+  writerBeats?: true | 2 | 3,
 ) {
   if (writerBeats) {
     const note = asRecord(raw);

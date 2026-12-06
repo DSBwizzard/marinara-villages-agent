@@ -318,7 +318,7 @@ export function withinVisitorHours(hours: VenueAccessState["visitorHours"], at: 
       : (row.days.includes(today) && now >= start) || (row.days.includes(yesterday) && now < end);
   });
 }
-function effectiveHours(venue: VillageVenue, zone: VillageVenueZone) {
+export function effectiveHours(venue: VillageVenue, zone: VillageVenueZone) {
   const hours = zone.access?.visitorHours;
   return hours === "inherit" ? (venue.access?.visitorHours ?? null) : Array.isArray(hours) ? hours : null;
 }

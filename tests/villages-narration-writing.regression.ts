@@ -65,8 +65,7 @@ import {
   decodeContinuityPagesSync,
 } from "../packages/villages/src/server/adapters/storage/continuity-pages.js";
 
-const writer = (...beats: { who?: string; parts: object[] }[]) =>
-  JSON.stringify({ beats: beats.flatMap(({ who, parts }) => parts.map((part) => ({ who, ...part }))) });
+const writer = (...beats: { who?: string; parts: object[] }[]) => JSON.stringify({ beats });
 const says = (who: string, words: string) => ({ who, parts: [{ words }] });
 const visible = (text: string) => ({ parts: [{ visible: text, view: "scene" }] });
 const at = "2026-11-09T12:00:00.000Z";
@@ -731,9 +730,9 @@ await runCase("narration-writing/departed-speaker", async () => {
   assert(f.messages().at(-1).content.includes(emptyCast));
   const emptyFormat = f.messages().find((row) => row.content.startsWith("## Response format\n")).content;
   const emptyExample = JSON.parse(emptyFormat.split("\n").find((line: string) => line.startsWith('{"beats"'))!);
-  assert.deepEqual(Object.keys(emptyExample.beats[0]).sort(), ["view", "visible"]);
+  assert.deepEqual(Object.keys(emptyExample.beats[0]), ["parts"]);
+  assert.deepEqual(Object.keys(emptyExample.beats[0].parts[0]), ["visible"]);
   assert.equal(emptyExample.beats.length, 1);
-  assert.equal(emptyExample.beats[0].view, "scene");
   assert(!f.messages().some((row) => row.content.includes('choice:"residence.request"')));
   const opening = await f.writing.prepareVenueTurnMessages({ ...f.scene, status: "opening" }, "", "greet");
   const reminder = opening.fitted.messages.at(-1)!.content;
@@ -929,7 +928,7 @@ await runCase("narration-writing/single-request", async () => {
     "chat",
   );
   const casualPrompt = casual.fitted.messages.map((row) => row.content).join("\n");
-  assert(casualPrompt.includes("Use the attached part as the source for a Memory"));
+  assert(casualPrompt.includes("The attached part supplies its evidence"));
   assert.doesNotMatch(casualPrompt, /visible-action/u);
   assert(casualPrompt.includes("A guess, question or unmet condition creates no new agreement."));
   assert.doesNotMatch(
@@ -1064,7 +1063,7 @@ await runCase("narration-writing/open-offer-guidance", async () => {
   f.nextOperation("accept-operation");
   const next = await f.writing.prepareVenueTurnMessages(f.scene, "Yes, I'll help paint the sign.", "chat");
   const prompt = next.fitted.messages.map((row) => row.content).join("\n");
-  assert.match(prompt, /Only the player can confirm/u);
+  assert.match(prompt, /The player decides for themselves/u);
   assert.match(prompt, /"offer":\{/u);
   assert.match(prompt, /"contributions":\[\{"by":"[^"]+","act":"offer"\}\]/u);
   const aliases = Object.entries(next.readset.source.historical)
@@ -1072,6 +1071,7 @@ await runCase("narration-writing/open-offer-guidance", async () => {
     .map(([alias]) => alias);
   assert.equal(aliases.length, 2);
   const rawDecision = {
+    proposalAnswers: [],
     segments: [{ kind: "dialogue", speakerId: f.id, text: "See you there." }],
     keep: aliases.map((replace) => ({
       replace,
@@ -1102,7 +1102,8 @@ await runCase("narration-writing/open-offer-guidance", async () => {
     "accept-turn",
     next.readset.capturedAt,
   );
-  assert.ok(accepted.rejected.some((entry) => entry.reason.includes("requires player confirmation")));
+  assert(accepted.held);
+  assert.equal(accepted.episode, undefined);
   assert.equal(
     f.state.continuity.records.find((row) => row.offer)?.offer?.events.filter((event) => event.act === "accept").length,
     0,

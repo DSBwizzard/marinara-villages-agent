@@ -18,7 +18,7 @@ import {
   sceneInputComposition,
   type SceneComposition,
 } from "../../../shared/helpers/scene-composer.js";
-import { sceneAgendaContext } from "../../domain/rules/agenda-overview.js";
+import { sceneAgendaPlaces, sceneAgendaContext } from "../../domain/rules/agenda-overview.js";
 import type { NarrationReadset, SceneSpeechAction } from "../../domain/models/narration-model.js";
 import type { GreetingTrace, VenueScene } from "../../domain/models/scene-model.js";
 import {
@@ -36,7 +36,6 @@ import {
   ordinarySceneDirection,
   RELATIONSHIP_DIRECTION,
   RELATIONSHIP_KEEP,
-  SCENE_OFFER_DECISION,
   SCENE_RELATIONSHIP_KEEP,
 } from "../../domain/rules/narration-contract.js";
 import { readModelJsonObject } from "../../domain/rules/json-reply.js";
@@ -635,31 +634,14 @@ export function createSceneWriting({
       npcIntroduction && classifyProposals && Array.isArray(inputComposition)
         ? sceneApproachRanges(input, inputComposition)
         : [];
-    const scheduledCast = village.villagers.some(
-      (resident) => resident.agenda && selectedIds.includes(resident.characterId),
-    );
-    const agendaVenues = (
-      scheduledCast ? [venue.id, ...places.filter(({ id }) => id !== venue.id).map(({ id }) => id)] : []
-    )
-      .slice(0, 10)
-      .flatMap((id) => {
-        const destination = findLocation(village, id);
-        return destination
-          ? [
-              {
-                id,
-                name: destination.name,
-                zones: (destination.zones ?? [])
-                  .filter(
-                    (zone) =>
-                      zone.seen || zone.kind === "exterior" || (id === scene.placeId && zone.id === scene.zoneId),
-                  )
-                  .slice(0, 8)
-                  .map(({ id, name }) => ({ id, name })),
-              },
-            ]
-          : [];
-      });
+    const residentsWithAgendas = village.villagers
+      .filter((v) => v.agenda && selectedIds.includes(v.characterId))
+      .map((v) => v.characterId);
+    const knownAgendaPlaces = sceneAgendaPlaces(village, scene, residentsWithAgendas, places, requestTime);
+    const agendaVenues = knownAgendaPlaces.flatMap((venue) => {
+      const zones = venue.zones.filter((zone) => zone.speakers.length > 0);
+      return zones.length ? [{ ...venue, zones }] : [];
+    });
     const agenda = sceneAgendaContext(
       village,
       cast.map(
@@ -667,11 +649,28 @@ export function createSceneWriting({
       ),
       new Date(calendar.instant),
       scene.placeId,
-      agendaVenues,
+      knownAgendaPlaces,
     );
     const { agendaOptions, activities, ...agendaFacts } = agenda;
     const agendaSpeakers = cast.filter(({ characterId }) => Object.hasOwn(agenda.available ?? {}, characterId));
-    const agendaDestinations = agendaVenues.flatMap(({ name, zones }) => zones.map((zone) => [name, zone.name]));
+    const agendaDestinations = agendaVenues.flatMap((venue) =>
+      venue.zones.map((zone) => ({
+        venue: venue.id,
+        zone: zone.id,
+        placeName: venue.name,
+        zoneName: zone.name,
+        speakers: zone.speakers,
+        publicHours: zone.publicHours,
+      })),
+    );
+    function agendaSlotLocation(time: (typeof agendaOptions)[number]["time"]) {
+      const zoneId = time.zoneId ?? "exterior";
+      const index = agendaDestinations.findIndex((d) => d.venue === time.venueId && d.zone === zoneId);
+      if (index >= 0) return index + 1;
+      const venue = knownAgendaPlaces.find((v) => v.id === time.venueId);
+      const zone = venue?.zones.find((z) => z.id === zoneId);
+      return venue && zone ? [venue.name, zone.name] : null;
+    }
     const bookableSpeakers = agendaSpeakers.filter(({ characterId }) =>
       Object.values(agenda.available?.[characterId] ?? {}).some((ranges) => ranges.length > 0),
     );
@@ -716,11 +715,12 @@ export function createSceneWriting({
             : "Waiting or calling for someone can end with just what the player observes. ") +
           "Historical speakers cannot answer from elsewhere. "
         : "");
-    const openOffers = context.parts.flatMap(({ openOffer, block }) =>
-      openOffer && block.evidenceId ? [block.evidenceId] : [],
-    );
     const pendingProposals = classifyProposals
-      ? [...pendingNativeProposals(showAccess ? access : [], residence, initialListeners), ...context.pendingOffers]
+      ? [
+          ...pendingNativeProposals(showAccess ? access : [], residence, initialListeners),
+          ...context.pendingOffers.filter((p) => p.kind !== "booking"),
+          ...context.pendingOffers.filter((p) => p.kind === "booking"),
+        ]
       : [];
     const blocks = buildVenueSceneBlocks({
       direction: blocksFor([
@@ -746,11 +746,8 @@ export function createSceneWriting({
           crossing: crossings.length > 0,
           speaker: initialListeners.length > 0 || !!scene.visitorIntroduction,
           performer: visibleSpeakers.length > 0 || !!scene.visitorIntroduction,
-          entrance: groundedEntrance,
         }),
-        tagged
-          ? "Use keep only for a lasting change. A new desire or perspective belongs to its owner. A supporting NPC’s desire is a motive Memory. Use self for a private feeling or undisclosed backstory. Existing protected or corrected meanings keep their restrictions."
-          : "",
+        tagged ? "A supporting NPC’s lasting desire is a private motive Memory. Existing protections apply." : "",
         scoredRelationships ? RELATIONSHIP_DIRECTION : "",
         scoredRelationships && !scene.visitorIntroduction
           ? nativeCommands
@@ -810,7 +807,7 @@ export function createSceneWriting({
             : "Propose native actions with commands. Change access only with a supplied access command."
           : "",
         tagged
-          ? "Use the attached part as the source for a Memory unless a different event supports it. Heard words establish claims; observed results establish actions. A private feeling can cite self. A private recollection never establishes a shared fact."
+          ? "The attached part supplies its evidence. Speech establishes what was said. A witnessed result establishes what happened."
           : "",
         decisionBeats
           ? "Use room instead of visible for a lasting physical result. Describe what remains. Add hidden:true if concealed." +
@@ -1035,7 +1032,7 @@ export function createSceneWriting({
                   ...(agendaOptions.length
                     ? [
                         decisionBeats
-                          ? 'For words disclosing a listed entry use choice:"agenda", terms:{slot:number}. The server supplies the entry.'
+                          ? 'Agenda entries are [slot, resident, activity, date, start, end, destination]. Share one with choice:"agenda", terms:{slot:number}.'
                           : 'Agenda discovery: information keep for:["player"],about:[actorId],agenda:{actorId,kind:"told",time:{date,startMinute,endMinute,venueId,zoneId?}}. Copy the supplied slot and cite the villager’s words sharing it with the player. Omit text and any separate recap of the slot.',
                       ]
                     : []),
@@ -1044,22 +1041,32 @@ export function createSceneWriting({
                         tagged
                           ? "Appointment speakers: " +
                             bookableSpeakers.map(({ characterId }) => characterId).join(", ") +
-                            '. Add choice:"appointment" and terms:{activity,time:{date,startMinute,endMinute,destination}} to their invitation. The exact time must fit their calendar; destination is a listed number. The player confirms. Plans involving an unbookable person or place stay tentative.'
+                            '. Add choice:"appointment" and terms:{activity,time:{date,startMinute,endMinute,destination}} for a new meeting, including a first response suggesting another time. Revise an existing meeting with its numbered counter choice. Availability alone uses agenda. Choose a free interval and a listed destination available to that speaker. The player confirms exact terms. Other plans stay tentative.'
                           : 'For a joint plan use a commitment offer for both parties, about:[actorId], agenda:{actorId,kind:"offer",activity,time:{date,startMinute,endMinute,venueId,zoneId?}}. Use a supplied Venue/Zone. Cite each actual decision with act.',
                       ]
                     : []),
                   JSON.stringify({
                     agendaOptions: decisionBeats
-                      ? agendaOptions.map((slot, index) => ({ number: index + 1, ...slot }))
+                      ? agendaOptions.map(({ actorId, activity, time }, index) => [
+                          index + 1,
+                          actorId,
+                          activity,
+                          time.date,
+                          time.startMinute,
+                          time.endMinute,
+                          agendaSlotLocation(time),
+                        ])
                       : agendaOptions,
                     ...agendaFacts,
                     ...(agendaVenues.length
                       ? tagged
                         ? {
-                            agendaDestinations: agendaDestinations.map(([place, zone], index) => [
+                            agendaDestinations: agendaDestinations.map((d, index) => [
                               index + 1,
-                              place,
-                              zone,
+                              d.placeName,
+                              d.zoneName,
+                              ...(d.speakers.length < residentsWithAgendas.length ? [d.speakers] : []),
+                              ...(d.publicHours ? [{ publicHours: d.publicHours }] : []),
                             ]),
                           }
                         : { agendaVenues }
@@ -1072,9 +1079,6 @@ export function createSceneWriting({
               },
             ]
           : []),
-        ...(!scene.visitorIntroduction && openOffers.length
-          ? [{ text: SCENE_OFFER_DECISION, requiresEvidence: [openOffers] }]
-          : []),
       ],
     });
     const fitted = fitVenueWritingMessages(
@@ -1084,6 +1088,9 @@ export function createSceneWriting({
       Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
       "Narration",
       "## Scene reply reminder\n" +
+        (groundedEntrance
+          ? "The viewpoint is the player’s side of this entrance. A voice through a doorway gives no view of its speaker.\n"
+          : "") +
         (composition
           ? "Play the author's current submission in this exact order: " +
             JSON.stringify(composition) +
@@ -1148,7 +1155,7 @@ export function createSceneWriting({
           ? 'Mark Mari’s first farewell words with choice:"farewell".'
           : [
               groundedEntrance
-                ? 'At this entrance give surroundings view:"scene". Visible actions need a present performer or an actual crossing.'
+                ? "Narrate from the player’s side. A named performer must already be visible or actually cross."
                 : "",
               visibleSpeakers.length ? "Present speakers: " + JSON.stringify(visibleSpeakers.map(speechHeader)) : "",
               adjacentSpeakers.length
@@ -1234,12 +1241,18 @@ export function createSceneWriting({
                   ? [p.venue, p.id]
                   : p.kind === "housing"
                     ? [p.venue, p.person]
-                    : [p.refs[0], ...(p.canAgree ? [] : ["slot unavailable"])]),
+                    : [
+                        p.meeting ? [p.meeting.activity, p.meeting.time] : (p.subject ?? p.refs[0]),
+                        ...(p.kind === "appointment" && !p.canAgree ? ["slot unavailable"] : []),
+                      ]),
                 availableProposalAnswers(p),
               ]),
             ) +
             '. For each proposal discussed, choose one of its listed answers. Attach choice:"proposal N answer" to the resident’s words. Use question or defer for unsettled terms. The player decides for themselves.' +
-            (pendingProposals.some((p) => "signed" in p && p.signed)
+            (pendingProposals.some((p) => p.kind === "appointment" && p.meeting)
+              ? " To counter an open meeting, use proposal N counter with only the changed activity, date, startMinute, endMinute or destination. Moving its start preserves its duration."
+              : "") +
+            (pendingProposals.some((p) => availableProposalAnswers(p).includes("present"))
               ? " Present offers previously signed terms aloud."
               : "")
           : ""),
@@ -1295,7 +1308,7 @@ export function createSceneWriting({
         ...(taggedReply
           ? {
               taggedSceneReply: true as const,
-              writerBeats: 2 as const,
+              writerBeats: 3 as const,
               normalizedSceneHeaders: 2 as const,
               retainVisibleActions: true as const,
               narrationSpriteTarget: true as const,
@@ -1354,6 +1367,9 @@ export function createSceneWriting({
                 name,
                 zones: zones.map((zone) => zone.id),
                 zoneNames: zones.map((zone) => zone.name),
+                ...(zones.some((z) => z.speakers.length < residentsWithAgendas.length) && {
+                  speakers: zones.map((z) => z.speakers),
+                }),
               })),
               ...(tagged ? { indexedAppointmentDestinations: true as const } : {}),
             }
