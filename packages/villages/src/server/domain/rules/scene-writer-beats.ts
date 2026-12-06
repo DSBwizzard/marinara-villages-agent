@@ -250,7 +250,7 @@ function writerPart(
       : undefined);
   if (who && who !== "player" && !actors && !addressee && only(part, [kind]) && readset.actorBeatParts)
     return ["[" + who + "]: " + JSON.stringify({ parts: [{ [kind]: prose }] })];
-  const choice = part.choice;
+  const choice = typeof part.choice === "string" && /^[1-9]\d*$/u.test(part.choice) ? Number(part.choice) : part.choice;
   let qualifier = "";
   let command: Fields | undefined;
   let body = kind === "words" ? JSON.stringify({ words: prose }) : prose;

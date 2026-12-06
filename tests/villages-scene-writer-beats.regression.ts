@@ -119,7 +119,13 @@ try {
     return [
       {
         who: "mara",
-        parts: [{ visible: "She holds the door.\n\nShe beckons you through.", choice, terms: { escort: true } }],
+        parts: [
+          {
+            visible: "She holds the door.\n\nShe beckons you through.",
+            choice: String(choice),
+            terms: { escort: true },
+          },
+        ],
       },
     ];
   });
