@@ -542,10 +542,12 @@ export function createSceneWriting({
         );
       if (
         !alreadyAgreed ||
+        choice.helpTrespass ||
         (choice.outingVenue &&
-          movementOptions.destinations.some(
-            (row) => row.characterId === choice.actorId && row.trespassZoneIds.length > 0,
-          ))
+          (movementOptions.playerTrespassZoneIds.length > 0 ||
+            movementOptions.destinations.some(
+              (row) => row.characterId === choice.actorId && row.trespassZoneIds.length > 0,
+            )))
       )
         return [choice];
       // A named Venue option can also authorize a separate trip between Villagers.
@@ -609,7 +611,7 @@ export function createSceneWriting({
     const followingMenu = Object.fromEntries(
       [...followingBySpeaker].map(([speaker, options]) => [
         speaker,
-        options.map(({ number, to, agrees, trespass }) => {
+        options.map(({ number, to, agrees, trespass, helpTrespass }) => {
           const destination = to && companyZoneName(to);
           const decision = destination
             ? (agrees ? (trespass ? "agree to sneak across to " : "agree to cross to ") : "decline crossing to ") +
@@ -618,7 +620,7 @@ export function createSceneWriting({
             : agrees
               ? "start following the player within this Venue"
               : "stop following the player";
-          return [number, decision];
+          return [number, decision, ...(helpTrespass ? ["player needs entry permission"] : [])];
         }),
       ]),
     );
@@ -822,8 +824,10 @@ export function createSceneWriting({
         npcIntroduction
           ? 'An identifiable new local person needs an observed admission before acting or speaking. On their arrival use choice:"npc.admit", terms:{localKey:"new:baker",name,label,characterization}, or the supplied existing candidate. Use that key as who afterward. Mentioning someone elsewhere does not admit them.'
           : "",
-        followingBySpeaker.size && movementOptions.destinations.some((row) => row.trespassZoneIds.length)
-          ? 'For explicit willingness to trespass while following within this Venue use choice:"move.decide" with terms:{agrees:true,trespass:true} on the resident’s words.'
+        followingBySpeaker.size &&
+        (movementOptions.playerTrespassZoneIds.length ||
+          movementOptions.destinations.some((row) => row.trespassZoneIds.length))
+          ? 'If explicitly agreeing to accompany unauthorized entry throughout this Venue, use choice:"move.decide" with terms:{agrees:true,trespass:true} on the resident’s words.'
           : "",
         mode === "leave"
           ? "The player already chose to leave. Write the final local response. The game closes the Scene when the response is accepted."
@@ -1171,12 +1175,15 @@ export function createSceneWriting({
                           : []),
                     ]),
                   ) +
-                  '. Add terms:{"escort":true} only when accompanying the player.'
+                  '. Add terms:{"escort":true} to admit the player for an escorted visit. Move performs the crossing.'
                 : "",
               followingBySpeaker.size
                 ? "Company choices [number, decision] by speaker: " +
                   JSON.stringify(followingMenu) +
-                  ". A visible gesture may express local agreement. Trespass needs spoken consent. Move performs the crossing."
+                  ". A visible gesture may express local agreement. Company grants no entry permission." +
+                  (followingOptions.some((row) => row.helpTrespass)
+                    ? ' If the player needs permission and the speaker explicitly agrees to help them trespass, add terms:{"trespass":true} on their words.'
+                    : "")
                 : "",
               blockedExit
                 ? "Move cannot take the player directly out from here with current access." +

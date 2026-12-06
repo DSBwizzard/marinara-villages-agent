@@ -165,6 +165,10 @@ try {
   assert(!witnessed?.segments.some((s) => s.text.includes("wistful")));
   assert(plain.episode!.segments.some((s) => s.narratorOnly && s.content.includes("wistful")));
   assert(!granted.prompt.includes("There is something wistful about the sound."));
+  const requiresHelp =
+    '"agree to cross to Workshop with the player when the player moves","player needs entry permission"';
+  assert(invite.prompt.includes(requiresHelp));
+  assert(!granted.prompt.includes(requiresHelp), "An active escorted visit makes this doorway lawful for the player.");
   assert(granted.prompt.includes("Tea?"));
   const motive = "She wants to hear the old mill bell ring again.";
   const suspicion = "Her smile seems rehearsed.";

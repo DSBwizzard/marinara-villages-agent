@@ -1297,10 +1297,13 @@ export function decodeTaggedSceneReply(
       const modifier = action?.[3]?.toLowerCase();
       const escort = modifier === "escort" || (structuredBeats && modifier === "escort gesture");
       const gesture = modifier === "gesture" || (structuredBeats && modifier === "escort gesture");
-      const outingTrespass = modifier === "trespass";
+      const agreedTrespass = modifier === "trespass";
       if (
-        outingTrespass &&
-        (!structuredBeats || choice?.kind !== "follow" || !choice.outingVenue || choice.residentsOnly)
+        agreedTrespass &&
+        (!structuredBeats ||
+          choice?.kind !== "follow" ||
+          !(choice.outingVenue || choice.helpTrespass || choice.trespass) ||
+          choice.residentsOnly)
       )
         return { value: null, issue: "invalid_action_option" };
       if (modifier === "escort gesture" && !structuredBeats) return { value: null, issue: "invalid_action_option" };
@@ -1598,7 +1601,7 @@ export function decodeTaggedSceneReply(
             agrees: choice.agrees,
             ...(choice.to ? { to: choice.to } : {}),
             ...(choice.outingVenue ? { outingVenue: choice.outingVenue } : {}),
-            ...(choice.trespass || outingTrespass ? { trespass: true } : {}),
+            ...(choice.trespass || agreedTrespass ? { trespass: true } : {}),
             source: [{ segment: id, ...(gesture ? { perceive: { kind: "seen", by: ["player"] } } : {}) }],
           });
           bind(beat, effectId);

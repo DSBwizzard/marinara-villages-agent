@@ -266,7 +266,7 @@ function writerPart(
         !(option.kind === "visit" && only(terms, ["escort"]) && terms.escort === true) &&
         !(
           option.kind === "follow" &&
-          option.outingVenue &&
+          (option.outingVenue || option.helpTrespass || option.trespass) &&
           !option.residentsOnly &&
           kind === "words" &&
           only(terms, ["trespass"]) &&

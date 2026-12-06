@@ -346,9 +346,10 @@ export function applyNarrationMovementDecision(
   memoryRequire(
     !command.to ||
       !command.agrees ||
-      (command.trespass ? options.destinations[0]?.trespassZoneIds : options.destinations[0]?.zoneIds)?.includes(
-        command.to,
-      ),
+      (command.trespass
+        ? options.destinations[0]?.trespassZoneIds.includes(command.to) ||
+          (options.playerTrespassZoneIds.includes(command.to) && options.destinations[0]?.zoneIds.includes(command.to))
+        : options.destinations[0]?.zoneIds.includes(command.to)),
     "movement agreement needs a current usable destination and explicit consent to unauthorized entry",
   );
   const agreementZone = command.to ?? positions[command.who];
@@ -371,7 +372,8 @@ export function applyNarrationMovementDecision(
             : " declined to cross with the Player."
           : command.agrees
             ? " is following the Player."
-            : " stopped following the Player."),
+            : " stopped following the Player.") +
+      (command.trespass ? " This agreement covers accompanying the player during unauthorized entry." : ""),
     witnesses: [...new Set([...narrationWitnesses(sources), ...(enacted ? [actor.id] : [])])],
     movementAgreement: {
       actorId: command.who,

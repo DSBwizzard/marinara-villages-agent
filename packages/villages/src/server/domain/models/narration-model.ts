@@ -10,6 +10,7 @@ export type SceneSpeechAction =
       agrees: boolean;
       to?: string;
       trespass?: true;
+      helpTrespass?: true;
       outingVenue?: string;
       residentsOnly?: true;
       companyOnly?: true;

@@ -427,7 +427,7 @@ export function createSceneCommands({
     const plan = (state: VillageState, current: NonNullable<typeof venue>) =>
       follow
         ? followingMovementParty(state, current, session, zoneId, escort)
-        : prepareMovementParty(state, current, session, zoneId, companions, escort);
+        : prepareMovementParty(state, current, session, zoneId, companions, escort, trespass);
     const liveVenue = findLocation(liveVillage, venue.id);
     if (!liveVenue) throw conflict("That Place is no longer available.");
     let party = follow ? plan(liveVillage, liveVenue) : plan(village, venue);

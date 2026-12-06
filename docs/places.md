@@ -4,7 +4,7 @@ Location is the umbrella for playable destinations. Venue is a status admitting 
 
 After Founding, Home and Work show current arrangements. To change one, discuss it in a Scene. A witnessed offer can name the sleeping room or the job, shift and rooms the worker can use. Each required person agrees to the exact terms. The player can answer their own offer card in the Scene. REPAIR can correct an arrangement administratively.
 
-Villagers can agree to walk to another Venue or to make several stops. They can agree within earshot and meet up before leaving. **Move** shows who agreed and who can currently travel. Each person needs access along the route. At a restricted doorway the player can choose to trespass. A companion who also lacks access needs their own agreement to trespass on the way out. That consent ends on arrival. The player can leave someone behind.
+Villagers can agree to walk to another Venue or to make several stops. They can agree within earshot and meet up before leaving. **Move** shows who agreed and who can currently travel. At a restricted doorway the player can choose to trespass. A companion needs to agree to help with that entry, even if they can enter legally. Only people who enter without permission are recorded as trespassing. An authorized resident can instead offer an escorted visit. Consent to trespass on the way out ends on arrival. The player can leave someone behind.
 
 Two or more Villagers can also travel together during a Scene or their own encounter. Only travelers know the full journey from experience. A flexible break with no assigned place lets a Villager stay where they were last seen. A scheduled destination or obligation can call them away.
 

@@ -10,6 +10,7 @@ import {
   contactPosition,
   contactNeighbors,
   sceneAccessContext,
+  sceneMoveAccompanying,
   physicallyUsableZone,
   physicalVenuePath,
   sceneTrespassReason,
@@ -233,6 +234,21 @@ export function followingMovementParty(
           accepting: true,
           environment: capturedState.narrative,
         });
+        // Either person's unauthorized entry needs the companion's agreement to this risk.
+        if (
+          (playerTrespass || !live.allowed || !admitted.allowed) &&
+          !local.some(
+            (row) =>
+              row.actorId === actorId &&
+              row.incarnation === continuityActor(state, actorId)?.incarnation &&
+              row.trespass &&
+              (!row.outingVenue || towardExit) &&
+              (row.following || (row.from === previous && row.zoneId === zoneId)),
+          )
+        ) {
+          blocked = actorId;
+          break;
+        }
         let member = moves.find((row) => row.actorId === actorId);
         if (!member) {
           member = { actorId, permissionIds: [] };
@@ -247,16 +263,7 @@ export function followingMovementParty(
             member.permissionIds.push(live.permissionId);
           if (hop === path.length - 1) member.permissionId = live.permissionId;
         } else {
-          const willing = local.some(
-            (row) =>
-              row.actorId === actorId &&
-              row.incarnation === continuityActor(state, actorId)?.incarnation &&
-              row.trespass &&
-              (!row.outingVenue || towardExit) &&
-              (row.following || (row.from === previous && row.zoneId === zoneId)),
-          );
-          const reason =
-            willing && path.length === 2 && actorTrespassReason(state, venue, zone, next, actorId, previous, at);
+          const reason = path.length === 2 && actorTrespassReason(state, venue, zone, next, actorId, previous, at);
           if (!reason || actorTrespassReason(capturedState, captured, saved, next, actorId, previous, at) !== reason) {
             blocked = actorId;
             break;
@@ -357,6 +364,17 @@ export function residentMovementOptions(
       if (zoneIds.length) groups.push({ characterIds: members.map((row) => row.characterId), zoneIds });
     }
   return {
+    playerTrespassZoneIds: knownZones
+      .filter((zone) => {
+        const instant = at ?? new Date(scene.sceneAttendance?.capturedAt ?? scene.startedAt);
+        if (!sceneTrespassReason(state, venue, zone, scene, instant)) return false;
+        const accompanying = sceneMoveAccompanying(scene, venue, zone, state);
+        return (
+          accompanying === scene.accompanying ||
+          !!sceneTrespassReason(state, venue, zone, { ...scene, accompanying }, instant)
+        );
+      })
+      .map((zone) => zone.id),
     zones: knownZones.map((zone) => ({
       id: zone.id,
       name: zone.name,
@@ -392,6 +410,10 @@ export function residentFollowingOptions(
       agrees,
       to,
       trespass,
+      ...(agrees &&
+        to &&
+        zoneIds.includes(to) &&
+        options.playerTrespassZoneIds.includes(to) && { helpTrespass: true as const }),
     });
     return [
       option(true),
