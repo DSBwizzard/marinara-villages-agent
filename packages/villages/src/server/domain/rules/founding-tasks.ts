@@ -12,9 +12,41 @@ import { foundingIdentity } from "./founding-requests.js";
 import { influenceSettings } from "./owned-routine.js";
 import { readLoreUse } from "../../../shared/helpers/lore.js";
 import { continuityContextRevision } from "./continuity-library.js";
+import { historyReviewed } from "./starting-history.js";
 
 export function foundingReadyForPlay(state: Pick<VillageState, "foundingPreparation">): boolean {
   return !state.foundingPreparation || state.foundingPreparation.status === "ready";
+}
+
+export function canEnterFoundedVillage(
+  state: Pick<VillageState, "foundingPreparation" | "opening" | "venues" | "villagers" | "startingHistory">,
+): boolean {
+  const marker = state.foundingPreparation;
+  if (foundingReadyForPlay(state)) return true;
+  const opening = state.opening;
+  if (
+    marker?.status !== "failed" ||
+    marker.tasksVersion !== 1 ||
+    opening?.stage !== "complete" ||
+    !opening.id ||
+    !opening.gatheringSceneId
+  )
+    return false;
+  const founders = state.villagers.filter(({ characterId }) => opening.residentIds.includes(characterId));
+  if (founders.some((founder) => !historyReviewed(state.startingHistory, founder))) return false;
+  // Entry can resume while failed routines wait for explicit retry. Automatic work still uses full readiness.
+  const tasks = founders.map(({ characterId }) => marker.tasks?.[characterId]);
+  return (
+    tasks.some((task) => task?.routine?.status === "failed") &&
+    tasks.every(
+      (task) =>
+        (task?.routine?.status === "completed" || task?.routine?.status === "failed") &&
+        task.wish?.status === "completed",
+    ) &&
+    state.venues.every((venue) =>
+      venueZones(venue).every(({ preparation }) => !preparation || preparation.status === "ready"),
+    )
+  );
 }
 
 export function foundingTaskRevision(state: VillageState, id: string, kind: FoundingTaskKind): string {

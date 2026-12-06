@@ -9,7 +9,7 @@ import {
   completeFoundingTask,
   FOUNDING_AGENDA_SLOT,
   FOUNDING_AGENDA_SUBJECT,
-  foundingReadyForPlay,
+  canEnterFoundedVillage,
   foundingSlot,
   foundingTaskRevision,
   ownsFoundingTask,
@@ -438,7 +438,7 @@ export function createFoundingPreparation(ports: FoundingPreparationPorts) {
     return buildVillageSnapshot();
   }
   async function assertFoundedVillageReady(): Promise<void> {
-    if (!foundingReadyForPlay(await readVillageState()))
+    if (!canEnterFoundedVillage(await readVillageState()))
       throw conflict("Finish Founding preparation before entering the Village.");
   }
 
