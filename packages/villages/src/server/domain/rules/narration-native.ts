@@ -41,6 +41,7 @@ import {
   prepareNpcAdmission,
   bindNpcReferences,
   admitNpcParticipants,
+  firstSpeechArrivalWitnesses,
   witnessedNpcName,
   type NpcAdmission,
 } from "./npc-participation.js";
@@ -109,7 +110,10 @@ export function prepareNarrationNative(
         ),
         intro = rawSegments[segment] as Record<string, unknown> | undefined;
       memoryRequire(
-        intro?.kind === "narration" &&
+        (intro?.kind === "narration" ||
+          (readset.localNpcBeats &&
+            intro?.kind === "dialogue" &&
+            (intro.speakerId === command.localKey || intro.speakerId === command.existingId))) &&
           !intro.narratorOnly &&
           typeof intro.text === "string" &&
           admissions.length < 4 &&
@@ -466,13 +470,28 @@ export function prepareNarrationNative(
       );
       memoryRequire(
         arrival &&
-          sources.every(
-            (proof) =>
+          sources.length > 0 &&
+          sources.every((proof) => {
+            const speech =
+              readset.localNpcBeats &&
+              proof.kind === "speech" &&
+              proof.actorId === arrival.npc.id &&
+              line.speakerId === arrival.npc.id;
+            return (
               proof.unitId === line.id &&
-              proof.kind === "observation" &&
-              proof.perceptions.some((perception) => perception.actorId === "player" && perception.channel === "sight"),
-          ),
-        "NPC admission needs the actual Player-seen introduction",
+              (proof.kind === "observation" || speech) &&
+              proof.perceptions.some((p) => p.actorId === "player" && p.channel === (speech ? "words" : "sight"))
+            );
+          }),
+        "NPC admission needs the introduction the player witnessed",
+      );
+      const witnesses =
+        sources[0].kind === "speech"
+          ? firstSpeechArrivalWitnesses(sources[0], arrival.npc.id, arrival.zoneId, row.segment)
+          : narrationWitnesses(sources);
+      memoryRequire(
+        witnesses.includes("player") && (sources[0].kind !== "speech" || sources.length === 1),
+        "NPC arrival needs one local moment",
       );
       if (!command.existingId) {
         candidate.worldPlaces.npcs[arrival.npc.id] = structuredClone(arrival.npc);
@@ -485,7 +504,7 @@ export function prepareNarrationNative(
           targetId: arrival.npc.id,
           revision: readset.sceneRevision,
           text: arrival.source,
-          witnesses: narrationWitnesses(sources),
+          witnesses,
           observedBy: narrationWitnesses(sources, ["sight"]),
           admission: {
             npc: arrival.npc,

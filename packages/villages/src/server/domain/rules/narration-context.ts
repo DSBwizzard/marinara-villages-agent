@@ -338,6 +338,27 @@ export function narrationContinuityContext(
     episodeIds: [],
     offered: [],
   });
+  // Mark only an observation underlying a visible, current Room entry. Neither a player's attempt nor a later claim can supply it.
+  const visibleRooms = new Set(roomSelection.packet.entries.map((entry) => entry.id));
+  const currentRoomVersions = new Set(
+    state.continuity.records
+      .filter((record) => visibleRooms.has(record.id) && !Object.keys(record.protection).length)
+      .map((record) => record.heads[continuityHolderKey(room)].versionId),
+  );
+  const roomResults = new Set(
+    state.continuity.versions
+      .filter(
+        (version) =>
+          currentRoomVersions.has(version.id) && !version.administrative && version.room?.visibility === "observable",
+      )
+      .flatMap((version) =>
+        version.sources
+          .filter(
+            (source) => source.kind === "observation" && source.unitId !== "input" && source.excerpt === version.text,
+          )
+          .map(continuitySourceUnit),
+      ),
+  );
   const relationships = relationshipAttitudes(state.continuity, holders);
   if (relationships.length)
     parts.push({
@@ -377,6 +398,7 @@ export function narrationContinuityContext(
         transcript,
         episode,
         (id) => continuityActor(state, id)?.incarnation,
+        roomResults,
       );
     const text = JSON.stringify({
       interaction: transcript ? compact.exchange : { ...compact.exchange, at: interaction.at },

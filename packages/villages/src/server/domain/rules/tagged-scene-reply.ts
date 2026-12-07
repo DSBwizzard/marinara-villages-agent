@@ -413,6 +413,34 @@ export function decodeTaggedSceneReply(
         (name) => (name === "player" || speakers.has(name) || newcomers.has(name) ? name : resolveAlias(name)?.id),
         (text, starts) => paragraphs.set(positions.length, { text, starts }),
         positionAtBeat,
+        (who, profile, channel) => {
+          if (who === "player" || speakers.has(who) || newcomers.has(who)) return !profile;
+          const candidate = readset.npcCandidates.find((row) => row.npc.id === who);
+          if (
+            (!candidate && !profile) ||
+            (candidate && profile) ||
+            !["visible", "words"].includes(channel) ||
+            readset.spontaneousOpening ||
+            commands.length + Number(!!visit) >= 16
+          )
+            return false;
+          const at = "beat-" + (positions.length + 1);
+          const id = "arrival-" + at;
+          if (ids.has(id)) return false;
+          const effect = {
+            id,
+            at,
+            type: "npc.admit",
+            ...(candidate
+              ? { existingId: who, ...(candidate.met && { returning: true }) }
+              : { ...profile, localKey: who }),
+            source: [{ segment: at, ...(channel === "visible" && { perceive: { kind: "seen" } }) }],
+          };
+          registerArrival(effect, id, "new:" + id);
+          ids.add(id);
+          commands.push(effect);
+          return true;
+        },
       )
     : undefined;
   const lines = writer
@@ -1347,9 +1375,12 @@ export function decodeTaggedSceneReply(
         const local = !!playerZone && positionAtBeat(speakerId) === playerZone;
         const group = readingGroup ?? id;
         for (const [i, part] of parts.entries()) {
-          if (!local && part.kind !== "words") return { value: null, issue: "invalid_dialogue_tag" };
           const partId = i === 0 ? id : "beat-" + (positions.length + 1);
           if (i > 0) positions.push(partId);
+          if (!local && part.kind !== "words") {
+            if (structuredBeats && part.kind === "visible" && !requirements.length) continue;
+            return { value: null, issue: "invalid_dialogue_tag" };
+          }
           readingGroups.set(partId, group);
           const base = { id: partId, text: part.text, requires: [...requirements] };
           const beat: Beat =

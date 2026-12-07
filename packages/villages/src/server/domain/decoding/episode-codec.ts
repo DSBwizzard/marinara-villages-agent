@@ -20,7 +20,7 @@ import {
 } from "../rules/episode-sources.js";
 import { immutableMemoryValue, isImmutableMemoryValue, memoryHash, memoryRequire } from "../rules/memory-integrity.js";
 import { readNpc } from "../rules/places.js";
-import { witnessedNpcName } from "../rules/npc-participation.js";
+import { firstSpeechArrivalWitnesses, witnessedNpcName } from "../rules/npc-participation.js";
 import type { NpcIdentity } from "../models/places.js";
 import { assertMailReceipt, assertMailHistory, mailEvidence, episodeMailEvidence } from "../rules/mail-evidence.js";
 import { MAX_SCENE_REJECTIONS } from "../rules/scene-acceptance.js";
@@ -540,6 +540,7 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       );
     }
     const arrival = receipt.admission;
+    const entryLine = arrival && value.segments[arrival.segment];
     memoryRequire(
       receipt.kind === "npc"
         ? arrival &&
@@ -547,11 +548,29 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
             cast.has(arrival.npc.id) &&
             !arrival.npc.disabled &&
             cast.get(arrival.npc.id)?.zoneId === arrival.zoneId &&
-            receipt.observedBy?.includes("player") &&
             receipt.witnesses.includes("player") &&
-            value.segments[arrival.segment]?.kind === "narration" &&
-            value.segments[arrival.segment]?.zoneId === arrival.zoneId &&
-            value.segments[arrival.segment]?.content === receipt.text
+            entryLine?.zoneId === arrival.zoneId &&
+            entryLine.content === receipt.text &&
+            (entryLine.kind === "narration"
+              ? receipt.observedBy?.includes("player")
+              : entryLine.speakerId === arrival.npc.id &&
+                !entryLine.contactHidden &&
+                !entryLine.viaDoorway &&
+                entryLine.heardBy.includes("player") &&
+                !receipt.observedBy?.length &&
+                value.grounding.some(
+                  (s) =>
+                    s.kind === "speech" &&
+                    s.actorId === arrival.npc.id &&
+                    s.episodeId === value.id &&
+                    s.unitId === entryLine.id &&
+                    s.excerpt === entryLine.content &&
+                    value.dependencies["native:" + receipt.id]?.length === 1 &&
+                    value.dependencies["native:" + receipt.id][0] === continuitySourceUnit(s) &&
+                    memoryHash(
+                      firstSpeechArrivalWitnesses(s, arrival.npc.id, arrival.zoneId, arrival.segment).toSorted(),
+                    ) === memoryHash(receipt.witnesses.toSorted()),
+                ))
         : !arrival,
       "NPC admission changed its owning native command",
     );

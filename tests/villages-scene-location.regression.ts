@@ -278,13 +278,11 @@ console.log(
   const interaction = scenePromptPacket(prompt, "interaction").interaction;
   assert.equal(interaction.gmPrivateInput, undefined);
   assert.equal(interaction.inputWithheld, true);
-  assert.deepEqual(
-    interaction.groundedInput.map(({ for: holder, text }: { for: string; text: string }) => [holder, text]).sort(),
-    [
-      ["mari", witnessed],
-      ["player", witnessed],
-    ],
-  );
+  assert.equal(interaction.groundedInput.length, 1);
+  const [heard] = interaction.groundedInput;
+  assert.equal(heard.text, witnessed);
+  assert.deepEqual(heard.perceivedBy.map(([id]: [string, string[]]) => id).sort(), ["mari", "player"]);
+  assert.equal(new Set(heard.perceivedBy.flatMap(([, refs]: [string, string[]]) => refs)).size, 2);
   assert.equal(memoryHash(world.episodes), before, "Retrieval never rewrites saved evidence");
   const currentThought = "I quietly wonder whether the kettle still works.";
   const ranked: string[] = [];

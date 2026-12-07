@@ -2,7 +2,7 @@ import type { NarrationReadset } from "../models/narration-model.js";
 import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS, isSceneDecisionKeep } from "./narration-contract.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
 import { publicWorkRoute } from "../../../shared/helpers/venue-work.js";
-import { modelJsonWithinBounds } from "./json-reply.js";
+import { modelJsonWithinBounds, readModelJsonObject } from "./json-reply.js";
 
 type Fields = Record<string, unknown>;
 const object = (value: unknown): value is Fields => !!value && typeof value === "object" && !Array.isArray(value);
@@ -40,11 +40,37 @@ function personalMemories(value: unknown, who?: unknown): Fields[] | null {
   return result;
 }
 
+// A complete Scene can be followed by a private Memory frame. Consume both in full before settlement.
+function readWriterFrames(content: string): Fields | null {
+  if (!modelJsonWithinBounds(content)) return null;
+  const whole = parseSceneObject(content);
+  if (whole) return whole;
+  let depth = 0;
+  for (const match of content.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\]]/gu)) {
+    if (match[0] === "{" || match[0] === "[") depth++;
+    else if (match[0] === "}" || match[0] === "]") depth--;
+    else continue;
+    if (depth !== 0) continue;
+    const end = match.index + 1;
+    const scene = parseSceneObject(content.slice(0, end));
+    if (!scene || !only(scene, ["beats"]) || !Array.isArray(scene.beats)) return null;
+    const tail = content.slice(end).trim();
+    // A writer can close the parent before the final member. Only restore its envelope.
+    const frame = tail.replace(/^\]?\s*,\s*(?="memories"\s*:)/u, "{");
+    if (!frame.startsWith("{") || !frame.endsWith("}")) return null;
+    const notes = readModelJsonObject({ content: frame, finishReason: "stop" }).value;
+    if (!notes || !only(notes, ["memories"]) || !Array.isArray(notes.memories)) return null;
+    return { ...scene, memories: notes.memories };
+  }
+  return null;
+}
+
 export const sceneWriterRules =
-  "Return one JSON object with beats. Each beat has one optional who and ordered parts. " +
+  "Write the complete Scene in a JSON object with beats. Each beat has one optional who and ordered parts. " +
   "Write a speaker’s words in words, their visible action in visible, and an impression in private. " +
   "Omit who for surroundings. Any length or order is fine. A blank line pauses playback. " +
   "The game records what each witness heard or saw. Ordinary conversation needs only beats. " +
+  "Player Do is an attempt. Speech records a claim. For a lasting physical result use room; a witnessedRoomResult in history marks the observed change. Give credit only for witnessed work. " +
   "Only an actual game decision takes a listed choice on the part that settles it. Use terms only when requested.";
 
 export function sceneWriterFormat(situation: { crossing: boolean; speaker: boolean; performer: boolean }) {
@@ -57,13 +83,13 @@ export function sceneWriterFormat(situation: { crossing: boolean; speaker: boole
       ]
     : [{ parts: [{ visible: "<what the player sees>" }] }];
   return (
-    "Reply with one JSON object.\n" +
+    "Complete the Scene object first.\n" +
     JSON.stringify({
       beats: [...beats, ...(situation.crossing ? [{ parts: [{ visible: "<crossing>", choice: "cross N" }] }] : [])],
     }) +
     "\n" +
     (situation.crossing ? 'Use choice:"cross N" on a visible crossing; subsequent parts use the new positions. ' : "") +
-    'An optional top-level memories array is for a lasting personal change. For a new motive use {class:"desire",owner:"<actor ID>",text:"<motive>",source:["self"]}. ' +
+    'Only for a personal change, append a separate JSON object, e.g. {"memories":[{"class":"desire","owner":"<actor ID>","text":"<motive>","source":["self"]}]}. All gameplay decisions belong inside beats. ' +
     'For directed speech use to:"listener ID" or whisper:"recipient ID".'
   );
 }
@@ -85,9 +111,9 @@ export function* sceneWriterParts(
   identify: (name: string) => string | undefined,
   onParagraphs: (text: string, starts: number[]) => void,
   positionAtBeat: (id: string) => string,
+  joinAtPart: (id: string, profile: Fields | undefined, channel: string) => boolean,
 ): Generator<string[], boolean | "unknown_speaker"> {
-  if (!modelJsonWithinBounds(content)) return false;
-  const reply = parseSceneObject(content);
+  const reply = readWriterFrames(content);
   if (!reply || !only(reply, ["beats", "memories"]) || !Array.isArray(reply.beats) || !reply.beats.length) return false;
   const memories = personalMemories(reply.memories);
   if (!memories || memories.length > 32) return false;
@@ -112,15 +138,62 @@ export function* sceneWriterParts(
       })
     : reply.beats;
   const enforcement = readset.automaticTrespass === 2 ? encounterEnforcement(beats, readset, actorId) : undefined;
-  for (const beat of beats) {
-    if (!object(beat) || !only(beat, ["who", "parts", "keep"]) || !Array.isArray(beat.parts) || !beat.parts.length)
+  for (let beat of beats) {
+    if (
+      readset.localNpcBeats &&
+      object(beat) &&
+      beat.choice === "npc.admit" &&
+      only(beat, ["who", "parts", "choice", "terms"]) &&
+      object(beat.terms)
+    ) {
+      const { choice: _choice, terms, ...rest } = beat;
+      beat = { ...rest, arrival: terms };
+    }
+    if (
+      !object(beat) ||
+      !only(beat, ["who", "parts", "keep", "to", ...(readset.localNpcBeats ? ["arrival"] : [])]) ||
+      !Array.isArray(beat.parts) ||
+      !beat.parts.length
+    )
       return false;
-    const name = beat.who;
+    const name = beat.who ?? (beat.arrival === undefined ? undefined : "new:appearance-" + (count + 1));
+    if (
+      beat.arrival !== undefined &&
+      (!identifier(name) ||
+        !name.startsWith("new:") ||
+        !object(beat.arrival) ||
+        !only(beat.arrival, ["name", "label", "characterization", "appearance", "firstContact"]) ||
+        !identifier(beat.arrival.name))
+    )
+      return false;
+    if (beat.to !== undefined && (!actorId(beat.to) || !beat.parts.some((p) => object(p) && Object.hasOwn(p, "words"))))
+      return false;
+    let firstPart = true;
     const personal = personalMemories(beat.keep, actorId(name));
     if (!personal || memories.length + personal.length > 32) return false;
     memories.push(...personal);
     if (!count || !beat.parts.every((part) => object(part) && part.aside === true)) yield ["[beat]"];
-    for (let part of beat.parts) {
+    // When both channels are explicitly supplied, preserve their written order and scope delivery to speech.
+    const ordered = beat.parts.flatMap((part: unknown): unknown[] => {
+      if (
+        !object(part) ||
+        !Object.hasOwn(part, "visible") ||
+        !Object.hasOwn(part, "words") ||
+        !only(part, ["visible", "words", "to", "whisper", "shout", "aside"])
+      )
+        return [part];
+      const { visible, words, ...delivery } = part;
+      return Object.keys(part)
+        .filter((k) => k === "visible" || k === "words")
+        .map((k) => (k === "visible" ? { visible } : { words, ...delivery }));
+    });
+    for (let part of ordered) {
+      const encounterResponse = part === enforcement;
+      if (object(part) && Object.hasOwn(part, "words") && beat.to !== undefined) {
+        if (part.whisper !== undefined || (part.to !== undefined && actorId(part.to) !== actorId(beat.to)))
+          return false;
+        part = { ...part, to: beat.to };
+      }
       if (object(part) && Object.hasOwn(part, "keep") && (Object.hasOwn(part, "private") || only(part, ["keep"]))) {
         const personal = personalMemories(part.keep, actorId(name));
         if (!personal || memories.length + personal.length > 32) return false;
@@ -139,11 +212,36 @@ export function* sceneWriterParts(
       if (name !== undefined && (!who || !identifier(who))) return "unknown_speaker";
       if (++count > MAX_NARRATION_SEGMENTS || !object(part)) return false;
       if (crossing && (who !== crossing.actorId || positionAtBeat(who) !== crossing.from)) return false;
+      const authoredPart = part;
       const channels = ["words", "visible", "private", ...(readset.lastingRoomBeats ? ["room"] : [])].filter((key) =>
-        Object.hasOwn(part, key),
+        Object.hasOwn(authoredPart, key),
       );
       if (channels.length !== 1) return false;
       const channel = channels[0]!;
+      if (firstPart && readset.localNpcBeats && name !== undefined && part.choice !== "npc.admit") {
+        if (!who || !joinAtPart(who, beat.arrival as Fields | undefined, channel)) return false;
+      } else if (firstPart && beat.arrival !== undefined) return false;
+      firstPart = false;
+      // An unseen gesture cannot display a sprite. A self-sourced motive has its own evidence either way.
+      if (
+        channel === "visible" &&
+        who &&
+        positionAtBeat(who) !== positionAtBeat("player") &&
+        only(part, ["visible", "cue", "keep"])
+      ) {
+        const notes = part.keep === undefined ? [] : Array.isArray(part.keep) ? part.keep : [part.keep];
+        const personal = notes.every(
+          (note) => object(note) && Array.isArray(note.source) && note.source.length === 1 && note.source[0] === "self",
+        )
+          ? personalMemories(notes, who)
+          : null;
+        if (personal) {
+          if (memories.length + personal.length > 32) return false;
+          memories.push(...personal);
+          part = { visible: part.visible };
+        }
+      }
+      if (!object(part)) return false;
       const raw = part[channel];
       if (typeof raw !== "string" || !raw.trim() || raw.length > NARRATION_SEGMENT_CHARACTERS) return false;
       const multiline = raw.replace(/\r\n|[\r\u2028\u2029]/gu, "\n");
@@ -183,12 +281,13 @@ export function* sceneWriterParts(
         channel === "room" ? "visible" : channel,
         prose,
         actors as string[] | undefined,
-        part === enforcement,
+        encounterResponse,
         crossing,
       );
       if (!result) return false;
       yield result;
     }
+    if (firstPart && beat.arrival !== undefined) return false;
   }
   if (!count) return false;
   if (memories.length) yield memories.map((note) => "[keep]: " + JSON.stringify(note));

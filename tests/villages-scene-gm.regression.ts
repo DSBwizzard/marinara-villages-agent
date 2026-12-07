@@ -739,6 +739,12 @@ await runCase("packaged-scene/lasting-room", async () => {
       calls++;
       const prompt = messages.map((message) => message.content).join("\n");
       assert(prompt.includes(roomId) && prompt.includes(physical));
+      const history = prompt
+        .split("\n")
+        .filter((line) => line.startsWith('{"interaction":'))
+        .flatMap((line) => JSON.parse(line).interaction.historyLines);
+      assert(history.some((line) => line.text === physical && line.witnessedRoomResult === true));
+      assert(history.some((line) => line.text === "Blue mugs chip easily." && !line.witnessedRoomResult));
       assert(!prompt.includes(words), "seeing the slip must not reveal what it says");
       return {
         content: JSON.stringify({
@@ -940,7 +946,12 @@ await runCase("packaged-scene/first-contact", async () => {
     const reminder = messages.at(-1)!.content;
     if (calls === 1)
       return {
-        content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "I will." }] }] }),
+        content: JSON.stringify({
+          beats: [
+            { parts: [{ visible: "A greens seller can be seen through the far window." }] },
+            { who: "mara", parts: [{ words: "I will." }] },
+          ],
+        }),
         finishReason: "stop",
       };
     if (calls === 3) {
@@ -977,19 +988,14 @@ await runCase("packaged-scene/first-contact", async () => {
       content: JSON.stringify({
         beats: [
           {
-            parts: [
-              {
-                visible: "The greens seller looks up from his crates.",
-                choice: "npc.admit",
-                terms: {
-                  localKey: "new:seller",
-                  name: "Emil",
-                  label: "Vendor",
-                  characterization: "A greens seller.",
-                  firstContact: { input: "the fellow weighing greens" },
-                },
-              },
-            ],
+            who: "new:seller",
+            arrival: {
+              name: "Emil",
+              label: "Vendor",
+              characterization: "A greens seller.",
+              firstContact: { input: "the fellow weighing greens" },
+            },
+            parts: [{ visible: "The greens seller looks up from his crates." }],
           },
           { who: "new:seller", parts: [{ words: "The courier went east." }] },
           {
@@ -1023,6 +1029,11 @@ await runCase("packaged-scene/first-contact", async () => {
       request("before-first-contact", sceneChatDraft('"Earlier, we hid the letter."')),
     );
     assert.equal(before.statusCode, 200, before.body);
+    const glimpse = fixtureVillageState(host.records.get("villages-village").data, host.records).episodes.records.at(
+      -1,
+    )!;
+    assert(glimpse.segments.some((line) => line.content.includes("far window")));
+    assert(!glimpse.commandReceipts.some((receipt) => receipt.admission));
     const turn = request(
       "meet-the-seller",
       sceneDraftMessage([

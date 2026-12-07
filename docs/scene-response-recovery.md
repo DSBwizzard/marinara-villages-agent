@@ -2,7 +2,7 @@
 
 The Scene writer returns one ordered list. Each entry contains spoken words, a visible action or a private impression. A character’s decision goes on the entry that expresses it. For a crossing, the writer selects an available route and describes what happens. Villages supplies the actor and destination, validates the move and determines what each person could perceive before and after it. A resident may enter, interact and return through the same doorway in one reply. The return becomes available after the first crossing, and each witness remembers only the parts they could perceive. An unknown update kind, an unreadable decision record, or a failed offer or Agenda decision holds the unpublished turn and preserves the draft. The player keeps the original Say and Do parts. The game publishes the reply only after the decision passes its checks. A known optional Memory with bad evidence can still fail independently. Plain narration can stand on its own.
 
-Scene operations with a JSON contract still need one complete object and a normal finish. Bounded punctuation recovery runs before schema, source, witness, and effect validation. See [model JSON recovery](model-json-recovery.md).
+The writer completes the Scene object first and can append a separate object for personal Memories in the same reply. Villages validates the entire response before publishing. Each Memory needs its own eligible owner and evidence. An unreadable tail that could contain a decision holds the turn. Bounded punctuation recovery runs before schema, source, witness, and effect validation. See [model JSON recovery](model-json-recovery.md).
 
 ## Failed sends
 

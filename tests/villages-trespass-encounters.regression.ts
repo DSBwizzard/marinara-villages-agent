@@ -696,6 +696,25 @@ for (const scenario of [
         finishReason: "stop",
       };
     }
+    if (scenario === "ban")
+      return {
+        content: JSON.stringify({
+          beats: [
+            {
+              who: "mara",
+              to: "player",
+              parts: [
+                {
+                  words: "You are banned from this room. Leave.",
+                  choice: "access.decide",
+                  terms: { venue: "mill", zone: "common", decision: { outcome: "ban-zone", visitor: "player" } },
+                },
+              ],
+            },
+          ],
+        }),
+        finishReason: "stop",
+      };
     if (scenario === "unattributed")
       return {
         content: JSON.stringify({

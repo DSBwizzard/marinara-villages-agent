@@ -811,10 +811,7 @@ export function createSceneWriting({
           ? "The attached part supplies its evidence. Speech establishes what was said. A witnessed result establishes what happened."
           : "",
         decisionBeats
-          ? 'Use room instead of visible for a lasting physical result. If someone leaves an object, mark or damage behind, write the result once as {room: "<what remains>"}. Add hidden:true if concealed.' +
-            (composition?.some((part) => part.kind === "attempt")
-              ? " For writing, add inscription with the exact words written in the player’s Do."
-              : "") +
+          ? 'For a lasting change use room in place of visible. Write what remains once. For a written object use {room:"<visible placement>",inscription:"<exact words written in Do>"}. Keep folded contents out of public prose. Use hidden:true for a concealed object.' +
             (context.parts.some((part) => part.block.evidenceId?.startsWith("room-context:"))
               ? " Use replace with the fitted Room ID to change an entry, remove:true to remove it, or inscription:null to erase the writing."
               : "") +
@@ -834,8 +831,10 @@ export function createSceneWriting({
           ? "For a listed player visit attach its numeric choice to the resident’s inviting words or visible gesture. Conditions stay ordinary conversation until met."
           : "",
         npcIntroduction
-          ? 'A supporting character’s first beat identifies them once, e.g. {"who":"new:baker","parts":[{"visible":"<their arrival>","choice":"npc.admit","terms":{"name":"<name>","label":"<role>","characterization":"<brief character>"}},{"words":"<what they say>"}]}. An empty place can stay empty. ' +
-            (context.npcCandidates.length ? "For a listed NPC use their ID as who and omit arrival terms. " : "") +
+          ? 'For a new supporting character, use {"arrival":{"name":"<name>","label":"<role>","characterization":"<brief character>"},"parts":[{"visible":"<what they do>"}]}. Their first visible action or spoken words place them here. For someone merely glimpsed beyond the scene, use surroundings without who; they do not join or hear. ' +
+            (context.npcCandidates.length
+              ? "Choosing a listed candidate as who brings them here on their first words or visible action. "
+              : "") +
             "Villagers and Visitors belong to the scheduled cast. Calling for one outside earshot can go unanswered."
           : "",
         followingBySpeaker.size &&
@@ -1103,7 +1102,7 @@ export function createSceneWriting({
                 : ".\nNobody in the captured cast heard these words."
               : ".\nThis submission contains no player speech to cite.") +
             (approaches.length
-              ? ' If a Do brings the player face to face with a new NPC before speaking, cite the player’s description of that person with firstContact:{input:"<their words in that Do>"} on the visible introduction. They hear the speech that follows.' +
+              ? ' If a Do brings the player face to face with a new NPC before speaking, cite the player’s description of that person with firstContact:{input:"<their words in that Do>"} in the new NPC’s arrival details. They hear the speech that follows.' +
                 (approaches.length > 1
                   ? " For repeated wording, occurrence counts matches in Do passages followed by speech, starting at 1."
                   : "")
@@ -1310,6 +1309,7 @@ export function createSceneWriting({
           ? {
               taggedSceneReply: true as const,
               writerBeats: 3 as const,
+              ...(npcIntroduction && { localNpcBeats: true as const }),
               normalizedSceneHeaders: 2 as const,
               retainVisibleActions: true as const,
               narrationSpriteTarget: true as const,

@@ -186,6 +186,7 @@ export function compactSceneExchange(
   transcript: boolean,
   episode: AcceptedEpisode,
   currentIncarnation: (id: string) => string | undefined,
+  roomResults: ReadonlySet<string>,
 ) {
   const visible: Record<string, ContinuityEvidence> = {};
   const citation = (ref: string) => {
@@ -263,11 +264,28 @@ export function compactSceneExchange(
     });
     const first = words[0];
     const shared = first && words.every((row) => row?.identity === first.identity);
+    const sight =
+      perceivedBy.player?.channel === "sight"
+        ? perceivedBy.player.source.map(({ ref }) => sources[ref]).filter((source) => source.kind === "observation")
+        : [];
+    const performer =
+      line?.performedBy && !line.contactHidden && sight.some((source) => source.actorId === line.performedBy)
+        ? line.performedBy
+        : undefined;
+    if (
+      performer &&
+      currentIncarnation(performer) !== episode.actors.find((actor) => actor.id === performer)?.incarnation
+    )
+      former.add(performer);
     if (shared) visible[first.ref] = { ...first.evidence, perceptions: words.flatMap((row) => row!.perceptions) };
     return {
       segment: {
         ...segment,
         ...(playerTranscriptLabel ? { playerTranscriptLabel } : {}),
+        ...(performer ? { performedBy: performer } : {}),
+        ...(sight.some((source) => roomResults.has(continuitySourceUnit(source))) && {
+          witnessedRoomResult: true,
+        }),
         ...(crossed?.length ? { zoneCrossing: crossed } : {}),
       },
       shared: shared ? { actors: words.map((row) => row!.actor), ref: first.ref, act: first.evidence.act } : undefined,
@@ -281,15 +299,18 @@ export function compactSceneExchange(
     transcript && common && sharedLines.every((row) => JSON.stringify(row.actors) === JSON.stringify(common))
       ? common
       : undefined;
+  // The same submitted span can have several witnesses. Each keeps their own citation and channel.
+  const inputs = Map.groupBy(groundedInput, ({ id, channel, text }) => JSON.stringify([id, channel, text]));
   const exchange = {
     pastExchange: "e" + exchangeNumber,
     inputWithheld: true,
     ...(former.size ? { formerActors: [...former] } : {}),
     ...(groundedInput.length
       ? {
-          groundedInput: groundedInput.map(({ id: _id, source, ...row }) => ({
-            ...row,
-            source: source.map(citation),
+          groundedInput: [...inputs.values()].map((rows) => ({
+            text: rows[0].text,
+            channel: rows[0].channel,
+            perceivedBy: rows.map((row) => [row.for, row.source.map(citation)]),
           })),
         }
       : {}),
