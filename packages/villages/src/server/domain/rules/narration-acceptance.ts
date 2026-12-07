@@ -722,11 +722,13 @@ export function acceptNarrationContinuity(
         ACTOR_MEMORY_TARGETS_ROOM,
       );
       memoryRequire(
-        readset.writerBeats !== 3 || !(roomArray || note.for === "room") || note.roomResult === true,
+        (readset.writerBeats !== 3 && readset.writerBeats !== 4) ||
+          !(roomArray || note.for === "room") ||
+          note.roomResult === true,
         "A lasting Room change needs its own witnessed result.",
       );
       let proposal = roomArray ? { ...note, for: "room" } : raw;
-      if (readset.writerBeats === 3 && (note.accept || note.closeOffer)) {
+      if ((readset.writerBeats === 3 || readset.writerBeats === 4) && (note.accept || note.closeOffer)) {
         memoryRequire(
           Array.isArray(proposalAnswers) &&
             proposalAnswers

@@ -169,7 +169,9 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     const prompt = messages.map(({ content }) => content).join("\n");
     const response = ++calls;
     if (response === 1) {
-      assert(prompt.includes('{"memories":[{"class":"desire"'));
+      assert(
+        prompt.includes('"memories":[{"class":"desire"') && prompt.includes('alongside "beats" inside that object'),
+      );
       assert(prompt.includes('"source":["self"]'));
     }
     assert.doesNotMatch(prompt, /The game records the exact requested fact/u);
@@ -494,7 +496,7 @@ for (const scenario of scenarios)
           beats: fixtureBeats(
             ["mara", "bryn"].map((who) => ({
               visible: (who === "mara" ? "Mara" : "Bryn") + " steps into the entrance.",
-              choice: fixtureCrossing(messages.at(-1)!.content, who, "exterior"),
+              cross: fixtureCrossing(messages.at(-1)!.content, who, "exterior"),
             })),
           ),
         };

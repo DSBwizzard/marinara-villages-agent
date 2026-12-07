@@ -393,9 +393,9 @@ export const CHARACTER_DIALOGUE_DIRECTION =
   "Give each character their authored voice and only the knowledge they have. Let them interrupt, hesitate, change subjects, or stay quiet when it fits. Leave room for ordinary chatter. Let what they notice and feel shape what they say. ";
 
 const sceneTurnDirection = (tagged = false) =>
-  "Reuse established people; never duplicate identities or nicknames. Place names imply no owners or attendance. Admit named newcomers before actions or speech. " +
+  "Reuse established people. Place names imply no owners or attendance. " +
   (tagged
-    ? "Identify the performer of a witnessed action using the supplied Scene format. Use words for a speaker’s dialogue, including a newly admitted NPC. Surroundings can include indistinct crowd noise. "
+    ? "A local person's first words or visible action establish when they join. Identify the performer when it matters who acted. Surroundings can include indistinct crowd noise. "
     : "Tag actions with actors:[IDs]. Quote a local passerby's one-off remark in observable narration. ") +
   "Treat only quoted player text as spoken aloud in Say. Follow the supplied speech, private thought and attempt boundaries. Residents hear declared speech and can observe the resolved outcomes of attempts. Never quote or speak for the player. " +
   sceneOutcomeDirection +

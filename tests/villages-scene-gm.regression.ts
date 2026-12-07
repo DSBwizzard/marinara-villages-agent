@@ -88,9 +88,18 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       : "  *I privately think about the silver key.* I ask, “Tea?”\n  🪑  ";
     host.model.chatComplete = async (messages: any[]) => {
       calls++;
-      assert.equal(messages.at(-2).content, calls === 1 ? message : "Why?");
+      const submission = JSON.parse(messages.at(-2).content);
+      if (calls === 1 && !invited) {
+        assert.deepEqual(
+          submission.map((part: { kind: string }) => part.kind),
+          ["private", "spoken", "private"],
+        );
+        assert.deepEqual(submission[1], { kind: "spoken", text: "“Tea?”", source: { spoken: 1 } });
+      } else assert.deepEqual(submission, [{ kind: "private", text: calls === 1 ? message : "Why?" }]);
       const prompt = messages.map((row) => row.content).join("\n");
       assert(prompt.includes("Scoped native access authority"));
+      if (invited)
+        for (const kind of ["invite-now", "invite-later", "invite-outside-hours"]) assert(prompt.includes(kind));
       assert.equal(
         prompt.includes("On deciding words use choice:"),
         invited,
@@ -988,8 +997,7 @@ await runCase("packaged-scene/first-contact", async () => {
       content: JSON.stringify({
         beats: [
           {
-            who: "new:seller",
-            arrival: {
+            who: {
               name: "Emil",
               label: "Vendor",
               characterization: "A greens seller.",
@@ -997,13 +1005,13 @@ await runCase("packaged-scene/first-contact", async () => {
             },
             parts: [{ visible: "The greens seller looks up from his crates." }],
           },
-          { who: "new:seller", parts: [{ words: "The courier went east." }] },
+          { who: "Emil", parts: [{ words: "The courier went east." }] },
           {
-            who: "new:seller",
+            who: "Emil",
             parts: [
               {
                 visible: "He points to a small bunch.",
-                keep: { class: "information", for: ["npc:new:seller"], source: [{ spoken: 2 }] },
+                keep: { class: "information", for: ["Emil"], source: [{ spoken: 2 }] },
               },
             ],
           },

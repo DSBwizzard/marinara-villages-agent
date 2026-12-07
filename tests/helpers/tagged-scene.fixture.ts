@@ -14,7 +14,7 @@ export function fixtureCrossing(prompt: string, actor: string, to: string | null
       id === actor && dest === to && label !== "return" && conditions.includes("trespass") === trespass,
   );
   if (!row) throw Error("Fixture attempted an unadvertised crossing for " + actor + " to " + to);
-  return "cross " + row[0];
+  return row[0];
 }
 
 /** Retain the same proposals in packaged fixtures when the active prompt asks for tagged text. */
@@ -68,7 +68,10 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
     const beats = raw.segments.map((line: any) => {
       const part: any = line.kind === "dialogue" ? { words: line.text } : { visible: line.text };
       if (line.kind === "crossing" || line.kind === "departure") {
-        part.choice = fixtureCrossing(reminder, line.who, line.kind === "departure" ? null : line.to, !!line.trespass);
+        return {
+          cross: fixtureCrossing(reminder, line.who, line.kind === "departure" ? null : line.to, !!line.trespass),
+          parts: [part],
+        };
       } else if (line.kind === "narration" && !line.actors && reminder.includes('give surroundings view:"scene"')) {
         part.view = "scene";
       }
@@ -100,11 +103,29 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       beat.who ??= by ?? who;
       const part = beat.parts[0];
       if (beat.who) delete part.view;
-      if (type === "move" || type === "depart") {
-        part.choice = fixtureCrossing(reminder, who, type === "move" ? terms.to : null, !!terms.trespass);
+      if (type === "npc.admit") {
+        const { existingId, localKey, ...profile } = terms;
+        beat.who = existingId ?? profile;
+        const actor = existingId ?? profile.name;
+        if (localKey && typeof actor === "string")
+          for (const related of beats) {
+            if (related.who === localKey) related.who = actor;
+            for (const entry of related.parts[0].keep ?? []) {
+              if (entry.owner === localKey) entry.owner = actor;
+              for (const key of ["for", "about"]) {
+                if (Array.isArray(entry[key]))
+                  entry[key] = entry[key].map((id: string) => (id === localKey ? actor : id));
+              }
+            }
+          }
         continue;
       }
-      if (type === "npc.introduce" && who === beat.who) {
+      if (type === "move" || type === "depart") {
+        beat.cross = fixtureCrossing(reminder, who, type === "move" ? terms.to : null, !!terms.trespass);
+        delete beat.who;
+        continue;
+      }
+      if (type === "npc.introduce" && (who === beat.who || terms.name === beat.who)) {
         part.choice = "introduce";
         continue;
       }

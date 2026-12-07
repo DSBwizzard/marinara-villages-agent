@@ -325,6 +325,10 @@ export function decodeTaggedSceneReply(
   const newcomers = new Map<string, string>();
   // A response-local key can also be written with the NPC namespace after its declaration.
   const actorReference = (id: string) => {
+    if (readset.writerBeats === 4) {
+      const actor = resolveAlias(id)?.id;
+      if (actor && newcomers.has(actor)) return actor;
+    }
     if (readset.normalizedSceneHeaders !== 2 || !id.startsWith("npc:new:") || !newcomers.has(id.slice(4))) return id;
     const key = aliasKey(id);
     return capturedIdentities.has(key) || aliases.has(key) || ambiguous.has(key) || speakers.has(id) ? id : id.slice(4);
@@ -1068,6 +1072,22 @@ export function decodeTaggedSceneReply(
       }
       if (control === "command" && effect.type === "npc.admit")
         registerArrival(effect, id, "new:returning-" + effectIndex);
+      // The writer binds Room results within this incident. Retain both the local result
+      // and the witnessed completion so reload and Repair verify the same causal record.
+      if (
+        readset.writerBeats === 4 &&
+        control === "command" &&
+        effect.type === "circumstance" &&
+        anchor &&
+        Array.isArray(effect.requires)
+      ) {
+        for (const room of keep.filter(
+          (row) => row.roomResult === true && (effect.requires as unknown[]).includes(row.id),
+        )) {
+          if (Array.isArray(room.source) && !room.source.some((proof) => asRecord(proof).segment === anchor!.id))
+            room.source.push({ segment: anchor.id, perceive: { kind: "seen" } });
+        }
+      }
       list.push(effect);
       if (authoredDecisions && control === "keep" && !proposal) continue;
       if (
@@ -1082,11 +1102,12 @@ export function decodeTaggedSceneReply(
         const condition = asRecord(effect.conditions[0]);
         // The typed repair closes the reply. Access status comes from the committed room.
         if (condition.clear === true && readset.repairs.some(({ id }) => id === condition.id)) {
-          if (writer) {
+          if (writer && readset.writerBeats !== 4) {
             const end = writer.next();
             if (!end.done || end.value !== true || index + 1 !== lines.length)
               return { value: null, issue: "invalid_action_option" };
           }
+          if (readset.writerBeats === 4) continue;
           if (authoredDecisions && lines.slice(index + 1).some((rest) => /^(?:\[|Narration!)/u.test(rest)))
             return { value: null, issue: "invalid_action_option" };
           break;
@@ -1342,6 +1363,7 @@ export function decodeTaggedSceneReply(
         agreedTrespass &&
         (!structuredBeats ||
           choice?.kind !== "follow" ||
+          (readset.writerBeats === 4 && !choice.agrees) ||
           !(choice.outingVenue || choice.helpTrespass || choice.trespass) ||
           choice.residentsOnly)
       )
@@ -1560,7 +1582,7 @@ export function decodeTaggedSceneReply(
             const prior = typeof counter === "number" ? proposals[counter - 1] : undefined;
             if (
               counter !== undefined &&
-              (readset.writerBeats !== 3 ||
+              ((readset.writerBeats !== 3 && readset.writerBeats !== 4) ||
                 !prior ||
                 prior.kind !== "appointment" ||
                 !prior.meeting ||

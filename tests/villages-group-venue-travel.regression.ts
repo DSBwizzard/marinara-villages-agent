@@ -247,7 +247,7 @@ for (const scenario of [
             ? [{ who: "mara", visible: "She nods.", choice: mara }]
             : [
                 { who: "mara", words: "I'll walk to the orchard with you.", choice: mara },
-                { visible: "Mara comes inside to join you.", choice: fixtureCrossing(format, "mara", "common") },
+                { visible: "Mara comes inside to join you.", cross: fixtureCrossing(format, "mara", "common") },
               ];
         return { content: JSON.stringify({ beats: fixtureBeats(beats) }), finishReason: "stop" };
       }

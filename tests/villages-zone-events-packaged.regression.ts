@@ -271,7 +271,7 @@ const model = {
     if (prompt.includes("return an empty beats array")) {
       assert(prompt.includes('{"beats":['));
       assert.doesNotMatch(messages.at(-1)!.content, /one JSON object/);
-      assert.doesNotMatch(prompt, /npcReturnCandidate|npcArrivalCandidate|new:baker/);
+      assert.doesNotMatch(prompt, /"localNpc":|new:baker/);
       assert.equal(options?.responseFormat, undefined);
     }
     assert(answer, "Only an explicitly supplied synthetic response may dispatch");
@@ -287,7 +287,7 @@ const model = {
     };
   },
 };
-const writer = (...beats: { who?: string; parts: object[] }[]) => JSON.stringify({ beats });
+const writer = (...beats: { who?: string | object; cross?: number; parts: object[] }[]) => JSON.stringify({ beats });
 const person = (who: string, ...parts: object[]) => ({ who, parts });
 const setting = (visible: string) => ({ parts: [{ visible, view: "scene" }] });
 const quiet = writer();
@@ -383,7 +383,18 @@ async function turn(id: string, raw: object, message?: string, contacted?: strin
   provide(raw);
   const before = completions;
   const result = await request("/rooms/turn", payload);
-  assert.equal(lastInput, payload.message);
+  if (contacted) assert.equal(lastInput, payload.message);
+  else {
+    const parts = JSON.parse(lastInput) as { kind: string; text: string }[];
+    assert(parts.every((part) => payload.message.includes(part.text)));
+    if (id === "mixed") {
+      assert.deepEqual(
+        parts.map((part) => part.kind),
+        ["private", "spoken", "private"],
+      );
+      assert.equal(parts[1]!.text, "“We can discuss the harbour tomorrow.”");
+    }
+  }
   assert.equal(completions, before + 1);
   assert.equal(turnOf(id)?.acceptance.status, "applied");
   const episode = episodeOf(id);
@@ -889,7 +900,7 @@ try {
     (prompt) =>
       writer(
         setting("Water drips off the entrance post."),
-        person("aqua", { visible: "", choice: fixtureCrossing(prompt, "aqua", "exterior") }),
+        { cross: fixtureCrossing(prompt, "aqua", "exterior"), parts: [{ visible: "" }] },
         person("distant", { visible: "Distant Resident stops beside you." }),
         person("aqua", { words: "I can talk out here." }),
       ),
@@ -942,18 +953,14 @@ try {
   );
   assert.equal(episodeOf("entrance-unknown-actor"), undefined);
   const steppedOut = await entranceTurn("entrance-crossing", "I wait beside the entrance.", (prompt) =>
-    writer(
-      person(
-        "aqua",
-        { words: "Words from before the crossing." },
-        {
-          visible: "Aqua rounds the corner of the terrace and stops beside the entrance post.",
-          choice: fixtureCrossing(prompt, "aqua", "exterior"),
-        },
+    writer(person("aqua", { words: "Words from before the crossing." }), {
+      cross: fixtureCrossing(prompt, "aqua", "exterior"),
+      parts: [
+        { visible: "Aqua rounds the corner of the terrace and stops beside the entrance post." },
         { words: "I can talk out here." },
         { visible: "Aqua brushes dust from a sleeve." },
-      ),
-    ),
+      ],
+    }),
   );
   assert.equal(steppedOut.zoneId, "exterior");
   assert.deepEqual(steppedOut.activeIds, ["aqua"]);
@@ -978,12 +985,10 @@ try {
     "entrance-crossing-back",
     "I wait while Aqua heads back to the terrace.",
     (prompt) =>
-      writer(
-        person("aqua", {
-          visible: "Aqua lifts a hand in farewell and heads back onto the terrace.",
-          choice: fixtureCrossing(prompt, "aqua", "terrace"),
-        }),
-      ),
+      writer({
+        cross: fixtureCrossing(prompt, "aqua", "terrace"),
+        parts: [{ visible: "Aqua lifts a hand in farewell and heads back onto the terrace." }],
+      }),
   );
   assert.deepEqual(steppedBack.activeIds, []);
   assert.deepEqual(steppedBack.participants, []);
@@ -996,20 +1001,10 @@ try {
     "I tap the window and wait outside.",
     writer(
       {
-        parts: [
-          {
-            visible: "A shopkeeper comes around from the side of the building and stops by the window.",
-            choice: "npc.admit",
-            terms: {
-              localKey: "new:keeper",
-              name: "Mera",
-              label: "Shopkeeper",
-              characterization: "A shopkeeper finishing her work.",
-            },
-          },
-        ],
+        who: { name: "Mera", label: "Shopkeeper", characterization: "A shopkeeper finishing her work." },
+        parts: [{ visible: "A shopkeeper comes around from the side of the building and stops by the window." }],
       },
-      person("new:keeper", { visible: "She folds the cloth over her arm." }, { words: "We shut at six." }),
+      person("Mera", { visible: "She folds the cloth over her arm." }, { words: "We shut at six." }),
     ),
   );
   assert.equal(admittedShopkeeper.activeIds.length, 1);

@@ -65,7 +65,7 @@ import {
   decodeContinuityPagesSync,
 } from "../packages/villages/src/server/adapters/storage/continuity-pages.js";
 
-const writer = (...beats: { who?: string; parts: object[] }[]) => JSON.stringify({ beats });
+const writer = (...beats: { who?: string | object; parts: object[] }[]) => JSON.stringify({ beats });
 const says = (who: string, words: string) => ({ who, parts: [{ words }] });
 const visible = (text: string) => ({ parts: [{ visible: text, view: "scene" }] });
 const at = "2026-11-09T12:00:00.000Z";
@@ -133,6 +133,7 @@ function fixture(
   const checkpoints = new Map<string, unknown>(),
     calls = { purchases: 0, resolutions: 0, reads: 0 };
   const formats: unknown[] = [];
+  const loreQueries: string[] = [];
   let response: Record<string, unknown> | string | undefined;
   let operationId = "operation";
   let messages: any[] = [],
@@ -175,8 +176,15 @@ function fixture(
       },
     }),
     readEffectiveVillagerCard,
-    readVillageLore: async () => {
+    readVillageLore: async (
+      _ids: unknown,
+      query: string,
+      _signal: unknown,
+      _budget: unknown,
+      options: { current: string },
+    ) => {
       assert(!unavailable);
+      loreQueries.push(query, options.current);
       return [];
     },
     completeWithRoom: async (selected: { model: string }, input: any[], _tokens: number, options: any) => {
@@ -213,6 +221,7 @@ function fixture(
     checkpoints,
     calls,
     formats,
+    loreQueries,
     writing,
     respondWith: (raw: Record<string, unknown> | string) => {
       response = raw;
@@ -318,7 +327,7 @@ await runCase("narration-writing/empty-cast-npc", async () => {
         (person: { name: string; id?: string }) => person.name === "Mara" && !person.id,
       ),
     );
-    assert.match(prompt, /newcomer/u);
+    assert.match(prompt, /For a new supporting person supply who:/u);
     assert.equal(f.calls.purchases, 1);
   }
 });
@@ -332,12 +341,7 @@ await runCase("narration-writing/wait-for-absent-villager", async () => {
   f.scene.participants = [];
   f.scene.sceneAttendance!.occupants = [];
   const input = "I wait for Mara outside.";
-  f.respondWith(
-    writer(
-      { parts: [{ visible: "Mara arrives.", choice: "npc.admit", terms: { existingId: f.id } }] },
-      says(f.id, "Hello."),
-    ),
-  );
+  f.respondWith(writer({ who: f.id, parts: [{ visible: "Mara arrives." }] }, says(f.id, "Hello.")));
   await assert.rejects(f.writing.generate(f.scene, input, "chat"), (error: any) => {
     assert(error.failure?.responseDiagnostics?.replyIssue);
     return true;
@@ -350,26 +354,17 @@ await runCase("narration-writing/wait-for-absent-villager", async () => {
   f.respondWith(
     writer(
       {
-        parts: [
-          {
-            visible: "A woman steps into the doorway.",
-            choice: "npc.admit",
-            terms: {
-              localKey: "new:shopkeeper",
-              name: "Mara",
-              label: "Shopkeeper",
-              characterization: "Keeps the shop.",
-            },
-          },
-        ],
+        who: { name: "Mara", label: "Shopkeeper", characterization: "Keeps the shop." },
+        parts: [{ visible: "A woman steps into the doorway." }],
       },
-      says("new:shopkeeper", "Come through."),
+      says("Mara", "Come through."),
     ),
   );
-  const duplicate = await f.writing.generate(f.scene, input, "chat");
   const before = memoryHash(f.state);
-  const held = acceptNarration(f.state, duplicate, "duplicate-villager", duplicate.readset.capturedAt);
-  assert(held.held && !held.episode);
+  await assert.rejects(
+    f.writing.generate(f.scene, input, "chat"),
+    (error: any) => error.failure?.responseDiagnostics?.replyIssue === "structured_reply",
+  );
   assert.equal(memoryHash(f.state), before, "A duplicate cannot add a person, a Memory, an invitation, or an Episode.");
 
   f.nextOperation("still-waiting");
@@ -384,12 +379,109 @@ await runCase("narration-writing/wait-for-absent-villager", async () => {
   assert(recalled("player").some((part) => part.text === "The light slips lower across the step."));
   assert.deepEqual(recalled(f.id), []);
   assert(!publication.readset.npcCandidates.some(({ npc }) => npc.id === f.id));
+  const ranked: string[] = [];
+  const absent = fixture(
+    undefined,
+    "fixture",
+    async (query, build) => {
+      ranked.push(query);
+      return build();
+    },
+    true,
+  );
+  absent.scene.activeIds = [];
+  absent.scene.participants = [];
+  absent.scene.sceneAttendance!.occupants = [];
+  const draft = '"A turquoise rook." I worry about my hat.';
+  absent.respondWith(writer(visible("Wind catches the brim of your hat.")));
+  const projected = await absent.writing.generate(
+    absent.scene,
+    draft,
+    "chat",
+    undefined,
+    undefined,
+    undefined,
+    false,
+    undefined,
+    [{ kind: "say", end: draft.length }],
+  );
+  assert.equal(projected.readset.source.input, draft);
+  assert(!JSON.stringify(absent.messages()).includes("turquoise rook"));
+  assert.deepEqual(ranked, [" I worry about my hat."]);
+  assert.equal(absent.loreQueries.length, 2);
+  assert(
+    absent.loreQueries.every((query) => query.includes("I worry about my hat.") && !query.includes("turquoise rook")),
+  );
+  const saved = acceptNarration(absent.state, projected, "alone", projected.readset.capturedAt);
+  assert(!saved.held);
+  assert.equal(saved.episode!.privateInput, draft);
+  const player = actorEpisodeView(
+    saved.episode!,
+    absent.state.continuity,
+    continuityActor(absent.state, "player"),
+    absent.state.episodes,
+  )!;
+  assert(player.input.some((p) => p.text.includes("turquoise rook")));
+  assert(
+    !actorEpisodeView(
+      saved.episode!,
+      absent.state.continuity,
+      continuityActor(absent.state, absent.id),
+      absent.state.episodes,
+    ),
+  );
   const prompt = f
     .messages()
     .map(({ content }) => content)
     .join("\n");
   assert(!prompt.includes("[return " + f.id + "]") && !prompt.includes("[return supplied-id]"));
   assert.equal(f.calls.purchases, 3, "one call per deliberate Send");
+  absent.nextOperation("meet-baker");
+  const approach = "I step up to the baker.";
+  const cake = "Can you make a wedding cake?";
+  const together = approach + "\n\n" + JSON.stringify(cake);
+  absent.respondWith(
+    writer({
+      who: { name: "Nola", label: "Baker", characterization: "She bakes bread.", firstContact: { input: "the baker" } },
+      parts: [{ visible: "The baker wipes flour from her hands." }],
+    }),
+  );
+  const first = await absent.writing.generate(
+    absent.scene,
+    together,
+    "chat",
+    undefined,
+    undefined,
+    undefined,
+    false,
+    undefined,
+    [
+      { kind: "do", end: approach.length },
+      { kind: "say", end: together.length },
+    ],
+  );
+  assert(!JSON.stringify(absent.messages()).includes(cake));
+  assert(absent.messages().at(-1).content.includes("Establish contact on this Send"));
+  const meeting = acceptNarration(absent.state, first, "meet-baker", first.readset.capturedAt);
+  assert(!meeting.held, JSON.stringify(meeting.rejected));
+  const ep = readAcceptedEpisode(meeting.episode, absent.state.seed);
+  const baker = ep.commandReceipts.find((r) => r.admission)!.targetId;
+  assert.deepEqual(
+    actorEpisodeView(
+      ep,
+      absent.state.continuity,
+      continuityActor(absent.state, baker),
+      absent.state.episodes,
+    )!.input.map((p) => p.text),
+    [cake],
+  );
+  applyAcceptedSceneDelta(absent.scene, ep);
+  absent.nextOperation("baker-answer");
+  const next = await absent.writing.prepareVenueTurnMessages(absent.scene, "", "chat");
+  assert(
+    next.fitted.messages.some((m) => m.content.includes(cake)),
+    "The established baker's first-contact hearing is available for the next answer.",
+  );
 });
 
 await runCase("narration-writing/new-encounter", async () => {
@@ -415,8 +507,11 @@ await runCase("narration-writing/new-encounter", async () => {
   const admit = (person: Record<string, unknown>, speaker: string) =>
     writer(
       visible("The market is busy."),
-      { parts: [{ visible: "Someone steps out from behind a cart.", choice: "npc.admit", terms: person }] },
-      says(speaker, "Good afternoon."),
+      {
+        who: typeof person.existingId === "string" && !person.returning ? person.existingId : person,
+        parts: [{ visible: "Someone steps out from behind a cart." }],
+      },
+      says(typeof person.name === "string" ? person.name : speaker, "Good afternoon."),
     );
   const known = await turn("met-mara", '"Hello!"', writer(says("Mara", "Hello.")));
   assert(!known.result.held);
@@ -425,21 +520,21 @@ await runCase("narration-writing/new-encounter", async () => {
   const newWithMaraPresent = await turn("mara-present", request, writer(visible("Shoppers mill about.")));
   assert(newWithMaraPresent.publication.readset.source.scene.contactGeneration?.actorIds?.includes(f.id));
   assert(newWithMaraPresent.prompt.includes(request));
-  assert(newWithMaraPresent.prompt.includes('{"arrival":{"name":'));
+  assert(newWithMaraPresent.prompt.includes('who:{"name":'));
 
   f.scene.activeIds = [];
   f.scene.participants = [];
   f.scene.sceneAttendance!.occupants = [];
   const repeated = await turn("not-new", request, admit({ existingId: f.id }, f.id));
   assert.equal(repeated.publication.readset.npcCandidates.find(({ npc }) => npc.id === f.id)?.met, true);
-  assert.match(repeated.prompt, /"npcReturnCandidate":/u);
+  assert.match(repeated.prompt, /"localNpc":/u);
   assert(!repeated.result.held);
   assert.equal(repeated.result.episode?.commandReceipts.find((row) => row.kind === "npc")?.targetId, f.id);
 
   const newNpc = await turn(
     "new-invented",
     "None of these faces look familiar. I stop by the next cart to say hello.",
-    admit({ localKey: "new:tess", name: "Tess", label: "Flower seller" }, "new:tess"),
+    admit({ name: "Tess", label: "Flower seller" }, "Tess"),
   );
   assert(!newNpc.result.held);
   const tess = newNpc.result.episode?.commandReceipts.find(({ kind }) => kind === "npc")?.targetId;
@@ -488,11 +583,12 @@ await runCase("narration-writing/new-encounter", async () => {
   assert(!firstMeeting.result.held);
   assert.equal(firstMeeting.publication.readset.npcCandidates.length, 4);
   assert.equal(firstMeeting.publication.readset.npcCandidates.find(({ npc }) => npc.id === unseenId)?.met, false);
-  assert.match(firstMeeting.prompt, /"npcArrivalCandidate":/u);
+  assert.match(firstMeeting.prompt, /"localNpc":/u);
   const listed = firstMeeting.prompt
     .split("\n")
-    .filter((line) => line.startsWith('{"npcReturnCandidate":'))
-    .map((line) => JSON.parse(line).npcReturnCandidate);
+    .filter((line) => line.startsWith('{"localNpc":'))
+    .map((line) => JSON.parse(line).localNpc)
+    .filter((npc) => npc.metByPlayer);
   assert.equal(listed.length, firstMeeting.publication.readset.npcCandidates.filter((row) => row.met).length);
   assert.equal(firstMeeting.result.episode?.commandReceipts.find(({ kind }) => kind === "npc")?.targetId, unseenId);
   assert(npcEncounterIndex(f.state).has(unseenId));
@@ -500,10 +596,7 @@ await runCase("narration-writing/new-encounter", async () => {
   const returning = await turn(
     "returning",
     "I look for Mara.",
-    writer(
-      { parts: [{ visible: "Mara walks up to the cart.", choice: "npc.admit", terms: { existingId: f.id } }] },
-      says(f.id, "Morning."),
-    ),
+    writer({ who: f.id, parts: [{ visible: "Mara walks up to the cart." }] }, says(f.id, "Morning.")),
   );
   assert(!returning.result.held);
   assert(returning.publication.readset.npcCandidates.some(({ npc }) => npc.id === f.id));

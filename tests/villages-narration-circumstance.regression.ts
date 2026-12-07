@@ -159,6 +159,60 @@ function roomDamage() {
 }
 
 await runCase("narration-circumstance/room-damage", () => {
+  {
+    const f = roomDamage();
+    const readset = {
+      ...f.readset,
+      writerBeats: 4 as const,
+      decisionBeats: true as const,
+      actorBeatParts: true as const,
+      orderedSceneBeats: 2 as const,
+      normalizedSceneHeaders: 2 as const,
+      taggedSceneReply: true as const,
+      retainVisibleActions: true as const,
+      authoritativeSceneBeats: true as const,
+      witnessedSceneNarration: true as const,
+      explicitSceneEvidence: true as const,
+      lastingRoomBeats: true as const,
+    };
+    const { roomKeeps: _oldLabels, ...condition } = f.raw.commands[0].conditions[0];
+    const wire = JSON.stringify({
+      beats: [
+        {
+          parts: [
+            { room: "A cracked pane hangs from the frame.", replace: f.window.id },
+            {
+              room: "Fresh glass splinters cover the floor.",
+              choice: "circumstance",
+              terms: { situation: f.raw.commands[0].situation, conditions: [condition] },
+            },
+          ],
+        },
+      ],
+    });
+    const decoded = decodeTaggedSceneReply(wire, readset);
+    assert(decoded.value, decoded.issue);
+    const outcome = acceptNarration(
+      f.state,
+      { raw: decoded.value, readset, responseDigest: memoryHash(decoded.value) },
+      "ordered-damage",
+      at,
+    );
+    assert(!outcome.held, JSON.stringify(outcome.rejected));
+    const episode = readAcceptedEpisode(outcome.episode, f.state.seed);
+    assert.equal(
+      episode.commandReceipts.find((r) => r.kind === "circumstance")?.conditionDamage?.[0].entries.length,
+      2,
+    );
+    assert.deepEqual(
+      f.state.continuity.versions
+        .filter((v) => episode.continuityVersionIds.includes(v.id) && v.room)
+        .map((v) => v.text)
+        .sort(),
+      ["A cracked pane hangs from the frame.", "Fresh glass splinters cover the floor."].sort(),
+    );
+    assertContinuityRetention(f.state.continuity, f.state.episodes);
+  }
   for (const first of [true, false]) {
     const competing = roomDamage();
     const optional = { ...competing.raw.keep[0], id: "optional", text: "A newly painted window.", independent: true };
@@ -195,9 +249,9 @@ await runCase("narration-circumstance/room-damage", () => {
     assert(accepted.acceptedIds.includes("surviving-note"));
     assert.deepEqual(accepted.rejected.map((row) => row.id).sort(), ["colliding-window", "dependent-note"]);
   }
-  const { roomDamage: recipe, ...facts } = narrationCircumstancePrompt(f.readset.circumstance)!;
-  assert.match(recipe ?? "", /roomKeeps/);
-  assert.deepEqual(narrationCircumstancePrompt(f.readset.circumstance, false), facts);
+  const facts = narrationCircumstancePrompt(f.readset.circumstance)!;
+  assert.equal(facts.ordinaryUseRestrictionAllowed, true);
+  assert(!JSON.stringify(facts).includes("roomKeeps"));
   assert.equal(narrationCircumstancePrompt(null), null);
   f.raw.keep.push({
     id: "unrelated",
@@ -361,6 +415,59 @@ await runCase("narration-circumstance/room-damage", () => {
     );
   }
   const entries = conditions[0].repairEntries!;
+  const orderedReadset = {
+    ...repairReadset,
+    writerBeats: 4 as const,
+    decisionBeats: true as const,
+    normalizedSceneHeaders: 2 as const,
+    orderedSceneBeats: 2 as const,
+    explicitSceneEvidence: true as const,
+    retainVisibleActions: true as const,
+    actorBeatParts: true as const,
+    witnessedSceneNarration: true as const,
+    positionedSceneSources: true as const,
+    lastingRoomBeats: true as const,
+  };
+  const pane = { room: "A new pane sits firmly in the window frame.", replace: f.window.id };
+  const sweep = { room: "The glass has been swept from the floor.", replace: glass.id, remove: true };
+  const finish = { choice: "circumstance", terms: { conditions: [{ id: conditions[0].id, clear: true }] } };
+  for (const variant of ["complete", "named", "separate-beats", "missing", "unrelated"] as const) {
+    const state = structuredClone(f.state);
+    const before = memoryHash(state);
+    const parts = [
+      ...(variant === "missing" ? [] : [{ ...pane, replace: variant === "unrelated" ? f.rug.id : pane.replace }]),
+      { ...sweep, ...finish },
+    ];
+    const wire = JSON.stringify({
+      beats: [
+        ...(variant === "separate-beats"
+          ? parts.map((part) => ({ parts: [part] }))
+          : [{ ...(variant === "named" && { who: "player" }), parts }]),
+        { parts: [{ visible: "Sunlight catches the new pane." }] },
+      ],
+    });
+    const { value, issue } = decodeTaggedSceneReply(wire, orderedReadset);
+    assert(value, issue);
+    const outcome = acceptNarration(
+      state,
+      { raw: value, readset: orderedReadset, responseDigest: memoryHash(value) },
+      "ordered-repair",
+      repairAt,
+    );
+    if (variant === "missing" || variant === "unrelated") {
+      assert(outcome.held && !outcome.episode);
+      assert.equal(memoryHash(state), before);
+    } else {
+      assert(!outcome.held, JSON.stringify(outcome.rejected));
+      const episode = readAcceptedEpisode(outcome.episode, state.seed);
+      assert.deepEqual(
+        episode.segments.map((p) => p.content),
+        [pane.room, sweep.room, "Sunlight catches the new pane."],
+      );
+      assert.equal(episode.continuityVersionIds.length, 2);
+      assert.equal(state.narrative!.conditions[0].clearedAt, repairAt);
+    }
+  }
   // A completed repair names the saved condition and affected Room entries once.
   // The game derives which writes have to commit together.
   const writerReadset = { ...repairReadset, decisionBeats: true as const, writerBeats: true as const };

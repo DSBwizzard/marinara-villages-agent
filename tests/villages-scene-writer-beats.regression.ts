@@ -9,12 +9,15 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import { generationActorViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { configureSceneCostWorld } from "./fixtures/scene-cost.fixture.js";
+import { fixture as residentWorldFixture } from "./fixtures/villages-resident-world.fixture.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 
 const host = await packagedSceneServer({
   rawCompletion: true,
   configure(world, now) {
     configureSceneCostWorld(world, now, "invitation");
+    world.maps = structuredClone(residentWorldFixture().state().maps);
+    world.venues[0].presentation.mapId = world.maps[0].id;
     world.spontaneousEvents = false;
     world.venues[0].access!.managerIds = ["mara"];
   },
@@ -24,7 +27,8 @@ const world = () => repo.readAuthority({ memories: true });
 async function send(
   input: string,
   beats:
-    { who?: string; arrival?: object; parts: object[] }[] | ((prompt: string) => { who?: string; parts: object[] }[]),
+    | { who?: string | object; cross?: number; parts: object[] }[]
+    | ((prompt: string) => { who?: string; parts: object[] }[]),
   expectedStatus: "published" | "held" | "partial" = "published",
   memories?: object[],
   frame?: (scene: string) => string,
@@ -222,10 +226,33 @@ try {
   assert(holders.some((h) => h.kind === "actor" && h.id === "mara"));
   const final = await send('"Really?"', [{ who: "Mara", parts: [{ words: "Yes." }] }]);
   assert(final.prompt.includes(spoken));
+  const discovery = await send('"Where does this trail go?"', (prompt) => {
+    assert(prompt.includes('choice:"place.discover"'));
+    return [
+      {
+        who: "mara",
+        parts: [
+          {
+            visible: "Mara unfolds a trail map and points out the Hideaway.",
+            choice: "place.discover",
+            terms: { place: { name: "Hideaway", description: "A shelter beside the old path." } },
+          },
+        ],
+      },
+    ];
+  });
+  const discoveredWorld = await world();
+  const [placeReceipt] = discovery.episode!.commandReceipts;
+  assert.equal(placeReceipt.kind, "discovery");
+  const place = discoveredWorld.worldPlaces.places[placeReceipt.targetId];
+  assert.equal(place.location.name, "Hideaway");
+  assert(place.knownBy.includes("mara") && place.knownBy.includes("player"));
+  assert.equal(discovery.episode!.segments[0].performedBy, "mara");
   await send(
     '"About that smile?"',
-    [{ who: "mara", parts: [{ words: "Did I smile?" }, { private: suspicion, keep: { class: "perspective" } }] }],
+    [{ who: "mara", parts: [{ words: "Did I smile?" }, { private: suspicion }] }],
     "partial",
+    [{ class: "perspective", owner: "mara", source: [] }],
   );
   await send(
     '"Can someone else run it?"',
@@ -263,22 +290,11 @@ try {
   const annotation = JSON.stringify({
     memories: [{ class: "desire", owner: "mara", source: ["self"], text: "She wants to learn the carillon." }],
   });
-  const twoFrames = await send(
-    '"What would you like to learn?"',
-    sentence,
-    "published",
-    undefined,
-    (scene) => scene + "\n" + annotation,
-  );
-  assert(
-    (await world()).continuity.versions.some(
-      (v) => twoFrames.episode!.continuityVersionIds.includes(v.id) && v.text === "She wants to learn the carillon.",
-    ),
-  );
+  await send('"What would you like to learn?"', sentence, "held", undefined, (scene) => scene + "\n" + annotation);
   await send(
     '"Again?"',
     sentence,
-    "partial",
+    "held",
     undefined,
     (scene) =>
       scene +
@@ -348,11 +364,10 @@ try {
   const together = "Together they lift the parcel onto the bench.";
   const joint = await send('"Can I help?"', [
     {
-      who: "new:pat",
-      arrival: { name: "Pat", label: "parcel carrier", characterization: "A parcel carrier." },
+      who: { name: "Pat", label: "parcel carrier", characterization: "A parcel carrier." },
       parts: [{ words: "One end each." }],
     },
-    { parts: [{ actors: ["player", "new:pat"], visible: together }] },
+    { parts: [{ actors: ["player", "Pat"], visible: together }] },
   ]);
   const settled = await world();
   const pat = Object.values(settled.worldPlaces.npcs).find((n) => n.name === "Pat")!;

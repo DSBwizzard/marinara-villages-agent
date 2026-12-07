@@ -173,6 +173,7 @@ export function narrationContinuityContext(
   rememberFor?: string,
   recall?: RecallPriority,
   proposalSigners: string[] = [],
+  recallInput = input,
 ) {
   memoryRequire(state.seed === scene.villageSeed && scene.zoneId, "Scene continuity scope changed");
   const episodeId = sceneEpisodeId(state.seed, scene.id, operationId);
@@ -197,7 +198,7 @@ export function narrationContinuityContext(
   const loreAudience = ["player", ...writerIds];
   const actorIds = actors.map(({ id }) => id);
   const npcArrivals = (excluded: readonly string[] = []) =>
-    Object.values(capturePlaceContext(state, scene.placeId, actorIds, input, excluded, recall).npcs).filter(
+    Object.values(capturePlaceContext(state, scene.placeId, actorIds, recallInput, excluded, recall).npcs).filter(
       ({ id }) => !actorIds.includes(id),
     );
   const arrivalLimit = 4;
@@ -228,7 +229,7 @@ export function narrationContinuityContext(
     state.episodes,
     state.continuity,
     holders,
-    input,
+    recallInput,
     256_000,
     scene.id,
     recall,
@@ -291,7 +292,7 @@ export function narrationContinuityContext(
     });
   const circumstanceRoots = new Set(circumstances.flatMap(({ roots }) => roots));
   const requiredRoots = nativeCircumstanceRoots(state, at, views, { placeId: scene.placeId, zoneId: scene.zoneId });
-  const recallQuery = input;
+  const recallQuery = recallInput;
   const memoryChange = !!rememberFor;
   if (rememberFor) {
     if (!scene.activeIds.includes(rememberFor) || contactPosition(scene, rememberFor) !== scene.zoneId)
@@ -320,7 +321,7 @@ export function narrationContinuityContext(
   });
   const repairs = sceneRepairOffers(state, scene, room, at);
   const roomSelection = selectRoomContinuity(state.continuity, state.episodes, room, at, {
-    query: input,
+    query: recallInput,
     bytes: capacity,
     requiredIds: [],
     preferredIds: repairs.flatMap((repair) => repair.entries),
@@ -509,7 +510,7 @@ export function narrationContinuityContext(
       ...emptyPart(),
       block: {
         text: JSON.stringify({
-          [met ? "npcReturnCandidate" : "npcArrivalCandidate"]: {
+          localNpc: {
             id: npc.id,
             profile: npcProfile(npc),
             ...(met !== undefined ? { metByPlayer: met } : {}),

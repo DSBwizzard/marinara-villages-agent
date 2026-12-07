@@ -58,10 +58,11 @@ export type NarrationReadset = {
   normalizedSceneHeaders?: true | 2;
   orderedSceneBeats?: true | 2;
   actorBeatParts?: true;
-  /** The admitted wire format: true groups entries by actor, 2 places the actor on each entry. */
-  writerBeats?: true | 2 | 3;
+  /** Captured writer contract. New requests use one ordered Scene object. */
+  writerBeats?: true | 2 | 3 | 4;
   localNpcBeats?: true;
   lastingRoomBeats?: true;
+  scenePlaceDiscovery?: true;
   retainVisibleActions?: true;
   witnessedSceneNarration?: true;
   narrationSpriteTarget?: true;

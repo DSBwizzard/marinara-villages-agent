@@ -1329,9 +1329,7 @@ await runCase("weekly-agenda/composed-evidence", async () => {
     calls++;
     if (calls === 1) {
       assert(prompt.includes(secret), "the current GM can use the author's thought");
-      const packet = JSON.parse(
-        prompt.match(/Play the author's current submission in this exact order: (\[[^\n]*\])\./u)![1],
-      );
+      const packet = JSON.parse(messages.at(-2)!.content);
       assert.deepEqual(
         packet.map(({ kind }: { kind: string }) => kind),
         ["spoken", "private", "spoken", "attempt", "spoken", "attempt"],
