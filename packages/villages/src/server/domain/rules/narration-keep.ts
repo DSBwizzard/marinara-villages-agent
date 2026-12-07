@@ -433,7 +433,7 @@ export function prepareNarrationKeep(
   recognizeDirectOfferSpeech?: NarrationReadset["recognizeDirectOfferSpeech"],
   explicitSceneEvidence?: true,
   decisionBeats?: true,
-  writerBeats?: true,
+  writerBeats?: true | 2,
 ) {
   if (writerBeats) {
     const note = asRecord(raw);

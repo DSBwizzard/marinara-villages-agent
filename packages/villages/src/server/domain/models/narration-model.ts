@@ -42,6 +42,7 @@ export type NarrationReadset = {
   playerNavigation?: "explicit" | "conclude";
   sceneResidentMovement?: true;
   sceneArrivals?: string[];
+  sceneCrossings?: import("../rules/resident-movement.js").SceneCrossing[];
   bedroomChoices?: ReturnType<typeof import("../rules/bedroom-knowledge.js").bedroomChoices>;
   sceneFollowing?: true | 2;
   outingVenues?: string[];
@@ -55,7 +56,8 @@ export type NarrationReadset = {
   normalizedSceneHeaders?: true | 2;
   orderedSceneBeats?: true | 2;
   actorBeatParts?: true;
-  writerBeats?: true;
+  /** The admitted wire format: true groups entries by actor, 2 places the actor on each entry. */
+  writerBeats?: true | 2;
   retainVisibleActions?: true;
   witnessedSceneNarration?: true;
   narrationSpriteTarget?: true;

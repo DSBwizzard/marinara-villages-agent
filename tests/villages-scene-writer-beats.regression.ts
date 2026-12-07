@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
+import { publicSceneLiveReply } from "../packages/villages/src/server/domain/rules/scene-public.js";
+import { sceneReadingSteps } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { generationActorViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -20,7 +22,7 @@ const repo = createVillageRepository(() => host.documents as never);
 const world = () => repo.readAuthority({ memories: true });
 async function send(
   input: string,
-  beats: object[] | ((prompt: string) => object[]),
+  beats: { who?: string; parts: object[] }[] | ((prompt: string) => { who?: string; parts: object[] }[]),
   expectedStatus: "published" | "held" | "partial" = "published",
 ) {
   let calls = 0;
@@ -29,7 +31,11 @@ async function send(
     calls++;
     prompt = messages.map((m) => m.content).join("\n");
     return {
-      content: JSON.stringify({ beats: typeof beats === "function" ? beats(prompt) : beats }),
+      content: JSON.stringify({
+        beats: (typeof beats === "function" ? beats(prompt) : beats).flatMap(({ who, parts }) =>
+          parts.map((p) => ({ who, ...p })),
+        ),
+      }),
       finishReason: "stop",
     };
   };
@@ -67,13 +73,44 @@ try {
       who: "Mara",
       parts: [
         { words: wording },
-        { visible: "She sets a cup down." },
+        { visible: "She sets a cup down. She pauses." },
         { words: "Tea?" },
         { private: "There is something wistful about the sound." },
       ],
     },
   ]);
   assert.deepEqual(plain.episode!.commandReceipts, []);
+  const liveSteps = () => {
+    const live = publicSceneLiveReply(host.scene());
+    return sceneReadingSteps(live.lines, live.id).map((step) => step.text);
+  };
+  assert.deepEqual(liveSteps(), [
+    "“" + wording + "” She sets a cup down. She pauses.",
+    "Tea?",
+    "There is something wistful about the sound.",
+  ]);
+  const paced = await send('"And then?"', [
+    { who: "Mara", parts: [{ words: wording }] },
+    { who: "mara", parts: [{ visible: "She sets a cup down.\r\n \r\nShe pauses." }] },
+    { who: "Mara", parts: [{ words: "Tea?" }, { private: "There is something wistful about the sound." }] },
+  ]);
+  assert.deepEqual(liveSteps(), [
+    "“" + wording + "” She sets a cup down.",
+    "She pauses.",
+    "Tea?",
+    "There is something wistful about the sound.",
+  ]);
+  const evidence = (episode: NonNullable<typeof plain.episode>) =>
+    episode.segments.map(({ kind, speakerId, performedBy, content, heardBy, narratorOnly }) => ({
+      kind,
+      speakerId,
+      performedBy,
+      content,
+      heardBy,
+      narratorOnly,
+    }));
+  assert.deepEqual(evidence(paced.episode!), evidence(plain.episode!));
+  assert.deepEqual(paced.episode!.commandReceipts, plain.episode!.commandReceipts);
   assert((await world()).venues[0].access!.managerIds.includes("mara"));
   const invite = await send('"Shall we?"', (prompt) => {
     const entry = prompt.split("\n").find((line) => line.startsWith("Visit choices "));
@@ -82,13 +119,15 @@ try {
     return [
       {
         who: "mara",
-        parts: [{ visible: "She holds the door and beckons you through.", choice, terms: { escort: true } }],
+        parts: [{ visible: "She holds the door.\n\nShe beckons you through.", choice, terms: { escort: true } }],
       },
     ];
   });
   const access = (await world()).venues[0].access!.permissions;
   assert(access.some((p) => p.visitorId === "player" && p.zoneId === "workshop" && p.accompaniedBy === "mara"));
   assert(invite.episode!.segments.some((s) => s.kind === "narration" && s.performedBy === "mara"));
+  assert.equal(invite.episode!.commandReceipts.filter((r) => r.kind === "access").length, 1);
+  assert.deepEqual(liveSteps(), ["She holds the door.", "She beckons you through."]);
   const granted = await send(
     '"What about tomorrow?"',
     [
@@ -151,7 +190,7 @@ try {
   assert(!privateReply.episode!.segments.some((s) => s.content.includes(motive)));
   const spoken = "The bell clapper fell into my soup.";
   const information = await send('"How was lunch?"', [
-    { who: "mara", parts: [{ words: spoken, keep: { class: "information" } }] },
+    { who: "mara", parts: [{ words: spoken.replace(" fell", "\n\nfell"), keep: { class: "information" } }] },
   ]);
   const after = await world();
   assert(information.prompt.includes(motive));
@@ -209,10 +248,13 @@ try {
   }
   const aside = "There is a tear in the paper.";
   const whispered = await send('"Is the parcel all right?"', [
-    { who: "mara", parts: [{ words: "One moment." }, { words: aside, whisper: "Pat" }] },
+    { who: "mara", parts: [{ words: "One moment." }] },
+    { who: "Pat", parts: [{ words: aside + "\n\n", whisper: "mara" }] },
+    { who: "mara", parts: [{ visible: "She lifts the parcel." }, { visible: "\n\nShe steps away." }] },
   ]);
+  assert.deepEqual(liveSteps(), ["“One moment.” She lifts the parcel.", "She steps away."]);
   const whisper = whispered.episode!.segments.find((part) => part.content === aside)!;
-  assert.equal(whisper.targetId, pat.id);
+  assert.equal(whisper.targetId, "mara");
   assert.deepEqual(whisper.heardBy.toSorted(), ["mara", pat.id].toSorted());
   const afterWhisper = await world();
   const playerView = actorEpisodeView(
@@ -285,7 +327,7 @@ try {
       choice: "access.decide",
       terms: { venue: "mill", zone: "common", decision: { outcome: "standing", visitor: "player" } },
     };
-    return { content: JSON.stringify({ beats: [{ who: "Mara", parts: [part] }] }), finishReason: "stop" };
+    return { content: JSON.stringify({ beats: [{ who: "Mara", ...part }] }), finishReason: "stop" };
   };
   const current = await doorway.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
   assert.equal(current.statusCode, 200, current.body);

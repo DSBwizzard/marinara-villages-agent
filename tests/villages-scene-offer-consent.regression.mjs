@@ -3,7 +3,7 @@ import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.ts
 import { fixtureVillageState } from "./helpers/village-storage.fixture.ts";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.ts";
 
-const mara = (words, keep) => JSON.stringify({ beats: [{ who: "mara", parts: [{ words, keep }] }] });
+const mara = (words, keep) => JSON.stringify({ beats: [{ who: "mara", words, keep }] });
 const host = await packagedSceneServer({ rawCompletion: true });
 try {
   const api = (method, url, payload) => host.app.inject({ method, url: "/api/villages" + url, payload });

@@ -1,6 +1,7 @@
 import type { RoomLine } from "../../../shared/contracts/village.js";
 import { splitVillagesParagraphs } from "../../../shared/helpers/scene-paragraphs.js";
 import { groupSceneMoments, speechDelivery } from "../../../shared/helpers/scene-speech.js";
+import { lineStagingCues } from "../../../shared/helpers/scene-staging.js";
 import {
   parseVillagesInlineMarkdown,
   parseVillagesSceneSpeech,
@@ -54,10 +55,55 @@ type ReadingStep = RoomLine & {
   parse?: () => VillagesMarkdownNode[];
 };
 
-function orderedReadingStep(group: RoomLine[], replyKey: string): ReadingStep {
+type ReadingPart = RoomLine & { sourceQuoted?: boolean };
+
+function quotedSpeech(words: string) {
+  const close = quotePairs.get(words[0]) ?? (words[0] === "'" ? "'" : words[0] === "‘" ? "’" : undefined);
+  return !!close && close === words.at(-1);
+}
+
+function orderedReadingSteps(group: RoomLine[], replyKey: string, playsStaging: boolean): ReadingStep[] {
   const anchors = new Set(group.map((part) => part.id));
   const asides = group.filter((part) => part.asideFor && anchors.has(part.asideFor));
-  const parts = group.filter((part) => !asides.includes(part));
+  const steps: ReadingStep[] = [];
+  let parts: ReadingPart[] = [];
+  let paragraph = 0;
+  for (const part of group) {
+    if (asides.includes(part)) continue;
+    if (playsStaging && parts.length && lineStagingCues(part).length) {
+      steps.push(orderedReadingStep(parts, replyKey, paragraph, []));
+      parts = [];
+      paragraph++;
+    }
+    const passages = splitVillagesParagraphs(part.content);
+    const sourceQuoted =
+      passages.length > 1 &&
+      isAttributedSceneDialogue(part) &&
+      quotedSpeech(readingText(sceneLineParser(part)(part.content)).trim());
+    for (const [index, content] of passages.entries()) {
+      const last = index === passages.length - 1;
+      parts.push(
+        passages.length === 1
+          ? part
+          : { ...part, content, sourceQuoted, correction: last ? part.correction : undefined },
+      );
+      if (!last) {
+        steps.push(orderedReadingStep(parts, replyKey, paragraph, []));
+        parts = [];
+        paragraph++;
+      }
+    }
+  }
+  if (parts.length) steps.push(orderedReadingStep(parts, replyKey, paragraph, asides));
+  return steps;
+}
+
+function orderedReadingStep(
+  parts: ReadingPart[],
+  replyKey: string,
+  paragraph: number,
+  asides: RoomLine[],
+): ReadingStep {
   const speech = parts.filter(isAttributedSceneDialogue);
   const speaker = speech[0];
   const labelEach = speech.some(
@@ -98,10 +144,9 @@ function orderedReadingStep(group: RoomLine[], replyKey: string): ReadingStep {
       );
     }
     const content = sceneLineParser(part)(part.content);
-    if (spoken && parts.length > 1) {
+    if (spoken && parts.length > 1 && !part.sourceQuoted) {
       const words = readingText(content).trim();
-      const close = quotePairs.get(words[0]) ?? (words[0] === "'" ? "'" : words[0] === "‘" ? "’" : undefined);
-      if (!close || close !== words.at(-1)) {
+      if (!quotedSpeech(words)) {
         content.unshift({ kind: "text", text: "“" });
         content.push({ kind: "text", text: "”" });
       }
@@ -116,9 +161,9 @@ function orderedReadingStep(group: RoomLine[], replyKey: string): ReadingStep {
     ...(labelEach ? { kind: "narration", speakerId: "__venue_scene__", name: "Narration", viaDoorway: undefined } : {}),
     ...(parts.length > 1 || labelEach ? { correction: undefined } : {}),
     id: parts[0].id,
-    key: JSON.stringify([replyKey, group.map((part) => part.id)]),
+    key: JSON.stringify([replyKey, parts.map((part) => part.id), paragraph]),
     text: readingText(nodes),
-    paragraph: 0,
+    paragraph,
     run: 0,
     asides,
     parse: () => nodes,
@@ -126,14 +171,14 @@ function orderedReadingStep(group: RoomLine[], replyKey: string): ReadingStep {
 }
 
 /** Assemble player-visible reading steps after routing. Each source line keeps its own Episode and witnesses. */
-export function sceneReadingSteps(lines: RoomLine[], replyKey: string): ReadingStep[] {
+export function sceneReadingSteps(lines: RoomLine[], replyKey: string, playsStaging = false): ReadingStep[] {
   const steps: ReadingStep[] = [];
   for (let start = 0; start < lines.length;) {
     const group = lines[start].readingBeat;
     let end = start + 1;
     while (end < lines.length && lines[end].readingBeat === group) end++;
     const slice = lines.slice(start, end);
-    if (group) steps.push(orderedReadingStep(slice, replyKey));
+    if (group) steps.push(...orderedReadingSteps(slice, replyKey, playsStaging));
     else steps.push(...legacyReadingSteps(slice, replyKey));
     start = end;
   }

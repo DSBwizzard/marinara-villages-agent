@@ -697,12 +697,8 @@ await runCase("starting-history/played-status", async () => {
         beats: [
           {
             who: "mara",
-            parts: [
-              {
-                words: changed,
-                keep: { for: ["mara", "player"], replace: entry.id, text: changed, class: "information" },
-              },
-            ],
+            words: changed,
+            keep: { for: ["mara", "player"], replace: entry.id, text: changed, class: "information" },
           },
         ],
       });
@@ -729,9 +725,7 @@ await runCase("starting-history/played-status", async () => {
           (row) => row.version.text === friends,
         ),
       );
-      const scene = await prepare(state, () =>
-        JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Hello." }] }] }),
-      );
+      const scene = await prepare(state, () => JSON.stringify({ beats: [{ who: "mara", words: "Hello." }] }));
       assert(scene.prompt.includes(changed) && scene.prompt.includes(friends) && scene.prompt.includes(trade));
       assert(!scene.prompt.includes("est mariée") && !scene.prompt.includes(visitorBelief));
       assert(!readEntries(scene.prompt).some((row) => row.text === oldStatus));

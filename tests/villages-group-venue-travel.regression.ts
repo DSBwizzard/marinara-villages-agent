@@ -142,7 +142,7 @@ for (const scenario of [
       if (scenario === "full") {
         assert.equal(destination, undefined, "a full Entrance cannot be offered for company");
         return {
-          content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "I can stay and talk awhile." }] }] }),
+          content: JSON.stringify({ beats: [{ who: "mara", words: "I can stay and talk awhile." }] }),
           finishReason: "stop",
         };
       }
@@ -175,8 +175,8 @@ for (const scenario of [
         return {
           content: JSON.stringify({
             beats: [
-              { who: "mara", parts: [{ words: "I'll pick apples with you.", choice: mara }] },
-              { who: "leo", parts: [{ words: "I'll come along too.", choice: leo }] },
+              { who: "mara", words: "I'll pick apples with you.", choice: mara },
+              { who: "leo", words: "I'll come along too.", choice: leo },
             ],
           }),
           finishReason: "stop",
@@ -196,32 +196,24 @@ for (const scenario of [
         content: JSON.stringify({
           beats:
             scenario === "blocked-header"
-              ? [{ parts: [{ choice: mara }, { visible: "They disappear through the entrance together." }] }]
+              ? [{ choice: mara }, { visible: "They disappear through the entrance together." }]
               : group === "player" && scenario !== "trip-overflow"
                 ? scenario === "gesture"
-                  ? [{ who: "mara", parts: [{ visible: "Mara nods and reaches for her basket.", choice: mara }] }]
+                  ? [{ who: "mara", visible: "Mara nods and reaches for her basket.", choice: mara }]
                   : [
-                      { parts: [{ visible: "Rain dots the window.", view: "scene" }] },
-                      {
-                        who: "mara",
-                        parts: [
-                          { visible: "Mara picks up her basket." },
-                          { words: "Apples straight from the tree? Count me in.", choice: mara },
-                        ],
-                      },
+                      { visible: "Rain dots the window.", view: "scene" },
+                      { who: "mara", visible: "Mara picks up her basket." },
+                      { who: "mara", words: "Apples straight from the tree? Count me in.", choice: mara },
                     ]
                 : [
-                    {
-                      who: "mara",
-                      parts: [
-                        ...(scenario === "trip-overflow"
-                          ? Array.from({ length: 24 }, (_, i) => ({ words: "Remark " + i + "." }))
-                          : []),
-                        { words: "Let's see how the harvest is coming, Leo.", choice: "trip " + mara },
-                      ],
-                    },
-                    { who: "leo", parts: [{ words: "I'll bring my basket, Mara.", choice: "trip " + (leo ?? mara) }] },
-                    { parts: [{ visible: "They disappear through the entrance together." }] },
+                    ...[
+                      ...(scenario === "trip-overflow"
+                        ? Array.from({ length: 24 }, (_, i) => ({ words: "Remark " + i + "." }))
+                        : []),
+                      { words: "Let's see how the harvest is coming, Leo.", choice: "trip " + mara },
+                    ].map((part) => ({ who: "mara", ...part })),
+                    { who: "leo", words: "I'll bring my basket, Mara.", choice: "trip " + (leo ?? mara) },
+                    { visible: "They disappear through the entrance together." },
                   ],
         }),
         finishReason: "stop",

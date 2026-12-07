@@ -85,6 +85,42 @@ assert.deepEqual(
   ],
 );
 assert.equal(readingText(formatted), paragraphs);
+const mari = {
+  role: "assistant" as const,
+  kind: "dialogue" as const,
+  speakerId: "mari",
+  name: "Mari",
+  at: "",
+  readingBeat: "tea",
+};
+const staged = sceneReadingSteps(
+  [
+    { ...mari, id: "smile", content: "Tea?\n\nHere.", staging: [{ characterId: "mari", expression: "smile" }] },
+    { ...mari, id: "frown", content: "Cold.", staging: [{ characterId: "mari", expression: "frown" }] },
+  ],
+  "intro",
+  true,
+);
+assert.deepEqual(
+  staged.map(({ id, text }) => [id, text]),
+  [
+    ["smile", "Tea?"],
+    ["smile", "Here."],
+    ["frown", "Cold."],
+  ],
+);
+assert.equal(new Set(staged.map((step) => step.key)).size, 3);
+const quoted = sceneReadingSteps(
+  [
+    { ...mari, id: "hello", content: "“Welcome.\n\nCome this way.”" },
+    { ...mari, kind: "narration", speakerId: "__venue_scene__", id: "point", content: "She points." },
+  ],
+  "intro",
+);
+assert.deepEqual(
+  quoted.map((step) => step.text),
+  ["“Welcome.", "Come this way.” She points."],
+);
 assert.equal(formatted.filter((node) => node.kind === "styled" && node.style === "scene-direction").length, 1);
 assert(isAttributedSceneDialogue({ role: "assistant", kind: "whisper", speakerId: "resident" }));
 assert(!isAttributedSceneDialogue({ role: "user", kind: "dialogue", speakerId: "player" }));

@@ -347,7 +347,12 @@ export function residentMovementOptions(
       if (zoneIds.length) groups.push({ characterIds: members.map((row) => row.characterId), zoneIds });
     }
   return {
-    zones: knownZones.map((zone) => ({ id: zone.id, name: zone.name, connectedTo: zone.connectedTo })),
+    zones: knownZones.map((zone) => ({
+      id: zone.id,
+      name: zone.name,
+      remainingPlaces: Math.max(0, MAX_ZONE_VILLAGERS - (occupancy.get(zone.id) ?? 0)),
+      connectedTo: zone.connectedTo,
+    })),
     cohorts,
     destinations: routes.map((row) => ({
       ...row,
@@ -394,32 +399,53 @@ export function residentFollowingOptions(
   });
 }
 
-/** Display eligibility and capacity once per destination. The native move checks still use the full options. */
-export function residentMovementPrompt(
+export type SceneCrossing = { actorId: string; from: string; to: string | null; trespass?: true; after?: number };
+
+/** Only crossings the player can witness belong in the Scene writer's menu. */
+export function sceneCrossingOptions(
+  state: VillageState,
+  venue: VillageVenue,
+  scene: VenueScene,
   options: ReturnType<typeof residentMovementOptions>,
-  playerZoneId: string,
-  arrivalActors: readonly string[],
+  at: Date,
+  groundedEntrance: boolean,
 ) {
-  return options.zones.map(({ id, name, connectedTo }) => {
-    const eligible = options.destinations.filter((row) => row.zoneIds.includes(id)).map((row) => row.characterId);
-    const commandActors = id === playerZoneId ? eligible.filter((actor) => !arrivalActors.includes(actor)) : eligible;
-    const trespass = options.destinations
-      .filter((row) => row.trespassZoneIds.includes(id))
-      .map((row) => row.characterId);
-    const villagers = (actors: string[]) => actors.filter((actor) => !actor.startsWith(NPC_PREFIX)).length;
-    const maxVillagers = Math.max(
-      eligible.some((actor) => !actor.startsWith(NPC_PREFIX)) ? 1 : 0,
-      ...options.groups.filter((group) => group.zoneIds.includes(id)).map((group) => villagers(group.characterIds)),
-    );
-    return {
-      id,
-      name,
-      connectedTo,
-      ...(commandActors.length ? { eligible: commandActors } : {}),
-      ...(trespass.length ? { trespass } : {}),
-      ...(maxVillagers < villagers(eligible) ? { maxVillagers } : {}),
+  const choices: SceneCrossing[] = [];
+  const playerZone = scene.zoneId ?? "exterior";
+  const adjacent = contactNeighbors(venue, playerZone, scene);
+  for (const row of options.destinations) {
+    const actorId = row.characterId;
+    const from = contactPosition(scene, actorId);
+    if (!from || (groundedEntrance && from !== playerZone && !adjacent.includes(from))) continue;
+    for (const { id: to } of options.zones) {
+      if (from === to || (from !== playerZone && to !== playerZone)) continue;
+      if (row.zoneIds.includes(to)) choices.push({ actorId, from, to });
+      else if (row.trespassZoneIds.includes(to)) choices.push({ actorId, from, to, trespass: true });
+    }
+    if (from === playerZone && contactPath(state, venue, from, "exterior", actorId, scene, at))
+      choices.push({ actorId, from, to: null });
+  }
+  const returns: SceneCrossing[] = [];
+  const zones = venueZones(sceneLayoutVenue(venue, scene));
+  for (const [index, outward] of choices.entries()) {
+    const { actorId, from, to } = outward;
+    if (!to) continue;
+    if (groundedEntrance && to !== playerZone && !adjacent.includes(to)) continue;
+    // The actor vacates their original place. Live settlement still checks occupancy at both crossings.
+    const projected = {
+      ...scene,
+      accompanying: [
+        ...(scene.accompanying ?? []).filter((row) => row.characterId !== actorId),
+        { characterId: actorId, zoneId: to },
+      ],
     };
-  });
+    const destination = zones.find((zone) => zone.id === from);
+    const back = { actorId, from: to, to: from, after: index + 1 };
+    if (contactPath(state, venue, to, from, actorId, projected, at, true)) returns.push(back);
+    else if (destination && actorTrespassReason(state, venue, destination, projected, actorId, to, at))
+      returns.push({ ...back, trespass: true });
+  }
+  return [...choices, ...returns];
 }
 
 /** Validate all captured occupants, including passive witnesses and offscreen destinations. */
