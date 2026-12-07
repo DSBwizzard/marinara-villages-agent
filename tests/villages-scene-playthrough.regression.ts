@@ -120,12 +120,23 @@ await runCase("scene-playthrough/actor-beat", async () => {
     assert(nextContext.includes(gesture) && nextContext.includes(words));
     assert(!nextContext.includes(thought));
     assert.equal(calls, 2);
-    const held = await send(input("ambiguous"));
-    assert.equal(held.statusCode, 502);
-    assert.equal(held.json().sceneFailure.diagnostic.replyIssue, "structured_reply");
-    assert.equal(host.scene().operation?.input.message, first.message);
+    const mixed = await send(input("explicit-channels"));
+    assert.equal(mixed.statusCode, 200, mixed.body);
     const after = fixtureVillageState(host.records.get("villages-village").data, host.records);
-    assert(!after.episodes.records.some((row) => row.submissionId === "ambiguous"));
+    const saved = after.episodes.records.find((row) => row.submissionId === "explicit-channels")!;
+    assert.deepEqual(
+      saved.segments.map((line) => [line.kind, line.content]),
+      [
+        ["dialogue", "Yes."],
+        ["narration", "She watches you."],
+      ],
+    );
+    assert.deepEqual(
+      actorEpisodeView(saved, after.continuity, continuityActor(after, "bryn")!, after.episodes)?.segments.map(
+        (line) => line.text,
+      ),
+      ["Yes."],
+    );
     assert.equal(calls, 3);
   } finally {
     await host.stop();

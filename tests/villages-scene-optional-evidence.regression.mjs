@@ -286,7 +286,7 @@ await runCase("optional-updates/unknown-kind-retry", async () => {
     [{ keep: { type: "new-kind" } }, "unknown_update_kind"],
     [{ choice: "unlisted", terms: { time: 720 } }, "structured_reply"],
     [{ booking: { time: 720 } }, "structured_reply"],
-    [{ words: "Two channels", visible: "She waves." }, "structured_reply"],
+    [{ words: "Two channels", visible: "She waves.", choice: "handover" }, "structured_reply"],
     [{ cue: { expression: "smile" }, extraDecision: true }, "structured_reply"],
   ]) {
     const host = await packagedSceneServer({ rawCompletion: true });

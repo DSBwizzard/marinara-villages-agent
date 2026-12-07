@@ -371,6 +371,16 @@ export function decodeTaggedSceneReply(
   let effectIndex = 0;
   let issue: SceneReplyIssue | undefined;
   let cueRejected = false;
+  let omittedUnseenAction = false;
+  let playerPerceivedLocalActor = false;
+  const localContribution = (beat: Beat) => {
+    if (!beat.text || beat.narratorOnly || beat.requires.length) return false;
+    const zone = positionAtBeat("player");
+    const local = (actor: unknown) => !!zone && typeof actor === "string" && positionAtBeat(actor) === zone;
+    if (beat.kind === "dialogue")
+      return local(beat.speakerId) && (beat.delivery !== "whisper" || beat.targetId === "player");
+    return beat.kind === "narration" && Array.isArray(beat.actors) && beat.actors.some(local);
+  };
   const parsePrivateRecord = (text: string) => {
     const record = modelJsonWithinBounds(text) ? parseSceneObject(text) : null;
     if (!record) issue = "invalid_private_record";
@@ -1378,7 +1388,14 @@ export function decodeTaggedSceneReply(
           const partId = i === 0 ? id : "beat-" + (positions.length + 1);
           if (i > 0) positions.push(partId);
           if (!local && part.kind !== "words") {
-            if (structuredBeats && part.kind === "visible" && !requirements.length) continue;
+            if (structuredBeats && part.kind === "visible" && !requirements.length) {
+              const establishedVoice = scene.contactGeneration?.doorwayVoiceIds?.includes(speakerId);
+              if (establishedVoice) continue;
+              if (!requireEntranceViewpoint) {
+                omittedUnseenAction = true;
+                continue;
+              }
+            }
             return { value: null, issue: "invalid_dialogue_tag" };
           }
           readingGroups.set(partId, group);
@@ -1390,6 +1407,7 @@ export function decodeTaggedSceneReply(
                 ? { ...base, kind: "narration", actors: [speakerId] }
                 : { id: partId, text: part.text, kind: "narration", narratorOnly: true, requires: [] };
           segments.push(beat);
+          playerPerceivedLocalActor ||= localContribution(beat);
           anchor = part.kind === "private" ? undefined : beat;
         }
         if (anchor?.kind === "dialogue" && local && !requirements.length) localPublicSpeech = anchor;
@@ -1699,7 +1717,10 @@ export function decodeTaggedSceneReply(
         bind(anchor, record.id);
       }
     }
-    if (anchor) segments.push(anchor);
+    if (anchor) {
+      segments.push(anchor);
+      playerPerceivedLocalActor ||= localContribution(anchor);
+    }
     if (readset.orderedSceneBeats === 2 && anchor) {
       const actor =
         arrivingActor ??
@@ -1838,6 +1859,8 @@ export function decodeTaggedSceneReply(
   )
     return { value: null, issue: "missing_entrance_viewpoint" };
   const playable = authoritative ? segments.filter(({ text }) => text.length > 0) : segments;
+  // A remote voice and an unseen action alone cannot establish a local encounter.
+  if (omittedUnseenAction && !playerPerceivedLocalActor) return { value: null, issue: "invalid_dialogue_tag" };
   if (
     readset.automaticTrespass === 2 &&
     !playable.some(({ id }) => id === encounterBeats.quiet || id === encounterBeats.response)

@@ -425,7 +425,7 @@ await runCase("narration-writing/new-encounter", async () => {
   const newWithMaraPresent = await turn("mara-present", request, writer(visible("Shoppers mill about.")));
   assert(newWithMaraPresent.publication.readset.source.scene.contactGeneration?.actorIds?.includes(f.id));
   assert(newWithMaraPresent.prompt.includes(request));
-  assert.match(newWithMaraPresent.prompt, /"who":"new:[^"]+"/u);
+  assert(newWithMaraPresent.prompt.includes('{"arrival":{"name":'));
 
   f.scene.activeIds = [];
   f.scene.participants = [];
@@ -745,10 +745,13 @@ await runCase("narration-writing/departed-speaker", async () => {
       .issue,
   );
   assert(decodeTaggedSceneReply(writer(visible("The shutters rattle in the wind.")), opening.readset).value);
+  const returnReply = writer(visible("The counter is empty."), says(f.id, "We're open."));
+  assert(publication.readset.npcCandidates.some(({ npc }) => npc.id === f.id));
+  assert(decodeTaggedSceneReply(returnReply, publication.readset).value, "A fitted local can appear on their words.");
   assert.equal(
-    decodeTaggedSceneReply(writer(visible("The counter is empty."), says(f.id, "We're open.")), publication.readset)
-      .issue,
+    decodeTaggedSceneReply(returnReply, { ...publication.readset, npcCandidates: [] }).issue,
     "unknown_speaker",
+    "Earlier dialogue alone cannot place the speaker here.",
   );
   assert(
     readSceneNarrationReply(publication.raw, [], publication.readset, f.state.continuity).segments.every(
