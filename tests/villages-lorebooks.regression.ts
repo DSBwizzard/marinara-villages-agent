@@ -782,7 +782,7 @@ async function main() {
           /Low: expendable background|primary history match|secondary history match/,
         );
         return {
-          content: JSON.stringify({ beats: [{ parts: [{ visible: "The harbor is quiet.", view: "scene" }] }] }),
+          content: JSON.stringify({ scene: [{ kind: "visible", text: "The harbor is quiet.", view: "scene" }] }),
           finishReason: "stop",
         };
       },

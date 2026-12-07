@@ -220,8 +220,13 @@ for (const mode of ["greet", "chat", "leave"] as const) {
   assert.deepEqual(scenePromptPacket(prompt, "location").location.residents, []);
   assert(!prompt.includes(card.description), "an absent resident's profile cannot supply an invented response");
   assert.doesNotMatch(prompt, /HIDDEN ROOM NAME|HIDDEN OCCUPANT|HIDDEN ACTIVITY/);
-  assert.match(prompt, /Use words for a speaker’s dialogue, including a newly admitted NPC/u);
-  assert.match(prompt, /Surroundings can include indistinct crowd noise/u);
+  const example = prompt.split("\n").find((line) => line.startsWith('{"scene":'));
+  assert(example);
+  assert.deepEqual(
+    JSON.parse(example).scene.map(({ kind, who, view }: Record<string, unknown>) => ({ kind, who, view })),
+    [{ kind: "visible", who: undefined, view: "scene" }],
+    "With nobody present, the format example opens from the player's side without a speaker",
+  );
 }
 console.log(
   "Scene writing locations match captured/current positions across doorway contact, movement and reload without revealing unseen rooms or occupants (provider-free).",
