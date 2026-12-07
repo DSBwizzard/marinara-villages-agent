@@ -33,6 +33,7 @@ import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import {
   readContinuityProposal,
   readNarrationEffectHeader,
+  validContinuityRelationship,
   readNarrationReply,
   narrationSourceSchema,
   residentReflectionSchema,
@@ -85,6 +86,8 @@ const privatePerspective = z.object({
   id: label.optional(),
   class: z.literal("perspective"),
   current: z.boolean().optional(),
+  about: z.array(id).max(8).optional(),
+  relationship: z.unknown().optional(),
   text: z.string(),
 });
 const savedPrivatePerspective = z.union([
@@ -682,6 +685,14 @@ function prepareResidentNarration(
   const provisional = effects
     .filter((effect) => receipts[effect.id])
     .map((effect) => ({ effect, sources: proofs[effect.id] }));
+  const omittedRelationships = new Map<string, string>();
+  const dependencies = new Set([
+    ...value.requires,
+    ...[...value.keep, ...value.commands].flatMap((raw) => {
+      const header = z.object({ requires: z.array(label) }).safeParse(raw);
+      return header.success ? header.data.requires : [];
+    }),
+  ]);
   for (const [ordinal, raw] of value.keep.entries()) {
     let row = raw;
     if (relationship) {
@@ -702,6 +713,7 @@ function prepareResidentNarration(
     } else if (capture.historical && value.encounter) {
       row = recoverPrivatePerspective(raw, capture, lines, labels);
     }
+    const personal = capture.historical && value.encounter && savedPrivatePerspective.safeParse(raw).success;
     let header: ReturnType<typeof readNarrationEffectHeader>;
     try {
       header = readNarrationEffectHeader(row, "keep-" + ordinal);
@@ -709,8 +721,24 @@ function prepareResidentNarration(
       effects.push({ id: "keep-" + ordinal, requires: [], failure: String(error).slice(0, 2000) });
       continue;
     }
-    const effect: SceneEffectResult = { ...header };
+    const effect: SceneEffectResult = { ...header, independent: personal ? true : header.independent };
     try {
+      if (
+        personal &&
+        !dependencies.has(header.id) &&
+        row !== raw &&
+        row &&
+        typeof row === "object" &&
+        "relationship" in row &&
+        !validContinuityRelationship(row.relationship)
+      ) {
+        const { relationship: _invalid, ...memory } = row;
+        row = memory;
+        omittedRelationships.set(
+          header.id,
+          "The private Memory was retained without an unsupported relationship change.",
+        );
+      }
       const proposal = readContinuityProposal(row, false, true);
       memoryRequire(
         !reflector || (Array.isArray(proposal.for) && proposal.for.every((id) => id === reflector)),
@@ -882,6 +910,9 @@ function prepareResidentNarration(
         ]),
       ];
     }
+  }
+  for (const [id, reason] of omittedRelationships) {
+    if (selection.acceptedIds.includes(id)) selection.rejected.push({ id, reason });
   }
   const episode: AcceptedEpisode = {
     ...(selection.rejected.length ? { rejectedEffects: selection.rejected } : {}),

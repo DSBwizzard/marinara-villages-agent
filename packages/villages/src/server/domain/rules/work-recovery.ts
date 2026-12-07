@@ -143,6 +143,42 @@ export function rejectedResidentSourceStep(job: Job): number | undefined {
     return 0;
 }
 
+/** A finished encounter may be applied again from its purchased reply, without calling the provider. */
+export function savedCatchupApplication(job: Job | null) {
+  if (
+    !job ||
+    job.kind !== "resident-planning" ||
+    job.status !== "failed" ||
+    job.failure?.cause !== "storage_application" ||
+    job.failure.stage !== "application" ||
+    !record(job.input) ||
+    !record(job.input.catchup) ||
+    !job.hasResult ||
+    job.failedStep !== null ||
+    job.partialResult ||
+    job.replacement ||
+    !job.usageComplete ||
+    job.steps.length !== 1 ||
+    !record(job.result) ||
+    !record(job.result.proposal) ||
+    !record(job.result.proposal.encounter)
+  )
+    return;
+  const step = job.steps[0];
+  if (
+    step.status !== "completed" ||
+    step.timing?.outcome !== "complete" ||
+    !step.responseRef ||
+    step.responseClaim?.instanceId !== job.instanceId ||
+    step.responseClaim.attempt !== job.attempt ||
+    step.responseClaim.id !== step.responseRef.id ||
+    typeof step.response?.content !== "string" ||
+    memoryHash(step.response.content) !== job.result.responseDigest
+  )
+    return;
+  return { instanceId: job.instanceId, attempt: job.attempt, savedReply: step.responseRef.digest };
+}
+
 export function catchupGenerationRetry(job: Job | null): { instanceId: string; attempt: number } | undefined {
   if (job?.kind !== "resident-planning" || job.status !== "failed") return;
   const sourceFailure = isResidentSourceFailure(job.failure);

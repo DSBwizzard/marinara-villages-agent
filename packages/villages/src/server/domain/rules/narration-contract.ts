@@ -271,6 +271,10 @@ const effectHeader = z.object({
   requires: z.array(label).max(8).optional(),
 });
 
+export function validContinuityRelationship(value: unknown): boolean {
+  return proposal.shape.relationship.safeParse(value).success;
+}
+
 export function knownSceneKeepClass(value: unknown) {
   return value === "offer" || proposal.shape.class.safeParse(value).success;
 }

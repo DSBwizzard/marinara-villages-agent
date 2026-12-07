@@ -38,6 +38,7 @@ import {
   villageBackgroundPresence,
 } from "../packages/villages/src/server/jobs/background-work.js";
 import { residentPlanningInput } from "./fixtures/resident-planning.fixture.js";
+import { savedCatchupApplication } from "../packages/villages/src/server/domain/rules/work-recovery.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { villageFixtureDocuments } from "./helpers/village-storage.fixture.js";
 import { retainAuthoredNote } from "./helpers/continuity.fixture.js";
@@ -1555,6 +1556,62 @@ async function main() {
       (row) => row.kind === "background-history" && row.data.subjectId === "missing-source",
     );
     assert.ok(originalSource?.data.steps[0].responseRef, "a deliberately replaced source keeps its original receipt");
+
+    let applySaved = false;
+    const readEncounter = (content: string) => ({
+      proposal: { encounter: { lines: [content] } },
+      responseDigest: memoryHash(content),
+    });
+    registerBackgroundHandler("resident-planning", {
+      async generate(input) {
+        const response = await completeWithRoom(model as any, [{ role: "user", content: planningStep(input) }], 100, {
+          debugMode: false,
+        });
+        return readEncounter(response.content);
+      },
+      recoverSavedResult(_input, steps) {
+        return readEncounter(steps[0].response!.content);
+      },
+      valid: () => true,
+      apply(_world, input, result) {
+        if (!applySaved) throw new Error("Cannot write the Episode");
+        assert.deepEqual(result.proposal.encounter.lines, ["local-settlement"]);
+        effects.push(planningStep(input));
+      },
+    });
+    await queueCatchupWork("local-settlement");
+    await settleBackgroundWork();
+    const original = (await backgroundJobSnapshot("resident-planning", "local-settlement"))!;
+    const slot = (await summary("local-settlement")).id;
+    const handle = savedCatchupApplication(original);
+    assert(handle);
+    for (const changed of [
+      { partialResult: true },
+      { usageComplete: false },
+      { failedStep: 0 },
+      { replacement: {} },
+      { instanceId: "other" },
+    ])
+      assert.equal(savedCatchupApplication({ ...original, ...changed } as typeof original), undefined);
+    await assert.rejects(
+      retryBackgroundJob(slot, handle.attempt, "wrong-receipt", handle.instanceId, undefined, "different"),
+    );
+    await retryBackgroundJob(slot, handle.attempt, "first-local", handle.instanceId, undefined, handle.savedReply);
+    await settleBackgroundWork();
+    assert.deepEqual(
+      savedCatchupApplication(await backgroundJobSnapshot("resident-planning", "local-settlement")),
+      handle,
+    );
+    const rawJob = rows.get(slot)!;
+    rawJob.data.result.proposal.encounter.lines = ["A different result"];
+    rawJob.revision++;
+    applySaved = true;
+    await retryBackgroundJob(slot, handle.attempt, "second-local", handle.instanceId, undefined, handle.savedReply);
+    await settleBackgroundWork();
+    await retryBackgroundJob(slot, handle.attempt, "second-local", handle.instanceId, undefined, handle.savedReply);
+    assert.equal((await summary("local-settlement")).status, "completed");
+    assert.equal(calls.filter((step) => step === "local-settlement").length, 1);
+    assert.equal(effects.filter((step) => step === "local-settlement").length, 1);
     await reset();
     await mutateVillageMemoryState((state) => {
       state.backgroundPace = "quiet";
