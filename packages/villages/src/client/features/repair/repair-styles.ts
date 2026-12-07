@@ -114,6 +114,22 @@ export const REPAIR_STYLES = `
 .villages-repair .repair-card-title>h2{margin-right:auto}
 .villages-repair .repair-card-title>small{font-size:12px;white-space:nowrap}
 .villages-repair .repair-card-title>button{flex:none}
+.villages-repair .repair-notebook-body:has(>.repair-editor[data-zone-details],>.repair-zone-list){overflow:auto;overscroll-behavior:contain}
+.villages-repair .repair-workspace[data-notebook=true] .repair-editor[data-zone-details]{flex-direction:column;gap:12px;flex-shrink:0}
+.villages-repair .repair-editor[data-zone-details]>.repair-card{width:100%;max-width:none;padding:16px}
+.villages-repair .repair-zone-list{gap:12px}
+.villages-repair .repair-zone-list>.repair-card-title{flex-wrap:wrap;margin:0;gap:8px}
+.villages-repair .repair-zone-list>.repair-card-title button{color:var(--repair-primary);font-size:14px;padding:6px 10px}
+.villages-repair .repair-zone-list ul{list-style:none;min-height:0;max-height: min(42vh,28rem);overflow:auto;margin:0;padding:0;border-top:1px solid var(--repair-line)}
+.villages-repair .repair-zone-list li>button{display:flex;gap:10px;align-items:center;justify-content:space-between;width:100%;border:0;border-bottom:1px solid var(--repair-line);border-radius:0;padding:9px 10px;text-align:left}
+.villages-repair .repair-zone-list li>button>span:first-child{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.villages-repair .repair-zone-list button:focus-visible{outline-offset:-3px}
+.villages-repair .repair-zone-list button[aria-pressed=true]{background:#39342f;color:var(--repair-primary)}
+.villages-repair .repair-zone-settings{display:flex;gap:8px;flex-wrap:wrap}
+.villages-repair .repair-zone-settings button{font-size:14px;padding:6px 10px}
+@container village-desk (min-width: 800px){
+.villages-repair .repair-workspace[data-notebook=true] .repair-editor[data-zone-details]{display:grid;grid-template-columns:minmax(230px,2fr) minmax(0,3fr);gap:16px}
+}
 .villages-repair .repair-field{display:flex;flex-direction:column;gap:8px;min-width:0}
 .villages-repair .repair-field>label{font-size:14px;color:var(--repair-muted)}
 .villages-repair .repair-fields{display:grid;gap:22px}

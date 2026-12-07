@@ -3,6 +3,25 @@ import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { chromium, withBrowser } from "./fixtures/browser-diagnostics.mjs";
 import { repairBrowserFixture, expect, noRepairScroll } from "./fixtures/repair-browser.fixture.mjs";
+
+const fire = "The north stall is burning, and neighbours are carrying buckets across the cobbles.";
+const aftermath = "A scorched stall frame stands at the north edge of the square.";
+const benches = "An open cobbled expanse of stalls, crates, and benches.";
+const zoneDetails = [
+  ['["room","benches"]', benches],
+  ['["room","fire"]', fire],
+  ['["new-room","hall","dining"]', ""],
+].map(([id, value]) => ({
+  id,
+  topic: "places",
+  title: "Hearth Alms Rooms, Dining room",
+  fields: [{ key: "text", label: "Text", type: "text", value }],
+  source: [],
+  related: [],
+  actions: [{ id: "correct", label: "Modify" }],
+  token: id,
+}));
+
 const browser = await chromium.launch({ headless: true });
 await withBrowser(browser, async () => {
   for (const [name, width, height] of [
@@ -10,7 +29,7 @@ await withBrowser(browser, async () => {
     ["phone", 390, 844],
   ])
     await runCase("place-repair/" + name, async () => {
-      const f = await repairBrowserFixture(browser, width, height),
+      const f = await repairBrowserFixture(browser, width, height, { zoneDetails }),
         { page } = f;
       await f.area("places");
       await expect(page.getByRole("searchbox", { name: "Find a location", exact: true })).toBeVisible();
@@ -64,11 +83,36 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("heading", { name: "Dining room", exact: true })).toBeVisible();
       await page.getByRole("textbox", { name: "Name", exact: true }).fill("Dining room and library");
       await page.getByRole("button", { name: "Review changes", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Review changes", exact: true })).toBeVisible();
       assert.equal(
         f.calls.findLast((call) => call.path.endsWith("/review")).body.values.name,
         "Dining room and library",
       );
       await noRepairScroll(page);
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      const list = page.getByRole("region", { name: "Zone details" });
+      const fireRow = list.getByRole("button", { name: fire, exact: true });
+      const benchRow = list.getByRole("button", { name: benches, exact: true });
+      await expect(page.getByRole("combobox", { name: "Details item", exact: true })).toHaveCount(0);
+      await expect(list.getByRole("button", { name: "Zone settings", exact: true })).toBeVisible();
+      await list.getByRole("button", { name: "Add detail", exact: true }).click();
+      const text = page.getByRole("textbox", { name: "Text", exact: true });
+      await expect(text).toHaveValue("");
+      await fireRow.click();
+      await expect(text).toHaveValue(fire);
+      await expect(fireRow).toHaveAttribute("aria-pressed", "true");
+      const rowBox = await fireRow.boundingBox();
+      const editorBox = await text.boundingBox();
+      assert(width > 700 ? editorBox.x > rowBox.x + rowBox.width : editorBox.y > rowBox.y);
+      await text.fill(aftermath);
+      await benchRow.click();
+      await expect(text).toHaveValue(benches);
+      await fireRow.click();
+      await expect(text).toHaveValue(aftermath);
+      await review.click();
+      const repair = f.calls.findLast((call) => call.path.endsWith("/review")).body;
+      assert.equal(repair.recordId, '["room","fire"]');
+      assert.deepEqual(repair.values, { text: aftermath });
       assert(!f.calls.some((call) => /explore|\/visit|\/generate/.test(call.path)));
       await page.close();
     });
