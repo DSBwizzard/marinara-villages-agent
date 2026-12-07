@@ -82,7 +82,12 @@ await runCase("scene-playthrough/actor-beat", async () => {
       lines.map((line) => line.content),
       [words, thought, gesture, "See it?"],
     );
-    assert(lines[0].readingBeat && lines.every((line) => line.readingBeat === lines[0].readingBeat));
+    assert(lines.every((line) => line.readingBeat));
+    assert.equal(
+      new Set(lines.map((line) => line.readingBeat)).size,
+      4,
+      "speech, impression, gesture and fresh speech each start a passage",
+    );
     assert(lines[1].narratorOnly && !lines[1].performedBy && lines[2].performedBy === "mara");
     assert.equal((await send(first)).statusCode, 200);
     assert.equal(calls, 1);

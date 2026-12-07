@@ -402,10 +402,15 @@ export function decodeTaggedSceneReply(
   const requiredDecisionBeats: string[] = [];
   // Some providers prefix a tagged line with zero-width space. Preserve it inside prose.
   const structuredBeats = readset.writerBeats === true;
+  // A paragraph break belongs to the display of one source. It never creates a citation position.
+  const paragraphs = new Map<number, { text: string; starts: number[] }>();
   if (structuredBeats) content = writerObjectText(content);
   const writer = structuredBeats
-    ? sceneWriterParts(content, readset, (name) =>
-        name === "player" || speakers.has(name) || newcomers.has(name) ? name : resolveAlias(name)?.id,
+    ? sceneWriterParts(
+        content,
+        readset,
+        (name) => (name === "player" || speakers.has(name) || newcomers.has(name) ? name : resolveAlias(name)?.id),
+        (text, starts) => paragraphs.set(positions.length, { text, starts }),
       )
     : undefined;
   const lines = writer
@@ -1644,6 +1649,10 @@ export function decodeTaggedSceneReply(
       localPublicSpeech = anchor;
   }
   const all = positions.map((id) => segments.find((beat) => beat.id === id) ?? { id });
+  for (const [position, layout] of paragraphs) {
+    const part = all[position];
+    if (part && "text" in part && part.text === layout.text) part.paragraphStarts = layout.starts;
+  }
   if (proposals.length) {
     // A fully specified native decision already identifies its topic. Give it the same evidence and publication checks.
     const bound = bindSceneSourcePositions({ segments: all, commands, keep }, true, readset.recognizeDirectOfferSpeech);
