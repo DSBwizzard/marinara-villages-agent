@@ -204,7 +204,7 @@ export function applyNarrationCircumstance(
       const keep = readContinuityProposal(
         proposed[0],
         false,
-        readset.writerBeats === 4 && asRecord(proposed[0]).roomResult === true,
+        (readset.writerBeats === 4 || readset.writerBeats === 5) && asRecord(proposed[0]).roomResult === true,
       );
       memoryRequire(keep.for === "room", "Room damage cannot link an actor keep");
       return { id, root: keep.replace ?? continuityRootId(state.seed, readset.admission.operationId + ":" + id) };

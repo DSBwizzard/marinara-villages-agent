@@ -17,10 +17,72 @@ export function fixtureCrossing(prompt: string, actor: string, to: string | null
   return row[0];
 }
 
+/** Translate the older fixture notation into the current reply format. Deliberately malformed fixtures stay raw. */
+export function flatFixtureReply(messages: { content: string }[], content: string) {
+  if (!messages.some((row) => row.content.includes('{"scene":['))) return content;
+  const raw = parseSceneObject(content) as Record<string, any> | null;
+  if (!raw || !Array.isArray(raw.beats) || Object.keys(raw).some((key) => !["beats", "memories"].includes(key)))
+    return content;
+  const prompt = messages.map((row) => row.content).join("\n");
+  const moves = crossingRows(prompt);
+  const scene: any[] = [];
+  const channels: Record<string, string> = { words: "speech", visible: "visible", private: "impression", room: "room" };
+  for (const beat of raw.beats) {
+    if (
+      !beat ||
+      !Array.isArray(beat.parts) ||
+      Object.keys(beat).some((key) => !["who", "parts", "cross", "to"].includes(key))
+    )
+      return content;
+    let who = beat.who;
+    const crossingActor = beat.cross === undefined ? undefined : moves.find(([id]) => id === beat.cross)?.[1];
+    const evidence: number[] = [];
+    for (const [index, part] of beat.parts.entries()) {
+      if (!part || typeof part !== "object") return content;
+      const channelsPresent = Object.keys(part).filter((key) => Object.hasOwn(channels, key));
+      if (!channelsPresent.length) return content;
+      const rest = Object.fromEntries(Object.entries(part).filter(([key]) => !Object.hasOwn(channels, key)));
+      for (const [k, field] of channelsPresent.entries()) {
+        const action = index === 0 && k === 0 && beat.cross !== undefined;
+        if (action && Object.hasOwn(rest, "choice")) return content;
+        const entry: any = {
+          kind: channels[field],
+          text: part[field],
+          ...(who !== undefined ? { who } : !action && crossingActor ? { who: crossingActor } : {}),
+          ...rest,
+          ...(action ? { choice: beat.cross } : {}),
+          ...(field === "words" && beat.to && rest.to === undefined ? { to: beat.to } : {}),
+        };
+        if (field === "room") evidence.push(scene.length + 1);
+        if (
+          entry.choice === "circumstance" &&
+          entry.terms?.situation &&
+          entry.terms.conditions?.some((c: any) => !c.id && c.restriction === "ordinary-use") &&
+          evidence.length
+        )
+          entry.evidence = [...evidence];
+        if (
+          field === "visible" &&
+          !entry.who &&
+          !entry.actors &&
+          entry.choice === undefined &&
+          prompt.includes('give surroundings view:"scene"')
+        )
+          entry.view ??= "scene";
+        scene.push(entry);
+        if (who && typeof who === "object") who = who.name;
+      }
+    }
+  }
+  return JSON.stringify({ scene, ...(raw.memories === undefined ? {} : { memories: raw.memories }) });
+}
+
 /** Retain the same proposals in packaged fixtures when the active prompt asks for tagged text. */
 export function sceneFixtureText(messages: { content: string }[], content: string) {
+  const flat = flatFixtureReply(messages, content);
+  if (flat !== content) return flat;
   const reminder = messages.at(-1)?.content ?? "";
-  const writer = messages.some((row) => row.content.includes('{"beats":['));
+  const writer = messages.some((row) => row.content.includes('{"beats":[') || row.content.includes('{"scene":['));
   const typedSpeech = reminder.includes('{"words":"<audible words>"}');
   if (!writer && !typedSpeech && !reminder.includes("Put each lasting change on its own tag line.")) return content;
   const entrance = reminder.includes("Narration [scene]:");
@@ -106,6 +168,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       if (type === "npc.admit") {
         const { existingId, localKey, ...profile } = terms;
         beat.who = existingId ?? profile;
+        delete part.view;
         const actor = existingId ?? profile.name;
         if (localKey && typeof actor === "string")
           for (const related of beats) {
@@ -158,7 +221,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       part.choice = raw.visit.option;
       if (raw.visit.escort) part.terms = { escort: true };
     }
-    return JSON.stringify({ beats });
+    return flatFixtureReply(messages, JSON.stringify({ beats }));
   }
   const spokenNotes = new Set();
   const groupAsides = typedSpeech && raw.segments.some((part: any) => part.presentation === "aside");

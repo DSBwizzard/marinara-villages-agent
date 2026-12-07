@@ -59,7 +59,7 @@ async function send(
     },
   });
   assert.equal(calls, 1, res.body);
-  assert(prompt.includes('{"beats":['));
+  assert(prompt.includes('{"scene":['));
   const episode = (await world()).episodes.records.find((e) => e.submissionId === submissionId);
   if (expectedStatus !== "held") {
     assert.equal(res.statusCode, 200, res.body);
@@ -123,17 +123,32 @@ try {
   assert(remembered.some((line) => line.text === "She sets a cup down. She pauses." && line.performedBy === "mara"));
   assert(remembered.every((line) => line.pastKind !== "dialogue" || !line.performedBy));
   assert((await world()).venues[0].access!.managerIds.includes("mara"));
-  const invite = await send('"Shall we?"', (prompt) => {
+  function workshopVisitChoice(prompt: string) {
     const entry = prompt.split("\n").find((line) => line.startsWith("Visit choices "));
     const options = JSON.parse(entry!.match(/: (\[.*\])\. Add terms/u)![1]) as [number, string, string, string][];
-    const choice = options.find((row) => row[1] === "mara" && row[2] === "mill" && row[3] === "workshop")![0];
+    return options.find((row) => row[1] === "mara" && row[2] === "mill" && row[3] === "workshop")![0];
+  }
+  for (const who of [undefined, null, "", { id: "mara" }]) {
+    await send(
+      '"Can I go in?"',
+      (prompt) => [{ parts: [{ choice: workshopVisitChoice(prompt) }] }],
+      "held",
+      undefined,
+      (scene) =>
+        JSON.stringify({
+          scene: [{ kind: "visible", text: "Someone nods.", who, choice: JSON.parse(scene).beats[0].parts[0].choice }],
+        }),
+    );
+    assert(!(await world()).venues[0].access!.permissions.some((p) => p.zoneId === "workshop"));
+  }
+  const invite = await send('"Shall we?"', (prompt) => {
     return [
       {
         who: "mara",
         parts: [
           {
             visible: "She holds the door.\n\nShe beckons you through.",
-            choice: String(choice),
+            choice: String(workshopVisitChoice(prompt)),
             terms: { escort: true },
           },
         ],

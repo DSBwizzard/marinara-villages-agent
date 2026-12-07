@@ -13,7 +13,7 @@ import { seedVillageFixtureDocuments, fixtureSceneState } from "../helpers/villa
 import { initializeRoomContinuity } from "../../packages/villages/src/server/domain/rules/native-continuity.js";
 import { captureSceneContinuity } from "../../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { agendaFixture } from "../helpers/agenda.fixture.js";
-import { sceneFixtureText } from "../helpers/tagged-scene.fixture.js";
+import { flatFixtureReply, sceneFixtureText } from "../helpers/tagged-scene.fixture.js";
 
 export async function packagedSceneServer(
   options: {
@@ -205,7 +205,9 @@ export async function packagedSceneServer(
       const response = await model.chatComplete(messages, requestOptions);
       return {
         ...response,
-        content: options.rawCompletion ? response.content : sceneFixtureText(messages, response.content),
+        content: options.rawCompletion
+          ? flatFixtureReply(messages, response.content)
+          : sceneFixtureText(messages, response.content),
       };
     },
   });

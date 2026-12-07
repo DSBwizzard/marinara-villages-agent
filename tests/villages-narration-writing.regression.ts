@@ -1,3 +1,4 @@
+import { flatFixtureReply } from "./helpers/tagged-scene.fixture.js";
 // Test cases: narration-writing/departed-speaker, narration-writing/solo-pending-home, narration-writing/wait-for-absent-villager, narration-writing/connection-failure, narration-writing/single-request, narration-writing/open-offer-guidance, narration-writing/saved-replay, narration-writing/required-overflow, narration-writing/fitted-evidence, narration-writing/scoped-cold-provenance, narration-writing/advanced-clock-expiry, narration-writing/pending-request-model, narration-writing/arrival-routing, narration-writing/explicit-player-delivery, narration-writing/optional-facets, narration-writing/long-followup, narration-writing/history-prefix, narration-writing/required-evidence-bound, narration-writing/circumstance-provenance, narration-writing/learned-wish-initiative, narration-writing/subject-scope, narration-writing/activation-owner, narration-writing/empty-cast-npc, narration-writing/new-encounter, narration-writing/witnessed-return
 import assert from "node:assert/strict";
 import { sceneFixtureText } from "./helpers/tagged-scene.fixture.js";
@@ -65,7 +66,8 @@ import {
   decodeContinuityPagesSync,
 } from "../packages/villages/src/server/adapters/storage/continuity-pages.js";
 
-const writer = (...beats: { who?: string | object; parts: object[] }[]) => JSON.stringify({ beats });
+const writer = (...beats: { who?: string | object; parts: object[] }[]) =>
+  flatFixtureReply([{ content: '{"scene":[' }], JSON.stringify({ beats }));
 const says = (who: string, words: string) => ({ who, parts: [{ words }] });
 const visible = (text: string) => ({ parts: [{ visible: text, view: "scene" }] });
 const at = "2026-11-09T12:00:00.000Z";
@@ -327,7 +329,7 @@ await runCase("narration-writing/empty-cast-npc", async () => {
         (person: { name: string; id?: string }) => person.name === "Mara" && !person.id,
       ),
     );
-    assert.match(prompt, /For a new supporting person supply who:/u);
+    assert.match(prompt, /To introduce a new supporting character supply who:/u);
     assert.equal(f.calls.purchases, 1);
   }
 });
@@ -822,10 +824,10 @@ await runCase("narration-writing/departed-speaker", async () => {
   const emptyCast = "No established speaker is present.";
   assert(f.messages().at(-1).content.includes(emptyCast));
   const emptyFormat = f.messages().find((row) => row.content.startsWith("## Response format\n")).content;
-  const emptyExample = JSON.parse(emptyFormat.split("\n").find((line: string) => line.startsWith('{"beats"'))!);
-  assert.deepEqual(Object.keys(emptyExample.beats[0]), ["parts"]);
-  assert.deepEqual(Object.keys(emptyExample.beats[0].parts[0]), ["visible"]);
-  assert.equal(emptyExample.beats.length, 1);
+  const emptyExample = JSON.parse(emptyFormat.split("\n").find((line: string) => line.startsWith('{"scene"'))!);
+  assert.deepEqual(Object.keys(emptyExample.scene[0]), ["kind", "text", "view"]);
+  assert.equal(emptyExample.scene[0].kind, "visible");
+  assert.equal(emptyExample.scene.length, 1);
   assert(!f.messages().some((row) => row.content.includes('choice:"residence.request"')));
   const opening = await f.writing.prepareVenueTurnMessages({ ...f.scene, status: "opening" }, "", "greet");
   const reminder = opening.fitted.messages.at(-1)!.content;
@@ -865,7 +867,7 @@ await runCase("narration-writing/departed-speaker", async () => {
   assert(!request.fitted.messages.at(-1)!.content.includes(emptyCast));
   assert(request.fitted.messages.at(-1)!.content.includes("Present speakers:"));
   const presentFormat = request.fitted.messages.find((row) => row.content.startsWith("## Response format\n"))!;
-  assert(presentFormat.content.includes('"words":"<spoken line>"'));
+  assert(presentFormat.content.includes('"text":"<spoken line>"'));
   assert(
     !request.fitted.messages.some(({ content }) => content.includes('choice:"residence.request"')),
     "A supporting NPC can speak but cannot propose a permanent home.",
@@ -975,7 +977,7 @@ await runCase("narration-writing/single-request", async () => {
     .messages()
     .map(({ content }) => content)
     .join("\n");
-  assert(taggedPrompt.includes('{"beats":['));
+  assert(taggedPrompt.includes('{"scene":['));
   assert.doesNotMatch(taggedPrompt, /Begin with \{"segments":|Return "segments".*one JSON object/u);
   assert.equal(tagged.readset.taggedSceneReply, true);
   assert.deepEqual(fresh.formats, [undefined]);

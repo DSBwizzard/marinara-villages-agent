@@ -795,7 +795,7 @@ export function createSceneWriting({
               ? "Write one brief, self-contained event that gives the player something concrete to react to now. " +
                 "A present character can act from their own activity, desire or commitment. An observable local development can happen even if the Zone is empty. " +
                 "Use the supplied time, place and circumstances. Use only present characters with supplied IDs. Give the person or event a clear introduction before referring back to them. " +
-                "Skip scenery recaps and invented passersby. If there is no worthwhile event here, return an empty beats array. " +
+                "Skip scenery recaps and invented passersby. If there is no worthwhile event here, return an empty scene array. " +
                 "Respect current attendance and hearing. The player chooses whether to engage. Keep any lasting result subject to ordinary evidence and native authority."
               : "Open the Scene from established presence and give the player a natural opening. The player supplies any voluntary action or speech. Agenda entries and existing offers are context. Do not echo them as keeps. Keep tentative invitations in dialogue. Link a definite decision to its eligible action."
           : mode === "leave"
@@ -805,7 +805,7 @@ export function createSceneWriting({
           ? "The attached part supplies its evidence. Speech establishes what was said. A witnessed result establishes what happened."
           : "",
         decisionBeats
-          ? 'For a lasting change use room in place of visible. Write what remains once. For a written object use {room:"<visible placement>",inscription:"<exact words written in Do>"}. Keep folded contents out of public prose. Use hidden:true for a concealed object.' +
+          ? 'For a lasting change use kind:"room" with text describing what remains. For a readable object use {kind:"writing",text:"<visible placement>",inscription:"<exact words written in Do>"}. Keep folded contents out of public prose. Use hidden:true for a concealed object.' +
             (context.parts.some((part) => part.block.evidenceId?.startsWith("room-context:"))
               ? " Use replace with the fitted Room ID to change an entry, remove:true to remove it, or inscription:null to erase the writing."
               : "") +
@@ -817,7 +817,7 @@ export function createSceneWriting({
           ? "For a listed player visit attach its numeric choice to the resident’s inviting words or visible gesture. Conditions stay ordinary conversation until met."
           : "",
         npcIntroduction
-          ? 'Use who for anyone taking part. For a listed person use their ID. For a new supporting person supply who:{"name":"<name>","label":"<role>","characterization":"<brief character>"}. Their first visible action or words place them here. A glimpse beyond the Scene is surroundings. ' +
+          ? 'For a listed person use their ID in who. To introduce a new supporting character supply who:{"name":"<name>","label":"<role>","characterization":"<brief character>"}. Their first visible action or words place them here. Later entries use the same name. A glimpse beyond the Scene is surroundings. ' +
             "Villagers and Visitors belong to the scheduled cast. Calling for one outside earshot can go unanswered."
           : "",
         mode === "leave"
@@ -928,12 +928,12 @@ export function createSceneWriting({
             ? 'Check every proposed keep against the supplied protected meanings. Give protection.roots as the supplied root IDs and protection.disposition as "clear", "conflict", or "uncertain". Only clear may publish. Never restore a protected meaning through paraphrase, player input, or self attribution.'
             : "",
           tagged && !requestedMemory && context.repairs.length
-            ? 'For a supplied Room repair, write each corrected physical result once in room with replace and its entry ID. Use remove:true when the original fact ends. On the final result attach choice:"circumstance" and terms:{conditions:[{id,clear:true}]}.'
+            ? 'For a supplied Room repair, write each corrected physical result once as kind:"room" with replace and its entry ID. Use remove:true when the original fact ends. On the final result attach choice:"circumstance" and terms:{conditions:[{id,clear:true}]}.'
             : !nativeCommands && !tagged && context.repairs.length
               ? "For a lasting Room fact changed by repair, cite the actual observed work and use the affected supplied Room entry ID in replace."
               : "",
           tagged && context.circumstance && !requestedMemory
-            ? 'For the supplied local event use choice:"circumstance", terms:{situation:{id?,title,summary,status?},conditions?:[{id?,observation?,restriction?,remedy?,durationMinutes?,clear?}]}. For enduring physical damage, group its room results in one beat and attach the new ordinary-use restriction to its final outcome. The game links the damaged entries.'
+            ? 'For the supplied local event use choice:"circumstance", terms:{situation:{id?,title,summary,status?},conditions?:[{id?,observation?,restriction?,remedy?,durationMinutes?,clear?}]}. For enduring physical damage, put its Room results consecutively. On the final outcome attach the new ordinary-use restriction and give evidence:[entry numbers] naming only the related results. Number entries from 1. Use evidence:[] for an independent restriction with no Room result.'
             : "",
           sprites.length
             ? "Optional cue on a part: cue:{expression,look:{target}} on words, or cue:{staging:[{characterId,expression,look:{target}}]} on a visible action. Use supplied sprite choices."
@@ -1130,13 +1130,16 @@ export function createSceneWriting({
               groundedEntrance
                 ? "Narrate from the player’s side. A named performer must already be visible or actually cross."
                 : "",
+              groundedEntrance || adjacentSpeakers.length || crossings.length
+                ? 'At an entrance or with people in another Zone, give surroundings view:"scene" and describe the side where the player stands. With people on another side, anonymous scenery is playback only. Name people doing visible actions. Speech carries within earshot.'
+                : "",
               visibleSpeakers.length ? "Present speakers: " + JSON.stringify(visibleSpeakers.map(speechHeader)) : "",
               adjacentSpeakers.length
                 ? "Audible one Zone away (cannot see gestures until a crossing): " +
                   JSON.stringify(adjacentSpeakers.map(speechHeader))
                 : "",
               crossings.length
-                ? "Use the listed number in cross. A return goes back the way the actor came after the listed crossing. Crossing choices [N, actor, Zone ID or null for leaving or returning, destination, any conditions]: " +
+                ? "Put the listed number in choice on the visible entry where the actor actually crosses. A return retraces the listed crossing and takes its own entry. Crossing choices [N, actor, Zone ID or null for leaving or returning, destination, any conditions]: " +
                   JSON.stringify(
                     crossings.map((c, i) => [
                       sceneSpeechActions.length + i + 1,
@@ -1179,7 +1182,7 @@ export function createSceneWriting({
               followingBySpeaker.size
                 ? "Company choices [number, decision] by speaker: " +
                   JSON.stringify(followingMenu) +
-                  ". A visible gesture may express local agreement. Company grants no entry permission." +
+                  ". A visible gesture may express local agreement. A choice that starts or ends company belongs on the agreement, even for a walk happening now. Company grants no entry permission." +
                   (followingOptions.some((row) => row.helpTrespass)
                     ? ' If the player needs permission and the speaker explicitly agrees to help them trespass, add terms:{"trespass":true} on their words.'
                     : "")
@@ -1279,7 +1282,7 @@ export function createSceneWriting({
         strictSceneReply: true,
         ...(spontaneousOpening ? { spontaneousOpening: true as const } : {}),
         taggedSceneReply: true,
-        writerBeats: 4 as const,
+        writerBeats: 5 as const,
         ...(npcIntroduction && { localNpcBeats: true as const }),
         normalizedSceneHeaders: 2 as const,
         retainVisibleActions: true as const,
@@ -1410,7 +1413,7 @@ export function createSceneWriting({
               inputComposition,
             );
         request = prepared;
-        if (request.readset.writerBeats !== 4)
+        if (request.readset.writerBeats !== 5)
           throw conflict("The Scene writer changed before this request was sent. Reopen your draft and send it again.");
         signal?.throwIfAborted();
         await recordLoreUse(request.fitted.lore, `Scene · ${scene.placeName || "Exchange"}`);
@@ -1437,7 +1440,7 @@ export function createSceneWriting({
         request.readset.spontaneousOpening &&
         taggedReply &&
         (request.readset.writerBeats
-          ? quietSceneOpening(completion.content ?? "")
+          ? quietSceneOpening(completion.content ?? "", request.readset.writerBeats)
           : completion.content?.trim() === "[quiet]" ||
             taggedReply.issue === "unknown_speaker" ||
             taggedReply.issue === "invalid_dialogue_tag")

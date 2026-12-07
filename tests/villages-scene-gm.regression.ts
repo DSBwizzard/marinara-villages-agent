@@ -520,13 +520,15 @@ await runCase("packaged-scene/lasting-room", async () => {
       calls++;
       return {
         content: JSON.stringify({
-          beats: [
+          scene: [
             {
+              kind: "speech",
               who: "mara",
-              parts: [{ words: "Blue mugs chip easily.", keep: { for: ["mara"], class: "information" } }],
+              text: "Blue mugs chip easily.",
+              keep: { for: ["mara"], class: "information" },
             },
-            { parts: [{ room: physical, inscription: words }] },
-            { parts: [{ room: "A yellow ribbon hangs from the latch." }] },
+            { kind: "writing", text: physical, inscription: words },
+            { kind: "room", text: "A yellow ribbon hangs from the latch." },
           ],
         }),
         finishReason: "stop",
@@ -881,7 +883,9 @@ await runCase("packaged-scene/lasting-room", async () => {
     assert.equal(calls, 5);
     host.model.chatComplete = async () => ({
       content: JSON.stringify({
-        beats: [{ parts: [{ room: "A sealed letter rests on the counter.", inscription: "an invented password" }] }],
+        scene: [
+          { kind: "writing", text: "A sealed letter rests on the counter.", inscription: "an invented password" },
+        ],
       }),
       finishReason: "stop",
     });

@@ -1,5 +1,6 @@
 import type { NarrationReadset } from "../models/narration-model.js";
 import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS, isSceneDecisionKeep } from "./narration-contract.js";
+import { flatSceneBeats } from "./flat-scene-reply.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
 import { publicWorkRoute } from "../../../shared/helpers/venue-work.js";
 import { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
@@ -67,36 +68,33 @@ function readWriterFrames(content: string): Fields | null {
 }
 
 export const sceneWriterRules =
-  "Write one JSON object with beats in time order. Each beat follows one actor or the surroundings. " +
-  "Write a speaker’s words in words, their visible action in visible, and an impression in private. " +
-  "Omit who for surroundings. Any length or order is fine. A blank line pauses playback. " +
-  "The game records what each witness heard or saw. Ordinary conversation needs only beats. " +
-  "Player Do is an attempt. Speech records a claim. For a lasting physical result use room; a witnessedRoomResult in history marks the observed change. Give credit only for witnessed work. " +
-  "Attach a listed decision to the part that settles it. A numbered decision identifies its actor for the beat. Use who for other speakers and performers. Use terms only when requested.";
+  "Return one JSON object with scene, one ordered list. Each entry has kind and text. Use speech for words, visible for action or surroundings, impression for private narration, and room for a lasting physical result. " +
+  "Name speakers and performers with who. Leave who out for surroundings. Write naturally in any length or order. The game records who heard and saw each entry. Player Do is an attempt. " +
+  "Attach an offered choice to the entry where it happens. A numbered choice can identify the speaker or crossing actor. Name who makes a deciding gesture. Supply terms only for new terms the choice requests.";
 
 export function sceneWriterFormat(situation: { firstCrossing?: number; speaker: boolean; performer: boolean }) {
-  const beats = situation.speaker
+  const scene = situation.speaker
     ? [
-        {
-          who: "<speaker ID>",
-          parts: [{ words: "<spoken line>" }, ...(situation.performer ? [{ visible: "<their action>" }] : [])],
-        },
+        { kind: "speech", who: "<speaker ID>", text: "<spoken line>" },
+        ...(situation.performer ? [{ kind: "visible", who: "<speaker ID>", text: "<their action>" }] : []),
       ]
-    : [{ parts: [{ visible: "<what the player sees>" }] }];
+    : [{ kind: "visible", text: "<surroundings from the player’s side>", view: "scene" }];
   return (
     "Scene format:\n" +
     JSON.stringify({
-      beats: [
-        ...beats,
-        ...(situation.firstCrossing ? [{ cross: situation.firstCrossing, parts: [{ visible: "<crossing>" }] }] : []),
+      scene: [
+        ...scene,
+        ...(situation.firstCrossing
+          ? [{ kind: "visible", text: "<actor crossing now>", choice: situation.firstCrossing }]
+          : []),
       ],
     }) +
     "\n" +
     (situation.firstCrossing
-      ? "Start a crossing beat with its number in cross. Its first part shows the visible crossing. All parts of that beat belong to the mover. Begin another beat for a return. "
+      ? "Put a crossing number on the entry showing the person actually cross. Start subsequent speech or action in a separate entry. The game updates sight and hearing at the crossing. "
       : "") +
-    'Only for a personal change, include "memories":[{"class":"desire","owner":"<actor ID>","text":"<motive>","source":["self"]}] alongside "beats" inside that object. ' +
-    'For directed speech use to:"listener ID" or whisper:"recipient ID".'
+    'For directed speech use to:"listener ID" or whisper:"recipient ID". ' +
+    'For a new personal perspective, optional "memories":[{"class":"desire","owner":"<actor ID>","text":"<motive>","source":["self"]}] goes alongside scene.'
   );
 }
 
@@ -104,10 +102,11 @@ export function writerObjectText(content: string): string {
   return content.trim().replace(/^\x60{3}(?:json)?[ \t]*\r?\n([^]*?)\r?\n\x60{3}$/iu, "$1");
 }
 
-export function quietSceneOpening(content: string): boolean {
+export function quietSceneOpening(content: string, writer: NarrationReadset["writerBeats"]): boolean {
   const text = writerObjectText(content);
   const reply = modelJsonWithinBounds(text) && parseSceneObject(text);
-  return !!reply && only(reply, ["beats"]) && Array.isArray(reply.beats) && reply.beats.length === 0;
+  const key = writer === 5 ? "scene" : "beats";
+  return !!reply && only(reply, [key]) && Array.isArray(reply[key]) && reply[key].length === 0;
 }
 
 /** Translate ordered parts to the existing per-part validators. No prose selects an action. */
@@ -117,15 +116,24 @@ export function* sceneWriterParts(
   identify: (name: string) => string | undefined,
   onParagraphs: (text: string, starts: number[]) => void,
   positionAtBeat: (id: string) => string,
+  requiresSceneView: () => boolean,
+  markUnwitnessedScenery: () => void,
   joinAtPart: (id: string, profile: Fields | undefined, channel: string) => boolean,
-): Generator<string[], boolean | "unknown_speaker"> {
-  const ordered = readset.writerBeats === 4;
+): Generator<string[], boolean | "unknown_speaker" | "missing_entrance_viewpoint"> {
+  const flatReply = readset.writerBeats === 5;
+  const ordered = flatReply || readset.writerBeats === 4;
   const reply = ordered
     ? modelJsonWithinBounds(content)
       ? parseSceneObject(content)
       : null
     : readWriterFrames(content);
-  if (!reply || !only(reply, ["beats", "memories"]) || !Array.isArray(reply.beats) || !reply.beats.length) return false;
+  if (!reply) return false;
+  const wireBeats = flatReply
+    ? flatSceneBeats(reply, readset)
+    : only(reply, ["beats", "memories"]) && Array.isArray(reply.beats)
+      ? reply.beats
+      : null;
+  if (!wireBeats?.length) return false;
   const memories = personalMemories(reply.memories);
   if (!memories || memories.length > 32) return false;
   let count = 0;
@@ -139,16 +147,16 @@ export function* sceneWriterParts(
         : undefined)
     );
   };
-  if (reply.beats.length > MAX_NARRATION_SEGMENTS) return false;
+  if (wireBeats.length > MAX_NARRATION_SEGMENTS) return false;
   // Admitted replies use the shape they were originally asked to write. Normalize only their structure here.
   const flat = readset.writerBeats === 2;
   const beats = flat
-    ? reply.beats.map((row: unknown) => {
+    ? wireBeats.map((row: unknown) => {
         if (!object(row)) return null;
         const { who, ...part } = row;
         return { who, parts: [part] };
       })
-    : reply.beats;
+    : wireBeats;
   const enforcement = readset.automaticTrespass === 2 ? encounterEnforcement(beats, readset, actorId) : undefined;
   for (let beat of beats) {
     if (
@@ -233,7 +241,13 @@ export function* sceneWriterParts(
         if (choice === "remember") owner = readset.requestedMemory?.recipientId;
         if (choice === "farewell" && readset.visitorIntroductionFarewell === 2) owner = PROFESSOR_MARI_ID;
         if (choice === "bedroom" && readset.bedroomChoices?.length === 1) owner = readset.bedroomChoices[0]!.actor;
-        if (choice === "agenda" && object(part.terms) && part.terms.available && readset.agendaAvailability) {
+        if (
+          choice === "agenda" &&
+          name === undefined &&
+          object(part.terms) &&
+          part.terms.available &&
+          readset.agendaAvailability
+        ) {
           const owners = Object.keys(readset.agendaAvailability);
           if (owners.length === 1) owner = owners[0];
         }
@@ -319,6 +333,17 @@ export function* sceneWriterParts(
       );
       if (channels.length !== 1) return false;
       const channel = channels[0]!;
+      if (
+        flatReply &&
+        channel === "visible" &&
+        !who &&
+        authoredPart.actors === undefined &&
+        authoredPart.choice === undefined &&
+        requiresSceneView()
+      ) {
+        if (authoredPart.view !== "scene") return "missing_entrance_viewpoint";
+        markUnwitnessedScenery();
+      }
       const roomId = ordered && channel === "room" ? "room-result-" + count : undefined;
       if (roomId) {
         roomResults.push(roomId);
@@ -581,7 +606,7 @@ function writerPart(
       "operationId",
       "expectedRevision",
       "sceneId",
-      ...(readset.writerBeats === 4 ? ["requires", "independent", "id"] : []),
+      ...(readset.writerBeats === 4 || readset.writerBeats === 5 ? ["requires", "independent", "id"] : []),
     ].some((key) => Object.hasOwn(terms, key))
   )
     return null;
@@ -679,7 +704,10 @@ function writerPart(
           ? { type: "depart", who }
           : { type: "move", who, to: crossing.to, ...(crossing.trespass ? { trespass: true } : {}) };
     } else if (
-      (readset.writerBeats === 2 || readset.writerBeats === 3 || readset.writerBeats === 4) &&
+      (readset.writerBeats === 2 ||
+        readset.writerBeats === 3 ||
+        readset.writerBeats === 4 ||
+        readset.writerBeats === 5) &&
       (choice === "move" || choice === "depart" || choice.startsWith("enter "))
     ) {
       return null;
@@ -793,7 +821,7 @@ function writerPart(
     } else {
       const by = ["access.decide", "permission.revoke"];
       const mover = ["move", "depart", "move.decide"];
-      if (readset.writerBeats === 4 && choice === "move.decide") return null;
+      if ((readset.writerBeats === 4 || readset.writerBeats === 5) && choice === "move.decide") return null;
       if (
         choice === "access.decide" &&
         object(terms?.decision) &&
@@ -832,8 +860,10 @@ function writerPart(
       } else if (
         ["circumstance", "place.discover"].includes(choice) &&
         kind === "visible" &&
-        (choice !== "place.discover" || readset.writerBeats !== 4 || readset.scenePlaceDiscovery) &&
-        (!who || readset.writerBeats === 4)
+        (choice !== "place.discover" ||
+          (readset.writerBeats !== 4 && readset.writerBeats !== 5) ||
+          readset.scenePlaceDiscovery) &&
+        (!who || readset.writerBeats === 4 || readset.writerBeats === 5)
       )
         command = { ...terms, type: choice };
       else return null;
@@ -853,12 +883,13 @@ function writerPart(
     (who &&
       (!command ||
         command.type === "room.read" ||
-        (readset.writerBeats === 4 && ["circumstance", "place.discover"].includes(String(command.type)))))
+        ((readset.writerBeats === 4 || readset.writerBeats === 5) &&
+          ["circumstance", "place.discover"].includes(String(command.type)))))
   )
     header += " [actors " + (actors?.join(" ") ?? who) + "]";
   else if (
     part.view ||
-    ((readset.writerBeats === 3 || readset.writerBeats === 4) &&
+    ((readset.writerBeats === 3 || readset.writerBeats === 4 || readset.writerBeats === 5) &&
       kind === "visible" &&
       (!marked || lastingResult) &&
       !qualifier)

@@ -269,7 +269,7 @@ const model = {
       assert.doesNotMatch(prompt, /"kind":"knock"|doorway contact/iu);
     }
     if (prompt.includes("return an empty beats array")) {
-      assert(prompt.includes('{"beats":['));
+      assert(prompt.includes('{"scene":['));
       assert.doesNotMatch(messages.at(-1)!.content, /one JSON object/);
       assert.doesNotMatch(prompt, /"localNpc":|new:baker/);
       assert.equal(options?.responseFormat, undefined);
@@ -807,12 +807,8 @@ try {
   assert.equal(savedEntrance().zoneId, "exterior");
   const weather = episodeOf("entrance-visible")!;
   for (const line of weather.segments) {
-    const observed = weather.grounding.find((record) => record.unitId === line.id && record.kind === "observation");
-    assert.deepEqual(
-      observed?.perceptions.map(({ actorId }) => actorId),
-      ["player"],
-    );
-    assert.equal(observed?.actorId, undefined);
+    assert(line.narratorOnly, "unattributed split-view scenery is playback only");
+    assert(!weather.grounding.some((record) => record.unitId === line.id && record.kind === "observation"));
   }
   assert.deepEqual(weather.commandReceipts, []);
   await entranceTurn(
@@ -822,8 +818,8 @@ try {
   );
   assert(episodeOf("entrance-unscoped-room")?.continuityVersionIds.length);
   assert(
-    windowParagraphs.every((paragraph) => lastPrompt.includes(paragraph)),
-    "the next Scene remembers the witnessed surroundings",
+    windowParagraphs.every((paragraph) => !lastPrompt.includes(paragraph)),
+    "the next Scene omits split-view scenery from witness recall",
   );
   const roomFact = episodeOf("entrance-unscoped-room")!;
   assert(roomFact.continuityVersionIds.length);
@@ -1059,7 +1055,9 @@ try {
       ["That's not from my shelves.", "exterior"],
     ],
   );
-  assert(followUp.segments.every(({ heardBy }) => heardBy.includes("player") && heardBy.includes(shopkeeper)));
+  assert(followUp.segments[0].narratorOnly);
+  assert(!followUp.grounding.some(({ excerpt }) => excerpt === followUp.segments[0].content));
+  assert(followUp.segments.slice(1).every(({ heardBy }) => heardBy.includes("player") && heardBy.includes(shopkeeper)));
 
   await restart(baseline);
   const validKeep = {
@@ -1094,7 +1092,7 @@ try {
     };
   answer = {
     content: writer(
-      { parts: [{ visible: observation, keep: { id: "observed", for: ["aqua"], class: "experience" } }] },
+      person("player", { visible: observation, keep: { id: "observed", for: ["aqua"], class: "experience" } }),
       person("aqua", {
         words: "Easy there.",
         keep: [

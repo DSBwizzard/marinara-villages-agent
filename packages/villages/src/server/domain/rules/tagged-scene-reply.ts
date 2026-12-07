@@ -262,6 +262,8 @@ export function decodeTaggedSceneReply(
 } {
   if (content.length > MODEL_JSON_MAX_CHARACTERS) return { value: null, issue: "reply_limits" };
   const scene = readset.source.scene;
+  const flatWriter = readset.writerBeats === 5;
+  const orderedWriter = flatWriter || readset.writerBeats === 4;
   const authoritative = readset.authoritativeSceneBeats === true;
   const authoredDecisions = readset.decisionBeats || sceneInputComposition(readset.source) !== undefined;
   const followSpeech = (agrees: boolean, to: unknown, trespass: boolean) => {
@@ -325,7 +327,7 @@ export function decodeTaggedSceneReply(
   const newcomers = new Map<string, string>();
   // A response-local key can also be written with the NPC namespace after its declaration.
   const actorReference = (id: string) => {
-    if (readset.writerBeats === 4) {
+    if (orderedWriter) {
       const actor = resolveAlias(id)?.id;
       if (actor && newcomers.has(actor)) return actor;
     }
@@ -356,6 +358,15 @@ export function decodeTaggedSceneReply(
     if (crossing) return crossing.type === "depart" || typeof crossing.to !== "string" ? "" : crossing.to;
     if (arrival !== undefined) return arrivalZones.get(arrival) ?? "";
     return actor === "player" ? (scene.zoneId ?? "") : contactPosition(scene, actor);
+  };
+  const unwitnessedScenery = new Set<string>();
+  const separatedView = () => {
+    if (!flatWriter) return false;
+    const playerZone = positionAtBeat("player");
+    return [...speakers.keys(), ...newcomers.keys()].some((actor) => {
+      const zone = positionAtBeat(actor);
+      return actor !== "player" && !!zone && zone !== playerZone;
+    });
   };
   let visit: { segment: string; option: number; escort: boolean } | undefined;
   let anchor: Beat | undefined;
@@ -427,6 +438,10 @@ export function decodeTaggedSceneReply(
         (name) => (name === "player" || speakers.has(name) || newcomers.has(name) ? name : resolveAlias(name)?.id),
         (text, starts) => paragraphs.set(positions.length, { text, starts }),
         positionAtBeat,
+        () => requireEntranceViewpoint || separatedView(),
+        () => {
+          if (separatedView()) unwitnessedScenery.add("beat-" + (positions.length + 1));
+        },
         (who, profile, channel) => {
           if (who === "player" || speakers.has(who) || newcomers.has(who)) return !profile;
           const candidate = readset.npcCandidates.find((row) => row.npc.id === who);
@@ -471,7 +486,7 @@ export function decodeTaggedSceneReply(
       // Finish each part, including admitting new identities, before resolving who owns the next one.
       const next = writer.next();
       if (next.done === true) {
-        if (next.value === "unknown_speaker") return { value: null, issue: next.value };
+        if (typeof next.value === "string") return { value: null, issue: next.value };
         if (!next.value) return { value: null, issue: "structured_reply" };
         break;
       }
@@ -1075,7 +1090,7 @@ export function decodeTaggedSceneReply(
       // The writer binds Room results within this incident. Retain both the local result
       // and the witnessed completion so reload and Repair verify the same causal record.
       if (
-        readset.writerBeats === 4 &&
+        orderedWriter &&
         control === "command" &&
         effect.type === "circumstance" &&
         anchor &&
@@ -1102,12 +1117,12 @@ export function decodeTaggedSceneReply(
         const condition = asRecord(effect.conditions[0]);
         // The typed repair closes the reply. Access status comes from the committed room.
         if (condition.clear === true && readset.repairs.some(({ id }) => id === condition.id)) {
-          if (writer && readset.writerBeats !== 4) {
+          if (writer && !orderedWriter) {
             const end = writer.next();
             if (!end.done || end.value !== true || index + 1 !== lines.length)
               return { value: null, issue: "invalid_action_option" };
           }
-          if (readset.writerBeats === 4) continue;
+          if (orderedWriter) continue;
           if (authoredDecisions && lines.slice(index + 1).some((rest) => /^(?:\[|Narration!)/u.test(rest)))
             return { value: null, issue: "invalid_action_option" };
           break;
@@ -1338,7 +1353,16 @@ export function decodeTaggedSceneReply(
       }
       const prose = handles.length ? text.replace(privateNpcHandle, "").trim() : text;
       if (!prose && !emptyAnchor) continue;
-      anchor = { id, kind: "narration", text: prose, requires: requirements, ...(actors.length ? { actors } : {}) };
+      // Scenery can play at a split viewpoint without becoming evidence of an out-of-sight action.
+
+      anchor = {
+        id,
+        kind: "narration",
+        text: prose,
+        requires: requirements,
+        ...(actors.length ? { actors } : {}),
+        ...(unwitnessedScenery.has(id) ? { narratorOnly: true } : {}),
+      };
       if (
         readset.normalizedSceneHeaders &&
         narration === "" &&
@@ -1346,7 +1370,7 @@ export function decodeTaggedSceneReply(
         !handles.length &&
         !requirements.length
       ) {
-        if (previousSpeech) anchor.afterSpeech = previousSpeech.id;
+        if (previousSpeech && !anchor.narratorOnly) anchor.afterSpeech = previousSpeech.id;
         ongoingNarration = anchor;
       }
       entranceViewpoint = requireEntranceViewpoint && setting && !marked && !requirements.length;
@@ -1363,7 +1387,7 @@ export function decodeTaggedSceneReply(
         agreedTrespass &&
         (!structuredBeats ||
           choice?.kind !== "follow" ||
-          (readset.writerBeats === 4 && !choice.agrees) ||
+          (orderedWriter && !choice.agrees) ||
           !(choice.outingVenue || choice.helpTrespass || choice.trespass) ||
           choice.residentsOnly)
       )
@@ -1582,7 +1606,7 @@ export function decodeTaggedSceneReply(
             const prior = typeof counter === "number" ? proposals[counter - 1] : undefined;
             if (
               counter !== undefined &&
-              ((readset.writerBeats !== 3 && readset.writerBeats !== 4) ||
+              ((readset.writerBeats !== 3 && !orderedWriter) ||
                 !prior ||
                 prior.kind !== "appointment" ||
                 !prior.meeting ||

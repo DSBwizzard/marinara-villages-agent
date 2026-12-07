@@ -45,7 +45,7 @@ await runCase("scene-playthrough/actor-beat", async () => {
   let nextContext = "";
   host.model.chatComplete = async (messages) => {
     calls++;
-    assert(messages.some((message) => message.content.includes('{"beats":[')));
+    assert(messages.some((message) => message.content.includes('{"scene":[')));
     assert(!messages.at(-1)!.content.includes("Give a decision its own header."));
     assert(!messages.at(-1)!.content.includes("terms and line fields"));
     if (calls === 2) nextContext = messages.map((message) => message.content).join("\n");
@@ -552,7 +552,7 @@ for (const rating of ["sfw", "nsfw"] as const)
                 {
                   visible: failedOutcome,
                   choice: "circumstance",
-                  terms: { independent: true, conditions: [{ id: "unavailable-condition", clear: true }] },
+                  terms: { conditions: [{ id: "unavailable-condition", clear: true }] },
                   keep: { for: "room" },
                 },
               ],
