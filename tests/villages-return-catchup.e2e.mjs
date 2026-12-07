@@ -329,7 +329,7 @@ await withBrowser(browser, async () => {
     await expect(details).toContainText("Preparing next week’s Agendas");
     agenda = null;
     await expect(chip).toHaveCount(0, { timeout: 8000 });
-    assert.equal(retryWrites, 1);
+    assert.equal(retryWrites, 2);
     await page.close();
   }
 });

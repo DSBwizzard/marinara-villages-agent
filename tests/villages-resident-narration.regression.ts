@@ -1301,6 +1301,21 @@ await runCase("resident-narration/catchup-dialogue-perspectives", () => {
     assert(acceptResidentNarration(heldState, capture, required, memoryHash(required), later).held);
     assert.deepEqual(heldState.episodes, f.state.episodes);
   }
+  for (const current of [false, true]) {
+    const f = fixture();
+    const withScore = {
+      ...reply,
+      keep: [{ ...reply.keep[0], about: ["leo"], current, relationship: { romance: "grows" } }],
+    };
+    const applied = acceptResidentNarration(f.state, capture, withScore, memoryHash(withScore), later);
+    assert(!applied.held && applied.episode);
+    assert.equal(applied.episode.continuityVersionIds.length, 1);
+    assert.equal(applied.rejected.length, current ? 0 : 1);
+    f.cold();
+    const stored = f.views("mara").find(({ version }) => version.id === applied.episode!.continuityVersionIds[0]);
+    assert(stored);
+    assert.equal(stored.version.romanticInterest, current ? 1 : undefined);
+  }
   const witness = fixture();
   const settled = acceptResidentNarration(witness.state, capture, annotated, memoryHash(annotated), later);
   assert(!settled.held && settled.episode, JSON.stringify(settled.rejected));

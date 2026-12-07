@@ -33,7 +33,6 @@ import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import {
   readContinuityProposal,
   readNarrationEffectHeader,
-  validContinuityRelationship,
   readNarrationReply,
   narrationSourceSchema,
   residentReflectionSchema,
@@ -685,7 +684,16 @@ function prepareResidentNarration(
   const provisional = effects
     .filter((effect) => receipts[effect.id])
     .map((effect) => ({ effect, sources: proofs[effect.id] }));
-  const omittedRelationships = new Map<string, string>();
+  const privateMemoryFallbacks = new Map<string, () => ReturnType<typeof prepareContinuityKeep>>();
+  const omittedRelationships = new Set<string>();
+  function takePrivateMemoryFallback(id: string, error: unknown) {
+    const fallback = privateMemoryFallbacks.get(id);
+    if (!fallback) throw error;
+    privateMemoryFallbacks.delete(id);
+    const memory = fallback();
+    omittedRelationships.add(id);
+    return memory;
+  }
   const dependencies = new Set([
     ...value.requires,
     ...[...value.keep, ...value.commands].flatMap((raw) => {
@@ -722,29 +730,13 @@ function prepareResidentNarration(
       continue;
     }
     const effect: SceneEffectResult = { ...header, independent: personal ? true : header.independent };
-    try {
-      if (
-        personal &&
-        !dependencies.has(header.id) &&
-        row !== raw &&
-        row &&
-        typeof row === "object" &&
-        "relationship" in row &&
-        !validContinuityRelationship(row.relationship)
-      ) {
-        const { relationship: _invalid, ...memory } = row;
-        row = memory;
-        omittedRelationships.set(
-          header.id,
-          "The private Memory was retained without an unsupported relationship change.",
-        );
-      }
-      const proposal = readContinuityProposal(row, false, true);
+    const prepare = (candidate: unknown) => {
+      const proposal = readContinuityProposal(candidate, false, true);
       memoryRequire(
         !reflector || (Array.isArray(proposal.for) && proposal.for.every((id) => id === reflector)),
         "private reflection may retain only its actual owner",
       );
-      const keep = prepareContinuityKeep(row, ordinal, state.continuity, admission, {
+      return prepareContinuityKeep(candidate, ordinal, state.continuity, admission, {
         seed: state.seed,
         episodeId,
         operationId: episodeId,
@@ -803,6 +795,25 @@ function prepareResidentNarration(
           );
         },
       });
+    };
+    if (
+      personal &&
+      !dependencies.has(header.id) &&
+      row !== raw &&
+      row &&
+      typeof row === "object" &&
+      "relationship" in row
+    ) {
+      const { relationship: _score, ...memory } = row;
+      privateMemoryFallbacks.set(header.id, () => prepare(memory));
+    }
+    try {
+      let keep: ReturnType<typeof prepareContinuityKeep>;
+      try {
+        keep = prepare(row);
+      } catch (error) {
+        keep = takePrivateMemoryFallback(header.id, error);
+      }
       effect.requires = [
         ...new Set([
           ...effect.requires,
@@ -833,7 +844,13 @@ function prepareResidentNarration(
       try {
         if (keep) {
           assertCurrentOfferDecision(state, keep.write, capture.context.at);
-          continuity = applyContinuityWrite(continuity, keep.write, keep.admission);
+          try {
+            continuity = applyContinuityWrite(continuity, keep.write, keep.admission);
+          } catch (error) {
+            const memory = takePrivateMemoryFallback(id, error);
+            continuity = applyContinuityWrite(continuity, memory.write, memory.admission);
+            prepared.set(id, memory);
+          }
         }
         const receipt = receipts[id];
         if (receipt && (receipt.outing || receipt.kind === "access") && receipt.witnesses.length) {
@@ -911,8 +928,12 @@ function prepareResidentNarration(
       ];
     }
   }
-  for (const [id, reason] of omittedRelationships) {
-    if (selection.acceptedIds.includes(id)) selection.rejected.push({ id, reason });
+  for (const id of omittedRelationships) {
+    if (selection.acceptedIds.includes(id))
+      selection.rejected.push({
+        id,
+        reason: "The private Memory was retained without an unsupported relationship change.",
+      });
   }
   const episode: AcceptedEpisode = {
     ...(selection.rejected.length ? { rejectedEffects: selection.rejected } : {}),
