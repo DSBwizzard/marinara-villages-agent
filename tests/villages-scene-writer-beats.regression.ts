@@ -144,6 +144,23 @@ try {
     [speech.text, gesture.text],
   );
   assert.deepEqual(decorated.episode!.commandReceipts, []);
+  const savedCues = () =>
+    publicSceneLiveReply(host.scene())
+      .lines.filter((line) => line.content === speech.text || line.content === gesture.text)
+      .slice(-2)
+      .map((line) => ({ text: line.content, staging: line.staging ?? [] }));
+  const decoratedCues = savedCues();
+  assert.deepEqual(
+    decoratedCues.map((line) => line.text),
+    [speech.text, gesture.text],
+  );
+  await send('"Is it ready?"', [], "published", undefined, () =>
+    JSON.stringify({
+      scene: [speech, gesture].map(({ kind, who, text }) => ({ kind, who, text })),
+    }),
+  );
+  assert.deepEqual(decoratedCues, savedCues(), "Loose hints have no effect on saved sprite playback.");
+
   for (const bad of [
     { who: "absent" },
     { choice: "unlisted" },
