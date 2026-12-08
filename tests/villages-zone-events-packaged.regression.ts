@@ -26,7 +26,7 @@ import {
 } from "../packages/villages/src/server/features/scenes/scene-terminal.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
-import { sceneChatDraft, sceneFixtureText } from "./helpers/tagged-scene.fixture.js";
+import { sceneChatDraft, sceneFixtureText, fixtureCrossing } from "./helpers/tagged-scene.fixture.js";
 import {
   authorSceneFixture,
   authorVillageFixture,
@@ -247,7 +247,7 @@ const documents = {
 };
 
 let completions = 0;
-let answer: { content: string; finishReason: string } | undefined;
+let answer: { content: string | ((prompt: string) => string); finishReason: string } | undefined;
 let lastInput = "";
 let lastPrompt = "";
 const contactMessage = "I call out across the terrace.";
@@ -269,9 +269,9 @@ const model = {
       assert.doesNotMatch(prompt, /"kind":"knock"|doorway contact/iu);
     }
     if (prompt.includes("return an empty beats array")) {
-      assert(prompt.includes('{"beats":[{"who"'));
+      assert(prompt.includes('{"scene":['));
       assert.doesNotMatch(messages.at(-1)!.content, /one JSON object/);
-      assert.doesNotMatch(prompt, /npcReturnCandidate|npcArrivalCandidate|new:baker/);
+      assert.doesNotMatch(prompt, /"localNpc":|new:baker/);
       assert.equal(options?.responseFormat, undefined);
     }
     assert(answer, "Only an explicitly supplied synthetic response may dispatch");
@@ -279,12 +279,15 @@ const model = {
     answer = undefined;
     return {
       ...selected,
-      content: sceneFixtureText(messages, selected.content),
+      content: sceneFixtureText(
+        messages,
+        typeof selected.content === "string" ? selected.content : selected.content(prompt),
+      ),
       usage: { inputTokens: 10, outputTokens: 10 },
     };
   },
 };
-const writer = (...beats: { who?: string; parts: object[] }[]) => JSON.stringify({ beats });
+const writer = (...beats: { who?: string | object; cross?: number; parts: object[] }[]) => JSON.stringify({ beats });
 const person = (who: string, ...parts: object[]) => ({ who, parts });
 const setting = (visible: string) => ({ parts: [{ visible, view: "scene" }] });
 const quiet = writer();
@@ -380,7 +383,18 @@ async function turn(id: string, raw: object, message?: string, contacted?: strin
   provide(raw);
   const before = completions;
   const result = await request("/rooms/turn", payload);
-  assert.equal(lastInput, payload.message);
+  if (contacted) assert.equal(lastInput, payload.message);
+  else {
+    const parts = JSON.parse(lastInput) as { kind: string; text: string }[];
+    assert(parts.every((part) => payload.message.includes(part.text)));
+    if (id === "mixed") {
+      assert.deepEqual(
+        parts.map((part) => part.kind),
+        ["private", "spoken", "private"],
+      );
+      assert.equal(parts[1]!.text, "“We can discuss the harbour tomorrow.”");
+    }
+  }
   assert.equal(completions, before + 1);
   assert.equal(turnOf(id)?.acceptance.status, "applied");
   const episode = episodeOf(id);
@@ -720,7 +734,13 @@ try {
   await setSpontaneousEvents(false);
   const entranceId = placeArrival.id;
   const savedEntrance = () => fixtureSceneState(records.get("villages-venue-visit-" + entranceId)!.data, records);
-  async function entranceTurn(submissionId: string, message: string, content: string, contact = false, status = 200) {
+  async function entranceTurn(
+    submissionId: string,
+    message: string,
+    content: string | ((prompt: string) => string),
+    contact = false,
+    status = 200,
+  ) {
     const { session: current } = await request("/rooms/active");
     assert.equal(current.id, entranceId);
     const payload = {
@@ -745,7 +765,7 @@ try {
   const untagged = await entranceTurn(
     "entrance-untagged",
     "I throw a rock at the window.",
-    writer({ parts: [{ visible: "Aqua opens the door and stands in the doorway." }] }),
+    writer(person("aqua", { visible: "Aqua opens the door and stands in the doorway." })),
     false,
     502,
   );
@@ -758,18 +778,19 @@ try {
     "terrace",
   );
 
-  assert.match(JSON.stringify(untagged), /missing_entrance_viewpoint/);
+  assert.match(JSON.stringify(untagged), /invalid_dialogue_tag/);
 
   const unbound = await entranceTurn(
     "entrance-unbound",
     "I tap the window and wait.",
-    writer(setting("The tap makes the glass rattle once."), person("aqua", { words: "One moment." }), {
-      parts: [{ visible: "Aqua opens the door and stands beside you." }],
-    }),
+    writer(
+      setting("The tap makes the glass rattle once."),
+      person("aqua", { words: "One moment." }, { visible: "Aqua opens the door and stands beside you." }),
+    ),
     false,
     502,
   );
-  assert.match(JSON.stringify(unbound), /missing_entrance_viewpoint/);
+  assert.match(JSON.stringify(unbound), /invalid_dialogue_tag/);
   assert.equal(episodeOf("entrance-unbound"), undefined);
   assert.deepEqual(savedEntrance().activeIds, []);
   const windowParagraphs = ["Rain beads on the glass.", "A bolt scrapes.", "Light spills across the sill."];
@@ -778,7 +799,7 @@ try {
     "I wait by the window.",
     writer(...windowParagraphs.map(setting)),
   );
-  assert(lastPrompt.includes('give surroundings view:"scene"'));
+  assert(lastPrompt.includes("The viewpoint is the player’s side"));
   assert.deepEqual(
     visible.lines.slice(-3).map((line: { content: string }) => line.content),
     windowParagraphs,
@@ -786,34 +807,21 @@ try {
   assert.equal(savedEntrance().zoneId, "exterior");
   const weather = episodeOf("entrance-visible")!;
   for (const line of weather.segments) {
-    const observed = weather.grounding.find((record) => record.unitId === line.id && record.kind === "observation");
-    assert.deepEqual(
-      observed?.perceptions.map(({ actorId }) => actorId),
-      ["player"],
-    );
-    assert.equal(observed?.actorId, undefined);
+    assert(line.narratorOnly, "unattributed split-view scenery is playback only");
+    assert(!weather.grounding.some((record) => record.unitId === line.id && record.kind === "observation"));
   }
   assert.deepEqual(weather.commandReceipts, []);
-  const roomUpdate = { id: "note", for: "room" };
-  const unscopedRoom = await entranceTurn(
+  await entranceTurn(
     "entrance-unscoped-room",
     "I check the windowsill.",
-    writer({ parts: [{ visible: "Rain pools beneath the window.", keep: roomUpdate }] }),
-    false,
-    502,
+    writer({ parts: [{ room: "Rain pools beneath the window." }] }),
   );
-  assert.match(JSON.stringify(unscopedRoom), /missing_entrance_viewpoint/);
-  assert.equal(episodeOf("entrance-unscoped-room"), undefined);
-  await entranceTurn(
-    "entrance-scoped-room",
-    "I check the ground outside.",
-    writer({ parts: [{ visible: "Rain pools beneath the window.", view: "scene", keep: roomUpdate }] }),
-  );
+  assert(episodeOf("entrance-unscoped-room")?.continuityVersionIds.length);
   assert(
-    windowParagraphs.every((paragraph) => lastPrompt.includes(paragraph)),
-    "the next Scene remembers the witnessed surroundings",
+    windowParagraphs.every((paragraph) => !lastPrompt.includes(paragraph)),
+    "the next Scene omits split-view scenery from witness recall",
   );
-  const roomFact = episodeOf("entrance-scoped-room")!;
+  const roomFact = episodeOf("entrance-unscoped-room")!;
   assert(roomFact.continuityVersionIds.length);
   assert.deepEqual(roomFact.commandReceipts, []);
   await entranceTurn(
@@ -885,12 +893,13 @@ try {
   const missingCrossingProse = await entranceTurn(
     "entrance-crossing-without-prose",
     "I wait outside the entrance.",
-    writer(
-      setting("Water drips off the entrance post."),
-      person("aqua", { visible: "", choice: "move", terms: { to: "exterior" } }),
-      person("distant", { visible: "Distant Resident stops beside you." }),
-      person("aqua", { words: "I can talk out here." }),
-    ),
+    (prompt) =>
+      writer(
+        setting("Water drips off the entrance post."),
+        { cross: fixtureCrossing(prompt, "aqua", "exterior"), parts: [{ visible: "" }] },
+        person("distant", { visible: "Distant Resident stops beside you." }),
+        person("aqua", { words: "I can talk out here." }),
+      ),
     false,
     502,
   );
@@ -939,18 +948,15 @@ try {
     502,
   );
   assert.equal(episodeOf("entrance-unknown-actor"), undefined);
-  const steppedOut = await entranceTurn(
-    "entrance-crossing",
-    "I wait beside the entrance.",
-    writer(
-      person(
-        "aqua",
-        { words: "Words from before the crossing." },
-        { visible: "Aqua rounds the corner of the terrace and stops beside the entrance post.", choice: "enter 1" },
+  const steppedOut = await entranceTurn("entrance-crossing", "I wait beside the entrance.", (prompt) =>
+    writer(person("aqua", { words: "Words from before the crossing." }), {
+      cross: fixtureCrossing(prompt, "aqua", "exterior"),
+      parts: [
+        { visible: "Aqua rounds the corner of the terrace and stops beside the entrance post." },
         { words: "I can talk out here." },
         { visible: "Aqua brushes dust from a sleeve." },
-      ),
-    ),
+      ],
+    }),
   );
   assert.equal(steppedOut.zoneId, "exterior");
   assert.deepEqual(steppedOut.activeIds, ["aqua"]);
@@ -974,13 +980,11 @@ try {
   const steppedBack = await entranceTurn(
     "entrance-crossing-back",
     "I wait while Aqua heads back to the terrace.",
-    writer(
-      person("aqua", {
-        visible: "Aqua lifts a hand in farewell and heads back onto the terrace.",
-        choice: "move",
-        terms: { to: "terrace" },
+    (prompt) =>
+      writer({
+        cross: fixtureCrossing(prompt, "aqua", "terrace"),
+        parts: [{ visible: "Aqua lifts a hand in farewell and heads back onto the terrace." }],
       }),
-    ),
   );
   assert.deepEqual(steppedBack.activeIds, []);
   assert.deepEqual(steppedBack.participants, []);
@@ -993,20 +997,10 @@ try {
     "I tap the window and wait outside.",
     writer(
       {
-        parts: [
-          {
-            visible: "A shopkeeper comes around from the side of the building and stops by the window.",
-            choice: "npc.admit",
-            terms: {
-              localKey: "new:keeper",
-              name: "Mera",
-              label: "Shopkeeper",
-              characterization: "A shopkeeper finishing her work.",
-            },
-          },
-        ],
+        who: { name: "Mera", label: "Shopkeeper", characterization: "A shopkeeper finishing her work." },
+        parts: [{ visible: "A shopkeeper comes around from the side of the building and stops by the window." }],
       },
-      person("new:keeper", { visible: "She folds the cloth over her arm." }, { words: "We shut at six." }),
+      person("Mera", { visible: "She folds the cloth over her arm." }, { words: "We shut at six." }),
     ),
   );
   assert.equal(admittedShopkeeper.activeIds.length, 1);
@@ -1017,17 +1011,14 @@ try {
       ?.performedBy,
     shopkeeper,
   );
-  const unsupportedDeparture = await entranceTurn(
+  await entranceTurn(
     "entrance-npc-ungrounded-departure",
     "I raise the parcel.",
     writer(person("Mera", { words: "Let me see." }), {
       parts: [{ visible: "The shopkeeper slips behind the chained door." }],
     }),
-    false,
-    502,
   );
-  assert.match(JSON.stringify(unsupportedDeparture), /missing_entrance_viewpoint/);
-  assert.equal(episodeOf("entrance-npc-ungrounded-departure"), undefined);
+  assert.deepEqual(episodeOf("entrance-npc-ungrounded-departure")?.commandReceipts, []);
   assert.deepEqual(savedEntrance().activeIds, [shopkeeper]);
   const stillOutside = await entranceTurn(
     "entrance-npc-follow-up",
@@ -1064,7 +1055,9 @@ try {
       ["That's not from my shelves.", "exterior"],
     ],
   );
-  assert(followUp.segments.every(({ heardBy }) => heardBy.includes("player") && heardBy.includes(shopkeeper)));
+  assert(followUp.segments[0].narratorOnly);
+  assert(!followUp.grounding.some(({ excerpt }) => excerpt === followUp.segments[0].content));
+  assert(followUp.segments.slice(1).every(({ heardBy }) => heardBy.includes("player") && heardBy.includes(shopkeeper)));
 
   await restart(baseline);
   const validKeep = {
@@ -1099,7 +1092,7 @@ try {
     };
   answer = {
     content: writer(
-      { parts: [{ visible: observation, keep: { id: "observed", for: ["aqua"], class: "experience" } }] },
+      person("player", { visible: observation, keep: { id: "observed", for: ["aqua"], class: "experience" } }),
       person("aqua", {
         words: "Easy there.",
         keep: [
@@ -1124,7 +1117,7 @@ try {
   };
   const beforeComposed = completions;
   await request("/rooms/turn", composed);
-  assert.match(lastPrompt, /observed results establish actions/);
+  assert.match(lastPrompt, /A witnessed result establishes what happened/);
   assert.doesNotMatch(lastPrompt, /visible-action/);
   assert.equal(turnOf(composed.submissionId)?.acceptance.status, "applied");
   const composedEpisode = episodeOf(composed.submissionId)!;

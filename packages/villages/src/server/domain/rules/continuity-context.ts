@@ -14,7 +14,12 @@ import {
 } from "./continuity.js";
 import { selectEpisodeHistory } from "./episodes.js";
 import { projectEpisodeRecall } from "./episode-recall.js";
-import { generationActorViews, relationshipAttitudes, selectActorContinuity } from "./continuity-retrieval.js";
+import {
+  generationActorViews,
+  unavailableEvidenceVersions,
+  relationshipAttitudes,
+  selectActorContinuity,
+} from "./continuity-retrieval.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import type { RecallPriority } from "./recall-priority.js";
 
@@ -56,7 +61,12 @@ export function captureContinuityContext(
   const actors = actorIds.map((id) => continuityActor(state, id));
   memoryRequire(actors.every(Boolean), "continuity context actor is unavailable");
   const holders = actors.filter((actor) => actor !== undefined),
-    views = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs),
+    unavailable = unavailableEvidenceVersions(
+      state.continuity,
+      state.episodes,
+      holders.filter((holder) => holder.id !== "player"),
+    ),
+    views = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs, unavailable),
     requiredIds = [...nativeCircumstanceRoots(state, at, views, scope)];
   const build = (optionalShare: number) => {
     const capture = assembleContinuityCapture(state, holders, views, requiredIds, query, at, recall, optionalShare);

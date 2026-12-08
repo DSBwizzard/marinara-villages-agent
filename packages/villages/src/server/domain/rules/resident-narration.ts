@@ -14,7 +14,12 @@ import { dueRelationshipAnswers } from "./continuity-library.js";
 import { RecallCapacityError, fitOptionalRecall } from "./recall-capacity.js";
 import { captureContinuityContext } from "./continuity-context.js";
 import { episodeContextRooms, retainGeneratedVersionContext } from "./episode-sources.js";
-import { selectRoomContinuity } from "./continuity-retrieval.js";
+import {
+  checkReadingOrder,
+  roomReadingReceipt,
+  selectRoomContinuity,
+  unreadRoomWriting,
+} from "./continuity-retrieval.js";
 import {
   applyContinuityWrite,
   assertContinuityKnowledge,
@@ -56,7 +61,7 @@ import { narrationResidenceContext, applyNarrationResidence } from "./narration-
 import { narrationAppointment } from "./narration-appointment.js";
 import { capturedSceneCalendar } from "./scene-calendar.js";
 import { readNarrationNativeCommand } from "./narration-command-contract.js";
-import { RESIDENT_SOURCE_REQUIRED } from "./work-failure.js";
+import { ObsoleteBackgroundWork, RESIDENT_SOURCE_REQUIRED } from "./work-failure.js";
 
 const id = z.string().min(1).max(160),
   label = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/);
@@ -71,11 +76,12 @@ const encounter = z
             kind: z.enum(["dialogue", "narration"]).optional(),
             speakerId: id.optional(),
             actors: z.array(id).length(1).optional(),
+            read: id.optional(),
             text: z.string().min(1).max(600),
           })
           .strict(),
       )
-      .min(2)
+      .min(1)
       .max(8),
   })
   .strict();
@@ -124,7 +130,11 @@ function nativeFingerprint(
   opportunity: ResidentPlanningOpportunity,
   capturedShape?: CapturedAgendaShape,
 ) {
-  if (opportunity.kind === "relationship" || opportunity.kind === "activity")
+  if (
+    opportunity.kind === "relationship" ||
+    opportunity.kind === "activity" ||
+    (opportunity.kind === "routine" && !!opportunity.venueId && opportunity.actorIds.length === 1)
+  )
     return memoryHash([
       state.seed,
       state.setupAt,
@@ -216,33 +226,64 @@ export function captureResidentNarration(
     opportunity.kind !== "encounter" || (actors.length >= 2 && !!opportunity.venueId && !!opportunity.zoneId),
     "encounter needs its actual shared Zone",
   );
-  const context = captureContinuityContext(
-    state,
-    historical ? opportunity.actorIds : ["player", ...opportunity.actorIds],
-    opportunity.kind === "relationship" ? "player" : opportunity.facts.join(" "),
-    at,
-    opportunity.venueId ? { placeId: opportunity.venueId, zoneId: opportunity.zoneId! } : undefined,
-    undefined,
-    share,
-  );
+  const soloDiscovery = !historical && opportunity.kind === "routine" && !!opportunity.venueId;
+  const identities = actors.map(({ id, incarnation }) => ({ id, incarnation }));
+  const context: ResidentNarrationCapture["context"] = soloDiscovery
+    ? {
+        seed: state.seed,
+        setupAt: state.setupAt,
+        at,
+        actors: identities,
+        subjects: identities,
+        references: [],
+        continuityRevision: state.continuity.revision,
+        supplied: [],
+        protection: {},
+        protectedRoots: [],
+        historical: {},
+        provenance: {},
+        sourceActors: {},
+        offered: [],
+        prompt: { entries: [], history: { episodes: [] }, protections: [] },
+      }
+    : captureContinuityContext(
+        state,
+        historical ? opportunity.actorIds : ["player", ...opportunity.actorIds],
+        opportunity.kind === "relationship" ? "player" : opportunity.facts.join(" "),
+        at,
+        opportunity.venueId ? { placeId: opportunity.venueId, zoneId: opportunity.zoneId! } : undefined,
+        undefined,
+        share,
+      );
   let room: ResidentNarrationCapture["room"];
   if (opportunity.venueId) {
     const venue = findLocation(state, opportunity.venueId),
       zone = venue?.zones?.find((row) => row.id === opportunity.zoneId);
     memoryRequire(zone, "resident opportunity Zone is unavailable");
     const holder = { kind: "room" as const, placeId: opportunity.venueId, zoneId: zone.id },
-      selection = selectRoomContinuity(state.continuity, state.episodes, holder, at, {
-        query: opportunity.facts.join(" "),
-        bytes: 16000,
-        requiredIds: [],
-        wholeRoom: false,
-      });
+      writing = soloDiscovery && actors.length === 1 ? unreadRoomWriting(state, holder, actors[0], at) : undefined,
+      soloEntry = writing?.id,
+      selection =
+        writing ??
+        selectRoomContinuity(state.continuity, state.episodes, holder, at, {
+          query: opportunity.facts.join(" "),
+          bytes: 16000,
+          requiredIds: [],
+          wholeRoom: false,
+        });
+    memoryRequire(
+      !soloDiscovery || (writing?.opportunityId === opportunity.id && soloEntry),
+      "solo discovery lost its eligible writing",
+    );
     room = {
       holder,
+      ...(soloEntry ? { soloEntry } : {}),
       supplied: selection.supplied,
       packet: selection.packet,
-      protections: continuityConstraints(state.continuity, [holder]),
-      fingerprint: continuityProtectionFingerprint(state.continuity, [holder]),
+      protections: continuityConstraints(state.continuity, [holder]).filter(
+        (root) => !soloEntry || root.id === soloEntry,
+      ),
+      fingerprint: continuityProtectionFingerprint(state.continuity, [holder], soloEntry),
       provenance: selection.supplied.map((target) =>
         continuityVersionUnit(
           state.continuity.records.find((row) => row.id === target.id)!.heads[continuityHolderKey(holder)].versionId,
@@ -273,13 +314,21 @@ export function captureResidentNarration(
     const due = dueRelationshipAnswers(state, capture.calendar, opportunity.actorIds);
     if (due.owners.length) capture.relationshipAnswerIds = due.owners.map(({ id }) => id);
   }
-  capture.protectionFingerprint = continuityProtectionFingerprint(state.continuity, contextHolders(capture));
+  capture.protectionFingerprint = continuityProtectionFingerprint(
+    state.continuity,
+    contextHolders(capture),
+    capture.room?.soloEntry,
+  );
   if (Buffer.byteLength(JSON.stringify(capture)) > 192000)
     throw new RecallCapacityError("Memory: required resident narration context does not fit before generation");
   return readResidentNarrationCapture(capture);
 }
 
-export function assertResidentNarrationCurrent(state: VillageState, capture: ResidentNarrationCapture) {
+export function assertResidentNarrationCurrent(
+  state: VillageState,
+  capture: ResidentNarrationCapture,
+  currentAt = capture.context.at,
+) {
   memoryRequire(
     capture.format === 1 &&
       capture.context.seed === state.seed &&
@@ -287,20 +336,35 @@ export function assertResidentNarrationCurrent(state: VillageState, capture: Res
       capture.opportunity.endsAt === capture.context.at,
     "resident narration world or source changed",
   );
-  memoryRequire(
+  const requireCurrent = (valid: unknown, reason: string) => {
+    if (!valid && capture.room?.soloEntry) throw new ObsoleteBackgroundWork(reason);
+    memoryRequire(valid, reason);
+  };
+  requireCurrent(
     capture.context.actors.every((actor) => continuityActor(state, actor.id)?.incarnation === actor.incarnation),
     "resident narration context actor incarnation changed",
   );
-  memoryRequire(
+  requireCurrent(
     capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity) ||
       capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "typed-fragments") ||
       capture.nativeFingerprint === nativeFingerprint(state, capture.opportunity, "untyped-joined"),
     "resident narration native authority changed",
   );
   if (capture.opportunity.venueId) {
-    const at = localDate(state, capture.context.at),
+    const checkAt = capture.room?.soloEntry ? currentAt : capture.context.at;
+    const at = localDate(state, checkAt),
       presence = villagePresence(state, at.getHours() * 60 + at.getMinutes(), at);
-    memoryRequire(
+    if (capture.room?.soloEntry)
+      requireCurrent(
+        [...presence.values()].filter(
+          (place) =>
+            place.id === capture.room!.holder.placeId && (place.zoneId ?? "exterior") === capture.room!.holder.zoneId,
+        ).length === 1 &&
+          unreadRoomWriting(state, capture.room.holder, capture.actors[0], checkAt)?.opportunityId ===
+            capture.opportunity.id,
+        "the solo discovery changed since admission",
+      );
+    requireCurrent(
       capture.actors.every(
         (actor) =>
           presence.get(actor.id)?.id === capture.opportunity.venueId && presence.get(actor.id)?.zoneId === actor.zoneId,
@@ -308,13 +372,14 @@ export function assertResidentNarrationCurrent(state: VillageState, capture: Res
       "resident narration native attendance changed",
     );
   }
-  memoryRequire(
-    capture.protectionFingerprint === continuityProtectionFingerprint(state.continuity, contextHolders(capture)),
+  requireCurrent(
+    capture.protectionFingerprint ===
+      continuityProtectionFingerprint(state.continuity, contextHolders(capture), capture.room?.soloEntry),
     "resident narration protection changed",
   );
   for (const target of capture.room?.supplied ?? []) {
     const current = state.continuity.records.find((row) => row.id === target.id);
-    memoryRequire(
+    requireCurrent(
       current?.revision === target.recordRevision &&
         Object.entries(target.heads).every(([key, revision]) => current.heads[key]?.revision === revision),
       "resident narration room context changed",
@@ -345,7 +410,7 @@ export function acceptResidentNarration(
       replayed: true,
     };
   }
-  assertResidentNarrationCurrent(state, capture);
+  assertResidentNarrationCurrent(state, capture, acceptedAt);
   const selected = resolveNarrationEffects((excluded) => {
     const candidate = raw.commands?.length ? structuredClone(state) : { ...state };
     return {
@@ -398,7 +463,44 @@ function prepareResidentNarration(
 ) {
   const kind = capture.opportunity.kind;
   memoryRequire(kind !== "activity", "Activity follow-up only publishes personal mail");
-  const value = output.parse(raw);
+  const soloEntry = capture.room?.soloEntry;
+  const { discovery, ...existing } = raw;
+  memoryRequire(
+    !discovery || (soloEntry && capture.actors.length === 1 && !capture.historical),
+    "solo discovery is unavailable",
+  );
+  if (soloEntry)
+    memoryRequire(
+      !raw.encounter && !raw.reflection && !raw.keep.length && !raw.requires.length && !raw.commands?.length,
+      "solo discovery requires its own action",
+    );
+  const value = output.parse(
+    discovery
+      ? {
+          encounter: {
+            opportunityId: capture.opportunity.id,
+            lines: [
+              {
+                kind: "narration",
+                id: "notice",
+                actors: [capture.actors[0].id],
+                text: discovery.visible,
+                ...(discovery.read ? { read: soloEntry } : {}),
+              },
+            ],
+          },
+          keep: [
+            {
+              id: "observation",
+              for: [capture.actors[0].id],
+              class: "experience",
+              source: [{ segment: "notice", perceive: { kind: "seen" } }],
+            },
+          ],
+          requires: ["observation"],
+        }
+      : existing,
+  );
   const relationship = capture.opportunity.kind === "relationship";
   if (relationship)
     memoryRequire(
@@ -410,7 +512,8 @@ function prepareResidentNarration(
     reflector = value.reflection?.actorId;
   if (value.encounter)
     memoryRequire(
-      capture.opportunity.kind === "encounter" && value.encounter.opportunityId === capture.opportunity.id,
+      (capture.opportunity.kind === "encounter" || !!soloEntry) &&
+        value.encounter.opportunityId === capture.opportunity.id,
       "encounter changed its captured opportunity",
     );
   if (reflector) memoryRequire(actorIds.includes(reflector), "private reflection actor was not offered");
@@ -422,11 +525,12 @@ function prepareResidentNarration(
     RESIDENT_SOURCE_REQUIRED,
   );
   const segments =
-      value.encounter?.lines.map((line) => ({ ...line, kind: line.kind ?? "dialogue" })) ??
+      value.encounter?.lines.map(({ read: _read, ...line }) => ({ ...line, kind: line.kind ?? "dialogue" })) ??
       (value.reflection ? [{ id: "reflection", kind: "narration", text: value.reflection.text }] : []),
     parsed = segments.length ? readNarrationReply({ segments, keep: value.keep }, actorIds) : undefined;
   memoryRequire(
     !value.encounter ||
+      !!soloEntry ||
       new Set(parsed!.segments.filter((line) => line.kind === "dialogue").map((line) => line.speakerId)).size >= 2,
     "encounter needs two actual speakers",
   );
@@ -549,7 +653,30 @@ function prepareResidentNarration(
       effect: SceneEffectResult;
       command: ReturnType<typeof readNarrationNativeCommand>;
     }[] = [];
-  for (const [ordinal, raw] of value.commands.entries()) {
+  memoryRequire(
+    !value.commands.some((row) => row && typeof row === "object" && "type" in row && row.type === "room.read"),
+    "identify the reader on the local encounter action",
+  );
+  const readings =
+    value.encounter?.lines.flatMap((line, index) => {
+      if (!line.read) return [];
+      memoryRequire(
+        line.kind === "narration" && line.actors?.length === 1 && !capture.historical,
+        "reading needs its local performer",
+      );
+      const at = parsed!.segments[index].id;
+      return [
+        {
+          id: "reading-" + index,
+          type: "room.read",
+          who: line.actors[0],
+          entry: line.read,
+          at,
+          source: [{ segment: at, perceive: { kind: "seen" } }],
+        },
+      ];
+    }) ?? [];
+  for (const [ordinal, raw] of [...value.commands, ...readings].entries()) {
     let effect: SceneEffectResult;
     try {
       effect = readNarrationEffectHeader(raw, "command-" + ordinal);
@@ -588,6 +715,7 @@ function prepareResidentNarration(
         command.type !== "access.decide" &&
         command.type !== "appointment" &&
         command.type !== "venue.trip" &&
+        command.type !== "room.read" &&
         command.type !== "residence.request" &&
         command.type !== "residence.decide"
       )
@@ -617,7 +745,8 @@ function prepareResidentNarration(
           Math.max(...sources.map((source) => source.moment!.index)) === segment,
         "native decision must match its actual current utterance",
       );
-      if (command.type !== "venue.trip") assertNarrationDecision(state, command.by, communication, sources);
+      if (command.type !== "venue.trip" && command.type !== "room.read")
+        assertNarrationDecision(state, command.by, communication, sources);
       const receiptId = "native-" + memoryHash([episodeId, effect.id]).slice(0, 40),
         readset = {
           source: { seed: state.seed, episodeId, actors },
@@ -629,7 +758,18 @@ function prepareResidentNarration(
         },
         candidate = structuredClone(state);
       let receipt: AcceptedEpisode["commandReceipts"][number];
-      if (command.type === "venue.trip") {
+      if (command.type === "room.read") {
+        const room = capture.room;
+        memoryRequire(room && !capture.historical, "reading needs a current local opportunity");
+        receipt = roomReadingReceipt(candidate, room.holder, room.supplied, {
+          id: receiptId,
+          reader: command.who,
+          entry: command.entry,
+          line: lines[segment],
+          sources,
+          at: acceptedAt,
+        });
+      } else if (command.type === "venue.trip") {
         memoryRequire(
           !capture.historical && segment === lines.length - 1 && !Object.values(receipts).some((row) => row.outing),
           "resident travel requires the end of the current encounter",
@@ -857,14 +997,24 @@ function prepareResidentNarration(
           }
         }
         const receipt = receipts[id];
-        if (receipt && (receipt.outing || receipt.kind === "access") && receipt.witnesses.length) {
+        if (receipt?.reading)
+          checkReadingOrder(
+            state.continuity,
+            receipt.reading,
+            lines,
+            selection.acceptedIds.flatMap((key) => {
+              const update = prepared.get(key);
+              return update?.roomOutcome ? [{ target: update.write.target, moment: update.roomOutcome.moment }] : [];
+            }),
+          );
+        if (receipt && (receipt.outing || receipt.reading || receipt.kind === "access") && receipt.witnesses.length) {
           const evidence = bindNarrationReceipt(receipt, communication);
           continuity = applyContinuityWrite(
             continuity,
             {
               id: "native-" + memoryHash(id).slice(0, 32),
               holders: actors.filter((actor) => receipt.witnesses.includes(actor.id)),
-              class: "experience",
+              class: receipt.reading ? "information" : "experience",
               current: false,
               text: receipt.text,
               sourceIds: [evidence.id],
@@ -962,7 +1112,12 @@ function prepareResidentNarration(
       ...Object.fromEntries(
         selection.acceptedIds
           .filter((id) => receipts[id])
-          .map((id) => ["native:" + receipts[id].id, [...new Set(proofs[id].map(continuitySourceUnit))]]),
+          .map((id) => {
+            const receipt = receipts[id];
+            const units = proofs[id].map(continuitySourceUnit);
+            if (receipt.reading) units.push(continuityVersionUnit(receipt.reading.versionId));
+            return ["native:" + receipt.id, [...new Set(units)]];
+          }),
       ),
     },
     holderDependencies,

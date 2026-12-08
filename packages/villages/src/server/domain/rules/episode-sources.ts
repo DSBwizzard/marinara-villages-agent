@@ -4,8 +4,10 @@ import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { continuityHolderKey, continuitySourceUnit } from "./continuity.js";
 
 /** Read positions inside each iteration. The next beat advances the same map. */
-export function* positionedEpisodeLines(episode: AcceptedEpisode) {
-  const positions = new Map(episode.actors.map((actor) => [actor.id, actor.zoneId]));
+export function* positionedEpisodeLines(
+  episode: AcceptedEpisode,
+  positions = new Map(episode.actors.map((actor) => [actor.id, actor.zoneId])),
+) {
   for (const [index, line] of episode.segments.entries()) {
     for (const receipt of episode.commandReceipts) {
       if (receipt.movement?.segment === index) positions.set(receipt.movement.actorId, receipt.movement.zoneId);

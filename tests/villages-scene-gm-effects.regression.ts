@@ -1,5 +1,6 @@
+import { fixtureBeats } from "./helpers/scene-beats.fixture.mjs";
 // Test cases: gm-effects/npc, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish
-import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
+import { sceneChatDraft, fixtureCrossing } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -62,10 +63,10 @@ await runCase("gm-effects/provider-reply", async () => {
       ++calls === 1
         ? JSON.stringify({
             beats: [
+              { who: "mara", parts: [{ words: "I'll tell you why I prefer this spot." }] },
               {
                 who: "mara",
                 parts: [
-                  { words: "I'll tell you why I prefer this spot." },
                   {
                     words: note,
                     keep: [
@@ -167,7 +168,10 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     assert.equal(options?.responseFormat, undefined);
     const prompt = messages.map(({ content }) => content).join("\n");
     const response = ++calls;
-    if (response === 1) assert(prompt.includes("character their own unspoken motive"));
+    if (response === 1) {
+      assert(prompt.includes('"memories":[{"class":"desire"') && prompt.includes("goes alongside scene"));
+      assert(prompt.includes('"source":["self"]'));
+    }
     assert.doesNotMatch(prompt, /The game records the exact requested fact/u);
     return {
       content: JSON.stringify({
@@ -175,14 +179,16 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
           {
             who: "mara",
             parts: [
-              response === 1
-                ? { words: wish, keep: { owner: "mara", class: "desire", text: wish } }
-                : response === 2
-                  ? {
-                      words: "I’ll remember where you like to sit.",
-                      keep: { for: ["mara"], class: "information", source: [{ spoken: 1 }] },
-                    }
-                  : { words: "That sounds pleasant." },
+              {
+                ...(response === 1
+                  ? { words: wish, keep: { owner: "mara", class: "desire", text: wish } }
+                  : response === 2
+                    ? {
+                        words: "I’ll remember where you like to sit.",
+                        keep: { for: ["mara"], class: "information", source: [{ spoken: 1 }] },
+                      }
+                    : { words: "That sounds pleasant." }),
+              },
             ],
           },
         ],
@@ -485,16 +491,12 @@ for (const scenario of scenarios)
         };
       } else if (scenario === "capacity")
         raw = {
-          beats: ["mara", "bryn"].map((who) => ({
-            who,
-            parts: [
-              {
-                visible: (who === "mara" ? "Mara" : "Bryn") + " steps into the entrance.",
-                choice: "move",
-                terms: { to: "exterior" },
-              },
-            ],
-          })),
+          beats: fixtureBeats(
+            ["mara", "bryn"].map((who) => ({
+              visible: (who === "mara" ? "Mara" : "Bryn") + " steps into the entrance.",
+              cross: fixtureCrossing(messages.at(-1)!.content, who, "exterior"),
+            })),
+          ),
         };
       else if (scenario === "past-appointment")
         raw = {
@@ -703,13 +705,13 @@ await runCase("gm-effects/room-appearance", async () => {
     const temporary = "An independent bright patch from a lantern falls on the floor.";
     const secret = "A violet envelope is hidden beneath the bench.";
     let reply: unknown = {
-      segments: [
-        { id: "change", kind: "narration", text: visible },
-        { id: "lighting", kind: "narration", text: temporary },
-      ],
-      keep: [
-        { for: "room", replace: prior.id, text: visible, source: [seen("change")] },
-        { for: "room", text: temporary, source: [seen("lighting")], expiresInMinutes: 60 },
+      beats: [
+        {
+          parts: [
+            { room: visible, replace: prior.id },
+            { room: temporary, expiresInMinutes: 60 },
+          ],
+        },
       ],
     };
     host.model.chatComplete = async () => ({
@@ -756,8 +758,7 @@ await runCase("gm-effects/room-appearance", async () => {
     };
     const observed = await inspect();
     reply = {
-      segments: [{ id: "change", kind: "narration", text: secret }],
-      keep: [{ for: "room", text: secret, visibility: "concealed", source: [seen("change")] }],
+      beats: [{ parts: [{ room: secret, hidden: true }] }],
     };
     await send("a2222222-2222-4222-8222-222222222222", "I hide the envelope under the bench.");
     assert.equal(await inspect(), observed, "concealed-only changes leave observable appearance unchanged");

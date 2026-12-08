@@ -1,8 +1,10 @@
 import type { NarrationReadset } from "../models/narration-model.js";
 import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS, isSceneDecisionKeep } from "./narration-contract.js";
+import { flatSceneBeats } from "./flat-scene-reply.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
 import { publicWorkRoute } from "../../../shared/helpers/venue-work.js";
-import { modelJsonWithinBounds } from "./json-reply.js";
+import { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
+import { modelJsonWithinBounds, readModelJsonObject } from "./json-reply.js";
 
 type Fields = Record<string, unknown>;
 const object = (value: unknown): value is Fields => !!value && typeof value === "object" && !Array.isArray(value);
@@ -10,22 +12,101 @@ const only = (value: Fields, keys: string[]) => Object.keys(value).every((key) =
 const identifier = (value: unknown): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= 200 && !/[\[\]{}!\r\n\u2028\u2029]/u.test(value);
 
-export const SCENE_WRITER_FORMAT =
-  'Write one JSON object {"beats":[{"who":"speaker name or ID","parts":[{"words":"what they say"}]}]}. ' +
-  "Each beat is a reading step. Each part has words, visible, or private, in any order and quantity. " +
-  "Omit who for surroundings. Give a person’s visible action their who. Private impressions are for the player alone. " +
-  'Use view:"scene" for the player’s side of an entrance, whisper:"recipient ID" for a whisper, or to:"listener ID" to address someone aloud. ' +
-  "Write the prose once. On the part that makes a listed decision, add choice and any new terms. " +
-  'Use private for a player-facing impression. To give a character their own unspoken motive, put keep:{class:"desire",text:"their motive",source:["self"]} on their spoken or visible part. Ordinary prose needs no keep.';
+// A detached Memory has no public evidence anchor. Only a personal annotation can stand alone.
+function personalMemories(value: unknown, who?: unknown): Fields[] | null {
+  if (value === undefined) return [];
+  const notes = Array.isArray(value) ? value : [value];
+  const result: Fields[] = [];
+  for (const note of notes) {
+    if (
+      !object(note) ||
+      !["perspective", "desire", "motivation", "viewpoint"].includes(String(note.class)) ||
+      isSceneDecisionKeep(note) ||
+      note.for === "room" ||
+      note.text === null ||
+      ["type", "kind", "choice", "terms", "command", "commands", "replace", "retire", "inscription"].some((key) =>
+        Object.hasOwn(note, key),
+      )
+    )
+      return null;
+    // Hand malformed annotations to normal optional-effect validation without binding them to a nearby line.
+    if (!only(note, ["class", "owner", "for", "about", "source", "text", "relationship", "current", "independent"])) {
+      result.push({ class: note.class, source: [] });
+      continue;
+    }
+    const holder = Array.isArray(note.for) && note.for.length === 1 ? note.for[0] : note.for;
+    const owner = note.owner ?? who ?? holder;
+    const validOwner = identifier(owner) && owner !== "player" && (holder === undefined || holder === owner);
+    result.push({ ...note, owner, for: [owner], source: validOwner && Array.isArray(note.source) ? note.source : [] });
+  }
+  return result;
+}
+
+// A complete Scene can be followed by a private Memory frame. Consume both in full before settlement.
+function readWriterFrames(content: string): Fields | null {
+  if (!modelJsonWithinBounds(content)) return null;
+  const whole = parseSceneObject(content);
+  if (whole) return whole;
+  let depth = 0;
+  for (const match of content.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\]]/gu)) {
+    if (match[0] === "{" || match[0] === "[") depth++;
+    else if (match[0] === "}" || match[0] === "]") depth--;
+    else continue;
+    if (depth !== 0) continue;
+    const end = match.index + 1;
+    const scene = parseSceneObject(content.slice(0, end));
+    if (!scene || !only(scene, ["beats"]) || !Array.isArray(scene.beats)) return null;
+    const tail = content.slice(end).trim();
+    // A writer can close the parent before the final member. Only restore its envelope.
+    const frame = tail.replace(/^\]?\s*,\s*(?="memories"\s*:)/u, "{");
+    if (!frame.startsWith("{") || !frame.endsWith("}")) return null;
+    const notes = readModelJsonObject({ content: frame, finishReason: "stop" }).value;
+    if (!notes || !only(notes, ["memories"]) || !Array.isArray(notes.memories)) return null;
+    return { ...scene, memories: notes.memories };
+  }
+  return null;
+}
+
+export const sceneWriterRules =
+  "Return one JSON object with scene, one ordered list. Each entry has kind and text. Use speech for words, visible for action or surroundings, impression for private narration, and room for a lasting physical result. " +
+  "Name speakers and performers with who. Leave who out for surroundings. Write naturally in any length or order. The game records who heard and saw each entry. Player Do is an attempt. " +
+  "Attach an offered choice to the entry where it happens. A numbered choice can identify the speaker or crossing actor. Name who makes a deciding gesture. Supply terms only for new terms the choice requests.";
+
+export function sceneWriterFormat(situation: { firstCrossing?: number; speaker: boolean; performer: boolean }) {
+  const scene = situation.speaker
+    ? [
+        { kind: "speech", who: "<speaker ID>", text: "<spoken line>" },
+        ...(situation.performer ? [{ kind: "visible", who: "<speaker ID>", text: "<their action>" }] : []),
+      ]
+    : [{ kind: "visible", text: "<surroundings from the player’s side>", view: "scene" }];
+  return (
+    "Scene format:\n" +
+    JSON.stringify({
+      scene: [
+        ...scene,
+        ...(situation.firstCrossing
+          ? [{ kind: "visible", text: "<actor crossing now>", choice: situation.firstCrossing }]
+          : []),
+      ],
+    }) +
+    "\n" +
+    (situation.firstCrossing
+      ? "Put a crossing number on the entry showing the person actually cross. Start subsequent speech or action in a separate entry. The game updates sight and hearing at the crossing. "
+      : "") +
+    'For directed speech use to:"listener ID" or whisper:"recipient ID". ' +
+    'For a new personal perspective, optional "memories":[{"class":"desire","owner":"<actor ID>","text":"<motive>","source":["self"]}] goes alongside scene.'
+  );
+}
 
 export function writerObjectText(content: string): string {
   return content.trim().replace(/^\x60{3}(?:json)?[ \t]*\r?\n([^]*?)\r?\n\x60{3}$/iu, "$1");
 }
 
-export function quietSceneOpening(content: string): boolean {
+export function quietSceneOpening(content: string, writer: NarrationReadset["writerBeats"]): boolean {
   const text = writerObjectText(content);
   const reply = modelJsonWithinBounds(text) && parseSceneObject(text);
-  return !!reply && only(reply, ["beats"]) && Array.isArray(reply.beats) && reply.beats.length === 0;
+  const key = writer === 5 ? "scene" : "beats";
+  return !!reply && only(reply, [key]) && Array.isArray(reply[key]) && reply[key].length === 0;
 }
 
 /** Translate ordered parts to the existing per-part validators. No prose selects an action. */
@@ -33,11 +114,30 @@ export function* sceneWriterParts(
   content: string,
   readset: NarrationReadset,
   identify: (name: string) => string | undefined,
-): Generator<string[], boolean | "unknown_speaker"> {
-  if (!modelJsonWithinBounds(content)) return false;
-  const reply = parseSceneObject(content);
-  if (!reply || !only(reply, ["beats"]) || !Array.isArray(reply.beats) || !reply.beats.length) return false;
+  onParagraphs: (text: string, starts: number[]) => void,
+  positionAtBeat: (id: string) => string,
+  requiresSceneView: () => boolean,
+  markUnwitnessedScenery: () => void,
+  joinAtPart: (id: string, profile: Fields | undefined, channel: string) => boolean,
+): Generator<string[], boolean | "unknown_speaker" | "missing_entrance_viewpoint"> {
+  const flatReply = readset.writerBeats === 5;
+  const ordered = flatReply || readset.writerBeats === 4;
+  const reply = ordered
+    ? modelJsonWithinBounds(content)
+      ? parseSceneObject(content)
+      : null
+    : readWriterFrames(content);
+  if (!reply) return false;
+  const wireBeats = flatReply
+    ? flatSceneBeats(reply, readset)
+    : only(reply, ["beats", "memories"]) && Array.isArray(reply.beats)
+      ? reply.beats
+      : null;
+  if (!wireBeats?.length) return false;
+  const memories = personalMemories(reply.memories);
+  if (!memories || memories.length > 32) return false;
   let count = 0;
+  const roomReplacements = new Map<string, string>();
   const actorId = (name: unknown) => {
     if (!identifier(name)) return undefined;
     return (
@@ -47,17 +147,276 @@ export function* sceneWriterParts(
         : undefined)
     );
   };
-  const enforcement = readset.automaticTrespass === 2 ? encounterEnforcement(reply.beats, readset, actorId) : undefined;
-  for (const beat of reply.beats) {
-    if (!object(beat) || !only(beat, ["who", "parts"]) || !Array.isArray(beat.parts) || !beat.parts.length)
+  if (wireBeats.length > MAX_NARRATION_SEGMENTS) return false;
+  // Admitted replies use the shape they were originally asked to write. Normalize only their structure here.
+  const flat = readset.writerBeats === 2;
+  const beats = flat
+    ? wireBeats.map((row: unknown) => {
+        if (!object(row)) return null;
+        const { who, ...part } = row;
+        return { who, parts: [part] };
+      })
+    : wireBeats;
+  const enforcement = readset.automaticTrespass === 2 ? encounterEnforcement(beats, readset, actorId) : undefined;
+  for (let beat of beats) {
+    if (
+      !ordered &&
+      readset.localNpcBeats &&
+      object(beat) &&
+      beat.choice === "npc.admit" &&
+      only(beat, ["who", "parts", "choice", "terms"]) &&
+      object(beat.terms)
+    ) {
+      const { choice: _choice, terms, ...rest } = beat;
+      beat = { ...rest, arrival: terms };
+    }
+    if (
+      !object(beat) ||
+      !only(beat, [
+        "who",
+        "parts",
+        "to",
+        ...(ordered ? ["cross"] : ["keep", ...(readset.localNpcBeats ? ["arrival"] : [])]),
+      ]) ||
+      !Array.isArray(beat.parts) ||
+      !beat.parts.length
+    )
       return false;
-    const name = beat.who;
-    // A trailing aside shares the preceding reading step even when the speaker changes.
+    const route =
+      ordered && typeof beat.cross === "number" && Number.isSafeInteger(beat.cross) && beat.cross > 0
+        ? readset.sceneCrossings?.[beat.cross - (readset.sceneSpeechActions?.length ?? 0) - 1]
+        : undefined;
+    if (
+      beat.cross !== undefined &&
+      (!route || object(beat.who) || !object(beat.parts[0]) || !Object.hasOwn(beat.parts[0], "visible"))
+    )
+      return false;
+    if (beat.arrival !== undefined && !object(beat.arrival)) return false;
+    const profile = ordered
+      ? object(beat.who)
+        ? beat.who
+        : undefined
+      : object(beat.arrival)
+        ? beat.arrival
+        : undefined;
+    if (
+      profile &&
+      (!readset.localNpcBeats ||
+        !identifier(profile.name) ||
+        !only(profile, ["name", "label", "characterization", "appearance", "firstContact"]))
+    )
+      return false;
+    const matched = ordered && profile ? readset.npcCandidates.filter(({ npc }) => npc.name === profile.name) : [];
+    if (matched.length > 1 || (matched.length && matched[0]!.npc.label !== profile!.label)) return false;
+    const captured = ordered && profile ? identify(profile.name as string) : undefined;
+    if (captured && !(captured.startsWith("npc:") || captured.startsWith("new:"))) return false;
+    if (captured && matched.length && captured !== matched[0]!.npc.id) return false;
+    if (profile?.firstContact !== undefined && (matched.length || captured)) return false;
+    let name: unknown =
+      profile && ordered
+        ? (matched[0]?.npc.id ?? captured ?? "new:appearance-" + (count + 1))
+        : (beat.who ?? (profile === undefined ? undefined : "new:appearance-" + (count + 1)));
+    if (ordered) {
+      // A selected route or numbered decision already names its actor. Scope that identity to this beat.
+      const owners = new Set<string>(route ? [route.actorId] : []);
+      for (const part of beat.parts) {
+        if (!object(part)) continue;
+        const choice = part.choice;
+        const number =
+          typeof choice === "number"
+            ? choice
+            : typeof choice === "string"
+              ? /^(?:trip )?([1-9]\d*)$/u.exec(choice)?.[1]
+              : undefined;
+        const option = number === undefined ? undefined : readset.sceneSpeechActions?.[Number(number) - 1]?.actorId;
+        const proposal = typeof choice === "string" && /^proposal ([1-9]\d*) /u.exec(choice);
+        const slot =
+          choice === "agenda" && object(part.terms) && typeof part.terms.slot === "number"
+            ? readset.agendaOptions?.[part.terms.slot - 1]
+            : undefined;
+        let owner =
+          option ??
+          slot?.actorId ??
+          (proposal ? readset.pendingProposals?.[Number(proposal[1]) - 1]?.actor : undefined);
+        if (choice === "remember") owner = readset.requestedMemory?.recipientId;
+        if (choice === "farewell" && readset.visitorIntroductionFarewell === 2) owner = PROFESSOR_MARI_ID;
+        if (choice === "bedroom" && readset.bedroomChoices?.length === 1) owner = readset.bedroomChoices[0]!.actor;
+        if (
+          choice === "agenda" &&
+          name === undefined &&
+          object(part.terms) &&
+          part.terms.available &&
+          readset.agendaAvailability
+        ) {
+          const owners = Object.keys(readset.agendaAvailability);
+          if (owners.length === 1) owner = owners[0];
+        }
+        if (owner) owners.add(owner);
+      }
+      if (owners.size > 1) return false;
+      const [owner] = owners;
+      if (owner && name !== undefined && actorId(name) !== owner) return false;
+      name ??= owner;
+    }
+    if (
+      beat.arrival !== undefined &&
+      (!identifier(name) ||
+        !name.startsWith("new:") ||
+        !object(beat.arrival) ||
+        !only(beat.arrival, ["name", "label", "characterization", "appearance", "firstContact"]) ||
+        !identifier(beat.arrival.name))
+    )
+      return false;
+    if (beat.to !== undefined && (!actorId(beat.to) || !beat.parts.some((p) => object(p) && Object.hasOwn(p, "words"))))
+      return false;
+    let firstPart = true;
+    const roomResults: string[] = [];
+    const personal = personalMemories(beat.keep, actorId(name));
+    if (!personal || memories.length + personal.length > 32) return false;
+    memories.push(...personal);
     if (!count || !beat.parts.every((part) => object(part) && part.aside === true)) yield ["[beat]"];
-    for (const part of beat.parts) {
-      const who = actorId(name);
+    // When both channels are explicitly supplied, preserve their written order and scope delivery to speech.
+    const orderedParts = beat.parts.flatMap((part: unknown): unknown[] => {
+      if (
+        !object(part) ||
+        !Object.hasOwn(part, "visible") ||
+        !Object.hasOwn(part, "words") ||
+        !only(part, ["visible", "words", "to", "whisper", "shout", "aside"])
+      )
+        return [part];
+      const { visible, words, ...delivery } = part;
+      return Object.keys(part)
+        .filter((k) => k === "visible" || k === "words")
+        .map((k) => (k === "visible" ? { visible } : { words, ...delivery }));
+    });
+    for (let part of orderedParts) {
+      const encounterResponse = part === enforcement;
+      if (object(part) && Object.hasOwn(part, "words") && beat.to !== undefined) {
+        if (part.whisper !== undefined || (part.to !== undefined && actorId(part.to) !== actorId(beat.to)))
+          return false;
+        part = { ...part, to: beat.to };
+      }
+      if (
+        !ordered &&
+        object(part) &&
+        Object.hasOwn(part, "keep") &&
+        (Object.hasOwn(part, "private") || only(part, ["keep"]))
+      ) {
+        const personal = personalMemories(part.keep, actorId(name));
+        if (!personal || memories.length + personal.length > 32) return false;
+        memories.push(...personal);
+        const { keep: _keep, ...prose } = part;
+        if (!Object.keys(prose).length) continue;
+        part = prose;
+      }
+      const crossingIndex =
+        !ordered &&
+        readset.sceneCrossings &&
+        object(part) &&
+        typeof part.choice === "string" &&
+        /^cross ([1-9]\d*)$/u.exec(part.choice);
+      const crossing =
+        firstPart && route ? route : crossingIndex ? readset.sceneCrossings?.[Number(crossingIndex[1]) - 1] : undefined;
+      const who = actorId(name === undefined ? crossing?.actorId : name);
       if (name !== undefined && (!who || !identifier(who))) return "unknown_speaker";
       if (++count > MAX_NARRATION_SEGMENTS || !object(part)) return false;
+      if (ordered && part.choice === "npc.admit") return false;
+      if (crossing && ordered) {
+        if (part.choice !== undefined || part.terms !== undefined) return false;
+        part = { ...part, choice: "cross " + beat.cross };
+      }
+      if (!object(part)) return false;
+      if (crossing && (who !== crossing.actorId || positionAtBeat(who) !== crossing.from)) return false;
+      const authoredPart = part;
+      const channels = ["words", "visible", "private", ...(readset.lastingRoomBeats ? ["room"] : [])].filter((key) =>
+        Object.hasOwn(authoredPart, key),
+      );
+      if (channels.length !== 1) return false;
+      const channel = channels[0]!;
+      if (
+        flatReply &&
+        channel === "visible" &&
+        !who &&
+        authoredPart.actors === undefined &&
+        authoredPart.choice === undefined &&
+        requiresSceneView()
+      ) {
+        if (authoredPart.view !== "scene") return "missing_entrance_viewpoint";
+        markUnwitnessedScenery();
+      }
+      const roomId = ordered && channel === "room" ? "room-result-" + count : undefined;
+      if (roomId) {
+        roomResults.push(roomId);
+        if (typeof part.replace === "string") roomReplacements.set(roomId, part.replace);
+      }
+      let linkedRooms: string[] = [];
+      if (ordered && part.choice === "circumstance" && object(part.terms) && Array.isArray(part.terms.conditions)) {
+        const conditions = part.terms.conditions;
+        if (conditions.some((condition) => !object(condition) || Object.hasOwn(condition, "roomKeeps"))) return false;
+        if (!part.terms.situation && conditions.length === 1 && conditions[0].clear === true) {
+          const repair = readset.repairs.find((row) => row.id === conditions[0].id);
+          linkedRooms = [...roomReplacements]
+            .filter(([, replace]) => repair?.entries.includes(replace))
+            .map(([id]) => id);
+        } else if (part.terms.situation && roomResults.length) {
+          const restricted = conditions.filter(
+            (condition) => !condition.id && condition.restriction === "ordinary-use",
+          );
+          // One physical incident can damage several entries. The enclosing beat supplies the link.
+          if (restricted.length > 1) return false;
+          if (restricted.length) {
+            linkedRooms = [...roomResults];
+            const terms = {
+              ...part.terms,
+              conditions: conditions.map((condition) =>
+                condition === restricted[0] ? { ...condition, roomKeeps: linkedRooms } : condition,
+              ),
+            };
+            part = { ...part, terms };
+          }
+        }
+      }
+      if (!object(part)) return false;
+      if (firstPart && readset.localNpcBeats && name !== undefined && part.choice !== "npc.admit") {
+        const newProfile = ordered && (matched.length || captured) ? undefined : profile;
+        if (!who || !joinAtPart(who, newProfile, channel)) return false;
+      } else if (firstPart && beat.arrival !== undefined) return false;
+      firstPart = false;
+      // An unseen gesture cannot display a sprite. A self-sourced motive has its own evidence either way.
+      if (
+        channel === "visible" &&
+        who &&
+        positionAtBeat(who) !== positionAtBeat("player") &&
+        only(part, ["visible", "cue", "keep"])
+      ) {
+        const notes = part.keep === undefined ? [] : Array.isArray(part.keep) ? part.keep : [part.keep];
+        const personal = notes.every(
+          (note) => object(note) && Array.isArray(note.source) && note.source.length === 1 && note.source[0] === "self",
+        )
+          ? personalMemories(notes, who)
+          : null;
+        if (personal) {
+          if (memories.length + personal.length > 32) return false;
+          memories.push(...personal);
+          part = { visible: part.visible };
+        }
+      }
+      if (!object(part)) return false;
+      const raw = part[channel];
+      if (typeof raw !== "string" || !raw.trim() || raw.length > NARRATION_SEGMENT_CHARACTERS) return false;
+      const multiline = raw.replace(/\r\n|[\r\u2028\u2029]/gu, "\n");
+      const starts: number[] = [];
+      if (/^\s*\n[ \t]*\n/u.test(multiline)) starts.push(0);
+      let prose = "";
+      for (const paragraph of multiline.trim().split(/\n(?:[ \t]*\n)+/u)) {
+        if (prose) {
+          prose += " ";
+          starts.push(prose.length);
+        }
+        prose += paragraph.trim().replace(/[ \t]*\n[ \t]*/gu, " ");
+      }
+      if (/\n[ \t]*\n\s*$/u.test(multiline)) starts.push(prose.length);
+      if (starts.length) onParagraphs(prose, starts);
       const actors =
         part.actors === undefined ? undefined : Array.isArray(part.actors) ? part.actors.map(actorId) : null;
       if (
@@ -79,13 +438,21 @@ export function* sceneWriterParts(
         recipientField ? { ...part, [recipientField]: recipient } : part,
         who,
         readset,
+        channel === "room" ? "visible" : channel,
+        prose,
         actors as string[] | undefined,
-        part === enforcement,
+        encounterResponse,
+        crossing,
+        roomId,
+        linkedRooms,
       );
       if (!result) return false;
       yield result;
     }
+    if (firstPart && beat.arrival !== undefined) return false;
   }
+  if (!count) return false;
+  if (memories.length) yield memories.map((note) => "[keep]: " + JSON.stringify(note));
   return true;
 }
 
@@ -136,9 +503,56 @@ function writerPart(
   part: Fields,
   who: string | undefined,
   readset: NarrationReadset,
+  kind: string,
+  prose: string,
   actors?: string[],
   encounterResponse = false,
+  crossing?: NonNullable<NarrationReadset["sceneCrossings"]>[number],
+  roomId?: string,
+  linkedRooms: string[] = [],
 ): string[] | null {
+  // The Room result supplies both the visible line and the essential physical write.
+  const lastingResult = readset.lastingRoomBeats && Object.hasOwn(part, "room");
+  if (lastingResult) {
+    if (
+      !only(part, [
+        "room",
+        "inscription",
+        "replace",
+        "remove",
+        "hidden",
+        "expiresInMinutes",
+        "view",
+        "choice",
+        "terms",
+      ]) ||
+      (part.remove !== undefined && (part.remove !== true || !identifier(part.replace))) ||
+      (part.replace !== undefined && !identifier(part.replace)) ||
+      (part.hidden !== undefined && part.hidden !== true) ||
+      (part.inscription === null && (!part.replace || part.remove)) ||
+      (part.inscription != null && typeof part.inscription !== "string")
+    )
+      return null;
+    const { room, inscription, replace, remove, hidden, expiresInMinutes, ...rest } = part;
+    part = {
+      ...rest,
+      visible: room,
+      keep: {
+        ...(roomId && { id: roomId }),
+        for: "room",
+        roomResult: true,
+        ...(expiresInMinutes !== undefined && { expiresInMinutes }),
+        ...(replace ? { replace } : {}),
+        ...(remove ? { retire: "ended" } : {}),
+        ...(hidden ? { visibility: "concealed" } : {}),
+        ...(inscription !== undefined ? { inscription } : {}),
+      },
+    };
+  }
+  if (Object.hasOwn(part, "read")) {
+    if (!readset.lastingRoomBeats || !who || !only(part, ["visible", "read"]) || !identifier(part.read)) return null;
+    part = { visible: part.visible, choice: "room.read", terms: { entry: part.read } };
+  } else if (part.choice === "room.read") return null;
   if (
     !only(part, [
       "words",
@@ -157,13 +571,6 @@ function writerPart(
     ])
   )
     return null;
-  const channels = ["words", "visible", "private"].filter((key) => Object.hasOwn(part, key));
-  if (channels.length !== 1) return null;
-  const kind = channels[0]!;
-  const raw = part[kind];
-  if (typeof raw !== "string" || !raw.trim() || raw.length > NARRATION_SEGMENT_CHARACTERS) return null;
-  // One authored part remains one source even if the writer wraps its text.
-  const prose = raw.replace(/[ \t]*(?:[\r\n\u2028\u2029]+[ \t]*)+/gu, " ");
   if (
     (kind === "words" && (!who || who === "player")) ||
     (kind === "private" &&
@@ -179,14 +586,28 @@ function writerPart(
   )
     return null;
   const notes = part.keep === undefined ? [] : Array.isArray(part.keep) ? part.keep : [part.keep];
-  if (notes.length > 16 || !notes.every(object)) return null;
+  if (
+    notes.length > 16 ||
+    !notes.every(object) ||
+    (!lastingResult && notes.some((note) => Object.hasOwn(note, "roomResult") || Object.hasOwn(note, "inscription")))
+  )
+    return null;
   const terms = object(part.terms) ? part.terms : undefined;
   if (part.terms !== undefined && !terms) return null;
   if (
     terms &&
-    ["line", "at", "by", "who", "type", "source", "operationId", "expectedRevision", "sceneId"].some((key) =>
-      Object.hasOwn(terms, key),
-    )
+    [
+      "line",
+      "at",
+      "by",
+      "who",
+      "type",
+      "source",
+      "operationId",
+      "expectedRevision",
+      "sceneId",
+      ...(readset.writerBeats === 4 || readset.writerBeats === 5 ? ["requires", "independent", "id"] : []),
+    ].some((key) => Object.hasOwn(terms, key))
   )
     return null;
   const contact = readset.source.scene.contactGeneration;
@@ -210,7 +631,7 @@ function writerPart(
       : undefined);
   if (who && who !== "player" && !actors && !addressee && only(part, [kind]) && readset.actorBeatParts)
     return ["[" + who + "]: " + JSON.stringify({ parts: [{ [kind]: prose }] })];
-  const choice = part.choice;
+  const choice = typeof part.choice === "string" && /^[1-9]\d*$/u.test(part.choice) ? Number(part.choice) : part.choice;
   let qualifier = "";
   let command: Fields | undefined;
   let body = kind === "words" ? JSON.stringify({ words: prose }) : prose;
@@ -222,19 +643,76 @@ function writerPart(
       !option ||
       !who ||
       !["words", "visible"].includes(kind) ||
-      (terms && (!only(terms, ["escort"]) || terms.escort !== true)) ||
-      (terms && option.kind !== "visit") ||
+      (terms &&
+        !(option.kind === "visit" && only(terms, ["escort"]) && terms.escort === true) &&
+        !(
+          option.kind === "follow" &&
+          option.agrees &&
+          (option.outingVenue || option.helpTrespass || option.trespass) &&
+          !option.residentsOnly &&
+          kind === "words" &&
+          only(terms, ["trespass"]) &&
+          terms.trespass === true
+        )) ||
       option.actorId !== who
     )
       return null;
     qualifier =
       (option.kind === "visit" ? "grant-entry " : "follow ") +
       choice +
-      (terms ? " escort" : "") +
+      (terms?.escort ? " escort" : terms?.trespass ? " trespass" : "") +
       (kind === "visible" ? " gesture" : "");
   } else if (typeof choice === "string") {
-    if (["agenda", "appointment", "work"].includes(choice)) {
-      if (kind !== "words" || !terms) return null;
+    const counter = /^proposal ([1-9]\d*) counter$/u.exec(choice);
+    if (counter) {
+      const number = Number(counter[1]);
+      const p = readset.pendingProposals?.[number - 1];
+      if (
+        kind !== "words" ||
+        !p ||
+        p.kind !== "appointment" ||
+        !p.meeting ||
+        p.actor !== who ||
+        !terms ||
+        !only(terms, ["activity", "date", "startMinute", "endMinute", "destination"]) ||
+        !Object.keys(terms).length
+      )
+        return null;
+      const current = p.meeting.time;
+      const locations = readset.agendaVenues?.flatMap((v) => v.zones.map((z) => [v.id, z]));
+      const destination =
+        terms.destination ??
+        (locations?.findIndex(([v, z]) => v === current.venueId && z === (current.zoneId ?? "exterior")) ?? -1) + 1;
+      const start = terms.startMinute ?? current.startMinute;
+      if (typeof start !== "number") return null;
+      qualifier = "appointment";
+      body = JSON.stringify({
+        line: prose,
+        counter: number,
+        activity: terms.activity ?? p.meeting.activity,
+        time: {
+          date: terms.date ?? current.date,
+          startMinute: start,
+          endMinute: terms.endMinute ?? start + current.endMinute - current.startMinute,
+          destination,
+        },
+      });
+    } else if (crossing) {
+      if (kind !== "visible" || !who || terms || part.view !== undefined) return null;
+      command =
+        crossing.to === null
+          ? { type: "depart", who }
+          : { type: "move", who, to: crossing.to, ...(crossing.trespass ? { trespass: true } : {}) };
+    } else if (
+      (readset.writerBeats === 2 ||
+        readset.writerBeats === 3 ||
+        readset.writerBeats === 4 ||
+        readset.writerBeats === 5) &&
+      (choice === "move" || choice === "depart" || choice.startsWith("enter "))
+    ) {
+      return null;
+    } else if (["agenda", "appointment", "work"].includes(choice)) {
+      if (kind !== "words" || !terms || Object.hasOwn(terms, "counter")) return null;
       qualifier = choice;
       if (choice === "work" && !Object.hasOwn(terms, "accessZoneIds")) {
         if (typeof terms.zoneId !== "string") return null;
@@ -243,7 +721,7 @@ function writerPart(
         body = JSON.stringify({ ...terms, accessZoneIds: route, line: prose });
       } else body = JSON.stringify({ ...terms, line: prose });
     } else if (
-      /^(?:enter [1-9]\d*|trip [1-9]\d*|proposal [1-9]\d* (?:agree|decline|question|defer|present)|bedroom|farewell|introduce|remember|encounter (?:quiet|response))$/u.test(
+      /^(?:enter [1-9]\d*|trip [1-9]\d*|proposal [1-9]\d* (?:agree|decline|question|defer|present|withdraw)|bedroom|farewell|introduce|remember|encounter (?:quiet|response))$/u.test(
         choice,
       )
     ) {
@@ -259,6 +737,17 @@ function writerPart(
       )
         return null;
       qualifier = choice;
+    } else if (choice === "room.read") {
+      if (
+        !readset.lastingRoomBeats ||
+        !who ||
+        kind !== "visible" ||
+        !terms ||
+        !only(terms, ["entry"]) ||
+        !identifier(terms.entry)
+      )
+        return null;
+      command = { type: choice, who, entry: terms.entry };
     } else if (choice === "end-work") {
       if (
         kind !== "words" ||
@@ -332,6 +821,7 @@ function writerPart(
     } else {
       const by = ["access.decide", "permission.revoke"];
       const mover = ["move", "depart", "move.decide"];
+      if ((readset.writerBeats === 4 || readset.writerBeats === 5) && choice === "move.decide") return null;
       if (
         choice === "access.decide" &&
         object(terms?.decision) &&
@@ -352,12 +842,29 @@ function writerPart(
       else if (by.includes(choice) && kind === "words" && who) command = { ...terms, type: choice, by: who };
       else if (mover.includes(choice) && who && (choice === "move.decide" ? kind === "words" : kind === "visible"))
         command = { ...terms, type: choice, who };
-      else if (choice === "npc.admit" && kind === "visible" && !who && terms) {
-        if (Object.hasOwn(terms, "returning")) return null;
-        const candidate = readset.npcCandidates.find((entry) => entry.npc.id === terms.existingId);
-        if (terms.existingId && !candidate) return null;
-        command = { ...terms, type: choice, ...(candidate?.met ? { returning: true } : {}) };
-      } else if (["circumstance", "place.discover"].includes(choice) && kind === "visible" && !who)
+      else if (choice === "npc.admit" && kind === "visible") {
+        const arrival = { ...terms };
+        if (Object.hasOwn(arrival, "returning")) return null;
+        if (who) {
+          const key = who.startsWith("new:") ? "localKey" : "existingId";
+          if (
+            (arrival[key] !== undefined && arrival[key] !== who) ||
+            Object.hasOwn(arrival, key === "localKey" ? "existingId" : "localKey")
+          )
+            return null;
+          arrival[key] = who;
+        }
+        const candidate = readset.npcCandidates.find((entry) => entry.npc.id === arrival.existingId);
+        if (arrival.existingId && !candidate) return null;
+        command = { ...arrival, type: choice, ...(candidate?.met ? { returning: true } : {}) };
+      } else if (
+        ["circumstance", "place.discover"].includes(choice) &&
+        kind === "visible" &&
+        (choice !== "place.discover" ||
+          (readset.writerBeats !== 4 && readset.writerBeats !== 5) ||
+          readset.scenePlaceDiscovery) &&
+        (!who || readset.writerBeats === 4 || readset.writerBeats === 5)
+      )
         command = { ...terms, type: choice };
       else return null;
     }
@@ -371,8 +878,23 @@ function writerPart(
   if (kind === "words" || (who && qualifier && qualifier !== "encounter response"))
     header = "[" + (marked ? "!" : "") + who + "]";
   else if (kind === "private") header += " [impression]";
-  else if (actors || (who && !command)) header += " [actors " + (actors?.join(" ") ?? who) + "]";
-  else if (part.view) header += " [scene]";
+  else if (
+    actors ||
+    (who &&
+      (!command ||
+        command.type === "room.read" ||
+        ((readset.writerBeats === 4 || readset.writerBeats === 5) &&
+          ["circumstance", "place.discover"].includes(String(command.type)))))
+  )
+    header += " [actors " + (actors?.join(" ") ?? who) + "]";
+  else if (
+    part.view ||
+    ((readset.writerBeats === 3 || readset.writerBeats === 4 || readset.writerBeats === 5) &&
+      kind === "visible" &&
+      (!marked || lastingResult) &&
+      !qualifier)
+  )
+    header += " [scene]";
   const records = [
     header + (qualifier ? " [" + qualifier + "]" : "") + delivery + (part.aside ? " [aside]" : "") + ": " + body,
   ];
@@ -385,6 +907,7 @@ function writerPart(
     }
     records.push("[keep]: " + JSON.stringify(note));
   }
-  if (command) records.push("[command]: " + JSON.stringify(command));
+  if (command)
+    records.push("[command]: " + JSON.stringify(linkedRooms.length ? { ...command, requires: linkedRooms } : command));
   return records;
 }

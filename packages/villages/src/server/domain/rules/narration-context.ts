@@ -28,7 +28,7 @@ import {
 } from "./continuity.js";
 import {
   generationActorViews,
-  unheardSpeechVersions,
+  unavailableEvidenceVersions,
   relationshipAttitudes,
   selectActorContinuity,
   selectRoomContinuity,
@@ -54,6 +54,7 @@ import { nativeCircumstanceRoots } from "./native-continuity.js";
 import { sceneRepairOffers } from "./narration-circumstance.js";
 import { sceneSpriteSelection } from "./sprite-expressions.js";
 import { contactPosition } from "./venue-contact.js";
+import { sceneHearingAudience } from "./scene-record.js";
 import { recalledAppointment, sceneConfirmedAppointments } from "./agenda-overview.js";
 
 type Part = {
@@ -66,7 +67,6 @@ type Part = {
   sharedLoreWords?: string[];
   plainRecall?: true;
   readOnly?: true;
-  openOffer?: true;
 };
 
 function sharedLoreWords(
@@ -138,6 +138,7 @@ function sourceScene(scene: VenueScene) {
     openingGatheringId: scene.openingGatheringId,
     visitorIntroduction: scene.visitorIntroduction,
     lastActivityAt: scene.lastActivityAt,
+    conversationThrough: scene.conversationThrough,
     status: scene.status,
     participants: scene.participants,
     activeIds: scene.activeIds,
@@ -172,6 +173,7 @@ export function narrationContinuityContext(
   rememberFor?: string,
   recall?: RecallPriority,
   proposalSigners: string[] = [],
+  recallInput = input,
 ) {
   memoryRequire(state.seed === scene.villageSeed && scene.zoneId, "Scene continuity scope changed");
   const episodeId = sceneEpisodeId(state.seed, scene.id, operationId);
@@ -196,7 +198,7 @@ export function narrationContinuityContext(
   const loreAudience = ["player", ...writerIds];
   const actorIds = actors.map(({ id }) => id);
   const npcArrivals = (excluded: readonly string[] = []) =>
-    Object.values(capturePlaceContext(state, scene.placeId, actorIds, input, excluded, recall).npcs).filter(
+    Object.values(capturePlaceContext(state, scene.placeId, actorIds, recallInput, excluded, recall).npcs).filter(
       ({ id }) => !actorIds.includes(id),
     );
   const arrivalLimit = 4;
@@ -227,14 +229,24 @@ export function narrationContinuityContext(
     state.episodes,
     state.continuity,
     holders,
-    input,
+    recallInput,
     256_000,
     scene.id,
     recall,
-    { zoneId: scene.zoneId, ids: writerIds.filter((id) => contactPosition(scene, id) === scene.zoneId) },
+    {
+      zoneId: scene.zoneId,
+      ids: writerIds.filter((id) => contactPosition(scene, id) === scene.zoneId),
+      alone: sceneHearingAudience(scene).length === 0,
+      conversationThrough: scene.conversationThrough,
+    },
     new Set(writerIds),
   );
-  const withheldVersions = unheardSpeechVersions(state.continuity, state.episodes, history.heardPlayerSpeech);
+  const withheldVersions = unavailableEvidenceVersions(
+    state.continuity,
+    state.episodes,
+    holders.filter((actor) => writerIds.includes(actor.id) && actor.id !== "player"),
+    history.heardPlayerSpeech,
+  );
   const views = generationActorViews(
     state.continuity,
     state.episodes,
@@ -280,7 +292,7 @@ export function narrationContinuityContext(
     });
   const circumstanceRoots = new Set(circumstances.flatMap(({ roots }) => roots));
   const requiredRoots = nativeCircumstanceRoots(state, at, views, { placeId: scene.placeId, zoneId: scene.zoneId });
-  const recallQuery = input;
+  const recallQuery = recallInput;
   const memoryChange = !!rememberFor;
   if (rememberFor) {
     if (!scene.activeIds.includes(rememberFor) || contactPosition(scene, rememberFor) !== scene.zoneId)
@@ -309,7 +321,7 @@ export function narrationContinuityContext(
   });
   const repairs = sceneRepairOffers(state, scene, room, at);
   const roomSelection = selectRoomContinuity(state.continuity, state.episodes, room, at, {
-    query: input,
+    query: recallInput,
     bytes: capacity,
     requiredIds: [],
     preferredIds: repairs.flatMap((repair) => repair.entries),
@@ -327,6 +339,27 @@ export function narrationContinuityContext(
     episodeIds: [],
     offered: [],
   });
+  // Mark only an observation underlying a visible, current Room entry. Neither a player's attempt nor a later claim can supply it.
+  const visibleRooms = new Set(roomSelection.packet.entries.map((entry) => entry.id));
+  const currentRoomVersions = new Set(
+    state.continuity.records
+      .filter((record) => visibleRooms.has(record.id) && !Object.keys(record.protection).length)
+      .map((record) => record.heads[continuityHolderKey(room)].versionId),
+  );
+  const roomResults = new Set(
+    state.continuity.versions
+      .filter(
+        (version) =>
+          currentRoomVersions.has(version.id) && !version.administrative && version.room?.visibility === "observable",
+      )
+      .flatMap((version) =>
+        version.sources
+          .filter(
+            (source) => source.kind === "observation" && source.unitId !== "input" && source.excerpt === version.text,
+          )
+          .map(continuitySourceUnit),
+      ),
+  );
   const relationships = relationshipAttitudes(state.continuity, holders);
   if (relationships.length)
     parts.push({
@@ -366,6 +399,7 @@ export function narrationContinuityContext(
         transcript,
         episode,
         (id) => continuityActor(state, id)?.incarnation,
+        roomResults,
       );
     const text = JSON.stringify({
       interaction: transcript ? compact.exchange : { ...compact.exchange, at: interaction.at },
@@ -393,9 +427,9 @@ export function narrationContinuityContext(
   parts.push(...transcript);
   const sharedRecall = history.sharedRecall ?? [];
   const calendar = capturedSceneCalendar({ startedAt: at }, state.timeZone);
-  const previousExchange = state.episodes.records.findLast((episode) => episode.sceneId === scene.id);
+  const previousExchange = history.episodes.at(-1);
   const elapsedMinutes =
-    previousExchange && Math.floor((Date.parse(calendar.instant) - Date.parse(previousExchange.capturedAt)) / 60_000);
+    previousExchange && Math.floor((Date.parse(calendar.instant) - Date.parse(previousExchange.at)) / 60_000);
   const local = new ZonedDate(at, calendar.timeZone);
   const confirmedAppointments = sceneConfirmedAppointments(state, writerIds, views, local);
   if (confirmedAppointments.length)
@@ -476,12 +510,10 @@ export function narrationContinuityContext(
       ...emptyPart(),
       block: {
         text: JSON.stringify({
-          [met ? "npcReturnCandidate" : "npcArrivalCandidate"]: {
+          localNpc: {
             id: npc.id,
             profile: npcProfile(npc),
             ...(met !== undefined ? { metByPlayer: met } : {}),
-            presence:
-              'On their visible arrival use choice:"npc.admit", terms:{existingId:the supplied ID}. They can act, speak and hear from this beat onward.',
           },
         }),
         evidenceId: "npc-candidate:" + npc.id,
@@ -651,7 +683,6 @@ export function narrationContinuityContext(
       );
     const packet: Part = {
       ...part,
-      ...(entries.some((row) => row.offer?.state === "offered" && !row.closed) ? { openOffer: true } : {}),
       ...(plainRecall ? { plainRecall: true as const } : {}),
       block: {
         text: JSON.stringify(
@@ -707,7 +738,14 @@ export function narrationContinuityContext(
       targets: [target],
       provenance: { [continuityHolderKey(room)]: [continuityVersionUnit(versionId)] },
       block: {
-        text: JSON.stringify({ roomEntry: entry }),
+        text: JSON.stringify({
+          roomEntry: entry,
+          ...(entry.readable
+            ? {
+                read: "If someone actually reads it, put read:roomEntry.id on their visible action. Only the reader learns the contents.",
+              }
+            : {}),
+        }),
         evidenceId: "room-context:" + entry.id,
         ...(!required ? { optional: "memory" as const } : {}),
       },

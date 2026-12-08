@@ -10,8 +10,10 @@ export type SceneSpeechAction =
       agrees: boolean;
       to?: string;
       trespass?: true;
+      helpTrespass?: true;
       outingVenue?: string;
       residentsOnly?: true;
+      companyOnly?: true;
     };
 
 /** Exact final fitted evidence and native circumstances, retained by the existing operation checkpoint. */
@@ -24,7 +26,7 @@ export type NarrationReadset = {
     activity: string;
     time: import("../../../shared/contracts/agenda.js").AgendaTime;
   }[];
-  agendaVenues?: { id: string; zones: string[]; name?: string; zoneNames?: string[] }[];
+  agendaVenues?: import("zod").infer<typeof import("../decoding/agenda-codec.js").agendaVenues>;
   format: 1;
   setupAt: string;
   capturedAt: string;
@@ -42,6 +44,7 @@ export type NarrationReadset = {
   playerNavigation?: "explicit" | "conclude";
   sceneResidentMovement?: true;
   sceneArrivals?: string[];
+  sceneCrossings?: import("../rules/resident-movement.js").SceneCrossing[];
   bedroomChoices?: ReturnType<typeof import("../rules/bedroom-knowledge.js").bedroomChoices>;
   sceneFollowing?: true | 2;
   outingVenues?: string[];
@@ -55,7 +58,11 @@ export type NarrationReadset = {
   normalizedSceneHeaders?: true | 2;
   orderedSceneBeats?: true | 2;
   actorBeatParts?: true;
-  writerBeats?: true;
+  /** Captured writer contract. New requests use one ordered Scene object. */
+  writerBeats?: true | 2 | 3 | 4 | 5;
+  localNpcBeats?: true;
+  lastingRoomBeats?: true;
+  scenePlaceDiscovery?: true;
   retainVisibleActions?: true;
   witnessedSceneNarration?: true;
   narrationSpriteTarget?: true;
@@ -66,7 +73,7 @@ export type NarrationReadset = {
   metNpcIds?: string[];
   npcSpeakerNames?: Record<string, string>;
   explicitNpcIntroduction?: true;
-  npcFirstContact?: true | 2;
+  npcFirstContact?: true | 2 | "approach";
   relaxedNarrationProse?: true;
   explicitSceneEvidence?: true;
   compactSceneDecisions?: true;

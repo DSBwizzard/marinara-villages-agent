@@ -1,3 +1,4 @@
+import { fixtureBeats } from "./helpers/scene-beats.fixture.mjs";
 import assert from "node:assert/strict";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.ts";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.ts";
@@ -7,18 +8,18 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import { sceneAppointmentChoices } from "../packages/villages/src/server/domain/rules/agenda-overview.ts";
 import { runCase } from "../scripts/test-cases.mjs";
 
-const says = (who, words, extra = {}) => ({ who, parts: [{ words, ...extra }] });
-const seen = (visible, who) => ({ who, parts: [{ visible }] });
+const says = (who, words, extra = {}) => ({ who, words, ...extra });
+const seen = (visible, who) => ({ who, visible });
 const decision = (who, choice, { line, ...terms }) => says(who, line, { choice, terms });
 const scene = (...items) => {
   const beats = [];
   for (const item of structuredClone(items)) {
-    if (item.keep) {
-      const part = beats.at(-1).parts.at(-1);
+    if (Object.keys(item).length === 1 && item.keep) {
+      const part = beats.at(-1);
       (part.keep ??= []).push(item.keep);
     } else beats.push(item);
   }
-  return JSON.stringify({ beats });
+  return JSON.stringify({ beats: fixtureBeats(beats) });
 };
 const spoken = says("mara", "The kettle is blue.");
 const action = seen("You set the kettle on the bench.", "player");
@@ -269,7 +270,7 @@ await runCase("optional-updates/room-fact", async () => {
     ({ versions }) =>
       assert.deepEqual(
         versions.map((v) => v.text),
-        ["The kettle whistles."],
+        [],
       ),
     (prompt) => {
       assert.ok(!prompt.includes("The window is boarded shut."));
@@ -285,7 +286,7 @@ await runCase("optional-updates/unknown-kind-retry", async () => {
     [{ keep: { type: "new-kind" } }, "unknown_update_kind"],
     [{ choice: "unlisted", terms: { time: 720 } }, "structured_reply"],
     [{ booking: { time: 720 } }, "structured_reply"],
-    [{ words: "Two channels", visible: "She waves." }, "structured_reply"],
+    [{ words: "Two channels", visible: "She waves.", choice: "handover" }, "structured_reply"],
     [{ cue: { expression: "smile" }, extraDecision: true }, "structured_reply"],
   ]) {
     const host = await packagedSceneServer({ rawCompletion: true });

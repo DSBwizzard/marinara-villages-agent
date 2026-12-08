@@ -1,11 +1,13 @@
 import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { VenueLine, VenueScene } from "../models/scene-model.js";
 import { memoryRequire } from "./memory-integrity.js";
-import { contactNeighbors, contactPosition } from "./venue-contact.js";
+import { contactNeighbors, contactPosition, retainsCompanyRefusal } from "./venue-contact.js";
 import { movedAttentionContacts } from "./scene-attention.js";
 import { findLocation } from "./places.js";
 import { admitNpcParticipants } from "./npc-participation.js";
 import { settleTrespassReaction } from "./scene-trespass.js";
+import { positionedEpisodeLines } from "./episode-sources.js";
+import { hearingAudienceAt, lastAppliedEpisode, sceneActorPositions } from "./scene-record.js";
 
 /** Applied with the saved turn's receipt; a lost acknowledgement reuses this canonical result. */
 export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpisode) {
@@ -25,6 +27,24 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
     moves = episode.commandReceipts
       .flatMap((receipt) => (receipt.movement ? [{ ...receipt.movement, id: receipt.id }] : []))
       .toSorted((a, b) => a.segment - b.segment);
+  if (episode.commandReceipts.some((r) => r.movement || r.admission || r.departure)) {
+    const initial = sceneActorPositions(scene);
+    const layout = scene.sceneAttendance?.layout ?? [];
+    const listeners = (positions: ReadonlyMap<string, string>) =>
+      new Set(hearingAudienceAt(positions, layout).map(([id]) => id));
+    let previous = listeners(initial);
+    let ended = false;
+    for (const { positions } of positionedEpisodeLines(episode, initial)) {
+      const current = listeners(positions);
+      if (previous.size && ![...previous].some((id) => current.has(id))) ended = true;
+      previous = current;
+    }
+    if (ended) {
+      // On a same-reply return, the complete departure and return establish the new situation.
+      const through = previous.size ? lastAppliedEpisode(scene) : episode.id;
+      if (through) scene.conversationThrough = through;
+    }
+  }
   admitNpcParticipants(
     scene,
     episode.commandReceipts.flatMap((receipt) => (receipt.admission ? [receipt.admission] : [])),
@@ -157,10 +177,12 @@ export function isDoorwayAnswer(line: VenueLine) {
 }
 
 export function sceneCompany(scene: VenueScene, receipts: AcceptedEpisode["commandReceipts"]) {
-  let agreements = (scene.movementAgreements ?? []).filter(
-    (row) => (row.following || row.from === scene.zoneId) && contactPosition(scene, row.actorId) === scene.zoneId,
+  let agreements = (scene.movementAgreements ?? []).filter((row) =>
+    row.outingVenue
+      ? !!contactPosition(scene, row.actorId)
+      : (row.following || row.from === scene.zoneId) && contactPosition(scene, row.actorId) === scene.zoneId,
   );
-  let refusals = (scene.companyRefusals ?? []).filter((row) => contactPosition(scene, row.actorId) === scene.zoneId);
+  let refusals = (scene.companyRefusals ?? []).filter((row) => retainsCompanyRefusal(scene, row));
   for (const decision of receipts
     .flatMap((row) => (row.movementAgreement ? [row.movementAgreement] : []))
     .sort((a, b) => a.segment - b.segment)) {
@@ -168,7 +190,10 @@ export function sceneCompany(scene: VenueScene, receipts: AcceptedEpisode["comma
       agreements = agreements.filter(
         (row) => row.actorId !== decision.actorId || row.following || row.zoneId !== decision.zoneId,
       );
-      if (decision.from === scene.zoneId && contactPosition(scene, decision.actorId) === decision.from) {
+      if (
+        decision.from === scene.zoneId &&
+        retainsCompanyRefusal({ ...scene, movementAgreements: agreements }, decision)
+      ) {
         const prior = refusals.find(
           (row) => row.actorId === decision.actorId && row.incarnation === decision.incarnation,
         );
@@ -191,8 +216,9 @@ export function sceneCompany(scene: VenueScene, receipts: AcceptedEpisode["comma
     );
     if (
       decision.agrees &&
-      decision.from === scene.zoneId &&
-      contactPosition(scene, decision.actorId) === decision.from
+      (decision.outingVenue
+        ? !!contactPosition(scene, decision.actorId)
+        : decision.from === scene.zoneId && contactPosition(scene, decision.actorId) === decision.from)
     ) {
       const { agrees: _agrees, segment: _segment, ...agreement } = decision;
       agreements.push(agreement);

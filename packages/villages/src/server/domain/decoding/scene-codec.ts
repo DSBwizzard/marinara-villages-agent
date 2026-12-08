@@ -115,6 +115,8 @@ export function coerceSession(value: unknown): VenueScene {
   const lines = readSceneLines(raw.lines, participantIds);
   return {
     version: 5,
+    ...(typeof raw.conversationThrough === "string" &&
+      raw.conversationThrough && { conversationThrough: raw.conversationThrough }),
     changeSequence: Math.max(0, Math.floor(Number(raw.changeSequence) || 0)),
     ...(raw.villageSeed ? { villageSeed: asString(raw.villageSeed) } : {}),
     sceneRevision: sceneRevision(raw),

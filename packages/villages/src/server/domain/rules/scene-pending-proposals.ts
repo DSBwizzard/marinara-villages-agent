@@ -1,5 +1,6 @@
 import { currentWorkOffer } from "./venue-access.js";
-import { availableProposalAppointment } from "./agenda-overview.js";
+import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { availableProposalAppointment, recalledAppointment } from "./agenda-overview.js";
 import type { ContinuityView } from "../models/continuity-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
 import type { VillageState } from "../models/world.js";
@@ -9,8 +10,16 @@ import { memoryHash } from "./memory-integrity.js";
 import { assertResidenceAgreement, matchesResidenceCapture } from "./residence-agreement.js";
 
 type Offer = {
-  kind: "offer" | "appointment";
+  kind: "offer" | "appointment" | "booking";
+  bookingRevision?: string;
   canAgree: boolean;
+  signed?: true;
+  subject?: string;
+  meeting?: {
+    termsVersionId: string;
+    activity: string;
+    time: import("../../../shared/contracts/agenda.js").AgendaTime;
+  };
   actor: string;
   id: string;
   holders: string[];
@@ -22,10 +31,17 @@ export type SceneProposal =
   | Offer
   | ({ kind: "work"; actor: string; venue: string; id: string } & Signer)
   | ({ kind: "housing"; actor: string; venue: string; person: string } & Signer);
-export type ProposalAnswer = "agree" | "decline" | "question" | "defer" | "present";
+export type ProposalAnswer = "agree" | "decline" | "question" | "defer" | "present" | "counter" | "withdraw";
 
 export function availableProposalAnswers(p: SceneProposal): readonly ProposalAnswer[] {
-  if ((p.kind === "work" || p.kind === "housing") && p.signed) return ["present", "question", "defer"];
+  if (p.kind === "booking") return ["withdraw", "question", "defer"];
+  if (p.kind === "appointment" && p.meeting)
+    return p.signed
+      ? [...(p.canAgree ? ["present" as const] : []), "counter", "withdraw", "question", "defer"]
+      : [...(p.canAgree ? ["agree" as const] : []), "decline", "counter", "question", "defer"];
+  if (p.kind === "offer" && p.signed) return ["withdraw", "question", "defer"];
+  if (p.signed)
+    return p.kind === "appointment" && !p.canAgree ? ["question", "defer"] : ["present", "question", "defer"];
   if (p.kind === "appointment" && !p.canAgree) return ["decline", "question", "defer"];
   return ["agree", "decline", "question", "defer"];
 }
@@ -40,17 +56,37 @@ export function pendingMutualOffers(
   writers: string[],
   at: string,
 ): Offer[] {
-  return views.flatMap((view) => {
+  const now = new ZonedDate(at, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const bookings = state.residentPlans.appointments ?? [];
+  return views.flatMap<Offer>((view) => {
     if (view.holder.kind !== "actor") return [];
     const actor = view.holder.id;
     const offer = view.offer;
+    const booked = bookings.find((b) => b.id === view.id && b.resident.id === actor && !b.cancelled);
+    if (booked && writers.includes(actor)) {
+      const known = views.filter((v) => v.id === view.id && recalledAppointment(state, v, now)?.status === "confirmed");
+      const holders = known.flatMap((v) => (v.holder.kind === "actor" ? [v.holder.id] : []));
+      if (!holders.includes(actor) || !holders.includes("player") || !booked.termsVersionId) return [];
+      return [
+        {
+          kind: "booking",
+          actor,
+          id: view.id,
+          holders,
+          refs: [],
+          revision: view.recordRevision,
+          canAgree: false,
+          meeting: { termsVersionId: booked.termsVersionId, activity: booked.activity, time: booked.time },
+          bookingRevision: memoryHash([booked, state.residentPlans.appointmentRepairs?.[booked.id] ?? null]),
+        },
+      ];
+    }
     if (
       !writers.includes(actor) ||
       !view.current ||
       view.repaired ||
       view.version.closed ||
       offer?.state !== "offered" ||
-      offer.proposer.id === actor ||
       !offer.participants.some((party) => party.id === actor)
     )
       return [];
@@ -66,7 +102,24 @@ export function pendingMutualOffers(
     )
       return [];
     const fact = state.continuity.versions.find((v) => v.id === record.offer!.termsVersionId)?.agenda;
-    if (fact && (fact.kind !== "offer" || offer.proposer.id !== "player" || fact.actorId !== actor)) return [];
+    if (fact && (fact.kind !== "offer" || fact.actorId !== actor)) return [];
+    if (fact?.kind === "offer" && !meetingStillPending(state, view.id, fact.time, at)) return [];
+    const signed = offer.proposer.id === actor;
+    if (
+      signed &&
+      parties.includes("player") &&
+      !views.some(
+        (row) =>
+          row.id === view.id &&
+          row.holder.kind === "actor" &&
+          row.holder.id === "player" &&
+          row.current &&
+          !row.repaired &&
+          !row.version.closed &&
+          row.offer?.state === "offered",
+      )
+    )
+      return [];
     return [
       {
         kind: fact ? ("appointment" as const) : ("offer" as const),
@@ -85,7 +138,12 @@ export function pendingMutualOffers(
             : [],
         ),
         refs: [],
+        ...(!fact && { subject: view.version.text }),
         revision: record.revision,
+        ...(signed && { signed: true as const }),
+        ...(fact?.kind === "offer" && {
+          meeting: { termsVersionId: record.offer.termsVersionId, activity: fact.activity, time: fact.time },
+        }),
         canAgree: !fact || availableProposalAppointment(state, actor, fact.time, at),
       },
     ];
@@ -136,7 +194,7 @@ export function pendingNativeProposals(
   return [...work, ...housing];
 }
 
-export function proposalEffect(proposal: SceneProposal, answer: "agree" | "decline", beat: string) {
+export function proposalEffect(proposal: SceneProposal, answer: "agree" | "decline" | "withdraw", beat: string) {
   const yes = answer === "agree";
   const common = { id: "decision-" + beat, source: [{ segment: beat }] };
   if (proposal.kind === "work")
@@ -171,8 +229,10 @@ export function proposalEffect(proposal: SceneProposal, answer: "agree" | "decli
       id: common.id,
       for: proposal.holders,
       replace: proposal.id,
-      source: [{ segment: beat, act: yes ? "accept" : "refuse" }],
-      ...(yes ? { accept: proposal.actor } : { closeOffer: { by: proposal.actor, reason: "refused" } }),
+      source: [{ segment: beat, act: yes ? "accept" : answer === "withdraw" ? "withdraw" : "refuse" }],
+      ...(yes
+        ? { accept: proposal.actor }
+        : { closeOffer: { by: proposal.actor, reason: answer === "withdraw" ? "withdrawn" : "refused" } }),
     },
   };
 }
@@ -202,7 +262,46 @@ export function matchesProposalEffect(proposal: SceneProposal, effect: Record<st
   );
 }
 
-export function currentSceneProposal(state: VillageState, readset: NarrationReadset, proposal: SceneProposal) {
+function meetingStillPending(
+  state: VillageState,
+  id: string,
+  time: import("../../../shared/contracts/agenda.js").AgendaTime,
+  at: string,
+) {
+  const local = new ZonedDate(at, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+  return (
+    !state.residentPlans.appointmentRepairs?.[id] &&
+    !state.residentPlans.appointments?.some((row) => row.id === id) &&
+    calendarAt(local, time.date, time.startMinute) > local
+  );
+}
+
+export function currentSceneProposal(
+  state: VillageState,
+  readset: NarrationReadset,
+  proposal: SceneProposal,
+  at = readset.capturedAt,
+  answer?: string,
+) {
+  if (proposal.kind === "booking") {
+    const row = state.residentPlans.appointments?.find((b) => b.id === proposal.id);
+    const now = new ZonedDate(at, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+    if (
+      !row ||
+      row.cancelled ||
+      calendarAt(now, row.time.date, row.time.endMinute) <= now ||
+      memoryHash([row, state.residentPlans.appointmentRepairs?.[row.id] ?? null]) !== proposal.bookingRevision
+    )
+      return false;
+  }
+  if (
+    proposal.kind === "appointment" &&
+    proposal.meeting &&
+    (!meetingStillPending(state, proposal.id, proposal.meeting.time, at) ||
+      ((answer === "present" || answer === "agree") &&
+        !availableProposalAppointment(state, proposal.actor, proposal.meeting.time, at)))
+  )
+    return false;
   if (proposal.kind !== "housing" && proposal.kind !== "work")
     return state.continuity.records.some(
       (record) => record.id === proposal.id && record.revision === proposal.revision,

@@ -60,7 +60,12 @@ import { venueResidentIds } from "../../domain/rules/venue-model.js";
 import { fitVenueWritingMessages, venueCardProfile } from "../../domain/rules/venue-writing.js";
 import { deriveVillageMoment } from "../../domain/rules/village-clock.js";
 import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
-import { completionFailure, isResidentSourceFailure, WorkFailureError } from "../../domain/rules/work-failure.js";
+import {
+  completionFailure,
+  isResidentSourceFailure,
+  ObsoleteBackgroundWork,
+  WorkFailureError,
+} from "../../domain/rules/work-failure.js";
 
 export type ResidentPlanningPorts = {
   activeVenueSession: () => Promise<import("../../domain/models/scene-model.js").VenueScene | null>;
@@ -173,6 +178,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       relationship = opportunity.kind === "relationship";
     memoryRequire(
       relationship ||
+        context.narration.room?.soloEntry ||
         context.setting === villageCurrentSetting(state) ||
         context.setting === villageCurrentSetting(relationshipPlayView(state)),
       "resident planning setting changed",
@@ -232,7 +238,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         throw new ReturnOpportunityUnavailable("The historical opening changed.");
       projectAdmittedHistory(state, catchup.world, context.narration, at);
     } else {
-      assertResidentNarrationCurrent(state, context.narration);
+      assertResidentNarrationCurrent(state, context.narration, villageNow().toISOString());
       memoryRequire(
         !input.socialPlan ||
           socialContinuationValid(state, input.socialPlan.id, input.socialPlan, new Date(context.narration.context.at)),
@@ -552,6 +558,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
       const active = await ports.activeVenueSession(),
         conflicts = absentPlayerConflicts(state, active, new Date(input.context.narration.context.at));
       const overlapsScene = !relationship && input.context.narration.actors.some((actor) => conflicts.has(actor.id));
+      if (overlapsScene && input.context.narration.room?.soloEntry)
+        throw new ObsoleteBackgroundWork("The resident entered a live Scene.");
       if (input.catchup && overlapsScene) throw new ReturnOpportunityUnavailable("The resident entered a live Scene.");
       memoryRequire(!overlapsScene, "resident entered a live Scene");
       const { model, messages, maxTokens, reasoningEffort } = await fitPlanningRequest(input, retry),
@@ -571,6 +579,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             );
             const overlapsScene =
               !relationship && input.context.narration.actors.some((actor) => conflicts.has(actor.id));
+            if (overlapsScene && input.context.narration.room?.soloEntry)
+              throw new ObsoleteBackgroundWork("The resident entered a live Scene.");
             if (input.catchup && overlapsScene)
               throw new ReturnOpportunityUnavailable("The resident entered a live Scene.");
             memoryRequire(!overlapsScene, "resident entered a live Scene");
@@ -750,6 +760,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           }),
         );
         const fiction = {
+            ...(proposal.discovery ? { discovery: proposal.discovery } : {}),
             ...(proposal.encounter ? { encounter: proposal.encounter } : {}),
             ...(proposal.reflection ? { reflection: proposal.reflection } : {}),
             keep: input.context.perception

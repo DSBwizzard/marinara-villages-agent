@@ -15,12 +15,14 @@ import {
   assertContinuityProvenance,
   continuityHolderKey,
   continuityProtectionUnits,
+  continuityVersionUnit,
   acceptedVersionSources,
   continuitySourceUnit,
   witnessedSubject,
 } from "./continuity.js";
 import { assertContinuityRetention } from "./continuity-retention.js";
 import { dueRelationshipAnswers } from "./continuity-library.js";
+import { checkReadingOrder } from "./continuity-retrieval.js";
 import { appendEpisode, protectedGenerationSources } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { asRecord } from "./coerce.js";
@@ -306,6 +308,12 @@ export function acceptNarrationContinuity(
               ?.workOffers.find((o) => o.id === proposal.id);
             if (offer)
               discussions.push({ requestId: offer.id, termsKey: workTermsKey(proposal.venue, offer), lineId: line.id });
+          } else if (proposal?.kind === "appointment" && proposal.meeting) {
+            discussions.push({
+              requestId: proposal.id,
+              termsKey: memoryHash(proposal.meeting.termsVersionId),
+              lineId: line.id,
+            });
           } else if (proposal?.kind === "housing") {
             const move = readset.residence.requests.find(
               (m) => m.person === proposal.person && m.venue === proposal.venue,
@@ -320,7 +328,7 @@ export function acceptNarrationContinuity(
           segment.speakerId === proposal.actor &&
           !line.contactHidden &&
           line.heardBy?.includes("player") &&
-          currentSceneProposal(authority, readset, proposal)
+          currentSceneProposal(authority, readset, proposal, acceptedAt, String(answer))
         );
       });
     if (!valid)
@@ -713,7 +721,29 @@ export function acceptNarrationContinuity(
         !roomArray || Object.keys(note).every((field) => roomFactFields.has(field)),
         ACTOR_MEMORY_TARGETS_ROOM,
       );
+      memoryRequire(
+        (readset.writerBeats !== 3 && readset.writerBeats !== 4 && readset.writerBeats !== 5) ||
+          !(roomArray || note.for === "room") ||
+          note.roomResult === true,
+        "A lasting Room change needs its own witnessed result.",
+      );
       let proposal = roomArray ? { ...note, for: "room" } : raw;
+      if (
+        (readset.writerBeats === 3 || readset.writerBeats === 4 || readset.writerBeats === 5) &&
+        (note.accept || note.closeOffer)
+      ) {
+        memoryRequire(
+          Array.isArray(proposalAnswers) &&
+            proposalAnswers
+              .map(asRecord)
+              .some(
+                (a) =>
+                  (a.answer === "counter" && note.id === "counter-" + a.beat) ||
+                  (["agree", "decline", "withdraw"].includes(String(a.answer)) && note.id === "decision-" + a.beat),
+              ),
+          "An offer decision must identify the current proposal.",
+        );
+      }
       if (Array.isArray(proposalAnswers) && Array.isArray(note.for)) {
         const answer = proposalAnswers.map(asRecord).find((row) => note.id === "decision-" + row.beat);
         if (answer && (note.accept || note.closeOffer)) {
@@ -1134,9 +1164,19 @@ export function acceptNarrationContinuity(
           continuity = next;
         }
         const receipt = native.receipts[id];
+        if (receipt?.reading)
+          checkReadingOrder(
+            state.continuity,
+            receipt.reading,
+            source.lines,
+            selection.acceptedIds.flatMap((key) => {
+              const update = prepared.get(key);
+              return update?.roomOutcome ? [{ target: update.write.target, moment: update.roomOutcome.moment }] : [];
+            }),
+          );
         if (
           receipt &&
-          (receipt.outing || ["circumstance", "access"].includes(receipt.kind)) &&
+          (receipt.outing || ["circumstance", "access", "room-reading"].includes(receipt.kind)) &&
           receipt.witnesses.length
         ) {
           const evidence = bindNarrationSource("native:" + id, source);
@@ -1145,7 +1185,7 @@ export function acceptNarrationContinuity(
             {
               id: "native-" + memoryHash(id).slice(0, 32),
               holders: source.actors.filter((actor) => receipt.witnesses.includes(actor.id)),
-              class: "experience",
+              class: receipt.reading ? "information" : "experience",
               current: false,
               text: receipt.text,
               sourceIds: [evidence.id],
@@ -1376,7 +1416,12 @@ export function acceptNarrationContinuity(
   const dependencies = Object.fromEntries(
     selection.acceptedIds
       .filter((id) => native.receipts[id])
-      .map((id) => ["native:" + native.receipts[id].id, (native.sources[id] ?? []).map(continuitySourceUnit)]),
+      .map((id) => {
+        const receipt = native.receipts[id];
+        const units = (native.sources[id] ?? []).map(continuitySourceUnit);
+        if (receipt.reading) units.push(continuityVersionUnit(receipt.reading.versionId));
+        return ["native:" + receipt.id, units];
+      }),
   );
   // Only an accepted creation or an explicit re-presentation can introduce exact terms.
   for (const key of selection.acceptedIds) {

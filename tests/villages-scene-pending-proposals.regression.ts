@@ -1,10 +1,11 @@
-// Test cases: scene-proposals/work, scene-proposals/housing, scene-proposals/invalid, scene-proposals/stale, scene-proposals/continuity, scene-proposals/overlap, scene-proposals/player-arrangements, scene-proposals/room-offer, scene-proposals/presentation
+// Test cases: scene-proposals/work, scene-proposals/housing, scene-proposals/invalid, scene-proposals/stale, scene-proposals/continuity, scene-proposals/overlap, scene-proposals/player-arrangements, scene-proposals/room-offer, scene-proposals/presentation, scene-proposals/counter
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
-import { agendaWeek } from "../packages/villages/src/server/domain/rules/agenda-overview.js";
+import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
+import { agendaWeek, repairSceneAppointment } from "../packages/villages/src/server/domain/rules/agenda-overview.js";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { venue as residence } from "./fixtures/villages-resident-world.fixture.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
@@ -65,6 +66,8 @@ async function fixture() {
       expectedSceneRevision: host.scene().sceneRevision,
     });
     assert.equal(calls, 1, response.body.slice(0, 1200));
+    if (expected.some((text) => text.includes(',"offer",') || text.includes(',"appointment",')))
+      assert(!prompt.includes("choose its fitted offer ID"));
     for (const text of expected) assert(prompt.includes(text), "Missing fitted prompt evidence " + text);
     for (const text of excluded) assert(!prompt.includes(text), "Unexpected fitted entry " + text);
     if (success) {
@@ -404,11 +407,10 @@ await runCase("scene-proposals/continuity", async () => {
         assert.equal((await visit()).pending, undefined);
         const entry = '[1,"mara","' + (appointment ? "appointment" : "offer") + '",';
         if (scenario === "retire" || scenario === "deactivate") {
+          const ref = (await world()).continuity.records.find((row) => row.offer)!.id;
           await send(
             "How is the weather?",
-            (prompt) => {
-              const ref = /\[1,"mara","offer","(h:\d+)"/u.exec(prompt)?.[1];
-              assert(ref);
+            () => {
               return mara("Shutters at sunrise.", undefined, undefined, {
                 replace: ref,
                 for: ["mara", "player"],
@@ -464,7 +466,7 @@ await runCase("scene-proposals/continuity", async () => {
           await send(
             "Can we still compare maps?",
             mara("Shutters at sunrise.", "proposal 1 agree"),
-            [entry, '"slot unavailable",["decline","question","defer"]'],
+            [entry, '"slot unavailable",["decline","counter","question","defer"]'],
             [],
             false,
           );
@@ -481,18 +483,11 @@ await runCase("scene-proposals/continuity", async () => {
         await send(
           "What do you think now?",
           scenario === "multi-source"
-            ? (prompt) => {
-                const ref = /\[1,"mara","offer","(h:\d+)"/u.exec(prompt)?.[1];
-                assert(ref);
+            ? () => {
                 return JSON.stringify({
                   beats: [
-                    {
-                      who: "mara",
-                      parts: [
-                        { words: "I can take the first shift." },
-                        { words: "Count me in.", choice: "proposal 1 agree" },
-                      ],
-                    },
+                    { who: "mara", parts: [{ words: "I can take the first shift." }] },
+                    { who: "mara", parts: [{ words: "Count me in.", choice: "proposal 1 agree" }] },
                   ],
                 });
               }
@@ -516,7 +511,7 @@ await runCase("scene-proposals/continuity", async () => {
           assert.equal(confirmed.statusCode, 200, confirmed.body);
           assert.equal((await visit()).confirmed?.length, 1);
         }
-        await send("I have to go now.", mara("See you soon."), ["Count me in."], [menu]);
+        await send("I have to go now.", mara("See you soon."), ["Count me in."], appointment ? [] : [menu]);
       } finally {
         await host.stop();
       }
@@ -742,5 +737,89 @@ await runCase("scene-proposals/presentation", async () => {
     } finally {
       await host.stop();
     }
+  }
+});
+
+await runCase("scene-proposals/counter", async () => {
+  mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-10T10:00:00.000Z") });
+  const { host, repo, world, send, post } = await fixture();
+  const offers = async () =>
+    (await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/offers" })).json().appointments;
+  try {
+    const schedule = { date: "2026-11-11", startMinute: 720, endMinute: 750, destination: 1 };
+    await send(
+      "Can we compare maps tomorrow?",
+      mara("I can spare half an hour at noon.", "appointment", { activity: "Compare maps", time: schedule }),
+      [],
+    );
+    const [first] = await offers();
+    assert(first);
+    await send(
+      "A little later?",
+      mara("Half past would give me time for lunch.", "proposal 1 counter", { startMinute: 750 }),
+      ["already signed"],
+    );
+    const next = await offers();
+    assert.equal(next.length, 1);
+    assert.equal(next[0].time.startMinute, 750);
+    assert.equal(next[0].time.endMinute, 780);
+    assert.notEqual(first.token, next[0].token);
+    assert.equal((await post("/agendas/mara/appointments", { token: first.token })).statusCode, 409);
+    await send("Remind me which time you meant?", mara("Half past, by the door.", "proposal 1 present"), [
+      "already signed",
+    ]);
+    assert.equal((await post("/agendas/mara/appointments", { token: next[0].token })).statusCode, 200);
+    assert.equal((await offers()).length, 0);
+    assert.equal((await world()).residentPlans.appointments?.length, 1);
+    await send("What would you like to talk about?", mara("Those pencil marks in the margins."), ['"booking"']);
+    await send(
+      "Another time too?",
+      mara("Tea later that afternoon, perhaps.", "appointment", {
+        activity: "Tea",
+        time: { ...schedule, startMinute: 840, endMinute: 870 },
+      }),
+      [],
+    );
+    const [tea] = await offers();
+    assert(tea);
+    await send("Shall we keep tea too?", mara("I had better leave that afternoon free.", "proposal 1 withdraw"), [
+      "already signed",
+    ]);
+    assert.equal((await post("/agendas/mara/appointments", { token: tea.token })).statusCode, 409);
+    assert.equal((await world()).residentPlans.appointments?.length, 1);
+    const booked = (await world()).residentPlans.appointments![0]!;
+    const attended = async () =>
+      captureSceneAttendance(await world(), booked.time.venueId, new Date("2026-11-11T12:35:00Z")).occupants.some(
+        (o) => o.characterId === "mara" && o.doing === "Compare maps",
+      );
+    assert(await attended());
+    await send("Still on?", mara("Shutters at sunrise.", "proposal 1 withdraw"), ['"booking"'], [], false, async () => {
+      await repo.mutateAuthority((state) => {
+        repairSceneAppointment(
+          state,
+          booked.id,
+          { activity: "Compare atlases", time: booked.time },
+          new Date(Date.now() - 1).toISOString(),
+          "changed-appointment",
+        );
+      });
+    });
+    assert.equal(agendaWeek(await world(), "mara", new Date(), false).confirmed?.[0]?.activity, "Compare atlases");
+    await send("What about the atlases?", mara("I have to look after my sister.", "proposal 1 withdraw"), [
+      '"booking"',
+      "Compare atlases",
+    ]);
+    const cancelled = await world();
+    assert(!agendaWeek(cancelled, "mara", new Date(), false).confirmed?.length);
+    assert(cancelled.residentPlans.appointments?.find((a) => a.id === booked.id)?.cancelled);
+    assert(
+      !captureSceneAttendance(cancelled, booked.time.venueId, new Date("2026-11-11T12:35:00Z")).occupants.some(
+        (o) => o.doing === "Compare atlases",
+      ),
+    );
+    await send("How is your sister?", mara("Better this morning."), [], ['"booking",']);
+  } finally {
+    await host.stop();
+    mock.timers.reset();
   }
 });

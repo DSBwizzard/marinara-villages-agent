@@ -691,8 +691,30 @@ for (const scenario of [
       };
       const parts =
         scenario === "other-zone-ban" ? [ban] : [{ words: "I see you there.", choice: "encounter response" }, ban];
-      return { content: JSON.stringify({ beats: [{ who: "mara", parts }] }), finishReason: "stop" };
+      return {
+        content: JSON.stringify({ beats: [{ who: "mara", parts }] }),
+        finishReason: "stop",
+      };
     }
+    if (scenario === "ban")
+      return {
+        content: JSON.stringify({
+          beats: [
+            {
+              who: "mara",
+              to: "player",
+              parts: [
+                {
+                  words: "You are banned from this room. Leave.",
+                  choice: "access.decide",
+                  terms: { venue: "mill", zone: "common", decision: { outcome: "ban-zone", visitor: "player" } },
+                },
+              ],
+            },
+          ],
+        }),
+        finishReason: "stop",
+      };
     if (scenario === "unattributed")
       return {
         content: JSON.stringify({
@@ -1133,26 +1155,23 @@ for (const scenario of ["ordinary", "sneaking", "staying", "escorted"]) {
       .at(-1)!
       .content.split("\n")
       .find((line) => line.startsWith(label));
-    const follow =
-      menu &&
-      JSON.parse(menu.slice(label.length).split(". A visible")[0]).mara?.find(
-        ([, decision]: [number, string]) => decision === "start following the player within this Venue",
-      );
-    assert(follow);
+    const asksToSneak = scenario === "sneaking" && calls === 2;
+    const decision = asksToSneak
+      ? "agree to sneak across to Garden with the player when the player moves"
+      : "start following the player within this Venue";
+    assert(menu);
+    const choice = JSON.parse(menu.slice(label.length).split(". A visible")[0]).mara?.find(
+      ([, label]: [number, string]) => label === decision,
+    );
+    assert(choice, decision);
     return {
       content: JSON.stringify({
-        beats: [
+        scene: [
           {
+            kind: "speech",
             who: "mara",
-            parts: [
-              scenario === "sneaking"
-                ? {
-                    words: "I'll sneak around this place with you for this outing.",
-                    choice: "move.decide",
-                    terms: { agrees: true, trespass: true },
-                  }
-                : { choice: follow[0], words: "I'll come with you." },
-            ],
+            text: asksToSneak ? "I'll sneak into the garden with you." : "I'll come with you.",
+            choice: choice[0],
           },
         ],
       }),
@@ -1176,6 +1195,18 @@ for (const scenario of ["ordinary", "sneaking", "staying", "escorted"]) {
     scene = result.json().session;
     assert.equal(host.scene().movementAgreements?.[0].following, true);
     for (const zoneId of ["common", "garden"]) {
+      if (scenario === "sneaking" && zoneId === "garden") {
+        scene = (await get("/rooms/active")).json().session;
+        const consent = await post("/rooms/turn", {
+          sessionId: scene.id,
+          mode: "chat",
+          ...sceneChatDraft('"Will you sneak into the garden with me?"'),
+          submissionId: "sneak-into-garden",
+          expectedSceneRevision: scene.sceneRevision,
+        });
+        assert.equal(consent.statusCode, 200, consent.body);
+        assert(host.scene().movementAgreements?.some((row) => row.zoneId === "garden" && row.trespass));
+      }
       const snapshot = (await get("/")).json();
       scene = (await get("/rooms/active")).json().session;
       const zone = snapshot.sceneVenue.venue.zones.find((row: any) => row.id === zoneId);
@@ -1276,7 +1307,7 @@ for (const scenario of ["ordinary", "sneaking", "staying", "escorted"]) {
       scenario === "staying" ? "common" : "exterior",
       "Same-Venue Visits reuse ordinary following, including multi-hop egress",
     );
-    assert.equal(calls, 1, "Repeated movement never needs repeated agreement/model calls");
+    assert.equal(calls, scenario === "sneaking" ? 2 : 1, "Movement never spends additional GM calls");
     result = await post("/rooms/zone", {
       sessionId: scene.id,
       zoneId: "exterior",

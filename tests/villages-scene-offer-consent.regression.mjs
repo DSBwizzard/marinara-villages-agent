@@ -45,6 +45,14 @@ try {
     }),
   );
   const root = () => world().continuity.records.find((row) => row.offer);
+  await turn("defer-key", '"Can I ask you later?"', (prompt) => {
+    assert(prompt.includes('"offer","already signed"'));
+    assert(prompt.includes('["withdraw","question","defer"]'));
+    assert(!prompt.includes("choose its fitted offer ID"));
+    return JSON.stringify({
+      beats: [{ who: "mara", parts: [{ words: "You can ask me again then.", choice: "proposal 1 defer" }] }],
+    });
+  });
   assert.equal(world().continuity.versions.find((v) => v.id === root().offer.termsVersionId).text, terms);
   const rejected = await turn(
     "reply",
@@ -89,9 +97,33 @@ try {
     root().offer.events.map((e) => e.act),
     ["offer", "accept"],
   );
-  assert.equal(calls, 3);
+  assert.equal(calls, 4);
   await turn("later", '"Good afternoon."', mara("Good afternoon."));
   assert.ok(packet.includes('"state":"accepted"'));
+  const scarf = "You may borrow my wool scarf.";
+  await turn(
+    "offer-scarf",
+    '"Anything for the cold?"',
+    mara(scarf, {
+      class: "commitment",
+      for: ["mara", "player"],
+      text: scarf,
+      offer: { proposer: "mara", participants: ["mara", "player"] },
+      source: [{ segment: 1, act: "offer" }],
+    }),
+  );
+  const [before] = (await api("GET", "/rooms/browser/offers")).json().offers;
+  assert.equal(before.terms, scarf);
+  await turn(
+    "withdraw-scarf",
+    '"Is it still available?"',
+    JSON.stringify({
+      beats: [{ who: "mara", parts: [{ words: "I need it myself today.", choice: "proposal 1 withdraw" }] }],
+    }),
+  );
+  assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().offers, []);
+  assert.equal((await api("POST", "/rooms/browser/offers", { token: before.token, act: "accept" })).statusCode, 409);
+  assert(world().continuity.records.some((r) => r.offer?.events.some((e) => e.act === "withdraw" && e.by === "mara")));
 } finally {
   await host.stop();
 }

@@ -115,7 +115,9 @@ try {
       !prompt.includes("player's fixed Visitor explanation") &&
         !prompt.includes("Do not explain the Visitor mechanics yourself"),
     );
-    assert(messages.some(({ content }) => content.includes('{"beats":[{"who"')));
+    assert(
+      messages.some(({ content }) => content.includes('"kind":"speech","who":"<speaker ID>","text":"<spoken line>"')),
+    );
     assert(messages.some(({ content }) => content.includes('choice:"farewell"')));
     assert.match(prompt, /24 hours after this introduction finishes/);
     assert(!prompt.includes("Agreement to accompany:"), "Introduction requests cannot solicit movement agreements");
@@ -136,9 +138,15 @@ try {
                   "Juniper Crossing! A village with an entrance this inviting? The interface almost undersold you.",
                 cue: { expression: "playful", look: { target: "player" } },
               },
-              { words: "I'm going to see what the bakers are doing to your economy.", choice: "farewell" },
-              { words: "I'll be around until tomorrow. Do try the unsupervised dialogue options." },
             ],
+          },
+          {
+            who: "__professor_mari__",
+            parts: [{ words: "I'm going to see what the bakers are doing to your economy.", choice: "farewell" }],
+          },
+          {
+            who: "__professor_mari__",
+            parts: [{ words: "I'll be around until tomorrow. Do try the unsupervised dialogue options." }],
           },
         ],
       }),
@@ -289,13 +297,11 @@ try {
     return {
       content: JSON.stringify({
         beats: [
+          { who: "__professor_mari__", parts: [{ visible: "Mari pauses by the gate." }] },
+          { who: "__professor_mari__", parts: [{ words: "A fresh hello." }] },
           {
             who: "__professor_mari__",
-            parts: [
-              { visible: "Mari pauses by the gate." },
-              { words: "A fresh hello." },
-              { words: "A fresh farewell. I'll be here another day.", choice: "farewell" },
-            ],
+            parts: [{ words: "A fresh farewell. I'll be here another day.", choice: "farewell" }],
           },
         ],
       }),
@@ -426,12 +432,10 @@ for (const advanceDays of [0, 60]) {
       return {
         content: JSON.stringify({
           beats: [
+            { who: "__professor_mari__", parts: [{ words: "Juniper Crossing! Good to see the garden." }] },
             {
               who: "__professor_mari__",
-              parts: [
-                { words: "Juniper Crossing! Good to see the garden." },
-                { words: "I'll be looking around for another day.", choice: "farewell" },
-              ],
+              parts: [{ words: "I'll be looking around for another day.", choice: "farewell" }],
             },
           ],
         }),

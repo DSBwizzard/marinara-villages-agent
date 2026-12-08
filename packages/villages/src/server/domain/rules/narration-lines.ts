@@ -35,6 +35,7 @@ export function narrationLines(
   nameFormat: Pick<
     NarrationReadset,
     | "orderedSceneBeats"
+    | "writerBeats"
     | "taggedSceneReply"
     | "metNpcIds"
     | "npcSpeakerNames"
@@ -76,6 +77,7 @@ export function narrationLines(
     playerMoves,
     nameFormat.explicitSceneEvidence,
     nameFormat.orderedSceneBeats,
+    !!nameFormat.writerBeats,
   );
   if (scene.pendingNpcAdmissions?.length) fenceIntroductionWitnesses(lines, scene.pendingNpcAdmissions);
   if (settleSceneSpriteCues(lines, presentation, episodeId)) onExpressionRejected?.();
@@ -99,6 +101,8 @@ export function narrationLines(
       const person = cast.find((person) => person.characterId === line.speakerId);
       memoryRequire(line.kind === "narration" || person, "narration speaker has no captured identity");
       const row = reply.segments[index];
+      const paragraphStarts = row.paragraphStarts?.filter((start) => start > 0 && start < line.content.length);
+      const readingBeat = line.readingBeat ?? row.readingBeat;
       let agendaDetail: string | undefined;
       if (row.kind === "dialogue" && (row.shareAgenda || row.compactAppointment)) {
         const keep = reply.keep
@@ -163,8 +167,9 @@ export function narrationLines(
         ...line,
         ...(agendaDetail ? { agendaDetail } : {}),
         id: ids[index],
-        ...(row.readingBeat && nameFormat.orderedSceneBeats
-          ? { readingBeat: memoryHash([episodeId, "reading", row.readingBeat]).slice(0, 32) }
+        ...(paragraphStarts?.length && row.text === line.content ? { paragraphStarts } : {}),
+        ...(readingBeat && nameFormat.orderedSceneBeats
+          ? { readingBeat: memoryHash([episodeId, "reading", readingBeat]).slice(0, 32) }
           : {}),
         role: "assistant",
         name:

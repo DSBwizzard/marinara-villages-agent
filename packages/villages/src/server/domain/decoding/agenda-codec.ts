@@ -69,9 +69,17 @@ export const savedAgendaEvidence = agendaEvidence
 export const agendaOptions = z.array(agendaEvidence.omit({ kind: true })).max(23);
 export const agendaVenues = z
   .array(
-    z.object({ id, zones: z.array(id).max(8), name: id.optional(), zoneNames: z.array(id).max(8).optional() }).strict(),
+    z
+      .object({
+        id,
+        zones: z.array(id).max(256),
+        name: id.optional(),
+        zoneNames: z.array(id).max(256).optional(),
+        speakers: z.array(z.array(id).max(32)).max(256).optional(),
+      })
+      .strict(),
   )
-  .max(10);
+  .max(64);
 
 export const playerAppointment = z
   .object({

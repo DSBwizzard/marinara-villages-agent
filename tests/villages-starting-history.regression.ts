@@ -694,15 +694,12 @@ await runCase("starting-history/played-status", async () => {
       const [entry] = entries;
       assert.deepEqual(entry.holders.map((holder: { for: string }) => holder.for).sort(), ["mara", "player"]);
       return JSON.stringify({
-        beats: [
+        scene: [
           {
+            kind: "speech",
             who: "mara",
-            parts: [
-              {
-                words: changed,
-                keep: { for: ["mara", "player"], replace: entry.id, text: changed, class: "information" },
-              },
-            ],
+            text: changed,
+            keep: { for: ["mara", "player"], replace: entry.id, text: changed, class: "information" },
           },
         ],
       });
@@ -730,7 +727,7 @@ await runCase("starting-history/played-status", async () => {
         ),
       );
       const scene = await prepare(state, () =>
-        JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Hello." }] }] }),
+        JSON.stringify({ scene: [{ kind: "speech", who: "mara", text: "Hello." }] }),
       );
       assert(scene.prompt.includes(changed) && scene.prompt.includes(friends) && scene.prompt.includes(trade));
       assert(!scene.prompt.includes("est mariée") && !scene.prompt.includes(visitorBelief));

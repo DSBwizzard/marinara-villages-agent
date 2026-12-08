@@ -203,6 +203,20 @@ try {
   assert.throws(() => coerceSession(unsupported), /captured context/);
   now = new Date("2026-11-02T09:57:00Z");
   await f.service.activeVenueSession();
+  f.scene.submissions.push({
+    id: "garden-talk",
+    message: "Good morning",
+    mode: "chat",
+    targetId: "",
+    at: now.toISOString(),
+    requestFingerprint: "a".repeat(64),
+    acceptance: { status: "applied", rejected: [] },
+    episodeId: "garden-exchange",
+    progressProcessedAt: now.toISOString(),
+  });
+  const swap = fixture();
+  await swap.service.activeVenueSession();
+  swap.scene.submissions.push(structuredClone(f.scene.submissions.at(-1)!));
   const admitted = structuredClone(f.scene);
   const expected = f.scene.sceneRevision;
   f.setBusy(true);
@@ -212,13 +226,22 @@ try {
   f.setBusy(false);
   await f.service.activeVenueSession();
   assert.deepEqual(f.scene.activeIds, [], "Maya leaves without requiring another player message");
+  assert.equal(f.scene.conversationThrough, "garden-exchange");
   assert.equal(f.scene.lines.at(-1)!.presenceChange, true);
   assert.equal(f.scene.zoneId, "community", "the player remains in the garden");
   assert(f.scene.sceneRevision > expected, "a stale send cannot use its old audience revision");
   assert.deepEqual(admitted.activeIds, ["maya"]);
   assert.equal(admitted.continuity!.capturedAt, "2026-11-02T09:57:00.000Z");
   now = new Date("2026-11-02T11:57:00Z");
+  await swap.service.activeVenueSession();
+  assert.deepEqual(swap.scene.activeIds, ["jimmy"]);
+  assert.equal(
+    swap.scene.conversationThrough,
+    "garden-exchange",
+    "A different person taking the same spot starts a fresh conversation.",
+  );
   f.restart();
+  assert.equal(f.scene.conversationThrough, "garden-exchange", "A restart keeps the conversation boundary.");
   assert.equal(f.scene.lines.at(-1)!.presenceChange, true, "attendance notice survives saved-world decoding");
   await f.service.activeVenueSession();
   assert.deepEqual(f.scene.activeIds, ["jimmy"]);

@@ -239,13 +239,7 @@ function response(id: SceneCostCase, messages: any[]) {
       text: "I feel more at ease with Player after being listened to.",
       source: ["said", "self"],
     },
-    cup = {
-      id: "cup",
-      for: "room",
-      text: "A cup sits on the wooden bench.",
-      knownBy: [actor, "player"],
-      source: [{ segment: "seen", perceive: { kind: "seen", by: [actor, "player"] } }],
-    };
+    cup = { room: "Mara sets her cup on the wooden bench." };
   switch (id) {
     case "ordinary":
       return { segments: [{ kind: "dialogue", speakerId: actor, text: "I prefer ginger tea when it is hot." }] };
@@ -332,7 +326,7 @@ function response(id: SceneCostCase, messages: any[]) {
           : {}),
       };
     case "physical":
-      return { segments: [{ ...narration("Mara sets her cup on the wooden bench."), requires: ["cup"] }], keep: [cup] };
+      return { beats: [{ who: actor, parts: [cup] }] };
     case "movement-privacy":
       return {
         segments: [
@@ -353,11 +347,21 @@ function response(id: SceneCostCase, messages: any[]) {
       };
     case "combined":
       return {
-        segments: [
-          dialogue(actor, "Thank you for listening. I prefer hot ginger tea."),
-          { ...narration("Mara sets her cup on the wooden bench."), requires: ["cup"] },
+        beats: [
+          {
+            who: actor,
+            parts: [
+              {
+                words: "Thank you for listening. I prefer hot ginger tea.",
+                keep: [
+                  { ...disclosure, source: [{ segment: 1 }] },
+                  { ...stance, source: [{ segment: 1 }, "self"] },
+                ],
+              },
+              cup,
+            ],
+          },
         ],
-        keep: [disclosure, stance, cup],
       };
     default:
       return { segments: [said] };

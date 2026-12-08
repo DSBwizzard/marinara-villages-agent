@@ -4,10 +4,85 @@ export function sceneChatDraft(message: string, kind: "say" | "do" = "say") {
   return { message, composition: [{ kind, end: message.length }] };
 }
 
+export function crossingRows(prompt: string): [number, string, string | null, string, ...string[]][] {
+  const line = prompt.split("\n").find((row) => row.includes("Crossing choices [N,"));
+  return line ? JSON.parse(line.slice(line.indexOf("]: ", line.indexOf("Crossing choices [N,")) + 3)) : [];
+}
+export function fixtureCrossing(prompt: string, actor: string, to: string | null, trespass = false) {
+  const row = crossingRows(prompt).find(
+    ([, id, dest, label, ...conditions]) =>
+      id === actor && dest === to && label !== "return" && conditions.includes("trespass") === trespass,
+  );
+  if (!row) throw Error("Fixture attempted an unadvertised crossing for " + actor + " to " + to);
+  return row[0];
+}
+
+/** Translate the older fixture notation into the current reply format. Deliberately malformed fixtures stay raw. */
+export function flatFixtureReply(messages: { content: string }[], content: string) {
+  if (!messages.some((row) => row.content.includes('{"scene":['))) return content;
+  const raw = parseSceneObject(content) as Record<string, any> | null;
+  if (!raw || !Array.isArray(raw.beats) || Object.keys(raw).some((key) => !["beats", "memories"].includes(key)))
+    return content;
+  const prompt = messages.map((row) => row.content).join("\n");
+  const moves = crossingRows(prompt);
+  const scene: any[] = [];
+  const channels: Record<string, string> = { words: "speech", visible: "visible", private: "impression", room: "room" };
+  for (const beat of raw.beats) {
+    if (
+      !beat ||
+      !Array.isArray(beat.parts) ||
+      Object.keys(beat).some((key) => !["who", "parts", "cross", "to"].includes(key))
+    )
+      return content;
+    let who = beat.who;
+    const crossingActor = beat.cross === undefined ? undefined : moves.find(([id]) => id === beat.cross)?.[1];
+    const evidence: number[] = [];
+    for (const [index, part] of beat.parts.entries()) {
+      if (!part || typeof part !== "object") return content;
+      const channelsPresent = Object.keys(part).filter((key) => Object.hasOwn(channels, key));
+      if (!channelsPresent.length) return content;
+      const rest = Object.fromEntries(Object.entries(part).filter(([key]) => !Object.hasOwn(channels, key)));
+      for (const [k, field] of channelsPresent.entries()) {
+        const action = index === 0 && k === 0 && beat.cross !== undefined;
+        if (action && Object.hasOwn(rest, "choice")) return content;
+        const entry: any = {
+          kind: channels[field],
+          text: part[field],
+          ...(who !== undefined ? { who } : !action && crossingActor ? { who: crossingActor } : {}),
+          ...rest,
+          ...(action ? { choice: beat.cross } : {}),
+          ...(field === "words" && beat.to && rest.to === undefined ? { to: beat.to } : {}),
+        };
+        if (field === "room") evidence.push(scene.length + 1);
+        if (
+          entry.choice === "circumstance" &&
+          entry.terms?.situation &&
+          entry.terms.conditions?.some((c: any) => !c.id && c.restriction === "ordinary-use") &&
+          evidence.length
+        )
+          entry.evidence = [...evidence];
+        if (
+          field === "visible" &&
+          !entry.who &&
+          !entry.actors &&
+          entry.choice === undefined &&
+          prompt.includes('give surroundings view:"scene"')
+        )
+          entry.view ??= "scene";
+        scene.push(entry);
+        if (who && typeof who === "object") who = who.name;
+      }
+    }
+  }
+  return JSON.stringify({ scene, ...(raw.memories === undefined ? {} : { memories: raw.memories }) });
+}
+
 /** Retain the same proposals in packaged fixtures when the active prompt asks for tagged text. */
 export function sceneFixtureText(messages: { content: string }[], content: string) {
+  const flat = flatFixtureReply(messages, content);
+  if (flat !== content) return flat;
   const reminder = messages.at(-1)?.content ?? "";
-  const writer = messages.some((row) => row.content.includes('{"beats":[{"who"'));
+  const writer = messages.some((row) => row.content.includes('{"beats":[') || row.content.includes('{"scene":['));
   const typedSpeech = reminder.includes('{"words":"<audible words>"}');
   if (!writer && !typedSpeech && !reminder.includes("Put each lasting change on its own tag line.")) return content;
   const entrance = reminder.includes("Narration [scene]:");
@@ -55,8 +130,10 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
     const beats = raw.segments.map((line: any) => {
       const part: any = line.kind === "dialogue" ? { words: line.text } : { visible: line.text };
       if (line.kind === "crossing" || line.kind === "departure") {
-        part.choice = line.kind === "crossing" ? "move" : "depart";
-        if (line.to) part.terms = { to: line.to, ...(line.trespass && { trespass: true }) };
+        return {
+          cross: fixtureCrossing(reminder, line.who, line.kind === "departure" ? null : line.to, !!line.trespass),
+          parts: [part],
+        };
       } else if (line.kind === "narration" && !line.actors && reminder.includes('give surroundings view:"scene"')) {
         part.view = "scene";
       }
@@ -88,7 +165,30 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       beat.who ??= by ?? who;
       const part = beat.parts[0];
       if (beat.who) delete part.view;
-      if (type === "npc.introduce" && who === beat.who) {
+      if (type === "npc.admit") {
+        const { existingId, localKey, ...profile } = terms;
+        beat.who = existingId ?? profile;
+        delete part.view;
+        const actor = existingId ?? profile.name;
+        if (localKey && typeof actor === "string")
+          for (const related of beats) {
+            if (related.who === localKey) related.who = actor;
+            for (const entry of related.parts[0].keep ?? []) {
+              if (entry.owner === localKey) entry.owner = actor;
+              for (const key of ["for", "about"]) {
+                if (Array.isArray(entry[key]))
+                  entry[key] = entry[key].map((id: string) => (id === localKey ? actor : id));
+              }
+            }
+          }
+        continue;
+      }
+      if (type === "move" || type === "depart") {
+        beat.cross = fixtureCrossing(reminder, who, type === "move" ? terms.to : null, !!terms.trespass);
+        delete beat.who;
+        continue;
+      }
+      if (type === "npc.introduce" && (who === beat.who || terms.name === beat.who)) {
         part.choice = "introduce";
         continue;
       }
@@ -121,7 +221,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
       part.choice = raw.visit.option;
       if (raw.visit.escort) part.terms = { escort: true };
     }
-    return JSON.stringify({ beats });
+    return flatFixtureReply(messages, JSON.stringify({ beats }));
   }
   const spokenNotes = new Set();
   const groupAsides = typedSpeech && raw.segments.some((part: any) => part.presentation === "aside");

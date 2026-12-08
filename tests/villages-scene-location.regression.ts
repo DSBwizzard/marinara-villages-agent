@@ -220,7 +220,13 @@ for (const mode of ["greet", "chat", "leave"] as const) {
   assert.deepEqual(scenePromptPacket(prompt, "location").location.residents, []);
   assert(!prompt.includes(card.description), "an absent resident's profile cannot supply an invented response");
   assert.doesNotMatch(prompt, /HIDDEN ROOM NAME|HIDDEN OCCUPANT|HIDDEN ACTIVITY/);
-  assert.match(prompt, /quote a local passerby's one-off remark in observable narration/iu);
+  const example = prompt.split("\n").find((line) => line.startsWith('{"scene":'));
+  assert(example);
+  assert.deepEqual(
+    JSON.parse(example).scene.map(({ kind, who, view }: Record<string, unknown>) => ({ kind, who, view })),
+    [{ kind: "visible", who: undefined, view: "scene" }],
+    "With nobody present, the format example opens from the player's side without a speaker",
+  );
 }
 console.log(
   "Scene writing locations match captured/current positions across doorway contact, movement and reload without revealing unseen rooms or occupants (provider-free).",
@@ -277,13 +283,11 @@ console.log(
   const interaction = scenePromptPacket(prompt, "interaction").interaction;
   assert.equal(interaction.gmPrivateInput, undefined);
   assert.equal(interaction.inputWithheld, true);
-  assert.deepEqual(
-    interaction.groundedInput.map(({ for: holder, text }: { for: string; text: string }) => [holder, text]).sort(),
-    [
-      ["mari", witnessed],
-      ["player", witnessed],
-    ],
-  );
+  assert.equal(interaction.groundedInput.length, 1);
+  const [heard] = interaction.groundedInput;
+  assert.equal(heard.text, witnessed);
+  assert.deepEqual(heard.perceivedBy.map(([id]: [string, string[]]) => id).sort(), ["mari", "player"]);
+  assert.equal(new Set(heard.perceivedBy.flatMap(([, refs]: [string, string[]]) => refs)).size, 2);
   assert.equal(memoryHash(world.episodes), before, "Retrieval never rewrites saved evidence");
   const currentThought = "I quietly wonder whether the kettle still works.";
   const ranked: string[] = [];

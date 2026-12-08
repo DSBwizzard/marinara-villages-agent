@@ -67,7 +67,10 @@ await withBrowser({ close: server.stop }, async () => {
         return {
           ...(await complete(...args)),
           content: JSON.stringify({
-            beats: [{ who: "mara", parts: [{ words: mainText }, { words: asideText, aside: true }] }],
+            beats: [
+              { who: "mara", parts: [{ words: mainText }] },
+              { who: "mara", parts: [{ words: asideText, aside: true }] },
+            ],
           }),
         };
       }
