@@ -58,6 +58,7 @@ export type NarrationReadset = {
   strictSceneReply?: true;
   taggedSceneReply?: true;
   spontaneousOpening?: true;
+  villagerOpening?: true;
   normalizedSceneHeaders?: true | 2;
   orderedSceneBeats?: true | 2;
   actorBeatParts?: true;
@@ -66,6 +67,7 @@ export type NarrationReadset = {
   unattributedPlayback?: true;
   localNpcBeats?: true;
   lastingRoomBeats?: true;
+  plainRoomResults?: true;
   scenePlaceDiscovery?: true;
   retainVisibleActions?: true;
   witnessedSceneNarration?: true;

@@ -25,6 +25,19 @@ export function sceneAudienceMatches(state: VillageState, scene: VenueScene, rea
     departedIds: live.departedIds,
     sceneAttendance: live.attendance,
   };
+  if (readset.villagerOpening) {
+    const residents = new Set(state.villagers.map(({ characterId }) => characterId));
+    const local = sceneZoneOccupants(projected, venue, scene.zoneId!)
+      .map(({ characterId }) => characterId)
+      .filter((id) => residents.has(id))
+      .sort();
+    return (
+      memoryHash(local) === memoryHash(source.scene.activeIds.toSorted()) &&
+      !accessExits({ ...projected, continuity: undefined }, state, venue).some(
+        ({ actor }) => actor === "player" || local.includes(actor),
+      )
+    );
+  }
   const before = sceneAccessContext(source.scene).positions!,
     after = sceneAccessContext(projected).positions!;
   const visible = new Set([
