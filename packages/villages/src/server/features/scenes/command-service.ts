@@ -606,7 +606,7 @@ export function createSceneCommands({
       const names = party.moves
         .map((member) => state.participants.find((person) => person.characterId === member.actorId)?.name)
         .filter(Boolean);
-      const destinationName = zone.kind === "exterior" ? "Entrance" : zone.name;
+      const destinationName = zone.kind === "exterior" ? state.placeName : zone.name;
       state.lines.push({
         id: "arrival-" + memoryHash([state.id, operationId]).slice(0, 32),
         kind: "narration",

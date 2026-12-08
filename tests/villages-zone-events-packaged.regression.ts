@@ -604,6 +604,15 @@ try {
   ).session;
   assert.equal(trail.status, "active");
   assert.equal(trail.visitEventOpening, undefined);
+  assert(trail.lines.some((line: { content: string }) => line.content === "You arrive at Hiking Trail."));
+  const entrance = (
+    await request("/rooms/zone", {
+      sessionId: green.id,
+      zoneId: "exterior",
+      expectedSceneRevision: trail.sceneRevision,
+    })
+  ).session;
+  assert(entrance.lines.some((line: { content: string }) => line.content === "You arrive at The Old Greens."));
   assert.equal(completions, beforeEmpty, "An empty Old Greens visit and Zone crossing use zero GM calls");
   answer = {
     content: JSON.stringify({ scene: [{ kind: "visible", text: "Wind rustles the leaves." }] }),
@@ -613,7 +622,7 @@ try {
     await request("/rooms/turn", {
       sessionId: green.id,
       submissionId: "greens-first-send",
-      expectedSceneRevision: trail.sceneRevision,
+      expectedSceneRevision: entrance.sceneRevision,
       mode: "chat",
       ...sceneChatDraft("I stop by the wall.", "do"),
     })
