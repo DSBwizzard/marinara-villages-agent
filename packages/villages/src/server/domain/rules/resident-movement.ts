@@ -395,40 +395,14 @@ export function residentMovementOptions(
 
 /** Spoken follow choices use the captured local cast and the existing route options. */
 export function residentFollowingOptions(
-  venue: VillageVenue,
   scene: VenueScene,
   options: ReturnType<typeof residentMovementOptions>,
 ): Extract<SceneSpeechAction, { kind: "follow" }>[] {
-  const from = scene.zoneId;
-  if (!from) return [];
-  const adjacent = new Set(contactNeighbors(venue, from, scene));
-  return options.destinations.flatMap(({ characterId: actorId, zoneIds, trespassZoneIds }) => {
-    if (contactPosition(scene, actorId) !== from) return [];
-    const option = (agrees: boolean, to?: string, trespass?: true) => ({
-      kind: "follow" as const,
-      actorId,
-      agrees,
-      to,
-      trespass,
-      ...(agrees &&
-        to &&
-        zoneIds.includes(to) &&
-        options.playerTrespassZoneIds.includes(to) && { helpTrespass: true as const }),
-    });
-    return [
-      option(true),
-      option(false),
-      ...options.zones.flatMap(({ id }) =>
-        !adjacent.has(id)
-          ? []
-          : [
-              ...(zoneIds.includes(id) ? [option(true, id)] : []),
-              ...(trespassZoneIds.includes(id) ? [option(true, id, true)] : []),
-              option(false, id),
-            ],
-      ),
-    ];
-  });
+  return options.destinations
+    .filter(({ characterId }) => scene.zoneId && contactPosition(scene, characterId) === scene.zoneId)
+    .flatMap(({ characterId: actorId }) =>
+      [true, false].map((agrees) => ({ kind: "follow" as const, actorId, agrees })),
+    );
 }
 
 export type SceneCrossing = { actorId: string; from: string; to: string | null; trespass?: true; after?: number };
@@ -457,27 +431,7 @@ export function sceneCrossingOptions(
     if (from === playerZone && contactPath(state, venue, from, "exterior", actorId, scene, at))
       choices.push({ actorId, from, to: null });
   }
-  const returns: SceneCrossing[] = [];
-  const zones = venueZones(sceneLayoutVenue(venue, scene));
-  for (const [index, outward] of choices.entries()) {
-    const { actorId, from, to } = outward;
-    if (!to) continue;
-    if (groundedEntrance && to !== playerZone && !adjacent.includes(to)) continue;
-    // The actor vacates their original place. Live settlement still checks occupancy at both crossings.
-    const projected = {
-      ...scene,
-      accompanying: [
-        ...(scene.accompanying ?? []).filter((row) => row.characterId !== actorId),
-        { characterId: actorId, zoneId: to },
-      ],
-    };
-    const destination = zones.find((zone) => zone.id === from);
-    const back = { actorId, from: to, to: from, after: index + 1 };
-    if (contactPath(state, venue, to, from, actorId, projected, at, true)) returns.push(back);
-    else if (destination && actorTrespassReason(state, venue, destination, projected, actorId, to, at))
-      returns.push({ ...back, trespass: true });
-  }
-  return [...choices, ...returns];
+  return choices;
 }
 
 /** Validate all captured occupants, including passive witnesses and offscreen destinations. */

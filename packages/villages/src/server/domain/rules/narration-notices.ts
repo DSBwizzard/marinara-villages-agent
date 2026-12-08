@@ -86,7 +86,9 @@ export function narrationSceneNotices(
             ? "Ordinary use still restricted"
             : "Repair restriction lifted",
         }
-      : nativeNotices[receipt.kind];
+      : receipt.admission?.firstContact?.approach && receipt.admission.firstContact.spoken.length
+        ? { kind: "venue" as const, text: "Contact established. They heard your words after you approached." }
+        : nativeNotices[receipt.kind];
     if (!label || !receipt.witnesses.includes(player.id)) continue;
     const proof = episode.grounding.find(
       (source) => source.kind === "native" && source.committedReceiptId === receipt.id,

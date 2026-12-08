@@ -119,7 +119,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
               kind: "dialogue",
               speakerId: "mara",
               text: invited
-                ? "Yes, come with me to the workshop now."
+                ? "Yes, you can use the workshop now."
                 : calls === 1
                   ? "Tea sounds good."
                   : "It is a quiet way to spend the afternoon.",
@@ -135,7 +135,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
                     by: "mara",
                     venue: "mill",
                     zone: "workshop",
-                    decision: { outcome: "invite-now", visitor: "player", accompanies: true },
+                    decision: { outcome: "invite-now", visitor: "player" },
                     at: "said",
                     source: ["said"],
                   },
@@ -185,7 +185,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
         const permission = world.venues[0].access!.permissions.find((row) => row.zoneId === "workshop")!;
         assert.equal(permission.duration, "visit");
         assert.equal(permission.sceneId, "browser");
-        assert.equal(permission.accompaniedBy, "mara");
+        assert(!permission.accompaniedBy);
         const view = await host.app.inject({ method: "GET", url: "/api/villages" });
         assert.equal(view.statusCode, 200, view.body);
         const entry = view.json().sceneVenue.venue.zones.find((zone: any) => zone.id === "workshop").accessView;
@@ -193,7 +193,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
         assert.equal(
           host.scene().accompanying?.find((row) => row.characterId === "mara")?.zoneId,
           "common",
-          "previewing entry does not move the escort",
+          "previewing entry leaves the inviter in place",
         );
         const deny = async () => {
           const root = await host.documents.getById("villages", "villages-village");
@@ -234,7 +234,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
           url: "/api/villages/rooms/zone",
           payload: movePayload,
         });
-        if (scenario !== "invitation") {
+        if (scenario !== "invitation" && scenario !== "escort-ban") {
           assert.equal(moved.statusCode, 409, moved.body);
           assert.equal(host.scene().zoneId, "common");
           assert.equal(host.scene().accompanying?.find((row) => row.characterId === "mara")?.zoneId, "common");
@@ -244,9 +244,9 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
         }
         assert.equal(moved.statusCode, 200, moved.body);
         assert.equal(host.scene().zoneId, "workshop");
-        assert.equal(host.scene().accompanying?.find((row) => row.characterId === "mara")?.zoneId, "workshop");
+        assert.equal(host.scene().accompanying?.find((row) => row.characterId === "mara")?.zoneId, "common");
         assert.equal(calls, 1, "using an accepted native invitation makes no model call");
-        await deny();
+        if (scenario === "invitation") await deny();
         const movedAgain = await host.app.inject({
           method: "POST",
           url: "/api/villages/rooms/zone",
