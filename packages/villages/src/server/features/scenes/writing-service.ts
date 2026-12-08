@@ -43,7 +43,12 @@ import { findCardCharacter, introductoryVisitorStay, visitorLodging } from "../.
 import { renderPlayerBackgroundContext } from "../../domain/rules/player-background.js";
 import { narrationAccessPrompt } from "../../domain/rules/narration-access.js";
 import { narrationResidencePrompt } from "../../domain/rules/narration-residence.js";
-import { sceneWriterFormat, sceneWriterRules, quietSceneOpening } from "../../domain/rules/scene-writer-beats.js";
+import {
+  SCENE_PERSONAL_NOTE,
+  sceneWriterFormat,
+  sceneWriterRules,
+  quietSceneOpening,
+} from "../../domain/rules/scene-writer-beats.js";
 import { bedroomChoices } from "../../domain/rules/bedroom-knowledge.js";
 import { narrationPlacePrompt } from "../../domain/rules/narration-place.js";
 import { villageCurrentSetting } from "../../domain/rules/prompt-preset.js";
@@ -743,15 +748,15 @@ export function createSceneWriting({
         sceneWriterFormat({
           firstCrossing: crossings.length ? sceneSpeechActions.length + 1 : undefined,
           speaker: initialListeners.length > 0 || !!scene.visitorIntroduction,
-          personalNotes: !context.protections.length,
           performer: visibleSpeakers.length > 0 || !!scene.visitorIntroduction,
         }),
         npcIntroduction || Object.keys(npcSpeakerNames).length || context.npcCandidates.length
           ? "Supporting NPCs: Keep future plans and favors conversational. They may help now, follow locally, or remember a desire privately. They have no Agenda, bookings or relationship scores. Associations grant neither presence nor authority."
           : "",
-        scoredRelationships && !context.protections.length && !scene.visitorIntroduction ? SCENE_RELATIONSHIP_KEEP : "",
       ]),
       metadata: blocksFor([
+        !context.protections.length ? SCENE_PERSONAL_NOTE : "",
+        scoredRelationships && !context.protections.length && !scene.visitorIntroduction ? SCENE_RELATIONSHIP_KEEP : "",
         outingVenues.some((v) => v.capacity >= 2)
           ? "A trip between Villagers needs each traveler’s own choice for the same destination within the supplied group limit."
           : "",
