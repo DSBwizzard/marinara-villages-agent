@@ -204,7 +204,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
           reminder
             .split("\n")
             .find((line) => line.startsWith("Visit choices "))
-            ?.match(/: (\[.*\])\. Add terms/u)?.[1] ?? "[]",
+            ?.match(/: (\[.*\])\. Move/u)?.[1] ?? "[]",
         );
         const choice = choices.find(
           ([_, speaker, venue, zone]: any[]) => speaker === by && terms.venue === venue && terms.zone === zone,
