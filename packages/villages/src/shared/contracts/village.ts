@@ -162,6 +162,7 @@ export type ReturnCatchupView = {
   diagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   savedWork?: true;
   retryGeneration?: { instanceId: string; attempt: number };
+  savedApplication?: { instanceId: string; attempt: number; savedReply: string };
   retryPreparation?: { opportunityId: string };
 };
 

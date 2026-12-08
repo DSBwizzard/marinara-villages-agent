@@ -86,6 +86,8 @@ const privatePerspective = z.object({
   id: label.optional(),
   class: z.literal("perspective"),
   current: z.boolean().optional(),
+  about: z.array(id).max(8).optional(),
+  relationship: z.unknown().optional(),
   text: z.string(),
 });
 const savedPrivatePerspective = z.union([
@@ -686,6 +688,23 @@ function prepareResidentNarration(
   const provisional = effects
     .filter((effect) => receipts[effect.id])
     .map((effect) => ({ effect, sources: proofs[effect.id] }));
+  const privateMemoryFallbacks = new Map<string, () => ReturnType<typeof prepareContinuityKeep>>();
+  const omittedRelationships = new Set<string>();
+  function takePrivateMemoryFallback(id: string, error: unknown) {
+    const fallback = privateMemoryFallbacks.get(id);
+    if (!fallback) throw error;
+    privateMemoryFallbacks.delete(id);
+    const memory = fallback();
+    omittedRelationships.add(id);
+    return memory;
+  }
+  const dependencies = new Set([
+    ...value.requires,
+    ...[...value.keep, ...value.commands].flatMap((raw) => {
+      const header = z.object({ requires: z.array(label) }).safeParse(raw);
+      return header.success ? header.data.requires : [];
+    }),
+  ]);
   for (const [ordinal, raw] of value.keep.entries()) {
     let row = raw;
     if (relationship) {
@@ -706,6 +725,7 @@ function prepareResidentNarration(
     } else if (capture.historical && value.encounter) {
       row = recoverPrivatePerspective(raw, capture, lines, labels);
     }
+    const personal = capture.historical && value.encounter && savedPrivatePerspective.safeParse(raw).success;
     let header: ReturnType<typeof readNarrationEffectHeader>;
     try {
       header = readNarrationEffectHeader(row, "keep-" + ordinal);
@@ -713,14 +733,14 @@ function prepareResidentNarration(
       effects.push({ id: "keep-" + ordinal, requires: [], failure: String(error).slice(0, 2000) });
       continue;
     }
-    const effect: SceneEffectResult = { ...header };
-    try {
-      const proposal = readContinuityProposal(row, false, true);
+    const effect: SceneEffectResult = { ...header, independent: personal ? true : header.independent };
+    const prepare = (candidate: unknown) => {
+      const proposal = readContinuityProposal(candidate, false, true);
       memoryRequire(
         !reflector || (Array.isArray(proposal.for) && proposal.for.every((id) => id === reflector)),
         "private reflection may retain only its actual owner",
       );
-      const keep = prepareContinuityKeep(row, ordinal, state.continuity, admission, {
+      return prepareContinuityKeep(candidate, ordinal, state.continuity, admission, {
         seed: state.seed,
         episodeId,
         operationId: episodeId,
@@ -779,6 +799,25 @@ function prepareResidentNarration(
           );
         },
       });
+    };
+    if (
+      personal &&
+      !dependencies.has(header.id) &&
+      row !== raw &&
+      row &&
+      typeof row === "object" &&
+      "relationship" in row
+    ) {
+      const { relationship: _score, ...memory } = row;
+      privateMemoryFallbacks.set(header.id, () => prepare(memory));
+    }
+    try {
+      let keep: ReturnType<typeof prepareContinuityKeep>;
+      try {
+        keep = prepare(row);
+      } catch (error) {
+        keep = takePrivateMemoryFallback(header.id, error);
+      }
       effect.requires = [
         ...new Set([
           ...effect.requires,
@@ -809,7 +848,13 @@ function prepareResidentNarration(
       try {
         if (keep) {
           assertCurrentOfferDecision(state, keep.write, capture.context.at);
-          continuity = applyContinuityWrite(continuity, keep.write, keep.admission);
+          try {
+            continuity = applyContinuityWrite(continuity, keep.write, keep.admission);
+          } catch (error) {
+            const memory = takePrivateMemoryFallback(id, error);
+            continuity = applyContinuityWrite(continuity, memory.write, memory.admission);
+            prepared.set(id, memory);
+          }
         }
         const receipt = receipts[id];
         if (receipt && (receipt.outing || receipt.kind === "access") && receipt.witnesses.length) {
@@ -886,6 +931,13 @@ function prepareResidentNarration(
         ]),
       ];
     }
+  }
+  for (const id of omittedRelationships) {
+    if (selection.acceptedIds.includes(id))
+      selection.rejected.push({
+        id,
+        reason: "The private Memory was retained without an unsupported relationship change.",
+      });
   }
   const episode: AcceptedEpisode = {
     ...(selection.rejected.length ? { rejectedEffects: selection.rejected } : {}),

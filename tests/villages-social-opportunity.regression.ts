@@ -398,7 +398,10 @@ const retryCoordinator = createReturnCatchup({
   decidingAutomaticRetry: () => decidingRetry,
   settleScene: async () => settledScene,
   retryJob: async (...args: unknown[]) => {
-    assert.deepEqual(args, [retrySlot, 1, "retry-action", retryInstance]);
+    const [slot, attempt, action, instance, historyReview, savedReply] = args;
+    assert.deepEqual([slot, attempt, action, instance], [retrySlot, 1, "retry-action", retryInstance]);
+    assert.equal(historyReview, undefined);
+    assert.equal(savedReply, undefined);
     return new Promise<void>((resolve) => {
       releaseRetry = resolve;
     });

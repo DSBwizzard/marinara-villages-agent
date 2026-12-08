@@ -675,6 +675,14 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           returnCatchup: structuredClone(state.returnCatchup),
         },
         at = villageNow().toISOString();
+      let encounterOutcome:
+        | {
+            encounter: typeof proposal.encounter;
+            episodeId: string;
+            memoryVersionIds: string[];
+            skippedUpdates: number;
+          }
+        | undefined;
       if (proposal.mail) {
         const from = continuityActor(next, proposal.mail.senderId)!,
           to = continuityActor(next, "player")!;
@@ -755,6 +763,14 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           !accepted.held,
           "Resident activity held: " + accepted.rejected.map((row) => row.id + ": " + row.reason).join("; "),
         );
+        if (input.catchup && proposal.encounter && accepted.episode) {
+          encounterOutcome = {
+            encounter: structuredClone(proposal.encounter),
+            episodeId: accepted.episode.id,
+            memoryVersionIds: [...accepted.episode.continuityVersionIds],
+            skippedUpdates: accepted.rejected.length,
+          };
+        }
         next.continuity = target.continuity;
         if (input.context.perception) {
           const written = new Set(
@@ -851,7 +867,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         record.outcome =
           opportunity.kind === "relationship"
             ? { relationshipBlurbs: next.continuity.versions.length - state.continuity.versions.length }
-            : structuredClone(proposal);
+            : (encounterOutcome ?? structuredClone(proposal));
         record.status = "settled";
         advanceReturnEvidence(tracking.capture, next, matchingReturnEvidence(tracking.capture, state));
       }

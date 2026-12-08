@@ -1266,7 +1266,13 @@ await runCase("resident-narration/catchup-private-replay", () => {
     if (ungrounded === "performer") {
       invalid.encounter.lines = [...f.ordinary.encounter.lines, { ...action, actors: undefined }];
     } else invalid.keep[1].for = "player";
-    const result = acceptResidentNarration(invalidState, capture, invalid, responseDigest, later);
+    const result = acceptResidentNarration(
+      invalidState,
+      capture,
+      { ...invalid, requires: ["leo-perspective", "mara-perspective"] },
+      responseDigest,
+      later,
+    );
     assert(result.held, ungrounded + " must be bound to the captured opportunity");
     assert.deepEqual(invalidState.continuity, f.state.continuity);
     assert.deepEqual(invalidState.episodes, f.state.episodes);
@@ -1318,10 +1324,58 @@ await runCase("resident-narration/catchup-dialogue-perspectives", () => {
   };
   const saved = structuredClone(reply);
   const digest = memoryHash(reply);
+  const annotated = {
+    ...reply,
+    keep: [
+      { ...reply.keep[0], about: ["leo"], relationship: { warmth: "grows" } },
+      { ...reply.keep[1], source: ["unheard"] },
+    ],
+  };
+  const heldState = structuredClone(f.state);
+  for (const must of [["mara-memory"], ["leo-memory"]]) {
+    const required = { ...annotated, requires: must };
+    assert(acceptResidentNarration(heldState, capture, required, memoryHash(required), later).held);
+    assert.deepEqual(heldState.episodes, f.state.episodes);
+  }
+  for (const current of [false, true]) {
+    const f = fixture();
+    const withScore = {
+      ...reply,
+      keep: [{ ...reply.keep[0], about: ["leo"], current, relationship: { romance: "grows" } }],
+    };
+    const applied = acceptResidentNarration(f.state, capture, withScore, memoryHash(withScore), later);
+    assert(!applied.held && applied.episode);
+    assert.equal(applied.episode.continuityVersionIds.length, 1);
+    assert.equal(applied.rejected.length, current ? 0 : 1);
+    f.cold();
+    const stored = f.views("mara").find(({ version }) => version.id === applied.episode!.continuityVersionIds[0]);
+    assert(stored);
+    assert.equal(stored.version.romanticInterest, current ? 1 : undefined);
+  }
+  const witness = fixture();
+  const settled = acceptResidentNarration(witness.state, capture, annotated, memoryHash(annotated), later);
+  assert(!settled.held && settled.episode, JSON.stringify(settled.rejected));
+  assert.equal(settled.episode.segments.length, 2);
+  assert.equal(settled.episode.continuityVersionIds.length, 1);
+  assert.equal(settled.rejected.length, 2);
+  witness.cold();
+  const memory = witness.views("mara").find(({ version }) => version.id === settled.episode!.continuityVersionIds[0]);
+  assert(memory);
+  assert.equal(memory.version.text, reply.encounter.lines[1].text);
+  assert.equal(memory.version.romanticInterest, undefined);
+  for (const other of ["leo", "player"])
+    assert(!witness.views(other).some(({ version }) => version.id === memory.version.id));
+  assert(acceptResidentNarration(witness.state, capture, annotated, memoryHash(annotated), later).replayed);
   for (const fields of [{ for: ["player"] }, { for: ["mara", "leo"] }, { source: ["older-episode"] }]) {
     const invalid = { ...reply, keep: [{ ...reply.keep[0], ...fields }, reply.keep[1]] };
     const unchanged = structuredClone(f.state);
-    const result = acceptResidentNarration(unchanged, capture, invalid, memoryHash(invalid), later);
+    const result = acceptResidentNarration(
+      unchanged,
+      capture,
+      { ...invalid, requires: ["mara-memory"] },
+      memoryHash(invalid),
+      later,
+    );
     assert(result.held);
     assert.deepEqual(unchanged.continuity, f.state.continuity);
     assert.deepEqual(unchanged.episodes, f.state.episodes);

@@ -125,11 +125,13 @@ await withBrowser(browser, async () => {
           await fulfill(route, { status: 200, json: { batch } });
           return;
         }
-        if (path.endsWith("/background/catchup/retry") && batch?.retryGeneration) {
+        if (path.endsWith("/background/catchup/retry") && (batch?.savedApplication || batch?.retryGeneration)) {
+          const recovery = batch.savedApplication ?? batch.retryGeneration;
+          assert.equal(route.request().postDataJSON().savedReply, recovery.savedReply);
           const { batchId, actionId, instanceId, attempt } = route.request().postDataJSON();
           assert.equal(batchId, batch.id);
-          assert.equal(instanceId, batch.retryGeneration.instanceId);
-          assert.equal(attempt, batch.retryGeneration.attempt);
+          assert.equal(instanceId, recovery.instanceId);
+          assert.equal(attempt, recovery.attempt);
           assert.match(actionId, /^[a-zA-Z0-9-]+$/);
           batch = { id: batchId, status: "running", completed: 0, total: 1 };
           await fulfill(route, { status: 200, json: { batch } });
@@ -303,6 +305,21 @@ await withBrowser(browser, async () => {
     }
 
     batch = {
+      id: "purchased",
+      status: "failed",
+      completed: 0,
+      total: 1,
+      issue: "generation",
+      savedWork: true,
+      savedApplication: { instanceId: "local-instance", attempt: 1, savedReply: "a".repeat(64) },
+    };
+    await expect(chip).toHaveAccessibleName("Catch-up blocked", { timeout: 8000 });
+    if ((await chip.getAttribute("aria-expanded")) !== "true") await chip.click();
+    await expect(details).toContainText("Applying it uses no model credits.");
+    await details.getByRole("button", { name: "Use saved reply", exact: true }).click();
+    await expect(chip).toHaveAccessibleName("Catching up…");
+
+    batch = {
       id: "blocked-prep",
       status: "failed",
       completed: 1,
@@ -335,7 +352,7 @@ await withBrowser(browser, async () => {
     await expect(details).toContainText("Preparing next week’s Agendas");
     agenda = null;
     await expect(chip).toHaveCount(0, { timeout: 8000 });
-    assert.equal(retryWrites, 2);
+    assert.equal(retryWrites, 3);
     await page.close();
   }
 });
