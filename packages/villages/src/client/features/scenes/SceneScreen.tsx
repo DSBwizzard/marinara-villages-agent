@@ -347,6 +347,10 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           currentZoneLabel={sceneZoneLabel(
             sceneVenues.find((venue) => venue.id === room.placeId)?.zones?.find((zone) => zone.id === room.zoneId),
           )}
+          currentZoneDescription={
+            sceneVenues.find((venue) => venue.id === room.placeId)?.zones?.find((zone) => zone.id === room.zoneId)
+              ?.description
+          }
           busy={roomBusy || contactReviewBusy || room.operation?.status === "running"}
           error={
             roomError ||

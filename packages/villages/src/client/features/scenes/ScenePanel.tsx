@@ -220,6 +220,7 @@ export function RoomPanel({
   onMovementTarget,
   onTravel,
   currentZoneLabel,
+  currentZoneDescription,
 }: {
   room: SceneView;
   worldScope: string;
@@ -269,6 +270,7 @@ export function RoomPanel({
   onMovementTarget: (id: string, trespass?: boolean, companions?: string[]) => void;
   onTravel?: (choice: { venueId: string; companions: string[] } | { offerId: string }) => void;
   currentZoneLabel: string;
+  currentZoneDescription?: string;
 }) {
   const retrying = room.operation?.kind === "retry" && room.operation.status === "running";
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -1279,9 +1281,8 @@ export function RoomPanel({
               <p className={`${ELEMENT_TAG}-chat-vn-text`} data-empty="true">
                 {room.status === "opening"
                   ? `Opening the Scene in ${room.placeName}…`
-                  : activeParticipants.length === 0
-                    ? `You are alone in this Zone of ${room.placeName}.`
-                    : "…"}
+                  : currentZoneDescription ||
+                    (activeParticipants.length === 0 ? `You are alone in this Zone of ${room.placeName}.` : "")}
               </p>
             )}
             {step?.correction && !retrying && (

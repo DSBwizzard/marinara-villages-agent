@@ -14,8 +14,8 @@ import {
 import { recordSceneFollowup } from "../../domain/rules/activity-followup.js";
 import { WorkFailureError } from "../../domain/rules/work-failure.js";
 import { captureRoomObservation } from "../../domain/rules/zone-observation.js";
-import { findLocation, hasAssociatedNpc } from "../../domain/rules/places.js";
-import { randomInt, randomUUID } from "node:crypto";
+import { findLocation } from "../../domain/rules/places.js";
+import { randomUUID } from "node:crypto";
 import { VILLAGES_PACKAGE_ID } from "../../adapters/engine/runtime-host.js";
 import { SESSION_PREFIX, sessionSlot } from "../../adapters/storage/scene-slots.js";
 import { createSceneHistory } from "../../adapters/storage/scene-history.js";
@@ -69,14 +69,10 @@ import { usableSceneVisit } from "../../domain/rules/scene-visit-speech.js";
 import { sceneTravelOffers, sceneTurnNotices } from "../../domain/rules/scene-public.js";
 import { visibleSceneNotices } from "../../domain/rules/narration-notices.js";
 import { zoneEventScene } from "../../domain/rules/zone-events.js";
-import { environmentObservations } from "../../domain/rules/narrative-environment.js";
-
-const VISIT_ROLL_COOLDOWN = 5 * 60_000;
 
 export interface SceneCommandPorts {
   activityChanged?(): void;
   preparePlace: typeof import("../places/services.js").generatePlace;
-  rollVisitEvent?: () => "local" | "place" | "quiet";
   retry?: ReturnType<typeof import("./retry-service.js").createSceneRetry>;
   generate: typeof import("./writing.js").generate;
   processSavedExchange: typeof import("./progress.js").processSavedExchange;
@@ -142,10 +138,6 @@ export interface SceneCommandPorts {
 export function createSceneCommands({
   activityChanged,
   preparePlace,
-  rollVisitEvent = () => {
-    const roll = randomInt(9);
-    return roll === 0 ? "place" : roll < 3 ? "local" : "quiet";
-  },
   retry,
   generate,
   processSavedExchange,
@@ -534,9 +526,13 @@ export function createSceneCommands({
       }
       visitEvent =
         session.visitEvent === "waiting" && state.spontaneousEvents && !session.submissions.length
-          ? zone.kind === "exterior"
-            ? "waiting"
-            : "opening"
+          ? people.some(
+              ({ characterId }) =>
+                !party.moves.some(({ actorId }) => actorId === characterId) &&
+                state.villagers.some((resident) => resident.characterId === characterId),
+            )
+            ? "opening"
+            : "waiting"
           : undefined;
     });
     if (
@@ -1046,35 +1042,15 @@ export function createSceneCommands({
         .length > 4
     )
       throw conflict("Five residents occupy this Zone. Edit their agendas before starting a Scene.");
-    const authoredOpening = introduction || gathering || !!discovery || hasAssociatedNpc(village, placeId);
-    let visitEvent: VenueScene["visitEvent"];
-    if (!travel && !authoredOpening && village.spontaneousEvents) {
-      const entrance = zone.kind === "exterior";
-      const canMove = place.zones?.some((candidate) => candidate.kind !== "exterior");
-      const at = Date.parse(sceneAttendance.capturedAt);
-      let roll: ReturnType<typeof rollVisitEvent> | undefined;
-      await mutateVillageStateWithoutPlaces((state) => {
-        visitEvent = undefined;
-        if (state.seed !== village.seed || state.setupAt !== village.setupAt || !state.spontaneousEvents) return false;
-        const rolls = state.recentVisitRolls ?? {};
-        const cutoff = at - VISIT_ROLL_COOLDOWN;
-        if (Object.hasOwn(rolls, placeId) && rolls[placeId] > cutoff) return false;
-        state.recentVisitRolls = {
-          ...Object.fromEntries(Object.entries(rolls).filter(([, time]) => time > cutoff)),
-          [placeId]: at,
-        };
-        roll ??= rollVisitEvent();
-        if (
-          entrance &&
-          (roll === "place" ||
-            (roll === "local" &&
-              (participants.length ||
-                environmentObservations(state.narrative, sceneAttendance.capturedAt, placeId, zone.id).length)))
-        )
-          visitEvent = "place";
-        else if (roll === "local" && canMove) visitEvent = "waiting";
-      });
-    }
+    const authoredOpening = introduction || gathering;
+    const visitEvent =
+      !travel && !authoredOpening && village.spontaneousEvents
+        ? participants.some(({ characterId }) =>
+            village.villagers.some((resident) => resident.characterId === characterId),
+          )
+          ? "place"
+          : "waiting"
+        : undefined;
     const departing = travel?.outing ? departureWitnesses(village, travel.source, entryAt) : [];
     const session: VenueScene = {
       openingGatheringId: gathering ? village.opening!.id : undefined,
@@ -1219,6 +1195,7 @@ export function createSceneCommands({
     const controller = new AbortController();
     const signal = controller.signal;
     let coordinated = false;
+    let ownedOpening: VenueScene["operation"];
     let stage = "session read";
     const trace: GreetingTrace = (next, elapsedMs, detail = "") => {
       stage = next;
@@ -1234,10 +1211,16 @@ export function createSceneCommands({
       aborted,
       Promise.resolve().then(async () => {
         let admission = await readSession(id);
-        if (admission.visitorIntroduction && admission.status !== "opening") return admission;
+        if (
+          admission.status !== "opening" &&
+          !admission.submissions.some(
+            (turn) => turn.id === "greeting" && ["pending", "held"].includes(turn.acceptance.status),
+          )
+        )
+          return admission;
         const freshVisit =
           admission.status === "opening" && admission.visitEvent && admission.operation?.kind !== "greet";
-        if (admission.status === "opening" && admission.operation?.kind !== "greet")
+        if (!freshVisit && admission.status === "opening" && admission.operation?.kind !== "greet")
           assertTodayAgendas(await readVillageState(), villageNow());
         if (freshVisit) admission = await requireLiveVenueSession(id);
         assertCurrentSceneGeneration(admission);
@@ -1252,30 +1235,47 @@ export function createSceneCommands({
           writingInput,
           freshVisit ? admission.sceneRevision : undefined,
           retryOfAttemptId,
-          () => greetVenueOnce(id, venueOperationSignal() ?? signal, trace),
+          async () => {
+            if (freshVisit && !recovery && !retryOfAttemptId) {
+              const captured = await readSession(id);
+              assertVenueOwnership(captured);
+              ownedOpening = captured.operation;
+            }
+            return greetVenueOnce(id, venueOperationSignal() ?? signal, trace);
+          },
           { recovery },
         );
       }),
-    ]);
+    ])
+      .catch(async (error) => {
+        villagesLogger().warn(
+          "[villages] greeting %s failed at %s after %dms: %s",
+          id,
+          stage,
+          Math.round(performance.now() - started),
+          error instanceof Error ? error.message : String(error),
+        );
+        if (ownedOpening && !signal.aborted) {
+          const current = (await readSession(id)).operation;
+          if (
+            current?.token === ownedOpening.token &&
+            current.attemptId === ownedOpening.attemptId &&
+            !Object.keys(current.checkpointClaims ?? {}).length &&
+            Object.values(current.attempts).every(({ status }) => status === "complete" || status === "rejected")
+          )
+            return continueVenueWithoutGreetingInActivation(id, ownedOpening);
+        }
+        throw error;
+      })
+      .finally(() => {
+        signal.removeEventListener("abort", onAbort);
+        work.forgetGreeting(id);
+      });
     work.rememberGreeting(id, task, () => {
       controller.abort();
       if (coordinated) void cancelVenueOperation(id).catch(() => {});
     });
-    try {
-      return await task;
-    } catch (error) {
-      villagesLogger().warn(
-        "[villages] greeting %s failed at %s after %dms: %s",
-        id,
-        stage,
-        Math.round(performance.now() - started),
-        error instanceof Error ? error.message : String(error),
-      );
-      throw error;
-    } finally {
-      signal.removeEventListener("abort", onAbort);
-      work.forgetGreeting(id);
-    }
+    return task;
   }
   async function greetVenueOnce(id: string, signal: AbortSignal, trace: GreetingTrace): Promise<VenueScene> {
     let session = await requireLiveVenueSession(id);
@@ -1292,11 +1292,12 @@ export function createSceneCommands({
       !Object.keys(session.operation?.attempts ?? {}).length
     ) {
       const village = await readVillageStateWithoutPlaces();
-      const lastMove = session.navigationReceipts?.at(-1);
       if (
         !village.spontaneousEvents ||
-        (session.visitEvent === "opening" &&
-          (session.zoneId === "exterior" || (lastMove && lastMove.destinationZoneId !== session.zoneId)))
+        !village.villagers.some(
+          ({ characterId }) =>
+            session.activeIds.includes(characterId) && contactPosition(session, characterId) === session.zoneId,
+        )
       )
         return changeSession(id, (saved) => {
           saved.status = "active";
@@ -1318,8 +1319,15 @@ export function createSceneCommands({
   async function continueVenueWithoutGreeting(id: string): Promise<VenueScene> {
     return withSceneActivation(() => continueVenueWithoutGreetingInActivation(id));
   }
-  async function continueVenueWithoutGreetingInActivation(id: string): Promise<VenueScene> {
+  async function continueVenueWithoutGreetingInActivation(
+    id: string,
+    owned?: VenueScene["operation"],
+  ): Promise<VenueScene> {
     const before = await readSession(id);
+    if (owned && (before.operation?.token !== owned.token || before.operation?.attemptId !== owned.attemptId)) {
+      if (before.status === "active") return before;
+      throw conflict("The Scene opening changed before it could be skipped.");
+    }
     if (before.operation && before.operation.kind !== "greet" && before.operation.status !== "complete")
       throw conflict("Recover the current request before skipping the greeting.");
     const work = sceneWork();
