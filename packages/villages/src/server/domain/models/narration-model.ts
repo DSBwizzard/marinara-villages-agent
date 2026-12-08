@@ -49,6 +49,7 @@ export type NarrationReadset = {
   sceneFollowing?: true | 2;
   outingVenues?: string[];
   automaticTrespass?: true | 2;
+  localCompanyOnly?: true;
   sceneVisitOptions?: { actorId: string; venueId: string; zoneId: string; afterHours?: true }[];
   sceneSpeechActions?: SceneSpeechAction[];
   namedSpeechActions?: true;

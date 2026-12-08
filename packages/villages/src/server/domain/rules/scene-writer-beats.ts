@@ -644,7 +644,7 @@ function writerPart(
       !who ||
       !["words", "visible"].includes(kind) ||
       (terms &&
-        !(option.kind === "visit" && only(terms, ["escort"]) && terms.escort === true) &&
+        !(!readset.localCompanyOnly && option.kind === "visit" && only(terms, ["escort"]) && terms.escort === true) &&
         !(
           option.kind === "follow" &&
           option.agrees &&

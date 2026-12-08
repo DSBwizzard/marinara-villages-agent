@@ -125,7 +125,7 @@ try {
   assert((await world()).venues[0].access!.managerIds.includes("mara"));
   function workshopVisitChoice(prompt: string) {
     const entry = prompt.split("\n").find((line) => line.startsWith("Visit choices "));
-    const options = JSON.parse(entry!.match(/: (\[.*\])\. Add terms/u)![1]) as [number, string, string, string][];
+    const options = JSON.parse(entry!.match(/: (\[.*\])\. Move/u)![1]) as [number, string, string, string][];
     return options.find((row) => row[1] === "mara" && row[2] === "mill" && row[3] === "workshop")![0];
   }
   for (const who of [undefined, null, "", { id: "mara" }]) {
