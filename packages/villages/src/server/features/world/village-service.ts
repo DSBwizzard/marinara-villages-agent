@@ -206,7 +206,7 @@ export function createWorldCoordination({
     const current = await readVillageState();
     if (calendarReplay(current, now)) return buildVillageSnapshot(now);
     const plansPending = todayAgendasPending(current, now);
-    if (!plansPending) await settleResidentAttendance?.(now);
+    await settleResidentAttendance?.(now);
     // Founding owns its optional requests; ordinary pulses must not retry them.
     if (recorded.foundingPreparation && recorded.foundingPreparation.status !== "ready")
       return buildVillageSnapshot(now);

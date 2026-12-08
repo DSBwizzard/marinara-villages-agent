@@ -493,7 +493,8 @@ await runCase("weekly-agenda/return-refresh", async () => {
         },
       });
       assert.equal(refused.statusCode, 409);
-      assert.match(refused.body, /today’s Agendas/);
+      assert.equal(refused.json().code, "SCENE_STALE");
+      assert.deepEqual(requests, []);
       const enter = await host.app.inject({
         method: "POST",
         url: "/api/villages/background/presence",
