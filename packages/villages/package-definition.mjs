@@ -53,7 +53,13 @@ export const villagesDefinition = {
   serverImport: "src/server/entry/index.ts",
   serverEntry: true,
   clientImport: "src/client/entry/index.tsx",
-  entrypoints: { server: "server.mjs", client: "client.js" },
+  entrypoints: { agents: "agents.json", server: "server.mjs", client: "client.js" },
+  // Reserve the old ID so Engine cannot treat a saved Villages config as a custom agent.
+  agent: {
+    description,
+    libraryHidden: true,
+    runtimeDisabled: true,
+  },
   assetPaths: [
     ...letterFontAssets,
     "villages-icon.png",

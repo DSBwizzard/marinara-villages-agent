@@ -11,9 +11,17 @@ const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const root = await mkdtemp(join(tmpdir(), "villages-package-verifier-"));
 const packageRoot = join(root, "packages/villages");
 await mkdir(packageRoot, { recursive: true });
+const compatibilityAgent = {
+  id: "villages",
+  libraryHidden: true,
+  runtimeDisabled: true,
+  enabledByDefault: false,
+  execution: "feature",
+  defaultPromptTemplate: "",
+};
 const payloads = [...Object.values(definition.entrypoints), ...definition.assetPaths].map((name) => [
   name,
-  Buffer.from(`Synthetic fixture for ${name}`),
+  Buffer.from(name === "agents.json" ? JSON.stringify([compatibilityAgent]) : `Synthetic fixture for ${name}`),
 ]);
 const base = {
   schemaVersion: 2,
@@ -30,24 +38,43 @@ for (const [name, bytes] of payloads) {
   await mkdir(dirname(join(packageRoot, name)), { recursive: true });
   await writeFile(join(packageRoot, name), bytes);
 }
-async function fixture(changeManifest = () => {}, changeArchive = () => {}) {
+async function fixture(changeManifest = () => {}, changeArchive = () => {}, agents = compatibilityAgent) {
   const manifest = structuredClone(base);
+  const agentsPath = definition.entrypoints.agents;
+  const agentsBytes = Buffer.from(JSON.stringify([agents]));
+  Object.assign(
+    manifest.files.find((file) => file.path === agentsPath),
+    {
+      bytes: agentsBytes.length,
+      sha256: hash(agentsBytes),
+    },
+  );
+  await writeFile(join(packageRoot, agentsPath), agentsBytes);
   changeManifest(manifest);
   const bytes = Buffer.from(JSON.stringify(manifest));
   await writeFile(join(packageRoot, "manifest.json"), bytes);
   const zip = new AdmZip();
   zip.addFile("manifest.json", bytes);
-  for (const [name, data] of payloads) zip.addFile(name, data);
+  for (const [name, data] of payloads) zip.addFile(name, name === agentsPath ? agentsBytes : data);
   changeArchive(zip);
   const archive = join(root, "fixture.zip");
   await writeFile(archive, zip.toBuffer());
   return () => verifyPackage(root, archive);
 }
 try {
-  assert.equal(Object.hasOwn(definition.entrypoints, "agents"), false, "Villages must register no chat agent");
   assert.deepEqual(definition.contributions.slots, ["home-browser-tab"]);
   const valid = await fixture();
   assert.equal((await valid()).files, payloads.length);
+  for (const invalidAgent of [
+    { libraryHidden: false },
+    { runtimeDisabled: false },
+    { modeAllowlist: ["conversation", "roleplay", "game"] },
+  ]) {
+    await assert.rejects(
+      await fixture(undefined, undefined, { ...compatibilityAgent, ...invalidAgent }),
+      /hidden, disabled compatibility agent/,
+    );
+  }
   const reordered = await fixture((m) => {
     m.capabilityApi = Object.fromEntries(Object.entries(m.capabilityApi).reverse());
     m.entrypoints = Object.fromEntries(Object.entries(m.entrypoints).reverse());
@@ -59,7 +86,6 @@ try {
   await assert.rejects(await fixture((m) => (m.id = "other")), /identity/);
   await assert.rejects(await fixture((m) => (m.version = "0.0.1")), /identity/);
   await assert.rejects(await fixture((m) => (m.entrypoints = {})), /contract/);
-  await assert.rejects(await fixture((m) => (m.entrypoints.agents = "agents.json")), /contract/);
   await assert.rejects(await fixture((m) => (m.entrypoints.server = "client.js")), /contract/);
   await assert.rejects(await fixture((m) => (m.engine.min = "0.0.1")), /contract/);
   await assert.rejects(await fixture((m) => m.permissions.push("undeclared")), /Permissions/);

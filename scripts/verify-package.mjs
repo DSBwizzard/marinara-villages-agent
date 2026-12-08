@@ -100,6 +100,20 @@ export async function verifyPackage(root, archivePath) {
     throw new Error("Package inventory differs from the authoritative definition");
   if (members.size !== expected.size || [...members.values()].some((entry) => !expected.has(entry.path)))
     throw new Error("Archive contains undeclared members");
+  const agents = JSON.parse(members.get(manifest.entrypoints.agents.toLowerCase()).bytes);
+  if (
+    !Array.isArray(agents) ||
+    agents.length !== 1 ||
+    agents[0]?.id !== manifest.id ||
+    agents[0].libraryHidden !== true ||
+    agents[0].runtimeDisabled !== true ||
+    agents[0].enabledByDefault !== false ||
+    agents[0].execution !== "feature" ||
+    Object.hasOwn(agents[0], "modeAllowlist") ||
+    Object.hasOwn(agents[0], "defaultTools") ||
+    agents[0].defaultPromptTemplate !== ""
+  )
+    throw new Error("Villages must only declare a hidden, disabled compatibility agent");
   return { version: manifest.version, sha256: hash(archive), files: manifest.files.length };
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

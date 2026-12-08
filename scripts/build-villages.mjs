@@ -70,6 +70,20 @@ try {
   ) {
     throw new Error("Private Engine Decisions implementations cannot be bundled.");
   }
+  const agents = [
+    {
+      id: feature.id,
+      name: feature.name,
+      author: "Pasta Devs",
+      phase: "pre_generation",
+      enabledByDefault: false,
+      category: "misc",
+      defaultPromptTemplate: "",
+      execution: "feature",
+      ...feature.agent,
+    },
+  ];
+  await writeFile(join(packageRoot, feature.entrypoints.agents), `${JSON.stringify(agents, null, 2)}\n`);
   const payloads = await Promise.all(
     [...Object.values(feature.entrypoints), ...(feature.assetPaths ?? [])].map(async (path) => {
       if (
@@ -109,7 +123,7 @@ try {
   };
   const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
   await writeFile(join(packageRoot, "manifest.json"), manifestBytes);
-  await writeEnglishPackageLocale(packageRoot, manifest, []);
+  await writeEnglishPackageLocale(packageRoot, manifest, agents);
   await mkdir(join(root, "artifacts"), { recursive: true });
   const archive = createDeterministicZip([{ name: "manifest.json", data: manifestBytes }, ...payloads]);
   const archivePath = join(root, "artifacts", `villages-${feature.version}.zip`);
