@@ -149,14 +149,13 @@ try {
           {
             visible: "She holds the door.\n\nShe beckons you through.",
             choice: String(workshopVisitChoice(prompt)),
-            terms: { escort: true },
           },
         ],
       },
     ];
   });
   const access = (await world()).venues[0].access!.permissions;
-  assert(access.some((p) => p.visitorId === "player" && p.zoneId === "workshop" && p.accompaniedBy === "mara"));
+  assert(access.some((p) => p.visitorId === "player" && p.zoneId === "workshop" && !p.accompaniedBy));
   assert(invite.episode!.segments.some((s) => s.kind === "narration" && s.performedBy === "mara"));
   assert.equal(invite.episode!.commandReceipts.filter((r) => r.kind === "access").length, 1);
   assert.deepEqual(liveSteps(), ["She holds the door.", "She beckons you through."]);
@@ -191,10 +190,7 @@ try {
   assert(!witnessed?.segments.some((s) => s.text.includes("wistful")));
   assert(plain.episode!.segments.some((s) => s.narratorOnly && s.content.includes("wistful")));
   assert(!granted.prompt.includes("There is something wistful about the sound."));
-  const requiresHelp =
-    '"agree to cross to Workshop with the player when the player moves","player needs entry permission"';
-  assert(invite.prompt.includes(requiresHelp));
-  assert(!granted.prompt.includes(requiresHelp), "An active escorted visit makes this doorway lawful for the player.");
+  assert(!invite.prompt.includes("agree to cross to Workshop with the player when the player moves"));
   assert(granted.prompt.includes("Tea?"));
   const motive = "She wants to hear the old mill bell ring again.";
   const suspicion = "Her smile seems rehearsed.";
