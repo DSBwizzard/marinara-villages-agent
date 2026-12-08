@@ -21,6 +21,7 @@ export function SceneMoveWithForm({
   const ready = !disabled && zones.some(({ id }) => id === zoneId) && !!message.trim();
   return (
     <form
+      autoComplete="off"
       className="villages-scene-move-with"
       role="dialog"
       aria-label={"Move with " + name}
@@ -35,6 +36,7 @@ export function SceneMoveWithForm({
       <label>
         Destination
         <select
+          autoComplete="off"
           ref={destination}
           value={zoneId}
           onChange={(event) => setZoneId(event.target.value)}
@@ -51,6 +53,7 @@ export function SceneMoveWithForm({
       <label>
         What do you say?
         <textarea
+          autoComplete="off"
           value={message}
           onChange={(event) => setMessage(event.target.value)}
           maxLength={4000}

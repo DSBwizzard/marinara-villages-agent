@@ -234,9 +234,9 @@ function authority(
     facts && scene.status === "active" && scene.zoneId ? outingPresence(facts as VillageState, travelAt) : undefined;
   const rejected = replyTurn?.acceptance.rejected ?? [];
   const presentVenue = facts && findLocation(facts, scene.placeId);
-  const localTravelAt = new ZonedDate(travelAt.toISOString(), facts?.timeZone || "UTC");
+  const localTravelAt = new ZonedDate(travelAt, facts?.timeZone || "UTC");
   const moveWithDestinations =
-    scene.status === "active" && facts && presentVenue
+    scene.status === "active" && facts && presentVenue && Number.isFinite(localTravelAt.getTime())
       ? scene.activeIds.flatMap((actorId) => {
           const zoneIds = (presentVenue.zones ?? []).flatMap((zone) =>
             zone.seen &&
