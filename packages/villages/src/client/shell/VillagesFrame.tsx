@@ -31,11 +31,22 @@ export function VillagesFrame({ controller, children, mapVisible = false }: Fram
           returnCheck={controller.returnCheck}
           pendingOnSnapshot={controller.snapshot?.todayAgendasPending === true}
           onSettled={controller.loadSnapshot}
+          mobile={controller.mobile}
+          compactMap={
+            controller.mobile &&
+            controller.screen === "home" &&
+            controller.exploreSheet?.tab !== "places" &&
+            !controller.mailboxOpen
+          }
+          venue={controller.screen === "venue" && !controller.mailboxOpen}
           destination={JSON.stringify([
             controller.screen,
             controller.menuPage,
             controller.mailboxOpen,
             controller.sceneRestoration.status,
+            controller.exploreSheet?.tab,
+            controller.venueId,
+            controller.venueSection,
           ])}
         >
           <LoreActivity
