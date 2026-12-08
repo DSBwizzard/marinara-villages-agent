@@ -49,6 +49,7 @@ export function ScenePlanning({
       focusHeaderOnMobile
     >
       <form
+        autoComplete="off"
         onSubmit={(event) => {
           event.preventDefault();
           if (!place || !resident || disabled) return;
@@ -120,7 +121,7 @@ export function ScenePlanning({
               </label>
               <label>
                 Activity
-                <input name="activity" maxLength={240} required />
+                <input autoComplete="off" name="activity" maxLength={240} required />
               </label>
               <label>
                 Place
@@ -135,6 +136,7 @@ export function ScenePlanning({
               <label>
                 Village date
                 <input
+                  autoComplete="off"
                   type="date"
                   value={date}
                   min={options.today}
@@ -144,11 +146,11 @@ export function ScenePlanning({
               </label>
               <label>
                 From
-                <input type="time" name="start" required />
+                <input autoComplete="off" type="time" name="start" required />
               </label>
               <label>
                 Until
-                <input type="time" name="end" required />
+                <input autoComplete="off" type="time" name="end" required />
               </label>
               <button type="button" aria-expanded={showWeek} onClick={() => setShowWeek(!showWeek)}>
                 Known Agenda
