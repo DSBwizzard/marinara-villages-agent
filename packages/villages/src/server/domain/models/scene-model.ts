@@ -53,6 +53,7 @@ export type VenueSubmission = {
   targetId: string;
   rememberFor?: string;
   plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
+  moveWithZoneId?: string;
   sayLength?: number;
   composition?: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
   at: string;
@@ -158,6 +159,7 @@ export type VenueScene = {
     instruction: string;
     trespassReactionId?: string;
     plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
+    moveWith?: { actorId: string; zoneId: string };
     contactKind?: "call" | "knock";
     localIds: string[];
     remoteIds: string[];

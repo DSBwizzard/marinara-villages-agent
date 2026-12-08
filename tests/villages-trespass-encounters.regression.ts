@@ -1114,21 +1114,25 @@ for (const scenario of ["ordinary", "staying", "escorted"]) {
         });
       }
     },
-    configureScene(scene) {
+    configureScene(scene, world) {
       scene.zoneId = "exterior";
       scene.area = "outside";
       scene.accompanying = [{ characterId: "mara", zoneId: "exterior" }];
+      scene.movementAgreements = [
+        {
+          actorId: "mara",
+          incarnation: world.villagers[0].incarnation!,
+          from: "exterior",
+          zoneId: "exterior",
+          following: true,
+        },
+      ];
     },
   });
   let calls = 0;
   host.model.chatComplete = async (messages) => {
     calls++;
-    const menu = messages.at(-1)!.content.match(/^Company choices [^:]+: (\[.*\])\. Attach/mu);
-    assert(menu);
-    const choice = JSON.parse(menu[1]).find(
-      ([, actor, decision]: [number, string, string]) => actor === "mara" && decision === "follow locally",
-    );
-    assert(choice);
+    assert.doesNotMatch(messages.at(-1)!.content, /Company choices/u);
     return {
       content: JSON.stringify({
         scene: [
@@ -1136,7 +1140,6 @@ for (const scenario of ["ordinary", "staying", "escorted"]) {
             kind: "speech",
             who: "mara",
             text: "I'll come with you.",
-            choice: choice[0],
           },
         ],
       }),

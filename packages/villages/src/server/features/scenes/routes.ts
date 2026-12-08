@@ -397,7 +397,19 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
           plan.data.time.endMinute - plan.data.time.startMinute > 180)
       )
         throw badRequest("Choose a resident, activity, place and an interval of up to three hours.");
-      if (mode === "chat" && composition === undefined && sayLength === undefined)
+      const moveWithZoneId =
+        request.body?.moveWithZoneId === undefined ? undefined : readPlaceId(request.body.moveWithZoneId);
+      if (
+        moveWithZoneId &&
+        (mode !== "chat" ||
+          plan ||
+          composition !== undefined ||
+          sayLength !== undefined ||
+          !request.body?.targetId ||
+          typeof request.body.targetId !== "string")
+      )
+        throw badRequest("Choose one character and a destination for your invitation.");
+      if (mode === "chat" && !moveWithZoneId && composition === undefined && sayLength === undefined)
         throw badRequest("Choose Say or Do before sending.");
       if (sayLength !== undefined && (mode !== "chat" || !validSceneSayLength(message, sayLength)))
         throw badRequest("The Scene draft has an invalid Say or Do section.");
@@ -412,6 +424,7 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
         mode,
         targetId: typeof request.body?.targetId === "string" ? request.body.targetId : "",
         ...(plan?.success && { plan: plan.data }),
+        ...(moveWithZoneId && { moveWithZoneId }),
         ...(typeof sayLength === "number" ? { sayLength } : {}),
         ...(Array.isArray(composition) ? { composition: composition.map(({ kind, end }) => ({ kind, end })) } : {}),
         ...(mode === "contact"

@@ -280,6 +280,20 @@ ${tag}[data-scene-keyboard] .${tag}-room-screen[data-mobile="true"] .${tag}-chat
 .${tag}-room-actions-menu button:nth-child(7) { animation-delay:120ms; }
 .${tag}-room-actions-menu button:nth-child(8) { animation-delay:140ms; }
 @keyframes villages-scene-action-in { from { opacity:0; transform:translateX(-12px); } to { opacity:1; transform:translateX(0); } }
+.villages-scene-portrait-trigger { position:absolute; inset:0; z-index:2; border:0; padding:0; background:transparent; cursor:pointer; pointer-events:auto; }
+.villages-scene-portrait-trigger:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; border-radius:.75rem; }
+.villages-scene-portrait-actions { position:absolute; top:38%; left:82%; z-index:4; pointer-events:auto; color:var(--popover-foreground); text-shadow:none; font-size:1rem; }
+.villages-scene-portrait-actions[data-left="true"] { left:auto; right:82%; }
+.villages-scene-portrait-move { display:grid; place-items:center; width:44px; height:44px; padding:.6rem; background:var(--popover); border:1px solid var(--border); border-radius:.75rem; box-shadow:0 .15rem .4rem #0002; }
+.villages-scene-portrait-move svg, .villages-scene-move-with h3 svg { width:20px; height:20px; }
+.villages-scene-portrait-actions[data-form="true"] { top:24%; }
+.villages-scene-move-with { width:min(25rem,40vw); display:grid; gap:.75rem; padding:1rem; border:1px solid var(--border); border-radius:.85rem; background:var(--popover); box-shadow:0 .4rem 1.2rem #0005; }
+.villages-scene-move-with h3 { margin:0; display:flex; align-items:center; gap:.5rem; }
+.villages-scene-move-with label { display:grid; gap:.3rem; text-align:left; }
+.villages-scene-move-with textarea { min-height:4.5rem; resize:vertical; }
+.villages-scene-move-with footer { display:flex; justify-content:flex-end; gap:.5rem; }
+.${tag}-room-screen[data-mobile="true"] .villages-scene-portrait-actions[data-form="true"] { position:fixed; z-index:15; inset:auto .75rem calc(12rem + env(safe-area-inset-bottom)) .75rem; }
+.${tag}-room-screen[data-mobile="true"] .villages-scene-move-with { width:100%; box-sizing:border-box; }
 @media(prefers-reduced-motion:reduce) {
   .${tag}-room-screen .${tag}-room-actions-menu button { animation:none; }
   .${tag}-room-screen .${tag}-chat-cast-person { transition:none!important; }

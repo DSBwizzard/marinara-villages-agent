@@ -641,6 +641,7 @@ type RoomParticipant = {
   /** What they were doing at that hour, in this village's terms, or `""`. */
   doing: string;
 };
+export type SceneMoveWith = { actorId: string; zoneId: string };
 export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailureMetadata & {
   freshReply?: true;
   acceptance?: "pending" | "held" | "applied" | "abandoned";
@@ -654,6 +655,7 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
   submittedMessage?: string;
   submittedRememberFor?: string;
   submittedPlan?: import("./agenda.js").ScenePlan;
+  submittedMoveWith?: SceneMoveWith;
   submittedSayLength?: number;
   submittedComposition?: ScenePartEnd[];
   id: string;
@@ -673,6 +675,7 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
     targetId?: string;
     rememberFor?: string;
     plan?: import("./agenda.js").ScenePlan;
+    moveWithZoneId?: string;
     sayLength?: number;
     composition?: ScenePartEnd[];
     contact?: { kind?: string; boundaryZoneId?: string };
@@ -711,6 +714,7 @@ export type SceneView = {
   /** Latest player-visible arrival; earlier dialogue remains in History. */
   zoneArrivalId?: string;
   trespassReactionId?: string;
+  moveWithDestinations?: { actorId: string; zoneIds: string[] }[];
   movementCompanions?: { id: string; name: string; zoneId: string; trespass?: true }[];
   outingVenues?: {
     id: string;

@@ -53,12 +53,11 @@ import { bedroomChoices } from "../../domain/rules/bedroom-knowledge.js";
 import { narrationPlacePrompt } from "../../domain/rules/narration-place.js";
 import { villageCurrentSetting } from "../../domain/rules/prompt-preset.js";
 import {
-  residentFollowingOptions,
+  sceneMoveWithPlan,
   residentMovementOptions,
   sceneCrossingOptions,
 } from "../../domain/rules/resident-movement.js";
 import { sceneReplyIssues } from "../../../shared/contracts/scene-failure-diagnostic.js";
-import { sceneCompany } from "../../domain/rules/scene-delta.js";
 import { responseDiagnostics } from "../../domain/rules/response-diagnostics.js";
 import { sceneContinuityView, sceneLocationContext } from "../../domain/rules/scene-continuity.js";
 import { sceneLayoutVenue } from "../../domain/rules/scene-layout.js";
@@ -262,6 +261,7 @@ export function createSceneWriting({
       !scene.visitorIntroduction &&
       ((mode !== "chat" && !spontaneousOpening) || !!scene.contactGeneration?.instruction);
     const tagged = !scene.visitorIntroduction;
+    const moveWith = scene.contactGeneration?.moveWith;
     const decisionBeats = tagged && !spontaneousOpening;
     const leadSpeakerId = rememberFor ?? scene.contactGeneration?.leadSpeakerId;
     const groundedEntrance =
@@ -280,8 +280,9 @@ export function createSceneWriting({
       hearsPlayerSpeech(scene, id, contactPosition(scene, id), playerZoneId, neighbors),
     );
     let spoken = 0;
-    const submission =
-      inputComposition === undefined
+    const submission = moveWith
+      ? [{ kind: "spoken" as const, text: input, source: { spoken: 1 } }]
+      : inputComposition === undefined
         ? undefined
         : sceneDraftParts(input, inputComposition).flatMap<{
             kind: "spoken" | "private" | "attempt";
@@ -299,7 +300,8 @@ export function createSceneWriting({
           });
     // Keep the original input in the evidence readset. Only the writer's view can select context.
     const writerInput = submission?.map((part) => part.text).join("\n") ?? input;
-    const classifyProposals = tagged && mode === "chat" && !rememberFor && !scene.contactGeneration?.trespassReactionId;
+    const classifyProposals =
+      tagged && mode === "chat" && !moveWith && !rememberFor && !scene.contactGeneration?.trespassReactionId;
     const buildContext = (recall?: import("../../domain/rules/recall-priority.js").RecallPriority) =>
       narrationContinuityContext(
         authority,
@@ -409,7 +411,7 @@ export function createSceneWriting({
             scene.contactGeneration?.doorwayVoiceIds?.some((id) => contactPosition(scene, id) === zone.id)),
       )
       .map((zone) => zone.id);
-    const residentMovesInReply = mode === "chat";
+    const residentMovesInReply = mode === "chat" && !moveWith;
     const offerSpeechActions = tagged && residentMovesInReply && !context.codeRequestedMemory;
     const requestTime = new ZonedDate(calendar.instant, calendar.timeZone);
     const visitOptions = offerSpeechActions
@@ -432,41 +434,17 @@ export function createSceneWriting({
         ? `${zone.name} (${id})`
         : zone.name;
     };
-    const capturedCompany = sceneCompany(scene, []);
-    const currentCompany = capturedCompany.movementAgreements.filter(
-      (row) =>
-        selectedIds.includes(row.actorId) &&
-        context.actors.some((actor) => actor.id === row.actorId && actor.incarnation === row.incarnation),
-    );
-    const currentRefusals = (capturedCompany.companyRefusals ?? [])
-      .filter(
-        (row) =>
-          selectedIds.includes(row.actorId) &&
-          context.actors.some((actor) => actor.id === row.actorId && actor.incarnation === row.incarnation),
-      )
-      .map(({ actorId, refusedAt }) => ({
-        actor: actorId,
-        zones: Object.keys(refusedAt).map((id) => companyZoneName(id)),
-      }));
-    const followingOptions = offerSpeechActions
-      ? residentFollowingOptions(scene, movementOptions).filter(
-          (option) => option.agrees !== currentCompany.some((agreement) => agreement.actorId === option.actorId),
-        )
-      : [];
-    const sceneSpeechActions: SceneSpeechAction[] = offerSpeechActions
-      ? [
-          ...visitOptions.map(({ actorId, option }) => ({ kind: "visit" as const, actorId, option })),
-          ...followingOptions,
-        ]
-      : [];
-    const numbered = sceneSpeechActions.flatMap((option, index) =>
-      option.kind === "follow" ? [{ ...option, number: index + 1 }] : [],
-    );
-    const followingMenu = numbered.map(({ number, actorId, agrees }) => [
-      number,
-      actorId,
-      agrees ? "follow locally" : "stop following",
-    ]);
+    const liveVenue = findLocation(authority, scene.placeId);
+    if (
+      moveWith &&
+      (!selectedIds.includes(moveWith.actorId) ||
+        !liveVenue ||
+        !sceneMoveWithPlan(authority, liveVenue, scene, moveWith, requestTime))
+    )
+      throw conflict("That character or destination is unavailable. Open Move With again.");
+    const sceneSpeechActions: SceneSpeechAction[] = moveWith
+      ? [{ kind: "follow", actorId: moveWith.actorId, agrees: true, to: moveWith.zoneId }]
+      : visitOptions.map(({ actorId, option }) => ({ kind: "visit", actorId, option }));
     const positions = !nativeCommands && !context.memoryChange;
     const requestedMemory = context.requestedMemory;
     const memoryResident = JSON.stringify(requestedMemory?.recipientId ?? "resident-id");
@@ -610,7 +588,7 @@ export function createSceneWriting({
           performer: visibleSpeakers.length > 0 || !!scene.visitorIntroduction,
         }),
         npcIntroduction || Object.keys(npcSpeakerNames).length || context.npcCandidates.length
-          ? "Supporting NPCs: Keep future plans and favors conversational. They may help now, follow locally, or remember a desire privately. They have no Agenda, bookings or relationship scores. Associations grant neither presence nor authority."
+          ? "Supporting NPCs: Keep future plans and favors conversational. They may help now or remember a desire privately. They have no Agenda, bookings or relationship scores. Associations grant neither presence nor authority."
           : "",
       ]),
       metadata: blocksFor([
@@ -898,31 +876,6 @@ export function createSceneWriting({
         ? "Finish the departure and end before arrival. "
         : `Keep the player in ${JSON.stringify("name" in playerZone ? playerZone.name : playerZone.id)} until they use Move or Visit. Residents can move separately. `) +
       attendanceDirection +
-      (currentRefusals.length
-        ? "Declined Zones for company with the player: " +
-          JSON.stringify(currentRefusals) +
-          ". Follow keeps these boundaries.\n"
-        : "") +
-      (currentCompany.length
-        ? "Company already agreed with the player: " +
-          JSON.stringify(
-            currentCompany.map((row) => ({
-              actor: row.actorId,
-              scope:
-                row.outingVenue === "*"
-                  ? "multi-stop outing"
-                  : row.outingVenue
-                    ? { venue: village.venues.find((place) => place.id === row.outingVenue)?.name ?? row.outingVenue }
-                    : row.following
-                      ? "within this Venue"
-                      : {
-                          crossingTo: companyZoneName(row.zoneId),
-                        },
-              ...(row.trespass && { trespass: true }),
-            })),
-          ) +
-          ". Continue from this agreement. Use ordinary narration or speech unless the decision changes. Other people know only what they witnessed.\n"
-        : "") +
       (location.residents.some((resident) => resident.arrivedWithPlayerFrom)
         ? "A resident with arrivedWithPlayerFrom has already made that crossing with the player. Continue from their shared arrival. Other residents know only what they witnessed.\n"
         : "") +
@@ -969,10 +922,10 @@ export function createSceneWriting({
                 ) +
                 ". Move performs the crossing."
               : "",
-            followingMenu.length
-              ? "Company choices [number, speaker, decision]: " +
-                JSON.stringify(followingMenu) +
-                ". Attach the choice to the words or visible gesture that settles it. Move handles travel and access."
+            moveWith
+              ? "Move With invitation [character, destination]: " +
+                JSON.stringify([moveWith.actorId, companyZoneName(moveWith.zoneId)]) +
+                ". Write their answer before anyone moves. Put choice:1 on their own spoken acceptance or visible agreement only if they agree to go there now. If they decline, defer or ask a question, omit choice. The game performs the crossing after the reply."
               : "",
           ]
             .filter(Boolean)
@@ -1048,7 +1001,7 @@ export function createSceneWriting({
         ...(inputComposition === undefined
           ? {}
           : { source: { ...readset.source, ...sceneCompositionFields(inputComposition) } }),
-        ...(scene.visitorIntroduction ? { visitorIntroductionFarewell: 2 as const } : { sceneFollowing: 2 as const }),
+        ...(scene.visitorIntroduction ? { visitorIntroductionFarewell: 2 as const } : {}),
         ...(!scene.visitorIntroduction &&
         scene.contactGeneration?.trespassReactionId &&
         scene.contactGeneration.trespassReactionId === scene.trespassReaction?.id

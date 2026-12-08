@@ -102,6 +102,7 @@ const saved = z
     targetId: z.string().max(200),
     rememberFor: id.optional(),
     plan: scenePlan.optional(),
+    moveWithZoneId: id.optional(),
     sayLength: z.number().int().nonnegative().optional(),
     composition: z
       .array(z.object({ kind: z.enum(["say", "do"]), end: z.number().int().positive() }).strict())

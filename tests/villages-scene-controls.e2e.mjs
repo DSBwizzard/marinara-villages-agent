@@ -32,7 +32,9 @@ await withBrowser(browser, async () => {
       const home = count % 2 === 1;
       const fixture = structuredClone(snapshot);
       fixture.settings.venues[0].occupancy.playerHome = home;
+      const inviteZone = count === 4 && fixture.settings.venues[0].zones.find(({ kind }) => kind === "public");
       const session = {
+        ...(inviteZone ? { moveWithDestinations: [{ actorId: "mara", zoneIds: [inviteZone.id] }] } : {}),
         version: 2,
         id: "scene-controls",
         placeId: "mill",
@@ -197,6 +199,25 @@ await withBrowser(browser, async () => {
       )
         await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
       await expect(composer).toBeVisible();
+      if (inviteZone) {
+        const portrait = page.getByRole("button", { name: "Mara actions" });
+        if (mobile) await portrait.tap();
+        else await portrait.press("Enter");
+        const move = page.getByRole("button", { name: "Move with Mara", exact: true });
+        await expect(move).toBeVisible();
+        const shoeprints = page.getByRole("button", { name: "Move", exact: true }).locator("svg");
+        assert.deepEqual(await move.locator("svg").innerHTML(), await shoeprints.innerHTML());
+        await move.click();
+        const form = page.getByRole("dialog", { name: "Move with Mara" });
+        await expect(form).toBeInViewport();
+        await form.getByRole("combobox", { name: "Destination" }).selectOption(inviteZone.id);
+        await form.getByRole("textbox", { name: "What do you say?" }).fill("Care to walk with me?");
+        await expect(form.getByRole("button", { name: "Ask Mara" })).toBeEnabled();
+        await form.getByRole("button", { name: "Cancel" }).click();
+        await expect(form).toHaveCount(0);
+        await expect(portrait).toBeFocused();
+        assert.equal(turns, 0);
+      }
       if (count === 2) {
         await composer.fill("A draft I want to keep.");
         const dockWithDraft = await dock.boundingBox();

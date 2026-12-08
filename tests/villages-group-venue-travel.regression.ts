@@ -83,7 +83,7 @@ for (const scenario of ["player", "recovery", "identity", "bystander", "withdraw
         world.venues.push(venueFixture({ id: "orchard", name: "The Orchard", category: "public" }));
       },
       configureScene(scene, world) {
-        if (scenario !== "ordinary")
+        if (scenario !== "ordinary" && scenario !== "withdrawn")
           scene.movementAgreements = [
             {
               actorId: "mara",
@@ -114,19 +114,14 @@ for (const scenario of ["player", "recovery", "identity", "bystander", "withdraw
       const fit = messages.at(-1)!.content;
       assert(!fit.includes("Venue company choices"));
       assert(!fit.includes("multiStop"));
-      const choices = JSON.parse(fit.match(/^Company choices [^:]+: (\[.*\])\. Attach/mu)![1]);
-      const stop = choices.find(
-        ([, who, verb]: [number, string, string]) => who === "mara" && verb === "stop following",
-      );
-      assert.equal(!!stop, scenario !== "ordinary");
+      assert.doesNotMatch(fit, /Company choices/u);
       return {
         content: JSON.stringify({
           scene: [
             {
               kind: "speech",
               who: "mara",
-              text: scenario === "withdrawn" ? "I'll stay here." : "There might be apples there.",
-              ...(scenario === "withdrawn" && { choice: stop[0] }),
+              text: "There might be apples there.",
             },
           ],
         }),

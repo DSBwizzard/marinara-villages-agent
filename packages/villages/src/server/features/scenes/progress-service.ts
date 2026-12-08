@@ -44,6 +44,8 @@ function matchesSceneRequest(scene: VenueScene, turn: VenueSubmission) {
     source?.scene.id === scene.id &&
     source.scene.villageSeed === scene.villageSeed &&
     source.input === turn.message &&
+    source.scene.contactGeneration?.moveWith?.zoneId === turn.moveWithZoneId &&
+    (!turn.moveWithZoneId || source.scene.contactGeneration?.moveWith?.actorId === turn.targetId) &&
     sameSceneComposition(sceneInputComposition(source), sceneInputComposition(turn))
   );
 }

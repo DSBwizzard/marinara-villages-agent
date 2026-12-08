@@ -23,6 +23,8 @@ import {
   sceneSubmissionReminder,
   sceneSubmissionPlan,
   sameScenePlan,
+  sameSceneMoveWith,
+  sceneSubmissionMoveWith,
   sceneSubmissionComposition,
   sceneSubmissionText,
   useTurnRecovery,
@@ -516,11 +518,25 @@ export function useSendRoom(ports: {
     async (
       replacement?: ContactRecovery,
       composition?: SceneComposition,
-      planning?: { plan: import("../../../shared/contracts/agenda.js").ScenePlan; message: string },
+      authored?: {
+        plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
+        moveWith?: import("../../../shared/contracts/village.js").SceneMoveWith;
+        message: string;
+      },
     ) => {
       if (contactRecovery?.sceneId === room?.id && !replacement) return;
       const editVersion = composerEditVersionRef?.current ?? 0;
-      const text = planning?.message ?? roomDraft;
+      const text = authored?.message ?? roomDraft;
+      const plan = authored?.plan;
+      const moveWith = authored?.moveWith;
+      const turnInput = {
+        message: text,
+        mode: "chat" as const,
+        targetId: moveWith?.actorId ?? plan?.actorId ?? "",
+        ...(plan && { plan }),
+        ...(moveWith && { moveWithZoneId: moveWith.zoneId }),
+        ...sceneCompositionFields(composition),
+      };
       if (room === null || !room.id || roomEnded || roomBusy || roomSendInFlightRef.current || text.trim().length === 0)
         return;
       const claim = lifetime.begin(room.id);
@@ -598,7 +614,8 @@ export function useSendRoom(ports: {
               !!pending.changed ||
               text !== pending.text ||
               pending.rememberFor !== undefined ||
-              !sameScenePlan(pending.plan, planning?.plan) ||
+              !sameScenePlan(pending.plan, plan) ||
+              !sameSceneMoveWith(pending.moveWith, moveWith) ||
               !sameSceneComposition(composition, pending.composition);
             keptUnconfirmedId = true;
           }
@@ -611,17 +628,7 @@ export function useSendRoom(ports: {
           throw new Error("Review the saved action before sending a new message.");
         if (replacement && (replacement.sceneId !== room.id || !sameSavedOperation(replacement.operation, operation)))
           throw new Error("The saved action changed. Review it before replacing it.");
-        resend = sceneResend(
-          operation,
-          {
-            message: text,
-            mode: "chat",
-            targetId: planning?.plan.actorId ?? "",
-            ...(planning && { plan: planning.plan }),
-            ...sceneCompositionFields(composition),
-          },
-          submissionId,
-        );
+        resend = sceneResend(operation, turnInput, submissionId);
         submissionId = resend.submissionId;
         finish();
         track({
@@ -631,7 +638,8 @@ export function useSendRoom(ports: {
           editVersion,
           started: Date.now(),
           changed: sharedIdentity,
-          plan: planning?.plan,
+          plan,
+          moveWith,
           composition: composition,
         });
         roomSubmissionIdRef.current = submissionId;
@@ -662,7 +670,7 @@ export function useSendRoom(ports: {
         at: new Date().toISOString(),
       };
       setRoomError("");
-      if (!planning && (!composerEditVersionRef || composerEditVersionRef.current === editVersion))
+      if (!authored && (!composerEditVersionRef || composerEditVersionRef.current === editVersion))
         setRoomDraft((current) => (current === roomDraft ? "" : current));
       setRoom({ ...room, lines: [...room.lines, mine] });
       roomCompletionRef.current = { roomId: room.id, submissionId };
@@ -675,11 +683,7 @@ export function useSendRoom(ports: {
           method: "POST",
           body: JSON.stringify({
             sessionId: room.id,
-            message: text,
-            mode: "chat",
-            targetId: planning?.plan.actorId ?? "",
-            ...(planning && { plan: planning.plan }),
-            ...sceneCompositionFields(composition),
+            ...turnInput,
             ...resend,
             expectedSceneRevision: room.sceneRevision ?? 0,
           }),
@@ -729,7 +733,8 @@ export function useSendRoom(ports: {
             failure.trace,
             undefined,
             composition,
-            planning?.plan,
+            plan,
+            moveWith,
           );
           return;
         }
@@ -759,7 +764,8 @@ export function useSendRoom(ports: {
               failure.trace,
               undefined,
               composition,
-              planning?.plan,
+              plan,
+              moveWith,
             );
             return;
           }
@@ -772,10 +778,11 @@ export function useSendRoom(ports: {
             (rejectedInput ||
               acceptedText !== text ||
               sceneSubmissionReminder(operation, submissionId) !== undefined ||
-              !sameScenePlan(sceneSubmissionPlan(operation, submissionId), planning?.plan) ||
+              !sameScenePlan(sceneSubmissionPlan(operation, submissionId), plan) ||
+              !sameSceneMoveWith(sceneSubmissionMoveWith(operation, submissionId), moveWith) ||
               !sameSceneComposition(sceneSubmissionComposition(operation, submissionId), composition));
           if (differentInput) {
-            if (!planning && (!composerEditVersionRef || composerEditVersionRef.current === editVersion))
+            if (!authored && (!composerEditVersionRef || composerEditVersionRef.current === editVersion))
               setRoomDraft((current) => current || text);
             setRoomError(sceneFailure(cause, "An earlier version of this message went through.", "send"));
           } else setRoomError("");
@@ -830,12 +837,13 @@ export function useSendRoom(ports: {
             failure.trace,
             undefined,
             composition,
-            planning?.plan,
+            plan,
+            moveWith,
           );
           setRoomError("");
         } else {
           finish();
-          if (!planning && (!composerEditVersionRef || composerEditVersionRef.current === editVersion))
+          if (!authored && (!composerEditVersionRef || composerEditVersionRef.current === editVersion))
             setRoomDraft((current) => current || text);
           setRoomError(
             sceneFailure(
