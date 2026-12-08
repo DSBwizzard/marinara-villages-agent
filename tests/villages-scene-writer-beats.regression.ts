@@ -123,6 +123,52 @@ try {
   assert(remembered.some((line) => line.text === "She sets a cup down. She pauses." && line.performedBy === "mara"));
   assert(remembered.every((line) => line.pastKind !== "dialogue" || !line.performedBy));
   assert((await world()).venues[0].access!.managerIds.includes("mara"));
+  const speech = {
+    kind: "speech",
+    who: "mara",
+    text: "Tea is ready.",
+    expression: "smile",
+    look: { target: "player" },
+  };
+  const gesture = {
+    kind: "visible",
+    who: "mara",
+    text: "She sets the cup down.",
+    staging: [{ characterId: "absent", expression: "smile" }],
+  };
+  const decorated = await send('"Is it ready?"', [], "published", undefined, () =>
+    JSON.stringify({ scene: [speech, gesture] }),
+  );
+  assert.deepEqual(
+    decorated.episode!.segments.map((s) => s.content),
+    [speech.text, gesture.text],
+  );
+  assert.deepEqual(decorated.episode!.commandReceipts, []);
+  const savedCues = () =>
+    publicSceneLiveReply(host.scene())
+      .lines.filter((line) => line.content === speech.text || line.content === gesture.text)
+      .slice(-2)
+      .map((line) => ({ text: line.content, staging: line.staging ?? [] }));
+  const decoratedCues = savedCues();
+  assert.deepEqual(
+    decoratedCues.map((line) => line.text),
+    [speech.text, gesture.text],
+  );
+  await send('"Is it ready?"', [], "published", undefined, () =>
+    JSON.stringify({
+      scene: [speech, gesture].map(({ kind, who, text }) => ({ kind, who, text })),
+    }),
+  );
+  assert.deepEqual(decoratedCues, savedCues(), "Loose hints have no effect on saved sprite playback.");
+
+  for (const bad of [
+    { who: "absent" },
+    { choice: "unlisted" },
+    { private: "unbound text" },
+    { booking: { time: 720 } },
+  ]) {
+    await send('"What else?"', [], "held", undefined, () => JSON.stringify({ scene: [{ ...speech, ...bad }] }));
+  }
   function workshopVisitChoice(prompt: string) {
     const entry = prompt.split("\n").find((line) => line.startsWith("Visit choices "));
     const options = JSON.parse(entry!.match(/: (\[.*\])\. Move/u)![1]) as [number, string, string, string][];
