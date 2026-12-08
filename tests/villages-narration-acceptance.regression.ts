@@ -1566,6 +1566,27 @@ await runCase("narration-acceptance/romantic-interest", () => {
   assert.equal(score.answer, undefined);
   assert(acceptNarrationContinuity(f.state, publication, "submission", later).replayed);
   assert.equal(f.state.continuity.versions.length, 1);
+  const previous = f.state.continuity.records[0];
+  const protectedEdit = f.publication(
+    {
+      segments: f.response(),
+      keep: [
+        {
+          id: "edit",
+          replace: previous.id,
+          for: [f.id],
+          text: "A different private view.",
+          source: [{ input: "I’ve been hoping we could go out sometime.", ground: { kind: "spoken", to: [f.id] } }],
+        },
+      ],
+    },
+    "protected-edit",
+  );
+  protectedEdit.readset.personalSceneNotes = "protected";
+  const edited = acceptNarrationContinuity(f.state, protectedEdit, "protected-submission", later);
+  assert.equal(edited.held, false);
+  assert.match(edited.rejected[0].reason, /Personal notes are unavailable/);
+  assert.equal(f.state.continuity.versions.length, 1);
   const unrelated = f.publication(
     {
       segments: [{ id: "candle", kind: "narration", text: "The candle flickers." }],

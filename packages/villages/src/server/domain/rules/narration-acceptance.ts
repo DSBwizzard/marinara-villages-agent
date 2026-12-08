@@ -797,12 +797,12 @@ export function acceptNarrationContinuity(
       const personal =
         write.holders.every((holder) => holder.kind === "actor") &&
         !!write.owner &&
-        ["perspective", "desire", "motivation", "viewpoint"].includes(String(write.class)) &&
+        ["perspective", "desire", "motivation", "viewpoint"].includes(keep.effectiveClass) &&
         !isSceneDecisionKeep(note);
       if (readset.personalSceneNotes && personal) {
         if (
           !header.requires.length &&
-          Object.keys(note).every((key) => key === "protection" || actorNoteFields.has(key))
+          Object.keys(note).every((key) => key === "protection" || key === "replace" || actorNoteFields.has(key))
         )
           effect.independent = true;
         memoryRequire(
