@@ -274,7 +274,7 @@ await runCase("optional-updates/room-fact", async () => {
       ),
     (prompt) => {
       assert.ok(!prompt.includes("The window is boarded shut."));
-      assert.ok(prompt.includes("The kettle whistles."));
+      assert.ok(!prompt.includes("The kettle whistles."));
     },
   );
 });

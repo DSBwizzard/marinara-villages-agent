@@ -150,7 +150,7 @@ await runCase("scene-playthrough/ordinary-opening", async () => {
   let calls = 0;
   host.model.chatComplete = async (messages) => {
     calls++;
-    if (calls > 1) assert(messages.some((m) => m.content.includes("A tag hangs from the tray.")));
+    if (calls > 1) assert(!messages.some((m) => m.content.includes("A tag hangs from the tray.")));
     return {
       content: JSON.stringify({
         beats: fixtureBeats([
@@ -176,10 +176,10 @@ await runCase("scene-playthrough/ordinary-opening", async () => {
       assert.equal(result.statusCode, 200, result.body);
       assert.equal((await send()).statusCode, 200);
       assert.equal(calls, i + 1);
-      const expected = [...opening.split("\n\n").map((line) => ["sight", line]), ...(i ? [["words", spoken]] : [])];
+      const expected = [...opening.split("\n\n"), ...(i ? [spoken] : [])];
       assert.deepEqual(
         result.json().session.lines.map((line: { content: string }) => line.content),
-        expected.map((row) => row[1]),
+        expected,
       );
       const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
       const episode = world.episodes.records.find((e) => e.submissionId === submissionId)!;
@@ -188,7 +188,7 @@ await runCase("scene-playthrough/ordinary-opening", async () => {
         const view = actorEpisodeView(episode, world.continuity, continuityActor(world, id)!, world.episodes);
         assert.deepEqual(
           view?.segments.map((s) => [s.channel, s.text]),
-          expected,
+          i ? [["words", spoken]] : [],
         );
       }
     }
@@ -264,10 +264,7 @@ for (const [scenario, raw] of [
         const view = actorEpisodeView(episode, world.continuity, continuityActor(world, "mara")!, world.episodes);
         assert.deepEqual(
           view?.segments.map(({ kind, channel, speakerId, text }) => [kind, channel, speakerId, text]),
-          [
-            ["narration", "sight", "__venue_scene__", markedPassage.replaceAll("\n\n", " ")],
-            ["dialogue", "words", "mara", "My answer."],
-          ],
+          [["dialogue", "words", "mara", "My answer."]],
         );
         assert.ok(host.scene().lines.some((line) => line.content.includes("Shopkeeper: six coppers.")));
       }
@@ -511,7 +508,7 @@ for (const rating of ["sfw", "nsfw"] as const)
       const beforeRoom = village().continuity.versions.filter((row) => row.room).length;
       const clang = "The bucket clangs against the door. Mara looks up.";
       await send("incidental-room", spill, () => ({
-        beats: [{ parts: [{ visible: clang, keep: unprovenRoom }] }],
+        beats: [{ parts: [{ visible: clang, actors: ["player", "mara"], keep: unprovenRoom }] }],
       }));
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom);
       const publishedWorld = village();
