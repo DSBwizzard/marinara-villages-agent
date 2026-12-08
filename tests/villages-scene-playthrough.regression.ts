@@ -414,7 +414,7 @@ for (const rating of ["sfw", "nsfw"] as const)
             owner: "mara",
             for: ["mara"],
             about: ["player"],
-            relationship: { impact: "meaningful-negative" },
+            relationship: { impact: "small-negative" },
             source: [{ segment: "beat", perceive: { kind: "seen", by: ["mara"] } }],
           },
         ],

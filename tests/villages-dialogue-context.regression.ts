@@ -175,11 +175,8 @@ assert(
   ),
 );
 assert(!notes.some((row) => row.text === old), "Forgotten history cannot reappear as resident knowledge");
-assert(
-  scenePromptPacket(prompt, "calendar").protections.some(
-    (row: { for: string; forgotten: boolean }) => row.for === "outgoing" && row.forgotten,
-  ),
-);
+assert.equal(scenePromptPacket(prompt, "calendar").protections, undefined);
+assert.match(prompt, /Omit personal memories and feeling changes/);
 assert(!prompt.includes(old), "Protected wording is absent from the entire model request");
 
 const reserved = participants.find((row) => row.characterId === "reserved")!;

@@ -248,7 +248,18 @@ await runCase("gm-effects/relationship-answer", async () => {
       const ending = ++calls === 2;
       const fit = messages.map(({ content }) => content).join("\n");
       assert(!fit.includes('"relationshipAnswersDue"'));
-      assert.equal(fit.includes('{"relationships":[{"for":"mara","about":"player","score":3}]}'), ending);
+      assert.equal(fit.includes('["mara","player","open to company"]'), ending);
+      if (!ending) {
+        assert(fit.includes('warmth:"warmer|cooler"'));
+        return {
+          content: JSON.stringify({
+            scene: [{ kind: "speech", who: "mara", text: "It's good to talk." }],
+            memories: [{ owner: "mara", about: "player", warmth: "warmer", source: [{ spoken: 1 }] }],
+          }),
+          finishReason: "stop",
+          usage: { inputTokens: 10, outputTokens: 10 },
+        };
+      }
       return {
         content: JSON.stringify({
           segments: [
