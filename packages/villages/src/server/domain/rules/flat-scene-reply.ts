@@ -16,6 +16,9 @@ const entryFields = new Set([
   "aside",
   "view",
   "cue",
+  "expression",
+  "look",
+  "staging",
   "keep",
   "read",
   "inscription",
@@ -36,6 +39,10 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
   for (const [index, row] of value.scene.entries()) {
     if (!object(row) || Object.keys(row).some((key) => !entryFields.has(key))) return null;
     const { kind, text, who, evidence, choice, terms, ...details } = row;
+    // Only a bound cue can change sprites. Stray display hints carry no Scene authority.
+    delete details.expression;
+    delete details.look;
+    delete details.staging;
     if (typeof kind !== "string" || !Object.hasOwn(channels, kind) || typeof text !== "string") return null;
     if (kind === "writing" && (typeof details.inscription !== "string" || !details.inscription.trim())) return null;
     const channel = channels[kind as keyof typeof channels];
