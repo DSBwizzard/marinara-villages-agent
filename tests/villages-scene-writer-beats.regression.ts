@@ -123,9 +123,55 @@ try {
   assert(remembered.some((line) => line.text === "She sets a cup down. She pauses." && line.performedBy === "mara"));
   assert(remembered.every((line) => line.pastKind !== "dialogue" || !line.performedBy));
   assert((await world()).venues[0].access!.managerIds.includes("mara"));
+  const speech = {
+    kind: "speech",
+    who: "mara",
+    text: "Tea is ready.",
+    expression: "smile",
+    look: { target: "player" },
+  };
+  const gesture = {
+    kind: "visible",
+    who: "mara",
+    text: "She sets the cup down.",
+    staging: [{ characterId: "absent", expression: "smile" }],
+  };
+  const decorated = await send('"Is it ready?"', [], "published", undefined, () =>
+    JSON.stringify({ scene: [speech, gesture] }),
+  );
+  assert.deepEqual(
+    decorated.episode!.segments.map((s) => s.content),
+    [speech.text, gesture.text],
+  );
+  assert.deepEqual(decorated.episode!.commandReceipts, []);
+  const savedCues = () =>
+    publicSceneLiveReply(host.scene())
+      .lines.filter((line) => line.content === speech.text || line.content === gesture.text)
+      .slice(-2)
+      .map((line) => ({ text: line.content, staging: line.staging ?? [] }));
+  const decoratedCues = savedCues();
+  assert.deepEqual(
+    decoratedCues.map((line) => line.text),
+    [speech.text, gesture.text],
+  );
+  await send('"Is it ready?"', [], "published", undefined, () =>
+    JSON.stringify({
+      scene: [speech, gesture].map(({ kind, who, text }) => ({ kind, who, text })),
+    }),
+  );
+  assert.deepEqual(decoratedCues, savedCues(), "Loose hints have no effect on saved sprite playback.");
+
+  for (const bad of [
+    { who: "absent" },
+    { choice: "unlisted" },
+    { private: "unbound text" },
+    { booking: { time: 720 } },
+  ]) {
+    await send('"What else?"', [], "held", undefined, () => JSON.stringify({ scene: [{ ...speech, ...bad }] }));
+  }
   function workshopVisitChoice(prompt: string) {
     const entry = prompt.split("\n").find((line) => line.startsWith("Visit choices "));
-    const options = JSON.parse(entry!.match(/: (\[.*\])\. Add terms/u)![1]) as [number, string, string, string][];
+    const options = JSON.parse(entry!.match(/: (\[.*\])\. Move/u)![1]) as [number, string, string, string][];
     return options.find((row) => row[1] === "mara" && row[2] === "mill" && row[3] === "workshop")![0];
   }
   for (const who of [undefined, null, "", { id: "mara" }]) {
@@ -149,14 +195,13 @@ try {
           {
             visible: "She holds the door.\n\nShe beckons you through.",
             choice: String(workshopVisitChoice(prompt)),
-            terms: { escort: true },
           },
         ],
       },
     ];
   });
   const access = (await world()).venues[0].access!.permissions;
-  assert(access.some((p) => p.visitorId === "player" && p.zoneId === "workshop" && p.accompaniedBy === "mara"));
+  assert(access.some((p) => p.visitorId === "player" && p.zoneId === "workshop" && !p.accompaniedBy));
   assert(invite.episode!.segments.some((s) => s.kind === "narration" && s.performedBy === "mara"));
   assert.equal(invite.episode!.commandReceipts.filter((r) => r.kind === "access").length, 1);
   assert.deepEqual(liveSteps(), ["She holds the door.", "She beckons you through."]);
@@ -191,10 +236,7 @@ try {
   assert(!witnessed?.segments.some((s) => s.text.includes("wistful")));
   assert(plain.episode!.segments.some((s) => s.narratorOnly && s.content.includes("wistful")));
   assert(!granted.prompt.includes("There is something wistful about the sound."));
-  const requiresHelp =
-    '"agree to cross to Workshop with the player when the player moves","player needs entry permission"';
-  assert(invite.prompt.includes(requiresHelp));
-  assert(!granted.prompt.includes(requiresHelp), "An active escorted visit makes this doorway lawful for the player.");
+  assert(!invite.prompt.includes("agree to cross to Workshop with the player when the player moves"));
   assert(granted.prompt.includes("Tea?"));
   const motive = "She wants to hear the old mill bell ring again.";
   const suspicion = "Her smile seems rehearsed.";

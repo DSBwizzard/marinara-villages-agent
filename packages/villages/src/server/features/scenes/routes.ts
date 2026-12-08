@@ -35,7 +35,11 @@ import { activeVenueSession, requireLiveVenueSession, touchVenueSession } from "
 import { readVillageState, mutateVillageState } from "../world/village-store.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { decideSceneOffer, sceneOfferChoices } from "../../domain/rules/scene-offers.js";
-import { sceneAppointmentChoices } from "../../domain/rules/agenda-overview.js";
+import { scenePlan } from "../../domain/decoding/agenda-codec.js";
+import { contactPosition } from "../../domain/rules/venue-contact.js";
+import { agendaDateKey } from "../../domain/rules/agenda-week.js";
+import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { sceneAgendaPlaces, sceneAppointmentChoices } from "../../domain/rules/agenda-overview.js";
 import { readVenueVisit } from "./archive.js";
 import { sceneQueries } from "./services.js";
 import type { FastifyInstance } from "fastify";
@@ -48,6 +52,35 @@ function readPlayerOperationId(value: unknown) {
 
 export function registerSceneEntryRoutes(engine: FastifyInstance) {
   const app = engine;
+  app.get<{ Params: { id: string } }>("/rooms/:id/planning", async (request, reply) => {
+    try {
+      const scene = await requireLiveVenueSession(readChatId(request.params.id));
+      const world = await readVillageState({ memories: true });
+      const now = villageNow(world.clock?.advanceMs ?? 0);
+      const residents = world.villagers
+        .filter(
+          (v) =>
+            v.agenda &&
+            scene.activeIds.includes(v.characterId) &&
+            contactPosition(scene, v.characterId) === scene.zoneId,
+        )
+        .map((v) => ({ id: v.characterId, name: v.cardSnapshot.name }));
+      const places = sceneAgendaPlaces(world, scene, ["player"], Object.values(world.worldPlaces.places), now)
+        .map(({ id, name, zones }) => ({
+          id,
+          name,
+          zones: zones.filter((z) => z.speakers.includes("player")).map(({ id, name }) => ({ id, name })),
+        }))
+        .filter((place) => place.zones.length);
+      return {
+        residents,
+        places,
+        today: agendaDateKey(new ZonedDate(now, world.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone)),
+      };
+    } catch (error) {
+      return fail(reply, error, "reading Scene planning options");
+    }
+  });
   app.get<{ Params: { id: string } }>("/rooms/:id/offers", async (request, reply) => {
     try {
       const scene = await requireLiveVenueSession(readChatId(request.params.id));
@@ -355,6 +388,15 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
       const message = readMessage(request.body?.message);
       const sayLength = request.body?.sayLength;
       const composition = request.body?.composition;
+      const plan = request.body?.plan === undefined ? undefined : scenePlan.safeParse(request.body.plan);
+      if (
+        plan &&
+        (!plan.success ||
+          mode !== "chat" ||
+          plan.data.actorId !== request.body.targetId ||
+          plan.data.time.endMinute - plan.data.time.startMinute > 180)
+      )
+        throw badRequest("Choose a resident, activity, place and an interval of up to three hours.");
       if (mode === "chat" && composition === undefined && sayLength === undefined)
         throw badRequest("Choose Say or Do before sending.");
       if (sayLength !== undefined && (mode !== "chat" || !validSceneSayLength(message, sayLength)))
@@ -369,6 +411,7 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
         message,
         mode,
         targetId: typeof request.body?.targetId === "string" ? request.body.targetId : "",
+        ...(plan?.success && { plan: plan.data }),
         ...(typeof sayLength === "number" ? { sayLength } : {}),
         ...(Array.isArray(composition) ? { composition: composition.map(({ kind, end }) => ({ kind, end })) } : {}),
         ...(mode === "contact"

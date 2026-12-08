@@ -19,6 +19,9 @@ const agendaTimeFields = z
 
 const increasingTime = (time: { startMinute: number; endMinute: number }) => time.endMinute > time.startMinute;
 export const agendaTime = agendaTimeFields.refine(increasingTime);
+export const scenePlan = z
+  .object({ actorId: id, activity: z.string().trim().min(1).max(240), time: agendaTime })
+  .strict();
 export const agendaWindow = agendaTimeFields.omit({ venueId: true, zoneId: true }).refine(increasingTime);
 export const agendaAvailability = z
   .record(

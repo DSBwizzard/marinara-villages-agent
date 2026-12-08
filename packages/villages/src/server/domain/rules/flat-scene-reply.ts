@@ -16,6 +16,9 @@ const entryFields = new Set([
   "aside",
   "view",
   "cue",
+  "expression",
+  "look",
+  "staging",
   "keep",
   "read",
   "inscription",
@@ -30,12 +33,30 @@ const entryFields = new Set([
 export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields[] | null {
   if (Object.keys(value).some((key) => key !== "scene" && key !== "memories") || !Array.isArray(value.scene))
     return null;
+  if (readset.villagerOpening && Object.hasOwn(value, "memories")) return null;
   const result: { who?: unknown; parts: Fields[]; cross?: number }[] = [];
   const offset = readset.sceneSpeechActions?.length ?? 0;
   const selectedCrossings = new Set<number>();
+  let planningDecisions = 0;
   for (const [index, row] of value.scene.entries()) {
     if (!object(row) || Object.keys(row).some((key) => !entryFields.has(key))) return null;
     const { kind, text, who, evidence, choice, terms, ...details } = row;
+    // Only a bound cue can change sprites. Stray display hints carry no Scene authority.
+    delete details.expression;
+    delete details.look;
+    delete details.staging;
+    if (
+      readset.villagerOpening &&
+      ((kind !== "visible" && kind !== "speech") ||
+        (who !== undefined && typeof who !== "string") ||
+        Object.keys(row).some((key) => !["kind", "text", "who", "actors"].includes(key)))
+    )
+      return null;
+    if (
+      readset.plainRoomResults &&
+      (kind === "writing" || Object.hasOwn(details, "inscription") || Object.hasOwn(details, "read"))
+    )
+      return null;
     if (typeof kind !== "string" || !Object.hasOwn(channels, kind) || typeof text !== "string") return null;
     if (kind === "writing" && (typeof details.inscription !== "string" || !details.inscription.trim())) return null;
     const channel = channels[kind as keyof typeof channels];
@@ -46,6 +67,24 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
       ...(terms !== undefined && { terms }),
       ...(selection !== undefined && { choice: selection }),
     };
+    if (readset.explicitPlanning && typeof selection === "string") {
+      if (selection === "work" || selection === "residence.request" || /^proposal [1-9]\d* counter$/u.test(selection))
+        return null;
+      if (selection === "appointment" || selection === "decline plan") {
+        const plan = readset.proposedTime;
+        if (
+          !plan ||
+          ++planningDecisions !== 1 ||
+          kind !== "speech" ||
+          who !== plan.actorId ||
+          terms !== undefined ||
+          (row.to !== undefined && row.to !== "player") ||
+          (row.whisper !== undefined && row.whisper !== "player")
+        )
+          return null;
+        if (selection === "appointment") part.terms = { activity: plan.activity, time: plan.time };
+      }
+    }
     const entry = { ...(who !== undefined && { who }), parts: [part] };
     if (typeof selection === "number" && selection > offset) {
       const crossing = Number.isSafeInteger(selection) && readset.sceneCrossings?.[selection - offset - 1];
@@ -107,5 +146,5 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
       result.push(entry);
     }
   }
-  return result;
+  return readset.proposedTime && !planningDecisions ? null : result;
 }

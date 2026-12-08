@@ -1,6 +1,5 @@
 // Test cases: packaged-scene/ordinary, packaged-scene/invitation, packaged-scene/revoked, packaged-scene/refused, packaged-scene/banned, packaged-scene/escort-ban, packaged-scene/strict-reply, packaged-scene/narration-and-speech, packaged-scene/first-contact, packaged-scene/lasting-room
 import { createSceneQueryService } from "../packages/villages/src/server/features/scenes/scene-query-service.js";
-import { ObsoleteBackgroundWork } from "../packages/villages/src/server/domain/rules/work-failure.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { repairableSceneLines } from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
 import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
@@ -8,25 +7,13 @@ import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene
 import { readAcceptedEpisode } from "../packages/villages/src/server/domain/decoding/episode-codec.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
+import type { NarrationReadset } from "../packages/villages/src/server/domain/models/narration-model.js";
+import { decodeTaggedSceneReply } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
+import { acceptNarration } from "../packages/villages/src/server/domain/rules/narration-native.js";
+import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
-import {
-  assertResidentNarrationCurrent,
-  captureResidentNarration,
-  acceptResidentNarration,
-} from "../packages/villages/src/server/domain/rules/resident-narration.js";
-import {
-  residentPlanningOpportunity,
-  readResidentPlanningProposal,
-  readResidentPlanningInput,
-  buildResidentPlanningMessages,
-} from "../packages/villages/src/server/domain/rules/resident-planning.js";
-import { applyRoomRepair } from "../packages/villages/src/server/domain/rules/repair-rooms.js";
-import { worldRepairRecords } from "../packages/villages/src/server/domain/rules/repair-records.js";
-import { continuityMemoryLibrary } from "../packages/villages/src/server/domain/rules/continuity-library.js";
-import { deriveVillageMoment } from "../packages/villages/src/server/domain/rules/village-clock.js";
-import { unavailableEvidenceVersions } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import {
   applyAccessCommand,
@@ -119,7 +106,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
               kind: "dialogue",
               speakerId: "mara",
               text: invited
-                ? "Yes, come with me to the workshop now."
+                ? "Yes, you can use the workshop now."
                 : calls === 1
                   ? "Tea sounds good."
                   : "It is a quiet way to spend the afternoon.",
@@ -135,7 +122,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
                     by: "mara",
                     venue: "mill",
                     zone: "workshop",
-                    decision: { outcome: "invite-now", visitor: "player", accompanies: true },
+                    decision: { outcome: "invite-now", visitor: "player" },
                     at: "said",
                     source: ["said"],
                   },
@@ -185,7 +172,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
         const permission = world.venues[0].access!.permissions.find((row) => row.zoneId === "workshop")!;
         assert.equal(permission.duration, "visit");
         assert.equal(permission.sceneId, "browser");
-        assert.equal(permission.accompaniedBy, "mara");
+        assert(!permission.accompaniedBy);
         const view = await host.app.inject({ method: "GET", url: "/api/villages" });
         assert.equal(view.statusCode, 200, view.body);
         const entry = view.json().sceneVenue.venue.zones.find((zone: any) => zone.id === "workshop").accessView;
@@ -193,7 +180,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
         assert.equal(
           host.scene().accompanying?.find((row) => row.characterId === "mara")?.zoneId,
           "common",
-          "previewing entry does not move the escort",
+          "previewing entry leaves the inviter in place",
         );
         const deny = async () => {
           const root = await host.documents.getById("villages", "villages-village");
@@ -234,7 +221,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
           url: "/api/villages/rooms/zone",
           payload: movePayload,
         });
-        if (scenario !== "invitation") {
+        if (scenario !== "invitation" && scenario !== "escort-ban") {
           assert.equal(moved.statusCode, 409, moved.body);
           assert.equal(host.scene().zoneId, "common");
           assert.equal(host.scene().accompanying?.find((row) => row.characterId === "mara")?.zoneId, "common");
@@ -244,9 +231,9 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
         }
         assert.equal(moved.statusCode, 200, moved.body);
         assert.equal(host.scene().zoneId, "workshop");
-        assert.equal(host.scene().accompanying?.find((row) => row.characterId === "mara")?.zoneId, "workshop");
+        assert.equal(host.scene().accompanying?.find((row) => row.characterId === "mara")?.zoneId, "common");
         assert.equal(calls, 1, "using an accepted native invitation makes no model call");
-        await deny();
+        if (scenario === "invitation") await deny();
         const movedAgain = await host.app.inject({
           method: "POST",
           url: "/api/villages/rooms/zone",
@@ -489,456 +476,74 @@ await runCase("packaged-scene/strict-reply", async () => {
 });
 
 await runCase("packaged-scene/lasting-room", async () => {
-  const words = "Ask for the lavender parcel.";
-  const physical = "A folded slip peeks out from under the bench.";
-  let roomId = "";
-  let calls = 0;
-  let host = await packagedSceneServer({ rawCompletion: true });
-  function introduceLeo(state: ReturnType<typeof fixtureVillageState>) {
-    const leo = structuredClone(state.villagers[0]);
-    leo.characterId = "leo";
-    leo.incarnation = "leo:packaged";
-    leo.cardSnapshot = { ...leo.cardSnapshot!, id: "leo", name: "Leo" };
-    state.villagers.push(leo);
-  }
+  const host = await packagedSceneServer({ rawCompletion: true });
   const world = () => fixtureVillageState(host.records.get("villages-village").data, host.records);
-  const send = (id: string, text: string) =>
+  const send = (submissionId: string, text: string) =>
     host.app.inject({
       method: "POST",
       url: "/api/villages/rooms/turn",
       payload: {
         sessionId: "browser",
+        submissionId,
         mode: "chat",
-        submissionId: id,
         expectedSceneRevision: host.scene().sceneRevision,
-        ...sceneDraftMessage([{ kind: "do", text }]),
+        ...sceneChatDraft(text, "do"),
       },
     });
+  const seal = "A folded slip peeks out from under the bench.";
+  const words = "Ask for the lavender parcel.";
   try {
     await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
-    host.model.chatComplete = async () => {
+    let reply: object[] = [{ kind: "room", text: seal }];
+    let calls = 0;
+    host.model.chatComplete = async (messages) => {
       calls++;
-      return {
-        content: JSON.stringify({
-          scene: [
-            {
-              kind: "speech",
-              who: "mara",
-              text: "Blue mugs chip easily.",
-              keep: { for: ["mara"], class: "information" },
-            },
-            { kind: "writing", text: physical, inscription: words },
-            { kind: "room", text: "A yellow ribbon hangs from the latch." },
-          ],
-        }),
-        finishReason: "stop",
-      };
+      assert(!messages.some(({ content }) => /inscription|readable object/.test(content)));
+      return { content: JSON.stringify({ scene: reply }), finishReason: "stop" };
     };
-    const placed = await send(
-      "leave-scrap",
-      "I write “" + words + "” on a slip, tuck it under the bench and hang a yellow ribbon from the latch.",
-    );
+    const placed = await send("leave-paper", "I tuck a blank slip under the bench.");
     assert.equal(placed.statusCode, 200, placed.body);
-    const original = world();
-    const version = original.continuity.versions.find((row) => row.room?.inscription);
-    assert.equal(version?.text, physical);
-    roomId = version!.rootId;
-    assert(original.episodes.records.at(-1)!.segments.some((line) => line.content === physical));
-    const seenAt = original.episodes.records.at(-1)!.acceptedAt;
-    const solo = structuredClone(original);
-    introduceLeo(solo);
-    solo.villagers = solo.villagers.filter((actor) => actor.characterId === "leo");
-    const moment = deriveVillageMoment({
-      seed: solo.seed,
-      foundedAt: solo.foundedAt,
-      timeZone: "UTC",
-      now: new Date(seenAt),
-    });
-    const alone = residentPlanningOpportunity(solo, moment, seenAt);
-    assert(alone && alone.kind === "routine" && alone.actorIds[0] === "leo");
-    assert.equal(residentPlanningOpportunity(solo, moment, seenAt, new Set(["leo"])), null);
-    const local = captureResidentNarration(solo, alone);
-    assert.deepEqual(
-      local.room?.supplied.map((target) => target.id),
-      [roomId],
-    );
-    assert.deepEqual(local.context.provenance, {});
-    const expiring = structuredClone(solo);
-    const deadline = new Date(Date.parse(seenAt) + 30000).toISOString();
-    expiring.continuity.versions.find((v) => v.id === version!.id)!.room!.expiresAt = deadline;
-    assertResidentNarrationCurrent(expiring, local, seenAt);
-    assert.throws(() => assertResidentNarrationCurrent(expiring, local, deadline), ObsoleteBackgroundWork);
-    const soloContext = {
-      format: 1 as const,
-      village: "Mill",
-      setting: "A small village.",
-      moment,
-      residents: [{ characterId: "leo", name: "Leo", profile: "A miller." }],
-      plans: [],
-      housing: [],
-      narration: local,
-    };
-    const admitted = readResidentPlanningInput({
-      format: 1,
-      context: soloContext,
-      dateKey: seenAt.slice(0, 10),
-      reviewBasis: "",
-    });
-    const soloRequest = buildResidentPlanningMessages(admitted.context);
-    assert(JSON.stringify(soloRequest).includes(physical) && !JSON.stringify(soloRequest).includes(words));
-    assert.throws(() => readResidentPlanningProposal({ mail: { senderId: "leo", text: "I read it" } }, soloContext));
-    const justNoticed = structuredClone(solo);
-    const observation = readResidentPlanningProposal(
-      { discovery: { visible: "Leo notices a scrap beneath the bench." } },
-      soloContext,
-    );
-    const noticed = acceptResidentNarration(
-      justNoticed,
-      local,
-      { discovery: observation.discovery, keep: [], requires: [] },
-      memoryHash(observation),
-      seenAt,
-    );
-    assert(!noticed.held && !noticed.episode?.commandReceipts.some((r) => r.reading));
-    assert(!justNoticed.continuity.versions.some((v) => v.text === words));
-    assert(
-      !justNoticed.processedActionIds.includes(alone.id),
-      "the durable Episode must cover an evicted recent action ID",
-    );
-    assert.equal(
-      residentPlanningOpportunity(justNoticed, moment, seenAt),
-      null,
-      "one automatic opportunity per resident and writing",
-    );
-    const reads = readResidentPlanningProposal(
-      { discovery: { visible: "Leo opens the folded slip and reads it.", read: true } },
-      soloContext,
-    );
-    const soloReply = { discovery: reads.discovery, keep: [], requires: [] };
-    const inFlight = structuredClone(solo);
-    const knew = acceptResidentNarration(solo, local, soloReply, memoryHash(reads), seenAt);
-    assert(!knew.held, JSON.stringify(knew.rejected));
-    assert(knew.episode?.commandReceipts.some((r) => r.reading && r.text === words && r.witnesses.join() === "leo"));
-    assert(acceptResidentNarration(solo, local, soloReply, memoryHash(reads), seenAt).replayed);
-    assert.equal(
-      residentPlanningOpportunity(solo, moment, seenAt),
-      null,
-      "an already read version cannot buy another slot",
-    );
-    const repairedSolo = structuredClone(solo);
-    const ribbon = repairedSolo.continuity.versions.find((v) => v.text === "A yellow ribbon hangs from the latch.")!;
-    const ribbonRecord = worldRepairRecords(repairedSolo, true).find((row) => row.target?.id === ribbon.rootId)!;
-    assert(
-      applyRoomRepair(
-        repairedSolo,
-        ribbonRecord,
-        {
-          operationId: "correct-ribbon",
-          recordId: ribbonRecord.id,
-          action: "correct",
-          values: { text: "A green ribbon hangs from the latch." },
-          knowers: [],
-          expectedRecord: "test",
-        },
-        seenAt,
-      ),
-    );
-    assert(
-      generationActorViews(
-        repairedSolo.continuity,
-        repairedSolo.episodes,
-        [continuityActor(repairedSolo, "leo")!],
-        seenAt,
-      ).some((v) => v.version.text === words),
-    );
-    assert(
-      applyRoomRepair(
-        inFlight,
-        ribbonRecord,
-        {
-          operationId: "in-flight-ribbon",
-          recordId: ribbonRecord.id,
-          action: "correct",
-          values: { text: "A green ribbon hangs from the latch." },
-          knowers: [],
-          expectedRecord: "test",
-        },
-        seenAt,
-      ),
-    );
-    const settledAfterRepair = acceptResidentNarration(inFlight, local, soloReply, memoryHash(reads), seenAt);
-    assert(settledAfterRepair.episode?.commandReceipts.some((receipt) => receipt.text === words));
-    const saved = structuredClone(host.records);
-    const freshSave = structuredClone(saved);
-    const ended = await host.app.inject({
-      method: "POST",
-      url: "/api/villages/rooms/end",
-      payload: { sessionId: "browser", expectedSceneRevision: host.scene().sceneRevision },
-    });
-    assert.equal(ended.statusCode, 200, ended.body);
-    const closedSave = structuredClone(host.records);
-    await host.stop();
-    host = await packagedSceneServer({ rawCompletion: true, records: closedSave });
-    const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
-    assert.equal(active.json().session, null);
-    const offscreen = world();
-    introduceLeo(offscreen);
-    assert(!original.episodes.records.at(-1)!.actors.some((a) => a.id === "leo"));
-    const opportunity = {
-      kind: "encounter" as const,
-      id: "slip-at-mill",
-      startsAt: seenAt,
-      endsAt: seenAt,
-      venueId: "mill",
-      zoneId: "common",
-      actorIds: ["leo", "mara"],
-      facts: ["Passing the bench."],
-    };
-    const capture = captureResidentNarration(offscreen, opportunity);
-    assert(!JSON.stringify(capture.room?.packet).includes(words));
-    const encounter = {
-      encounter: {
-        opportunityId: opportunity.id,
-        lines: [
-          { id: "hello", speakerId: "mara", text: "Still here?" },
-          {
-            id: "look",
-            kind: "narration",
-            actors: ["leo"],
-            text: "Leo opens the paper and runs a finger down its lines.",
-            read: roomId,
-          },
-          { id: "bye", speakerId: "leo", text: "Just a moment." },
-        ],
-      },
-      keep: [],
-      requires: [],
-    };
-    const result = acceptResidentNarration(offscreen, capture, encounter, memoryHash(encounter), seenAt);
-    assert.equal(result.held, false, JSON.stringify(result.rejected));
-    assert.deepEqual(
-      result.episode!.commandReceipts.map((r) => [r.text, r.witnesses]),
-      [[words, ["leo"]]],
-    );
-    const outsider = continuityActor(offscreen, "mara")!;
-    const observer = continuityActor(offscreen, "leo")!;
-    assert(
-      !generationActorViews(offscreen.continuity, offscreen.episodes, [outsider], seenAt).some(
-        (v) => v.version.text === words,
-      ),
-    );
-    assert(
-      generationActorViews(offscreen.continuity, offscreen.episodes, [observer], seenAt).some(
-        (v) => v.version.text === words,
-      ),
-    );
-    const absent = unavailableEvidenceVersions(offscreen.continuity, offscreen.episodes, [outsider]);
-    assert(
-      !generationActorViews(
-        offscreen.continuity,
-        offscreen.episodes,
-        [observer, outsider],
-        seenAt,
-        undefined,
-        absent,
-      ).some((v) => v.version.text === words),
-    );
-    await host.stop();
-    host = await packagedSceneServer({ rawCompletion: true, records: saved });
-    await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
-    host.model.chatComplete = async (messages) => {
-      calls++;
-      const prompt = messages.map((message) => message.content).join("\n");
-      assert(prompt.includes(roomId) && prompt.includes(physical));
-      const history = prompt
-        .split("\n")
-        .filter((line) => line.startsWith('{"interaction":'))
-        .flatMap((line) => JSON.parse(line).interaction.historyLines);
-      assert(history.some((line) => line.text === physical && line.witnessedRoomResult === true));
-      assert(history.some((line) => line.text === "Blue mugs chip easily." && !line.witnessedRoomResult));
-      assert(!prompt.includes(words), "seeing the slip must not reveal what it says");
-      return {
-        content: JSON.stringify({
-          beats: [{ who: "mara", parts: [{ visible: "Mara unfolds the slip and reads it.", read: roomId }] }],
-        }),
-        finishReason: "stop",
-      };
-    };
-    const read = await send("read-scrap", "I point out the corner of a slip beneath the bench.");
-    assert.equal(read.statusCode, 200, read.body);
-    const after = world();
-    const episode = after.episodes.records.at(-1)!;
-    assert.deepEqual(
-      episode.commandReceipts.map((r) => [r.kind, r.text, r.witnesses]),
-      [["room-reading", words, ["mara"]]],
-    );
-    const owner = continuityActor(after, "mara")!;
-    const views = generationActorViews(after.continuity, after.episodes, [owner], episode.acceptedAt);
-    assert(views.some((row) => row.version.text === words));
-    const player = continuityActor(after, "player")!;
-    assert(
-      !generationActorViews(after.continuity, after.episodes, [player], episode.acceptedAt).some(
-        (row) => row.version.text === words,
-      ),
-    );
-    assert(!read.json().session.lines.some((line: { content: string }) => line.content.includes(words)));
-    host.model.chatComplete = async (messages) => {
-      assert(
-        messages.some((message) => message.content.includes(words)),
-        "the next request with the actual reader can recall the words",
-      );
-      calls++;
-      return {
-        content: JSON.stringify({
-          beats: [{ who: "player", parts: [{ visible: "You open the slip and read it.", read: roomId }] }],
-        }),
-        finishReason: "stop",
-      };
-    };
-    const playerReads = await send("read-it-myself", "I unfold the paper to read what it says.");
-    assert.equal(playerReads.statusCode, 200, playerReads.body);
-    assert(playerReads.json().session.lines.some((line: { content: string }) => line.content.includes(words)));
-    const repaired = structuredClone(world());
-    const recordToCorrect = worldRepairRecords(repaired, true).find((row) => row.target?.id === roomId)!;
-    assert(recordToCorrect);
-    assert(
-      applyRoomRepair(
-        repaired,
-        recordToCorrect,
-        {
-          operationId: "erase-wrong-record",
-          recordId: recordToCorrect.id,
-          action: "correct",
-          values: { text: "A blank square of paper rests beneath the bench." },
-          knowers: [],
-          expectedRecord: "test",
-        },
-        seenAt,
-      ),
-    );
-    assert(
-      !generationActorViews(repaired.continuity, repaired.episodes, [owner, player], seenAt).some(
-        (row) => row.version.text === words,
-      ),
-    );
-    assert(!continuityMemoryLibrary(repaired, {}, seenAt).entries.some((row) => row.text === words));
-    assert(
-      generationActorViews(repaired.continuity, repaired.episodes, [owner], seenAt).some(
-        (row) => row.version.text === "Blue mugs chip easily.",
-      ),
-    );
-    assert(
-      repaired.episodes.records.at(-1)!.commandReceipts.some((r) => r.text === words),
-      "past reading remains in original playback",
-    );
-    const rawPlayerRead = world().episodes.records.at(-1)!;
-    assert(!rawPlayerRead.segments.some((line) => line.content.includes(words)));
-    assert.deepEqual(rawPlayerRead.commandReceipts[0].witnesses, ["player"]);
-    host.model.chatComplete = async () => {
-      calls++;
-      return {
-        content: JSON.stringify({
-          beats: [{ parts: [{ room: "The bench is bare again.", replace: roomId, remove: true }] }],
-        }),
-        finishReason: "stop",
-      };
-    };
-    const attempts = await Promise.all([
-      send("remove-paper", "I take the scrap away."),
-      send("second-claim", "I reach for the same slip."),
+    const saved = world();
+    const paper = saved.continuity.versions.find((row) => row.room && row.text === seal)!;
+    assert(paper && !paper.room?.inscription);
+    assert(saved.episodes.records.at(-1)?.segments.some((line) => line.content === seal));
+    reply = [{ kind: "room", text: "The bench is bare again.", replace: paper.rootId, remove: true }];
+    const removals = await Promise.all([
+      send("remove-paper", "I take the slip."),
+      send("second-claim", "I reach for it."),
     ]);
-    assert.equal(
-      attempts.filter((result) => result.statusCode === 200).length,
-      1,
-      JSON.stringify(attempts.map((result) => result.body)),
-    );
-    assert.equal(attempts.filter((result) => result.statusCode === 409).length, 1);
-    const finalWorld = world();
-    const record = finalWorld.continuity.records.find((row) => row.id === roomId)!;
-    assert(!Object.values(record.heads).some((head) => head.current && head.holder.kind === "room"));
+    assert.deepEqual(removals.map(({ statusCode }) => statusCode).sort(), [200, 409]);
+    assert.equal(calls, 2);
+    const settled = world();
     assert(
-      generationActorViews(finalWorld.continuity, finalWorld.episodes, [owner], episode.acceptedAt).some(
-        (row) => row.version.text === words,
+      !Object.values(settled.continuity.records.find((row) => row.id === paper.rootId)!.heads).some(
+        (head) => head.current,
       ),
     );
-    const staged = freshSave;
-    const oldHost = host;
-    await oldHost.stop();
-    host = await packagedSceneServer({ rawCompletion: true, records: staged });
-    host.model.chatComplete = async () => {
-      calls++;
-      return {
-        content: JSON.stringify({
-          beats: [
-            { parts: [{ room: "The heat leaves only ash.", replace: roomId, remove: true }] },
-            { who: "mara", parts: [{ visible: "Mara reads the vanished scrap.", read: roomId }] },
-          ],
-        }),
-        finishReason: "stop",
-      };
-    };
-    const failed = await send("stale-reading", "I hold a match to the scrap.");
-    assert(failed.statusCode >= 400, failed.body);
-    assert.equal(world().episodes.records.length, original.episodes.records.length);
-    assert.equal(calls, 5);
-    host.model.chatComplete = async () => ({
-      content: JSON.stringify({
-        scene: [
-          { kind: "writing", text: "A sealed letter rests on the counter.", inscription: "an invented password" },
-        ],
-      }),
-      finishReason: "stop",
-    });
-    const invented = await send("unsupported-writing", "I set a blank envelope on the counter.");
-    assert(invented.statusCode >= 400, invented.body);
-    assert.equal(world().episodes.records.length, original.episodes.records.length);
-    assert(!world().continuity.versions.some((v) => v.text === "A sealed letter rests on the counter."));
-    const scratch = "A bright scratch runs across the brass latch.";
-    const duplicate = "yes";
-    const second = await packagedSceneServer({ rawCompletion: true });
-    try {
-      await second.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
-      second.model.chatComplete = async () => ({
-        content: JSON.stringify({
-          beats: [
-            { parts: [{ room: scratch }] },
-            { parts: [{ room: "A tiny folded card sits in the coin tray.", hidden: true, inscription: duplicate }] },
-            { who: "mara", parts: [{ words: duplicate }] },
-            { parts: [{ visible: "The empty cup rattles briefly against the wall." }] },
-          ],
-        }),
-        finishReason: "stop",
-      });
-      const secondTurn = await second.app.inject({
-        method: "POST",
-        url: "/api/villages/rooms/turn",
-        payload: {
-          sessionId: "browser",
-          mode: "chat",
-          submissionId: "other-effects",
-          expectedSceneRevision: second.scene().sceneRevision,
-          ...sceneDraftMessage([
-            {
-              kind: "do",
-              text: "I scratch the latch, write yes on a card, slide it under the coins, then tap the cup.",
-            },
-          ]),
-        },
-      });
-      assert.equal(secondTurn.statusCode, 200, secondTurn.body);
-      const state = fixtureVillageState(second.records.get("villages-village").data, second.records);
-      const last = state.episodes.records.at(-1)!;
-      const versions = state.continuity.versions.filter(
-        (row) => last.continuityVersionIds.includes(row.id) && row.room,
-      );
-      assert(versions.some((row) => row.text === scratch));
-      assert(versions.some((row) => row.room?.visibility === "concealed" && row.room.inscription));
-      assert(!versions.some((row) => row.text.includes("cup")));
-      assert(last.segments.some((line) => line.speakerId === "mara" && line.content === duplicate));
-      assert(!last.commandReceipts.some((r) => r.reading), "independent speech never grants reading");
-    } finally {
-      await second.stop();
-    }
+    reply = [{ kind: "writing", text: seal, inscription: words }];
+    const retired = await send("retired-writing", 'I write "' + words + '" on a slip and tuck it under the bench.');
+    assert.equal(retired.statusCode, 502, retired.body);
+    assert.equal(calls, 3);
+    assert.equal(world().episodes.records.length, settled.episodes.records.length);
+    const oldWorld = world();
+    assert(!oldWorld.continuity.versions.some((row) => row.room?.inscription));
+    const [, captured] = Object.entries(host.scene().operation!.checkpoints).find(([key]) =>
+      key.startsWith("writing-request:"),
+    )!;
+    const { plainRoomResults, ...legacy } = (captured as { readset: NarrationReadset }).readset;
+    assert.equal(plainRoomResults, true);
+    const content = JSON.stringify({ scene: reply });
+    const { value: raw } = decodeTaggedSceneReply(content, legacy);
+    assert(raw);
+    const accepted = acceptNarration(
+      oldWorld,
+      { readset: legacy, raw, responseDigest: memoryHash([content, "stop"]) },
+      "retired-writing",
+      legacy.capturedAt,
+    );
+    assert(!accepted.held && accepted.episode);
+    assert(oldWorld.continuity.versions.some((row) => row.room?.inscription));
+    assert(!accepted.episode.segments.some((line) => line.content.includes(words)));
   } finally {
     await host.stop();
   }

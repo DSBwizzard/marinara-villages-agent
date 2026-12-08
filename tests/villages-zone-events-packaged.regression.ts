@@ -111,7 +111,32 @@ const village = coerceVillageState({
     ...defaultVillageState().startingHistory,
     reviewed: Object.fromEntries(people.map(({ characterId }) => [characterId, "resident-" + characterId])),
   },
-  venues: [venue, ...sharedVenuesFixture()],
+  venues: [
+    venue,
+    venueFixture({
+      id: "old-greens",
+      name: "The Old Greens",
+      zones: [
+        {
+          ...defaultVenueSpace("other", "An iron gate."),
+          id: "exterior",
+          name: "Entrance",
+          kind: "exterior",
+          seen: true,
+          connectedTo: ["trail"],
+        },
+        {
+          ...defaultVenueSpace("other", "A hiking trail."),
+          id: "trail",
+          name: "Hiking Trail",
+          kind: "public",
+          seen: true,
+          connectedTo: ["exterior"],
+        },
+      ],
+    }),
+    ...sharedVenuesFixture(),
+  ],
   villagers: people.map(({ characterId, name, zoneId }) => {
     const block = {
       startMinute: 0,
@@ -190,8 +215,6 @@ const episodeOf = (id: string) =>
 type Fault = { id: string; owner: "outbox" | "world"; time: "before" | "after" };
 let fault: Fault | undefined;
 let failGatheringCompletion = false;
-let captureQuietCommitFor = "";
-let quietCommit: typeof records | undefined;
 const clone = structuredClone;
 const documents = {
   getById: async (_package: string, id: string) => clone(records.get(id) ?? null),
@@ -230,15 +253,6 @@ const documents = {
     }
     if (injected?.time === "before") throw Error("Injected failure before " + injected.owner + " save");
     records.set(input.id, row);
-    if (
-      input.id === captureQuietCommitFor &&
-      prior.data.status === "opening" &&
-      row.data.status === "active" &&
-      row.data.operation?.status === "running"
-    ) {
-      quietCommit = clone(records);
-      captureQuietCommitFor = "";
-    }
     if (injected?.time === "after") throw Error("Injected acknowledgement loss after " + injected.owner + " save");
     return clone(row);
   },
@@ -262,8 +276,8 @@ const model = {
     assert.match(messages[0].content, /GM of Villages/);
     const prompt = messages.map(({ content }) => content).join("\n");
     lastPrompt = prompt;
-    assert.equal(messages.at(-2)?.role, "user");
-    lastInput = messages.at(-2)!.content;
+    if (!prompt.includes("Show a brief moment already in progress")) assert.equal(messages.at(-2)?.role, "user");
+    lastInput = messages.at(-2)?.content ?? "";
     if (lastInput === contactMessage) {
       assert.match(prompt, /Contact context: .*"boundaryZoneId":"kitchen"/u);
       assert.doesNotMatch(prompt, /"kind":"knock"|doorway contact/iu);
@@ -290,7 +304,6 @@ const model = {
 const writer = (...beats: { who?: string | object; cross?: number; parts: object[] }[]) => JSON.stringify({ beats });
 const person = (who: string, ...parts: object[]) => ({ who, parts });
 const setting = (visible: string) => ({ parts: [{ visible, view: "scene" }] });
-const quiet = writer();
 const runtime = {
   persistence: { documents },
   resources: {
@@ -576,162 +589,109 @@ try {
 
   await restart(baseline);
   await request("/rooms/end", { sessionId: sceneId, expectedSceneRevision: savedScene().sceneRevision });
-  const visits: string[] = [];
-  for (const note of ["I am making cedar shelves.", "I am learning glassblowing."]) {
-    const opened = (await request("/rooms", { venueId: placeId, zoneId: "terrace" })).session;
-    assert.equal(opened.status, "active", "an occupied ordinary visit is quiet with spontaneous events off");
-    visits.push(opened.id);
-    const record = records.get("villages-venue-visit-" + opened.id)!;
-    record.data = { ...record.data, status: "opening", visitEvent: "opening" };
-    await restart();
-    await setSpontaneousEvents(true);
-    provide({
-      segments: [{ id: "news", kind: "dialogue", speakerId: "aqua", text: note }],
-      keep: [{ id: "news", for: ["player"], class: "information", text: note, source: [{ segment: "news" }] }],
-    });
-    const before = completions;
-    const greeted = (await request("/rooms/greet", { sessionId: opened.id })).session;
-    assert.equal(greeted.status, "active");
-    assert.equal(records.get("villages-venue-visit-" + opened.id)!.data.visitEvent, undefined);
-    assert.equal(completions, before + 1);
-    await request("/rooms/greet", { sessionId: opened.id });
-    assert.equal(completions, before + 1, "Repeating a greeting replays only the same Scene");
-    await request("/rooms/end", { sessionId: opened.id, expectedSceneRevision: greeted.sceneRevision });
-    await setSpontaneousEvents(false);
-  }
-  assert.equal(new Set(visits).size, 2);
-  const greetings = storedVillage(records).episodes.records.filter((episode) => episode.submissionId === "greeting");
-  assert.deepEqual(
-    greetings.map((episode) => episode.sceneId),
-    visits,
-  );
-  assert.equal(new Set(greetings.flatMap((episode) => episode.continuityVersionIds)).size, 2);
-
-  const emptyVenue = village.venues[1]!;
-  const emptyZone = emptyVenue.zones!.find((zone) => zone.kind !== "exterior")!;
-  const emptyVisit = (await request("/rooms", { venueId: emptyVenue.id, zoneId: "exterior" })).session;
-  assert.equal(emptyVisit.status, "active");
-  const emptyRecord = records.get("villages-venue-visit-" + emptyVisit.id)!;
-  emptyRecord.data = { ...emptyRecord.data, visitEvent: "waiting" };
-  await restart();
   await setSpontaneousEvents(true);
+  const green = (await request("/rooms", { venueId: "old-greens", zoneId: "exterior" })).session;
+  assert.equal(green.status, "active");
+  assert.equal(green.visitEventOpening, undefined);
   const beforeEmpty = completions;
-  const movedEmpty = (
+  assert.equal((await request("/rooms/greet", { sessionId: green.id })).session.status, "active");
+  const trail = (
     await request("/rooms/zone", {
-      sessionId: emptyVisit.id,
-      zoneId: emptyZone.id,
-      expectedSceneRevision: emptyVisit.sceneRevision,
+      sessionId: green.id,
+      zoneId: "trail",
+      expectedSceneRevision: green.sceneRevision,
     })
   ).session;
-  assert.equal(movedEmpty.visitEventOpening, true);
-  assert.deepEqual(movedEmpty.activeIds, []);
-  assert.equal(completions, beforeEmpty, "Movement commits before the GM call");
-  answer = { content: writer({ parts: [{ visible: "A loose awning snaps in the wind." }] }), finishReason: "stop" };
-  const greetedEmpty = (await request("/rooms/greet", { sessionId: emptyVisit.id })).session;
-  assert.equal(greetedEmpty.status, "active");
-  assert.match(lastPrompt, /observable local development can happen even if the Zone is empty/);
-  assert.match(JSON.stringify(greetedEmpty.lines), /loose awning snaps in the wind/);
-  await request("/rooms/greet", { sessionId: emptyVisit.id });
-  assert.equal(completions, beforeEmpty + 1, "Replaying an empty-Zone opening cannot generate twice");
-  await request("/rooms/end", { sessionId: emptyVisit.id, expectedSceneRevision: greetedEmpty.sceneRevision });
-  await setSpontaneousEvents(false);
-
-  const displaced = (await request("/rooms", { venueId: emptyVenue.id, zoneId: "exterior" })).session;
-  const displacedRecord = records.get("villages-venue-visit-" + displaced.id)!;
-  displacedRecord.data = { ...displacedRecord.data, status: "opening", visitEvent: "opening" };
-  await restart();
-  await setSpontaneousEvents(true);
-  const beforeDisplaced = completions;
-  const greetedDisplaced = (await request("/rooms/greet", { sessionId: displaced.id })).session;
-  assert.equal(greetedDisplaced.status, "active");
-  assert.equal(completions, beforeDisplaced, "An unstarted Move event cannot dispatch after return to Entrance");
-  await request("/rooms/end", { sessionId: displaced.id, expectedSceneRevision: greetedDisplaced.sceneRevision });
-  await setSpontaneousEvents(false);
-
-  for (const content of [
-    quiet,
-    writer(
-      setting("The square is still waking."),
-      person(
-        "passerby-rat",
-        { visible: "A hooded baker hurries past the entrance." },
-        { words: "Mind the middle stones." },
-      ),
-    ),
-    writer({ parts: [{ actors: ["passerby-rat"], visible: "A hooded baker hurries by." }] }),
-    writer(
-      {
-        parts: [
-          {
-            visible: "A baker approaches.",
-            choice: "npc.admit",
-            terms: { localKey: "new:baker", name: "Mira", characterization: "A baker." },
-          },
-        ],
-      },
-      person("new:baker", { words: "Mind the middle stones." }),
-    ),
-  ]) {
-    const beforeVisit = clone(records);
-    const visit = (await request("/rooms", { venueId: emptyVenue.id, zoneId: "exterior" })).session;
-    const recordId = "villages-venue-visit-" + visit.id;
-    const record = records.get(recordId)!;
-    record.data = { ...record.data, status: "opening", visitEvent: "place" };
-    await restart();
-    await setSpontaneousEvents(true);
-    answer = { content, finishReason: "stop" };
-    const before = completions;
-    if (content !== quiet) {
-      await request("/rooms/greet", { sessionId: visit.id }, 502);
-      assert(!fixtureSceneState(records.get(recordId)!.data, records).lines.some((line) => line.role === "assistant"));
-      assert.equal(completions, before + 1);
-      await restart(beforeVisit);
-      continue;
-    }
-    captureQuietCommitFor = recordId;
-    const settled = (await request("/rooms/greet", { sessionId: visit.id })).session;
-    assert.equal(settled.status, "active");
-    assert.deepEqual(settled.lines, [], "A quiet or ungrounded opening leaves no partial narration");
-    if (content === quiet) assert(quietCommit, "Capture the saved outcome before coordinator completion");
-    await restart(quietCommit);
-    quietCommit = undefined;
-    assert.equal(records.get(recordId)!.data.operation?.status, "complete");
-    const resumed = (await request("/rooms/greet", { sessionId: visit.id })).session;
-    assert.equal(completions, before + 1, "A settled quiet result cannot dispatch again after restart");
-    await request("/rooms/end", { sessionId: visit.id, expectedSceneRevision: resumed.sceneRevision });
-    await setSpontaneousEvents(false);
-  }
-
-  const arrivalAtEntrance = (await request("/rooms", { venueId: placeId, zoneId: "exterior" })).session;
-  const entranceRecord = records.get("villages-venue-visit-" + arrivalAtEntrance.id)!;
-  entranceRecord.data = { ...entranceRecord.data, status: "opening", visitEvent: "place" };
-  await restart();
-  const beforeDisabled = completions;
-  const quietEntrance = (await request("/rooms/greet", { sessionId: arrivalAtEntrance.id })).session;
-  assert.equal(quietEntrance.status, "active");
-  assert.equal(completions, beforeDisabled, "a persisted visit event is skipped if the setting is off before dispatch");
-  await request("/rooms/end", { sessionId: quietEntrance.id, expectedSceneRevision: quietEntrance.sceneRevision });
-  const placeArrival = (await request("/rooms", { venueId: placeId, zoneId: "exterior" })).session;
-  const placeRecord = records.get("villages-venue-visit-" + placeArrival.id)!;
-  placeRecord.data = { ...placeRecord.data, status: "opening", visitEvent: "place" };
-  await restart();
-  await setSpontaneousEvents(true);
-  const readyEntrance = (await request("/rooms/active")).session;
-  assert.equal(readyEntrance.visitEventOpening, true);
-  assert.deepEqual(readyEntrance.activeIds, []);
+  assert.equal(trail.status, "active");
+  assert.equal(trail.visitEventOpening, undefined);
+  assert(trail.lines.some((line: { content: string }) => line.content === "You arrive at Hiking Trail."));
+  const entrance = (
+    await request("/rooms/zone", {
+      sessionId: green.id,
+      zoneId: "exterior",
+      expectedSceneRevision: trail.sceneRevision,
+    })
+  ).session;
+  assert(entrance.lines.some((line: { content: string }) => line.content === "You arrive at The Old Greens."));
+  assert.equal(completions, beforeEmpty, "An empty Old Greens visit and Zone crossing use zero GM calls");
   answer = {
-    content: writer(setting("A loose cart rolls down the approach and wedges across the gate.")),
+    content: JSON.stringify({ scene: [{ kind: "visible", text: "Wind rustles the leaves." }] }),
     finishReason: "stop",
   };
-  const greetedEntrance = (await request("/rooms/greet", { sessionId: placeArrival.id })).session;
-  assert.equal(greetedEntrance.status, "active");
-  assert.equal(completions, beforeDisabled + 1);
-  assert.match(JSON.stringify(greetedEntrance.lines), /loose cart rolls down the approach/);
-  assert.equal(greetedEntrance.zoneId, "exterior");
-  await request("/rooms/greet", { sessionId: placeArrival.id });
-  assert.equal(completions, beforeDisabled + 1, "the saved opening never dispatches again");
+  const sent = (
+    await request("/rooms/turn", {
+      sessionId: green.id,
+      submissionId: "greens-first-send",
+      expectedSceneRevision: entrance.sceneRevision,
+      mode: "chat",
+      ...sceneChatDraft("I stop by the wall.", "do"),
+    })
+  ).session;
+  assert.equal(completions, beforeEmpty + 1);
+  assert(sent.lines.some((line: { content: string }) => line.content === "Wind rustles the leaves."));
+  await request("/rooms/end", { sessionId: green.id, expectedSceneRevision: sent.sceneRevision });
+
+  for (const reply of ["speech", "forbidden-writing", "quiet", "connection-error"] as const) {
+    const visit = (await request("/rooms", { venueId: placeId, zoneId: "kitchen" })).session;
+    assert.deepEqual(visit.activeIds, ["neighbor"]);
+    assert.equal(visit.visitEventOpening, true);
+    const before = completions;
+    const content =
+      reply === "speech"
+        ? JSON.stringify({
+            scene: [
+              { kind: "visible", who: "neighbor", text: "Neighbor turns over a seed packet." },
+              { kind: "speech", who: "neighbor", text: "These should have gone in last week." },
+            ],
+          })
+        : reply === "forbidden-writing"
+          ? JSON.stringify({
+              scene: [
+                { kind: "visible", text: "The room is bright." },
+                { kind: "writing", text: "A placard hangs on the door.", inscription: "The kitchen is closed." },
+              ],
+            })
+          : '{"scene":[]}';
+    answer =
+      reply === "connection-error"
+        ? {
+            content: () => {
+              throw Error("Provider unavailable");
+            },
+            finishReason: "stop",
+          }
+        : { content, finishReason: "stop" };
+    const greet = () => request("/rooms/greet", { sessionId: visit.id });
+    if (reply === "connection-error") {
+      await request("/rooms/greet", { sessionId: visit.id }, 500);
+      assert.equal(completions, before + 1);
+      const held = (await request("/rooms/active")).session;
+      assert.equal(held.status, "opening");
+      assert.equal(held.operation.status, "interrupted");
+      const continued = (await request("/rooms/continue", { sessionId: visit.id })).session;
+      assert.equal(completions, before + 1);
+      await request("/rooms/end", { sessionId: visit.id, expectedSceneRevision: continued.sceneRevision });
+      continue;
+    }
+    const [first, concurrent] = await Promise.all([greet(), greet()]);
+    const opened = first.session;
+    assert.deepEqual(opened.lines, concurrent.session.lines);
+    assert.equal(opened.status, "active");
+    assert.equal(completions, before + 1);
+    assert.match(lastPrompt, /Show a brief moment already in progress/u);
+    assert.doesNotMatch(lastPrompt, /Feddy Fastbayer|Distant Resident|Room result|Company choices|inscription/u);
+    assert.equal(
+      opened.lines.some((line: { content: string }) => line.content === "These should have gone in last week."),
+      reply === "speech",
+    );
+    assert(!opened.lines.some((line: { content: string }) => line.content.includes("placard")));
+    await greet();
+    assert.equal(completions, before + 1, "The same Scene can never purchase a second spontaneous opening");
+    await request("/rooms/end", { sessionId: visit.id, expectedSceneRevision: opened.sceneRevision });
+  }
 
   await setSpontaneousEvents(false);
+  const placeArrival = (await request("/rooms", { venueId: placeId, zoneId: "exterior" })).session;
   const entranceId = placeArrival.id;
   const savedEntrance = () => fixtureSceneState(records.get("villages-venue-visit-" + entranceId)!.data, records);
   async function entranceTurn(

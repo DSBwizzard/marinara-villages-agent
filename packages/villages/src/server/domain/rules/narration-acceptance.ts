@@ -11,6 +11,7 @@ import type { VillageState } from "../models/world.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, relationshipActors, relationshipCalendar } from "./continuity-actors.js";
 import {
+  INELIGIBLE_RELATIONSHIP_ACTOR,
   applyContinuityWrite,
   assertContinuityProvenance,
   continuityHolderKey,
@@ -255,6 +256,27 @@ export function acceptNarrationContinuity(
     ],
     native: Object.fromEntries(Object.entries(native.receipts).map(([id, receipt]) => ["native:" + id, receipt])),
   };
+  if (readset.proposedTime) {
+    const index = reply.segments.findIndex(
+      (part) => part.kind === "dialogue" && (part.declinePlan || part.offerAppointment),
+    );
+    const line = source.lines[index];
+    if (
+      !line ||
+      line.speakerId !== readset.proposedTime.actorId ||
+      line.contactHidden ||
+      !line.heardBy.includes("player") ||
+      line.soundOnly?.player ||
+      line.kind === "side"
+    )
+      return {
+        held: true as const,
+        rejected: [{ id: "plan-answer", reason: "The player must hear the resident answer the proposal." }],
+        acceptedIds: [],
+        usableIds: [],
+        episode: undefined,
+      };
+  }
   const disclosures: NonNullable<AcceptedEpisode["bedroomDisclosures"]> = [];
   for (const [index, part] of reply.segments.entries()) {
     if (part.kind !== "dialogue" || !part.shareBedroom) continue;
@@ -793,6 +815,41 @@ export function acceptNarrationContinuity(
         readset.writerBeats,
       );
       const write = keep.write;
+      const personal =
+        write.holders.every((holder) => holder.kind === "actor") &&
+        !!write.owner &&
+        ["perspective", "desire", "motivation", "viewpoint"].includes(keep.effectiveClass) &&
+        !isSceneDecisionKeep(note);
+      if (readset.personalSceneNotes && personal) {
+        if (
+          !header.requires.length &&
+          Object.keys(note).every((key) => key === "protection" || key === "replace" || actorNoteFields.has(key))
+        )
+          effect.independent = true;
+        memoryRequire(
+          readset.personalSceneNotes !== "protected" && !admission.protectedRoots.length,
+          "Personal notes are unavailable in this protected Scene.",
+        );
+        memoryRequire(
+          relationship.impact === undefined ||
+            relationship.impact === "small-positive" ||
+            relationship.impact === "small-negative",
+          "A Scene can record only a small Warmth change.",
+        );
+        memoryRequire(
+          relationship.romance === undefined ||
+            ["grows", "fades", "eases", "unwelcome"].includes(String(relationship.romance)),
+          "A Scene can record only a small Romantic Interest change.",
+        );
+        if (!note.text && (relationship.impact || relationship.romance)) {
+          memoryRequire(
+            [write.owner?.id, write.about?.[0]?.id].every((id) =>
+              admission.relationshipActors.some((actor) => actor.id === id),
+            ),
+            INELIGIBLE_RELATIONSHIP_ACTOR,
+          );
+        }
+      }
       const owner = write.owner;
       const subject = write.about?.[0];
       // The ordinary Memory must already have its own private holder, exact text and witnessed source.

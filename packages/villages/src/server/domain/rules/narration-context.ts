@@ -1,3 +1,8 @@
+import {
+  relationshipBehaviorBand,
+  ROMANCE_THRESHOLDS,
+  WARMTH_THRESHOLDS,
+} from "../../../shared/contracts/relationships.js";
 import { pendingMutualOffers } from "./scene-pending-proposals.js";
 import { findCardCharacter } from "./visitors.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
@@ -361,11 +366,38 @@ export function narrationContinuityContext(
       ),
   );
   const relationships = relationshipAttitudes(state.continuity, holders);
-  if (relationships.length)
+  const attitudes = relationships.map(({ for: owner, about, score = 0, romanticInterest = 0 }) => {
+    const band = (value: number, thresholds: readonly number[]) =>
+      relationshipBehaviorBand(value, thresholds) + Math.sign(value) + 4;
+    const warmth = [
+      "hostile",
+      "avoids company",
+      "distant",
+      "guarded",
+      "neutral",
+      "open to company",
+      "enjoys company",
+      "close",
+      "devoted",
+    ][band(score, WARMTH_THRESHOLDS)];
+    const romance = [
+      "lasting romantic aversion",
+      "seeks romantic distance",
+      "avoids advances",
+      "slight romantic reluctance",
+      "",
+      "some romantic curiosity",
+      "feels attraction",
+      "interested in dating",
+      "interested in a partnership",
+    ][band(romanticInterest, ROMANCE_THRESHOLDS)];
+    return [owner, about, [warmth, romance].filter(Boolean).join(", ")];
+  });
+  if (attitudes.length)
     parts.push({
       ...emptyPart(),
       block: {
-        text: JSON.stringify({ relationships }),
+        text: "Private attitudes [resident, toward, feeling]: " + JSON.stringify(attitudes),
         evidenceId: "relationship-attitudes",
         optional: "memory",
         pruningPriority: 1,

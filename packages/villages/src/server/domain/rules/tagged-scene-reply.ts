@@ -361,7 +361,6 @@ export function decodeTaggedSceneReply(
   };
   const unwitnessedScenery = new Set<string>();
   const separatedView = () => {
-    if (!flatWriter) return false;
     const playerZone = positionAtBeat("player");
     return [...speakers.keys(), ...newcomers.keys()].some((actor) => {
       const zone = positionAtBeat(actor);
@@ -438,9 +437,10 @@ export function decodeTaggedSceneReply(
         (name) => (name === "player" || speakers.has(name) || newcomers.has(name) ? name : resolveAlias(name)?.id),
         (text, starts) => paragraphs.set(positions.length, { text, starts }),
         positionAtBeat,
-        () => requireEntranceViewpoint || separatedView(),
-        () => {
-          if (separatedView()) unwitnessedScenery.add("beat-" + (positions.length + 1));
+        (explicitView) => {
+          // Preserve witnessed local scenery on older captures, and let a previously missing viewpoint play safely.
+          if (readset.unattributedPlayback || (requireEntranceViewpoint && !explicitView) || separatedView())
+            unwitnessedScenery.add("beat-" + (positions.length + 1));
         },
         (who, profile, channel) => {
           if (who === "player" || speakers.has(who) || newcomers.has(who)) return !profile;
@@ -1353,8 +1353,6 @@ export function decodeTaggedSceneReply(
       }
       const prose = handles.length ? text.replace(privateNpcHandle, "").trim() : text;
       if (!prose && !emptyAnchor) continue;
-      // Scenery can play at a split viewpoint without becoming evidence of an out-of-sight action.
-
       anchor = {
         id,
         kind: "narration",
@@ -1519,6 +1517,7 @@ export function decodeTaggedSceneReply(
           readset.bedroomChoices?.some((room) => room.actor === speakerId)
         )
           beat.shareBedroom = true;
+        else if (tag === "decline plan" && readset.proposedTime?.actorId === speakerId) beat.declinePlan = true;
         else if (tag === "shout" && !beat.delivery) beat.delivery = "shout";
         else if (tag === "aside" && !beat.presentation) beat.presentation = "aside";
         else if (tag === "introduce" && introduction && !beat.introduceName) beat.introduceName = true;
@@ -2077,6 +2076,7 @@ export function decodeTaggedSceneReply(
         beat.compactAppointment ||
         beat.shareAgenda ||
         beat.shareBedroom ||
+        beat.declinePlan ||
         beat.id === MARI_FAREWELL_BEAT ||
         beat.requires.some((id) => !commands.some((command) => command.id === id && command.type === "npc.admit")))
     )
