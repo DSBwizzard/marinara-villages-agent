@@ -192,7 +192,35 @@ export function createSceneWriting({
     const village = relationshipPlayView(sceneContinuityView(authority, original), relationshipSources),
       venue = findLocation(village, original.placeId);
     if (!venue) throw conflict("The Scene's Place is unavailable. The draft is retained.");
-    const scene = original.contactGeneration?.zoneEvents ? original : zoneEventScene(original, venue);
+    const spontaneousOpening =
+      mode === "greet" && (original.visitEvent === "place" || original.visitEvent === "opening");
+    const routed = original.contactGeneration?.zoneEvents ? original : zoneEventScene(original, venue);
+    const openingIds = spontaneousOpening
+      ? original.activeIds.filter(
+          (id) =>
+            contactPosition(original, id) === original.zoneId &&
+            village.villagers.some(({ characterId }) => characterId === id),
+        )
+      : undefined;
+    const scene = openingIds
+      ? {
+          ...routed,
+          activeIds: openingIds,
+          participants: original.participants.filter(({ characterId }) => openingIds.includes(characterId)),
+          sceneAttendance: routed.sceneAttendance && {
+            ...routed.sceneAttendance,
+            occupants: routed.sceneAttendance.occupants.filter(({ characterId }) => openingIds.includes(characterId)),
+          },
+          accompanying: routed.accompanying?.filter(({ characterId }) => openingIds.includes(characterId)),
+          contactGeneration: {
+            ...routed.contactGeneration!,
+            actorIds: openingIds,
+            localIds: openingIds,
+            remoteIds: [],
+            doorwayVoiceIds: [],
+          },
+        }
+      : routed;
     memoryRequire(scene.contactGeneration?.venue?.id === scene.placeId, "admitted writing location changed");
     // Selection can favor the last speaker. Serialize the resulting cast in a stable order.
     const selectedIds = scene.contactGeneration!.actorIds!.toSorted(),
@@ -242,12 +270,11 @@ export function createSceneWriting({
       npcSpeakerNames[npc.id] = npc.name;
       return npcProfile(npc);
     });
-    const spontaneousOpening = mode === "greet" && (scene.visitEvent === "place" || scene.visitEvent === "opening");
     const nativeCommands =
       !scene.visitorIntroduction &&
       ((mode !== "chat" && !spontaneousOpening) || !!scene.contactGeneration?.instruction);
     const tagged = !scene.visitorIntroduction;
-    const decisionBeats = tagged;
+    const decisionBeats = tagged && !spontaneousOpening;
     const leadSpeakerId = rememberFor ?? scene.contactGeneration?.leadSpeakerId;
     const groundedEntrance =
       tagged &&
@@ -725,6 +752,29 @@ export function createSceneWriting({
           ...context.pendingOffers.filter((p) => p.kind === "booking"),
         ]
       : [];
+    const openingBlocks = spontaneousOpening
+      ? buildVenueSceneBlocks({
+          direction: blocksFor([
+            "GM of Villages. Show a brief moment already in progress as the player arrives. A resident can be occupied alone, or the people here can be interacting. Give them specific, natural actions and words. Use only the listed people. The player has just arrived and has done and said nothing. Leave them free to engage.",
+            venueWritingDirection(village.narrationStyle, player.name, true),
+          ]),
+          identity: blocksFor(profiles),
+          format: blocksFor([
+            'Return only {"scene":[{"kind":"visible","who":"resident ID","text":"visible action"},{"kind":"speech","who":"resident ID","text":"their words"}]}. Use two to four short entries, or {"scene":[]} for a quiet arrival. Name performers with who or actors.',
+          ]),
+          frame: blocksFor([
+            JSON.stringify({
+              location,
+              description: venue.zones?.find((zone) => zone.id === scene.zoneId)?.description,
+              time: calendar.time,
+            }),
+          ]),
+          circumstances: [],
+          conversation: [],
+          authoredInstructions: [],
+          metadata: [],
+        })
+      : undefined;
     const blocks = buildVenueSceneBlocks({
       direction: blocksFor([
         sceneWriterRules,
@@ -805,9 +855,9 @@ export function createSceneWriting({
           ? "The attached part supplies its evidence. Speech establishes what was said. A witnessed result establishes what happened."
           : "",
         decisionBeats
-          ? 'For a lasting change use kind:"room" with text describing what remains. For a readable object use {kind:"writing",text:"<visible placement>",inscription:"<exact words written in Do>"}. Keep folded contents out of public prose. Use hidden:true for a concealed object.' +
+          ? 'For a lasting change use kind:"room" with text describing what remains. Use hidden:true for a concealed object.' +
             (context.parts.some((part) => part.block.evidenceId?.startsWith("room-context:"))
-              ? " Use replace with the fitted Room ID to change an entry, remove:true to remove it, or inscription:null to erase the writing."
+              ? " Use replace with the fitted Room ID to change an entry or remove:true to remove it."
               : "") +
             " Only the owner knows a private score." +
             " An existing private Memory becomes known to another person only through fresh evidence available to them. Put the choice and terms on the same part as the words or action that settles it. Each settled agreement or disclosure needs its matching decision. Use the refusal or withdrawal decision when ending an existing offer. A guess, question or unmet condition creates no new agreement."
@@ -1055,183 +1105,183 @@ export function createSceneWriting({
           : []),
       ],
     });
+    const replyReminder =
+      "## Scene reply reminder\n" +
+      (groundedEntrance
+        ? "The viewpoint is the player’s side of this entrance. A voice through a doorway gives no view of its speaker.\n"
+        : "") +
+      (submission
+        ? "The current player submission is in order." +
+          (spoken
+            ? initialListeners.length
+              ? "\nThese speakers heard the player before any crossing: " +
+                JSON.stringify(initialListeners) +
+                ". {spoken:N} cites the player’s utterance. A resident’s answer has its own source."
+              : "\nNobody in the captured cast heard the player speak."
+            : "\nThis submission contains no player speech to cite.") +
+          (approaches.length
+            ? ' If a Do brings the player face to face with a new NPC before speaking, cite the player’s description of that person with firstContact:{input:"<their words in that Do>"} in their profile. The game records only their subsequent hearing.' +
+              (initialListeners.length
+                ? ""
+                : " Establish contact on this Send. Their answer to any withheld words can follow on the next Send.") +
+              (approaches.length > 1
+                ? " For repeated wording, occurrence counts matches in Do passages followed by speech, starting at 1."
+                : "")
+            : "") +
+          " Other crossings and arrivals you author happen after this submission. An attempt is what the player tries. Private text guides this reply only. Use it to choose observable details. Keep the thought itself, including paraphrases, out of shared narration. Single quotes inside it are private too. A resident needs their own evidence to mention, hint at, or react to the underlying secret. A Do attempt alone is not proof of a completed action.\n"
+        : "") +
+      (mode === "leave"
+        ? "Finish the departure and end before arrival. "
+        : `Keep the player in ${JSON.stringify("name" in playerZone ? playerZone.name : playerZone.id)} until they use Move or Visit. Residents can move separately. `) +
+      attendanceDirection +
+      (currentRefusals.length
+        ? "Declined Zones for company with the player: " +
+          JSON.stringify(currentRefusals) +
+          ". A fresh crossing agreement or explicit offer to escort the player into that Room can authorize one visit. Other people know only what they witnessed.\n"
+        : "") +
+      (currentCompany.length
+        ? "Company already agreed with the player: " +
+          JSON.stringify(
+            currentCompany.map((row) => ({
+              actor: row.actorId,
+              scope:
+                row.outingVenue === "*"
+                  ? "multi-stop outing"
+                  : row.outingVenue
+                    ? { venue: village.venues.find((place) => place.id === row.outingVenue)?.name ?? row.outingVenue }
+                    : row.following
+                      ? "within this Venue"
+                      : {
+                          crossingTo: companyZoneName(row.zoneId),
+                        },
+              ...(row.trespass && { trespass: true }),
+            })),
+          ) +
+          ". Continue from this agreement. Use ordinary narration or speech unless the decision changes. Other people know only what they witnessed.\n"
+        : "") +
+      (location.residents.some((resident) => resident.arrivedWithPlayerFrom)
+        ? "A resident with arrivedWithPlayerFrom has already made that crossing with the player. Continue from their shared arrival. Other residents know only what they witnessed.\n"
+        : "") +
+      (groundedEntrance
+        ? "Already beside the player on the entrance side: " +
+          JSON.stringify(
+            location.residents.filter(({ location }) => location === "with player").map(({ name }) => name),
+          ) +
+          ". Keep their actions and speech on this side even if the player addresses a door or window. Leave unseen reactions offscreen. An adjacent resident can answer in an ordinary voice while staying in their Zone.\n"
+        : "") +
+      (scene.visitorIntroduction
+        ? 'Mark Mari’s first farewell words with choice:"farewell".'
+        : [
+            groundedEntrance
+              ? "Narrate from the player’s side. A named performer must already be visible or actually cross."
+              : "",
+            groundedEntrance || adjacentSpeakers.length || crossings.length
+              ? 'At an entrance or with people in another Zone, give surroundings view:"scene" and describe the side where the player stands. With people on another side, anonymous scenery is playback only. Name people doing visible actions. Speech carries within earshot.'
+              : "",
+            visibleSpeakers.length ? "Present speakers: " + JSON.stringify(visibleSpeakers.map(speechHeader)) : "",
+            adjacentSpeakers.length
+              ? "Audible one Zone away (cannot see gestures until a crossing): " +
+                JSON.stringify(adjacentSpeakers.map(speechHeader))
+              : "",
+            crossings.length
+              ? "Put the listed number in choice on the visible entry where the actor actually crosses. A return retraces the listed crossing and takes its own entry. Crossing choices [N, actor, Zone ID or null for leaving or returning, destination, any conditions]: " +
+                JSON.stringify(
+                  crossings.map((c, i) => [
+                    sceneSpeechActions.length + i + 1,
+                    c.actorId,
+                    c.after ? null : c.to,
+                    c.after ? "return" : c.to === null ? "leave Scene" : companyZoneName(c.to),
+                    ...(c.trespass ? ["trespass"] : []),
+                    ...(c.after ? ["after " + (sceneSpeechActions.length + c.after)] : []),
+                  ]),
+                )
+              : "",
+            crossingLimits.length ? "Available Villager places by destination: " + JSON.stringify(crossingLimits) : "",
+            bedrooms.length
+              ? 'Private to each resident; choice:"bedroom" on words sharing their sleeping place: ' +
+                JSON.stringify(bedrooms.map(({ actor, zoneName, venueName }) => [actor, zoneName, venueName]))
+              : "",
+            canOfferAppointment ? "Existing dates can be discussed freely. Supporting NPC plans stay informal." : "",
+            canInviteForVisit
+              ? "Visit choices [choice, speaker ID, Venue ID, Zone ID, Venue name, Zone name, outside hours, any escort limit]: " +
+                JSON.stringify(
+                  visitOptions.map((o) => [
+                    o.option,
+                    o.actorId,
+                    o.venueId,
+                    o.zoneId,
+                    o.name,
+                    o.room,
+                    !!o.afterHours,
+                    ...("escortRequired" in o
+                      ? ["escort required"]
+                      : "escortAvailable" in o
+                        ? ["unescorted only"]
+                        : []),
+                  ]),
+                ) +
+                '. Add terms:{"escort":true} to admit the player for an escorted visit. Move performs the crossing.'
+              : "",
+            followingBySpeaker.size
+              ? "Company choices [number, decision] by speaker: " +
+                JSON.stringify(followingMenu) +
+                ". A visible gesture may express local agreement. A choice that starts or ends company belongs on the agreement, even for a walk happening now. Company grants no entry permission." +
+                (followingOptions.some((row) => row.helpTrespass)
+                  ? ' If the player needs permission and the speaker explicitly agrees to help them trespass, add terms:{"trespass":true} on their words.'
+                  : "")
+              : "",
+            blockedExit
+              ? "Move cannot take the player directly out from here with current access." +
+                (knownStep ? " A way toward Entrance goes via " + JSON.stringify(knownStep.name) + "." : "")
+              : "",
+            outingVenues.length
+              ? "Venue company choices in speakers order. When agreeing to go or reaffirming an unsaved plan, attach the destination number as choice. Directions alone need none. " +
+                (hasSavedWalk ? "" : "These speakers have no saved Venue walk. ") +
+                (blockedExit || movementOptions.destinations.some((row) => row.trespassZoneIds.length)
+                  ? 'For spoken consent to trespass on the way out add terms:{"trespass":true}. '
+                  : "") +
+                (venueMenu.groupLimits
+                  ? 'For an immediate Villager group trip use "trip N" within groupLimits. '
+                  : "") +
+                JSON.stringify(venueMenu)
+              : "",
+          ]
+            .filter(Boolean)
+            .join("\n")) +
+      (pendingProposals.length
+        ? "\nOpen resident proposals " +
+          JSON.stringify(
+            pendingProposals.map((p, i) => [
+              i + 1,
+              p.actor,
+              p.kind,
+              ...("signed" in p && p.signed ? ["already signed"] : []),
+              ...(p.kind === "work"
+                ? [p.venue, p.id]
+                : p.kind === "housing"
+                  ? [p.venue, p.person]
+                  : [
+                      p.meeting ? [p.meeting.activity, p.meeting.time] : (p.subject ?? p.refs[0]),
+                      ...(p.kind === "appointment" && !p.canAgree ? ["slot unavailable"] : []),
+                    ]),
+              availableProposalAnswers(p),
+            ]),
+          ) +
+          '. For each proposal discussed, choose one of its listed answers. Attach choice:"proposal N answer" to the resident’s words. Use question or defer for unsettled terms. The player decides for themselves.' +
+          (pendingProposals.some((p) => p.kind === "appointment" && p.meeting)
+            ? " To counter an open meeting, use proposal N counter with only the changed activity, date, startMinute, endMinute or destination. Moving its start preserves its duration."
+            : "") +
+          (pendingProposals.some((p) => availableProposalAnswers(p).includes("present"))
+            ? " Present offers previously signed terms aloud."
+            : "")
+        : "");
     const fitted = fitVenueWritingMessages(
       model,
-      blocks,
+      openingBlocks ?? blocks,
       submission ? JSON.stringify(submission) : writerInput,
-      Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
+      Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, spontaneousOpening ? 1024 : VENUE_REPLY_MAX_TOKENS),
       "Narration",
-      "## Scene reply reminder\n" +
-        (groundedEntrance
-          ? "The viewpoint is the player’s side of this entrance. A voice through a doorway gives no view of its speaker.\n"
-          : "") +
-        (submission
-          ? "The current player submission is in order." +
-            (spoken
-              ? initialListeners.length
-                ? "\nThese speakers heard the player before any crossing: " +
-                  JSON.stringify(initialListeners) +
-                  ". {spoken:N} cites the player’s utterance. A resident’s answer has its own source."
-                : "\nNobody in the captured cast heard the player speak."
-              : "\nThis submission contains no player speech to cite.") +
-            (approaches.length
-              ? ' If a Do brings the player face to face with a new NPC before speaking, cite the player’s description of that person with firstContact:{input:"<their words in that Do>"} in their profile. The game records only their subsequent hearing.' +
-                (initialListeners.length
-                  ? ""
-                  : " Establish contact on this Send. Their answer to any withheld words can follow on the next Send.") +
-                (approaches.length > 1
-                  ? " For repeated wording, occurrence counts matches in Do passages followed by speech, starting at 1."
-                  : "")
-              : "") +
-            " Other crossings and arrivals you author happen after this submission. An attempt is what the player tries. Private text guides this reply only. Use it to choose observable details. Keep the thought itself, including paraphrases, out of shared narration. Single quotes inside it are private too. A resident needs their own evidence to mention, hint at, or react to the underlying secret. A Do attempt alone is not proof of a completed action.\n"
-          : "") +
-        (mode === "leave"
-          ? "Finish the departure and end before arrival. "
-          : `Keep the player in ${JSON.stringify("name" in playerZone ? playerZone.name : playerZone.id)} until they use Move or Visit. Residents can move separately. `) +
-        attendanceDirection +
-        (currentRefusals.length
-          ? "Declined Zones for company with the player: " +
-            JSON.stringify(currentRefusals) +
-            ". A fresh crossing agreement or explicit offer to escort the player into that Room can authorize one visit. Other people know only what they witnessed.\n"
-          : "") +
-        (currentCompany.length
-          ? "Company already agreed with the player: " +
-            JSON.stringify(
-              currentCompany.map((row) => ({
-                actor: row.actorId,
-                scope:
-                  row.outingVenue === "*"
-                    ? "multi-stop outing"
-                    : row.outingVenue
-                      ? { venue: village.venues.find((place) => place.id === row.outingVenue)?.name ?? row.outingVenue }
-                      : row.following
-                        ? "within this Venue"
-                        : {
-                            crossingTo: companyZoneName(row.zoneId),
-                          },
-                ...(row.trespass && { trespass: true }),
-              })),
-            ) +
-            ". Continue from this agreement. Use ordinary narration or speech unless the decision changes. Other people know only what they witnessed.\n"
-          : "") +
-        (location.residents.some((resident) => resident.arrivedWithPlayerFrom)
-          ? "A resident with arrivedWithPlayerFrom has already made that crossing with the player. Continue from their shared arrival. Other residents know only what they witnessed.\n"
-          : "") +
-        (groundedEntrance
-          ? "Already beside the player on the entrance side: " +
-            JSON.stringify(
-              location.residents.filter(({ location }) => location === "with player").map(({ name }) => name),
-            ) +
-            ". Keep their actions and speech on this side even if the player addresses a door or window. Leave unseen reactions offscreen. An adjacent resident can answer in an ordinary voice while staying in their Zone.\n"
-          : "") +
-        (scene.visitorIntroduction
-          ? 'Mark Mari’s first farewell words with choice:"farewell".'
-          : [
-              groundedEntrance
-                ? "Narrate from the player’s side. A named performer must already be visible or actually cross."
-                : "",
-              groundedEntrance || adjacentSpeakers.length || crossings.length
-                ? 'At an entrance or with people in another Zone, give surroundings view:"scene" and describe the side where the player stands. With people on another side, anonymous scenery is playback only. Name people doing visible actions. Speech carries within earshot.'
-                : "",
-              visibleSpeakers.length ? "Present speakers: " + JSON.stringify(visibleSpeakers.map(speechHeader)) : "",
-              adjacentSpeakers.length
-                ? "Audible one Zone away (cannot see gestures until a crossing): " +
-                  JSON.stringify(adjacentSpeakers.map(speechHeader))
-                : "",
-              crossings.length
-                ? "Put the listed number in choice on the visible entry where the actor actually crosses. A return retraces the listed crossing and takes its own entry. Crossing choices [N, actor, Zone ID or null for leaving or returning, destination, any conditions]: " +
-                  JSON.stringify(
-                    crossings.map((c, i) => [
-                      sceneSpeechActions.length + i + 1,
-                      c.actorId,
-                      c.after ? null : c.to,
-                      c.after ? "return" : c.to === null ? "leave Scene" : companyZoneName(c.to),
-                      ...(c.trespass ? ["trespass"] : []),
-                      ...(c.after ? ["after " + (sceneSpeechActions.length + c.after)] : []),
-                    ]),
-                  )
-                : "",
-              crossingLimits.length
-                ? "Available Villager places by destination: " + JSON.stringify(crossingLimits)
-                : "",
-              bedrooms.length
-                ? 'Private to each resident; choice:"bedroom" on words sharing their sleeping place: ' +
-                  JSON.stringify(bedrooms.map(({ actor, zoneName, venueName }) => [actor, zoneName, venueName]))
-                : "",
-              canOfferAppointment ? "Existing dates can be discussed freely. Supporting NPC plans stay informal." : "",
-              canInviteForVisit
-                ? "Visit choices [choice, speaker ID, Venue ID, Zone ID, Venue name, Zone name, outside hours, any escort limit]: " +
-                  JSON.stringify(
-                    visitOptions.map((o) => [
-                      o.option,
-                      o.actorId,
-                      o.venueId,
-                      o.zoneId,
-                      o.name,
-                      o.room,
-                      !!o.afterHours,
-                      ...("escortRequired" in o
-                        ? ["escort required"]
-                        : "escortAvailable" in o
-                          ? ["unescorted only"]
-                          : []),
-                    ]),
-                  ) +
-                  '. Add terms:{"escort":true} to admit the player for an escorted visit. Move performs the crossing.'
-                : "",
-              followingBySpeaker.size
-                ? "Company choices [number, decision] by speaker: " +
-                  JSON.stringify(followingMenu) +
-                  ". A visible gesture may express local agreement. A choice that starts or ends company belongs on the agreement, even for a walk happening now. Company grants no entry permission." +
-                  (followingOptions.some((row) => row.helpTrespass)
-                    ? ' If the player needs permission and the speaker explicitly agrees to help them trespass, add terms:{"trespass":true} on their words.'
-                    : "")
-                : "",
-              blockedExit
-                ? "Move cannot take the player directly out from here with current access." +
-                  (knownStep ? " A way toward Entrance goes via " + JSON.stringify(knownStep.name) + "." : "")
-                : "",
-              outingVenues.length
-                ? "Venue company choices in speakers order. When agreeing to go or reaffirming an unsaved plan, attach the destination number as choice. Directions alone need none. " +
-                  (hasSavedWalk ? "" : "These speakers have no saved Venue walk. ") +
-                  (blockedExit || movementOptions.destinations.some((row) => row.trespassZoneIds.length)
-                    ? 'For spoken consent to trespass on the way out add terms:{"trespass":true}. '
-                    : "") +
-                  (venueMenu.groupLimits
-                    ? 'For an immediate Villager group trip use "trip N" within groupLimits. '
-                    : "") +
-                  JSON.stringify(venueMenu)
-                : "",
-            ]
-              .filter(Boolean)
-              .join("\n")) +
-        (pendingProposals.length
-          ? "\nOpen resident proposals " +
-            JSON.stringify(
-              pendingProposals.map((p, i) => [
-                i + 1,
-                p.actor,
-                p.kind,
-                ...("signed" in p && p.signed ? ["already signed"] : []),
-                ...(p.kind === "work"
-                  ? [p.venue, p.id]
-                  : p.kind === "housing"
-                    ? [p.venue, p.person]
-                    : [
-                        p.meeting ? [p.meeting.activity, p.meeting.time] : (p.subject ?? p.refs[0]),
-                        ...(p.kind === "appointment" && !p.canAgree ? ["slot unavailable"] : []),
-                      ]),
-                availableProposalAnswers(p),
-              ]),
-            ) +
-            '. For each proposal discussed, choose one of its listed answers. Attach choice:"proposal N answer" to the resident’s words. Use question or defer for unsettled terms. The player decides for themselves.' +
-            (pendingProposals.some((p) => p.kind === "appointment" && p.meeting)
-              ? " To counter an open meeting, use proposal N counter with only the changed activity, date, startMinute, endMinute or destination. Moving its start preserves its duration."
-              : "") +
-            (pendingProposals.some((p) => availableProposalAnswers(p).includes("present"))
-              ? " Present offers previously signed terms aloud."
-              : "")
-          : ""),
+      openingBlocks ? undefined : replyReminder,
     );
     if (loreInspection) {
       const included = new Set((fitted.lore ?? []).map(({ bookId, id }) => JSON.stringify([bookId, id])));
@@ -1280,7 +1330,8 @@ export function createSceneWriting({
           : {}),
         ...(!nativeCommands ? { retryEpisodeRevision: authority.episodes.revision } : {}),
         strictSceneReply: true,
-        ...(spontaneousOpening ? { spontaneousOpening: true as const } : {}),
+        ...(spontaneousOpening ? { spontaneousOpening: true as const, villagerOpening: true as const } : {}),
+        plainRoomResults: true as const,
         taggedSceneReply: true,
         writerBeats: 5 as const,
         ...(npcIntroduction && { localNpcBeats: true as const }),
@@ -1425,7 +1476,9 @@ export function createSceneWriting({
             request,
             signal,
             mode === "greet" && !!scene.visitEvent,
-            mode === "chat" && !retry && !scene.visitorIntroduction ? scene : undefined,
+            request.readset.villagerOpening || (mode === "chat" && !retry && !scene.visitorIntroduction)
+              ? scene
+              : undefined,
           );
         };
         completion = await venueCheckpoint(completionStage, complete);
@@ -1438,12 +1491,13 @@ export function createSceneWriting({
       if (
         mode === "greet" &&
         request.readset.spontaneousOpening &&
-        taggedReply &&
-        (request.readset.writerBeats
-          ? quietSceneOpening(completion.content ?? "", request.readset.writerBeats)
-          : completion.content?.trim() === "[quiet]" ||
-            taggedReply.issue === "unknown_speaker" ||
-            taggedReply.issue === "invalid_dialogue_tag")
+        ((request.readset.villagerOpening && !taggedReply?.value) ||
+          (taggedReply &&
+            (request.readset.writerBeats
+              ? quietSceneOpening(completion.content ?? "", request.readset.writerBeats)
+              : completion.content?.trim() === "[quiet]" ||
+                taggedReply.issue === "unknown_speaker" ||
+                taggedReply.issue === "invalid_dialogue_tag")))
       )
         return { quiet: true as const, readset: request.readset };
       const parsed = tagged

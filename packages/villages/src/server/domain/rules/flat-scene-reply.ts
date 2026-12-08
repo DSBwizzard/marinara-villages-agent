@@ -30,12 +30,25 @@ const entryFields = new Set([
 export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields[] | null {
   if (Object.keys(value).some((key) => key !== "scene" && key !== "memories") || !Array.isArray(value.scene))
     return null;
+  if (readset.villagerOpening && Object.hasOwn(value, "memories")) return null;
   const result: { who?: unknown; parts: Fields[]; cross?: number }[] = [];
   const offset = readset.sceneSpeechActions?.length ?? 0;
   const selectedCrossings = new Set<number>();
   for (const [index, row] of value.scene.entries()) {
     if (!object(row) || Object.keys(row).some((key) => !entryFields.has(key))) return null;
     const { kind, text, who, evidence, choice, terms, ...details } = row;
+    if (
+      readset.villagerOpening &&
+      ((kind !== "visible" && kind !== "speech") ||
+        (who !== undefined && typeof who !== "string") ||
+        Object.keys(row).some((key) => !["kind", "text", "who", "actors"].includes(key)))
+    )
+      return null;
+    if (
+      readset.plainRoomResults &&
+      (kind === "writing" || Object.hasOwn(details, "inscription") || Object.hasOwn(details, "read"))
+    )
+      return null;
     if (typeof kind !== "string" || !Object.hasOwn(channels, kind) || typeof text !== "string") return null;
     if (kind === "writing" && (typeof details.inscription !== "string" || !details.inscription.trim())) return null;
     const channel = channels[kind as keyof typeof channels];

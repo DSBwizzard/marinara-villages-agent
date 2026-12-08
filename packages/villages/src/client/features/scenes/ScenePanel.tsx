@@ -1279,9 +1279,7 @@ export function RoomPanel({
               <p className={`${ELEMENT_TAG}-chat-vn-text`} data-empty="true">
                 {room.status === "opening"
                   ? `Opening the Scene in ${room.placeName}…`
-                  : activeParticipants.length === 0
-                    ? `You are alone in this Zone of ${room.placeName}.`
-                    : "…"}
+                  : `You arrive at ${room.zoneId === "exterior" ? room.placeName : currentZoneLabel}.`}
               </p>
             )}
             {step?.correction && !retrying && (
