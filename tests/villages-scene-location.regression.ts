@@ -224,7 +224,7 @@ for (const mode of ["greet", "chat", "leave"] as const) {
   assert(example);
   assert.deepEqual(
     JSON.parse(example).scene.map(({ kind, who, view }: Record<string, unknown>) => ({ kind, who, view })),
-    [{ kind: "visible", who: undefined, view: "scene" }],
+    [{ kind: "visible", who: undefined, view: undefined }],
     "With nobody present, the format example opens from the player's side without a speaker",
   );
 }

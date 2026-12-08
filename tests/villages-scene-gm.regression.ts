@@ -391,7 +391,8 @@ async function checkNarrationAndSpeech(separate: boolean) {
     const privateLine = gm?.segments.find((row) => row.id === narrator.id);
     assert.equal(privateLine, undefined);
     const repair = repairableSceneLines(world, episode.sceneId!, [episode]);
-    assert(repair.some(({ line }) => line.content === opening));
+    assert(!repair.some(({ line }) => line.content === opening));
+    assert(repair.some(({ line }) => line.content === action));
     assert(!repair.some(({ line }) => line.content === impression));
     assert(episode.rejectedEffects?.some((effect) => effect.reason.includes("impressions cannot establish facts")));
     assert(
@@ -401,8 +402,9 @@ async function checkNarrationAndSpeech(separate: boolean) {
     );
     const anonymous = episode.segments[4];
     assert.equal(anonymous.performedBy, undefined);
-    const sight = episode.grounding.find((row) => row.unitId === anonymous.id && row.kind === "observation")!;
-    assert(sight && !sight.actorId);
+    assert(anonymous.narratorOnly && !episode.grounding.some((row) => row.unitId === anonymous.id));
+    const sight = episode.grounding.find((row) => row.unitId === episode.segments[2].id && row.kind === "observation")!;
+    assert.equal(sight.actorId, "mara");
     const forged = structuredClone(episode);
     forged.grounding.push({
       ...sight,
@@ -420,10 +422,8 @@ async function checkNarrationAndSpeech(separate: boolean) {
     assert.deepEqual(
       recall.segments.map(({ channel, text }) => [channel, text]),
       [
-        ["sight", opening],
         ["sight", action],
         ["words", speech],
-        ["sight", ambient],
         ["words", whisper],
       ],
     );

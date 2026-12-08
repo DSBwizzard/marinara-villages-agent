@@ -128,7 +128,7 @@ try {
   await move("garden");
   const solo = await send('"Can anyone hear?"', "Water drips from the eaves.");
   assert(!solo.transcript.includes("Welcome back."));
-  assert((await send('"Hello?"', "A drop lands on the path.")).transcript.includes("Water drips from the eaves."));
+  assert(!(await send('"Hello?"', "A drop lands on the path.")).transcript.includes("Water drips from the eaves."));
   const state = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
   const recall = (submission: string, id: string) =>
     actorEpisodeView(

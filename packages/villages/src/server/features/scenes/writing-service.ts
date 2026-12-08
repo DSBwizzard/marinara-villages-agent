@@ -936,7 +936,7 @@ export function createSceneWriting({
             ? 'For the supplied local event use choice:"circumstance", terms:{situation:{id?,title,summary,status?},conditions?:[{id?,observation?,restriction?,remedy?,durationMinutes?,clear?}]}. For enduring physical damage, put its Room results consecutively. On the final outcome attach the new ordinary-use restriction and give evidence:[entry numbers] naming only the related results. Number entries from 1. Use evidence:[] for an independent restriction with no Room result.'
             : "",
           sprites.length
-            ? "Optional cue on a part: cue:{expression,look:{target}} on words, or cue:{staging:[{characterId,expression,look:{target}}]} on a visible action. Use supplied sprite choices."
+            ? "Optional cue on a part: cue:{expression,look:{target}} on words, or cue:{staging:[{characterId,expression,look:{target}}]} on a named visible action. Use supplied sprite choices."
             : "",
           JSON.stringify({
             calendar: sceneWritingCalendar(calendar),
@@ -1127,11 +1127,8 @@ export function createSceneWriting({
         (scene.visitorIntroduction
           ? 'Mark Mari’s first farewell words with choice:"farewell".'
           : [
-              groundedEntrance
-                ? "Narrate from the player’s side. A named performer must already be visible or actually cross."
-                : "",
               groundedEntrance || adjacentSpeakers.length || crossings.length
-                ? 'At an entrance or with people in another Zone, give surroundings view:"scene" and describe the side where the player stands. With people on another side, anonymous scenery is playback only. Name people doing visible actions. Speech carries within earshot.'
+                ? "Describe what the player can see. Someone across a doorway can speak within earshot."
                 : "",
               visibleSpeakers.length ? "Present speakers: " + JSON.stringify(visibleSpeakers.map(speechHeader)) : "",
               adjacentSpeakers.length
@@ -1283,6 +1280,7 @@ export function createSceneWriting({
         ...(spontaneousOpening ? { spontaneousOpening: true as const } : {}),
         taggedSceneReply: true,
         writerBeats: 5 as const,
+        unattributedPlayback: true as const,
         ...(npcIntroduction && { localNpcBeats: true as const }),
         normalizedSceneHeaders: 2 as const,
         retainVisibleActions: true as const,
