@@ -255,6 +255,27 @@ export function acceptNarrationContinuity(
     ],
     native: Object.fromEntries(Object.entries(native.receipts).map(([id, receipt]) => ["native:" + id, receipt])),
   };
+  if (readset.proposedTime) {
+    const index = reply.segments.findIndex(
+      (part) => part.kind === "dialogue" && (part.declinePlan || part.offerAppointment),
+    );
+    const line = source.lines[index];
+    if (
+      !line ||
+      line.speakerId !== readset.proposedTime.actorId ||
+      line.contactHidden ||
+      !line.heardBy.includes("player") ||
+      line.soundOnly?.player ||
+      line.kind === "side"
+    )
+      return {
+        held: true as const,
+        rejected: [{ id: "plan-answer", reason: "The player must hear the resident answer the proposal." }],
+        acceptedIds: [],
+        usableIds: [],
+        episode: undefined,
+      };
+  }
   const disclosures: NonNullable<AcceptedEpisode["bedroomDisclosures"]> = [];
   for (const [index, part] of reply.segments.entries()) {
     if (part.kind !== "dialogue" || !part.shareBedroom) continue;

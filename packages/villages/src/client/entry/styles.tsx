@@ -1941,6 +1941,11 @@ ${ELEMENT_TAG} {
 .${ELEMENT_TAG}-room-actions-trigger { width: 2rem; height: 2rem; cursor: pointer; font-size: 1.25rem; line-height: 1; }
 .${ELEMENT_TAG}-room-actions-menu { position: absolute; right: 0; top: calc(100% + .4rem); z-index: 15; display: grid; width: min(16rem, 80vw); padding: .25rem; border: 1px solid var(--border); border-radius: .7rem; background: var(--popover); box-shadow: 0 .6rem 1.5rem #0009; }
 .${ELEMENT_TAG}-room-actions-menu button { border: 0; border-radius: .4rem; padding: .55rem .65rem; background: transparent; color: var(--foreground); text-align: left; font: inherit; font-size: .8125rem; cursor: pointer; }
+.villages-scene-planning { overflow: auto; max-height: 55vh; padding: .75rem; color:var(--foreground); background:var(--popover); }
+.villages-scene-planning form { display: flex; flex-wrap: wrap; align-items: end; gap:.6rem; }
+.villages-scene-planning h3, .villages-scene-planning p { flex-basis:100%; margin:0; }
+.villages-scene-planning label { display:grid; gap:.2rem; max-width:100%; }
+.villages-scene-planning input, .villages-scene-planning select { min-width:0; max-width:100%; font:inherit; }
 .${ELEMENT_TAG}-room-actions-menu button:hover { background: color-mix(in srgb, var(--foreground) 9%, transparent); }
 .${ELEMENT_TAG}-room-actions-menu button:disabled { opacity: .45; cursor: default; }
 .${ELEMENT_TAG}-room-notices { position: absolute; top: 3.2rem; left: .75rem; z-index: 4; }

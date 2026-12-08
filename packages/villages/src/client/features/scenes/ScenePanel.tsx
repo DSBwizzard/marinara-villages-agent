@@ -1,5 +1,7 @@
 import { hasPublishedRoomSubmission } from "./villages-room-reading";
 import { sceneDraftSpeech, type SceneComposition, type SceneMode } from "../../../shared/helpers/scene-composer.js";
+import { ScenePlanning } from "./ScenePlanning.js";
+import type { ScenePlan } from "../../../shared/contracts/agenda.js";
 import { SceneComposer, type SceneComposerHandle } from "./SceneComposer.js";
 import {
   useCallback,
@@ -200,6 +202,7 @@ export function RoomPanel({
   sprites,
   onDraft,
   onSend,
+  onPlan,
   sendOnEnter,
   spriteCardFlipEnabled,
   onViewVenue,
@@ -249,6 +252,7 @@ export function RoomPanel({
   sprites: Record<string, ResidentSprite | null>;
   onDraft: (value: string, composition: SceneComposition) => void;
   onSend: () => void;
+  onPlan?: (plan: ScenePlan, message: string) => Promise<boolean | undefined>;
   sendOnEnter: boolean;
   spriteCardFlipEnabled: boolean;
   onViewVenue: () => void;
@@ -272,7 +276,7 @@ export function RoomPanel({
 }) {
   const retrying = room.operation?.kind === "retry" && room.operation.status === "running";
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [actionsView, setActionsView] = useState<"menu" | "move" | null>(null);
+  const [actionsView, setActionsView] = useState<"menu" | "move" | "plan" | null>(null);
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [noticeChips, setNoticeChips] = useState<HTMLDivElement | null>(null);
   const [dismissedTravelId, setDismissedTravelId] = useState<string>();
@@ -895,6 +899,20 @@ export function RoomPanel({
               >
                 <SceneActionIcon name="settings" />
               </button>
+              {onPlan && !ended && room.status === "active" && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-label="Plan a time"
+                  title="Plan a time"
+                  className="villages-plan-time"
+                  disabled={!canSend}
+                  onClick={() => setActionsView("plan")}
+                >
+                  <SceneActionIcon name="proposals" />
+                  Plan a time
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -952,6 +970,20 @@ export function RoomPanel({
           ) : null}
         </span>
       </div>
+      {actionsView === "plan" && onPlan && (
+        <ScenePlanning
+          key={room.id}
+          sceneId={room.id}
+          disabled={!canSend}
+          onClose={() => {
+            setActionsView(null);
+            actionsTriggerRef.current?.focus();
+          }}
+          onPlan={async (plan, message) => {
+            if (await onPlan(plan, message)) setActionsView(null);
+          }}
+        />
+      )}
       {actionsView === "move" && !contactRecovery ? (
         <SceneMoveDialog
           key={worldScope + ":" + room.id}

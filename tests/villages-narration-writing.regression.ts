@@ -885,7 +885,7 @@ await runCase("narration-writing/solo-pending-home", async () => {
   const turn = await f.writing.prepareVenueTurnMessages(f.scene, "I check the window.", "chat");
   const facts = turn.readset.residence!;
   assert.deepEqual(facts.homes, []);
-  assert(facts.requests.some((row) => row.person === f.id && row.requiredIds.includes("player")));
+  assert.deepEqual(facts.requests, [], "A solo Scene cannot ask an absent resident to approve a pending move.");
   const prompt = turn.fitted.messages.map(({ content }) => content).join("\n");
   assert(!prompt.includes('choice:"residence.request"') && !prompt.includes("Choose the exact supplied sleeping Zone"));
 });

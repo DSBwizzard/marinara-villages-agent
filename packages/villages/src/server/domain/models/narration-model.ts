@@ -20,6 +20,8 @@ export type SceneSpeechAction =
 export type NarrationReadset = {
   visitorIntroductionFarewell?: true | 2;
   visitorIds?: string[];
+  explicitPlanning?: true;
+  proposedTime?: import("../../../shared/contracts/agenda.js").ScenePlan;
   agendaAvailability?: import("zod").infer<typeof import("../decoding/agenda-codec.js").agendaAvailability>;
   agendaOptions?: {
     actorId: string;
