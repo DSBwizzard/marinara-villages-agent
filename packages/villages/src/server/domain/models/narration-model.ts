@@ -67,6 +67,7 @@ export type NarrationReadset = {
   witnessedSceneNarration?: true;
   narrationSpriteTarget?: true;
   privateRelationshipAudience?: true;
+  personalSceneNotes?: "optional" | "protected";
   authoritativeSceneBeats?: true;
   groundedEntrance?: true | 2;
   terminalSceneRepair?: true;

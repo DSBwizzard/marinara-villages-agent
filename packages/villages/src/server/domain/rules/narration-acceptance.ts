@@ -11,6 +11,7 @@ import type { VillageState } from "../models/world.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, relationshipActors, relationshipCalendar } from "./continuity-actors.js";
 import {
+  INELIGIBLE_RELATIONSHIP_ACTOR,
   applyContinuityWrite,
   assertContinuityProvenance,
   continuityHolderKey,
@@ -793,6 +794,41 @@ export function acceptNarrationContinuity(
         readset.writerBeats,
       );
       const write = keep.write;
+      const personal =
+        write.holders.every((holder) => holder.kind === "actor") &&
+        !!write.owner &&
+        ["perspective", "desire", "motivation", "viewpoint"].includes(keep.effectiveClass) &&
+        !isSceneDecisionKeep(note);
+      if (readset.personalSceneNotes && personal) {
+        if (
+          !header.requires.length &&
+          Object.keys(note).every((key) => key === "protection" || key === "replace" || actorNoteFields.has(key))
+        )
+          effect.independent = true;
+        memoryRequire(
+          readset.personalSceneNotes !== "protected" && !admission.protectedRoots.length,
+          "Personal notes are unavailable in this protected Scene.",
+        );
+        memoryRequire(
+          relationship.impact === undefined ||
+            relationship.impact === "small-positive" ||
+            relationship.impact === "small-negative",
+          "A Scene can record only a small Warmth change.",
+        );
+        memoryRequire(
+          relationship.romance === undefined ||
+            ["grows", "fades", "eases", "unwelcome"].includes(String(relationship.romance)),
+          "A Scene can record only a small Romantic Interest change.",
+        );
+        if (!note.text && (relationship.impact || relationship.romance)) {
+          memoryRequire(
+            [write.owner?.id, write.about?.[0]?.id].every((id) =>
+              admission.relationshipActors.some((actor) => actor.id === id),
+            ),
+            INELIGIBLE_RELATIONSHIP_ACTOR,
+          );
+        }
+      }
       const owner = write.owner;
       const subject = write.about?.[0];
       // The ordinary Memory must already have its own private holder, exact text and witnessed source.

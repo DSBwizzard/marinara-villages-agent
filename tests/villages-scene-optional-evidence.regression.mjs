@@ -370,6 +370,84 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       scene.accompanying.push({ characterId: baker, zoneId: "common" });
     },
   };
+  // An eligible resident can react to someone else's gesture; a private whisper is different evidence.
+  for (const variant of ["saw", "whispered", "unsupported", "malformed"]) {
+    const h = await packagedSceneServer({
+      rawCompletion: true,
+      configure(world, at) {
+        mixedCast.configure(world, at);
+        const leo = structuredClone(world.villagers[0]);
+        leo.characterId = leo.cardSnapshot.id = "leo";
+        leo.cardSnapshot.name = "Leo";
+        leo.incarnation = "leo:test";
+        world.villagers.push(leo);
+      },
+      configureScene(scene) {
+        mixedCast.configureScene(scene);
+        scene.activeIds.push("leo");
+        scene.participants.push({ characterId: "leo", name: "Leo", doing: "Listening" });
+        scene.sceneAttendance.occupants.push({ characterId: "leo", name: "Leo", doing: "Listening", zoneId: "common" });
+        scene.accompanying.push({ characterId: "leo", zoneId: "common" });
+      },
+    });
+    try {
+      let calls = 0;
+      const text = variant === "whispered" ? "Keep this between us." : "Leo holds out his hand.";
+      h.model.chatComplete = async () => {
+        calls++;
+        return {
+          content: JSON.stringify({
+            scene: [
+              variant === "whispered"
+                ? { kind: "speech", who: "leo", whisper: "player", text }
+                : { kind: "visible", who: "leo", text },
+              { kind: "speech", who: "mara", text: "Shall we sit?" },
+            ],
+            memories: [
+              {
+                owner: variant === "unsupported" ? baker : "mara",
+                about: "leo",
+                warmth: variant === "malformed" ? "huge" : "warmer",
+                romance: "grows",
+                source: [{ segment: 1 }],
+              },
+            ],
+          }),
+          finishReason: "stop",
+        };
+      };
+      const get = await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      const payload = {
+        ...sceneDraftMessage([{ kind: "say", text: '"Hello, everyone."' }]),
+        sessionId: "browser",
+        submissionId: "hello",
+        mode: "chat",
+        expectedSceneRevision: get.json().session.sceneRevision,
+      };
+      const send = () => h.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload });
+      const result = await send();
+      assert.equal(result.statusCode, 200, result.body);
+      assert.equal((await send()).statusCode, 200);
+      assert.equal(calls, 1);
+      const state = fixtureVillageState(h.records.get("villages-village").data, h.records);
+      const changed = state.continuity.versions.filter((v) => v.relationshipScore !== undefined);
+      assert.equal(changed.length, variant === "saw" ? 1 : 0, variant);
+      if (changed.length) {
+        assert.equal(changed[0].relationshipScore, 3);
+        assert.equal(changed[0].romanticInterest, 1);
+        assert.deepEqual(
+          changed[0].about.map((a) => a.id),
+          ["leo"],
+        );
+        assert.deepEqual(
+          Object.values(state.continuity.records.find((r) => r.id === changed[0].rootId).heads).map((h) => h.holder.id),
+          ["mara"],
+        );
+      }
+    } finally {
+      await h.stop();
+    }
+  }
   const npcPerspective = {
     owner: baker,
     for: [baker],

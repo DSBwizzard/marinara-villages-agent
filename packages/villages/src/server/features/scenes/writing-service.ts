@@ -31,11 +31,7 @@ import {
 import { connectionFailureKind } from "../../domain/rules/connection-failure.js";
 import { inspectedLoreUse, villageLoreContext } from "../../domain/rules/lore-context.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
-import {
-  ordinarySceneDirection,
-  RELATIONSHIP_DIRECTION,
-  SCENE_RELATIONSHIP_KEEP,
-} from "../../domain/rules/narration-contract.js";
+import { ordinarySceneDirection, SCENE_RELATIONSHIP_KEEP } from "../../domain/rules/narration-contract.js";
 import { readModelJsonObject } from "../../domain/rules/json-reply.js";
 import { fittedNarrationReadset, narrationContinuityContext } from "../../domain/rules/narration-context.js";
 import { narrationCircumstancePrompt } from "../../domain/rules/narration-circumstance.js";
@@ -747,13 +743,13 @@ export function createSceneWriting({
         sceneWriterFormat({
           firstCrossing: crossings.length ? sceneSpeechActions.length + 1 : undefined,
           speaker: initialListeners.length > 0 || !!scene.visitorIntroduction,
+          personalNotes: !context.protections.length,
           performer: visibleSpeakers.length > 0 || !!scene.visitorIntroduction,
         }),
         npcIntroduction || Object.keys(npcSpeakerNames).length || context.npcCandidates.length
           ? "Supporting NPCs: Keep future plans and favors conversational. They may help now, follow locally, or remember a desire privately. They have no Agenda, bookings or relationship scores. Associations grant neither presence nor authority."
           : "",
-        scoredRelationships ? RELATIONSHIP_DIRECTION : "",
-        scoredRelationships && !scene.visitorIntroduction ? SCENE_RELATIONSHIP_KEEP : "",
+        scoredRelationships && !context.protections.length && !scene.visitorIntroduction ? SCENE_RELATIONSHIP_KEEP : "",
       ]),
       metadata: blocksFor([
         outingVenues.some((v) => v.capacity >= 2)
@@ -924,8 +920,9 @@ export function createSceneWriting({
               JSON.stringify(rememberFor) +
               ". Give only that actor’s whispered reply to the player. Omit narration and other effects."
             : "",
-          !nativeCommands && context.protections.length
-            ? 'Check every proposed keep against the supplied protected meanings. Give protection.roots as the supplied root IDs and protection.disposition as "clear", "conflict", or "uncertain". Only clear may publish. Never restore a protected meaning through paraphrase, player input, or self attribution.'
+          context.protections.length
+            ? "Omit personal memories and feeling changes. A Room write, offer or requested fact still needs the existing protection check on its cited evidence: protection:{roots,disposition}. Supply clear only when supported. Protected IDs: " +
+              JSON.stringify(context.protections.map((row) => row.id))
             : "",
           tagged && !requestedMemory && context.repairs.length
             ? 'For a supplied Room repair, write each corrected physical result once as kind:"room" with replace and its entry ID. Use remove:true when the original fact ends. On the final result attach choice:"circumstance" and terms:{conditions:[{id,clear:true}]}.'
@@ -953,7 +950,6 @@ export function createSceneWriting({
               : {}),
             leadSpeakerId,
             zoneContacts: scene.doorwayContacts?.map((contact) => contact.characterId) ?? [],
-            protections: context.protections,
             roomReferences: context.roomReferences,
             circumstance: narrationCircumstancePrompt(context.circumstance),
             presentation: sprites.length
@@ -1288,6 +1284,7 @@ export function createSceneWriting({
         retainVisibleActions: true as const,
         narrationSpriteTarget: true as const,
         privateRelationshipAudience: true as const,
+        personalSceneNotes: context.protections.length ? ("protected" as const) : ("optional" as const),
         authoritativeSceneBeats: true as const,
         orderedSceneBeats: 2 as const,
         ...(!scene.visitorIntroduction
