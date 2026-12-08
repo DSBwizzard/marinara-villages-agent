@@ -18,7 +18,7 @@ import {
   sceneInputComposition,
   type SceneComposition,
 } from "../../../shared/helpers/scene-composer.js";
-import { sceneAgendaPlaces, sceneAgendaContext } from "../../domain/rules/agenda-overview.js";
+import { sceneAgendaContext, scenePlanDestination } from "../../domain/rules/agenda-overview.js";
 import type { NarrationReadset, SceneSpeechAction } from "../../domain/models/narration-model.js";
 import type { GreetingTrace, VenueScene } from "../../domain/models/scene-model.js";
 import {
@@ -144,6 +144,7 @@ export function createSceneWriting({
       mode,
       input,
       ...(rememberFor ? [rememberFor] : []),
+      ...(scene.contactGeneration?.plan ? [scene.contactGeneration.plan] : []),
       ...(inputComposition === undefined ? [] : [sceneCompositionFields(inputComposition)]),
     ]);
   async function prepareVenueTurnMessages(
@@ -321,27 +322,11 @@ export function createSceneWriting({
     const places = context.places
       .toSorted((a, b) => Number(b.id === scene.placeId) - Number(a.id === scene.placeId))
       .slice(0, 16);
-    const canDiscussHousing = village.villagers.some(({ characterId }) => speakers.includes(characterId));
     const residence = {
-      ...context.residence,
-      homes: (canDiscussHousing ? context.residence.homes : [])
-        .filter(
-          (home) =>
-            home.id === scene.placeId ||
-            context.residence.requests.some((request) => request.venue === home.id) ||
-            [...home.managerIds, ...home.householdIds].some((id) => id === "player" || selectedIds.includes(id)),
-        )
-        .map((home) => ({
-          ...home,
-          sleepZones: home.sleepZones.filter(
-            (zone) =>
-              zone.kind !== "personal" ||
-              zone.managerIds?.some((id) => id !== "player" && selectedIds.includes(id)) ||
-              (classifyProposals && spoken > 0 && initialListeners.length > 0 && zone.managerIds?.includes("player")),
-          ),
-        }))
-        .filter((home) => home.sleepZones.length)
-        .slice(0, 12),
+      homes: [],
+      requests: context.residence.requests.filter(
+        (row) => row.status === "pending" && row.requiredIds.some((id) => initialListeners.includes(id)),
+      ),
     };
     const housing = narrationResidencePrompt(residence, false);
     const sortedAccess = context.access.toSorted(
@@ -368,7 +353,6 @@ export function createSceneWriting({
           ({ id }) =>
             id !== "player" && hearsPlayerSpeech(scene, id, contactPosition(scene, id), playerZoneId, neighbors),
         ));
-    const localAccess = access.find((scope) => scope.venueId === venue.id);
     const accessWriters = access.flatMap((scope) =>
       scope.authorities.filter((row) => selectedIds.includes(row.actorId)),
     );
@@ -384,16 +368,6 @@ export function createSceneWriting({
         row.work.length ||
         row.workOffers.length,
     );
-    const presentWorkManager = localAccess?.authorities.some(
-      (actor) => actor.venuePolicy && selectedIds.includes(actor.actorId),
-    );
-    const workSpeakers = village.venues.some((place) => place.id === scene.placeId)
-      ? (localAccess?.authorities.filter(
-          ({ actorId, venuePolicy }) =>
-            selectedIds.includes(actorId) &&
-            (venuePolicy || village.villagers.some((row) => row.characterId === actorId)),
-        ) ?? [])
-      : [];
     const localVisitZones = (sceneLayoutVenue(venue, scene).zones ?? [])
       .filter(
         (zone) =>
@@ -470,48 +444,46 @@ export function createSceneWriting({
       npcIntroduction && classifyProposals && Array.isArray(inputComposition)
         ? sceneApproachRanges(input, inputComposition)
         : [];
-    const residentsWithAgendas = village.villagers
-      .filter((v) => v.agenda && selectedIds.includes(v.characterId))
-      .map((v) => v.characterId);
-    const knownAgendaPlaces = sceneAgendaPlaces(village, scene, residentsWithAgendas, places, requestTime);
-    const agendaVenues = knownAgendaPlaces.flatMap((venue) => {
-      const zones = venue.zones.filter((zone) => zone.speakers.length > 0);
-      return zones.length ? [{ ...venue, zones }] : [];
+    const plan = scene.contactGeneration?.plan;
+    const activities = cast.map(({ characterId, doing }) => ({
+      actorId: characterId,
+      doing: scene.sceneAttendance?.occupants.find((row) => row.characterId === characterId)?.doing ?? doing,
+    }));
+    // Only a resident's next shareable free interval and one activity can enter ordinary conversation.
+    const disclosure =
+      classifyProposals && !plan
+        ? sceneAgendaContext(
+            authority,
+            activities
+              .filter(({ actorId }) => initialListeners.includes(actorId))
+              .map(({ actorId, doing }) => ({
+                characterId: actorId,
+                doing,
+                zoneId: contactPosition(scene, actorId) ?? undefined,
+              })),
+            requestTime,
+            scene.placeId,
+            [{ id: venue.id, zones: (venue.zones ?? []).filter((z) => z.seen || z.id === scene.zoneId) }],
+          )
+        : undefined;
+    const windows = Object.entries(disclosure?.available ?? {}).flatMap(([actor, days]) => {
+      for (const [date, ranges] of Object.entries(days)) {
+        if (ranges.length) return [{ actor, date, range: ranges[0]! }];
+      }
+      return [];
     });
-    const agenda = sceneAgendaContext(
-      village,
-      cast.map(
-        (speaker) => scene.sceneAttendance?.occupants.find((row) => row.characterId === speaker.characterId) ?? speaker,
-      ),
-      new Date(calendar.instant),
-      scene.placeId,
-      knownAgendaPlaces,
+    const slots = activities.flatMap(
+      ({ actorId }) =>
+        disclosure?.agendaOptions.find((row) => row.actorId === actorId && row.time.venueId === scene.placeId) ?? [],
     );
-    const { agendaOptions, activities, ...agendaFacts } = agenda;
-    const agendaSpeakers = cast.filter(({ characterId }) => Object.hasOwn(agenda.available ?? {}, characterId));
-    const agendaDestinations = agendaVenues.flatMap((venue) =>
-      venue.zones.map((zone) => ({
-        venue: venue.id,
-        zone: zone.id,
-        placeName: venue.name,
-        zoneName: zone.name,
-        speakers: zone.speakers,
-        publicHours: zone.publicHours,
-      })),
-    );
-    function agendaSlotLocation(time: (typeof agendaOptions)[number]["time"]) {
-      const zoneId = time.zoneId ?? "exterior";
-      const index = agendaDestinations.findIndex((d) => d.venue === time.venueId && d.zone === zoneId);
-      if (index >= 0) return index + 1;
-      const venue = knownAgendaPlaces.find((v) => v.id === time.venueId);
-      const zone = venue?.zones.find((z) => z.id === zoneId);
-      return venue && zone ? [venue.name, zone.name] : null;
-    }
-    const bookableSpeakers = agendaSpeakers.filter(({ characterId }) =>
-      Object.values(agenda.available?.[characterId] ?? {}).some((ranges) => ranges.length > 0),
-    );
-    const canOfferAppointment = bookableSpeakers.length > 0 && agendaDestinations.length > 0;
-    const agendaContext = "agenda-context";
+    const destination = plan && scenePlanDestination(authority, scene, plan, requestTime);
+    if (
+      plan &&
+      (!destination ||
+        !initialListeners.includes(plan.actorId) ||
+        contactPosition(scene, plan.actorId) !== scene.zoneId)
+    )
+      throw conflict("That appointment is unavailable. Choose another time or place.");
     const location = sceneLocationContext(scene, venue, selectedIds, activities, authority, requestTime);
     const otherPeople = spontaneousOpening
       ? []
@@ -721,28 +693,6 @@ export function createSceneWriting({
           tagged && !requestedMemory && workWriters.some((row) => row.work.length)
             ? 'To propose ending a listed shift use choice:"end-work", terms:{venue,characterId}. The usual approvals still apply.'
             : "",
-          (nativeCommands || tagged) && !requestedMemory && canDiscussHousing && housing
-            ? 'On the resident’s words use choice:"residence.request", terms:{person,venue,zone} to propose a move. Use the supplied proposal answers for decisions. The player confirms their own agreement.' +
-              (residence.homes.some((h) => h.sleepZones.some((z) => z.kind === "personal"))
-                ? " Private rooms: the proposer must be a listed room speaker. If the player just offered their own spare room aloud, the listener may propose it for themselves, including spoken:N in terms for that utterance."
-                : "")
-            : "",
-          tagged && workSpeakers.length > 0 && !requestedMemory
-            ? "Work proposers " +
-              JSON.stringify(
-                workSpeakers.map(({ actorId, venuePolicy }) => [
-                  actorId,
-                  venuePolicy ? "any listed worker" : "self only",
-                ]),
-              ) +
-              '. On their offer use choice:"work", terms:{characterId,activity,zoneId,days,startMinute,endMinute}. The game supplies an available public route. Include accessZoneIds only to propose specific additional or restricted access. Work is for resident workers. The player confirms in the Scene.' +
-              (presentWorkManager
-                ? " Eligible workers for a manager’s proposal [id, name]: " +
-                  JSON.stringify(
-                    village.villagers.map(({ characterId, cardSnapshot }) => [characterId, cardSnapshot.name]),
-                  )
-                : "")
-            : "",
           context.codeRequestedMemory
             ? "The game records the exact requested fact. To acknowledge it only on acceptance, use the remember choice on the recipient’s words. Keep any other offers pending."
             : requestedMemory
@@ -822,64 +772,43 @@ export function createSceneWriting({
               },
             ]
           : []),
-        ...(agendaOptions.length || agenda.available || agenda.recentChange || agendaVenues.length
+        ...(windows.length || slots.length
           ? [
               {
-                text: [
-                  ...(agenda.available
-                    ? [
-                        "Only these speakers can disclose an Agenda: " +
-                          agendaSpeakers.map(({ characterId, name }) => `${name} [${characterId}]`).join(", ") +
-                          ". Each uses their own available ranges by local date. An empty day has no flexible time. A booking must fit wholly inside one range.",
-                        ...(bookableSpeakers.length
-                          ? [
-                              'For words disclosing free time use choice:"agenda", terms:{available:{date,startMinute,endMinute}}. Choose the range actually shared.',
-                            ]
-                          : []),
-                      ]
-                    : []),
-                  ...(agenda.recentChange
-                    ? ["This change is known to its villager. Explain it only from what they know."]
-                    : []),
-                  ...(agendaOptions.length
-                    ? [
-                        'Agenda entries are [slot, resident, activity, date, start, end, destination]. On the words that share it put choice:"agenda", terms:{slot:number}.',
-                      ]
-                    : []),
-                  ...(canOfferAppointment
-                    ? [
-                        "Appointment speakers: " +
-                          bookableSpeakers.map(({ characterId }) => characterId).join(", ") +
-                          '. Put choice:"appointment" on the spoken offer itself, with terms:{activity,time:{date,startMinute,endMinute,destination}}. Destination is the number beside the chosen Zone in agendaDestinations. Choose a free interval. The player confirms. To revise an open offer use its counter choice. Availability alone uses agenda.',
-                      ]
-                    : []),
+                evidenceId: "agenda-sharing",
+                optional: "memory" as const,
+                text:
+                  'If a resident tells the player one of these facts, attach choice:"agenda" to their words. For an activity use terms:{slot:number}. For free time use terms:{available:{date,startMinute,endMinute}} within their listed interval. ' +
                   JSON.stringify({
-                    agendaOptions: agendaOptions.map(({ actorId, activity, time }, index) => [
-                      index + 1,
-                      actorId,
-                      activity,
-                      time.date,
-                      time.startMinute,
-                      time.endMinute,
-                      agendaSlotLocation(time),
+                    activities: slots.map((s, i) => [
+                      i + 1,
+                      s.actorId,
+                      s.activity,
+                      s.time.date,
+                      s.time.startMinute,
+                      s.time.endMinute,
                     ]),
-                    ...agendaFacts,
-                    ...(agendaVenues.length
-                      ? {
-                          agendaDestinations: agendaDestinations.map((d, index) => [
-                            index + 1,
-                            d.placeName,
-                            d.zoneName,
-                            ...(d.speakers.length < residentsWithAgendas.length ? [d.speakers] : []),
-                            ...(d.publicHours ? [{ publicHours: d.publicHours }] : []),
-                          ]),
-                        }
-                      : {}),
+                    free: windows.map((w) => [w.actor, w.date, ...w.range]),
                   }),
-                ].join("\n"),
-                evidenceId: agendaContext,
-                ...(decisionBeats ? {} : { optional: "history" as const }),
-                pruningPriority: -100,
+              },
+            ]
+          : []),
+        ...(plan && destination
+          ? [
+              {
+                evidenceId: "appointment-proposal",
+                text:
+                  "The player proposes this appointment: " +
+                  JSON.stringify({
+                    resident: plan.actorId,
+                    activity: plan.activity,
+                    date: plan.time.date,
+                    startMinute: plan.time.startMinute,
+                    endMinute: plan.time.endMinute,
+                    place: destination.venue.name,
+                    zone: destination.zone.name,
+                  }) +
+                  '. Give that resident one spoken decision. On their words put choice:"appointment" to offer these exact terms, or choice:"decline plan" to decline. The player confirms an offer.',
               },
             ]
           : []),
@@ -987,7 +916,7 @@ export function createSceneWriting({
                 ? 'Private to each resident; choice:"bedroom" on words sharing their sleeping place: ' +
                   JSON.stringify(bedrooms.map(({ actor, zoneName, venueName }) => [actor, zoneName, venueName]))
                 : "",
-              canOfferAppointment ? "Existing dates can be discussed freely. Supporting NPC plans stay informal." : "",
+              plan ? "" : "Future plans stay conversational. Plan a time makes appointments.",
               canInviteForVisit
                 ? "Visit choices [number, speaker, Venue, Zone, Venue name, Zone name, outside hours]: " +
                   JSON.stringify(
@@ -1019,13 +948,10 @@ export function createSceneWriting({
                         p.meeting ? [p.meeting.activity, p.meeting.time] : (p.subject ?? p.refs[0]),
                         ...(p.kind === "appointment" && !p.canAgree ? ["slot unavailable"] : []),
                       ]),
-                availableProposalAnswers(p),
+                availableProposalAnswers(p).filter((answer) => answer !== "counter"),
               ]),
             ) +
             '. For each proposal discussed, choose one of its listed answers. Attach choice:"proposal N answer" to the resident’s words. Use question or defer for unsettled terms. The player decides for themselves.' +
-            (pendingProposals.some((p) => p.kind === "appointment" && p.meeting)
-              ? " To counter an open meeting, use proposal N counter with only the changed activity, date, startMinute, endMinute or destination. Moving its start preserves its duration."
-              : "") +
             (pendingProposals.some((p) => availableProposalAnswers(p).includes("present"))
               ? " Present offers previously signed terms aloud."
               : "")
@@ -1129,22 +1055,22 @@ export function createSceneWriting({
             }
           : {}),
         ...(visitorIds?.length ? { visitorIds } : {}),
-        ...(fitted.evidenceIds.includes(agendaContext) && agendaOptions.length ? { agendaOptions } : {}),
-        ...(fitted.evidenceIds.includes(agendaContext) && agenda.available
-          ? { agendaAvailability: agenda.available }
-          : {}),
-        ...(fitted.evidenceIds.includes(agendaContext) && agendaVenues.length
+        explicitPlanning: true as const,
+        ...(fitted.evidenceIds.includes("agenda-sharing") && {
+          agendaOptions: slots,
+          agendaAvailability: Object.fromEntries(windows.map((w) => [w.actor, { [w.date]: [w.range] }])),
+        }),
+        ...(plan && destination && fitted.evidenceIds.includes("appointment-proposal")
           ? {
-              agendaVenues: agendaVenues.map(({ id, name, zones }) => ({
-                id,
-                name,
-                zones: zones.map((zone) => zone.id),
-                zoneNames: zones.map((zone) => zone.name),
-                ...(zones.some((z) => z.speakers.length < residentsWithAgendas.length) && {
-                  speakers: zones.map((z) => z.speakers),
-                }),
-              })),
-              ...(tagged ? { indexedAppointmentDestinations: true as const } : {}),
+              proposedTime: plan,
+              agendaVenues: [
+                {
+                  id: destination.venue.id,
+                  name: destination.venue.name,
+                  zones: [destination.zone.id],
+                  zoneNames: [destination.zone.name],
+                },
+              ],
             }
           : {}),
         ...(context.codeRequestedMemory ? { recoverCodeMemoryEcho: true } : {}),
@@ -1422,11 +1348,15 @@ export function createSceneWriting({
       ...(freshScene || visitEvent || request.readset.automaticTrespass
         ? {
             beforeSceneDispatch: async () => {
-              const current = await readVillageState();
+              const plan = freshScene && request.readset.proposedTime;
+              const current = await readVillageState(plan ? { memories: true } : undefined);
+              const now = villageNow(current.clock?.advanceMs ?? 0);
+              if (freshScene && plan && !scenePlanDestination(current, freshScene, plan, now))
+                throw conflict("That appointment is unavailable. Choose another time or place.");
               if (
                 freshScene &&
                 !request.readset.automaticTrespass &&
-                !sceneAudienceMatches(current, freshScene, request.readset, villageNow(current.clock?.advanceMs ?? 0))
+                !sceneAudienceMatches(current, freshScene, request.readset, now)
               ) {
                 throw new VillagesRequestError(
                   409,

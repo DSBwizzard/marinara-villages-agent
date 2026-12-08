@@ -6,7 +6,7 @@ import {
   validSceneComposition,
   validSceneSayLength,
 } from "../../../shared/helpers/scene-composer.js";
-import { agendaAvailability, agendaOptions, agendaVenues } from "./agenda-codec.js";
+import { agendaAvailability, agendaOptions, agendaVenues, scenePlan } from "./agenda-codec.js";
 import type { VenueSubmission } from "../models/scene-model.js";
 import { memoryRequire } from "../rules/memory-integrity.js";
 import { sceneEpisodeId } from "../rules/episode-sources.js";
@@ -101,6 +101,7 @@ const saved = z
     mode: z.enum(["chat", "contact", "leave"]),
     targetId: z.string().max(200),
     rememberFor: id.optional(),
+    plan: scenePlan.optional(),
     sayLength: z.number().int().nonnegative().optional(),
     composition: z
       .array(z.object({ kind: z.enum(["say", "do"]), end: z.number().int().positive() }).strict())
@@ -157,6 +158,7 @@ const saved = z
             agendaAvailability.optional().safeParse(row.agendaAvailability).success &&
             agendaOptions.optional().safeParse(row.agendaOptions).success &&
             agendaVenues.optional().safeParse(row.agendaVenues).success &&
+            scenePlan.optional().safeParse(row.proposedTime).success &&
             repairs.safeParse(row.repairs).success &&
             (row.circumstance === null || row.circumstance?.source === "scene") &&
             row.source?.scene?.version === 5 &&
