@@ -112,12 +112,10 @@ export const sceneWriterRules =
   "Name speakers and performers with who. Leave who out for surroundings. Write naturally in any length or order. The game records who heard and saw each entry. Player Do is an attempt. " +
   "Attach an offered choice to the entry where it happens. A numbered choice can identify the speaker or crossing actor. Name who makes a deciding gesture. Supply terms only for new terms the choice requests.";
 
-export function sceneWriterFormat(situation: {
-  firstCrossing?: number;
-  speaker: boolean;
-  performer: boolean;
-  personalNotes?: boolean;
-}) {
+export const SCENE_PERSONAL_NOTE =
+  'For a new personal perspective, optional "memories":[{"class":"desire","owner":"<actor ID>","text":"<motive>","source":["self"]}] goes alongside scene.';
+
+export function sceneWriterFormat(situation: { firstCrossing?: number; speaker: boolean; performer: boolean }) {
   const scene = situation.speaker
     ? [
         { kind: "speech", who: "<speaker ID>", text: "<spoken line>" },
@@ -138,10 +136,7 @@ export function sceneWriterFormat(situation: {
     (situation.firstCrossing
       ? "Put a crossing number on the entry showing the person actually cross. Start subsequent speech or action in a separate entry. The game updates sight and hearing at the crossing. "
       : "") +
-    'For directed speech use to:"listener ID" or whisper:"recipient ID". ' +
-    (situation.personalNotes === false
-      ? ""
-      : 'For a new personal perspective, optional "memories":[{"class":"desire","owner":"<actor ID>","text":"<motive>","source":["self"]}] goes alongside scene.')
+    'For directed speech use to:"listener ID" or whisper:"recipient ID".'
   );
 }
 

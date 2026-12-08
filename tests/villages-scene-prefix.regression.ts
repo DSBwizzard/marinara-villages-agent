@@ -123,9 +123,8 @@ await runCase("scene-prefix/current-native-context", async () => {
         assert(packet.calendar.outdoorLight);
         calendars.push(packet.calendar.time);
         assert.equal(packet.calendar.date.length, 10);
-        assert(Array.isArray(packet.protections));
-        assert.equal(packet.protections.length > 0, change === "protected");
-        if (change === "protected") assert(packet.protections.some((row: any) => row.forgotten && row.for === "mara"));
+        assert.equal(packet.protections, undefined);
+        assert.equal(changing.includes("Omit personal memories and feeling changes"), change === "protected");
         assert(!changing.includes("PRIVATE FORGOTTEN OBSERVATORY GREETING."));
         assert(changing.includes("Scoped native access authority"));
         return {
