@@ -63,6 +63,7 @@ export type NarrationReadset = {
   actorBeatParts?: true;
   /** Captured writer contract. New requests use one ordered Scene object. */
   writerBeats?: true | 2 | 3 | 4 | 5;
+  unattributedPlayback?: true;
   localNpcBeats?: true;
   lastingRoomBeats?: true;
   scenePlaceDiscovery?: true;

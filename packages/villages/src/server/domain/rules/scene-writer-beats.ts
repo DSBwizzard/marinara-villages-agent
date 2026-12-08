@@ -109,7 +109,7 @@ function readWriterFrames(content: string): Fields | null {
 
 export const sceneWriterRules =
   "Return one JSON object with scene, one ordered list. Each entry has kind and text. Use speech for words, visible for action or surroundings, impression for private narration, and room for a lasting physical result. " +
-  "Name speakers and performers with who. Leave who out for surroundings. Write naturally in any length or order. The game records who heard and saw each entry. Player Do is an attempt. " +
+  "Name speakers and performers with who. Leave who out for surroundings. Write naturally in any length or order. Unattributed narration stays in playback. Player Do is an attempt. " +
   "Attach an offered choice to the entry where it happens. A numbered choice can identify the speaker or crossing actor. Name who makes a deciding gesture. Supply terms only for new terms the choice requests.";
 
 export const SCENE_PERSONAL_NOTE =
@@ -121,7 +121,7 @@ export function sceneWriterFormat(situation: { firstCrossing?: number; speaker: 
         { kind: "speech", who: "<speaker ID>", text: "<spoken line>" },
         ...(situation.performer ? [{ kind: "visible", who: "<speaker ID>", text: "<their action>" }] : []),
       ]
-    : [{ kind: "visible", text: "<surroundings from the player’s side>", view: "scene" }];
+    : [{ kind: "visible", text: "<surroundings from the player’s side>" }];
   return (
     "Scene format:\n" +
     JSON.stringify({
@@ -158,10 +158,9 @@ export function* sceneWriterParts(
   identify: (name: string) => string | undefined,
   onParagraphs: (text: string, starts: number[]) => void,
   positionAtBeat: (id: string) => string,
-  requiresSceneView: () => boolean,
-  markUnwitnessedScenery: () => void,
+  recordScenery: (explicitView: boolean) => void,
   joinAtPart: (id: string, profile: Fields | undefined, channel: string) => boolean,
-): Generator<string[], boolean | "unknown_speaker" | "missing_entrance_viewpoint"> {
+): Generator<string[], boolean | "unknown_speaker"> {
   const flatReply = readset.writerBeats === 5;
   const ordered = flatReply || readset.writerBeats === 4;
   const reply = ordered
@@ -384,12 +383,9 @@ export function* sceneWriterParts(
         channel === "visible" &&
         !who &&
         authoredPart.actors === undefined &&
-        authoredPart.choice === undefined &&
-        requiresSceneView()
-      ) {
-        if (authoredPart.view !== "scene") return "missing_entrance_viewpoint";
-        markUnwitnessedScenery();
-      }
+        authoredPart.choice === undefined
+      )
+        recordScenery(authoredPart.view === "scene");
       const roomId = ordered && channel === "room" ? "room-result-" + count : undefined;
       if (roomId) {
         roomResults.push(roomId);

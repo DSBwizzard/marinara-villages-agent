@@ -825,9 +825,16 @@ await runCase("narration-writing/departed-speaker", async () => {
   assert(f.messages().at(-1).content.includes(emptyCast));
   const emptyFormat = f.messages().find((row) => row.content.startsWith("## Response format\n")).content;
   const emptyExample = JSON.parse(emptyFormat.split("\n").find((line: string) => line.startsWith('{"scene"'))!);
-  assert.deepEqual(Object.keys(emptyExample.scene[0]), ["kind", "text", "view"]);
+  assert.deepEqual(Object.keys(emptyExample.scene[0]), ["kind", "text"]);
   assert.equal(emptyExample.scene[0].kind, "visible");
   assert.equal(emptyExample.scene.length, 1);
+  const scenery = writer(visible("The shutters rattle."));
+  const { unattributedPlayback, ...oldCapture } = publication.readset;
+  assert.equal(unattributedPlayback, true);
+  const scenerySegments = (readset: typeof publication.readset) =>
+    readSceneNarrationReply(decodeTaggedSceneReply(scenery, readset).value!, [], readset, f.state.continuity).segments;
+  assert.equal(scenerySegments(publication.readset)[0]!.narratorOnly, true);
+  assert(!scenerySegments(oldCapture)[0]!.narratorOnly, "An admitted local scenery observation retains its audience.");
   assert(!f.messages().some((row) => row.content.includes('choice:"residence.request"')));
   const opening = await f.writing.prepareVenueTurnMessages({ ...f.scene, status: "opening" }, "", "greet");
   const reminder = opening.fitted.messages.at(-1)!.content;
