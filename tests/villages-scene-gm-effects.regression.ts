@@ -1,3 +1,4 @@
+import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { fixtureBeats } from "./helpers/scene-beats.fixture.mjs";
 // Test cases: gm-effects/npc, gm-effects/wish, gm-effects/wish-new, gm-effects/relationship, gm-effects/relationship-answer, gm-effects/capacity, gm-effects/empty-leave, gm-effects/past-appointment, gm-effects/circumstance, gm-effects/room-appearance, gm-effects/provider-reply, gm-effects/tagged-memory-and-wish
 import { sceneChatDraft, fixtureCrossing } from "./helpers/tagged-scene.fixture.js";
@@ -161,7 +162,52 @@ await runCase("gm-effects/provider-reply", async () => {
 });
 
 await runCase("gm-effects/tagged-memory-and-wish", async () => {
-  const host = await packagedSceneServer();
+  const host = await packagedSceneServer({
+    configure(world, now) {
+      // An unrelated resident's missing week must not hold Mara's conversation.
+      const neighbor = structuredClone(world.villagers[0]!);
+      neighbor.characterId = neighbor.cardSnapshot.id = "neighbor";
+      neighbor.incarnation = "neighbor:packaged";
+      neighbor.agenda = agendaFixture({
+        calendarVersion: 1,
+        starterWeekThrough: "2000-01-01",
+        repairedWeek: agendaFixture({
+          day: [
+            {
+              startMinute: 0,
+              endMinute: 1440,
+              activity: "Tend the yard",
+              venueId: world.venues[1]!.id,
+              zoneId: "exterior",
+              essential: true,
+            },
+          ],
+        }).week,
+        reservations: [
+          {
+            id: "shift",
+            source: "work",
+            dateKey: now.slice(0, 10),
+            startMinute: 0,
+            endMinute: 1440,
+            venueId: world.venues[1]!.id,
+            zoneId: "exterior",
+            activity: "Tend the yard",
+            replaces: "routine",
+          },
+        ],
+      });
+      world.villagers.push(neighbor);
+    },
+    configureScene(scene) {
+      scene.sceneAttendance!.occupants.push({
+        characterId: "neighbor",
+        name: "Neighbor",
+        doing: "Visiting",
+        zoneId: "common",
+      });
+    },
+  });
   const wish = "I want to restore the old bench by the mill.";
   let calls = 0;
   host.model.chatComplete = async (messages, options) => {
@@ -212,6 +258,10 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     });
   try {
     assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
+    assert(
+      !host.scene().sceneAttendance?.occupants.some((row) => row.characterId === "neighbor" && row.zoneId === "common"),
+      "refresh removes stale witnesses while plans are pending",
+    );
     for (const [id, message] of [
       ["wish", '"What would you like to do someday?"'],
       ["single-listener", '"I like to sit near the window."'],
