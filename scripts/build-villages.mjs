@@ -70,28 +70,6 @@ try {
   ) {
     throw new Error("Private Engine Decisions implementations cannot be bundled.");
   }
-  const description = feature.description;
-  const agents = [
-    {
-      id: feature.id,
-      name: feature.name,
-      description: feature.agent?.description ?? feature.description,
-      author: "Pasta Devs",
-      phase: feature.agent?.phase ?? "pre_generation",
-      enabledByDefault: false,
-      category: feature.category ?? "misc",
-      runtimeDisabled: feature.agent?.runtimeDisabled ?? true,
-      ...(feature.agent?.defaultInjectAsSection === undefined
-        ? {}
-        : { defaultInjectAsSection: feature.agent.defaultInjectAsSection }),
-      modeAllowlist: feature.modes,
-      defaultTools: [],
-      defaultSettings: feature.agent?.defaultSettings ?? {},
-      defaultPromptTemplate: feature.agent?.defaultPromptTemplate ?? "",
-      execution: feature.agent?.execution ?? "feature",
-    },
-  ];
-  await writeFile(join(packageRoot, feature.entrypoints.agents), `${JSON.stringify(agents, null, 2)}\n`);
   const payloads = await Promise.all(
     [...Object.values(feature.entrypoints), ...(feature.assetPaths ?? [])].map(async (path) => {
       if (
@@ -120,7 +98,7 @@ try {
     id: feature.id,
     name: feature.name,
     version: feature.version,
-    description,
+    description: feature.description,
     engine: { min: feature.minEngineVersion, maxExclusive: feature.maxEngineExclusive },
     kind: feature.kind,
     entrypoints: feature.entrypoints,
@@ -131,7 +109,7 @@ try {
   };
   const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
   await writeFile(join(packageRoot, "manifest.json"), manifestBytes);
-  await writeEnglishPackageLocale(packageRoot, manifest, agents);
+  await writeEnglishPackageLocale(packageRoot, manifest, []);
   await mkdir(join(root, "artifacts"), { recursive: true });
   const archive = createDeterministicZip([{ name: "manifest.json", data: manifestBytes }, ...payloads]);
   const archivePath = join(root, "artifacts", `villages-${feature.version}.zip`);

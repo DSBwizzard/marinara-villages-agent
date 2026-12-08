@@ -44,6 +44,8 @@ async function fixture(changeManifest = () => {}, changeArchive = () => {}) {
   return () => verifyPackage(root, archive);
 }
 try {
+  assert.equal(Object.hasOwn(definition.entrypoints, "agents"), false, "Villages must register no chat agent");
+  assert.deepEqual(definition.contributions.slots, ["home-browser-tab"]);
   const valid = await fixture();
   assert.equal((await valid()).files, payloads.length);
   const reordered = await fixture((m) => {
@@ -57,11 +59,15 @@ try {
   await assert.rejects(await fixture((m) => (m.id = "other")), /identity/);
   await assert.rejects(await fixture((m) => (m.version = "0.0.1")), /identity/);
   await assert.rejects(await fixture((m) => (m.entrypoints = {})), /contract/);
+  await assert.rejects(await fixture((m) => (m.entrypoints.agents = "agents.json")), /contract/);
   await assert.rejects(await fixture((m) => (m.entrypoints.server = "client.js")), /contract/);
   await assert.rejects(await fixture((m) => (m.engine.min = "0.0.1")), /contract/);
   await assert.rejects(await fixture((m) => m.permissions.push("undeclared")), /Permissions/);
   await assert.rejects(await fixture((m) => (m.files[0].path = "../escape")), /declared path/);
-  await assert.rejects(await fixture((m) => m.files.push({ ...m.files[0], path: "AGENTS.JSON" })), /declared path/);
+  await assert.rejects(
+    await fixture((m) => m.files.push({ ...m.files[0], path: m.files[0].path.toUpperCase() })),
+    /declared path/,
+  );
   await assert.rejects(await fixture((m) => (m.files[0].bytes += 1)), /bytes do not match/);
   await assert.rejects(await fixture((m) => (m.files[0].sha256 = "0".repeat(64))), /bytes do not match/);
   await assert.rejects(await fixture((m) => (m.files[0].path = "AGENTS.JSON")), /inventory differs/);
