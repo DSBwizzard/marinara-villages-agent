@@ -1,4 +1,4 @@
-// Test cases: resident-narration/observed-performer, resident-narration/catchup-dialogue-perspectives, resident-narration/catchup-private-replay, resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence, resident-narration/venue-outing
+// Test cases: resident-narration/history-capacity, resident-narration/observed-performer, resident-narration/catchup-dialogue-perspectives, resident-narration/catchup-private-replay, resident-narration/ordinary, resident-narration/reflection, resident-narration/private-source, resident-narration/attendance, resident-narration/replay, resident-narration/large-room, resident-narration/protection, resident-narration/agreements, resident-narration/due-identities, resident-narration/mail-room, resident-narration/room-units, resident-narration/room-history-hop, resident-narration/native-access, resident-narration/native-authority, resident-narration/native-independent, resident-narration/native-calendar, resident-narration/native-residence, resident-narration/venue-outing
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import {
@@ -169,6 +169,42 @@ function accessFixture(stamp = at) {
     };
   return { ...f, venue, reply, admitted: capture };
 }
+await runCase("resident-narration/history-capacity", () => {
+  const f = fixture();
+  const witnessIds = ["mara", "leo", "player"];
+  for (let i = 0; i < 48; i++) {
+    retainNativeFact(
+      f.state,
+      {
+        id: "notice-" + i,
+        kind: "structure",
+        targetId: "square",
+        revision: i + 1,
+        text: "The notice records " + i + ". " + "Each stallholder keeps one copy. ".repeat(12),
+        witnesses: witnessIds,
+      },
+      at,
+      { about: witnessIds },
+    );
+  }
+  const stateHash = memoryHash(f.state);
+  const normal = f.capture().context;
+  for (const entry of normal.prompt.entries) {
+    const evidence = normal.historical[String(entry.source)];
+    assert(evidence && evidence.actorId === entry.for);
+  }
+  const local = { ...f.opportunity, facts: Array.from({ length: 32 }, () => "灯".repeat(1800)) };
+  assert.throws(() => captureResidentNarration(f.state, local, false, 1), /does not fit/);
+  const fitted = captureResidentNarration(f.state, local);
+  assert(Buffer.byteLength(JSON.stringify(fitted)) <= 192000);
+  assert(fitted.context.prompt.entries.length < normal.prompt.entries.length);
+  assert.equal(fitted.opportunity.facts.length, 32);
+  assert.equal(memoryHash(f.state), stateHash);
+  assert.deepEqual(captureResidentNarration(f.state, local), fitted);
+  const oversized = { ...local, facts: Array.from({ length: 32 }, () => "🌻".repeat(1700)) };
+  assert.throws(() => captureResidentNarration(f.state, oversized), /does not fit/);
+});
+
 await runCase("resident-narration/native-access", () => {
   const f = accessFixture(),
     { admitted: capture, reply } = f;

@@ -414,7 +414,7 @@ export function createReturnCatchup(ports: Ports) {
   async function retry(
     batchId: string,
     actionId: string,
-    expected?: { instanceId: string; attempt: number },
+    expected: { instanceId: string; attempt: number } | { opportunityId: string },
   ): Promise<void> {
     if (advancing) throw conflict("Catch-up is updating. Try again in a moment.");
     advancing = true;
@@ -431,7 +431,10 @@ export function createReturnCatchup(ports: Ports) {
       const kind = opportunity?.kind === "world" ? "world-development" : "resident-planning";
       const subjectId = returnCatchupSubject(batch.id, record.opportunityId);
       const job = await ports.job(kind, subjectId);
-      if (expected) {
+      if ("opportunityId" in expected) {
+        if (job || !opportunity || opportunity.id !== expected.opportunityId)
+          throw conflict("Catch-up preparation changed. Refresh its status.");
+      } else {
         const current = catchupGenerationRetry(job);
         if (!current || current.instanceId !== expected.instanceId || current.attempt !== expected.attempt)
           throw conflict("The catch-up attempt changed. Refresh its status.");

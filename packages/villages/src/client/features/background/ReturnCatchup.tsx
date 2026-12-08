@@ -209,14 +209,15 @@ export function ReturnCatchup({
   };
 
   const retryCatchup = async () => {
-    if (!batch?.retryGeneration || retrying) return;
+    const target = batch?.retryPreparation ?? batch?.retryGeneration;
+    if (!batch || !target || retrying) return;
     const batchId = batch.id;
     setRetrying(true);
     setRetryProblem(undefined);
     try {
       const result = await request<{ batch: ReturnCatchupView }>("/background/catchup/retry", {
         method: "POST",
-        body: JSON.stringify({ batchId, ...batch.retryGeneration, actionId: createVillagesClientId() }),
+        body: JSON.stringify({ batchId, ...target, actionId: createVillagesClientId() }),
       });
       setBatch((current) => (current?.id === batchId ? result.batch : current));
     } catch (cause) {
@@ -295,11 +296,19 @@ export function ReturnCatchup({
                               outcome={batch.savedWork ? "held" : undefined}
                               message={retryProblem?.batchId === batch.id ? retryProblem.message : reviewMessage}
                             />
-                            {batch.retryGeneration ? (
+                            {batch.retryGeneration || batch.retryPreparation ? (
                               <>
-                                <p>Retry uses a new model request.</p>
+                                <p>
+                                  {batch.retryGeneration
+                                    ? "Retry uses a new model request."
+                                    : "This activity can use a model request once preparation succeeds."}
+                                </p>
                                 <button type="button" disabled={retrying} onClick={() => void retryCatchup()}>
-                                  {retrying ? "Retrying…" : "Retry catch-up"}
+                                  {retrying
+                                    ? "Retrying…"
+                                    : batch.retryPreparation
+                                      ? "Resume catch-up"
+                                      : "Retry catch-up"}
                                 </button>
                               </>
                             ) : null}

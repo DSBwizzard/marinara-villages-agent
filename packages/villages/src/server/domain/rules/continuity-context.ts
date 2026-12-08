@@ -1,3 +1,4 @@
+import { fitOptionalRecall, RecallCapacityError } from "./recall-capacity.js";
 import { knownCardCharacters } from "./visitors.js";
 import type { VillageState } from "../models/world.js";
 import type { ContinuityCapture, ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
@@ -46,6 +47,7 @@ export function captureContinuityContext(
   at: string,
   scope?: { placeId: string; zoneId: string },
   recall?: RecallPriority,
+  share?: number,
 ): ContinuityCapture {
   memoryRequire(
     actorIds.length > 0 && actorIds.length <= 5 && new Set(actorIds).size === actorIds.length,
@@ -55,17 +57,53 @@ export function captureContinuityContext(
   memoryRequire(actors.every(Boolean), "continuity context actor is unavailable");
   const holders = actors.filter((actor) => actor !== undefined),
     views = generationActorViews(state.continuity, state.episodes, holders, at, state.worldPlaces.npcs),
-    selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
+    requiredIds = [...nativeCircumstanceRoots(state, at, views, scope)];
+  const build = (optionalShare: number) => {
+    const capture = assembleContinuityCapture(state, holders, views, requiredIds, query, at, recall, optionalShare);
+    if (
+      capture.subjects.length > 256 ||
+      capture.prompt.entries.length > 256 ||
+      capture.protectedRoots.length > 1024 ||
+      capture.prompt.protections.length > 1024 ||
+      Object.keys(capture.historical).length > 1024 ||
+      Buffer.byteLength(JSON.stringify(capture)) > 160000
+    )
+      throw new RecallCapacityError("Memory: required continuity capture does not fit before generation");
+    return capture;
+  };
+  return share === undefined ? fitOptionalRecall(build) : build(share);
+}
+
+function assembleContinuityCapture(
+  state: VillageState,
+  holders: Extract<ContinuityHolder, { kind: "actor" }>[],
+  views: ReturnType<typeof generationActorViews>,
+  requiredIds: string[],
+  query: string,
+  at: string,
+  recall: RecallPriority | undefined,
+  optionalShare: number,
+): ContinuityCapture {
+  const selected = selectActorContinuity(state.continuity, state.episodes, holders, at, {
       views,
       supportingNpcs: state.worldPlaces.npcs,
       query,
       bytes: 24000,
-      requiredIds: [...nativeCircumstanceRoots(state, at, views, scope)],
+      optionalBytes: 24000 * optionalShare,
+      requiredIds,
       identity: (id) => continuityActor(state, id),
       supportsOffer: (parties) => supportsMutualOffer(state, parties),
       recall,
     }),
-    history = selectEpisodeHistory(state.episodes, state.continuity, holders, query, 12000, undefined, recall),
+    history = selectEpisodeHistory(
+      state.episodes,
+      state.continuity,
+      holders,
+      query,
+      12000 * optionalShare,
+      undefined,
+      recall,
+    ),
     historical: Record<string, ContinuityEvidence> = {},
     provenance: Record<string, string[]> = {},
     sourceEpisodes = new Set<string>();
@@ -141,13 +179,9 @@ export function captureContinuityContext(
     }
   for (const scope of scopes)
     protection[continuityContextScopeKey(scope)] = continuityProtectionFingerprint(state.continuity, scope);
-  memoryRequire(
-    subjects.length <= 256 && Object.keys(historical).length <= 1024,
-    "continuity identity or evidence context exceeds its bound before generation",
-  );
   const protections = continuityConstraints(state.continuity, [...holders, ...references]);
   const relationships = relationshipAttitudes(state.continuity, holders);
-  const value: ContinuityCapture = {
+  return {
     seed: state.seed,
     setupAt: state.setupAt,
     at,
@@ -178,9 +212,4 @@ export function captureContinuityContext(
       protections,
     },
   };
-  memoryRequire(
-    Buffer.byteLength(JSON.stringify(value)) <= 160000,
-    "required continuity capture does not fit before generation",
-  );
-  return value;
 }
