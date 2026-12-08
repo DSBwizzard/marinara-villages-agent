@@ -5,7 +5,7 @@ import { settleMissedInvitedVisit } from "../../domain/rules/visitors.js";
 import { returnCaptureRevision } from "../../domain/rules/return-capture-revision.js";
 import { captureReturnContext, departureContinuityAvailable } from "../../domain/rules/return-catchup-capture.js";
 import { ReturnOpportunityUnavailable, returnCatchupSubject } from "../../domain/rules/return-catchup-authority.js";
-import { catchupGenerationRetry } from "../../domain/rules/work-recovery.js";
+import { catchupGenerationRetry, savedCatchupApplication } from "../../domain/rules/work-recovery.js";
 import {
   appendReturnRelationshipRefresh,
   discoverReturnBatch,
@@ -15,7 +15,7 @@ import {
   settleLocalReturn,
 } from "../../domain/rules/return-catchup-state.js";
 import { conflict } from "../../domain/rules/errors.js";
-import { backgroundSlotId } from "../../domain/rules/background-revision.js";
+import { backgroundRevision, backgroundSlotId } from "../../domain/rules/background-revision.js";
 import { foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
 import { foundingHistoryReady, historyReviewed, startingHistoryReady } from "../../domain/rules/starting-history.js";
 
@@ -414,7 +414,7 @@ export function createReturnCatchup(ports: Ports) {
   async function retry(
     batchId: string,
     actionId: string,
-    expected?: { instanceId: string; attempt: number },
+    expected: { instanceId: string; attempt: number; savedReply?: string } | { opportunityId: string },
   ): Promise<void> {
     if (advancing) throw conflict("Catch-up is updating. Try again in a moment.");
     advancing = true;
@@ -431,25 +431,57 @@ export function createReturnCatchup(ports: Ports) {
       const kind = opportunity?.kind === "world" ? "world-development" : "resident-planning";
       const subjectId = returnCatchupSubject(batch.id, record.opportunityId);
       const job = await ports.job(kind, subjectId);
-      if (expected) {
-        const current = catchupGenerationRetry(job);
+      const savedReply = "savedReply" in expected ? expected.savedReply : undefined;
+      if ("opportunityId" in expected) {
+        if (job || !opportunity || opportunity.id !== expected.opportunityId)
+          throw conflict("Catch-up preparation changed. Refresh its status.");
+      } else {
+        if (
+          savedReply !== undefined &&
+          job?.instanceId === expected.instanceId &&
+          job.retryActions.includes(backgroundRevision([job.instanceId, actionId]))
+        )
+          return;
+        const saved = savedCatchupApplication(job);
+        if (savedReply !== undefined && savedReply !== saved?.savedReply)
+          throw conflict("The saved catch-up reply changed. Refresh its status.");
+        const current = savedReply === undefined ? catchupGenerationRetry(job) : saved;
         if (!current || current.instanceId !== expected.instanceId || current.attempt !== expected.attempt)
           throw conflict("The catch-up attempt changed. Refresh its status.");
       }
       await update(batch.id, (world) => {
-        world.returnCatchup!.batch!.status = "running";
-        const row = world.returnCatchup!.batch!.records!.find((row) => row.opportunityId === record.opportunityId)!;
+        const active = world.returnCatchup!.batch!;
+        const row = active.records?.find((item) => !["settled", "rejected"].includes(item.status));
+        if (active.status !== "failed" || row?.opportunityId !== record.opportunityId)
+          throw conflict("The catch-up activity changed. Refresh its status.");
+        active.status = "running";
         if (row.status === "held") row.status = "queued";
         row.error = undefined;
       });
       try {
         if (job && ["failed", "interrupted", "paused"].includes(job.status))
-          await ports.retryJob(backgroundSlotId({ kind, subjectId }), job.attempt, actionId, job.instanceId);
+          await ports.retryJob(
+            backgroundSlotId({ kind, subjectId }),
+            job.attempt,
+            actionId,
+            job.instanceId,
+            undefined,
+            savedReply,
+          );
         // With no saved job, the next poll will admit the original opportunity.
       } catch (error) {
-        await update(batch.id, (world) => {
-          world.returnCatchup!.batch!.status = "failed";
-        });
+        const latest = await ports.job(kind, subjectId);
+        if (
+          !job ||
+          (latest?.instanceId === job.instanceId && latest.attempt === job.attempt && latest.status === job.status)
+        ) {
+          await update(batch.id, (world) => {
+            const active = world.returnCatchup!.batch!;
+            const pending = active.records?.find((row) => !["settled", "rejected"].includes(row.status));
+            if (active.status === "running" && pending?.opportunityId === record.opportunityId)
+              active.status = "failed";
+          });
+        }
         throw error;
       }
     } finally {

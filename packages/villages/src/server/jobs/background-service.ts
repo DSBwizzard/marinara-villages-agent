@@ -60,6 +60,7 @@ import {
   isBackgroundInput,
   isBackgroundRecoveryRecord,
   rejectedResidentSourceStep,
+  savedCatchupApplication,
 } from "../domain/rules/work-recovery.js";
 import type { mutateVillageState, readVillageState } from "../features/world/village-store.js";
 const KIND = "background-work";
@@ -1454,6 +1455,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     actionId: string,
     expectedInstanceId: string,
     startingHistoryReview?: unknown,
+    savedCatchupDigest?: string,
   ): Promise<void> {
     const reviewing = startingHistoryReview !== undefined;
     const documents = villagesDocuments();
@@ -1484,7 +1486,14 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     let recovered: { result: unknown } | undefined;
     let refreshedInput: unknown;
     const rejectedStep = rejectedResidentSourceStep(savedPrior);
-    if (reviewing) {
+    if (savedCatchupDigest !== undefined) {
+      if (savedCatchupApplication(savedPrior)?.savedReply !== savedCatchupDigest)
+        throw conflict("That saved catch-up reply changed. Refresh its status.");
+      // Parse the purchased bytes using their original capture. An application retry has no provider fallback.
+      const result = handlers.get(savedPrior.kind)?.recoverSavedResult?.(savedPrior.input, savedPrior.steps);
+      if (result === undefined) throw conflict("The retained catch-up reply could not be read.");
+      recovered = { result };
+    } else if (reviewing) {
       if (
         savedPrior.kind !== "starting-ties" ||
         savedPrior.status !== "failed" ||
@@ -1550,6 +1559,12 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         )
           throw conflict("That job changed. Refresh its status before retrying.");
         if (running.has(id)) throw conflict("That job is still finishing.");
+        if (
+          savedCatchupDigest !== undefined &&
+          (savedCatchupApplication(job)?.savedReply !== savedCatchupDigest ||
+            backgroundRevision(job.input) !== backgroundRevision(savedPrior.input))
+        )
+          throw conflict("That saved catch-up reply changed during review.");
         if (reviewing) {
           if (
             job.kind !== "starting-ties" ||
@@ -1584,14 +1599,24 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           job.result = undefined;
           job.failedStep = rejectedStep;
         }
-        resetFailedAttempt(
-          job,
-          recovered && job.id === savedPrior.id && job.instanceId === savedPrior.instanceId ? recovered : undefined,
-        );
+        if (savedCatchupDigest !== undefined && recovered) {
+          // The paid attempt and its response claim stay together across repeated storage failures.
+          job.result = recovered.result;
+          job.owner = owner;
+          job.status = "queued";
+          job.failure = undefined;
+          job.failedAt = undefined;
+          job.error = "";
+        } else {
+          resetFailedAttempt(
+            job,
+            recovered && job.id === savedPrior.id && job.instanceId === savedPrior.instanceId ? recovered : undefined,
+          );
+        }
         if (refreshedInput !== undefined && job.id === savedPrior.id && !job.hasResult && !job.steps.length)
           job.input = refreshedInput;
         // Applying an already-purchased review must not resume other work on this connection.
-        job.retrying = !reviewing;
+        job.retrying = !reviewing && savedCatchupDigest === undefined;
         job.finite = true;
         job.retryActions = [...job.retryActions, action].slice(-32);
         return job;

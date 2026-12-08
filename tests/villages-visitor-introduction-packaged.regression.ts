@@ -115,7 +115,9 @@ try {
       !prompt.includes("player's fixed Visitor explanation") &&
         !prompt.includes("Do not explain the Visitor mechanics yourself"),
     );
-    assert(messages.some(({ content }) => content.includes('"kind":"speech","who":"<speaker ID>","text":"<spoken line>"')));
+    assert(
+      messages.some(({ content }) => content.includes('"kind":"speech","who":"<speaker ID>","text":"<spoken line>"')),
+    );
     assert(messages.some(({ content }) => content.includes('choice:"farewell"')));
     assert.match(prompt, /24 hours after this introduction finishes/);
     assert(!prompt.includes("Agreement to accompany:"), "Introduction requests cannot solicit movement agreements");

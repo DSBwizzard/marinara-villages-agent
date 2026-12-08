@@ -208,15 +208,17 @@ export function ReturnCatchup({
     }
   };
 
+  const retryTarget = batch?.savedApplication ?? batch?.retryPreparation ?? batch?.retryGeneration;
+
   const retryCatchup = async () => {
-    if (!batch?.retryGeneration || retrying) return;
+    if (!batch || !retryTarget || retrying) return;
     const batchId = batch.id;
     setRetrying(true);
     setRetryProblem(undefined);
     try {
       const result = await request<{ batch: ReturnCatchupView }>("/background/catchup/retry", {
         method: "POST",
-        body: JSON.stringify({ batchId, ...batch.retryGeneration, actionId: createVillagesClientId() }),
+        body: JSON.stringify({ batchId, ...retryTarget, actionId: createVillagesClientId() }),
       });
       setBatch((current) => (current?.id === batchId ? result.batch : current));
     } catch (cause) {
@@ -295,11 +297,25 @@ export function ReturnCatchup({
                               outcome={batch.savedWork ? "held" : undefined}
                               message={retryProblem?.batchId === batch.id ? retryProblem.message : reviewMessage}
                             />
-                            {batch.retryGeneration ? (
+                            {retryTarget ? (
                               <>
-                                <p>Retry uses a new model request.</p>
+                                <p>
+                                  {batch.savedApplication
+                                    ? "Villages already has this reply. Applying it uses no model credits."
+                                    : batch.retryPreparation
+                                      ? "This activity can use a model request once preparation succeeds."
+                                      : "Retry uses a new model request."}
+                                </p>
                                 <button type="button" disabled={retrying} onClick={() => void retryCatchup()}>
-                                  {retrying ? "Retrying…" : "Retry catch-up"}
+                                  {retrying
+                                    ? batch.savedApplication
+                                      ? "Applying…"
+                                      : "Retrying…"
+                                    : batch.savedApplication
+                                      ? "Use saved reply"
+                                      : batch.retryPreparation
+                                        ? "Resume catch-up"
+                                        : "Retry catch-up"}
                                 </button>
                               </>
                             ) : null}

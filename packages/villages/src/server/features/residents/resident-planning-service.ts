@@ -1,3 +1,4 @@
+import { fitOptionalRecall, RecallCapacityError } from "../../domain/rules/recall-capacity.js";
 import { relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
@@ -102,7 +103,8 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
   function contextFor(
     state: VillageState,
     opportunity: ResidentPlanningOpportunity,
-    catchup = false,
+    catchup: boolean,
+    share: number,
   ): ResidentPlanningContext {
     const now = new ZonedDate(opportunity.endsAt, state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
       moment = deriveVillageMoment({
@@ -112,7 +114,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         timeZone: state.timeZone || undefined,
         now,
       }),
-      narration = captureResidentNarration(state, opportunity, catchup),
+      narration = captureResidentNarration(state, opportunity, catchup, share),
       play = relationshipPlayView(state),
       limited = catchup || opportunity.kind === "relationship" || opportunity.kind === "activity",
       perception = opportunity.kind === "relationship" ? perceptionPrompt(state, opportunity.actorIds) : [];
@@ -123,6 +125,12 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         ...new Set([...(narration.context.provenance[key] ?? []), continuityVersionUnit(previousVersionId)]),
       ];
     }
+    if (
+      perception.length &&
+      (Buffer.byteLength(JSON.stringify(narration.context)) > 160000 ||
+        Buffer.byteLength(JSON.stringify(narration)) > 192000)
+    )
+      throw new RecallCapacityError("Memory: required relationship context does not fit before generation");
     return {
       format: 1,
       ...(catchup ? { catchup: true as const } : {}),
@@ -377,20 +385,22 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
             }
           : residentPlanningOpportunity(state, moment, state.simulatedThrough, conflicts);
     if (!opportunity || state.processedActionIds.includes(opportunity.id)) return;
-    const context = contextFor(state, opportunity);
-    if (followup)
-      context.activity = {
-        ...(followup.purpose ? { purpose: followup.purpose } : {}),
-        ...(keepsakeAvailable(state, followup, now.toISOString()) ? {} : { recentKeepsake: true as const }),
-        moments: activityMoments(state, followup),
-      };
-    if (due) context.plans = [];
-    const input = readResidentPlanningInput({
-      format: 1,
-      context,
-      dateKey,
-      reviewBasis: state.eventAttempts?.lastAttemptAt || "",
-      ...(due ? { socialPlan: due } : {}),
+    const input = fitOptionalRecall((share) => {
+      const context = contextFor(state, opportunity, false, share);
+      if (followup)
+        context.activity = {
+          ...(followup.purpose ? { purpose: followup.purpose } : {}),
+          ...(keepsakeAvailable(state, followup, now.toISOString()) ? {} : { recentKeepsake: true as const }),
+          moments: activityMoments(state, followup),
+        };
+      if (due) context.plans = [];
+      return readResidentPlanningInput({
+        format: 1,
+        context,
+        dateKey,
+        reviewBasis: state.eventAttempts?.lastAttemptAt || "",
+        ...(due ? { socialPlan: due } : {}),
+      });
     });
     await ports.queueBackgroundJob({
       kind: "resident-planning",
@@ -444,7 +454,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         source,
         new ZonedDate(opportunity.startsAt, source.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone),
       );
-    const context = contextFor(source, opportunity, !relationship && !followup);
+    let followupContext: ResidentPlanningContext["activity"];
     if (followup) {
       const activity = state.residentPlans.activities?.[opportunity.id];
       const prior = await ports.backgroundJobSnapshot("resident-planning", "activity:" + opportunity.id);
@@ -453,17 +463,26 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         throw new ReturnOpportunityUnavailable("This follow-up already has its own saved request.");
       if (!activity || activity.outcome !== "pending" || !moments?.length)
         throw new ReturnOpportunityUnavailable("The Activity’s witnessed moments are unavailable.");
-      context.activity = {
+      followupContext = {
         ...(activity.purpose ? { purpose: activity.purpose } : {}),
         ...(keepsakeAvailable(state, activity, opportunity.endsAt) ? {} : { recentKeepsake: true as const }),
         moments,
       };
     }
-    const input = readResidentPlanningInput({
-      format: 1,
-      context,
-      dateKey: batch.budgetDate,
-      catchup: { batchId, captureRevision: returnCaptureRevision(capture), until: batch.until!, world: capture.world },
+    const input = fitOptionalRecall((share) => {
+      const context = contextFor(source, opportunity, !relationship && !followup, share);
+      if (followupContext) context.activity = followupContext;
+      return readResidentPlanningInput({
+        format: 1,
+        context,
+        dateKey: batch.budgetDate,
+        catchup: {
+          batchId,
+          captureRevision: returnCaptureRevision(capture),
+          until: batch.until!,
+          world: capture.world,
+        },
+      });
     });
     assertCurrent(state, input);
     await ports.queueBackgroundJob({
@@ -666,6 +685,14 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           returnCatchup: structuredClone(state.returnCatchup),
         },
         at = villageNow().toISOString();
+      let encounterOutcome:
+        | {
+            encounter: typeof proposal.encounter;
+            episodeId: string;
+            memoryVersionIds: string[];
+            skippedUpdates: number;
+          }
+        | undefined;
       if (proposal.mail) {
         const from = continuityActor(next, proposal.mail.senderId)!,
           to = continuityActor(next, "player")!;
@@ -747,6 +774,14 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
           !accepted.held,
           "Resident activity held: " + accepted.rejected.map((row) => row.id + ": " + row.reason).join("; "),
         );
+        if (input.catchup && proposal.encounter && accepted.episode) {
+          encounterOutcome = {
+            encounter: structuredClone(proposal.encounter),
+            episodeId: accepted.episode.id,
+            memoryVersionIds: [...accepted.episode.continuityVersionIds],
+            skippedUpdates: accepted.rejected.length,
+          };
+        }
         next.continuity = target.continuity;
         if (input.context.perception) {
           const written = new Set(
@@ -843,7 +878,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
         record.outcome =
           opportunity.kind === "relationship"
             ? { relationshipBlurbs: next.continuity.versions.length - state.continuity.versions.length }
-            : structuredClone(proposal);
+            : (encounterOutcome ?? structuredClone(proposal));
         record.status = "settled";
         advanceReturnEvidence(tracking.capture, next, matchingReturnEvidence(tracking.capture, state));
       }

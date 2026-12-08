@@ -515,6 +515,7 @@ export function selectActorContinuity(
     bytes: number;
     requiredIds: string[];
     identity: (id: string) => { incarnation: string } | undefined;
+    optionalBytes?: number;
     requiredOfferHolders?: ReadonlyMap<string, ReadonlySet<string>>;
     supportsOffer?: (parties: string[]) => boolean;
     includeExtraInitiative?: boolean;
@@ -568,6 +569,7 @@ export function selectActorContinuity(
       if (!required.includes(parent)) required.push(parent);
     }
   const selected = [...required];
+  const optionalBytes = request.optionalBytes ?? request.bytes;
   const sourceEpisodes = new Map(episodes.records.map((episode) => [episode.id, episode]));
   const entry = (view: ContinuityView) => ({
     ...actorEntry(view, request.identity, sourceEpisodes),
@@ -598,7 +600,7 @@ export function selectActorContinuity(
       if (!selected.includes(parent)) group.unshift(parent);
     }
     selected.push(...group);
-    if (size() > request.bytes) {
+    if (size() > (minimum ? request.bytes : optionalBytes)) {
       memoryRequire(!minimum, "minimum resident initiative does not fit before generation");
       selected.splice(-group.length);
     }
@@ -671,7 +673,7 @@ export function selectActorContinuity(
     if (cost > allowance) continue;
     const before = selected.length;
     selected.push(...group.filter((view) => !selected.includes(view)));
-    if (size() > request.bytes) {
+    if (size() > optionalBytes) {
       selected.length = before;
       continue;
     }

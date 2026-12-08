@@ -1,4 +1,5 @@
 import type { CapabilityLanguageModelMessage } from "@marinara-engine/shared";
+import { RecallCapacityError } from "./recall-capacity.js";
 import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
 import { z } from "zod";
 import { readResidentNarrationCapture } from "../decoding/resident-narration-codec.js";
@@ -335,7 +336,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
     "You are the GM for one captured resident opportunity. Return one JSON object. A quiet result {} is valid; no daily quota or obligation to act. The player is absent: never invent player participation, knowledge, actions or consent.",
     ...(context.catchup
       ? [
-          "Write the actual encounter or private reflection before proposing any keep rows. For an encounter, give each spoken line its own ID and have two captured residents speak. For a reflection, write the thought for one captured resident. A keep row must cite evidence from that new encounter or that person's thought. Past episodes inform the writing but cannot supply the new source by themselves.",
+          "Write the actual encounter or private reflection before proposing any keep rows. For an encounter, give each spoken line its own ID and have two captured residents speak. For a reflection, write the thought for one captured resident. A keep row must cite evidence from that new encounter or that person's thought. Past episodes inform the writing but cannot supply the new source by themselves. For an optional private impression use class:perspective, for:[one resident], text and source:[IDs of lines they heard]. When about names someone else, the Memory preserves the witnessed words. An ordinary impression needs no relationship score.",
         ]
       : []),
     "Cards govern complete identity. The shared continuity contains individual knowledge and private GM history, never a shared resident mind. Current desires, perspectives and commitments guide initiative naturally without a separate lifecycle review. A refusal remains meaningful; an unchanged desire is no reason to repeat a declined invitation.",
@@ -356,7 +357,7 @@ export function buildResidentPlanningMessages(context: ResidentPlanningContext):
         ]
       : []),
     "Only an actual encounter may use commands:[{id?:label,at:line label,source:[current spoken line labels],requires?:[effect IDs],independent?:true,...}]. Each deciding actor must speak its complete decision now, to an actual participant. Supported: permission.grant or permission.revoke with by,visitor,venue,zone; access.decide with by,venue,zone,decision (invite-later,invite-outside-hours,ban-zone,ban-venue with visitor and optional accompanies; or access-management with the existing supplied management action); residence.request with by,venue; residence.decide with by,person,venue,approved; venue.trip with actors,venue and one spoken decision per traveler for an immediate group journey; appointment with by,when:{dayOffset}|{weekday,afterToday?}|{date},minute?. No current-visit action or Scene ID. Use native:effect ID as a keep source for its actual result. Native authority and required household approvals remain mandatory; residence approval does not relocate anyone. Reflections and letters perform no native commands.",
-    "Use keep and requires in this same object for consequential lasting meaning; no meaning object, separate Wish/relationship review or full input classification. requires lists effects necessary to the source's successful fiction. Only independent:true permits an unrelated optional effect to drop. Historical aliases remain scoped; self is only the portrayed non-player's own internal state. Native mechanics cannot be obtained through keep.",
+    "Use keep and requires in this same object for consequential lasting meaning; no meaning object, separate Wish/relationship review or full input classification. requires lists effects necessary to the source's successful fiction. Use independent:true for unrelated optional effects. Historical aliases remain scoped; self is only the portrayed non-player's own internal state. Native mechanics cannot be obtained through keep.",
     context.catchup
       ? "This is a bounded past opportunity. Only encounter or private reflection is available; native commands may bind an actually spoken appointment date only. No current access, mail, plan, housing or Agenda changes."
       : "Optional future native choices: planId selects one exact offered plan ID. Availability is not preference or consent. housingRequests:[{characterId,venueId}] proposes one offered move, never a completed relocation. These are proposals, not asserted native successes. No employment, asset creation or unseen physical work.",
@@ -697,9 +698,7 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
         (value.catchup.world.seed === capture.context.seed && value.catchup.world.setupAt === capture.context.setupAt)),
     "resident planning changed historical world",
   );
-  memoryRequire(
-    Buffer.byteLength(JSON.stringify(value)) <= 512000,
-    "resident planning capture exceeds its bound before generation",
-  );
+  if (Buffer.byteLength(JSON.stringify(value)) > 512000)
+    throw new RecallCapacityError("Memory: resident planning capture exceeds its bound before generation");
   return value as unknown as ResidentPlanningInput;
 }
