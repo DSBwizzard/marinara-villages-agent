@@ -52,6 +52,7 @@ export type VenueSubmission = {
   mode: "chat" | "contact" | "leave";
   targetId: string;
   rememberFor?: string;
+  plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
   sayLength?: number;
   composition?: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
   at: string;
@@ -156,6 +157,7 @@ export type VenueScene = {
     venue?: import("./world.js").VillageVenue;
     instruction: string;
     trespassReactionId?: string;
+    plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
     contactKind?: "call" | "knock";
     localIds: string[];
     remoteIds: string[];

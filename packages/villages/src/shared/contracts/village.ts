@@ -653,6 +653,7 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
   /** Player input from an exact, published turn whose operation has since changed. */
   submittedMessage?: string;
   submittedRememberFor?: string;
+  submittedPlan?: import("./agenda.js").ScenePlan;
   submittedSayLength?: number;
   submittedComposition?: ScenePartEnd[];
   id: string;
@@ -671,6 +672,7 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
     mode?: string;
     targetId?: string;
     rememberFor?: string;
+    plan?: import("./agenda.js").ScenePlan;
     sayLength?: number;
     composition?: ScenePartEnd[];
     contact?: { kind?: string; boundaryZoneId?: string };

@@ -19,6 +19,7 @@ type SceneSendInput = {
   mode?: string;
   targetId?: string;
   rememberFor?: string;
+  plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
   sayLength?: number;
   composition?: ScenePartEnd[];
   contact?: { kind?: string; boundaryZoneId?: string };
@@ -61,6 +62,7 @@ export function sceneResend(
     prior.mode === input.mode &&
     (prior.targetId || "") === (input.targetId || "") &&
     prior.rememberFor === input.rememberFor &&
+    JSON.stringify(prior.plan) === JSON.stringify(input.plan) &&
     sameSceneComposition(sceneInputComposition(prior), sceneInputComposition(input)) &&
     prior.contact?.kind === input.contact?.kind &&
     prior.contact?.boundaryZoneId === input.contact?.boundaryZoneId;

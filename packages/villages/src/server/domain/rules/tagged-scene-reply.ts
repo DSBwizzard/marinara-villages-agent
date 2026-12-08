@@ -1519,6 +1519,7 @@ export function decodeTaggedSceneReply(
           readset.bedroomChoices?.some((room) => room.actor === speakerId)
         )
           beat.shareBedroom = true;
+        else if (tag === "decline plan" && readset.proposedTime?.actorId === speakerId) beat.declinePlan = true;
         else if (tag === "shout" && !beat.delivery) beat.delivery = "shout";
         else if (tag === "aside" && !beat.presentation) beat.presentation = "aside";
         else if (tag === "introduce" && introduction && !beat.introduceName) beat.introduceName = true;
@@ -2077,6 +2078,7 @@ export function decodeTaggedSceneReply(
         beat.compactAppointment ||
         beat.shareAgenda ||
         beat.shareBedroom ||
+        beat.declinePlan ||
         beat.id === MARI_FAREWELL_BEAT ||
         beat.requires.some((id) => !commands.some((command) => command.id === id && command.type === "npc.admit")))
     )

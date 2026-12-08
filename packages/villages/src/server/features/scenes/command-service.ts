@@ -203,7 +203,15 @@ export function createSceneCommands({
   const requestFingerprint = (
     input: Pick<
       VenueTurnInput,
-      "mode" | "targetId" | "message" | "contact" | "trespassReaction" | "rememberFor" | "sayLength" | "composition"
+      | "mode"
+      | "targetId"
+      | "message"
+      | "contact"
+      | "trespassReaction"
+      | "plan"
+      | "rememberFor"
+      | "sayLength"
+      | "composition"
     >,
   ) =>
     memoryHash([
@@ -213,6 +221,7 @@ export function createSceneCommands({
       input.message,
       ...(input.trespassReaction ? [input.trespassReaction] : []),
       ...(input.rememberFor ? [{ rememberFor: input.rememberFor }] : []),
+      ...(input.plan ? [{ plan: input.plan }] : []),
       ...(input.sayLength === undefined ? [] : [{ sayLength: input.sayLength }]),
       ...(input.composition === undefined ? [] : [{ composition: input.composition }]),
     ]);
@@ -266,6 +275,7 @@ export function createSceneCommands({
           mode: input.mode,
           targetId: input.targetId,
           ...(input.rememberFor ? { rememberFor: input.rememberFor } : {}),
+          ...(input.plan && { plan: input.plan }),
           ...(input.sayLength === undefined ? {} : { sayLength: input.sayLength }),
           ...(input.composition === undefined ? {} : { composition: input.composition }),
           requestFingerprint: requestFingerprint(input),
@@ -1360,6 +1370,7 @@ export function createSceneCommands({
     mode: "chat" | "leave" | "contact";
     contact?: ContactIntent;
     rememberFor?: string;
+    plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
     sayLength?: number;
     composition?: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
     targetId: string;
@@ -1379,6 +1390,7 @@ export function createSceneCommands({
       mode: input.mode,
       targetId: input.targetId,
       ...(input.contact ? { contact: input.contact } : {}),
+      ...(input.plan ? { plan: input.plan } : {}),
       ...(input.rememberFor ? { rememberFor: input.rememberFor } : {}),
       ...(input.sayLength === undefined ? {} : { sayLength: input.sayLength }),
       ...(input.composition === undefined ? {} : { composition: input.composition }),
@@ -1640,6 +1652,7 @@ export function createSceneCommands({
           zoneId: input.contact?.boundaryZoneId,
           contactKind: input.contact?.kind,
         });
+    if (input.plan && !prior) admitted.contactGeneration!.plan = input.plan;
     if (input.trespassReaction && !prior) {
       const reaction = admitted.trespassReaction;
       if (reaction?.id !== input.trespassReaction || trespassEncounter(admitted)?.key !== reaction.key)

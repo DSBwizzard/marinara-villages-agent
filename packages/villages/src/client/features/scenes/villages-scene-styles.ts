@@ -269,6 +269,8 @@ ${tag}[data-scene-keyboard] .${tag}-room-screen[data-mobile="true"] .${tag}-chat
   background:var(--popover); border:1px solid var(--border); border-radius:.75rem;
   box-shadow:0 .15rem .4rem #0002; animation:villages-scene-action-in .16s both;
 }
+.${tag}-room-screen .${tag}-room-actions-menu:has(.villages-plan-time) { grid-template-columns:max-content; justify-items:end; }
+.${tag}-room-screen .${tag}-room-actions-menu button.villages-plan-time { grid-column:1 / -1; justify-self:end; width:auto; display:flex; gap:.4rem; align-items:center; }
 .${tag}-room-screen .${tag}-room-actions-menu button:disabled { opacity:1; color:var(--muted-foreground); }
 .${tag}-room-actions-menu button:nth-child(2) { animation-delay:20ms; }
 .${tag}-room-actions-menu button:nth-child(3) { animation-delay:40ms; }

@@ -21,6 +21,8 @@ import {
 } from "./ScenePanel.js";
 import {
   sceneSubmissionReminder,
+  sceneSubmissionPlan,
+  sameScenePlan,
   sceneSubmissionComposition,
   sceneSubmissionText,
   useTurnRecovery,
@@ -511,10 +513,14 @@ export function useSendRoom(ports: {
     track,
   } = recovery;
   const sendRoom = useCallback(
-    async (replacement?: ContactRecovery, composition?: SceneComposition) => {
+    async (
+      replacement?: ContactRecovery,
+      composition?: SceneComposition,
+      planning?: { plan: import("../../../shared/contracts/agenda.js").ScenePlan; message: string },
+    ) => {
       if (contactRecovery?.sceneId === room?.id && !replacement) return;
       const editVersion = composerEditVersionRef?.current ?? 0;
-      const text = roomDraft;
+      const text = planning?.message ?? roomDraft;
       if (room === null || !room.id || roomEnded || roomBusy || roomSendInFlightRef.current || text.trim().length === 0)
         return;
       const claim = lifetime.begin(room.id);
@@ -592,6 +598,7 @@ export function useSendRoom(ports: {
               !!pending.changed ||
               text !== pending.text ||
               pending.rememberFor !== undefined ||
+              !sameScenePlan(pending.plan, planning?.plan) ||
               !sameSceneComposition(composition, pending.composition);
             keptUnconfirmedId = true;
           }
@@ -609,7 +616,8 @@ export function useSendRoom(ports: {
           {
             message: text,
             mode: "chat",
-            targetId: "",
+            targetId: planning?.plan.actorId ?? "",
+            ...(planning && { plan: planning.plan }),
             ...sceneCompositionFields(composition),
           },
           submissionId,
@@ -623,6 +631,7 @@ export function useSendRoom(ports: {
           editVersion,
           started: Date.now(),
           changed: sharedIdentity,
+          plan: planning?.plan,
           composition: composition,
         });
         roomSubmissionIdRef.current = submissionId;
@@ -653,7 +662,7 @@ export function useSendRoom(ports: {
         at: new Date().toISOString(),
       };
       setRoomError("");
-      if (!composerEditVersionRef || composerEditVersionRef.current === editVersion)
+      if (!planning && (!composerEditVersionRef || composerEditVersionRef.current === editVersion))
         setRoomDraft((current) => (current === roomDraft ? "" : current));
       setRoom({ ...room, lines: [...room.lines, mine] });
       roomCompletionRef.current = { roomId: room.id, submissionId };
@@ -668,7 +677,8 @@ export function useSendRoom(ports: {
             sessionId: room.id,
             message: text,
             mode: "chat",
-            targetId: "",
+            targetId: planning?.plan.actorId ?? "",
+            ...(planning && { plan: planning.plan }),
             ...sceneCompositionFields(composition),
             ...resend,
             expectedSceneRevision: room.sceneRevision ?? 0,
@@ -690,6 +700,7 @@ export function useSendRoom(ports: {
         claim.submission = null;
         setRoomGreetingNotice("");
         void loadSnapshot();
+        return true;
       } catch (cause) {
         if (!owns()) return;
         const rejectedInput = cause instanceof VillageApiError && cause.code === "SUBMISSION_MISMATCH";
@@ -718,6 +729,7 @@ export function useSendRoom(ports: {
             failure.trace,
             undefined,
             composition,
+            planning?.plan,
           );
           return;
         }
@@ -747,6 +759,7 @@ export function useSendRoom(ports: {
               failure.trace,
               undefined,
               composition,
+              planning?.plan,
             );
             return;
           }
@@ -754,14 +767,15 @@ export function useSendRoom(ports: {
           if (replacement) setContactRecovery(null);
           setRoom(currentRoom(recovered));
           setRoomEnded(recovered.status === "closed");
-          if (
+          const differentInput =
             sharedIdentity &&
             (rejectedInput ||
               acceptedText !== text ||
               sceneSubmissionReminder(operation, submissionId) !== undefined ||
-              !sameSceneComposition(sceneSubmissionComposition(operation, submissionId), composition))
-          ) {
-            if (!composerEditVersionRef || composerEditVersionRef.current === editVersion)
+              !sameScenePlan(sceneSubmissionPlan(operation, submissionId), planning?.plan) ||
+              !sameSceneComposition(sceneSubmissionComposition(operation, submissionId), composition));
+          if (differentInput) {
+            if (!planning && (!composerEditVersionRef || composerEditVersionRef.current === editVersion))
               setRoomDraft((current) => current || text);
             setRoomError(sceneFailure(cause, "An earlier version of this message went through.", "send"));
           } else setRoomError("");
@@ -769,7 +783,7 @@ export function useSendRoom(ports: {
           claim.submission = null;
           setRoomGreetingNotice("");
           void loadSnapshot();
-          return;
+          return !differentInput;
         }
         roomCompletionRef.current = null;
         claim.completion = null;
@@ -816,11 +830,12 @@ export function useSendRoom(ports: {
             failure.trace,
             undefined,
             composition,
+            planning?.plan,
           );
           setRoomError("");
         } else {
           finish();
-          if (!composerEditVersionRef || composerEditVersionRef.current === editVersion)
+          if (!planning && (!composerEditVersionRef || composerEditVersionRef.current === editVersion))
             setRoomDraft((current) => current || text);
           setRoomError(
             sceneFailure(

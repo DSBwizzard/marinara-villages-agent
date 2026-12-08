@@ -4,7 +4,7 @@ Location is the umbrella for playable destinations. Venue is a status admitting 
 
 A conversation continues while someone from it remains within ordinary earshot, including one connected Zone away. When the last participant leaves earshot, the next exchange starts from the current surroundings. The transcript, each witness’s memories, and any agreements keep their original meaning.
 
-After Founding, Home and Work show current arrangements. To change one, discuss it in a Scene. A witnessed offer can name the sleeping room or the job, shift and rooms the worker can use. Each required person agrees to the exact terms. The player can answer their own offer card in the Scene. REPAIR can correct an arrangement administratively.
+After Founding, Home and Work show current arrangements. Pending offers keep their original terms and signatures. New job and housing proposals are deferred. REPAIR can correct an arrangement.
 
 Villagers can agree to walk to another Venue or to make several stops. They can agree within earshot and meet up before leaving. **Move** shows who agreed and who can currently travel. At a restricted doorway the player can choose to trespass. A companion needs to agree to help with that entry, even if they can enter legally. Only people who enter without permission are recorded as trespassing. An authorized resident can instead offer an escorted visit. Consent to trespass on the way out ends on arrival. The player can leave someone behind.
 

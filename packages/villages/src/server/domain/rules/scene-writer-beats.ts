@@ -721,7 +721,7 @@ function writerPart(
         body = JSON.stringify({ ...terms, accessZoneIds: route, line: prose });
       } else body = JSON.stringify({ ...terms, line: prose });
     } else if (
-      /^(?:enter [1-9]\d*|trip [1-9]\d*|proposal [1-9]\d* (?:agree|decline|question|defer|present|withdraw)|bedroom|farewell|introduce|remember|encounter (?:quiet|response))$/u.test(
+      /^(?:enter [1-9]\d*|trip [1-9]\d*|proposal [1-9]\d* (?:agree|decline|question|defer|present|withdraw)|decline plan|bedroom|farewell|introduce|remember|encounter (?:quiet|response))$/u.test(
         choice,
       )
     ) {
