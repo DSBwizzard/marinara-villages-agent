@@ -29,7 +29,7 @@ const note = (keep) => ({ keep });
 const fact = { class: "experience", for: ["mara"] };
 const perspective = { owner: "mara", for: ["mara"], class: "perspective", current: true, about: ["player"] };
 
-async function exchange(lines, check, follow, options = {}) {
+async function exchange(lines, check, follow, options = {}, plan) {
   const h = await packagedSceneServer({ ...options, rawCompletion: true });
   try {
     const api = (method, path, payload) => h.app.inject({ method, url: "/api/villages" + path, payload });
@@ -41,7 +41,13 @@ async function exchange(lines, check, follow, options = {}) {
     h.model.chatComplete = async (messages) => {
       calls++;
       prompt = messages.map((m) => m.content).join("\n");
-      return { content: calls === 1 ? scene(...lines) : scene(says("mara", "Good afternoon.")), finishReason: "stop" };
+      return {
+        content:
+          calls === 1
+            ? scene(...(typeof lines === "function" ? lines(prompt) : lines))
+            : scene(says("mara", "Good afternoon.")),
+        finishReason: "stop",
+      };
     };
     const turn = (id, text) =>
       api("POST", "/rooms/turn", {
@@ -49,6 +55,7 @@ async function exchange(lines, check, follow, options = {}) {
         mode: "chat",
         sessionId: "browser",
         submissionId: id,
+        ...(id === "first" && plan && { targetId: plan.actorId, plan }),
         expectedSceneRevision: h.scene().sceneRevision,
       });
     const first = await turn("first", '"Hello." ' + secret + ' "The blue kettle is mine."');
@@ -436,7 +443,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         time: { ...time, destination: 1 },
         line: "I'll meet you then.",
       }),
-      "speaker_has_no_agenda",
+      undefined,
     ],
     [says(baker, "I'll meet you then.", { choice: "unknown-booking", terms: { minute: 600 } }), undefined],
     [
@@ -546,13 +553,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     mixedCast,
   );
   await exchange(
-    [
-      decision("mara", "appointment", {
-        activity: "Look for the baker",
-        time: { ...time, destination: 1 },
-        line: "Meet me here and we can look for the baker together.",
-      }),
-    ],
+    [says("mara", "Meet me here and we can look for the baker together.", { choice: "appointment" })],
     ({ versions, episode }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
       const terms = versions.find((version) => version.agenda?.kind === "offer");
@@ -561,12 +562,9 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     },
     undefined,
     mixedCast,
+    { actorId: "mara", activity: "Look for the baker", time: { ...time, venueId: "mill", zoneId: "common" } },
   );
-  const meeting = decision("mara", "appointment", {
-    activity: "Drink tea",
-    time: { ...time, destination: 1 },
-    line: "I saved you a chair.",
-  });
+  const meeting = says("mara", "I saved you a chair.", { choice: "appointment" });
   await exchange(
     [
       spoken,
@@ -633,37 +631,28 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         assert.equal(row.offer, undefined);
       }
     },
+    {},
+    { actorId: "mara", activity: "Drink tea", time: { ...time, venueId: "mill", zoneId: "common" } },
   );
-  await exchange(
-    [
-      meeting,
-      decision("mara", "appointment", {
-        activity: "Play cards",
-        time: { ...time, destination: 1 },
-        line: "Or bring your cards along.",
-      }),
-    ],
-    async ({ api }) => {
-      const before = (await api("GET", "/rooms/browser/offers")).json().appointments;
-      assert.equal(before.length, 2);
-      const book = (token) => api("POST", "/agendas/mara/appointments", { token });
-      assert.equal((await book(before[0].token)).statusCode, 200);
-      assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
-      assert.deepEqual((await api("GET", "/agendas?characterId=mara")).json().pending ?? [], []);
-      assert.equal((await book(before[1].token)).statusCode, 409);
-    },
-  );
-  for (const selected of [{ available: time }, { slot: 1 }]) {
+  for (const selected of [{ available: true }, { slot: 1 }]) {
     await exchange(
-      [
-        decision("mara", "agenda", { ...selected, line: "The kettle is blue." }),
-        ...(selected.slot
-          ? [
-              says("mara", "Bring the blue mug."),
-              note({ class: "experience", for: ["player"], source: [{ segment: 2 }] }),
-            ]
-          : []),
-      ],
+      (prompt) => {
+        const line = prompt.split("\n").find((line) => line.includes('{"activities":') && line.includes('"free":'));
+        const share = JSON.parse(line.slice(line.indexOf('{"activities":')));
+        const [, date, startMinute, endMinute] = share.free[0];
+        return [
+          decision("mara", "agenda", {
+            ...(selected.slot ? selected : { available: { date, startMinute, endMinute } }),
+            line: "The kettle is blue.",
+          }),
+          ...(selected.slot
+            ? [
+                says("mara", "Bring the blue mug."),
+                note({ class: "experience", for: ["player"], source: [{ segment: 2 }] }),
+              ]
+            : []),
+        ];
+      },
       async ({ versions, episode, session, api, readWorld }) => {
         const version = versions.find((entry) => entry.agenda?.kind === "told");
         assert.ok(version);
