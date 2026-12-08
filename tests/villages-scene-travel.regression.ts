@@ -1936,6 +1936,7 @@ await runCase("scene-travel/reading-steps", async () => {
       scene.accompanying!.push({ characterId: "bryn", zoneId: "exterior" });
     },
   });
+  const lift = "Together you lift the crate clear of the floor.";
   const words = [
     "Hey, how are you doing?",
     "She walks to the counter.",
@@ -1950,6 +1951,7 @@ await runCase("scene-travel/reading-steps", async () => {
       content: writer(
         mara({ words: words[0] }, { visible: words[1], keep: { for: ["player"], class: "information" } }),
         mara({ visible: "\n\n" + words[2] }, { words: words[3] }),
+        { parts: [{ visible: lift }] },
       ),
       finishReason: "stop",
     };
@@ -1970,15 +1972,15 @@ await runCase("scene-travel/reading-steps", async () => {
       const lines = response.json().session.lines;
       assert.deepEqual(
         lines.map((line: { content: string }) => line.content),
-        words,
+        [...words, lift],
       );
       assert.deepEqual(
         lines.map((part: { readingBeat: string }) => part.readingBeat),
-        [lines[0].id, lines[0].id, lines[2].id, lines[3].id],
+        [lines[0].id, lines[0].id, lines[2].id, lines[3].id, lines[4].id],
       );
       assert.deepEqual(
         sceneReadingSteps(lines, "reply").map((step) => step.text),
-        ["“" + words[0] + "” " + words[1], words[2], words[3]],
+        ["“" + words[0] + "” " + words[1], words[2], words[3], lift],
       );
       assert(!lines.some((line: object) => "performedBy" in line || "heardBy" in line));
     }
@@ -1987,7 +1989,7 @@ await runCase("scene-travel/reading-steps", async () => {
     assert.equal(host.scene().submissions.at(-1)?.acceptance.rejected.length, 0);
     assert.deepEqual(
       episode.segments.map((row) => row.kind),
-      ["dialogue", "narration", "narration", "dialogue"],
+      ["dialogue", "narration", "narration", "dialogue", "narration"],
     );
     for (const [actor, expected] of [
       ["player", words],
@@ -2074,7 +2076,7 @@ await runCase("scene-travel/flat-doorway-witness", async () => {
       host.model.chatComplete = async (messages) => {
         calls++;
         const prompt = messages.map((m) => m.content).join("\n");
-        assert(prompt.includes('give surroundings view:"scene"'));
+        assert(!prompt.includes('view:"scene"'));
         if (calls === 2) {
           assert(prompt.includes(speaks));
           assert(!prompt.includes(claim), "playback-only surroundings reached recall");
@@ -2094,7 +2096,7 @@ await runCase("scene-travel/flat-doorway-witness", async () => {
                       text: "Mara walks out of the shop.",
                       choice: fixtureCrossing(prompt, "mara", null),
                     },
-                    { kind: "visible", text: afterDeparture },
+                    { kind: "visible", text: afterDeparture, view: "scene" },
                   ]
                 : mode === "crossing"
                   ? [
@@ -2129,18 +2131,13 @@ await runCase("scene-travel/flat-doorway-witness", async () => {
       const state = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
       const episode = state.episodes.records.find((row) => row.submissionId === "flat-doorway-first");
       assert.equal(calls, 1);
-      if (mode === "missing-view") {
-        assert.equal(first.statusCode, 502, first.body);
-        assert(!episode);
-        assert(!JSON.stringify(host.scene().lines).includes(claim));
-        continue;
-      }
       assert.equal(first.statusCode, 200, first.body);
       assert(episode);
       const view = (id: string) =>
         actorEpisodeView(episode, state.continuity, continuityActor(state, id)!, state.episodes);
       assert(view("player")?.segments.some((part) => part.text === speaks && part.channel === "words"));
-      if (mode === "split-view") {
+      if (mode === "missing-view" || mode === "split-view") {
+        assert(first.json().session.lines.some((line: { content: string }) => line.content === claim));
         assert(episode.segments.some((part) => part.content === claim && part.narratorOnly));
         assert(!episode.grounding.some((proof) => proof.excerpt === claim));
         for (const id of ["player", "mara"]) assert(!view(id)?.segments.some((part) => part.text === claim));
@@ -2148,7 +2145,8 @@ await runCase("scene-travel/flat-doorway-witness", async () => {
         assert.equal(calls, 2);
       } else if (mode === "departure") {
         assert(episode.commandReceipts.some((receipt) => receipt.kind === "departure"));
-        assert(view("player")?.segments.some((part) => part.text === afterDeparture && part.channel === "sight"));
+        assert(episode.segments.some((part) => part.content === afterDeparture && part.narratorOnly));
+        assert(!view("player")?.segments.some((part) => part.text === afterDeparture));
         assert(!view("mara")?.segments.some((part) => part.text === afterDeparture));
       } else {
         assert.equal(episode.commandReceipts.filter((receipt) => receipt.kind === "movement").length, 1);

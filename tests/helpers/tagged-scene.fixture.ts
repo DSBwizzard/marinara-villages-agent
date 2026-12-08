@@ -61,14 +61,6 @@ export function flatFixtureReply(messages: { content: string }[], content: strin
           evidence.length
         )
           entry.evidence = [...evidence];
-        if (
-          field === "visible" &&
-          !entry.who &&
-          !entry.actors &&
-          entry.choice === undefined &&
-          prompt.includes('give surroundings view:"scene"')
-        )
-          entry.view ??= "scene";
         scene.push(entry);
         if (who && typeof who === "object") who = who.name;
       }
@@ -134,8 +126,6 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
           cross: fixtureCrossing(reminder, line.who, line.kind === "departure" ? null : line.to, !!line.trespass),
           parts: [part],
         };
-      } else if (line.kind === "narration" && !line.actors && reminder.includes('give surroundings view:"scene"')) {
-        part.view = "scene";
       }
       if (line.actors) part.actors = line.actors;
       if (line.delivery === "whisper") part.whisper = line.targetId;
