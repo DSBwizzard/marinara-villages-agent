@@ -1097,6 +1097,18 @@ function proposal(grant: NonNullable<ReturnType<typeof admitNarrative>>) {
       await retry.advance();
       assert.equal(attempts, 1, "Polling cannot reset the saved preparation retry allowance.");
       assert.equal(batch.status, "failed");
+      await assert.rejects(
+        retry.retry(batch.id, "wrong-activity", { opportunityId: "another" }),
+        /preparation changed/,
+      );
+      await retry.retry(batch.id, "resume-activity", { opportunityId: batch.records![0].opportunityId });
+      await assert.rejects(
+        retry.retry(batch.id, "duplicate-resume", { opportunityId: batch.records![0].opportunityId }),
+        /does not need a retry/,
+      );
+      assert.equal(attempts, 1, "Resuming preparation does not dispatch a separate model request.");
+      await retry.advance();
+      assert.equal(attempts, 2);
     }
   }
 }

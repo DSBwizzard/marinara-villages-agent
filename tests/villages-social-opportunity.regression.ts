@@ -384,7 +384,17 @@ const retryCoordinator = createReturnCatchup({
     return structuredClone(working);
   },
   queue: async () => {},
-  job: async () => ({ id: "1".repeat(64), instanceId: retryInstance, status: "failed", attempt: 1 }),
+  job: async () => ({
+    id: "1".repeat(64),
+    kind: "resident-planning",
+    instanceId: retryInstance,
+    status: "failed",
+    attempt: 1,
+    failure: { cause: "output_limit" },
+    failedStep: 0,
+    steps: [{ status: "completed", timing: { outcome: "complete" }, responseRef: "saved" }],
+    usageComplete: true,
+  }),
   decidingAutomaticRetry: () => decidingRetry,
   settleScene: async () => settledScene,
   retryJob: async (...args: unknown[]) => {
@@ -413,7 +423,11 @@ assert.equal(
 decidingRetry = false;
 await retryCoordinator.advance();
 assert.equal(working.returnCatchup!.batch!.status, "failed", "A settled failure needs a deliberate retry.");
-const retrying = retryCoordinator.retry("grounded-return", "retry-action");
+await assert.rejects(
+  retryCoordinator.retry("grounded-return", "stale-preparation", { opportunityId: retryOpportunity.id }),
+  /preparation changed/,
+);
+const retrying = retryCoordinator.retry("grounded-return", "retry-action", { instanceId: retryInstance, attempt: 1 });
 for (let count = 0; count < 20 && !releaseRetry; count++) await new Promise<void>((resolve) => setImmediate(resolve));
 assert.ok(releaseRetry);
 await retryCoordinator.advance();

@@ -254,6 +254,9 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
             ...(job && backgroundRecoveryState(job) === "recoverable" ? { savedWork: true as const } : {}),
             ...(retryGeneration ? { retryGeneration } : {}),
             ...(savedApplication ? { savedApplication } : {}),
+            ...(issue === "preparation" && !saved && opportunity
+              ? { retryPreparation: { opportunityId: opportunity.id } }
+              : {}),
           }
         : {}),
     };
@@ -313,23 +316,40 @@ export function registerBackgroundRoutes(engine: FastifyInstance) {
     }
   });
   app.post<{
-    Body: { batchId?: unknown; actionId?: unknown; instanceId?: unknown; attempt?: unknown; savedReply?: unknown };
+    Body: {
+      batchId?: unknown;
+      actionId?: unknown;
+      instanceId?: unknown;
+      attempt?: unknown;
+      opportunityId?: unknown;
+      savedReply?: unknown;
+    };
   }>("/background/catchup/retry", async (request, reply) => {
     try {
       if (typeof request.body?.batchId !== "string" || typeof request.body.actionId !== "string")
         throw badRequest("Choose catch-up work to retry.");
-      const { instanceId, attempt, savedReply } = request.body;
-      if (savedReply !== undefined && (typeof savedReply !== "string" || !/^[a-f0-9]{64}$/.test(savedReply)))
-        throw badRequest("Choose the saved catch-up reply.");
-      if (instanceId !== undefined || attempt !== undefined || savedReply !== undefined) {
+      const { batchId, actionId, instanceId, attempt, opportunityId, savedReply } = request.body;
+      if (opportunityId !== undefined) {
+        if (
+          typeof opportunityId !== "string" ||
+          !opportunityId ||
+          instanceId !== undefined ||
+          attempt !== undefined ||
+          savedReply !== undefined
+        )
+          throw badRequest("Choose the unfinished catch-up activity.");
+        await retryReturnCatchup(batchId, actionId, { opportunityId });
+      } else {
         if (typeof instanceId !== "string" || typeof attempt !== "number" || !Number.isSafeInteger(attempt))
           throw badRequest("Choose the saved catch-up attempt to retry.");
-        await retryReturnCatchup(request.body.batchId, request.body.actionId, {
+        if (savedReply !== undefined && (typeof savedReply !== "string" || !/^[a-f0-9]{64}$/.test(savedReply)))
+          throw badRequest("Choose the saved catch-up reply.");
+        await retryReturnCatchup(batchId, actionId, {
           instanceId,
           attempt,
-          ...(typeof savedReply === "string" ? { savedReply } : {}),
+          ...(typeof savedReply === "string" && { savedReply }),
         });
-      } else await retryReturnCatchup(request.body.batchId, request.body.actionId);
+      }
       return { batch: await returnView() };
     } catch (error) {
       return fail(reply, error, "retrying Village catch-up");

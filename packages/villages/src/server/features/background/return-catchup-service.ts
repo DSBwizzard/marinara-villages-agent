@@ -414,7 +414,7 @@ export function createReturnCatchup(ports: Ports) {
   async function retry(
     batchId: string,
     actionId: string,
-    expected?: { instanceId: string; attempt: number; savedReply?: string },
+    expected: { instanceId: string; attempt: number; savedReply?: string } | { opportunityId: string },
   ): Promise<void> {
     if (advancing) throw conflict("Catch-up is updating. Try again in a moment.");
     advancing = true;
@@ -431,17 +431,21 @@ export function createReturnCatchup(ports: Ports) {
       const kind = opportunity?.kind === "world" ? "world-development" : "resident-planning";
       const subjectId = returnCatchupSubject(batch.id, record.opportunityId);
       const job = await ports.job(kind, subjectId);
-      if (expected) {
+      const savedReply = "savedReply" in expected ? expected.savedReply : undefined;
+      if ("opportunityId" in expected) {
+        if (job || !opportunity || opportunity.id !== expected.opportunityId)
+          throw conflict("Catch-up preparation changed. Refresh its status.");
+      } else {
         if (
-          expected.savedReply !== undefined &&
+          savedReply !== undefined &&
           job?.instanceId === expected.instanceId &&
           job.retryActions.includes(backgroundRevision([job.instanceId, actionId]))
         )
           return;
         const saved = savedCatchupApplication(job);
-        const current = expected.savedReply !== undefined ? saved : catchupGenerationRetry(job);
-        if (expected.savedReply !== undefined && expected.savedReply !== saved?.savedReply)
+        if (savedReply !== undefined && savedReply !== saved?.savedReply)
           throw conflict("The saved catch-up reply changed. Refresh its status.");
+        const current = savedReply === undefined ? catchupGenerationRetry(job) : saved;
         if (!current || current.instanceId !== expected.instanceId || current.attempt !== expected.attempt)
           throw conflict("The catch-up attempt changed. Refresh its status.");
       }
@@ -462,7 +466,7 @@ export function createReturnCatchup(ports: Ports) {
             actionId,
             job.instanceId,
             undefined,
-            expected?.savedReply,
+            savedReply,
           );
         // With no saved job, the next poll will admit the original opportunity.
       } catch (error) {

@@ -11,6 +11,7 @@ import type { ResidentPlanningOpportunity, VillageState } from "../models/world.
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, relationshipActors, relationshipCalendar } from "./continuity-actors.js";
 import { dueRelationshipAnswers } from "./continuity-library.js";
+import { RecallCapacityError, fitOptionalRecall } from "./recall-capacity.js";
 import { captureContinuityContext } from "./continuity-context.js";
 import { episodeContextRooms, retainGeneratedVersionContext } from "./episode-sources.js";
 import { selectRoomContinuity } from "./continuity-retrieval.js";
@@ -179,7 +180,10 @@ export function captureResidentNarration(
   state: VillageState,
   opportunity: ResidentPlanningOpportunity,
   historical = false,
+  share?: number,
 ): ResidentNarrationCapture {
+  if (share === undefined)
+    return fitOptionalRecall((share) => captureResidentNarration(state, opportunity, historical, share));
   memoryRequire(opportunity.kind !== "world", "resident narration cannot admit a world development opportunity");
   memoryRequire(
     opportunity.actorIds.length > 0 &&
@@ -218,6 +222,8 @@ export function captureResidentNarration(
     opportunity.kind === "relationship" ? "player" : opportunity.facts.join(" "),
     at,
     opportunity.venueId ? { placeId: opportunity.venueId, zoneId: opportunity.zoneId! } : undefined,
+    undefined,
+    share,
   );
   let room: ResidentNarrationCapture["room"];
   if (opportunity.venueId) {
@@ -268,10 +274,8 @@ export function captureResidentNarration(
     if (due.owners.length) capture.relationshipAnswerIds = due.owners.map(({ id }) => id);
   }
   capture.protectionFingerprint = continuityProtectionFingerprint(state.continuity, contextHolders(capture));
-  memoryRequire(
-    Buffer.byteLength(JSON.stringify(capture)) <= 192000,
-    "required resident narration context does not fit before generation",
-  );
+  if (Buffer.byteLength(JSON.stringify(capture)) > 192000)
+    throw new RecallCapacityError("Memory: required resident narration context does not fit before generation");
   return readResidentNarrationCapture(capture);
 }
 

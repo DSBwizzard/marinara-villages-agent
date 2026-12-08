@@ -114,6 +114,17 @@ await withBrowser(browser, async () => {
         value = { agenda };
       } else if (path.endsWith("/background/catchup/retry") || path.endsWith("/background/retry")) {
         retryWrites++;
+        if (path.endsWith("/background/catchup/retry") && batch?.retryPreparation) {
+          const { batchId, opportunityId, actionId, instanceId, attempt } = route.request().postDataJSON();
+          assert.equal(batchId, batch.id);
+          assert.equal(opportunityId, batch.retryPreparation.opportunityId);
+          assert.match(actionId, /^[a-zA-Z0-9-]+$/);
+          assert.equal(instanceId, undefined);
+          assert.equal(attempt, undefined);
+          batch = { id: batchId, status: "running", completed: 1, total: 2 };
+          await fulfill(route, { status: 200, json: { batch } });
+          return;
+        }
         if (path.endsWith("/background/catchup/retry") && (batch?.savedApplication || batch?.retryGeneration)) {
           const recovery = batch.savedApplication ?? batch.retryGeneration;
           assert.equal(route.request().postDataJSON().savedReply, recovery.savedReply);
@@ -309,6 +320,18 @@ await withBrowser(browser, async () => {
     await expect(chip).toHaveAccessibleName("Catching up…");
 
     batch = {
+      id: "blocked-prep",
+      status: "failed",
+      completed: 1,
+      total: 2,
+      issue: "preparation",
+      retryPreparation: { opportunityId: "remaining" },
+    };
+    await showDetails();
+    await expect(details).toContainText("1 of 2 complete");
+    await details.getByRole("button", { name: "Resume catch-up", exact: true }).click();
+    await expect(chip).toHaveAccessibleName("Catching up…");
+    batch = {
       id: "limited-output",
       status: "failed",
       completed: 0,
@@ -329,7 +352,7 @@ await withBrowser(browser, async () => {
     await expect(details).toContainText("Preparing next week’s Agendas");
     agenda = null;
     await expect(chip).toHaveCount(0, { timeout: 8000 });
-    assert.equal(retryWrites, 2);
+    assert.equal(retryWrites, 3);
     await page.close();
   }
 });

@@ -1,4 +1,5 @@
 import type { CapabilityLanguageModelMessage } from "@marinara-engine/shared";
+import { RecallCapacityError } from "./recall-capacity.js";
 import { VILLAGE_ACTIVITY_POLICY } from "../../../shared/helpers/activity-policy.js";
 import { z } from "zod";
 import { readResidentNarrationCapture } from "../decoding/resident-narration-codec.js";
@@ -617,9 +618,7 @@ export function readResidentPlanningInput(raw: unknown): ResidentPlanningInput {
         (value.catchup.world.seed === capture.context.seed && value.catchup.world.setupAt === capture.context.setupAt)),
     "resident planning changed historical world",
   );
-  memoryRequire(
-    Buffer.byteLength(JSON.stringify(value)) <= 512000,
-    "resident planning capture exceeds its bound before generation",
-  );
+  if (Buffer.byteLength(JSON.stringify(value)) > 512000)
+    throw new RecallCapacityError("Memory: resident planning capture exceeds its bound before generation");
   return value as unknown as ResidentPlanningInput;
 }
