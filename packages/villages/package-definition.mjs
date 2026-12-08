@@ -47,17 +47,18 @@ export const villagesDefinition = {
   description:
     description +
     " Install the package, restart Marinara Engine when prompted, then open Villages from Home. Add characters from your library, then talk to them in the village tab.",
-  category: "misc",
+  // Engine classifies standalone Home apps under the agent package kind.
   kind: ["agent"],
-  modes: ["conversation", "roleplay", "game"],
   permissions: ["network", "routes", "storage", "ui"],
   serverImport: "src/server/entry/index.ts",
   serverEntry: true,
   clientImport: "src/client/entry/index.tsx",
   entrypoints: { agents: "agents.json", server: "server.mjs", client: "client.js" },
+  // Reserve the old ID so Engine cannot treat a saved Villages config as a custom agent.
   agent: {
     description,
-    runtimeDisabled: false,
+    libraryHidden: true,
+    runtimeDisabled: true,
   },
   assetPaths: [
     ...letterFontAssets,
