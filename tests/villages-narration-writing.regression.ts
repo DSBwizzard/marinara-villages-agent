@@ -378,7 +378,10 @@ await runCase("narration-writing/wait-for-absent-villager", async () => {
   assert.equal(episode.commandReceipts.length, 0);
   const recalled = (id: string) =>
     actorEpisodeView(episode, f.state.continuity, continuityActor(f.state, id), f.state.episodes)?.segments ?? [];
-  assert(recalled("player").some((part) => part.text === "The light slips lower across the step."));
+  assert(
+    episode.segments.some((part) => part.content === "The light slips lower across the step." && part.narratorOnly),
+  );
+  assert.deepEqual(recalled("player"), []);
   assert.deepEqual(recalled(f.id), []);
   assert(!publication.readset.npcCandidates.some(({ npc }) => npc.id === f.id));
   const ranked: string[] = [];
@@ -2258,7 +2261,7 @@ await runCase("narration-writing/witnessed-return", async () => {
     "parcel",
     '"' + spoken + '" ' + secret,
     writer(
-      visible(exchanged),
+      { who: f.id, parts: [{ visible: exchanged }] },
       ...Array.from({ length: 5 }, (_, n) =>
         says("Mara", "The wind rattled the kitchen shutters overnight. ".repeat(22) + n),
       ),
