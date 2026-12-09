@@ -6,11 +6,12 @@ import { parseSceneObject } from "./scene-json-syntax.js";
 type Entry = Record<string, unknown>;
 type Omission =
   "unknown_speaker" | "invalid_dialogue_tag" | "invalid_action_option" | "invalid_private_record" | "reply_limits";
-const labeledLine = (line: string) =>
-  line
+function labeledLine(line: string) {
+  return line
     .trim()
-    .replace(/^\u200b+(?=\[)/u, "")
-    .replace(/^[1-9]\d{0,2}[.)][ \t]+(?=\[)/u, "");
+    .replace(/^\u200b+/u, "")
+    .replace(/^\d+[.)][\s\u200b]*(?=\[)/u, "");
+}
 const moveLine = /^\[move ([1-9]\d*)\]$/u;
 const dialogueLine = /^\[([^\[\]]+)\](?:\s*\[(to|whisper|choice) ([^\[\]]+)\])?\s*:\s*(.+)$/u;
 
@@ -60,7 +61,8 @@ export function readOrdinaryScene(
   }
   for (const raw of lines) {
     const line = labeledLine(raw);
-    if (line && !/^[\[\]{}\x60]/u.test(line)) {
+    const resemblesControl = /^(?:\d+[.)])?[-+*>_#\x60\s\u200b]*\[/u.test(line);
+    if (line && !resemblesControl && !/^[\]{}\x60]/u.test(line)) {
       if (continuation) {
         const text = continuation.text + "\n" + line;
         if (text.length > NARRATION_SEGMENT_CHARACTERS) {
