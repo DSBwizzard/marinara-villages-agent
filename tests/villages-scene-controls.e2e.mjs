@@ -36,6 +36,7 @@ await withBrowser(browser, async () => {
       const session = {
         ...(inviteZone
           ? {
+              whisperRecipientIds: ["mara"],
               moveWithDestinations: [{ actorId: "mara", zoneIds: [inviteZone.id] }],
               planningResidentIds: [residents[1].characterId],
               accessDestinations: [
@@ -267,9 +268,27 @@ await withBrowser(browser, async () => {
         const access = page.getByRole("dialog", { name: "Ask Mara for access" });
         await expect(access.getByRole("option", { name: "The Mill / Workshop" })).toBeAttached();
         await access.getByRole("button", { name: "Cancel" }).click();
+        await composer.fill("An unsent ordinary draft");
+        await portrait.click();
+        const whisper = page.getByRole("button", { name: "Whisper to Mara" });
+        await whisper.click();
+        const whisperForm = page.getByRole("dialog", { name: "Whisper to Mara" });
+        await expect(whisperForm).toBeInViewport();
+        await expect(whisperForm.getByText("Only Mara can hear your words.")).toBeVisible();
+        const privateText = whisperForm.getByRole("textbox", { name: "What do you say?" });
+        await expect(privateText).toBeFocused();
+        await expect(whisperForm.getByRole("button", { name: "Send whisper" })).toBeDisabled();
+        await privateText.fill("A private line");
+        await expect(whisperForm.getByRole("button", { name: "Send whisper" })).toBeEnabled();
+        await privateText.press("Escape");
+        await expect(whisperForm).toHaveCount(0);
+        await expect(portrait).toBeFocused();
+        await expect(composer).toHaveText("An unsent ordinary draft");
+        await composer.fill("");
         const second = residents[1].name;
         await page.getByRole("button", { name: second + " actions" }).click();
         await expect(page.getByRole("button", { name: "Move with " + second })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Whisper to " + second })).toHaveCount(0);
         await page.getByRole("button", { name: "Plan a time with " + second }).click();
         const plan = page.getByRole("dialog", { name: "Plan a time with " + second });
         await expect(plan.getByRole("textbox", { name: "What do you say?" })).toBeVisible();

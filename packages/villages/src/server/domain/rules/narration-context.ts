@@ -233,10 +233,12 @@ export function narrationContinuityContext(
     placeId: scene.placeId,
     zoneId: scene.zoneId,
   };
+  const action = scene.contactGeneration?.sceneAction;
+  const historyHolders = action?.kind === "whisper" ? holders.filter(({ id }) => id === action.actorId) : holders;
   const history = selectEpisodeHistory(
     state.episodes,
     state.continuity,
-    holders,
+    historyHolders,
     recallInput,
     256_000,
     scene.id,
@@ -463,7 +465,7 @@ export function narrationContinuityContext(
         state,
         episode,
         view,
-        holders,
+        historyHolders,
         actors,
         transcript ? contextScopes : new Map(contextScopes),
         () => `h:${exchangeNumber}.${++localAlias}`,

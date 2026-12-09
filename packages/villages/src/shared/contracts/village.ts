@@ -645,7 +645,8 @@ export type SceneAction =
   | { kind: "availability"; actorId: string; date: string }
   | { kind: "offer"; actorId: string; token?: string }
   | { kind: "room"; operation: "change" | "repair"; target?: string }
-  | { kind: "approach" };
+  | { kind: "approach" }
+  | { kind: "whisper"; actorId: string };
 
 export type SceneMoveWith = { actorId: string; zoneId: string };
 export type SceneAccessRequest = {
@@ -736,6 +737,7 @@ export type SceneView = {
   /** Latest player-visible arrival; earlier dialogue remains in History. */
   zoneArrivalId?: string;
   trespassReactionId?: string;
+  whisperRecipientIds?: string[];
   moveWithDestinations?: { actorId: string; zoneIds: string[] }[];
   planningResidentIds?: string[];
   accessDestinations?: { actorId: string; destinations: SceneAccessDestination[] }[];

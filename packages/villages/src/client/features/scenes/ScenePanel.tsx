@@ -54,6 +54,7 @@ import { SceneActionIcon } from "./SceneActionIcon.js";
 import { LoreActivitySlot } from "../../shared/LoreActivity.js";
 import { SceneMoveDialog, type SceneMoveZone } from "./SceneMoveDialog.js";
 import { SceneMoveWithForm } from "./SceneMoveWithForm.js";
+import { SceneWhisperForm } from "./SceneWhisperForm.js";
 import type { SceneAccessRequest, SceneMoveWith } from "../../../shared/contracts/village.js";
 import { useAgendaWaiting } from "../../shared/agenda-access.js";
 import type { ZoneLayout } from "../../../shared/helpers/zone-layout.js";
@@ -209,6 +210,7 @@ export function RoomPanel({
   onPlan,
   onSceneAction,
   onAskAccess,
+  onWhisper,
   onMoveWith,
   sendOnEnter,
   spriteCardFlipEnabled,
@@ -259,6 +261,7 @@ export function RoomPanel({
   sprites: Record<string, ResidentSprite | null>;
   onDraft: (value: string, composition: SceneComposition) => void;
   onSend: () => void;
+  onWhisper?: (actorId: string, message: string) => Promise<boolean | undefined>;
   onAskAccess?: (accessRequest: SceneAccessRequest, message: string) => Promise<boolean | undefined>;
   onSceneAction?: (action: SceneAction, message: string) => Promise<boolean | undefined>;
   onPlan?: (plan: ScenePlan, message: string) => Promise<boolean | undefined>;
@@ -286,7 +289,7 @@ export function RoomPanel({
 }) {
   const retrying = room.operation?.kind === "retry" && room.operation.status === "running";
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [portraitMenu, setPortraitMenu] = useState<{ actorId: string; form?: "move" | "access" }>();
+  const [portraitMenu, setPortraitMenu] = useState<{ actorId: string; form?: "move" | "access" | "whisper" }>();
   const portraitActionsRef = useRef<HTMLDivElement>(null);
   const portraitTriggerRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
@@ -1181,6 +1184,7 @@ export function RoomPanel({
             const accessDestinations =
               room.accessDestinations?.find(({ actorId }) => actorId === villager.characterId)?.destinations ?? [];
             const canAskAccess = !!onAskAccess && accessDestinations.length > 0;
+            const canWhisper = !!onWhisper && !!room.whisperRecipientIds?.includes(villager.characterId);
             const openPortrait = portraitMenu?.actorId === villager.characterId ? portraitMenu : undefined;
             const isSpeaker = villager.characterId === speaker?.characterId;
             const mobileSlot = mobileLayout[villager.characterId];
@@ -1233,7 +1237,7 @@ export function RoomPanel({
                     className={`${ELEMENT_TAG}-avatar`}
                   />
                 )}
-                {(canMoveWith || canPlanWith || canAskAccess) && (
+                {(canMoveWith || canPlanWith || canAskAccess || canWhisper) && (
                   <>
                     <button
                       type="button"
@@ -1262,7 +1266,16 @@ export function RoomPanel({
                           }
                         }}
                       >
-                        {openPortrait.form === "access" && onAskAccess ? (
+                        {openPortrait.form === "whisper" && onWhisper ? (
+                          <SceneWhisperForm
+                            name={villager.name}
+                            disabled={!canSend || !canWhisper}
+                            onClose={closePortraitMenu}
+                            onSend={async (message) => {
+                              if (await onWhisper(villager.characterId, message)) closePortraitMenu();
+                            }}
+                          />
+                        ) : openPortrait.form === "access" && onAskAccess ? (
                           <SceneMoveWithForm
                             name={villager.name}
                             access={true}
@@ -1328,6 +1341,17 @@ export function RoomPanel({
                                 }}
                               >
                                 <SceneActionIcon name="proposals" />
+                              </button>
+                            )}
+                            {canWhisper && (
+                              <button
+                                type="button"
+                                className="villages-scene-portrait-move"
+                                aria-label={"Whisper to " + villager.name}
+                                title="Whisper"
+                                onClick={() => setPortraitMenu({ actorId: villager.characterId, form: "whisper" })}
+                              >
+                                <SceneActionIcon name="whisper" />
                               </button>
                             )}
                             {canAskAccess && (

@@ -694,6 +694,13 @@ function spokenReference(
     index = context.input.indexOf(text, index + 1)
   )
     occurrence++;
+  const action = context.scene.contactGeneration?.sceneAction;
+  if (action?.kind === "whisper")
+    return {
+      input: text,
+      occurrence,
+      ground: { kind: "spoken", to: [action.actorId], at: "start", delivery: "whisper", targetId: action.actorId },
+    };
   const listeners = spokenListeners(context, { index: 0, side: "before" });
   return { input: text, occurrence, ground: { kind: "spoken", to: listeners, at: "start" } };
 }
@@ -705,6 +712,7 @@ function submittedSceneSpeech(context: NarrationSourceContext) {
     context.scene.contactGeneration?.accessRequest ||
     context.scene.contactGeneration?.sceneAction?.kind === "availability" ||
     context.scene.contactGeneration?.sceneAction?.kind === "offer" ||
+    context.scene.contactGeneration?.sceneAction?.kind === "whisper" ||
     (context.scene.contactGeneration?.plan && composition === undefined)
   )
     return [{ text: context.input, start: 0, end: context.input.length }];
@@ -768,7 +776,10 @@ export function bindNarrationSource(
   if ("input" in ref) {
     const composition = sceneInputComposition(context);
     const selected = exactInputSpan({ text: ref.input, occurrence: ref.occurrence }, context.input);
+    const action = context.scene.contactGeneration?.sceneAction;
+    const whisper = action?.kind === "whisper" ? action.actorId : undefined;
     const structuredSpeech =
+      !!whisper ||
       composition !== undefined ||
       !!context.scene.contactGeneration?.moveWith ||
       !!context.scene.contactGeneration?.accessRequest ||
@@ -801,13 +812,18 @@ export function bindNarrationSource(
     source.moment = moment;
     source.actorId = "player";
     const ground =
-      context.rememberFor && ref.ground?.kind === "spoken"
-        ? { ...ref.ground, to: [context.rememberFor], delivery: "whisper" as const, targetId: context.rememberFor }
-        : ref.ground;
+      whisper && ref.ground?.kind === "spoken"
+        ? { ...ref.ground, to: [whisper], delivery: "whisper" as const, targetId: whisper }
+        : context.rememberFor && ref.ground?.kind === "spoken"
+          ? { ...ref.ground, to: [context.rememberFor], delivery: "whisper" as const, targetId: context.rememberFor }
+          : ref.ground;
     if (context.rememberFor) memoryRequire(ground?.kind === "spoken", "the reminder was submitted as spoken words");
     if (structuredSpeech && ground?.kind === "spoken")
       memoryRequire(
-        (ground.delivery === undefined || ground.delivery === "ordinary") && ground.targetId === undefined && spoken,
+        spoken &&
+          (whisper
+            ? ground.delivery === "whisper" && ground.targetId === whisper
+            : (ground.delivery === undefined || ground.delivery === "ordinary") && ground.targetId === undefined),
         "the player did not declare that excerpt as spoken words",
       );
     if (composition !== undefined)
@@ -850,7 +866,7 @@ export function bindNarrationSource(
         source.perceptions.push({ actorId, channel: ground.kind === "spoken" ? "words" : "sight", text: span.text });
       }
       source.kind = ground.kind === "spoken" ? "speech" : "observation";
-      if (structuredSpeech && ground.kind === "spoken" && !context.rememberFor)
+      if (structuredSpeech && ground.kind === "spoken" && !context.rememberFor && !whisper)
         source.perceptions = [...new Set([...spokenListeners(context, moment), ...addressed])].map((actorId) => ({
           actorId,
           channel: "words",
