@@ -280,7 +280,7 @@ for (const scenario of [
             .join(""),
           afterMove ? crossing.activity : beforeMove[calls - 1],
         );
-        assert.match(reminder, new RegExp(`Keep the player in "${zone}" until they use Move or Visit`));
+        assert.match(reminder, new RegExp(`Keep the player in "${zone}" until Move or Visit`));
         const segments =
           calls === 1
             ? [
