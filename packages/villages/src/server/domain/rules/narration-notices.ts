@@ -103,7 +103,7 @@ export function narrationSceneNotices(
       (grant) =>
         grant.id === receipt.id &&
         grant.visitorId === "player" &&
-        grant.duration === "visit" &&
+        (grant.duration === "visit" || grant.duration === "standing") &&
         grant.sceneId === null &&
         !grant.revoked,
     );

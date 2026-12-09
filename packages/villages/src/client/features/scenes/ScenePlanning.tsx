@@ -6,17 +6,19 @@ import { WeeklyAgenda } from "../../shared/WeeklyAgenda.js";
 
 export function ScenePlanning({
   sceneId,
+  actor,
   disabled,
   onPlan,
   onClose,
 }: {
   sceneId: string;
+  actor: { id: string; name: string };
   disabled: boolean;
   onPlan: (plan: ScenePlan, message: string) => void;
   onClose: () => void;
 }) {
   const [options, setOptions] = useState<ScenePlanningOptions>();
-  const [resident, setResident] = useState("");
+  const resident = actor.id;
   const [destination, setDestination] = useState("");
   const [date, setDate] = useState("");
   const [weekDate, setWeekDate] = useState<string>();
@@ -24,25 +26,27 @@ export function ScenePlanning({
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
-    void request<ScenePlanningOptions>("/rooms/" + encodeURIComponent(sceneId) + "/planning", {
-      signal: controller.signal,
-    })
+    void request<ScenePlanningOptions>(
+      "/rooms/" + encodeURIComponent(sceneId) + "/planning?actorId=" + encodeURIComponent(resident),
+      {
+        signal: controller.signal,
+      },
+    )
       .then((result) => {
         if (controller.signal.aborted) return;
         setOptions(result);
-        setResident(result.residents[0]?.id ?? "");
         setDate(result.today);
       })
       .catch((cause) => {
         if (!controller.signal.aborted) setError(messageFrom(cause, "Unable to load planning options."));
       });
     return () => controller.abort();
-  }, [sceneId]);
+  }, [sceneId, resident]);
   const locations = options?.places.flatMap((venue) => venue.zones.map((zone) => ({ venue, zone }))) ?? [];
   const place = locations[Number(destination)];
   return (
     <ModalDialog
-      title="Plan a time"
+      title={"Plan a time with " + actor.name}
       onClose={onClose}
       className="villages-scene-appointment villages-scene-planning"
       compact
@@ -52,7 +56,7 @@ export function ScenePlanning({
         autoComplete="off"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!place || !resident || disabled) return;
+          if (!place || !options?.residents.some(({ id }) => id === resident) || disabled) return;
           const fields = new FormData(event.currentTarget);
           const start = String(fields.get("start")),
             end = String(fields.get("end"));
@@ -68,30 +72,13 @@ export function ScenePlanning({
             setError("Enter an activity.");
             return;
           }
-          const person = options!.residents.find((row) => row.id === resident)!;
           const plan = {
             actorId: resident,
             activity,
             time: { date, startMinute, endMinute, venueId: place.venue.id, zoneId: place.zone.id },
           };
-          onPlan(
-            plan,
-            "Propose " +
-              activity +
-              " with " +
-              person.name +
-              " on " +
-              date +
-              ", " +
-              start +
-              "–" +
-              end +
-              ", at " +
-              place.venue.name +
-              " (" +
-              place.zone.name +
-              ").",
-          );
+          const message = String(fields.get("message")).trim();
+          if (message) onPlan(plan, message);
         }}
       >
         {error && <p role="alert">{error}</p>}
@@ -103,22 +90,6 @@ export function ScenePlanning({
             <p>No known meeting place is available.</p>
           ) : (
             <>
-              <label>
-                Resident
-                <select
-                  value={resident}
-                  onChange={(e) => {
-                    setResident(e.target.value);
-                    setWeekDate(undefined);
-                  }}
-                >
-                  {options.residents.map((row) => (
-                    <option key={row.id} value={row.id}>
-                      {row.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
               <label>
                 Activity
                 <input autoComplete="off" name="activity" maxLength={240} required />
@@ -151,6 +122,10 @@ export function ScenePlanning({
               <label>
                 Until
                 <input autoComplete="off" type="time" name="end" required />
+              </label>
+              <label>
+                What do you say?
+                <textarea autoComplete="off" name="message" maxLength={4000} required />
               </label>
               <button type="button" aria-expanded={showWeek} onClick={() => setShowWeek(!showWeek)}>
                 Known Agenda

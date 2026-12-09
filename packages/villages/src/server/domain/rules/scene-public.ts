@@ -3,6 +3,7 @@ import { playerOuting, outingPresence } from "./venue-outing.js";
 import type { VillageState } from "../models/world.js";
 import { contactPosition } from "./venue-contact.js";
 import { sceneMoveWithPlan } from "./resident-movement.js";
+import { sceneAccessDestinations } from "./scene-visit-speech.js";
 import type { VenueRecordEvent, VenueScene, VenueSubmission } from "../models/scene-model.js";
 import { asRecord, asTrimmedString } from "./coerce.js";
 import { deriveVillageMoment } from "./village-clock.js";
@@ -235,6 +236,13 @@ function authority(
   const rejected = replyTurn?.acceptance.rejected ?? [];
   const presentVenue = facts && findLocation(facts, scene.placeId);
   const localTravelAt = new ZonedDate(travelAt, facts?.timeZone || "UTC");
+  const accessDestinations =
+    facts && Number.isFinite(travelAt.getTime())
+      ? scene.activeIds.flatMap((actorId) => {
+          const destinations = sceneAccessDestinations(facts, scene, actorId, travelAt);
+          return destinations.length ? [{ actorId, destinations }] : [];
+        })
+      : [];
   const moveWithDestinations =
     scene.status === "active" && facts && presentVenue && Number.isFinite(localTravelAt.getTime())
       ? scene.activeIds.flatMap((actorId) => {
@@ -270,6 +278,17 @@ function authority(
       ? { trespassReactionId: scene.trespassReaction.id }
       : {}),
     ...(moveWithDestinations.length ? { moveWithDestinations } : {}),
+    ...(accessDestinations.length ? { accessDestinations } : {}),
+    ...(scene.status === "active" && facts
+      ? {
+          planningResidentIds: facts.villagers
+            .filter(
+              ({ characterId, agenda }) =>
+                agenda && visible.has(characterId) && contactPosition(scene, characterId) === scene.zoneId,
+            )
+            .map(({ characterId }) => characterId),
+        }
+      : {}),
     movementCompanions: (scene.movementAgreements ?? []).flatMap((row) => {
       const person = scene.sceneAttendance?.occupants.find((actor) => actor.characterId === row.actorId);
       return person && row.from === scene.zoneId && contactPosition(scene, row.actorId) === row.from

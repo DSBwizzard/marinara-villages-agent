@@ -54,6 +54,7 @@ export type NarrationReadset = {
   localCompanyOnly?: true;
   sceneVisitOptions?: { actorId: string; venueId: string; zoneId: string; afterHours?: true }[];
   sceneSpeechActions?: SceneSpeechAction[];
+  standingWithdrawal?: string[];
   namedSpeechActions?: true;
   strictSceneReply?: true;
   taggedSceneReply?: true;
@@ -65,6 +66,8 @@ export type NarrationReadset = {
   /** Captured writer contract. New requests use one ordered Scene object. */
   writerBeats?: true | 2 | 3 | 4 | 5;
   unattributedPlayback?: true;
+  sceneReplyContract?: true;
+  focusedDecision?: { kind: "move" | "plan" | "access"; actorId: string };
   localNpcBeats?: true;
   lastingRoomBeats?: true;
   plainRoomResults?: true;

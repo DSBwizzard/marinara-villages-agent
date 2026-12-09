@@ -1103,7 +1103,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       const prompt = messages.map((row) => row.content).join("\n");
       if (calls === 2) {
         assert(prompt.includes("The player proposes this appointment"));
-        return { content: maraReply({ words: offer, choice: "appointment" }), finishReason: "stop" };
+        return { content: maraReply({ words: offer, choice: "agree" }), finishReason: "stop" };
       }
       if (calls > 2) {
         return {
@@ -1111,7 +1111,9 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
           finishReason: "stop",
         };
       }
-      const line = prompt.split("\n").find((row) => row.includes("If a resident tells the player one of these facts"))!;
+      const line = prompt
+        .split("\n")
+        .find((row) => row.includes("If a resident tells the player one of these exact facts"))!;
       const packet = JSON.parse(line.slice(line.indexOf('{"activities"')));
       const slot = packet.activities.find((row: unknown[]) => row[2] === "Sort maps")?.[0];
       assert(
@@ -1127,7 +1129,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
           {
             words: "I have an hour free right after lunch tomorrow.",
             choice: "agenda",
-            terms: { available: { date: tomorrow, startMinute: 720, endMinute: 780 } },
+            terms: { free: true },
           },
         ),
         finishReason: "stop",

@@ -54,6 +54,7 @@ export type VenueSubmission = {
   rememberFor?: string;
   plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
   moveWithZoneId?: string;
+  accessRequest?: import("../../../shared/contracts/village.js").SceneAccessRequest;
   sayLength?: number;
   composition?: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
   at: string;
@@ -160,6 +161,7 @@ export type VenueScene = {
     trespassReactionId?: string;
     plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
     moveWith?: { actorId: string; zoneId: string };
+    accessRequest?: import("../../../shared/contracts/village.js").SceneAccessRequest;
     contactKind?: "call" | "knock";
     localIds: string[];
     remoteIds: string[];

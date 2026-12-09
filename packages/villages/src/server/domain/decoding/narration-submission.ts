@@ -94,6 +94,14 @@ const repairs = z
       .strict(),
   )
   .refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length);
+export const sceneAccessRequest = z
+  .object({
+    actorId: id,
+    venueId: id,
+    zoneId: id,
+    duration: z.enum(["visit", "standing"]),
+  })
+  .strict();
 const saved = z
   .object({
     id,
@@ -103,6 +111,7 @@ const saved = z
     rememberFor: id.optional(),
     plan: scenePlan.optional(),
     moveWithZoneId: id.optional(),
+    accessRequest: sceneAccessRequest.optional(),
     sayLength: z.number().int().nonnegative().optional(),
     composition: z
       .array(z.object({ kind: z.enum(["say", "do"]), end: z.number().int().positive() }).strict())

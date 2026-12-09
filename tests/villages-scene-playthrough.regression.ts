@@ -22,6 +22,7 @@ await runCase("scene-playthrough/actor-beat", async () => {
   const host = await packagedSceneServer({
     rawCompletion: true,
     configure(world) {
+      world.spontaneousEvents = false;
       const neighbor = structuredClone(world.villagers[0]);
       neighbor.characterId = "bryn";
       neighbor.incarnation = "bryn:packaged";

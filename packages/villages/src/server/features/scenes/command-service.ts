@@ -201,6 +201,7 @@ export function createSceneCommands({
       | "trespassReaction"
       | "plan"
       | "moveWithZoneId"
+      | "accessRequest"
       | "rememberFor"
       | "sayLength"
       | "composition"
@@ -215,6 +216,7 @@ export function createSceneCommands({
       ...(input.rememberFor ? [{ rememberFor: input.rememberFor }] : []),
       ...(input.plan ? [{ plan: input.plan }] : []),
       ...(input.moveWithZoneId ? [{ moveWithZoneId: input.moveWithZoneId }] : []),
+      ...(input.accessRequest ? [{ accessRequest: input.accessRequest }] : []),
       ...(input.sayLength === undefined ? [] : [{ sayLength: input.sayLength }]),
       ...(input.composition === undefined ? [] : [{ composition: input.composition }]),
     ]);
@@ -270,6 +272,7 @@ export function createSceneCommands({
           ...(input.rememberFor ? { rememberFor: input.rememberFor } : {}),
           ...(input.plan && { plan: input.plan }),
           ...(input.moveWithZoneId && { moveWithZoneId: input.moveWithZoneId }),
+          ...(input.accessRequest && { accessRequest: input.accessRequest }),
           ...(input.sayLength === undefined ? {} : { sayLength: input.sayLength }),
           ...(input.composition === undefined ? {} : { composition: input.composition }),
           requestFingerprint: requestFingerprint(input),
@@ -916,7 +919,7 @@ export function createSceneCommands({
           grant.id === travel.grantId &&
           grant.zoneId === zone.id &&
           grant.visitorId === "player" &&
-          grant.duration === "visit" &&
+          (grant.duration === "visit" || grant.duration === "standing") &&
           !grant.revoked &&
           grant.sceneId === null,
       );
@@ -1376,6 +1379,7 @@ export function createSceneCommands({
     rememberFor?: string;
     plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
     moveWithZoneId?: string;
+    accessRequest?: import("../../../shared/contracts/village.js").SceneAccessRequest;
     sayLength?: number;
     composition?: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
     targetId: string;
@@ -1397,6 +1401,7 @@ export function createSceneCommands({
       ...(input.contact ? { contact: input.contact } : {}),
       ...(input.plan ? { plan: input.plan } : {}),
       ...(input.moveWithZoneId ? { moveWithZoneId: input.moveWithZoneId } : {}),
+      ...(input.accessRequest ? { accessRequest: input.accessRequest } : {}),
       ...(input.rememberFor ? { rememberFor: input.rememberFor } : {}),
       ...(input.sayLength === undefined ? {} : { sayLength: input.sayLength }),
       ...(input.composition === undefined ? {} : { composition: input.composition }),
@@ -1657,6 +1662,7 @@ export function createSceneCommands({
     if (input.plan && !prior) admitted.contactGeneration!.plan = input.plan;
     if (input.moveWithZoneId && !prior)
       admitted.contactGeneration!.moveWith = { actorId: input.targetId, zoneId: input.moveWithZoneId };
+    if (input.accessRequest && !prior) admitted.contactGeneration!.accessRequest = input.accessRequest;
     if (input.trespassReaction && !prior) {
       const reaction = admitted.trespassReaction;
       if (reaction?.id !== input.trespassReaction || trespassEncounter(admitted)?.key !== reaction.key)

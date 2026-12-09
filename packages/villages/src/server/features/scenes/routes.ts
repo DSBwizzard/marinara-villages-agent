@@ -36,6 +36,7 @@ import { readVillageState, mutateVillageState } from "../world/village-store.js"
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import { decideSceneOffer, sceneOfferChoices } from "../../domain/rules/scene-offers.js";
 import { scenePlan } from "../../domain/decoding/agenda-codec.js";
+import { sceneAccessRequest } from "../../domain/decoding/narration-submission.js";
 import { contactPosition } from "../../domain/rules/venue-contact.js";
 import { agendaDateKey } from "../../domain/rules/agenda-week.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
@@ -52,35 +53,46 @@ function readPlayerOperationId(value: unknown) {
 
 export function registerSceneEntryRoutes(engine: FastifyInstance) {
   const app = engine;
-  app.get<{ Params: { id: string } }>("/rooms/:id/planning", async (request, reply) => {
-    try {
-      const scene = await requireLiveVenueSession(readChatId(request.params.id));
-      const world = await readVillageState({ memories: true });
-      const now = villageNow(world.clock?.advanceMs ?? 0);
-      const residents = world.villagers
-        .filter(
-          (v) =>
-            v.agenda &&
-            scene.activeIds.includes(v.characterId) &&
-            contactPosition(scene, v.characterId) === scene.zoneId,
+  app.get<{ Params: { id: string }; Querystring: { actorId?: string } }>(
+    "/rooms/:id/planning",
+    async (request, reply) => {
+      try {
+        const scene = await requireLiveVenueSession(readChatId(request.params.id));
+        const world = await readVillageState({ memories: true });
+        const now = villageNow(world.clock?.advanceMs ?? 0);
+        const actorId = request.query.actorId;
+        const residents = world.villagers
+          .filter(
+            (v) =>
+              v.agenda &&
+              (!actorId || v.characterId === actorId) &&
+              scene.activeIds.includes(v.characterId) &&
+              contactPosition(scene, v.characterId) === scene.zoneId,
+          )
+          .map((v) => ({ id: v.characterId, name: v.cardSnapshot.name }));
+        const places = sceneAgendaPlaces(
+          world,
+          scene,
+          actorId ? residents.map(({ id }) => id) : ["player"],
+          Object.values(world.worldPlaces.places),
+          now,
         )
-        .map((v) => ({ id: v.characterId, name: v.cardSnapshot.name }));
-      const places = sceneAgendaPlaces(world, scene, ["player"], Object.values(world.worldPlaces.places), now)
-        .map(({ id, name, zones }) => ({
-          id,
-          name,
-          zones: zones.filter((z) => z.speakers.includes("player")).map(({ id, name }) => ({ id, name })),
-        }))
-        .filter((place) => place.zones.length);
-      return {
-        residents,
-        places,
-        today: agendaDateKey(new ZonedDate(now, world.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone)),
-      };
-    } catch (error) {
-      return fail(reply, error, "reading Scene planning options");
-    }
-  });
+          .map(({ id, name, zones }) => ({
+            id,
+            name,
+            zones: zones.filter((z) => z.speakers.includes(actorId ?? "player")).map(({ id, name }) => ({ id, name })),
+          }))
+          .filter((place) => place.zones.length);
+        return {
+          residents,
+          places,
+          today: agendaDateKey(new ZonedDate(now, world.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone)),
+        };
+      } catch (error) {
+        return fail(reply, error, "reading Scene planning options");
+      }
+    },
+  );
   app.get<{ Params: { id: string } }>("/rooms/:id/offers", async (request, reply) => {
     try {
       const scene = await requireLiveVenueSession(readChatId(request.params.id));
@@ -397,6 +409,21 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
           plan.data.time.endMinute - plan.data.time.startMinute > 180)
       )
         throw badRequest("Choose a resident, activity, place and an interval of up to three hours.");
+      const access =
+        request.body?.accessRequest === undefined
+          ? undefined
+          : sceneAccessRequest.safeParse(request.body.accessRequest);
+      if (
+        access &&
+        (!access.success ||
+          mode !== "chat" ||
+          access.data.actorId !== request.body.targetId ||
+          !!plan ||
+          request.body.moveWithZoneId !== undefined ||
+          composition !== undefined ||
+          sayLength !== undefined)
+      )
+        throw badRequest("Choose one resident, known destination and permission.");
       const moveWithZoneId =
         request.body?.moveWithZoneId === undefined ? undefined : readPlaceId(request.body.moveWithZoneId);
       if (
@@ -409,7 +436,14 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
           typeof request.body.targetId !== "string")
       )
         throw badRequest("Choose one character and a destination for your invitation.");
-      if (mode === "chat" && !moveWithZoneId && composition === undefined && sayLength === undefined)
+      if (
+        mode === "chat" &&
+        !moveWithZoneId &&
+        !plan?.success &&
+        !access?.success &&
+        composition === undefined &&
+        sayLength === undefined
+      )
         throw badRequest("Choose Say or Do before sending.");
       if (sayLength !== undefined && (mode !== "chat" || !validSceneSayLength(message, sayLength)))
         throw badRequest("The Scene draft has an invalid Say or Do section.");
@@ -425,6 +459,7 @@ export function registerSceneOperationRoutes(engine: FastifyInstance) {
         targetId: typeof request.body?.targetId === "string" ? request.body.targetId : "",
         ...(plan?.success && { plan: plan.data }),
         ...(moveWithZoneId && { moveWithZoneId }),
+        ...(access?.success && { accessRequest: access.data }),
         ...(typeof sayLength === "number" ? { sayLength } : {}),
         ...(Array.isArray(composition) ? { composition: composition.map(({ kind, end }) => ({ kind, end })) } : {}),
         ...(mode === "contact"

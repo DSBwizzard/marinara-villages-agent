@@ -54,7 +54,7 @@ import { applyNarrationAccess, assertNarrationDecision, narrationAccessScopes } 
 import { asRecord } from "./coerce.js";
 import { sceneCompany } from "./scene-delta.js";
 import { roomReadingReceipt } from "./continuity-retrieval.js";
-import { canEscortFromScene, isPlayerVisitInvitation } from "./scene-visit-speech.js";
+import { canEscortFromScene, isPlayerVisitInvitation, sceneAccessDestinations } from "./scene-visit-speech.js";
 import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
 
 class TaggedNpcAdmissionFailure extends Error {
@@ -675,6 +675,19 @@ export function prepareNarrationNative(
         receipt: narrationAppointment(candidate, { ...command, when: command.when }, readset, sources, receiptId),
         sources,
       };
+    }
+    const focusedAccess =
+      readset.focusedDecision?.kind === "access" && readset.source.scene.contactGeneration?.accessRequest;
+    if (focusedAccess) {
+      memoryRequire(
+        sceneAccessDestinations(candidate, context.scene, focusedAccess.actorId, new Date(at)).some(
+          ({ venueId, zoneId, durations }) =>
+            venueId === focusedAccess.venueId &&
+            zoneId === focusedAccess.zoneId &&
+            durations.includes(focusedAccess.duration),
+        ),
+        "the requested permission changed before settlement",
+      );
     }
     const before = accessBefore.get(command.venue);
     memoryRequire(before, "native access scope is missing");

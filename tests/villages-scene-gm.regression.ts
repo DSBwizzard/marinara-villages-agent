@@ -75,23 +75,32 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       : "  *I privately think about the silver key.* I ask, “Tea?”\n  🪑  ";
     host.model.chatComplete = async (messages: any[]) => {
       calls++;
-      const submission = JSON.parse(messages.at(-2).content);
+      const submission = JSON.parse(messages.at(invited && calls === 1 ? -1 : -2).content);
       if (calls === 1 && !invited) {
         assert.deepEqual(
           submission.map((part: { kind: string }) => part.kind),
           ["private", "spoken", "private"],
         );
         assert.deepEqual(submission[1], { kind: "spoken", text: "“Tea?”", source: { spoken: 1 } });
-      } else assert.deepEqual(submission, [{ kind: "private", text: calls === 1 ? message : "Why?" }]);
-      const prompt = messages.map((row) => row.content).join("\n");
-      assert(prompt.includes("Scoped native access authority"));
-      if (invited)
-        for (const kind of ["invite-now", "invite-later", "invite-outside-hours"]) assert(prompt.includes(kind));
-      assert.equal(
-        prompt.includes("On deciding words use choice:"),
-        invited,
-        "general access management requires a speaker with actual authority",
-      );
+      } else if (calls === 1) {
+        assert.deepEqual(submission, [{ kind: "spoken", text: message, source: { spoken: 1 } }]);
+        const prompt = messages.map((row) => row.content).join("\n");
+        assert.match(prompt, /asks the resident for one visit/);
+        assert.doesNotMatch(prompt, /Scoped native access authority|management handover/);
+        return {
+          content: JSON.stringify({
+            scene: [
+              {
+                kind: "speech",
+                who: "mara",
+                text: "Yes, you can use the workshop now.",
+                choice: "agree",
+              },
+            ],
+          }),
+          finishReason: "stop",
+        };
+      } else assert.deepEqual(submission, [{ kind: "private", text: "Why?" }]);
       if (calls === 2)
         assert(
           messages.every((row) => !row.content.includes(message)),
@@ -139,9 +148,11 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       const payload = {
         sessionId: "browser",
         submissionId: invited ? "a2222222-2222-4222-8222-222222222222" : "a1111111-1111-4111-8111-111111111111",
-        ...sceneChatDraft(message),
+        ...(invited
+          ? { message, accessRequest: { actorId: "mara", venueId: "mill", zoneId: "workshop", duration: "visit" } }
+          : sceneChatDraft(message)),
         mode: "chat",
-        targetId: "",
+        targetId: invited ? "mara" : "",
         expectedSceneRevision: host.scene().sceneRevision,
       };
       const response = await host.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload });
@@ -155,6 +166,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       assert.equal(input.content, message);
       assert.equal(input.kind, "input");
       assert.deepEqual(input.heardBy, []);
+      if (invited) assert(host.scene().submissions.at(-1)?.accessRequest?.zoneId === "workshop");
       const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
       const episode = world.episodes.records.find((episode) => episode.id === turn.episodeId)!;
       assert.equal(episode.privateInput, message);

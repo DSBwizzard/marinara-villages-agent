@@ -642,6 +642,18 @@ type RoomParticipant = {
   doing: string;
 };
 export type SceneMoveWith = { actorId: string; zoneId: string };
+export type SceneAccessRequest = {
+  actorId: string;
+  venueId: string;
+  zoneId: string;
+  duration: "visit" | "standing";
+};
+export type SceneAccessDestination = {
+  venueId: string;
+  zoneId: string;
+  label: string;
+  durations: SceneAccessRequest["duration"][];
+};
 export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailureMetadata & {
   freshReply?: true;
   acceptance?: "pending" | "held" | "applied" | "abandoned";
@@ -656,6 +668,7 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
   submittedRememberFor?: string;
   submittedPlan?: import("./agenda.js").ScenePlan;
   submittedMoveWith?: SceneMoveWith;
+  submittedAccessRequest?: SceneAccessRequest;
   submittedSayLength?: number;
   submittedComposition?: ScenePartEnd[];
   id: string;
@@ -676,6 +689,7 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
     rememberFor?: string;
     plan?: import("./agenda.js").ScenePlan;
     moveWithZoneId?: string;
+    accessRequest?: SceneAccessRequest;
     sayLength?: number;
     composition?: ScenePartEnd[];
     contact?: { kind?: string; boundaryZoneId?: string };
@@ -715,6 +729,8 @@ export type SceneView = {
   zoneArrivalId?: string;
   trespassReactionId?: string;
   moveWithDestinations?: { actorId: string; zoneIds: string[] }[];
+  planningResidentIds?: string[];
+  accessDestinations?: { actorId: string; destinations: SceneAccessDestination[] }[];
   movementCompanions?: { id: string; name: string; zoneId: string; trespass?: true }[];
   outingVenues?: {
     id: string;

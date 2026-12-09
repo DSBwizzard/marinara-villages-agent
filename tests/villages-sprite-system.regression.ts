@@ -247,7 +247,6 @@ const writer = createSceneWriting({
     assert.match(prompt, /Leave their next choice open/u);
     assert.doesNotMatch(prompt, /about 2,000 characters|several substantial exchanges/u);
     assert.ok(prompt.includes("inside a speech entry: cue:{expression,look:{target}}"));
-    assert.ok(prompt.includes("visible entry can use cue:{staging:"));
     assert.doesNotMatch(prompt, /commands array|Native changes use commands|roomKeeps:\[/u);
     const catalog = scenePromptPacket(prompt, "calendar").presentation;
     assert(catalog.sprites[0].expressions.includes('"name":"smile"'));

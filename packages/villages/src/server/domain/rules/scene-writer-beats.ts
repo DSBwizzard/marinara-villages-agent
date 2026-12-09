@@ -13,7 +13,12 @@ const identifier = (value: unknown): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= 200 && !/[\[\]{}!\r\n\u2028\u2029]/u.test(value);
 
 // A detached Memory has no public evidence anchor. Only a personal annotation can stand alone.
-function personalMemories(value: unknown, who?: unknown, signalEntries?: unknown[]): Fields[] | null {
+function personalMemories(
+  value: unknown,
+  who?: unknown,
+  signalEntries?: unknown[],
+  detachedOptional = false,
+): Fields[] | null {
   if (value === undefined) return [];
   const notes = Array.isArray(value) ? value : [value];
   const result: Fields[] = [];
@@ -56,6 +61,20 @@ function personalMemories(value: unknown, who?: unknown, signalEntries?: unknown
           ...(romance && { romance }),
         },
       });
+      continue;
+    }
+    if (
+      detachedOptional &&
+      object(note) &&
+      typeof note.class === "string" &&
+      !["perspective", "desire", "motivation", "viewpoint"].includes(note.class) &&
+      !isSceneDecisionKeep(note) &&
+      identifier(note.owner) &&
+      note.owner !== "player" &&
+      note.for === undefined &&
+      only(note, ["class", "owner", "text", "source"])
+    ) {
+      result.push({ class: "perspective", owner: note.owner, for: [note.owner], source: [] });
       continue;
     }
     if (
@@ -109,7 +128,7 @@ function readWriterFrames(content: string): Fields | null {
 
 export const sceneWriterRules =
   "Return one JSON object with scene, one ordered list. Each entry has kind and text. Use speech for words, visible for action or surroundings, impression for private narration, and room for a lasting physical result. " +
-  "Name speakers and performers with who. Leave who out for surroundings. Write naturally in any length or order. Unattributed narration stays in playback. Player Do is an attempt. " +
+  "Name speakers and performers with who. Leave who out for surroundings. Use only what can be seen or heard from the current side. Write naturally in any length or order. Player Do is an attempt. " +
   "Attach an offered choice to the entry where it happens. A numbered choice can identify the speaker or crossing actor. Name who makes a deciding gesture. Supply terms only for new terms the choice requests.";
 
 export const SCENE_PERSONAL_NOTE =
@@ -179,6 +198,7 @@ export function* sceneWriterParts(
     reply.memories,
     undefined,
     readset.personalSceneNotes && Array.isArray(reply.scene) ? reply.scene : undefined,
+    !!readset.sceneReplyContract && readset.personalSceneNotes === "optional",
   );
   if (!memories || memories.length > 32) return false;
   let count = 0;

@@ -120,7 +120,7 @@ try {
     .split("\n")
     .filter((line) => line.startsWith('{"interaction":'))
     .flatMap((line) => JSON.parse(line).interaction.historyLines);
-  assert(remembered.some((line) => line.text === "She sets a cup down. She pauses." && line.performedBy === "mara"));
+  assert(remembered.some((line) => line.text === "She sets a cup down. She pauses." && line.who === "mara"));
   assert(remembered.every((line) => line.pastKind !== "dialogue" || !line.performedBy));
   assert((await world()).venues[0].access!.managerIds.includes("mara"));
   const speech = {
@@ -205,27 +205,14 @@ try {
   assert(invite.episode!.segments.some((s) => s.kind === "narration" && s.performedBy === "mara"));
   assert.equal(invite.episode!.commandReceipts.filter((r) => r.kind === "access").length, 1);
   assert.deepEqual(liveSteps(), ["She holds the door.", "She beckons you through."]);
-  const granted = await send(
-    '"What about tomorrow?"',
-    [
-      {
-        who: "mara",
-        parts: [
-          {
-            words: wording,
-            choice: "handover",
-            terms: { venue: "mill", managerIds: ["player"] },
-            keep: { for: "room", replace: "unavailable-puddle", retire: "ended", text: null },
-          },
-        ],
-      },
-    ],
-    "partial",
-  );
-  const grantWorld = await world();
-  assert(!grantWorld.continuity.versions.some((v) => granted.episode!.continuityVersionIds.includes(v.id) && v.room));
-  assert.deepEqual((await world()).venues[0].access!.managerIds, ["player"]);
-  assert.equal(granted.episode!.commandReceipts.filter((r) => r.kind === "access").length, 1);
+  const granted = await send('"What about tomorrow?"', [
+    {
+      who: "mara",
+      parts: [{ words: wording }],
+    },
+  ]);
+  assert.deepEqual(granted.episode!.commandReceipts, []);
+  assert.deepEqual((await world()).venues[0].access!.managerIds, ["mara"]);
   const authority = await world();
   const witnessed = actorEpisodeView(
     plain.episode!,
@@ -284,8 +271,15 @@ try {
   const final = await send('"Really?"', [{ who: "Mara", parts: [{ words: "Yes." }] }]);
   assert(final.prompt.includes(spoken));
   const discovery = await send('"Where does this trail go?"', (prompt) => {
-    assert(prompt.includes('choice:"place.discover"'));
-    return [
+    assert(!prompt.includes('choice:"place.discover"'));
+    return [{ who: "mara", parts: [{ visible: "Mara unfolds a trail map and points out the Hideaway." }] }];
+  });
+  assert.deepEqual(discovery.episode!.commandReceipts, []);
+  assert(!Object.values((await world()).worldPlaces.places).some((place) => place.location.name === "Hideaway"));
+  assert.equal(discovery.episode!.segments[0].performedBy, "mara");
+  await send(
+    '"Can you show me?"',
+    [
       {
         who: "mara",
         parts: [
@@ -296,15 +290,9 @@ try {
           },
         ],
       },
-    ];
-  });
-  const discoveredWorld = await world();
-  const [placeReceipt] = discovery.episode!.commandReceipts;
-  assert.equal(placeReceipt.kind, "discovery");
-  const place = discoveredWorld.worldPlaces.places[placeReceipt.targetId];
-  assert.equal(place.location.name, "Hideaway");
-  assert(place.knownBy.includes("mara") && place.knownBy.includes("player"));
-  assert.equal(discovery.episode!.segments[0].performedBy, "mara");
+    ],
+    "held",
+  );
   await send(
     '"About that smile?"',
     [{ who: "mara", parts: [{ words: "Did I smile?" }, { private: suspicion }] }],
@@ -316,7 +304,7 @@ try {
     [{ who: "mara", parts: [{ words: wording, choice: "handover", terms: { venue: "mill", managerIds: ["mara"] } }] }],
     "held",
   );
-  assert.deepEqual((await world()).venues[0].access!.managerIds, ["player"]);
+  assert.deepEqual((await world()).venues[0].access!.managerIds, ["mara"]);
   const ownerOnly = "She wants to ring the mill bell herself.";
   const privateResult = await send(
     '"Your bell sounds lovely."',
@@ -483,36 +471,46 @@ try {
     mill.zones!.find((zone) => zone.id === "common")!.access!.managerIds = ["mara"];
   });
   const release = "I’m stepping down as manager of the common room.";
-  const clear = await send('"Does anyone still manage this room?"', [
-    {
-      who: "mara",
-      parts: [
-        {
-          words: release,
-          choice: "zone-policy",
-          terms: { venue: "mill", zone: "common", changes: { managerIds: [] } },
-        },
+  const clear = await send(
+    '"Does anyone still manage this room?"',
+    [
+      {
+        who: "mara",
+        parts: [
+          {
+            words: release,
+            choice: "zone-policy",
+            terms: { venue: "mill", zone: "common", changes: { managerIds: [] } },
+          },
+        ],
+      },
+    ],
+    "held",
+  );
+  assert(!clear.prompt.includes("Scoped native access"));
+  const followup = await send('"Shall we finish our tea?"', [{ who: "mara", parts: [{ words: "Of course." }] }]);
+  assert(!followup.prompt.includes(release));
+  const venue = (await world()).venues[0];
+  assert.deepEqual(venue.access!.managerIds, []);
+  assert.deepEqual(venue.zones!.find((zone) => zone.id === "common")!.access!.managerIds, ["mara"]);
+  const natural = await send('"May I sit?"', [], "partial", undefined, () =>
+    JSON.stringify({
+      scene: [
+        { kind: "visible", performedBy: "mara", text: "Mara moves the basket.", choice: null },
+        { kind: "speech", who: "mara", text: "Of course, sit down." },
       ],
-    },
-  ]);
-  assert.equal(clear.episode!.commandReceipts.filter((receipt) => receipt.kind === "access").length, 1);
-  assert(clear.episode!.segments.find((segment) => segment.content === release)?.heardBy.includes("player"));
-  const vacant = (await world()).venues[0];
-  assert.deepEqual(vacant.access!.managerIds, []);
-  assert.deepEqual(vacant.zones!.find((zone) => zone.id === "common")!.access!.managerIds, []);
-
-  const afterRelease = await send('"Then we can just finish our tea?"', [
-    { who: "mara", parts: [{ words: "Of course." }] },
-  ]);
-  assert(afterRelease.prompt.includes(release));
-  const fittedAccess = (prompt: string) => prompt.split("\n").find((line) => line.startsWith("Scoped native access"))!;
-  const beforeAccess = fittedAccess(clear.prompt);
-  const afterAccess = fittedAccess(afterRelease.prompt);
-  assert(beforeAccess.includes('"id":"common","name":"Common","manages":true'));
-  assert(!afterAccess.includes('"id":"common","name":"Common"'));
-  assert(!afterAccess.includes('"venuePolicy":{"managerIds":[]}'));
-  console.log(
-    `Fitted access authority after the Zone became vacant: ${Buffer.byteLength(beforeAccess)} to ${Buffer.byteLength(afterAccess)} bytes.`,
+      memories: [
+        { class: "feeling", owner: "mara", text: "I feel at home.", source: ["self"] },
+        { class: "desire", owner: "mara", text: "I want to make tea.", source: ["self"] },
+      ],
+    }),
+  );
+  assert.equal(natural.episode!.segments[0].performedBy, "mara");
+  assert.deepEqual(natural.episode!.commandReceipts, []);
+  await send('"May I sit?"', [], "held", undefined, () =>
+    JSON.stringify({
+      scene: [{ kind: "visible", who: "mara", performedBy: "nobody", text: "Mara moves the basket." }],
+    }),
   );
 } finally {
   await host.stop();
@@ -523,6 +521,7 @@ const doorway = await packagedSceneServer({
   configure(world) {
     world.spontaneousEvents = false;
     world.venues[0].access!.managerIds = ["mara"];
+    world.venues[0].zones!.find(({ id }) => id === "common")!.access!.mode = "permission-required";
   },
   configureScene(scene) {
     scene.zoneId = "exterior";
@@ -532,13 +531,13 @@ const doorway = await packagedSceneServer({
 });
 try {
   let calls = 0;
-  doorway.model.chatComplete = async () => {
+  doorway.model.chatComplete = async (messages) => {
     calls++;
-    const part = {
-      words: "The door is open for you.",
-      choice: "access.decide",
-      terms: { venue: "mill", zone: "common", decision: { outcome: "standing", visitor: "player" } },
-    };
+    const prompt = messages.map(({ content }) => content).join("\n");
+    const choices = prompt.match(/^Visit choices .*?: (\[.*\])\. Move/mu);
+    assert(choices);
+    const [choice] = JSON.parse(choices[1]).find((row) => row[1] === "mara" && row[3] === "common");
+    const part = { words: "The door is open for you.", choice };
     return {
       content: JSON.stringify({
         beats: [

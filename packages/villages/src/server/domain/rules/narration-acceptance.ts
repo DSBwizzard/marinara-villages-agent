@@ -1102,6 +1102,7 @@ export function acceptNarrationContinuity(
     }
     if (failed) continue;
     const roomOutcomes = new Set<string>();
+    const scoredDirections = new Set<string>();
     for (const id of ordered) {
       const keep = prepared.get(id);
       const roomOutcome =
@@ -1199,6 +1200,17 @@ export function acceptNarrationContinuity(
             write = { ...write, relationship: changes };
           }
           assertCurrentOfferDecision(scheduledWorld, write, readset.capturedAt, acceptedAt);
+          const direction =
+            readset.sceneReplyContract &&
+            owner &&
+            write.about?.length === 1 &&
+            (write.relationship?.impact || write.relationship?.romance)
+              ? JSON.stringify([owner.id, write.about[0].id])
+              : undefined;
+          memoryRequire(
+            !direction || !scoredDirections.has(direction),
+            "Only one feeling change per direction can be applied to the same exchange.",
+          );
           const next = applyContinuityWrite(continuity, write, keep.admission);
           if (write.closeOffer && (!readset.explicitSceneEvidence || write.closeOffer.by !== "player")) {
             const candidate = cloneAppointmentState(scheduledWorld);
@@ -1221,6 +1233,7 @@ export function acceptNarrationContinuity(
             );
           }
           continuity = next;
+          if (direction) scoredDirections.add(direction);
         }
         const receipt = native.receipts[id];
         if (receipt?.reading)

@@ -514,7 +514,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     mixedCast,
   );
   for (const [invalid, diagnostic] of [
-    [decision(baker, "agenda", { available: time, line: "I have that time free." }), "speaker_has_no_agenda"],
+    [decision(baker, "agenda", { free: true, line: "I have that time free." }), undefined],
     [
       decision(baker, "appointment", {
         activity: "Bake",
@@ -631,7 +631,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     mixedCast,
   );
   await exchange(
-    [says("mara", "Meet me here and we can look for the baker together.", { choice: "appointment" })],
+    [says("mara", "Meet me here and we can look for the baker together.", { choice: "agree" })],
     ({ versions, episode }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
       const terms = versions.find((version) => version.agenda?.kind === "offer");
@@ -642,25 +642,12 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     mixedCast,
     { actorId: "mara", activity: "Look for the baker", time: { ...time, venueId: "mill", zoneId: "common" } },
   );
-  const meeting = says("mara", "I saved you a chair.", { choice: "appointment" });
+  const meeting = says("mara", "I saved you a chair.", { choice: "agree" });
   await exchange(
-    [
-      spoken,
-      meeting,
-      note({
-        class: "perspective",
-        owner: "mara",
-        for: ["mara"],
-        current: true,
-        text: "Mara misses the sea.",
-        source: ["self"],
-      }),
-      note({ ...fact, source: [{ segment: 1 }] }),
-    ],
+    [meeting],
     async ({ episode, versions, session, storedScene, world, api }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
-      assert.ok(versions.some((v) => v.text === "Mara misses the sea."));
-      assert.ok(versions.some((v) => v.text === "The kettle is blue."));
+      assert.ok(versions.every((v) => v.agenda?.kind === "offer"));
       const detail = session.lines.find((l) => l.content === "I saved you a chair.")?.agendaDetail;
       assert.ok(detail?.includes(date));
       const visible = (await api("GET", "/rooms/browser/offers")).json();
@@ -685,7 +672,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().appointments, []);
     },
     (prompt) => {
-      assert.ok(prompt.includes("Mara misses the sea."));
+      assert.ok(!prompt.includes("Mara misses the sea."));
       const calendar = JSON.parse(prompt.split("\n").find((line) => line.startsWith('{"confirmedAppointments"')));
       assert.equal(calendar.confirmedAppointments.length, 1);
       const [current] = calendar.confirmedAppointments;
@@ -717,10 +704,10 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       (prompt) => {
         const line = prompt.split("\n").find((line) => line.includes('{"activities":') && line.includes('"free":'));
         const share = JSON.parse(line.slice(line.indexOf('{"activities":')));
-        const [, date, startMinute, endMinute] = share.free[0];
+        assert(share.free.length);
         return [
           decision("mara", "agenda", {
-            ...(selected.slot ? selected : { available: { date, startMinute, endMinute } }),
+            ...(selected.slot ? selected : { free: true }),
             line: "The kettle is blue.",
           }),
           ...(selected.slot

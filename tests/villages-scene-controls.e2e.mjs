@@ -34,7 +34,25 @@ await withBrowser(browser, async () => {
       fixture.settings.venues[0].occupancy.playerHome = home;
       const inviteZone = count === 4 && fixture.settings.venues[0].zones.find(({ kind }) => kind === "public");
       const session = {
-        ...(inviteZone ? { moveWithDestinations: [{ actorId: "mara", zoneIds: [inviteZone.id] }] } : {}),
+        ...(inviteZone
+          ? {
+              moveWithDestinations: [{ actorId: "mara", zoneIds: [inviteZone.id] }],
+              planningResidentIds: [residents[1].characterId],
+              accessDestinations: [
+                {
+                  actorId: "mara",
+                  destinations: [
+                    {
+                      venueId: "mill",
+                      zoneId: inviteZone.id,
+                      label: "The Mill / Workshop",
+                      durations: ["visit"],
+                    },
+                  ],
+                },
+              ],
+            }
+          : {}),
         version: 2,
         id: "scene-controls",
         placeId: "mill",
@@ -96,7 +114,15 @@ await withBrowser(browser, async () => {
             recovery: [],
             recoveryTotal: 0,
           };
-        else if (path.endsWith("/rooms/" + session.id + "/offers")) {
+        else if (path.endsWith("/rooms/" + session.id + "/planning")) {
+          const actorId = new URL(route.request().url()).searchParams.get("actorId");
+          assert.equal(actorId, residents[1].characterId);
+          value = {
+            today: "2027-04-02",
+            residents: [{ id: actorId, name: residents[1].name }],
+            places: [{ id: "mill", name: "The Mill", zones: [{ id: inviteZone.id, name: "Workshop" }] }],
+          };
+        } else if (path.endsWith("/rooms/" + session.id + "/offers")) {
           if (route.request().method() === "POST") {
             assert.deepEqual(route.request().postDataJSON(), { token: "offer-token", act: "accept" });
             offerPending = false;
@@ -210,12 +236,45 @@ await withBrowser(browser, async () => {
         await move.click();
         const form = page.getByRole("dialog", { name: "Move with Mara" });
         await expect(form).toBeInViewport();
+        for (const theme of ["day", "night"]) {
+          await form.evaluate(
+            (element, value) => element.closest("[data-reader-theme]").setAttribute("data-reader-theme", value),
+            theme,
+          );
+          const ratio = await form.evaluate((element) => {
+            const luminance = (color) =>
+              color
+                .match(/[.\d]+/g)
+                .slice(0, 3)
+                .map(Number)
+                .map((channel) => channel / 255)
+                .map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
+                .reduce((value, channel, index) => value + channel * [0.2126, 0.7152, 0.0722][index], 0);
+            const palette = getComputedStyle(element);
+            const [low, high] = [luminance(palette.color), luminance(palette.backgroundColor)].sort((a, b) => a - b);
+            return (high + 0.05) / (low + 0.05);
+          });
+          assert(ratio >= 4.5, theme + " portrait form contrast " + ratio);
+        }
         await form.getByRole("combobox", { name: "Destination" }).selectOption(inviteZone.id);
         await form.getByRole("textbox", { name: "What do you say?" }).fill("Care to walk with me?");
         await expect(form.getByRole("button", { name: "Ask Mara" })).toBeEnabled();
         await form.getByRole("button", { name: "Cancel" }).click();
         await expect(form).toHaveCount(0);
         await expect(portrait).toBeFocused();
+        await portrait.click();
+        await page.getByRole("button", { name: "Ask Mara for access" }).click();
+        const access = page.getByRole("dialog", { name: "Ask Mara for access" });
+        await expect(access.getByRole("option", { name: "The Mill / Workshop" })).toBeAttached();
+        await access.getByRole("button", { name: "Cancel" }).click();
+        const second = residents[1].name;
+        await page.getByRole("button", { name: second + " actions" }).click();
+        await expect(page.getByRole("button", { name: "Move with " + second })).toHaveCount(0);
+        await page.getByRole("button", { name: "Plan a time with " + second }).click();
+        const plan = page.getByRole("dialog", { name: "Plan a time with " + second });
+        await expect(plan.getByRole("textbox", { name: "What do you say?" })).toBeVisible();
+        await expect(plan.getByRole("combobox", { name: "Resident" })).toHaveCount(0);
+        await plan.getByRole("button", { name: /Close/ }).click();
         assert.equal(turns, 0);
       }
       if (count === 2) {
@@ -321,7 +380,8 @@ await withBrowser(browser, async () => {
       await expect(page.getByRole("menuitem", { name: "View Mailbox" })).toHaveCount(1);
       assert.equal(await dock.getByRole("button", { name: /Mailbox|Projects|Proposals/ }).count(), 0);
       await expect(page.getByRole("menuitem").first()).toHaveAttribute("aria-label", "Settings");
-      await expect(page.getByRole("menuitem")).toHaveCount(6);
+      await expect(page.getByRole("menuitem")).toHaveCount(5);
+      await expect(page.getByRole("menuitem", { name: "Plan a time" })).toHaveCount(0);
       await expect(page.getByRole("menuitem", { name: "Scene settings" })).toHaveCount(0);
       await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
       await expect(page.locator("." + tag + "-room-screen")).toBeHidden();

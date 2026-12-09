@@ -27,7 +27,7 @@ import { bindSceneSourcePositions } from "./narration-sources.js";
 import { isPlayerVisitInvitation, numberedVisitCommand } from "./scene-visit-speech.js";
 import type { NarrationReadset } from "../models/narration-model.js";
 import type { SceneReplyIssue } from "../../../shared/contracts/scene-failure-diagnostic.js";
-import { contactPosition } from "./venue-contact.js";
+import { contactNeighbors, contactPosition } from "./venue-contact.js";
 import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
 
 const effectLabel = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/u;
@@ -362,7 +362,12 @@ export function decodeTaggedSceneReply(
   const unwitnessedScenery = new Set<string>();
   const separatedView = () => {
     const playerZone = positionAtBeat("player");
-    return [...speakers.keys(), ...newcomers.keys()].some((actor) => {
+    const venue = scene.contactGeneration?.venue;
+    const neighbors = readset.sceneReplyContract && venue ? contactNeighbors(venue, playerZone, scene) : [];
+    const audibleBodies = readset.source.actors.flatMap(({ id }) =>
+      neighbors.includes(positionAtBeat(id)) ? [id] : [],
+    );
+    return [...speakers.keys(), ...newcomers.keys(), ...audibleBodies].some((actor) => {
       const zone = positionAtBeat(actor);
       return actor !== "player" && !!zone && zone !== playerZone;
     });
@@ -439,7 +444,12 @@ export function decodeTaggedSceneReply(
         positionAtBeat,
         (explicitView) => {
           // Preserve witnessed local scenery on older captures, and let a previously missing viewpoint play safely.
-          if (readset.unattributedPlayback || (requireEntranceViewpoint && !explicitView) || separatedView())
+          if (
+            readset.unattributedPlayback ||
+            (requireEntranceViewpoint && (readset.sceneReplyContract || !explicitView)) ||
+            (readset.sceneReplyContract && commands.some(({ type }) => type === "move" || type === "depart")) ||
+            separatedView()
+          )
             unwitnessedScenery.add("beat-" + (positions.length + 1));
         },
         (who, profile, channel) => {

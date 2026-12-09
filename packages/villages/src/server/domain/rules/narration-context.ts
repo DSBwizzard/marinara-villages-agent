@@ -179,6 +179,7 @@ export function narrationContinuityContext(
   recall?: RecallPriority,
   proposalSigners: string[] = [],
   recallInput = input,
+  focusedActorId?: string,
 ) {
   memoryRequire(state.seed === scene.villageSeed && scene.zoneId, "Scene continuity scope changed");
   const episodeId = sceneEpisodeId(state.seed, scene.id, operationId);
@@ -198,7 +199,7 @@ export function narrationContinuityContext(
       return holder;
     });
   memoryRequire(actors.length <= 32, "the complete Scene witness roster exceeds the retained episode bound");
-  const writerIds = scene.contactGeneration?.actorIds ?? scene.activeIds;
+  const writerIds = focusedActorId ? [focusedActorId] : (scene.contactGeneration?.actorIds ?? scene.activeIds);
   const captured = sceneContinuityView(state, scene);
   const loreAudience = ["player", ...writerIds];
   const actorIds = actors.map(({ id }) => id);
@@ -207,7 +208,8 @@ export function narrationContinuityContext(
       ({ id }) => !actorIds.includes(id),
     );
   const arrivalLimit = 4;
-  const shortlist = scene.status === "opening" && scene.visitEvent ? [] : npcArrivals().slice(0, arrivalLimit);
+  const shortlist =
+    focusedActorId || (scene.status === "opening" && scene.visitEvent) ? [] : npcArrivals().slice(0, arrivalLimit);
   const metNpcs =
     distinguishNpcMeetings && (shortlist.length || writerIds.some((id) => id.startsWith("npc:")))
       ? npcEncounterIndex(state)
@@ -365,7 +367,9 @@ export function narrationContinuityContext(
           .map(continuitySourceUnit),
       ),
   );
-  const relationships = relationshipAttitudes(state.continuity, holders);
+  const relationships = relationshipAttitudes(state.continuity, holders).filter(
+    ({ for: owner, about }) => !focusedActorId || (owner === focusedActorId && about === "player"),
+  );
   const attitudes = relationships.map(({ for: owner, about, score = 0, romanticInterest = 0 }) => {
     const band = (value: number, thresholds: readonly number[]) =>
       relationshipBehaviorBand(value, thresholds) + Math.sign(value) + 4;
@@ -770,14 +774,7 @@ export function narrationContinuityContext(
       targets: [target],
       provenance: { [continuityHolderKey(room)]: [continuityVersionUnit(versionId)] },
       block: {
-        text: JSON.stringify({
-          roomEntry: entry,
-          ...(entry.readable
-            ? {
-                read: "If someone actually reads it, put read:roomEntry.id on their visible action. Only the reader learns the contents.",
-              }
-            : {}),
-        }),
+        text: JSON.stringify({ roomEntry: entry }),
         evidenceId: "room-context:" + entry.id,
         ...(!required ? { optional: "memory" as const } : {}),
       },

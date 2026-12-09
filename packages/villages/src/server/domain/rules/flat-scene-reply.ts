@@ -7,6 +7,7 @@ const entryFields = new Set([
   "kind",
   "text",
   "who",
+  "performedBy",
   "actors",
   "choice",
   "terms",
@@ -37,10 +38,28 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
   const result: { who?: unknown; parts: Fields[]; cross?: number }[] = [];
   const offset = readset.sceneSpeechActions?.length ?? 0;
   const selectedCrossings = new Set<number>();
+  if (readset.focusedDecision && Object.hasOwn(value, "memories")) return null;
   let planningDecisions = 0;
+  let focusedDecisions = 0;
   for (const [index, row] of value.scene.entries()) {
     if (!object(row) || Object.keys(row).some((key) => !entryFields.has(key))) return null;
-    const { kind, text, who, evidence, choice, terms, ...details } = row;
+    const { kind, text, who: named, performedBy, evidence, choice, terms, ...details } = row;
+    if (
+      Object.hasOwn(row, "performedBy") &&
+      (!readset.sceneReplyContract ||
+        readset.focusedDecision ||
+        readset.villagerOpening ||
+        kind !== "visible" ||
+        typeof performedBy !== "string" ||
+        !readset.source.actors.some(({ id }) => id === performedBy) ||
+        (named !== undefined && named !== performedBy) ||
+        (choice !== undefined && choice !== null) ||
+        evidence !== undefined ||
+        terms !== undefined ||
+        Object.keys(details).some((key) => !["cue", "expression", "look", "staging"].includes(key)))
+    )
+      return null;
+    const who = named === undefined ? performedBy : named;
     // Only a bound cue can change sprites. Stray display hints carry no Scene authority.
     delete details.expression;
     delete details.look;
@@ -60,13 +79,101 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
     if (typeof kind !== "string" || !Object.hasOwn(channels, kind) || typeof text !== "string") return null;
     if (kind === "writing" && (typeof details.inscription !== "string" || !details.inscription.trim())) return null;
     const channel = channels[kind as keyof typeof channels];
-    const selection = typeof choice === "string" && /^[1-9]\d*$/u.test(choice) ? Number(choice) : choice;
+    let selection = typeof choice === "string" && /^[1-9]\d*$/u.test(choice) ? Number(choice) : choice;
+    if (readset.sceneReplyContract && choice === null && terms === undefined && evidence === undefined)
+      selection = undefined;
+    const focused = readset.focusedDecision;
+    if (focused) {
+      if (
+        (kind !== "speech" && (focused.kind !== "move" || kind !== "visible")) ||
+        who !== focused.actorId ||
+        terms !== undefined ||
+        evidence !== undefined ||
+        Object.keys(details).some((key) => !["to", "whisper"].includes(key)) ||
+        [row.to, row.whisper].some((target) => target !== undefined && target !== "player")
+      )
+        return null;
+      if (selection !== undefined) {
+        if (++focusedDecisions !== 1 || (selection !== "agree" && selection !== "no agreement")) return null;
+        selection =
+          focused.kind === "plan"
+            ? selection === "agree"
+              ? "appointment"
+              : "decline plan"
+            : selection === "agree"
+              ? readset.source.scene.contactGeneration?.accessRequest?.duration === "standing"
+                ? "access.decide"
+                : 1
+              : undefined;
+      }
+    }
     const part = {
       [channel]: text,
       ...details,
       ...(terms !== undefined && { terms }),
       ...(selection !== undefined && { choice: selection }),
     };
+    if (readset.sceneReplyContract && selection === "agenda" && object(terms) && !Object.hasOwn(terms, "slot")) {
+      const available = typeof who === "string" && readset.agendaAvailability?.[who];
+      const window = available && Object.entries(available)[0];
+      if (!window || terms.free !== true || Object.keys(terms).some((key) => !["free", "protection"].includes(key)))
+        return null;
+      const [date, [[startMinute, endMinute]]] = window;
+      part.terms = {
+        available: { date, startMinute, endMinute },
+        ...(terms.protection !== undefined && { protection: terms.protection }),
+      };
+    }
+    const accessRequest = readset.source.scene.contactGeneration?.accessRequest;
+    if (focused?.kind === "access" && selection === "access.decide" && accessRequest) {
+      part.terms = {
+        venue: accessRequest.venueId,
+        zone: accessRequest.zoneId,
+        decision: { outcome: "standing", visitor: "player" },
+      };
+    }
+    if (
+      readset.sceneReplyContract &&
+      !focused &&
+      ["handover", "zone-policy", "end-work", "bedroom", "place.discover", "permission.revoke"].includes(
+        String(selection),
+      )
+    )
+      return null;
+    if (readset.sceneReplyContract && !focused && selection === "access.decide") {
+      const scene = readset.source.scene;
+      const encounter = scene.trespassReaction;
+      const outcome = object(terms) && object(terms.decision) && terms.decision.outcome;
+      if (
+        !readset.automaticTrespass ||
+        !encounter ||
+        typeof who !== "string" ||
+        !encounter.witnesses.includes(who) ||
+        !object(terms) ||
+        !object(terms.decision) ||
+        terms.venue !== scene.placeId ||
+        terms.decision.visitor !== "player" ||
+        !(
+          (outcome === "ban-venue" && terms.zone === null) ||
+          ((outcome === "dismiss" || outcome === "ban-zone") && terms.zone === encounter.zoneId)
+        )
+      )
+        return null;
+    }
+    if (selection === "withdraw access") {
+      const scene = readset.source.scene;
+      if (
+        kind !== "speech" ||
+        typeof who !== "string" ||
+        !readset.standingWithdrawal?.includes(who) ||
+        terms !== undefined ||
+        evidence !== undefined ||
+        [row.to, row.whisper].some((target) => target !== undefined && target !== "player")
+      )
+        return null;
+      part.choice = "permission.revoke";
+      part.terms = { venue: scene.placeId, zone: scene.zoneId, visitor: "player" };
+    }
     if (readset.explicitPlanning && typeof selection === "string") {
       if (selection === "work" || selection === "residence.request" || /^proposal [1-9]\d* counter$/u.test(selection))
         return null;
@@ -146,5 +253,6 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
       result.push(entry);
     }
   }
-  return readset.proposedTime && !planningDecisions ? null : result;
+  if (readset.focusedDecision ? focusedDecisions !== 1 : readset.proposedTime && !planningDecisions) return null;
+  return result;
 }

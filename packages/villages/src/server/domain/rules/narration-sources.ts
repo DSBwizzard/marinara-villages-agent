@@ -700,7 +700,12 @@ function spokenReference(
 
 function submittedSceneSpeech(context: NarrationSourceContext) {
   const composition = sceneInputComposition(context);
-  if (context.scene.contactGeneration?.moveWith) return [{ text: context.input, start: 0, end: context.input.length }];
+  if (
+    context.scene.contactGeneration?.moveWith ||
+    context.scene.contactGeneration?.accessRequest ||
+    (context.scene.contactGeneration?.plan && composition === undefined)
+  )
+    return [{ text: context.input, start: 0, end: context.input.length }];
   return composition === undefined ? [] : sceneDraftSpeech(context.input, composition);
 }
 
@@ -761,7 +766,11 @@ export function bindNarrationSource(
   if ("input" in ref) {
     const composition = sceneInputComposition(context);
     const selected = exactInputSpan({ text: ref.input, occurrence: ref.occurrence }, context.input);
-    const structuredSpeech = composition !== undefined || !!context.scene.contactGeneration?.moveWith;
+    const structuredSpeech =
+      composition !== undefined ||
+      !!context.scene.contactGeneration?.moveWith ||
+      !!context.scene.contactGeneration?.accessRequest ||
+      !!context.scene.contactGeneration?.plan;
     const submitted = ref.ground?.kind === "spoken" ? submittedSceneSpeech(context) : [];
     const spokenIndex = submitted.findIndex((line) => selected.start >= line.start && selected.end <= line.end);
     const spoken = submitted[spokenIndex];

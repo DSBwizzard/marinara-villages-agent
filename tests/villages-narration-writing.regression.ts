@@ -378,10 +378,11 @@ await runCase("narration-writing/wait-for-absent-villager", async () => {
   assert.equal(episode.commandReceipts.length, 0);
   const recalled = (id: string) =>
     actorEpisodeView(episode, f.state.continuity, continuityActor(f.state, id), f.state.episodes)?.segments ?? [];
-  assert(
-    episode.segments.some((part) => part.content === "The light slips lower across the step." && part.narratorOnly),
+  assert(episode.segments.some((part) => part.content === "The light slips lower across the step."));
+  assert.deepEqual(
+    recalled("player").map(({ text }) => text),
+    ["The light slips lower across the step."],
   );
-  assert.deepEqual(recalled("player"), []);
   assert.deepEqual(recalled(f.id), []);
   assert(!publication.readset.npcCandidates.some(({ npc }) => npc.id === f.id));
   const ranked: string[] = [];
@@ -832,12 +833,15 @@ await runCase("narration-writing/departed-speaker", async () => {
   assert.equal(emptyExample.scene[0].kind, "visible");
   assert.equal(emptyExample.scene.length, 1);
   const scenery = writer(visible("The shutters rattle."));
-  const { unattributedPlayback, ...oldCapture } = publication.readset;
-  assert.equal(unattributedPlayback, true);
+  const { sceneReplyContract, ...oldCapture } = publication.readset;
+  assert.equal(sceneReplyContract, true);
   const scenerySegments = (readset: typeof publication.readset) =>
     readSceneNarrationReply(decodeTaggedSceneReply(scenery, readset).value!, [], readset, f.state.continuity).segments;
   assert.equal(scenerySegments(publication.readset)[0]!.narratorOnly, true);
-  assert(!scenerySegments(oldCapture)[0]!.narratorOnly, "An admitted local scenery observation retains its audience.");
+  assert(
+    scenerySegments({ ...oldCapture, unattributedPlayback: true })[0]!.narratorOnly,
+    "A saved capture keeps its original playback contract.",
+  );
   assert(!f.messages().some((row) => row.content.includes('choice:"residence.request"')));
   const opening = await f.writing.prepareVenueTurnMessages({ ...f.scene, status: "opening" }, "", "greet");
   const reminder = opening.fitted.messages.at(-1)!.content;
