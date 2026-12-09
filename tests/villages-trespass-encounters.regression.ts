@@ -942,14 +942,9 @@ for (const scenario of [
       assert.ok(response.statusCode >= 400);
       if (["unavailable-ban", "unknown-zone-ban", "other-zone-ban"].includes(scenario)) {
         assert.equal(response.statusCode, 502, response.body);
-        if (scenario !== "other-zone-ban") {
-          const expected = scenario === "unknown-zone-ban" ? "access_zone_not_offered" : "entrance_must_stay_open";
-          assert(
-            response.json().sceneFailure.diagnostic.checks.some((check: { code: string }) => check.code === expected),
-            response.body,
-          );
-        }
+        assert.equal(response.json().sceneFailure.diagnostic.replyIssue, "structured_reply", response.body);
         const saved = await repository.readAuthority({ memories: true });
+        assert.deepEqual(saved.venues[0].access!.bans, beforeReaction.venues[0].access!.bans);
         assert.deepEqual(saved.episodes.records, beforeReaction.episodes.records);
         assert.equal(host.scene().trespassEncounterKeys?.length ?? 0, 0);
       }

@@ -93,13 +93,8 @@ await withBrowser({ close: server.stop }, async () => {
                 parts: [
                   {
                     words: "Private model narration.",
-                    keep: {
-                      id: "private-effect-id",
-                      class: "offer",
-                      for: ["mara"],
-                      text: "Private continuity note",
-                      source: 99,
-                    },
+                    choice: "appointment",
+                    terms: { activity: "Private appointment terms.", time: "invalid" },
                   },
                 ],
               },
@@ -187,7 +182,13 @@ await withBrowser({ close: server.stop }, async () => {
         if (dropFailedResponse) {
           dropFailedResponse = false;
           assert.equal(response.statusCode, 502, response.body);
-          assert.equal(server.scene().submissions.at(-1)?.acceptance.status, "held");
+          const submissionId = request.postDataJSON().submissionId;
+          assert(
+            !server
+              .scene()
+              .submissions.some((turn) => turn.id === submissionId && turn.acceptance.status === "applied"),
+          );
+          assert.equal(response.json().sceneFailure.diagnostic.replyIssue, "structured_reply");
           return abort(route);
         }
       }
@@ -335,14 +336,14 @@ await withBrowser({ close: server.stop }, async () => {
         const report = await page.evaluate(() => window.sceneReport);
         assert.match(report, /Server build: [a-f0-9]{16}/);
         assert.match(report, /Result: HTTP 502/);
-        assert.match(report, /Phase: reply validation/);
-        assert.match(report, /Validator: invalid_type at source \(expected array\)/);
-        assert.match(report, /parse complete.*finish stop.*token output limit/);
+        assert.match(report, /Phase: scene response/);
+        assert.match(report, /Reply parser: .*\(structured_reply\)/);
+        assert.match(report, /parse invalid.*finish stop.*token output limit/);
         assert.match(report, /Saved request:/);
         assert(!report.includes(failed));
         assert.doesNotMatch(
           report,
-          /Private model narration|Private continuity note|private malformed reference|private-effect-id|An ordinary line|Mara|The Mill/iu,
+          /Private model narration|Private appointment terms|An ordinary line|Mara|The Mill/iu,
         );
         await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
         await composer.fill(original + " with edits");
@@ -405,7 +406,7 @@ await withBrowser({ close: server.stop }, async () => {
     await expect(page.getByText("Error report copied.")).toBeVisible();
     const droppedReport = await page.evaluate(() => window.sceneReport);
     assert.match(droppedReport, /Result: No HTTP response, NETWORK_ERROR/);
-    assert.match(droppedReport, /Validator: access_zone_not_offered/);
+    assert.match(droppedReport, /Reply parser: .*\(structured_reply\)/);
     assert.match(droppedReport, /Saved request:/);
     assert(!droppedReport.includes(turns.at(-1).input.submissionId));
     assert.doesNotMatch(droppedReport, /Private |private-attitude-id|knock the cup|Mara|The Mill/i);
