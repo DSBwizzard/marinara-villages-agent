@@ -27,7 +27,7 @@ import { bindSceneSourcePositions } from "./narration-sources.js";
 import { isPlayerVisitInvitation, numberedVisitCommand } from "./scene-visit-speech.js";
 import type { NarrationReadset } from "../models/narration-model.js";
 import type { SceneReplyIssue } from "../../../shared/contracts/scene-failure-diagnostic.js";
-import { contactPosition } from "./venue-contact.js";
+import { contactNeighbors, contactPosition } from "./venue-contact.js";
 import { MARI_FAREWELL_BEAT, PROFESSOR_MARI_ID } from "./visitor-introduction.js";
 
 const effectLabel = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/u;
@@ -265,7 +265,8 @@ export function decodeTaggedSceneReply(
   const flatWriter = readset.writerBeats === 5;
   const orderedWriter = flatWriter || readset.writerBeats === 4;
   const authoritative = readset.authoritativeSceneBeats === true;
-  const authoredDecisions = readset.decisionBeats || sceneInputComposition(readset.source) !== undefined;
+  const authoredDecisions =
+    readset.decisionBeats || !!readset.focusedDecision || sceneInputComposition(readset.source) !== undefined;
   const followSpeech = (agrees: boolean, to: unknown, trespass: boolean) => {
     const room = scene.sceneAttendance?.layout?.find(({ id }) => id === to)?.name;
     if (!agrees) return to ? "I won't cross with you." : "I'll stop following here.";
@@ -361,9 +362,13 @@ export function decodeTaggedSceneReply(
   };
   const unwitnessedScenery = new Set<string>();
   const separatedView = () => {
-    if (!flatWriter) return false;
     const playerZone = positionAtBeat("player");
-    return [...speakers.keys(), ...newcomers.keys()].some((actor) => {
+    const venue = scene.contactGeneration?.venue;
+    const neighbors = readset.sceneReplyContract && venue ? contactNeighbors(venue, playerZone, scene) : [];
+    const audibleBodies = readset.source.actors.flatMap(({ id }) =>
+      neighbors.includes(positionAtBeat(id)) ? [id] : [],
+    );
+    return [...speakers.keys(), ...newcomers.keys(), ...audibleBodies].some((actor) => {
       const zone = positionAtBeat(actor);
       return actor !== "player" && !!zone && zone !== playerZone;
     });
@@ -438,9 +443,15 @@ export function decodeTaggedSceneReply(
         (name) => (name === "player" || speakers.has(name) || newcomers.has(name) ? name : resolveAlias(name)?.id),
         (text, starts) => paragraphs.set(positions.length, { text, starts }),
         positionAtBeat,
-        () => requireEntranceViewpoint || separatedView(),
-        () => {
-          if (separatedView()) unwitnessedScenery.add("beat-" + (positions.length + 1));
+        (explicitView) => {
+          // Preserve witnessed local scenery on older captures, and let a previously missing viewpoint play safely.
+          if (
+            readset.unattributedPlayback ||
+            (requireEntranceViewpoint && (readset.sceneReplyContract || !explicitView)) ||
+            (readset.sceneReplyContract && commands.some(({ type }) => type === "move" || type === "depart")) ||
+            separatedView()
+          )
+            unwitnessedScenery.add("beat-" + (positions.length + 1));
         },
         (who, profile, channel) => {
           if (who === "player" || speakers.has(who) || newcomers.has(who)) return !profile;
@@ -469,6 +480,16 @@ export function decodeTaggedSceneReply(
           ids.add(id);
           commands.push(effect);
           return true;
+        },
+        () => {
+          const zone = positionAtBeat("player");
+          const venue = scene.contactGeneration?.venue;
+          const neighbors = venue ? contactNeighbors(venue, zone, scene) : [];
+          const eligible = [...speakers.keys(), ...newcomers.keys()].filter((id) => {
+            const position = positionAtBeat(id);
+            return id !== "player" && !!position && (position === zone || neighbors.includes(position));
+          });
+          return eligible.length === 1 ? eligible[0] : undefined;
         },
       )
     : undefined;
@@ -1353,8 +1374,6 @@ export function decodeTaggedSceneReply(
       }
       const prose = handles.length ? text.replace(privateNpcHandle, "").trim() : text;
       if (!prose && !emptyAnchor) continue;
-      // Scenery can play at a split viewpoint without becoming evidence of an out-of-sight action.
-
       anchor = {
         id,
         kind: "narration",
@@ -1519,6 +1538,7 @@ export function decodeTaggedSceneReply(
           readset.bedroomChoices?.some((room) => room.actor === speakerId)
         )
           beat.shareBedroom = true;
+        else if (tag === "decline plan" && readset.proposedTime?.actorId === speakerId) beat.declinePlan = true;
         else if (tag === "shout" && !beat.delivery) beat.delivery = "shout";
         else if (tag === "aside" && !beat.presentation) beat.presentation = "aside";
         else if (tag === "introduce" && introduction && !beat.introduceName) beat.introduceName = true;
@@ -2077,6 +2097,7 @@ export function decodeTaggedSceneReply(
         beat.compactAppointment ||
         beat.shareAgenda ||
         beat.shareBedroom ||
+        beat.declinePlan ||
         beat.id === MARI_FAREWELL_BEAT ||
         beat.requires.some((id) => !commands.some((command) => command.id === id && command.type === "npc.admit")))
     )

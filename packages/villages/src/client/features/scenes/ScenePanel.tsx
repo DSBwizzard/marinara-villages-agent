@@ -1,5 +1,8 @@
 import { hasPublishedRoomSubmission } from "./villages-room-reading";
 import { sceneDraftSpeech, type SceneComposition, type SceneMode } from "../../../shared/helpers/scene-composer.js";
+import { SceneActionDialog } from "./SceneActionDialog.js";
+import { ScenePlanning } from "./ScenePlanning.js";
+import type { ScenePlan } from "../../../shared/contracts/agenda.js";
 import { SceneComposer, type SceneComposerHandle } from "./SceneComposer.js";
 import {
   useCallback,
@@ -14,6 +17,7 @@ import {
 } from "react";
 import type {
   ResidentSprite,
+  SceneAction,
   RoomRecordEvent,
   SceneChangeIssue,
   SceneView,
@@ -49,6 +53,8 @@ import { selectSpriteImage } from "./villages-sprite-stage";
 import { SceneActionIcon } from "./SceneActionIcon.js";
 import { LoreActivitySlot } from "../../shared/LoreActivity.js";
 import { SceneMoveDialog, type SceneMoveZone } from "./SceneMoveDialog.js";
+import { SceneMoveWithForm } from "./SceneMoveWithForm.js";
+import type { SceneAccessRequest, SceneMoveWith } from "../../../shared/contracts/village.js";
 import { useAgendaWaiting } from "../../shared/agenda-access.js";
 import type { ZoneLayout } from "../../../shared/helpers/zone-layout.js";
 
@@ -200,6 +206,10 @@ export function RoomPanel({
   sprites,
   onDraft,
   onSend,
+  onPlan,
+  onSceneAction,
+  onAskAccess,
+  onMoveWith,
   sendOnEnter,
   spriteCardFlipEnabled,
   onViewVenue,
@@ -249,6 +259,10 @@ export function RoomPanel({
   sprites: Record<string, ResidentSprite | null>;
   onDraft: (value: string, composition: SceneComposition) => void;
   onSend: () => void;
+  onAskAccess?: (accessRequest: SceneAccessRequest, message: string) => Promise<boolean | undefined>;
+  onSceneAction?: (action: SceneAction, message: string) => Promise<boolean | undefined>;
+  onPlan?: (plan: ScenePlan, message: string) => Promise<boolean | undefined>;
+  onMoveWith?: (moveWith: SceneMoveWith, message: string) => Promise<boolean | undefined>;
   sendOnEnter: boolean;
   spriteCardFlipEnabled: boolean;
   onViewVenue: () => void;
@@ -272,6 +286,32 @@ export function RoomPanel({
 }) {
   const retrying = room.operation?.kind === "retry" && room.operation.status === "running";
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [portraitMenu, setPortraitMenu] = useState<{ actorId: string; form?: "move" | "access" }>();
+  const portraitActionsRef = useRef<HTMLDivElement>(null);
+  const portraitTriggerRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    setPortraitMenu(undefined);
+    setPlanActor(undefined);
+  }, [room.id, room.zoneId]);
+  useEffect(() => {
+    if (!portraitMenu) return;
+    const close = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !portraitActionsRef.current?.contains(event.target) &&
+        !portraitTriggerRef.current?.contains(event.target)
+      )
+        setPortraitMenu(undefined);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [portraitMenu]);
+  function closePortraitMenu() {
+    setPortraitMenu(undefined);
+    portraitTriggerRef.current?.focus({ preventScroll: true });
+  }
+  const [planActor, setPlanActor] = useState<{ id: string; name: string }>();
+  const [sceneActionDialog, setSceneActionDialog] = useState<"room" | "approach">();
   const [actionsView, setActionsView] = useState<"menu" | "move" | null>(null);
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [noticeChips, setNoticeChips] = useState<HTMLDivElement | null>(null);
@@ -908,6 +948,23 @@ export function RoomPanel({
               >
                 <SceneActionIcon name="venue" />
               </button>
+              {onSceneAction &&
+                !ended &&
+                !room.visitorIntroduction &&
+                (["room", "approach"] as const).map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    role="menuitem"
+                    disabled={!canSend}
+                    onClick={() => {
+                      setActionsView(null);
+                      setSceneActionDialog(kind);
+                    }}
+                  >
+                    {kind === "room" ? "Change this place" : "Approach someone"}
+                  </button>
+                ))}
               <button
                 type="button"
                 role="menuitem"
@@ -952,6 +1009,41 @@ export function RoomPanel({
           ) : null}
         </span>
       </div>
+      {sceneActionDialog && onSceneAction && (
+        <SceneActionDialog
+          key={room.id + ":" + sceneActionDialog}
+          sceneId={room.id}
+          kind={sceneActionDialog}
+          disabled={!canSend}
+          onClose={() => {
+            setSceneActionDialog(undefined);
+            window.requestAnimationFrame(() => actionsTriggerRef.current?.focus({ preventScroll: true }));
+          }}
+          onSend={onSceneAction}
+        />
+      )}
+      {planActor && onPlan && (
+        <ScenePlanning
+          key={room.id + ":" + planActor.id}
+          sceneId={room.id}
+          actor={planActor}
+          disabled={!canSend}
+          onClose={() => {
+            setPlanActor(undefined);
+            closePortraitMenu();
+          }}
+          onAvailability={
+            onSceneAction &&
+            (async (date, message) => {
+              if (await onSceneAction({ kind: "availability", actorId: planActor.id, date }, message))
+                setPlanActor(undefined);
+            })
+          }
+          onPlan={async (plan, message) => {
+            if (await onPlan(plan, message)) setPlanActor(undefined);
+          }}
+        />
+      )}
       {actionsView === "move" && !contactRecovery ? (
         <SceneMoveDialog
           key={worldScope + ":" + room.id}
@@ -1073,7 +1165,7 @@ export function RoomPanel({
           )}
         />
       ) : null}
-      <div className={`${ELEMENT_TAG}-chat-stage`} aria-hidden="true">
+      <div className={`${ELEMENT_TAG}-chat-stage`}>
         <div
           className={`${ELEMENT_TAG}-chat-cast`}
           data-staging="true"
@@ -1082,6 +1174,14 @@ export function RoomPanel({
           {displayed.map((villager, index) => {
             const npc = villager.characterId.startsWith("npc:");
             const sprite = sprites[villager.characterId];
+            const destinations = room.moveWithDestinations?.find(({ actorId }) => actorId === villager.characterId);
+            const moveWithZones = movementZones.filter(({ id }) => destinations?.zoneIds.includes(id));
+            const canMoveWith = !!onMoveWith && moveWithZones.length > 0;
+            const canPlanWith = !!onPlan && room.planningResidentIds?.includes(villager.characterId);
+            const accessDestinations =
+              room.accessDestinations?.find(({ actorId }) => actorId === villager.characterId)?.destinations ?? [];
+            const canAskAccess = !!onAskAccess && accessDestinations.length > 0;
+            const openPortrait = portraitMenu?.actorId === villager.characterId ? portraitMenu : undefined;
             const isSpeaker = villager.characterId === speaker?.characterId;
             const mobileSlot = mobileLayout[villager.characterId];
             const slot = stageLayout[villager.characterId];
@@ -1104,6 +1204,7 @@ export function RoomPanel({
                   {
                     "--cast-center": `${((mobile ? mobileSlot?.x : slot?.x) ?? (index + 0.5) / displayed.length) * 100}%`,
                     "--cast-depth": `${mobileSlot?.depth ?? 0}px`,
+                    "--portrait-action-width": `${100 / (displayed.length + 2)}cqw`,
                     ...(slot
                       ? { "--cast-left": `${(slot.x - slot.width / 2) * 100}%`, "--cast-width": `${slot.width * 100}%` }
                       : {}),
@@ -1132,7 +1233,123 @@ export function RoomPanel({
                     className={`${ELEMENT_TAG}-avatar`}
                   />
                 )}
-                <span style={nameStyle(villager.characterId)}>{villager.name}</span>
+                {(canMoveWith || canPlanWith || canAskAccess) && (
+                  <>
+                    <button
+                      type="button"
+                      className="villages-scene-portrait-trigger"
+                      aria-label={villager.name + " actions"}
+                      aria-expanded={!!openPortrait}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape" && openPortrait) closePortraitMenu();
+                      }}
+                      disabled={!canSend}
+                      onClick={(event) => {
+                        portraitTriggerRef.current = event.currentTarget;
+                        setPortraitMenu(openPortrait ? undefined : { actorId: villager.characterId });
+                      }}
+                    />
+                    {openPortrait && (
+                      <div
+                        ref={portraitActionsRef}
+                        className="villages-scene-portrait-actions"
+                        data-form={!!openPortrait.form}
+                        data-left={(mobile ? (mobileSlot?.x ?? 0.5) : (slot?.x ?? 0.5)) > 0.6}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") {
+                            event.stopPropagation();
+                            closePortraitMenu();
+                          }
+                        }}
+                      >
+                        {openPortrait.form === "access" && onAskAccess ? (
+                          <SceneMoveWithForm
+                            name={villager.name}
+                            access={true}
+                            zones={accessDestinations.flatMap(({ venueId, zoneId, label, durations }) =>
+                              durations.map((duration) => ({
+                                id: JSON.stringify([venueId, zoneId, duration]),
+                                label:
+                                  label +
+                                  (durations.length > 1
+                                    ? duration === "visit"
+                                      ? " (one visit)"
+                                      : " (standing permission)"
+                                    : ""),
+                              })),
+                            )}
+                            disabled={!canSend}
+                            onClose={closePortraitMenu}
+                            onAsk={async (key, message) => {
+                              const [venueId, zoneId, duration] = JSON.parse(key) as [
+                                string,
+                                string,
+                                SceneAccessRequest["duration"],
+                              ];
+                              if (
+                                await onAskAccess({ actorId: villager.characterId, venueId, zoneId, duration }, message)
+                              )
+                                setPortraitMenu(undefined);
+                            }}
+                          />
+                        ) : openPortrait.form === "move" && onMoveWith ? (
+                          <SceneMoveWithForm
+                            name={villager.name}
+                            zones={moveWithZones}
+                            disabled={!canSend}
+                            onClose={closePortraitMenu}
+                            onAsk={async (zoneId, message) => {
+                              if (await onMoveWith({ actorId: villager.characterId, zoneId }, message))
+                                setPortraitMenu(undefined);
+                            }}
+                          />
+                        ) : (
+                          <>
+                            {canMoveWith && (
+                              <button
+                                type="button"
+                                className="villages-scene-portrait-move"
+                                aria-label={"Move with " + villager.name}
+                                title={"Move with " + villager.name}
+                                onClick={() => setPortraitMenu({ actorId: villager.characterId, form: "move" })}
+                              >
+                                <SceneActionIcon name="move" />
+                              </button>
+                            )}
+                            {canPlanWith && (
+                              <button
+                                type="button"
+                                className="villages-scene-portrait-move"
+                                aria-label={"Plan a time with " + villager.name}
+                                title={"Plan a time with " + villager.name}
+                                onClick={() => {
+                                  setPortraitMenu(undefined);
+                                  setPlanActor({ id: villager.characterId, name: villager.name });
+                                }}
+                              >
+                                <SceneActionIcon name="proposals" />
+                              </button>
+                            )}
+                            {canAskAccess && (
+                              <button
+                                type="button"
+                                className="villages-scene-portrait-move"
+                                aria-label={"Ask " + villager.name + " for access"}
+                                title="Ask for access"
+                                onClick={() => setPortraitMenu({ actorId: villager.characterId, form: "access" })}
+                              >
+                                <SceneActionIcon name="access" />
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+                <span aria-hidden="true" style={nameStyle(villager.characterId)}>
+                  {villager.name}
+                </span>
               </div>
             );
           })}
@@ -1279,9 +1496,7 @@ export function RoomPanel({
               <p className={`${ELEMENT_TAG}-chat-vn-text`} data-empty="true">
                 {room.status === "opening"
                   ? `Opening the Scene in ${room.placeName}…`
-                  : activeParticipants.length === 0
-                    ? `You are alone in this Zone of ${room.placeName}.`
-                    : "…"}
+                  : `You arrive at ${room.zoneId === "exterior" ? room.placeName : currentZoneLabel}.`}
               </p>
             )}
             {step?.correction && !retrying && (
@@ -1298,6 +1513,7 @@ export function RoomPanel({
             sceneId={room.id}
             disabled={!canSend}
             noticeChips={noticeChips}
+            onSceneAction={onSceneAction}
           />
         )}
         <div className={`${ELEMENT_TAG}-scene-dock-tools`}>

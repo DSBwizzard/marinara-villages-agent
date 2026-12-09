@@ -84,6 +84,8 @@ await withBrowser(browser, async () => {
       const path = new URL(route.request().url()).pathname;
       let value = snapshot;
       if (path.endsWith("/rooms/active") || path.endsWith("/rooms/activity")) value = { session: scene };
+      else if (path.endsWith("/room-actions"))
+        value = { details: [{ id: "sample", text: "A wooden bench." }], repairs: [] };
       else if (path.endsWith("/rooms/zone")) {
         const body = route.request().postDataJSON();
         if (staleMove || body.expectedSceneRevision !== scene.sceneRevision) {
@@ -172,7 +174,23 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("button", { name: "Start a spinoff", exact: false })).toHaveCount(0);
     const composerBefore = await composer.boundingBox();
     assert.ok(composerBefore && composerBefore.y + composerBefore.height <= 844, "text entry fits the host panel");
-    await page.getByRole("button", { name: "Venue actions", exact: true }).click();
+    const venueActions = page.getByRole("button", { name: "Venue actions", exact: true });
+    await venueActions.click();
+    await page.getByRole("menuitem", { name: "Change this place" }).click();
+    const roomAction = page.getByRole("dialog", { name: "Change this place" });
+    await expect(roomAction.getByRole("combobox", { name: "Target" })).toBeVisible();
+    await expect(roomAction.getByRole("option", { name: "A wooden bench." })).toHaveCount(1);
+    await roomAction.getByRole("button", { name: "Cancel" }).click();
+    await expect(venueActions).toBeFocused();
+    assert.equal(lastContact, undefined);
+    await venueActions.click();
+    await page.getByRole("menuitem", { name: "Approach someone" }).click();
+    const approach = page.getByRole("dialog", { name: "Approach someone" });
+    await expect(approach.getByRole("textbox", { name: "What do you try?" })).toBeVisible();
+    await approach.getByRole("button", { name: "Cancel" }).click();
+    await expect(venueActions).toBeFocused();
+    assert.equal(lastContact, undefined);
+    await venueActions.click();
     await expect(page.getByRole("menuitem", { name: "Start a spinoff", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(composer).toHaveText("Keep this draft");

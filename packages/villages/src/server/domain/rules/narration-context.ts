@@ -1,3 +1,8 @@
+import {
+  relationshipBehaviorBand,
+  ROMANCE_THRESHOLDS,
+  WARMTH_THRESHOLDS,
+} from "../../../shared/contracts/relationships.js";
 import { pendingMutualOffers } from "./scene-pending-proposals.js";
 import { findCardCharacter } from "./visitors.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
@@ -174,6 +179,8 @@ export function narrationContinuityContext(
   recall?: RecallPriority,
   proposalSigners: string[] = [],
   recallInput = input,
+  focusedActorId?: string,
+  requiredRoomIds: string[] = [],
 ) {
   memoryRequire(state.seed === scene.villageSeed && scene.zoneId, "Scene continuity scope changed");
   const episodeId = sceneEpisodeId(state.seed, scene.id, operationId);
@@ -193,7 +200,7 @@ export function narrationContinuityContext(
       return holder;
     });
   memoryRequire(actors.length <= 32, "the complete Scene witness roster exceeds the retained episode bound");
-  const writerIds = scene.contactGeneration?.actorIds ?? scene.activeIds;
+  const writerIds = focusedActorId ? [focusedActorId] : (scene.contactGeneration?.actorIds ?? scene.activeIds);
   const captured = sceneContinuityView(state, scene);
   const loreAudience = ["player", ...writerIds];
   const actorIds = actors.map(({ id }) => id);
@@ -202,7 +209,8 @@ export function narrationContinuityContext(
       ({ id }) => !actorIds.includes(id),
     );
   const arrivalLimit = 4;
-  const shortlist = scene.status === "opening" && scene.visitEvent ? [] : npcArrivals().slice(0, arrivalLimit);
+  const shortlist =
+    focusedActorId || (scene.status === "opening" && scene.visitEvent) ? [] : npcArrivals().slice(0, arrivalLimit);
   const metNpcs =
     distinguishNpcMeetings && (shortlist.length || writerIds.some((id) => id.startsWith("npc:")))
       ? npcEncounterIndex(state)
@@ -323,7 +331,7 @@ export function narrationContinuityContext(
   const roomSelection = selectRoomContinuity(state.continuity, state.episodes, room, at, {
     query: recallInput,
     bytes: capacity,
-    requiredIds: [],
+    requiredIds: requiredRoomIds,
     preferredIds: repairs.flatMap((repair) => repair.entries),
     wholeRoom: false,
     withheldVersions,
@@ -360,15 +368,83 @@ export function narrationContinuityContext(
           .map(continuitySourceUnit),
       ),
   );
-  const relationships = relationshipAttitudes(state.continuity, holders);
-  if (relationships.length)
+  const relationships = relationshipAttitudes(state.continuity, holders).filter(
+    ({ for: owner, about }) => !focusedActorId || (owner === focusedActorId && about === "player"),
+  );
+  const attitudes = relationships.map(({ for: owner, about, score = 0, romanticInterest = 0 }) => {
+    const band = (value: number, thresholds: readonly number[]) =>
+      relationshipBehaviorBand(value, thresholds) + Math.sign(value) + 4;
+    const warmth = [
+      "hostile",
+      "avoids company",
+      "distant",
+      "guarded",
+      "neutral",
+      "open to company",
+      "enjoys company",
+      "close",
+      "devoted",
+    ][band(score, WARMTH_THRESHOLDS)];
+    const romance = [
+      "lasting romantic aversion",
+      "seeks romantic distance",
+      "avoids advances",
+      "slight romantic reluctance",
+      "",
+      "some romantic curiosity",
+      "feels attraction",
+      "interested in dating",
+      "interested in a partnership",
+    ][band(romanticInterest, ROMANCE_THRESHOLDS)];
+    return [owner, about, [warmth, romance].filter(Boolean).join(", ")];
+  });
+  if (attitudes.length)
     parts.push({
       ...emptyPart(),
       block: {
-        text: JSON.stringify({ relationships }),
+        text: "Private attitudes [resident, toward, feeling]: " + JSON.stringify(attitudes),
         evidenceId: "relationship-attitudes",
         optional: "memory",
         pruningPriority: 1,
+      },
+    });
+  const perspective =
+    focusedActorId &&
+    views
+      .filter(
+        (view) =>
+          view.holder.kind === "actor" &&
+          view.holder.id === focusedActorId &&
+          view.owner?.id === view.holder.id &&
+          view.owner.incarnation === view.holder.incarnation &&
+          view.current &&
+          !view.version.closed &&
+          view.version.class === "perspective" &&
+          (view.version.facet === "boundary" || view.version.perceptionChanged) &&
+          view.version.about.some(
+            ({ id, incarnation }) =>
+              id === "player" && incarnation === actors.find((actor) => actor.id === "player")?.incarnation,
+          ),
+      )
+      .sort(
+        (left, right) =>
+          Number(right.version.facet === "boundary") - Number(left.version.facet === "boundary") ||
+          right.version.at.localeCompare(left.version.at) ||
+          left.id.localeCompare(right.id),
+      )[0];
+  if (perspective)
+    parts.push({
+      ...emptyPart(),
+      provenance: {
+        [continuityHolderKey(perspective.holder)]: [
+          continuitySourceUnit(continuityKnowledge(perspective, state.seed, episodeId)),
+        ],
+      },
+      block: {
+        text:
+          "Private perspective for the addressed resident. Use it as guidance. The resident decides whether to disclose it. " +
+          JSON.stringify(perspective.version.text),
+        evidenceId: "focused-perspective",
       },
     });
   // Raw witness views are larger than the rendered transcript. Fit the model-facing
@@ -400,6 +476,9 @@ export function narrationContinuityContext(
         episode,
         (id) => continuityActor(state, id)?.incarnation,
         roomResults,
+        writerIds.every((id) => contactPosition(scene, id) === scene.zoneId)
+          ? ["player", ...writerIds.filter((id) => id !== "player")].sort()
+          : undefined,
       );
     const text = JSON.stringify({
       interaction: transcript ? compact.exchange : { ...compact.exchange, at: interaction.at },
@@ -738,14 +817,7 @@ export function narrationContinuityContext(
       targets: [target],
       provenance: { [continuityHolderKey(room)]: [continuityVersionUnit(versionId)] },
       block: {
-        text: JSON.stringify({
-          roomEntry: entry,
-          ...(entry.readable
-            ? {
-                read: "If someone actually reads it, put read:roomEntry.id on their visible action. Only the reader learns the contents.",
-              }
-            : {}),
-        }),
+        text: JSON.stringify({ roomEntry: entry }),
         evidenceId: "room-context:" + entry.id,
         ...(!required ? { optional: "memory" as const } : {}),
       },

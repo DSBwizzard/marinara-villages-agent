@@ -13,11 +13,70 @@ const identifier = (value: unknown): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= 200 && !/[\[\]{}!\r\n\u2028\u2029]/u.test(value);
 
 // A detached Memory has no public evidence anchor. Only a personal annotation can stand alone.
-function personalMemories(value: unknown, who?: unknown): Fields[] | null {
+function personalMemories(
+  value: unknown,
+  who?: unknown,
+  signalEntries?: unknown[],
+  detachedOptional = false,
+): Fields[] | null {
   if (value === undefined) return [];
   const notes = Array.isArray(value) ? value : [value];
   const result: Fields[] = [];
   for (const note of notes) {
+    if (
+      signalEntries &&
+      object(note) &&
+      (Object.hasOwn(note, "warmth") || Object.hasOwn(note, "romance")) &&
+      only(note, ["owner", "about", "warmth", "romance", "source", "text"])
+    ) {
+      const { owner, about, warmth, romance, source } = note;
+      const valid =
+        identifier(owner) &&
+        owner !== "player" &&
+        identifier(about) &&
+        owner !== about &&
+        (warmth === undefined || warmth === "warmer" || warmth === "cooler") &&
+        (romance === undefined || ["grows", "fades", "unwelcome", "eases"].includes(String(romance)));
+      result.push({
+        class: "perspective",
+        owner,
+        for: [owner],
+        about: [about],
+        current: true,
+        independent: true,
+        source:
+          valid && Array.isArray(source)
+            ? source.map((ref) => {
+                const entry =
+                  object(ref) && only(ref, ["segment"]) && typeof ref.segment === "number"
+                    ? signalEntries[ref.segment - 1]
+                    : undefined;
+                return object(entry) && entry.kind === "visible"
+                  ? { ...ref, perceive: { kind: "seen", by: [owner] } }
+                  : ref;
+              })
+            : [],
+        relationship: {
+          ...(warmth && { impact: warmth === "warmer" ? "small-positive" : "small-negative" }),
+          ...(romance && { romance }),
+        },
+      });
+      continue;
+    }
+    if (
+      detachedOptional &&
+      object(note) &&
+      typeof note.class === "string" &&
+      !["perspective", "desire", "motivation", "viewpoint"].includes(note.class) &&
+      !isSceneDecisionKeep(note) &&
+      identifier(note.owner) &&
+      note.owner !== "player" &&
+      note.for === undefined &&
+      only(note, ["class", "owner", "text", "source"])
+    ) {
+      result.push({ class: "perspective", owner: note.owner, for: [note.owner], source: [] });
+      continue;
+    }
     if (
       !object(note) ||
       !["perspective", "desire", "motivation", "viewpoint"].includes(String(note.class)) ||
@@ -67,36 +126,41 @@ function readWriterFrames(content: string): Fields | null {
   return null;
 }
 
+/** The only extra frame an ordinary writer may emit is a separate optional Memory list. */
+function readOrdinaryFrames(content: string): Fields | null {
+  let depth = 0;
+  for (const token of content.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\]]/gu)) {
+    if (token[0] === "{" || token[0] === "[") depth++;
+    else if (token[0] === "}" || token[0] === "]") depth--;
+    else continue;
+    if (depth !== 0) continue;
+    const end = token.index + 1;
+    const scene = parseSceneObject(content.slice(0, end));
+    const notes = parseSceneObject(content.slice(end));
+    return scene &&
+      only(scene, ["scene"]) &&
+      Array.isArray(scene.scene) &&
+      notes &&
+      only(notes, ["memories"]) &&
+      Array.isArray(notes.memories)
+      ? { ...scene, memories: notes.memories }
+      : null;
+  }
+  return null;
+}
+
 export const sceneWriterRules =
-  "Return one JSON object with scene, one ordered list. Each entry has kind and text. Use speech for words, visible for action or surroundings, impression for private narration, and room for a lasting physical result. " +
-  "Name speakers and performers with who. Leave who out for surroundings. Write naturally in any length or order. The game records who heard and saw each entry. Player Do is an attempt. " +
+  "Return one JSON object with scene, one ordered list. Each entry has kind and text. Use speech for words, visible for action or surroundings, and impression for private narration. " +
+  "Name speakers and performers with who. Leave who out for surroundings. Use only what can be seen or heard from the current side. Write naturally in any length or order. Player Do is an attempt. " +
   "Attach an offered choice to the entry where it happens. A numbered choice can identify the speaker or crossing actor. Name who makes a deciding gesture. Supply terms only for new terms the choice requests.";
 
-export function sceneWriterFormat(situation: { firstCrossing?: number; speaker: boolean; performer: boolean }) {
-  const scene = situation.speaker
-    ? [
-        { kind: "speech", who: "<speaker ID>", text: "<spoken line>" },
-        ...(situation.performer ? [{ kind: "visible", who: "<speaker ID>", text: "<their action>" }] : []),
-      ]
-    : [{ kind: "visible", text: "<surroundings from the player’s side>", view: "scene" }];
-  return (
-    "Scene format:\n" +
-    JSON.stringify({
-      scene: [
-        ...scene,
-        ...(situation.firstCrossing
-          ? [{ kind: "visible", text: "<actor crossing now>", choice: situation.firstCrossing }]
-          : []),
-      ],
-    }) +
-    "\n" +
-    (situation.firstCrossing
-      ? "Put a crossing number on the entry showing the person actually cross. Start subsequent speech or action in a separate entry. The game updates sight and hearing at the crossing. "
-      : "") +
-    'For directed speech use to:"listener ID" or whisper:"recipient ID". ' +
-    'For a new personal perspective, optional "memories":[{"class":"desire","owner":"<actor ID>","text":"<motive>","source":["self"]}] goes alongside scene.'
-  );
-}
+export const SCENE_PERSONAL_NOTE =
+  'For a new personal perspective, optional "memories":[{"class":"desire","owner":"<actor ID>","text":"<motive>","source":["self"]}] goes alongside scene.';
+
+export const SCENE_WRITER_FORMAT =
+  'Scene format:\n{"scene":[{"kind":"visible","text":"The rain lets up."}]}\n' +
+  'With a present speaker: {"scene":[{"kind":"speech","who":"<speaker ID>","text":"Tea?"},{"kind":"visible","text":"A cup rattles on its saucer."}]}\n' +
+  'For directed speech use to:"listener ID" or whisper:"recipient ID".';
 
 export function writerObjectText(content: string): string {
   return content.trim().replace(/^\x60{3}(?:json)?[ \t]*\r?\n([^]*?)\r?\n\x60{3}$/iu, "$1");
@@ -116,15 +180,15 @@ export function* sceneWriterParts(
   identify: (name: string) => string | undefined,
   onParagraphs: (text: string, starts: number[]) => void,
   positionAtBeat: (id: string) => string,
-  requiresSceneView: () => boolean,
-  markUnwitnessedScenery: () => void,
+  recordScenery: (explicitView: boolean) => void,
   joinAtPart: (id: string, profile: Fields | undefined, channel: string) => boolean,
-): Generator<string[], boolean | "unknown_speaker" | "missing_entrance_viewpoint"> {
+  onlyAudibleSpeaker: () => string | undefined,
+): Generator<string[], boolean | "unknown_speaker"> {
   const flatReply = readset.writerBeats === 5;
   const ordered = flatReply || readset.writerBeats === 4;
   const reply = ordered
     ? modelJsonWithinBounds(content)
-      ? parseSceneObject(content)
+      ? (parseSceneObject(content) ?? (readset.readableOrdinaryReply ? readOrdinaryFrames(content) : null))
       : null
     : readWriterFrames(content);
   if (!reply) return false;
@@ -134,7 +198,12 @@ export function* sceneWriterParts(
       ? reply.beats
       : null;
   if (!wireBeats?.length) return false;
-  const memories = personalMemories(reply.memories);
+  const memories = personalMemories(
+    reply.memories,
+    undefined,
+    readset.personalSceneNotes && Array.isArray(reply.scene) ? reply.scene : undefined,
+    !!readset.sceneReplyContract && readset.personalSceneNotes === "optional",
+  );
   if (!memories || memories.length > 32) return false;
   let count = 0;
   const roomReplacements = new Map<string, string>();
@@ -176,7 +245,9 @@ export function* sceneWriterParts(
         "who",
         "parts",
         "to",
-        ...(ordered ? ["cross"] : ["keep", ...(readset.localNpcBeats ? ["arrival"] : [])]),
+        ...(ordered
+          ? ["cross", ...(flatReply && readset.readableOrdinaryReply ? ["inferSpeaker"] : [])]
+          : ["keep", ...(readset.localNpcBeats ? ["arrival"] : [])]),
       ]) ||
       !Array.isArray(beat.parts) ||
       !beat.parts.length
@@ -317,7 +388,9 @@ export function* sceneWriterParts(
         /^cross ([1-9]\d*)$/u.exec(part.choice);
       const crossing =
         firstPart && route ? route : crossingIndex ? readset.sceneCrossings?.[Number(crossingIndex[1]) - 1] : undefined;
-      const who = actorId(name === undefined ? crossing?.actorId : name);
+      const inferred = beat.inferSpeaker === true ? onlyAudibleSpeaker() : undefined;
+      if (beat.inferSpeaker === true && !inferred) return "unknown_speaker";
+      const who = actorId(name === undefined ? (crossing?.actorId ?? inferred) : name);
       if (name !== undefined && (!who || !identifier(who))) return "unknown_speaker";
       if (++count > MAX_NARRATION_SEGMENTS || !object(part)) return false;
       if (ordered && part.choice === "npc.admit") return false;
@@ -338,12 +411,9 @@ export function* sceneWriterParts(
         channel === "visible" &&
         !who &&
         authoredPart.actors === undefined &&
-        authoredPart.choice === undefined &&
-        requiresSceneView()
-      ) {
-        if (authoredPart.view !== "scene") return "missing_entrance_viewpoint";
-        markUnwitnessedScenery();
-      }
+        authoredPart.choice === undefined
+      )
+        recordScenery(authoredPart.view === "scene");
       const roomId = ordered && channel === "room" ? "room-result-" + count : undefined;
       if (roomId) {
         roomResults.push(roomId);
@@ -452,7 +522,10 @@ export function* sceneWriterParts(
     if (firstPart && beat.arrival !== undefined) return false;
   }
   if (!count) return false;
-  if (memories.length) yield memories.map((note) => "[keep]: " + JSON.stringify(note));
+  if (memories.length && readset.personalSceneNotes !== "protected")
+    yield memories.map(
+      (note) => "[keep]: " + JSON.stringify(readset.personalSceneNotes ? { ...note, independent: true } : note),
+    );
   return true;
 }
 
@@ -644,7 +717,7 @@ function writerPart(
       !who ||
       !["words", "visible"].includes(kind) ||
       (terms &&
-        !(option.kind === "visit" && only(terms, ["escort"]) && terms.escort === true) &&
+        !(!readset.localCompanyOnly && option.kind === "visit" && only(terms, ["escort"]) && terms.escort === true) &&
         !(
           option.kind === "follow" &&
           option.agrees &&
@@ -721,7 +794,7 @@ function writerPart(
         body = JSON.stringify({ ...terms, accessZoneIds: route, line: prose });
       } else body = JSON.stringify({ ...terms, line: prose });
     } else if (
-      /^(?:enter [1-9]\d*|trip [1-9]\d*|proposal [1-9]\d* (?:agree|decline|question|defer|present|withdraw)|bedroom|farewell|introduce|remember|encounter (?:quiet|response))$/u.test(
+      /^(?:enter [1-9]\d*|trip [1-9]\d*|proposal [1-9]\d* (?:agree|decline|question|defer|present|withdraw)|decline plan|bedroom|farewell|introduce|remember|encounter (?:quiet|response))$/u.test(
         choice,
       )
     ) {

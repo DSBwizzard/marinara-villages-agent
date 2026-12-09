@@ -1,4 +1,5 @@
-// Test cases: scene-prefix/current-native-context
+// Test cases: scene-prefix/current-native-context, scene-prefix/ordinary-budget
+import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { mock } from "node:test";
@@ -123,11 +124,10 @@ await runCase("scene-prefix/current-native-context", async () => {
         assert(packet.calendar.outdoorLight);
         calendars.push(packet.calendar.time);
         assert.equal(packet.calendar.date.length, 10);
-        assert(Array.isArray(packet.protections));
-        assert.equal(packet.protections.length > 0, change === "protected");
-        if (change === "protected") assert(packet.protections.some((row: any) => row.forgotten && row.for === "mara"));
+        assert.equal(packet.protections, undefined);
+        assert.equal(changing.includes("Omit personal memories and feeling changes"), change === "protected");
         assert(!changing.includes("PRIVATE FORGOTTEN OBSERVATORY GREETING."));
-        assert(changing.includes("Scoped native access authority"));
+        assert(!changing.includes("Scoped native access authority"));
         return {
           content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Morning." }] }] }),
           finishReason: "stop",
@@ -217,6 +217,76 @@ await runCase("scene-prefix/current-native-context", async () => {
       );
     } finally {
       await group.stop();
+    }
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+// Player input is identical to the packaged baseline used to size the shared Scene contract.
+await runCase("scene-prefix/ordinary-budget", async () => {
+  mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-09T10:00:00.000Z") });
+  try {
+    for (const solo of [true, false]) {
+      const host = await packagedSceneServer({
+        rawCompletion: true,
+        configure(world) {
+          world.spontaneousEvents = false;
+          if (solo) world.villagers = [];
+        },
+        configureScene(scene) {
+          if (solo) {
+            scene.zoneId = "exterior";
+            scene.area = "outside";
+            scene.activeIds = [];
+            scene.participants = [];
+            scene.sceneAttendance!.occupants = [];
+            scene.accompanying = [];
+          }
+        },
+      });
+      let calls = 0;
+      host.model.chatComplete = async (messages) => {
+        calls++;
+        const chars = messages.reduce((total, row) => total + row.content.length, 0);
+        assert(chars <= (solo ? 5000 : 6500), "ordinary prompt size was " + chars);
+        const content = messages.map((row) => row.content).join("\n");
+        assert(!content.includes('attach choice:"agenda"'));
+        assert(!content.includes('For a lasting change use kind:"room"'));
+        assert(!content.includes("Open resident proposals"));
+        assert(!content.includes("Introduce at most one supporting NPC"));
+        return {
+          content: JSON.stringify({
+            scene: [{ kind: "visible", text: "Loose flour falls from the edge of the bench." }],
+          }),
+          finishReason: "stop",
+        };
+      };
+      try {
+        await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+        const input = solo
+          ? sceneDraftMessage([{ kind: "do", text: "I clean flour off the bench." }])
+          : sceneDraftMessage([
+              { kind: "say", text: '"How is the mill today?"' },
+              { kind: "do", text: "I brush flour off the bench and sit." },
+            ]);
+        const answer = await host.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms/turn",
+          payload: {
+            sessionId: "browser",
+            submissionId: "ordinary-size",
+            mode: "chat",
+            targetId: "",
+            expectedSceneRevision: host.scene().sceneRevision,
+            ...input,
+          },
+        });
+        assert.equal(answer.statusCode, 200, answer.body);
+        assert.equal(calls, 1);
+      } finally {
+        await host.stop();
+      }
     }
   } finally {
     mock.timers.reset();

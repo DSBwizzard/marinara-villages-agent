@@ -58,7 +58,7 @@ const episode = z
     privateInput: z.string().max(4000),
     inputForReplyOnly: z.literal(true).optional(),
     actors: z.array(z.object({ id, incarnation: id, zoneId: id }).strict()).max(32),
-    segments: z.array(z.unknown()).max(24),
+    segments: z.array(z.unknown()).max(25),
     bedroomDisclosures: z
       .array(z.object({ lineId: id, venueId: id, zoneId: id, homeRevision: id.optional() }).strict())
       .min(1)
@@ -138,7 +138,7 @@ const episode = z
                 actorId: id,
                 from: id,
                 zoneId: id,
-                segment: z.number().int().min(0).max(23),
+                segment: z.number().int().min(0).max(24),
                 path: ids.min(2).max(64),
                 area: z.enum(["outside", "public", "shared", "private"]),
                 privateOwnerId: z.string().max(160),

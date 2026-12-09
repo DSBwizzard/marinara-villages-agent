@@ -1,5 +1,6 @@
 import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState } from "../models/world.js";
+import { sceneAppointmentChoices, sceneBookedDiscussions } from "./agenda-overview.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, supportsMutualOffer } from "./continuity-actors.js";
 import { continuityHolderKey, continuityProtectionUnits, continuityViews } from "./continuity.js";
@@ -9,6 +10,7 @@ import { retainNativeFact } from "./native-continuity.js";
 import { contactPosition } from "./venue-contact.js";
 import { villageWorldScope } from "./village-identity.js";
 import { sceneArrangementChoices, decideSceneArrangement } from "./scene-arrangement-offers.js";
+import { meetingStillPending } from "./scene-pending-proposals.js";
 
 function availableOffers(world: VillageState, scene: VenueScene, at: string) {
   if (
@@ -36,14 +38,21 @@ function availableOffers(world: VillageState, scene: VenueScene, at: string) {
       return [];
     const record = world.continuity.records.find((row) => row.id === view.id)!;
     const terms = world.continuity.versions.find((version) => version.id === record.offer!.termsVersionId);
+    const agenda = terms?.agenda;
+    const parties = view.offer.participants;
     if (
       !terms ||
-      terms.agenda ||
+      (agenda &&
+        (agenda.kind !== "offer" ||
+          view.offer.proposer.id !== "player" ||
+          record.offer!.events.some((event) => event.act === "accept") ||
+          !parties.some((party) => party.id === agenda.actorId && party.id !== "player") ||
+          !world.villagers.some((resident) => resident.characterId === agenda.actorId && resident.agenda) ||
+          !meetingStillPending(world, view.id, agenda.time, at))) ||
       terms.text !== view.version.text ||
       record.offer!.events.some((event) => event.act !== "offer" && (event.by === "player" || event.act !== "accept"))
     )
       return [];
-    const parties = view.offer.participants;
     if (
       !supportsMutualOffer(
         world,
@@ -93,17 +102,65 @@ function availableOffers(world: VillageState, scene: VenueScene, at: string) {
     return [
       {
         target,
+        actorId: agenda?.actorId,
         witnesses: parties.map((party) => party.id),
-        choice: { token, terms: terms.text, canWithdraw: view.offer.proposer.id === "player" },
+        choice: {
+          token,
+          terms: terms.text,
+          canWithdraw: !agenda && view.offer.proposer.id === "player",
+          ...(agenda && { canDecide: false }),
+        },
       },
     ];
   });
 }
 
-export function sceneOfferChoices(world: VillageState, scene: VenueScene, at: string) {
-  return [...availableOffers(world, scene, at), ...sceneArrangementChoices(world, scene, at)].map(
-    (offer) => offer.choice,
+export function sceneOfferReference(
+  world: VillageState,
+  scene: VenueScene,
+  at: string,
+  token: string,
+  actorId: string,
+) {
+  const idleScene = { ...scene, operation: undefined };
+  const common = availableOffers(world, idleScene, at).find(
+    (row) => row.choice.token === token && (row.actorId ? row.actorId === actorId : row.witnesses.includes(actorId)),
   );
+  if (common) return { kind: common.actorId ? ("appointment" as const) : ("offer" as const), id: common.target.id };
+  const booked = sceneBookedDiscussions(world, idleScene, new Date(at)).find(
+    (row) => row.token === token && row.actorId === actorId,
+  );
+  if (booked) return { kind: "booking" as const, id: booked.id };
+  const pending = sceneAppointmentChoices(world, idleScene, new Date(at)).find(
+    (row) => row.token === token && row.actorId === actorId,
+  );
+  if (pending) return { kind: "appointment" as const, id: pending.id };
+  const arrangement = sceneArrangementChoices(world, idleScene, at).find(
+    (row) => row.choice.token === token && row.witnesses.includes(actorId),
+  );
+  if (!arrangement) return undefined;
+  const { kind, id, person, venue } = arrangement.offer;
+  return { kind, id, person, venue: venue.id };
+}
+
+export function sceneOfferChoices(world: VillageState, scene: VenueScene, at: string) {
+  return [
+    ...availableOffers(world, scene, at).map(({ actorId, choice, witnesses }) => ({
+      ...choice,
+      actorIds: actorId ? [actorId] : witnesses.filter((id) => id !== "player"),
+    })),
+    ...sceneArrangementChoices(world, scene, at).map(({ choice, witnesses }) => ({
+      ...choice,
+      actorIds: witnesses.filter((id) => id !== "player"),
+    })),
+    ...sceneBookedDiscussions(world, scene, new Date(at)).map(({ token, terms, actorId }) => ({
+      token,
+      terms,
+      actorIds: [actorId],
+      canWithdraw: false,
+      canDecide: false,
+    })),
+  ];
 }
 
 export function decideSceneOffer(
@@ -123,7 +180,7 @@ export function decideSceneOffer(
   )
     return;
   if (decideSceneArrangement(world, scene, token, act, at)) return;
-  const selected = availableOffers(world, scene, at).find((offer) => offer.choice.token === token);
+  const selected = availableOffers(world, scene, at).find((offer) => !offer.actorId && offer.choice.token === token);
   if (!selected || (act !== "accept" && selected.choice.canWithdraw !== (act === "withdraw")))
     throw conflict("That offer changed. Refresh the Scene.", "OFFER_CHANGED");
   retainNativeFact(

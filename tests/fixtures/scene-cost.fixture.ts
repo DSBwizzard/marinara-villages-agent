@@ -300,7 +300,7 @@ function response(id: SceneCostCase, messages: any[]) {
           dialogue(
             actor,
             id === "invitation"
-              ? "You're welcome to visit my Workshop with me now."
+              ? "You're welcome to use my Workshop now."
               : "No, I don't want visitors in my Workshop now.",
           ),
         ],
@@ -316,7 +316,6 @@ function response(id: SceneCostCase, messages: any[]) {
                   decision: {
                     outcome: id === "invitation" ? "invite-now" : "refuse",
                     visitor: "player",
-                    ...(id === "invitation" ? { accompanies: true } : {}),
                   },
                   at: "said",
                   source: ["said"],
@@ -467,7 +466,9 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
               : {
                   sessionId: "browser",
                   submissionId: randomUUID(),
-                  ...sceneChatDraft(message),
+                  ...(id === "physical" || id === "combined"
+                    ? { message, sceneAction: { kind: "room", operation: "change" } }
+                    : sceneChatDraft(message)),
                   mode: "chat",
                   targetId: id === "movement-privacy" ? "bryn" : "",
                   expectedSceneRevision: host.scene().sceneRevision,
@@ -549,7 +550,7 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           if (id === "invitation")
             assert(
               world.venues[0].access!.permissions.some(
-                (row) => row.sceneId === scene.id && row.visitorId === "player" && row.accompaniedBy === actor,
+                (row) => row.sceneId === scene.id && row.visitorId === "player" && !row.accompaniedBy,
               ),
             );
           else assert(!world.venues[0].access!.permissions.some((row) => row.visitorId === "player"));

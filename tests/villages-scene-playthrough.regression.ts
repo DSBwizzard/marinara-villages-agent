@@ -22,6 +22,7 @@ await runCase("scene-playthrough/actor-beat", async () => {
   const host = await packagedSceneServer({
     rawCompletion: true,
     configure(world) {
+      world.spontaneousEvents = false;
       const neighbor = structuredClone(world.villagers[0]);
       neighbor.characterId = "bryn";
       neighbor.incarnation = "bryn:packaged";
@@ -414,7 +415,7 @@ for (const rating of ["sfw", "nsfw"] as const)
             owner: "mara",
             for: ["mara"],
             about: ["player"],
-            relationship: { impact: "meaningful-negative" },
+            relationship: { impact: "small-negative" },
             source: [{ segment: "beat", perceive: { kind: "seen", by: ["mara"] } }],
           },
         ],
@@ -566,12 +567,21 @@ for (const rating of ["sfw", "nsfw"] as const)
       assert(!village().episodes.records.some((episode) => episode.submissionId === attempted.submissionId));
       assert.equal(village().continuity.versions.filter((row) => row.room).length, beforeRoom);
       const diagnostics = await ok(api("GET", "/rooms/browser/changes"));
-      assert.deepEqual(
-        diagnostics.unresolved.map(({ submissionId, status }: any) => [submissionId, status]),
-        [[attempted.submissionId, "held"]],
+      assert(
+        !diagnostics.unresolved.some(
+          ({ submissionId }: { submissionId: string }) => submissionId === attempted.submissionId,
+        ),
       );
-      assert.equal(host.scene().submissions.at(-1)!.acceptance.status, "held");
-      const retry = payload("verified-room", spill);
+      assert.equal(rejectedRoom.json().sceneFailure?.diagnostic.replyIssue, "structured_reply");
+      const retry = {
+        sessionId: "browser",
+        submissionId: "verified-room",
+        mode: "chat" as const,
+        targetId: "",
+        message: spill,
+        expectedSceneRevision: host.scene().sceneRevision,
+        sceneAction: { kind: "room" as const, operation: "change" as const },
+      };
       const cached = await operation(attempted.submissionId);
       assert.equal(cached.input.message, spill);
       const witnessedSpill = "The bucket tips and water pools by the door.";

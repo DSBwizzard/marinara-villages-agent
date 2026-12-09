@@ -201,6 +201,14 @@
     },
     {
       "method": "get",
+      "path": "/rooms/:id/planning"
+    },
+    {
+      "method": "get",
+      "path": "/rooms/:id/room-actions"
+    },
+    {
+      "method": "get",
       "path": "/rooms/:id/offers"
     },
     {

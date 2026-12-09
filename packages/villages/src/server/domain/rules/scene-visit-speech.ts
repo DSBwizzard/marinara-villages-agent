@@ -11,7 +11,8 @@ import type { readNarrationReply } from "./narration-contract.js";
 import { asRecord } from "./coerce.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { zoneClosed } from "./venue-zones.js";
-import { evaluateZoneAccess, withinVisitorHours } from "./venue-access.js";
+import { evaluateZoneAccess, mayInvite, withinVisitorHours } from "./venue-access.js";
+import type { SceneAccessDestination } from "../../../shared/contracts/village.js";
 import { badGateway } from "./errors.js";
 import type { VillageVenue } from "../models/world.js";
 
@@ -34,6 +35,65 @@ export function canOfferPlayerVisit(venue: VillageVenue, zoneId: string) {
       (ban) => ban.active && ban.visitorId === "player" && (ban.zoneId === null || ban.zoneId === zoneId),
     )
   );
+}
+
+export function sceneAccessDestinations(
+  state: Pick<VillageState, "venues" | "narrative"> & { worldPlaces?: VillageState["worldPlaces"] },
+  scene: VenueScene,
+  actorId: string,
+  at: Date,
+): SceneAccessDestination[] {
+  if (
+    scene.status !== "active" ||
+    !scene.activeIds.includes(actorId) ||
+    contactPosition(scene, actorId) !== scene.zoneId
+  )
+    return [];
+  const known = Object.values(state.worldPlaces?.places ?? {})
+    .filter((row) => !row.disabled && row.knownBy.includes("player"))
+    .map((row) => row.location);
+  return [...state.venues, ...known]
+    .filter((venue, index, all) => all.findIndex(({ id }) => id === venue.id) === index)
+    .flatMap((venue) =>
+      (venue.zones ?? []).flatMap((zone) => {
+        if (
+          !zone.seen ||
+          !zone.access ||
+          zone.access.accompanied ||
+          !mayInvite(venue, zone, actorId) ||
+          !canOfferPlayerVisit(venue, zone.id)
+        )
+          return [];
+        const access = evaluateZoneAccess(venue, zone, "player", {
+          at,
+          environment: state.narrative,
+          ...(venue.id === scene.placeId && { sceneId: scene.id }),
+        });
+        if (access.allowed || !["permission-required", "refused", "outside-hours"].includes(access.reason)) return [];
+        // Access by invitation still follows normal visitor hours. An always-public room needs no grant.
+        if (access.reason === "outside-hours" && zone.access.mode === "public") return [];
+        const standing = venue.access?.permissions.some(
+          (grant) =>
+            !grant.revoked &&
+            grant.visitorId === "player" &&
+            grant.zoneId === zone.id &&
+            grant.duration === "standing" &&
+            (venue.zones ?? []).some(
+              (candidate) => candidate.id === zone.id && mayInvite(venue, candidate, grant.issuerId),
+            ),
+        );
+        return standing
+          ? []
+          : [
+              {
+                venueId: venue.id,
+                zoneId: zone.id,
+                label: venue.name + " / " + zone.name,
+                durations: ["visit", "standing"] as SceneAccessDestination["durations"],
+              },
+            ];
+      }),
+    );
 }
 
 /** A new escorted invitation covers its Room; other declined Rooms on the way still apply. */
@@ -81,7 +141,7 @@ export function usableSceneVisit(
       row.id === travel.grantId &&
       row.zoneId === travel.zoneId &&
       row.visitorId === "player" &&
-      row.duration === "visit" &&
+      (row.duration === "visit" || row.duration === "standing") &&
       !row.revoked &&
       row.sceneId === null,
   );

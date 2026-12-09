@@ -641,6 +641,25 @@ type RoomParticipant = {
   /** What they were doing at that hour, in this village's terms, or `""`. */
   doing: string;
 };
+export type SceneAction =
+  | { kind: "availability"; actorId: string; date: string }
+  | { kind: "offer"; actorId: string; token?: string }
+  | { kind: "room"; operation: "change" | "repair"; target?: string }
+  | { kind: "approach" };
+
+export type SceneMoveWith = { actorId: string; zoneId: string };
+export type SceneAccessRequest = {
+  actorId: string;
+  venueId: string;
+  zoneId: string;
+  duration: "visit" | "standing";
+};
+export type SceneAccessDestination = {
+  venueId: string;
+  zoneId: string;
+  label: string;
+  durations: SceneAccessRequest["duration"][];
+};
 export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailureMetadata & {
   freshReply?: true;
   acceptance?: "pending" | "held" | "applied" | "abandoned";
@@ -653,6 +672,10 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
   /** Player input from an exact, published turn whose operation has since changed. */
   submittedMessage?: string;
   submittedRememberFor?: string;
+  submittedPlan?: import("./agenda.js").ScenePlan;
+  submittedMoveWith?: SceneMoveWith;
+  submittedAccessRequest?: SceneAccessRequest;
+  submittedSceneAction?: SceneAction;
   submittedSayLength?: number;
   submittedComposition?: ScenePartEnd[];
   id: string;
@@ -671,6 +694,10 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
     mode?: string;
     targetId?: string;
     rememberFor?: string;
+    plan?: import("./agenda.js").ScenePlan;
+    moveWithZoneId?: string;
+    accessRequest?: SceneAccessRequest;
+    sceneAction?: SceneAction;
     sayLength?: number;
     composition?: ScenePartEnd[];
     contact?: { kind?: string; boundaryZoneId?: string };
@@ -709,6 +736,9 @@ export type SceneView = {
   /** Latest player-visible arrival; earlier dialogue remains in History. */
   zoneArrivalId?: string;
   trespassReactionId?: string;
+  moveWithDestinations?: { actorId: string; zoneIds: string[] }[];
+  planningResidentIds?: string[];
+  accessDestinations?: { actorId: string; destinations: SceneAccessDestination[] }[];
   movementCompanions?: { id: string; name: string; zoneId: string; trespass?: true }[];
   outingVenues?: {
     id: string;

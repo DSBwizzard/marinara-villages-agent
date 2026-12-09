@@ -187,6 +187,7 @@ export function compactSceneExchange(
   episode: AcceptedEpisode,
   currentIncarnation: (id: string) => string | undefined,
   roomResults: ReadonlySet<string>,
+  compactAudience?: readonly string[],
 ) {
   const visible: Record<string, ContinuityEvidence> = {};
   const citation = (ref: string) => {
@@ -291,6 +292,14 @@ export function compactSceneExchange(
       shared: shared ? { actors: words.map((row) => row!.actor), ref: first.ref, act: first.evidence.act } : undefined,
       audiences,
       projections,
+      ordinaryDelivery:
+        !!line &&
+        !line.narratorOnly &&
+        !line.contactHidden &&
+        !line.soundOnly &&
+        (!line.delivery || line.delivery === "ordinary") &&
+        line.presentation !== "aside" &&
+        !line.targetId,
     };
   });
   const sharedLines = segmentsWithAudience.flatMap((row) => (row.shared ? [row.shared] : []));
@@ -301,6 +310,47 @@ export function compactSceneExchange(
       : undefined;
   // The same submitted span can have several witnesses. Each keeps their own citation and channel.
   const inputs = Map.groupBy(groundedInput, ({ id, channel, text }) => JSON.stringify([id, channel, text]));
+  const sharedByAll = (ids: readonly string[]) =>
+    compactAudience && ids.length === compactAudience.length && ids.every((id) => compactAudience.includes(id));
+  if (
+    transcript &&
+    compactAudience?.length &&
+    !former.size &&
+    !letters?.length &&
+    [...inputs.values()].every((rows) => rows[0].channel === "words" && sharedByAll(rows.map(({ for: who }) => who))) &&
+    segmentsWithAudience.every(
+      ({ segment, audiences, projections, ordinaryDelivery, shared }) =>
+        ordinaryDelivery &&
+        !shared?.act &&
+        !segment.speakerId.startsWith("npc:") &&
+        Object.hasOwn(segment, "text") &&
+        !Object.hasOwn(segment, "gmOnlyText") &&
+        !Object.hasOwn(segment, "witnessedRoomResult") &&
+        !Object.hasOwn(segment, "zoneCrossing") &&
+        !projections.length &&
+        sharedByAll(audiences.map(([id]) => id)) &&
+        audiences.every(
+          ([, perception]) => perception.channel === (segment.kind === "narration" ? "sight" : "words"),
+        ) &&
+        (segment.kind === "narration" || segment.kind === "dialogue"),
+    )
+  ) {
+    return {
+      exchange: {
+        pastExchange: "e" + exchangeNumber,
+        inputWithheld: true,
+        groundedInput: [...inputs.values()].map(([row]) => ({ kind: "speech", who: "player", text: row.text })),
+        historyLines: segmentsWithAudience.map(({ segment, shared }) => ({
+          kind: segment.kind === "narration" ? "visible" : "speech",
+          who: segment.kind === "narration" ? segment.performedBy : segment.speakerId,
+          text: "text" in segment ? segment.text : "",
+          ...(shared && { witnessedWords: { ref: shared.ref } }),
+        })),
+      },
+      sources: visible,
+      audience: [...compactAudience],
+    };
+  }
   const exchange = {
     pastExchange: "e" + exchangeNumber,
     inputWithheld: true,
@@ -326,11 +376,12 @@ export function compactSceneExchange(
         }
       : {}),
     historyLines: segmentsWithAudience.map(
-      ({ segment: { speakerId, kind, ...text }, shared, audiences, projections }) => {
+      ({ segment: { speakerId, kind, performedBy, ...text }, shared, audiences, projections }) => {
         return {
           pastSpeaker: speakerId,
-          pastKind: kind,
+          kind: kind === "dialogue" ? "speech" : kind === "narration" ? "visible" : kind,
           ...text,
+          ...(performedBy ? { who: performedBy } : {}),
           ...(shared
             ? {
                 witnessedWords: {

@@ -66,15 +66,25 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
       scene.privateOwnerId = move.privateOwnerId;
       scene.privateAccessOwnerId = "";
       scene.recap = "";
+      const companions = moves
+        .filter(
+          (other) =>
+            other.actorId !== "player" &&
+            other.from === move.from &&
+            other.zoneId === move.zoneId &&
+            other.segment === move.segment,
+        )
+        .map(({ actorId }) => actorId);
       scene.navigationReceipts ??= [];
       scene.navigationReceipts.push({
         id: move.id,
         originZoneId: move.from,
         destinationZoneId: move.zoneId,
         at: episode.acceptedAt,
+        ...(companions.length ? { companions } : {}),
       });
       const zone = findLocation(scene.continuity?.facts, scene.placeId)?.zones?.find((zone) => zone.id === move.zoneId);
-      if (zone) zone.seen = true;
+      if (zone && !zone.seen) zone.seen = true;
     } else {
       scene.actorTrespasses = (scene.actorTrespasses ?? []).filter((row) => row.actorId !== move.actorId);
       if (move.trespass)

@@ -30,6 +30,9 @@ export function sceneErrorCause(original: string): string {
 /** Returns only fixed strings safe to include in a shareable report. */
 export function sceneErrorCategory(message: string): string | undefined {
   const rules: [RegExp, string][] = [
+    [/^Move wasn’t confirmed\./u, "Move wasn’t confirmed."],
+    [/^Appointment wasn’t confirmed\./u, "Appointment wasn’t confirmed."],
+    [/^Access wasn’t confirmed\./u, "Access wasn’t confirmed."],
     [/^A line can be at most 4000 characters\.$/u, "A line can be at most 4000 characters."],
     [/^This (?:Venue )?zone is closed for Renovation\./iu, "The destination Zone is closed for renovation."],
     [/^There is no permitted connection route to that space;/u, "There is no permitted route to the destination Zone."],

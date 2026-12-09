@@ -9,8 +9,23 @@ import { continuityViews } from "../packages/villages/src/server/domain/rules/co
 for (const fault of ["before-world", "after-world", "before-scene", "after-scene"])
   await runCase("native-exchange/" + fault, async () => {
     const host = await packagedSceneServer({
-      configure(world) {
-        world.venues[0].access!.managerIds = ["mara"];
+      rawCompletion: true,
+      configure(world, at) {
+        const access = world.venues[0].access!;
+        access.managerIds = ["mara"];
+        access.permissions.push({
+          id: "existing-standing",
+          zoneId: "common",
+          visitorId: "player",
+          issuerId: "mara",
+          duration: "standing",
+          sceneId: null,
+          accompaniedBy: null,
+          outsideHours: false,
+          revoked: false,
+          issuedAt: at,
+          sourceLineIds: [],
+        });
       },
     });
     let calls = 0,
@@ -23,35 +38,23 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
       return {
         finishReason: "stop",
         content: JSON.stringify({
-          segments: [
+          scene: [
             {
-              id: "said",
-              kind: "dialogue",
-              speakerId: "mara",
-              text: "You have standing permission to visit the Common room.",
-              requires: ["grant"],
+              kind: "speech",
+              who: "mara",
+              text: "I'm withdrawing your permission to visit the Common room.",
+              choice: "withdraw access",
             },
-            { id: "tea", kind: "dialogue", speakerId: "mara", text: "I prefer ginger tea.", requires: ["note"] },
-          ],
-          commands: [
             {
-              id: "grant",
-              type: "access.decide",
-              by: "mara",
-              venue: "mill",
-              zone: "common",
-              decision: { outcome: "standing", visitor: "player" },
-              at: "said",
-              source: ["said"],
-            },
-          ],
-          keep: [
-            {
-              id: "note",
-              for: ["mara", "player"],
-              class: "information",
+              kind: "speech",
+              who: "mara",
               text: "I prefer ginger tea.",
-              source: ["tea"],
+              keep: {
+                id: "note",
+                for: ["mara", "player"],
+                class: "information",
+                text: "I prefer ginger tea.",
+              },
             },
           ],
         }),
@@ -102,9 +105,9 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
         ),
       ).length;
       assert.equal(
-        pendingWorld.venues[0].access!.permissions.length,
+        pendingWorld.venues[0].access!.permissions.filter((permission) => permission.revoked).length,
         noteCount,
-        "native permission and common meaning publish together despite lost acknowledgement",
+        "the permission withdrawal and common meaning publish together despite lost acknowledgement",
       );
       if (first.statusCode !== 200)
         assert.equal(
@@ -130,7 +133,9 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
       );
       assert.equal(world.episodes.records.filter((episode) => episode.sceneId === "browser").length, 1);
       assert.equal(
-        world.venues[0].access!.permissions.filter((permission) => permission.visitorId === "player").length,
+        world.venues[0].access!.permissions.filter(
+          (permission) => permission.visitorId === "player" && permission.revoked,
+        ).length,
         1,
       );
       for (const id of ["mara", "player"])

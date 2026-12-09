@@ -13,7 +13,8 @@ export type SceneAction =
   | "older"
   | "newer"
   | "close"
-  | "move";
+  | "move"
+  | "access";
 
 export function SceneActionIcon({ name }: { name: SceneAction }) {
   if (name === "venue" || name === "mailbox" || name === "settings")
@@ -49,6 +50,8 @@ export function SceneActionIcon({ name }: { name: SceneAction }) {
           <path d="M5 21V3m0 1c5-4 9 4 14 0v10c-5 4-9-4-14 0" />
           <path d="m10 9 2 2 4-4" />
         </>
+      ) : name === "access" ? (
+        <path d="M15 14a5 5 0 1 0-5-5L3 16v5h5v-3h3v-3l1-1h3Zm2-5h.01" />
       ) : name === "move" ? (
         <>
           <ellipse cx="8" cy="6" rx="2.5" ry="4" transform="rotate(-20 8 6)" />
