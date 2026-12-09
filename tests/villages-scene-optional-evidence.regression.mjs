@@ -29,13 +29,14 @@ const note = (keep) => ({ keep });
 const fact = { class: "experience", for: ["mara"] };
 const perspective = { owner: "mara", for: ["mara"], class: "perspective", current: true, about: ["player"] };
 
-async function exchange(lines, check, follow, options = {}, plan) {
+async function exchange(lines, check, follow, options = {}, plan, askAvailability = false) {
   const h = await packagedSceneServer({ ...options, rawCompletion: true });
   try {
     const api = (method, path, payload) => h.app.inject({ method, url: "/api/villages" + path, payload });
     assert.equal((await api("GET", "/rooms/active")).statusCode, 200);
     const world = () => fixtureVillageState(h.records.get("villages-village").data, h.records);
     const before = new Set(world().continuity.versions.map((v) => v.id));
+    const date = askAvailability ? (await api("GET", "/rooms/browser/planning?actorId=mara")).json().today : undefined;
     let calls = 0,
       prompt = "";
     h.model.chatComplete = async (messages) => {
@@ -51,7 +52,13 @@ async function exchange(lines, check, follow, options = {}, plan) {
     };
     const turn = (id, text) =>
       api("POST", "/rooms/turn", {
-        ...sceneDraftMessage([{ kind: "say", text }]),
+        ...(id === "first" && askAvailability
+          ? {
+              message: "When are you free?",
+              targetId: "mara",
+              sceneAction: { kind: "availability", actorId: "mara", date },
+            }
+          : sceneDraftMessage([{ kind: "say", text }])),
         mode: "chat",
         sessionId: "browser",
         submissionId: id,
@@ -61,7 +68,7 @@ async function exchange(lines, check, follow, options = {}, plan) {
     const first = await turn("first", '"Hello." ' + secret + ' "The blue kettle is mine."');
     assert.equal(first.statusCode, 200, first.body);
     assert.equal(calls, 1);
-    assert.ok(prompt.includes(secret));
+    if (!askAvailability) assert.ok(prompt.includes(secret));
     const current = world();
     const episode = current.episodes.records.find((e) => e.submissionId === "first");
     assert.ok(episode);
@@ -710,12 +717,6 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
             ...(selected.slot ? selected : { free: true }),
             line: "The kettle is blue.",
           }),
-          ...(selected.slot
-            ? [
-                says("mara", "Bring the blue mug."),
-                note({ class: "experience", for: ["player"], source: [{ segment: 2 }] }),
-              ]
-            : []),
         ];
       },
       async ({ versions, episode, session, api, readWorld }) => {
@@ -734,11 +735,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         const notices = changes.find((change) => change.submissionId === "first").notices;
         assert.deepEqual(
           notices.map((notice) => notice.text),
-          selected.slot ? ["Memory saved"] : [],
-        );
-        assert.equal(
-          notebook.entries.some((entry) => entry.text.includes("Bring the blue mug.")),
-          !!selected.slot,
+          [],
         );
         const slot = version.agenda.time;
         if (version.agenda.available) {
@@ -781,7 +778,6 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
           assert.equal((await api("GET", "/memories/" + version.rootId + "/evidence")).statusCode, 404);
           const notebook = (await api("GET", "/memories")).json();
           assert.ok(!notebook.entries.some((entry) => entry.id === version.rootId));
-          assert.ok(notebook.entries.some((entry) => entry.text.includes("Bring the blue mug.")));
           assert.equal((await api("GET", "/memories/inspect/" + version.rootId)).json().entry.text, correction);
           const revised = (await api("GET", "/agendas?characterId=mara")).json();
           assert.ok(!revised.days.flatMap((day) => day.blocks).some((block) => block.source === "told"));
@@ -795,13 +791,15 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
           const speech = recalled.segments
             .filter((segment) => segment.channel === "words")
             .map((segment) => segment.text);
-          assert.ok(speech.includes("The kettle is blue.") && speech.includes("Bring the blue mug."));
+          assert.ok(speech.includes("The kettle is blue."));
         }
       },
       (prompt) => {
-        if (selected.slot) assert.ok(prompt.includes("Bring the blue mug."));
-        else assert.ok(prompt.includes('"kind":"told"'));
+        if (!selected.slot) assert.ok(prompt.includes('"kind":"told"'));
       },
+      {},
+      undefined,
+      true,
     );
   }
 });

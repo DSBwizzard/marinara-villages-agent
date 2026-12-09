@@ -292,8 +292,10 @@ await runCase("narration-writing/empty-cast-npc", async () => {
       raw.keep[0].source[0].segment = "greeting";
     }
     f.respondWith(raw);
+    const approached = zoneEventScene(f.scene, f.venue);
+    approached.contactGeneration!.sceneAction = { kind: "approach" };
     const publication = await f.writing.generate(
-      f.scene,
+      approached,
       positions ? '"Hello, is anyone here?"' : '"Please remember that I like bread."',
       "chat",
     );
@@ -445,49 +447,41 @@ await runCase("narration-writing/wait-for-absent-villager", async () => {
   absent.nextOperation("meet-baker");
   const approach = "I step up to the baker.";
   const cake = "Can you make a wedding cake?";
-  const together = approach + "\n\n" + JSON.stringify(cake);
+  const approaching = zoneEventScene(absent.scene, absent.venue);
+  approaching.contactGeneration!.sceneAction = { kind: "approach" };
   absent.respondWith(
     writer({
-      who: { name: "Nola", label: "Baker", characterization: "She bakes bread.", firstContact: { input: "the baker" } },
+      who: { name: "Nola", label: "Baker", characterization: "She bakes bread." },
       parts: [{ visible: "The baker wipes flour from her hands." }],
     }),
   );
-  const first = await absent.writing.generate(
+  const first = await absent.writing.generate(approaching, approach, "chat");
+  assert(!JSON.stringify(absent.messages()).includes(cake));
+  assert(absent.messages().some((row) => row.content.includes("Introduce at most one supporting NPC")));
+  const meeting = acceptNarration(absent.state, first, "meet-baker", first.readset.capturedAt);
+  assert(!meeting.held, JSON.stringify(meeting.rejected));
+  const ep = readAcceptedEpisode(meeting.episode, absent.state.seed);
+  const baker = ep.commandReceipts.find((r) => r.admission)!.targetId;
+  assert.deepEqual(
+    actorEpisodeView(ep, absent.state.continuity, continuityActor(absent.state, baker), absent.state.episodes)!.input,
+    [],
+  );
+  applyAcceptedSceneDelta(absent.scene, ep);
+  absent.nextOperation("baker-answer");
+  const speech = JSON.stringify(cake);
+  const next = await absent.writing.prepareVenueTurnMessages(
     absent.scene,
-    together,
+    speech,
     "chat",
     undefined,
     undefined,
     undefined,
     false,
     undefined,
-    [
-      { kind: "do", end: approach.length },
-      { kind: "say", end: together.length },
-    ],
+    [{ kind: "say", end: speech.length }],
   );
-  assert(!JSON.stringify(absent.messages()).includes(cake));
-  assert(absent.messages().at(-1).content.includes("Establish contact on this Send"));
-  const meeting = acceptNarration(absent.state, first, "meet-baker", first.readset.capturedAt);
-  assert(!meeting.held, JSON.stringify(meeting.rejected));
-  const ep = readAcceptedEpisode(meeting.episode, absent.state.seed);
-  const baker = ep.commandReceipts.find((r) => r.admission)!.targetId;
-  assert.deepEqual(
-    actorEpisodeView(
-      ep,
-      absent.state.continuity,
-      continuityActor(absent.state, baker),
-      absent.state.episodes,
-    )!.input.map((p) => p.text),
-    [cake],
-  );
-  applyAcceptedSceneDelta(absent.scene, ep);
-  absent.nextOperation("baker-answer");
-  const next = await absent.writing.prepareVenueTurnMessages(absent.scene, "", "chat");
-  assert(
-    next.fitted.messages.some((m) => m.content.includes(cake)),
-    "The established baker's first-contact hearing is available for the next answer.",
-  );
+  assert(next.readset.source.actors.some(({ id }) => id === baker));
+  assert(next.fitted.messages.some((row) => row.content.includes(cake)));
 });
 
 await runCase("narration-writing/new-encounter", async () => {
@@ -498,7 +492,10 @@ await runCase("narration-writing/new-encounter", async () => {
     f.nextOperation(id);
     f.respondWith(content);
     const before = f.calls.purchases;
-    const publication = await f.writing.generate(f.scene, input, "chat", undefined, undefined, undefined, true);
+    const admitted = zoneEventScene(f.scene, f.venue);
+    if (["not-new", "new-invented", "false-return", "new-existing", "returning", "old-return"].includes(id))
+      admitted.contactGeneration!.sceneAction = { kind: "approach" };
+    const publication = await f.writing.generate(admitted, input, "chat", undefined, undefined, undefined, true);
     assert.equal(f.calls.purchases, before + 1);
     if (legacy) for (const candidate of publication.readset.npcCandidates) delete candidate.met;
     return {
@@ -526,7 +523,7 @@ await runCase("narration-writing/new-encounter", async () => {
   const newWithMaraPresent = await turn("mara-present", request, writer(visible("Shoppers mill about.")));
   assert(newWithMaraPresent.publication.readset.source.scene.contactGeneration?.actorIds?.includes(f.id));
   assert(newWithMaraPresent.prompt.includes(request));
-  assert(newWithMaraPresent.prompt.includes('who:{"name":'));
+  assert(!newWithMaraPresent.prompt.includes('who:{"name":'));
 
   f.scene.activeIds = [];
   f.scene.participants = [];

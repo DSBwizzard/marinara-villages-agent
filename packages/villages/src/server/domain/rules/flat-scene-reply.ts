@@ -129,9 +129,11 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
           return null;
       }
       if (who && typeof who === "object") {
-        if (action?.kind !== "approach" || !object(who) || typeof who.name !== "string") return null;
-        if (introducedCharacter !== undefined && introducedCharacter !== who.name) return null;
-        introducedCharacter = who.name;
+        if (action?.kind !== "approach" || !object(who)) return null;
+        const identity = typeof who.existingId === "string" ? who.existingId : who.name;
+        if (typeof identity !== "string" || (introducedCharacter !== undefined && introducedCharacter !== identity))
+          return null;
+        introducedCharacter = identity;
       }
     }
     const focused = readset.focusedDecision;

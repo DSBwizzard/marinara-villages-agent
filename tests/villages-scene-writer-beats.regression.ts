@@ -32,6 +32,7 @@ async function send(
   expectedStatus: "published" | "held" | "partial" = "published",
   memories?: object[],
   frame?: (scene: string) => string,
+  approach = false,
 ) {
   let calls = 0;
   let prompt = "";
@@ -55,7 +56,7 @@ async function send(
       sessionId: "browser",
       submissionId,
       expectedSceneRevision: host.scene().sceneRevision,
-      ...sceneChatDraft(input),
+      ...(approach ? { message: input, targetId: "", sceneAction: { kind: "approach" } } : sceneChatDraft(input)),
     },
   });
   assert.equal(calls, 1, res.body);
@@ -407,13 +408,20 @@ try {
     "held",
   );
   const together = "Together they lift the parcel onto the bench.";
-  const joint = await send('"Can I help?"', [
-    {
-      who: { name: "Pat", label: "parcel carrier", characterization: "A parcel carrier." },
-      parts: [{ words: "One end each." }],
-    },
-    { parts: [{ actors: ["player", "Pat"], visible: together }] },
-  ]);
+  const joint = await send(
+    "I approach the parcel carrier and offer a hand.",
+    [
+      {
+        who: { name: "Pat", label: "parcel carrier", characterization: "A parcel carrier." },
+        parts: [{ words: "One end each." }],
+      },
+      { parts: [{ actors: ["player", "Pat"], visible: together }] },
+    ],
+    "published",
+    undefined,
+    undefined,
+    true,
+  );
   const settled = await world();
   const pat = Object.values(settled.worldPlaces.npcs).find((n) => n.name === "Pat")!;
   assert(

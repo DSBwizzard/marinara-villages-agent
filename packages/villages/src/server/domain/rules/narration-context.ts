@@ -408,6 +408,45 @@ export function narrationContinuityContext(
         pruningPriority: 1,
       },
     });
+  const perspective =
+    focusedActorId &&
+    views
+      .filter(
+        (view) =>
+          view.holder.kind === "actor" &&
+          view.holder.id === focusedActorId &&
+          view.owner?.id === view.holder.id &&
+          view.owner.incarnation === view.holder.incarnation &&
+          view.current &&
+          !view.version.closed &&
+          view.version.class === "perspective" &&
+          (view.version.facet === "boundary" || view.version.perceptionChanged) &&
+          view.version.about.some(
+            ({ id, incarnation }) =>
+              id === "player" && incarnation === actors.find((actor) => actor.id === "player")?.incarnation,
+          ),
+      )
+      .sort(
+        (left, right) =>
+          Number(right.version.facet === "boundary") - Number(left.version.facet === "boundary") ||
+          right.version.at.localeCompare(left.version.at) ||
+          left.id.localeCompare(right.id),
+      )[0];
+  if (perspective)
+    parts.push({
+      ...emptyPart(),
+      provenance: {
+        [continuityHolderKey(perspective.holder)]: [
+          continuitySourceUnit(continuityKnowledge(perspective, state.seed, episodeId)),
+        ],
+      },
+      block: {
+        text:
+          "Private perspective for the addressed resident. Use it as guidance. The resident decides whether to disclose it. " +
+          JSON.stringify(perspective.version.text),
+        evidenceId: "focused-perspective",
+      },
+    });
   // Raw witness views are larger than the rendered transcript. Fit the model-facing
   // transcript below, with a separate ceiling on raw projection work.
   const transcriptBudget = 6_144;

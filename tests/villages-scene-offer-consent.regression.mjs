@@ -20,7 +20,9 @@ try {
     script = reply;
     const before = calls;
     const result = await api("POST", "/rooms/turn", {
-      ...sceneDraftMessage([{ kind: "say", text }]),
+      ...(retry?.sceneAction
+        ? { message: text, targetId: retry.sceneAction.actorId }
+        : sceneDraftMessage([{ kind: "say", text }])),
       mode: "chat",
       sessionId: "browser",
       submissionId: id,
@@ -28,7 +30,11 @@ try {
       ...retry,
     });
     assert.equal(calls, before + 1, id);
-    assert.equal(result.statusCode, expectedStatus, result.body);
+    assert.equal(
+      result.statusCode,
+      expectedStatus,
+      result.body + " " + JSON.stringify(host.scene().submissions.at(-1)?.acceptance),
+    );
     return world().episodes.records.find((e) => e.submissionId === id);
   };
   assert.equal((await api("GET", "/rooms/active")).statusCode, 200);
@@ -45,14 +51,24 @@ try {
     }),
   );
   const root = () => world().continuity.records.find((row) => row.offer);
-  await turn("defer-key", '"Can I ask you later?"', (prompt) => {
-    assert(prompt.includes('"offer","already signed"'));
-    assert(prompt.includes('["withdraw","question","defer"]'));
-    assert(!prompt.includes("choose its fitted offer ID"));
-    return JSON.stringify({
-      beats: [{ who: "mara", parts: [{ words: "You can ask me again then.", choice: "proposal 1 defer" }] }],
-    });
-  });
+  const offered = await api("GET", "/rooms/browser/offers");
+  assert.equal(offered.statusCode, 200, offered.body);
+  const [offeredKey] = offered.json().offers;
+  assert.equal(offeredKey?.terms, terms);
+  await turn(
+    "defer-key",
+    "Can I ask you later?",
+    (prompt) => {
+      assert(prompt.includes('"offer","already signed"'));
+      assert(prompt.includes('["withdraw","question","defer"]'));
+      assert(!prompt.includes("choose its fitted offer ID"));
+      return JSON.stringify({
+        beats: [{ who: "mara", parts: [{ words: "You can ask me again then.", choice: "proposal 1 defer" }] }],
+      });
+    },
+    200,
+    { sceneAction: { kind: "offer", actorId: "mara", token: offeredKey.token } },
+  );
   assert.equal(world().continuity.versions.find((v) => v.id === root().offer.termsVersionId).text, terms);
   const rejected = await turn(
     "reply",
@@ -116,10 +132,12 @@ try {
   assert.equal(before.terms, scarf);
   await turn(
     "withdraw-scarf",
-    '"Is it still available?"',
+    "Is it still available?",
     JSON.stringify({
       beats: [{ who: "mara", parts: [{ words: "I need it myself today.", choice: "proposal 1 withdraw" }] }],
     }),
+    200,
+    { sceneAction: { kind: "offer", actorId: "mara", token: before.token } },
   );
   assert.deepEqual((await api("GET", "/rooms/browser/offers")).json().offers, []);
   assert.equal((await api("POST", "/rooms/browser/offers", { token: before.token, act: "accept" })).statusCode, 409);
