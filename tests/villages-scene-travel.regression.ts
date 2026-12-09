@@ -248,7 +248,7 @@ for (const scenario of [
         assert.deepEqual(
           submission,
           calls === 1
-            ? [{ kind: "spoken", text: invitation, source: { spoken: 1 } }]
+            ? [{ kind: "speech", text: invitation, source: { spoken: 1 } }]
             : [{ kind: "private", text: calls === 2 ? afterMoveInput : waitInKitchen }],
         );
         const segments =

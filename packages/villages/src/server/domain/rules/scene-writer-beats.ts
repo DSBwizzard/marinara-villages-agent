@@ -126,6 +126,29 @@ function readWriterFrames(content: string): Fields | null {
   return null;
 }
 
+/** The only extra frame an ordinary writer may emit is a separate optional Memory list. */
+function readOrdinaryFrames(content: string): Fields | null {
+  let depth = 0;
+  for (const token of content.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\]]/gu)) {
+    if (token[0] === "{" || token[0] === "[") depth++;
+    else if (token[0] === "}" || token[0] === "]") depth--;
+    else continue;
+    if (depth !== 0) continue;
+    const end = token.index + 1;
+    const scene = parseSceneObject(content.slice(0, end));
+    const notes = parseSceneObject(content.slice(end));
+    return scene &&
+      only(scene, ["scene"]) &&
+      Array.isArray(scene.scene) &&
+      notes &&
+      only(notes, ["memories"]) &&
+      Array.isArray(notes.memories)
+      ? { ...scene, memories: notes.memories }
+      : null;
+  }
+  return null;
+}
+
 export const sceneWriterRules =
   "Return one JSON object with scene, one ordered list. Each entry has kind and text. Use speech for words, visible for action or surroundings, and impression for private narration. " +
   "Name speakers and performers with who. Leave who out for surroundings. Use only what can be seen or heard from the current side. Write naturally in any length or order. Player Do is an attempt. " +
@@ -136,6 +159,7 @@ export const SCENE_PERSONAL_NOTE =
 
 export const SCENE_WRITER_FORMAT =
   'Scene format:\n{"scene":[{"kind":"visible","text":"The rain lets up."}]}\n' +
+  'With a present speaker: {"scene":[{"kind":"speech","who":"<speaker ID>","text":"Tea?"},{"kind":"visible","text":"A cup rattles on its saucer."}]}\n' +
   'For directed speech use to:"listener ID" or whisper:"recipient ID".';
 
 export function writerObjectText(content: string): string {
@@ -158,12 +182,13 @@ export function* sceneWriterParts(
   positionAtBeat: (id: string) => string,
   recordScenery: (explicitView: boolean) => void,
   joinAtPart: (id: string, profile: Fields | undefined, channel: string) => boolean,
+  onlyAudibleSpeaker: () => string | undefined,
 ): Generator<string[], boolean | "unknown_speaker"> {
   const flatReply = readset.writerBeats === 5;
   const ordered = flatReply || readset.writerBeats === 4;
   const reply = ordered
     ? modelJsonWithinBounds(content)
-      ? parseSceneObject(content)
+      ? (parseSceneObject(content) ?? (readset.readableOrdinaryReply ? readOrdinaryFrames(content) : null))
       : null
     : readWriterFrames(content);
   if (!reply) return false;
@@ -220,7 +245,9 @@ export function* sceneWriterParts(
         "who",
         "parts",
         "to",
-        ...(ordered ? ["cross"] : ["keep", ...(readset.localNpcBeats ? ["arrival"] : [])]),
+        ...(ordered
+          ? ["cross", ...(flatReply && readset.readableOrdinaryReply ? ["inferSpeaker"] : [])]
+          : ["keep", ...(readset.localNpcBeats ? ["arrival"] : [])]),
       ]) ||
       !Array.isArray(beat.parts) ||
       !beat.parts.length
@@ -361,7 +388,9 @@ export function* sceneWriterParts(
         /^cross ([1-9]\d*)$/u.exec(part.choice);
       const crossing =
         firstPart && route ? route : crossingIndex ? readset.sceneCrossings?.[Number(crossingIndex[1]) - 1] : undefined;
-      const who = actorId(name === undefined ? crossing?.actorId : name);
+      const inferred = beat.inferSpeaker === true ? onlyAudibleSpeaker() : undefined;
+      if (beat.inferSpeaker === true && !inferred) return "unknown_speaker";
+      const who = actorId(name === undefined ? (crossing?.actorId ?? inferred) : name);
       if (name !== undefined && (!who || !identifier(who))) return "unknown_speaker";
       if (++count > MAX_NARRATION_SEGMENTS || !object(part)) return false;
       if (ordered && part.choice === "npc.admit") return false;

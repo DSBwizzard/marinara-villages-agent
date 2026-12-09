@@ -75,11 +75,11 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       if (calls === 1 && !invited) {
         assert.deepEqual(
           submission.map((part: { kind: string }) => part.kind),
-          ["private", "spoken", "private"],
+          ["private", "speech", "private"],
         );
-        assert.deepEqual(submission[1], { kind: "spoken", text: "“Tea?”", source: { spoken: 1 } });
+        assert.deepEqual(submission[1], { kind: "speech", text: "“Tea?”", source: { spoken: 1 } });
       } else if (calls === 1) {
-        assert.deepEqual(submission, [{ kind: "spoken", text: message, source: { spoken: 1 } }]);
+        assert.deepEqual(submission, [{ kind: "speech", text: message, source: { spoken: 1 } }]);
         const prompt = messages.map((row) => row.content).join("\n");
         assert.match(prompt, /asks the resident for one visit/);
         assert.doesNotMatch(prompt, /Scoped native access authority|management handover/);

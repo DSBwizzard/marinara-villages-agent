@@ -299,23 +299,23 @@ export function createSceneWriting({
     let spoken = 0;
     const submission =
       conversationalAction || (focused && (moveWith || accessRequest || inputComposition === undefined))
-        ? [{ kind: "spoken" as const, text: input, source: { spoken: 1 } }]
+        ? [{ kind: "speech" as const, text: input, source: { spoken: 1 } }]
         : roomAction || sceneAction?.kind === "approach"
           ? [{ kind: "attempt" as const, text: input }]
           : inputComposition === undefined
             ? undefined
             : sceneDraftParts(input, inputComposition).flatMap<{
-                kind: "spoken" | "private" | "attempt";
+                kind: "speech" | "private" | "attempt";
                 text: string;
                 source?: { spoken: number };
               }>(({ kind, text }) => {
                 if (kind === "do") return [{ kind: "attempt", text }];
                 return sceneSayPieces(text, Array.isArray(inputComposition))
                   .filter((piece) => piece.text.trim())
-                  .flatMap((piece) => {
-                    if (piece.kind === "private") return [piece];
+                  .flatMap((piece): { kind: "private" | "speech"; text: string; source?: { spoken: number } }[] => {
+                    if (piece.kind === "private") return [{ ...piece, kind: "private" }];
                     const source = { spoken: ++spoken };
-                    return initialListeners.length ? [{ ...piece, source }] : [];
+                    return initialListeners.length ? [{ ...piece, kind: "speech", source }] : [];
                   });
               });
     // Keep the original input in the evidence readset. Only the writer's view can select context.
@@ -747,7 +747,12 @@ export function createSceneWriting({
         nativeCommands ? "Cite a shared memory with the relevant knower’s source." : "",
         venueWritingDirection(village.narrationStyle, player.name, ordinary || !nativeCommands),
       ]),
-      format: blocksFor([SCENE_WRITER_FORMAT]),
+      format: blocksFor([
+        SCENE_WRITER_FORMAT,
+        ordinary
+          ? "The attached part supplies its evidence. Speech records what was said. Visible results record what happened. Use the local time and light. Leave unobserved time unfilled."
+          : "",
+      ]),
       metadata: blocksFor([
         relationshipSources.size
           ? PLAY_RELATIONSHIP_RULE +
@@ -806,7 +811,7 @@ export function createSceneWriting({
           : mode === "leave"
             ? "Respond to the submitted departure from the current Zone and close when it is complete. End before the player arrives anywhere else. Any goodbye from the player comes from their submission."
             : "",
-        tagged
+        tagged && !ordinary
           ? "The attached part supplies its evidence. Speech establishes what was said. A witnessed result establishes what happened."
           : "",
         decisionBeats && (!ordinary || roomAction)
@@ -833,7 +838,9 @@ export function createSceneWriting({
         sceneAction?.kind === "approach"
           ? "Resolve this local approach. Introduce at most one supporting NPC if someone is actually met."
           : "",
-        "Ground the scene in the local time and outdoor light. Use elapsed time for the previous exchange. Leave unobserved time unfilled.",
+        !ordinary
+          ? "Ground the scene in the local time and outdoor light. Use elapsed time for the previous exchange. Leave unobserved time unfilled."
+          : "",
         canInviteForVisit && tagged
           ? "For a listed player visit attach its numeric choice to the resident’s inviting words or visible gesture. Conditions stay ordinary conversation until met."
           : "",
@@ -1060,7 +1067,7 @@ export function createSceneWriting({
                 ? " For repeated wording, occurrence counts matches in Do passages followed by speech, starting at 1."
                 : "")
             : "") +
-          " Any new crossing or arrival follows the submission. A Do is an attempt.\n" +
+          " Any new crossing or arrival follows the submission.\n" +
           (submission.some((part) => part.kind === "private")
             ? "Private thought guides this reply only. Keep it and its paraphrases out of shared narration. Residents need independent evidence to react.\n"
             : "")
@@ -1326,6 +1333,7 @@ export function createSceneWriting({
         taggedSceneReply: true,
         writerBeats: 5 as const,
         sceneReplyContract: true as const,
+        ...(ordinary && !focused && !sceneAction && !rememberFor && { readableOrdinaryReply: true as const }),
         ...(focused ? { focusedDecision: focused } : {}),
         ...(npcIntroduction && { localNpcBeats: true as const }),
         normalizedSceneHeaders: 2 as const,

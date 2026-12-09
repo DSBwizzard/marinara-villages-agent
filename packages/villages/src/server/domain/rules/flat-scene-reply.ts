@@ -35,7 +35,7 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
   if (Object.keys(value).some((key) => key !== "scene" && key !== "memories") || !Array.isArray(value.scene))
     return null;
   if (readset.villagerOpening && Object.hasOwn(value, "memories")) return null;
-  const result: { who?: unknown; parts: Fields[]; cross?: number }[] = [];
+  const result: { who?: unknown; parts: Fields[]; cross?: number; inferSpeaker?: true }[] = [];
   const offset = readset.sceneSpeechActions?.length ?? 0;
   const selectedCrossings = new Set<number>();
   const action = readset.source.scene.contactGeneration?.sceneAction;
@@ -50,7 +50,17 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
   let roomResults = 0;
   let repairClearances = 0;
   let introducedCharacter: string | undefined;
-  for (const [index, row] of value.scene.entries()) {
+  for (const [index, supplied] of value.scene.entries()) {
+    let row = supplied;
+    if (readset.readableOrdinaryReply && object(row)) {
+      if (
+        (row.kind === "spoken" || row.kind === "dialogue") &&
+        Object.keys(row).every((key) => ["kind", "text", "who"].includes(key))
+      )
+        row = { ...row, kind: "speech" };
+      if (row.kind === "narration" && Object.keys(row).every((key) => ["kind", "text"].includes(key)))
+        row = { ...row, kind: "impression" };
+    }
     if (!object(row) || Object.keys(row).some((key) => !entryFields.has(key))) return null;
     const { kind, text, who: named, performedBy, evidence, choice, terms, ...details } = row;
     if (
@@ -246,7 +256,15 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
         if (selection === "appointment") part.terms = { activity: plan.activity, time: plan.time };
       }
     }
-    const entry = { ...(who !== undefined && { who }), parts: [part] };
+    const inferSpeaker =
+      readset.readableOrdinaryReply &&
+      kind === "speech" &&
+      Object.keys(row).every((key) => key === "kind" || key === "text");
+    const entry = {
+      ...(who !== undefined && { who }),
+      parts: [part],
+      ...(inferSpeaker && { inferSpeaker: true as const }),
+    };
     if (typeof selection === "number" && selection > offset) {
       const crossing = Number.isSafeInteger(selection) && readset.sceneCrossings?.[selection - offset - 1];
       if (!crossing || kind !== "visible" || terms !== undefined || evidence !== undefined) return null;

@@ -67,6 +67,7 @@ export type NarrationReadset = {
   writerBeats?: true | 2 | 3 | 4 | 5;
   unattributedPlayback?: true;
   sceneReplyContract?: true;
+  readableOrdinaryReply?: true;
   scopedSceneActions?: true;
   scopedRoomTarget?: string;
   focusedDecision?: { kind: "move" | "plan" | "access"; actorId: string };

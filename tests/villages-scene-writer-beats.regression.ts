@@ -73,6 +73,39 @@ async function send(
   return { episode, prompt };
 }
 try {
+  const recovered = await send(
+    '"Tell me quietly."',
+    [],
+    "published",
+    undefined,
+    () =>
+      JSON.stringify({
+        scene: [
+          { kind: "narration", text: "A pause seems to last a lifetime." },
+          { kind: "spoken", who: "mara", text: "I heard you." },
+          { kind: "dialogue", text: "The wheel is running." },
+        ],
+      }) + '\n{"memories":[]}',
+  );
+  assert.deepEqual(
+    recovered.episode!.segments.map(({ content, speakerId }) => [content, speakerId]),
+    [
+      ["A pause seems to last a lifetime.", "__venue_scene__"],
+      ["I heard you.", "mara"],
+      ["The wheel is running.", "mara"],
+    ],
+  );
+  assert(recovered.episode!.segments[0].narratorOnly);
+  assert.deepEqual(recovered.episode!.segments[0].heardBy, ["player"]);
+  for (const tail of ['{"memories":[],"memories":[]}', '{"memories":[]}{}', '{"commands":[]}']) {
+    await send(
+      '"What now?"',
+      [],
+      "held",
+      undefined,
+      () => '{"scene":[{"kind":"speech","who":"mara","text":"Tea."}]}' + tail,
+    );
+  }
   const wording = "You can look after the mill.";
   const plain = await send('"How is the old place?"', [
     {
@@ -122,7 +155,7 @@ try {
     .filter((line) => line.startsWith('{"interaction":'))
     .flatMap((line) => JSON.parse(line).interaction.historyLines);
   assert(remembered.some((line) => line.text === "She sets a cup down. She pauses." && line.who === "mara"));
-  assert(remembered.every((line) => line.pastKind !== "dialogue" || !line.performedBy));
+  assert(remembered.every((line) => line.kind !== "speech" || !line.performedBy));
   assert((await world()).venues[0].access!.managerIds.includes("mara"));
   const speech = {
     kind: "speech",

@@ -481,6 +481,16 @@ export function decodeTaggedSceneReply(
           commands.push(effect);
           return true;
         },
+        () => {
+          const zone = positionAtBeat("player");
+          const venue = scene.contactGeneration?.venue;
+          const neighbors = venue ? contactNeighbors(venue, zone, scene) : [];
+          const eligible = [...speakers.keys(), ...newcomers.keys()].filter((id) => {
+            const position = positionAtBeat(id);
+            return id !== "player" && !!position && (position === zone || neighbors.includes(position));
+          });
+          return eligible.length === 1 ? eligible[0] : undefined;
+        },
       )
     : undefined;
   const lines = writer

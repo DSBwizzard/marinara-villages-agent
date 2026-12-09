@@ -826,6 +826,7 @@ await runCase("narration-writing/departed-speaker", async () => {
   assert.deepEqual(Object.keys(emptyExample.scene[0]), ["kind", "text"]);
   assert.equal(emptyExample.scene[0].kind, "visible");
   assert.equal(emptyExample.scene.length, 1);
+  assert(emptyFormat.includes('{"kind":"speech","who":"<speaker ID>"'));
   const scenery = writer(visible("The shutters rattle."));
   const { sceneReplyContract, ...oldCapture } = publication.readset;
   assert.equal(sceneReplyContract, true);
