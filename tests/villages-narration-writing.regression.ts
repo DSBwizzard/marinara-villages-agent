@@ -21,10 +21,7 @@ import {
 } from "../packages/villages/src/server/domain/decoding/episode-codec.js";
 import type { AcceptedEpisode } from "../packages/villages/src/server/domain/models/episode-model.js";
 import { establishPlace } from "./helpers/places.fixture.js";
-import {
-  CHARACTER_DIALOGUE_DIRECTION,
-  readNarrationReply,
-} from "../packages/villages/src/server/domain/rules/narration-contract.js";
+import { readNarrationReply } from "../packages/villages/src/server/domain/rules/narration-contract.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import {
@@ -853,7 +850,14 @@ await runCase("narration-writing/departed-speaker", async () => {
   assert(decodeTaggedSceneReply(writer(visible("The shutters rattle in the wind.")), opening.readset).value);
   const returnReply = writer(visible("The counter is empty."), says(f.id, "We're open."));
   assert(publication.readset.npcCandidates.some(({ npc }) => npc.id === f.id));
-  assert(decodeTaggedSceneReply(returnReply, publication.readset).value, "A fitted local can appear on their words.");
+  assert.equal(decodeTaggedSceneReply(returnReply, publication.readset).issue, "unknown_speaker");
+  const approach = zoneEventScene(f.scene, f.venue);
+  approach.contactGeneration!.sceneAction = { kind: "approach" };
+  const introduction = await f.writing.prepareVenueTurnMessages(approach, "I approach the counter.", "chat");
+  assert(
+    decodeTaggedSceneReply(returnReply, introduction.readset).value,
+    "A fitted local can speak on deliberate approach.",
+  );
   assert.equal(
     decodeTaggedSceneReply(returnReply, { ...publication.readset, npcCandidates: [] }).issue,
     "unknown_speaker",
@@ -878,7 +882,7 @@ await runCase("narration-writing/departed-speaker", async () => {
   assert(!request.fitted.messages.at(-1)!.content.includes(emptyCast));
   assert(request.fitted.messages.at(-1)!.content.includes("Present speakers:"));
   const presentFormat = request.fitted.messages.find((row) => row.content.startsWith("## Response format\n"))!;
-  assert(presentFormat.content.includes('"text":"<spoken line>"'));
+  assert.equal(presentFormat.content, emptyFormat, "The ordinary reply example is stable across cast changes.");
   assert(
     !request.fitted.messages.some(({ content }) => content.includes('choice:"residence.request"')),
     "A supporting NPC can speak but cannot propose a permanent home.",
@@ -949,11 +953,10 @@ await runCase("narration-writing/single-request", async () => {
   assert(!messages.some((message) => message.content.includes("[speaker-id]")));
   assert(messages[cut].content.includes('whisper:"recipient ID"'));
   assert.doesNotMatch(frame.content, /"whisper\|shout"/u);
-  assert(system.includes(CHARACTER_DIALOGUE_DIRECTION));
-  assert.match(system, /Treat only quoted player text as spoken aloud/u);
-  assert.match(system, /Residents hear declared speech and can observe the resolved outcomes of attempts/u);
-  assert.match(system, /private thought and attempt boundaries/u);
-  assert.match(system, /Leave unsupported outcomes unresolved/u);
+  assert.match(system, /Portray residents in their own voices using what each knows/u);
+  assert.match(system, /Only submitted speech is audible/u);
+  assert.match(system, /Keep GM-only facts private/u);
+  assert.match(system, /Resolve only plausible local outcomes/u);
   const identity = messages.slice(0, cut).find((row) => row.content.includes("AUTHORED IDENTITY"));
   assert(identity);
   const facts = JSON.parse(identity.content.split("\n").find((line: string) => line.startsWith('{"player":'))!);
@@ -1039,7 +1042,7 @@ await runCase("narration-writing/single-request", async () => {
   const casualPrompt = casual.fitted.messages.map((row) => row.content).join("\n");
   assert(casualPrompt.includes("The attached part supplies its evidence"));
   assert.doesNotMatch(casualPrompt, /visible-action/u);
-  assert(casualPrompt.includes("A guess, question or unmet condition creates no new agreement."));
+  assert.doesNotMatch(casualPrompt, /For a lasting change use kind:|Open resident proposals/u);
   assert.doesNotMatch(
     casualPrompt,
     /mutual-offer decision|decision on a supplied open offer|Details for complex memory updates/u,
@@ -1172,7 +1175,7 @@ await runCase("narration-writing/open-offer-guidance", async () => {
   f.nextOperation("accept-operation");
   const next = await f.writing.prepareVenueTurnMessages(f.scene, "Yes, I'll help paint the sign.", "chat");
   const prompt = next.fitted.messages.map((row) => row.content).join("\n");
-  assert.match(prompt, /The player decides for themselves/u);
+  assert.doesNotMatch(prompt, /Open resident proposals/u);
   assert.match(prompt, /"offer":\{/u);
   assert.match(prompt, /"contributions":\[\{"by":"[^"]+","act":"offer"\}\]/u);
   const aliases = Object.entries(next.readset.source.historical)
@@ -1180,7 +1183,6 @@ await runCase("narration-writing/open-offer-guidance", async () => {
     .map(([alias]) => alias);
   assert.equal(aliases.length, 2);
   const rawDecision = {
-    proposalAnswers: [],
     segments: [{ kind: "dialogue", speakerId: f.id, text: "See you there." }],
     keep: aliases.map((replace) => ({
       replace,

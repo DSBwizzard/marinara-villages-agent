@@ -205,6 +205,10 @@
     },
     {
       "method": "get",
+      "path": "/rooms/:id/room-actions"
+    },
+    {
+      "method": "get",
       "path": "/rooms/:id/offers"
     },
     {

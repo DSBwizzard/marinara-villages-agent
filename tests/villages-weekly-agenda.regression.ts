@@ -1101,11 +1101,11 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
     host.model.chatComplete = async (messages: { content: string }[]) => {
       calls++;
       const prompt = messages.map((row) => row.content).join("\n");
-      if (calls === 2) {
+      if (calls === 3) {
         assert(prompt.includes("The player proposes this appointment"));
         return { content: maraReply({ words: offer, choice: "agree" }), finishReason: "stop" };
       }
-      if (calls > 2) {
+      if (calls > 3) {
         return {
           content: maraReply({ words: "I could make that.", choice: "appointment", terms: { activity: "Maps", time } }),
           finishReason: "stop",
@@ -1116,48 +1116,53 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         .find((row) => row.includes("If a resident tells the player one of these exact facts"))!;
       const packet = JSON.parse(line.slice(line.indexOf('{"activities"')));
       const slot = packet.activities.find((row: unknown[]) => row[2] === "Sort maps")?.[0];
+      if (calls === 1) {
+        assert(slot, line);
+        return {
+          content: maraReply({ words: "I sort maps here from nine until eleven.", choice: "agenda", terms: { slot } }),
+          finishReason: "stop",
+        };
+      }
       assert(
-        slot &&
-          packet.free.some(
-            (row: unknown[]) => row[0] === "mara" && row[1] === tomorrow && row[2] === 720 && row[3] === 780,
-          ),
+        packet.free.some(
+          (row: unknown[]) => row[0] === "mara" && row[1] === tomorrow && row[2] === 720 && row[3] === 780,
+        ),
         line,
       );
       return {
-        content: maraReply(
-          { words: "I sort maps here from nine until eleven.", choice: "agenda", terms: { slot } },
-          {
-            words: "I have an hour free right after lunch tomorrow.",
-            choice: "agenda",
-            terms: { free: true },
-          },
-        ),
+        content: maraReply({
+          words: "I have an hour free right after lunch tomorrow.",
+          choice: "agenda",
+          terms: { free: true },
+        }),
         finishReason: "stop",
       };
     };
     try {
       assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
-      for (const message of ["How are you today? I am reading a book.", '"Can you fit me in tomorrow?"']) {
+      const todayDate = "2026-11-10";
+      for (const [message, date] of [
+        ["How are you today?", todayDate],
+        ["Can you fit me in tomorrow?", tomorrow],
+        ["Would you like to look through maps?", undefined],
+      ] as const) {
         const result = await host.app.inject({
           method: "POST",
           url: "/api/villages/rooms/turn",
           payload: {
             sessionId: "browser",
             submissionId: randomUUID(),
-            ...sceneChatDraft(message),
+            message,
             mode: "chat",
-            ...(calls === 1
-              ? {
-                  targetId: "mara",
-                  plan: { actorId: "mara", activity: "Look through maps", time: { ...time, zoneId: "common" } },
-                }
-              : { targetId: "" }),
+            targetId: "mara",
+            ...(date
+              ? { sceneAction: { kind: "availability", actorId: "mara", date } }
+              : { plan: { actorId: "mara", activity: "Look through maps", time: { ...time, zoneId: "common" } } }),
             expectedSceneRevision: host.scene().sceneRevision,
           },
         });
         assert.equal(result.statusCode, 200, result.body);
-        if (calls === 2)
-          assert(result.json().session.lines.some(({ content }: { content: string }) => content === offer));
+        if (!date) assert(result.json().session.lines.some(({ content }: { content: string }) => content === offer));
         const { acceptance } = host.scene().submissions.at(-1)!;
         assert.equal(acceptance.status, "applied");
         assert.deepEqual(acceptance.rejected, []);
@@ -1265,7 +1270,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         assert(!current.episodes.records.some((row) => row.submissionId === submissionId));
         assert.equal(agendaWeek(current, "mara", new Date(), false).pending, undefined);
       }
-      assert.equal(calls, 5);
+      assert.equal(calls, 6);
     } finally {
       await host.stop();
     }

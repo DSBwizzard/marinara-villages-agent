@@ -263,7 +263,7 @@ export function matchesProposalEffect(proposal: SceneProposal, effect: Record<st
   );
 }
 
-function meetingStillPending(
+export function meetingStillPending(
   state: VillageState,
   id: string,
   time: import("../../../shared/contracts/agenda.js").AgendaTime,

@@ -130,7 +130,7 @@ assert(venueCardProfile(authored).includes(RESIDENT_CONTINUITY_RULE));
 assert.doesNotMatch(prepared.prompt, /Additional writing guidance|RETIRED STYLE OVERRIDE/);
 assert.match(prepared.prompt, /present tense/);
 assert.match(prepared.prompt, /Address the player as "you"/);
-assert.match(prepared.prompt, /Portray authored residents using what they know/);
+assert.match(prepared.prompt, /Portray residents in their own voices using what each knows/);
 assert.match(prepared.prompt, /Residents can initiate within evidence and permissions/);
 assert.doesNotMatch(prepared.prompt, /UNRELATED SECRET FROM AN ABSENT RESIDENT|SCRIPTED TELL SECRET/);
 assert.match(prepared.prompt, /SFW: Mature themes, romance, and conflict can play out/);
@@ -146,9 +146,13 @@ for (const mode of ["chat", "greet"] as const) {
   );
   assert.match(withRating.prompt, /NSFW: Explicit adult intimacy and graphic violence are permitted/);
   assert.doesNotMatch(withRating.prompt, /SFW: Mature themes/);
-  assert.match(withRating.prompt, /mutual interest develop through words and actions/);
-  assert.equal(withRating.prompt.split(CHARACTER_DIALOGUE_DIRECTION).length - 1, 1);
-  assert.match(withRating.prompt, /portray the conflict and its consequences within the rating/);
+  if (mode === "chat") {
+    assert.match(withRating.prompt, /Let them initiate, disagree, hesitate or stay quiet/);
+    assert.match(withRating.prompt, /Respect current Room facts, access, consent and the shared clock/);
+  } else {
+    assert.equal(withRating.prompt.split(CHARACTER_DIALOGUE_DIRECTION).length - 1, 1);
+    assert.match(withRating.prompt, /portray the conflict and its consequences within the rating/);
+  }
   assert.doesNotMatch(withRating.prompt, /as binding on advances/);
 }
 assert(

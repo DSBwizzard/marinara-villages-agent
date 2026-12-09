@@ -51,6 +51,7 @@ export function SceneActionDialog({
   return (
     <ModalDialog compact focusHeaderOnMobile title={title} onClose={onClose} className="villages-scene-appointment">
       <form
+        autoComplete="off"
         onSubmit={async (event) => {
           event.preventDefault();
           if (
@@ -74,7 +75,7 @@ export function SceneActionDialog({
         {kind === "offer" && (
           <label>
             Resident
-            <select value={actorId} onChange={(event) => setActorId(event.target.value)}>
+            <select autoComplete="off" value={actorId} onChange={(event) => setActorId(event.target.value)}>
               {residents.map(({ id, name }) => (
                 <option key={id} value={id}>
                   {name}
@@ -89,6 +90,7 @@ export function SceneActionDialog({
               <label>
                 Action
                 <select
+                  autoComplete="off"
                   value={operation}
                   onChange={(event) => {
                     setOperation(event.target.value === "repair" ? "repair" : "change");
@@ -101,7 +103,7 @@ export function SceneActionDialog({
               </label>
               <label>
                 Target
-                <select value={target} onChange={(event) => setTarget(event.target.value)}>
+                <select autoComplete="off" value={target} onChange={(event) => setTarget(event.target.value)}>
                   <option value="">{operation === "repair" ? "Choose damage" : "New detail"}</option>
                   {(operation === "repair" ? options.repairs : options.details).map(({ id, text }) => (
                     <option key={id} value={id}>

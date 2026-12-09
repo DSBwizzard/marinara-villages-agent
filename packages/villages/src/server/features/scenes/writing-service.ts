@@ -760,7 +760,11 @@ export function createSceneWriting({
         !conversationalAction && scoredRelationships && !context.protections.length && !scene.visitorIntroduction
           ? SCENE_RELATIONSHIP_KEEP
           : "",
-        scene.visitorIntroduction ? "Public Village name: " + JSON.stringify(village.name) : "",
+        scene.visitorIntroduction
+          ? "Public Village name: " +
+            JSON.stringify(village.name) +
+            '\nReply example {"scene":[{"kind":"speech","who":"<speaker ID>","text":"<spoken line>"}]}.'
+          : "",
         scene.contactGeneration?.instruction ?? "",
         scene.doorwayContacts?.some((row) => speakers.includes(row.characterId))
           ? 'To end their current doorway conversation, the resident can put choice:"contact.end" on their goodbye. Eligible residents: ' +

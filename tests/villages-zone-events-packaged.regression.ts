@@ -698,7 +698,7 @@ try {
     submissionId: string,
     message: string,
     content: string | ((prompt: string) => string),
-    contact = false,
+    contact: boolean | "approach" = false,
     status = 200,
   ) {
     const { session: current } = await request("/rooms/active");
@@ -707,12 +707,13 @@ try {
       sessionId: entranceId,
       submissionId,
       ...(contact ? { message: message } : sceneChatDraft(message)),
-      mode: contact ? "contact" : "chat",
+      mode: contact === true ? "contact" : "chat",
       expectedSceneRevision: current.sceneRevision,
       ...(current.operation?.kind === "turn" && !!current.operation.error && current.operation.status !== "running"
         ? { replaceOfOperationId: current.operation.id, retryOfAttemptId: current.operation.attemptId }
         : {}),
-      ...(contact ? { targetId: "aqua", contact: { kind: "call", boundaryZoneId: "terrace" } } : {}),
+      ...(contact === true ? { targetId: "aqua", contact: { kind: "call", boundaryZoneId: "terrace" } } : {}),
+      ...(contact === "approach" ? { targetId: "", sceneAction: { kind: "approach" } } : {}),
     };
     answer = { content, finishReason: "stop" };
     const before = completions;
@@ -775,15 +776,23 @@ try {
     "entrance-unscoped-room",
     "I check the windowsill.",
     writer({ parts: [{ room: "Rain pools beneath the window." }] }),
+    false,
+    502,
   );
-  assert(episodeOf("entrance-unscoped-room")?.continuityVersionIds.length);
+  assert.equal(episodeOf("entrance-unscoped-room"), undefined);
+  const ordinaryRain = await entranceTurn(
+    "entrance-observed-rain",
+    "I look at the windowsill again.",
+    writer(setting("Rain pools beneath the window.")),
+  );
+  assert.equal(ordinaryRain.lines.at(-1).content, "Rain pools beneath the window.");
   assert(
     windowParagraphs.every((paragraph) => !lastPrompt.includes(paragraph)),
     "the next Scene omits split-view scenery from witness recall",
   );
-  const roomFact = episodeOf("entrance-unscoped-room")!;
-  assert(roomFact.continuityVersionIds.length);
-  assert.deepEqual(roomFact.commandReceipts, []);
+  const weatherObservation = episodeOf("entrance-observed-rain")!;
+  assert.deepEqual(weatherObservation.continuityVersionIds, []);
+  assert.deepEqual(weatherObservation.commandReceipts, []);
   await entranceTurn(
     "entrance-impossible-gesture",
     "Did anybody notice?",
@@ -962,6 +971,7 @@ try {
       },
       person("Mera", { visible: "She folds the cloth over her arm." }, { words: "We shut at six." }),
     ),
+    "approach",
   );
   assert.equal(admittedShopkeeper.activeIds.length, 1);
   const [shopkeeper] = admittedShopkeeper.activeIds;
@@ -1103,16 +1113,7 @@ try {
   const beforeHeld = completions;
   provide({
     beats: [
-      {
-        parts: [
-          {
-            visible: "The room reopens.",
-            choice: "circumstance",
-            terms: { conditions: [{ id: "unavailable-condition", clear: true }] },
-            keep: rejectedKeep,
-          },
-        ],
-      },
+      { who: "aqua", parts: [{ words: "I have news.", keep: { ...rejectedKeep, independent: false } }] },
     ],
   });
   const rejected = await request("/rooms/turn", held, 502);
