@@ -411,6 +411,18 @@ export function appendHistoryWithin<T>(rows: readonly T[], budget: number, weigh
   return window;
 }
 
+/** Keep one continuous chronological stretch. An oversized row is a boundary. */
+export function historySuffixStart<T>(rows: readonly T[], budget: number, weight: (row: T) => number): number {
+  let start = rows.length;
+  while (start > 0) {
+    const size = weight(rows[start - 1]);
+    if (size > budget) break;
+    budget -= size;
+    start--;
+  }
+  return start;
+}
+
 /** Select complete exchanges locally; an earlier callback can use a witnessed excerpt. */
 export function selectEpisodeHistory(
   collection: EpisodeCollection,
@@ -422,6 +434,7 @@ export function selectEpisodeHistory(
   recall?: RecallPriority,
   present?: { zoneId: string; ids: readonly string[]; alone?: boolean; conversationThrough?: string },
   sceneSpeakers?: ReadonlySet<string>,
+  sceneContextWindow?: number | null,
 ) {
   memoryRequire(Number.isSafeInteger(bytes) && bytes >= 0, "invalid episode context budget");
   const holderKeys = new Set(holders.map(continuityHolderKey));
@@ -516,7 +529,18 @@ export function selectEpisodeHistory(
   });
   if (sceneId) {
     const current = candidates.filter((row) => row.episode.sceneId === sceneId && row.index > after);
-    const sceneWindow = appendHistoryWithin(current, bytes, (row) => row.bytes);
+    const sceneWindow =
+      sceneContextWindow === undefined
+        ? appendHistoryWithin(current, bytes, (row) => row.bytes)
+        : sceneContextWindow
+          ? current
+          : current.slice(historySuffixStart(current, bytes, (row) => row.bytes));
+    const ordinal = new Map(
+      collection.records
+        .slice(after + 1)
+        .filter((episode) => episode.sceneId === sceneId)
+        .map((episode, index) => [episode.id, index]),
+    );
     const sceneIds = new Set(sceneWindow.map((row) => row.view.id));
     const recalled = candidates.filter(({ score }) => score > 0).sort((a, b) => b.score - a.score || b.index - a.index);
     const sharedWords = ({ view }: (typeof candidates)[number]) =>
@@ -550,6 +574,7 @@ export function selectEpisodeHistory(
       bytes: sceneWindow.reduce((total, row) => total + row.bytes, 0),
       sceneWindow: sceneIds,
       episodes: sceneWindow.map((row) => row.view),
+      ordinal,
       recallCandidates: recalled.map((row) => row.view),
       sharedRecall: candidates
         .toReversed()

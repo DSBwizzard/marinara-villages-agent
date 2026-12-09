@@ -39,7 +39,9 @@ export type VenueWritingBlock = {
   role?: "user";
   cacheBreakpoint?: true;
   transcript?: true;
+  transcriptHeading?: true;
   transcriptAt?: string;
+  transcriptOrdinal?: number;
   transcriptAudience?: string[];
   evidenceId?: string;
   /** Each group needs at least one retained source. */
@@ -82,7 +84,10 @@ export function buildVenueSceneBlocks(sections: VenueWritingSections): VenueWrit
     const breakpoint = section === "format";
     if (breakpoint && blocks.length) blocks[blocks.length - 1] = { ...blocks.at(-1)!, cacheBreakpoint: true };
     if (!blocks.length) return [];
-    const titled = [{ text: `## ${headings[section]}` }, ...blocks];
+    const titled = [
+      { text: `## ${headings[section]}`, ...(section === "transcript" && { transcriptHeading: true as const }) },
+      ...blocks,
+    ];
     return ["format", "transcript", "metadata", "frame", "conversation", "circumstances"].includes(section)
       ? titled.map((block) => ({ ...block, role: "user" as const }))
       : titled;
@@ -103,7 +108,7 @@ export function assembleVenueWritingMessages(
   let transcriptAt: string | undefined;
   let transcriptAudience: string | undefined;
   for (const block of blocks) {
-    if (block.optional === "lore") continue;
+    if (block.optional === "lore" || (block.transcriptHeading && !transcriptEnd)) continue;
     const blockRole = block.role ?? "system";
     if (blockRole !== role && text.length) {
       messages.push({ role, content: text.join("\n\n") });
@@ -147,6 +152,124 @@ export function assembleVenueWritingMessages(
     { role: "user", content: input },
     ...(replyReminder ? [{ role: "user" as const, content: replyReminder }] : []),
   ] satisfies CapabilityLanguageModelMessage[];
+}
+
+/** Keep optional Scene material within both the Engine's input fit and its reply space. */
+export function fitSceneWritingMessages(
+  model: Pick<CapabilityResolvedLanguageModel, "fitContext">,
+  blocks: readonly VenueWritingBlock[],
+  input: string,
+  maxTokens: number,
+  replyReminder?: string,
+  acceptEvidence?: (blocks: readonly VenueWritingBlock[]) => boolean,
+) {
+  const same = (left: CapabilityLanguageModelMessage[], right: CapabilityLanguageModelMessage[]) =>
+    JSON.stringify(left) === JSON.stringify(right);
+  const completeEvidence = (available: readonly VenueWritingBlock[]) => {
+    let kept = available;
+    for (;;) {
+      const evidence = new Set(kept.map((block) => block.evidenceId));
+      const next = kept.filter((block) => hasWritingEvidence(block, evidence));
+      if (next.length === kept.length) return next;
+      kept = next;
+    }
+  };
+  const probe = (kept: readonly VenueWritingBlock[], tokens: number) => {
+    const messages = assembleVenueWritingMessages(kept, input, replyReminder);
+    const test = messages.slice();
+    test.splice(-1, 0, { role: "user", content: "." });
+    const fit = model.fitContext(test, { maxTokens: tokens });
+    return { messages, fit, intact: same(test, fit.messages) };
+  };
+  const mandatory = new Set(blocks.filter((block) => !block.optional && !block.transcript && !block.transcriptHeading));
+  const byId = new Map(blocks.flatMap((block) => (block.evidenceId ? [[block.evidenceId, block] as const] : [])));
+  for (const block of mandatory) {
+    for (const group of block.requiresEvidence ?? []) {
+      const support =
+        group.map((id) => byId.get(id)).find((source) => source && mandatory.has(source)) ??
+        group.map((id) => byId.get(id)).find((source) => source !== undefined);
+      if (!support) throw badRequest("Required Scene evidence is unavailable. No reply was requested.");
+      mandatory.add(support);
+    }
+  }
+  const required = completeEvidence(blocks.filter((block) => mandatory.has(block)));
+  const baseline = probe(required, maxTokens);
+  if (required.length !== mandatory.size || !baseline.intact)
+    throw badRequest(
+      "The complete character cards and required context do not fit the Narration connection. Increase its context limit or choose a connection with a larger context window. No reply was requested.",
+      "scene-context-capacity",
+    );
+  if (acceptEvidence && !acceptEvidence(required))
+    throw badRequest(
+      "Required Scene evidence exceeds the retained request bound. No reply was requested.",
+      "scene-context-capacity",
+    );
+  const allowance = baseline.fit.maxTokens ?? maxTokens;
+  let optional = completeEvidence(blocks);
+  const tryFit = (kept: readonly VenueWritingBlock[]) => {
+    if ([...mandatory].some((block) => !kept.includes(block)) || (acceptEvidence && !acceptEvidence(kept))) return;
+    const result = probe(kept, allowance);
+    if (!result.intact || (result.fit.maxTokens ?? allowance) !== allowance) return;
+    const measured = model.fitContext(result.messages, { maxTokens: allowance });
+    if (!same(result.messages, measured.messages) || (measured.maxTokens ?? allowance) !== allowance) return;
+    return {
+      ...measured,
+      requestedMaxTokens: maxTokens,
+      maxTokens: allowance,
+      messages: result.messages,
+      trimmed: kept.length < blocks.length,
+      evidenceIds: kept.flatMap((block) => (block.evidenceId ? [block.evidenceId] : [])),
+      loreEntries: kept.filter((block) => block.optional === "lore").map((block) => block.text),
+      lore: mergeLoreUse(kept.flatMap((block) => (block.lore ? [block.lore] : []))),
+    };
+  };
+  let fitted = tryFit(optional);
+  if (fitted) return fitted;
+
+  for (const kind of ["history", "memory", "lore"] as const) {
+    const rows = optional
+      .filter((block) => !block.transcript && block.optional === kind && !mandatory.has(block))
+      .sort((a, b) =>
+        kind === "lore"
+          ? optional.indexOf(b) - optional.indexOf(a)
+          : (a.pruningPriority ?? 0) - (b.pruningPriority ?? 0),
+      );
+    for (let i = 0; i < rows.length;) {
+      const count = kind === "history" ? Math.ceil((rows.length - i) / 4) : 1;
+      const drop = new Set(rows.slice(i, i + count));
+      i += count;
+      optional = completeEvidence(optional.filter((block) => !drop.has(block)));
+      fitted = tryFit(optional);
+      if (fitted) return fitted;
+    }
+  }
+
+  const transcript = optional.filter((block) => block.transcript);
+  const suffix = (start: number) => {
+    const drop = new Set(transcript.slice(0, start));
+    return completeEvidence(optional.filter((block) => !drop.has(block)));
+  };
+  // With optional data gone, only whole chronological rows and the first-row headers can change.
+  let low = 1;
+  let high = transcript.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (tryFit(suffix(middle))) high = middle;
+    else low = middle + 1;
+  }
+  if (low > 1 && tryFit(suffix(low - 1))) low--;
+  const latestBoundary = Math.min(low + 3, transcript.length - Math.min(3, transcript.length - low));
+  for (let start = low; start <= latestBoundary; start++) {
+    const ordinal = transcript[start]?.transcriptOrdinal;
+    if (ordinal !== undefined && ordinal % 4 === 0) {
+      fitted = tryFit(suffix(start));
+      if (fitted) return fitted;
+    }
+  }
+  fitted = tryFit(suffix(low)) ?? tryFit(required);
+  if (!fitted)
+    throw badRequest("Required Scene context could not be fitted. No reply was requested.", "scene-context-capacity");
+  return fitted;
 }
 
 export function fitVenueWritingMessages(

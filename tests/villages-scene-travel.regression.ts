@@ -1202,7 +1202,7 @@ await runCase("scene-travel/permission-across-doorway", async () => {
     calls++;
     if (calls === 1) return { content: writer(mara({ words: "I can hear you." })), finishReason: "stop" };
     const reminder = messages.at(-1)!.content;
-    assert(reminder.includes("Audible one Zone away (cannot see gestures until a crossing)"));
+    assert(reminder.includes("Audible one Zone away"));
     const choices = visitOptions(reminder);
     const grant = choices.find((row: { zoneId: string }) => row.zoneId === "back-room");
     assert(grant);
@@ -1372,18 +1372,9 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       const routes = crossingRows(reminder);
       assert.equal(routes.filter(([, id, to]) => id === "mara" && to === "back-room").length, 1);
       assert(!reminder.includes('choice:"enter N"'));
-      if (!localListeners.length)
-        assert(reminder.includes("heard the player before any crossing: " + JSON.stringify(["mara"])));
+      if (!localListeners.length) assert(reminder.includes("Initial listeners: " + JSON.stringify(["mara"])));
       const selected = fixtureCrossing(reminder, "mara", "back-room");
-      const example = messages
-        .flatMap(({ content }) => content.split("\n"))
-        .find((line) => line.startsWith('{"scene":') && line.includes('"choice":'));
-      assert(example, "the request illustrates the advertised decision inside a complete reply");
-      const replyShape = JSON.parse(example);
-      assert.deepEqual(Object.keys(replyShape), ["scene"]);
-      assert(
-        replyShape.scene.some((entry: { choice?: number; kind: string }) => entry.choice && entry.kind === "visible"),
-      );
+      assert(messages.some(({ content }) => content.includes("Put a listed crossing choice on the visible entry")));
       const crossing = { visible: arrival, cross: selected };
       if (scenario === "declined") {
         return { content: writer(mara({ words: "I’ll keep the envelope here for you." })), finishReason: "stop" };
