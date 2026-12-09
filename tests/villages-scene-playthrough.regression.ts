@@ -46,7 +46,7 @@ await runCase("scene-playthrough/actor-beat", async () => {
   let nextContext = "";
   host.model.chatComplete = async (messages) => {
     calls++;
-    assert(messages.some((message) => message.content.includes('{"scene":[')));
+    assert(messages.some((message) => message.content.includes("Write plain paragraphs.")));
     assert(!messages.at(-1)!.content.includes("Give a decision its own header."));
     assert(!messages.at(-1)!.content.includes("terms and line fields"));
     if (calls === 2) nextContext = messages.map((message) => message.content).join("\n");

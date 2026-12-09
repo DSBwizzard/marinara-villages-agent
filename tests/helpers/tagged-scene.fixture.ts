@@ -75,7 +75,12 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
   const flat = flatFixtureReply(messages, content);
   if (flat !== content) return flat;
   const reminder = messages.at(-1)?.content ?? "";
-  const writer = messages.some((row) => row.content.includes('{"beats":[') || row.content.includes('{"scene":['));
+  const writer = messages.some(
+    (row) =>
+      row.content.includes('{"beats":[') ||
+      row.content.includes('{"scene":[') ||
+      row.content.includes("Write plain paragraphs."),
+  );
   const typedSpeech = reminder.includes('{"words":"<audible words>"}');
   if (!writer && !typedSpeech && !reminder.includes("Put each lasting change on its own tag line.")) return content;
   const entrance = reminder.includes("Narration [scene]:");

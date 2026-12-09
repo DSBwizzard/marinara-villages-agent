@@ -317,7 +317,7 @@ await runCase("scene-prefix/prose-crossings", async () => {
     };
     const content = [
       () =>
-        "[mara]: Try Juniper Steps.\n\n[mara]: Three strokes.\n\n[memories]: {invalid\nThis continuation is private.",
+        "1. [mara]: Try Juniper Steps.\n\n2. [mara]: Three strokes.\n\n3. [memories]: {invalid\nThis continuation is private.",
       () => "[mara]: I can talk from the Entrance.\n\n" + move("exterior"),
       () => "[mara]: I can hear you from here.\n\n[action mara]: Mara lifts the crate.",
       () => "[mara]: I will be back in the room.\n\n" + move("common"),
@@ -355,7 +355,7 @@ await runCase("scene-prefix/prose-crossings", async () => {
       assert(!current.lines.some((line) => line.content.includes("Mara lifts the crate.")));
     }
     assert.equal(reply, 7);
-    assert(host.scene().lines.some((line) => line.content === "Try Juniper Steps."));
+    assert(host.scene().lines.some((line) => line.content === "Try Juniper Steps." && line.speakerId === "mara"));
     assert(host.scene().lines.some((line) => line.content === "Three strokes."));
     assert(transcripts[1][0], "A witnessed exchange should enter the prefix");
     for (const next of transcripts.slice(2, 6)) assert.equal(next[0], transcripts[1][0]);

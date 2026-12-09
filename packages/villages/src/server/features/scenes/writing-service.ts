@@ -830,7 +830,7 @@ export function createSceneWriting({
         privateChanges: ordinarySend
           ? blocksFor([
               proseOrdinary && (personalNote || relationshipNote)
-                ? 'If a lasting personal change occurs, finish with one private line: [memories]: {"memories":[...]}. Number reply paragraphs and labeled lines in order for segment references. Otherwise omit this line.'
+                ? 'If a lasting personal change occurs, finish with one private line: [memories]: {"memories":[...]}. For a segment reference, count prose paragraphs and labeled lines in order. Keep the visible reply unnumbered. Omit the private line when there is no lasting change.'
                 : "",
               personalNote,
               relationshipNote,

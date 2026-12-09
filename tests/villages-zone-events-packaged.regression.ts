@@ -1087,7 +1087,7 @@ try {
   };
   const beforeComposed = completions;
   await request("/rooms/turn", composed);
-  assert.match(lastPrompt, /Visible results record what happened/);
+  assert.match(lastPrompt, /Write plain paragraphs/);
   assert.doesNotMatch(lastPrompt, /visible-action/);
   assert.equal(turnOf(composed.submissionId)?.acceptance.status, "applied");
   const composedEpisode = episodeOf(composed.submissionId)!;

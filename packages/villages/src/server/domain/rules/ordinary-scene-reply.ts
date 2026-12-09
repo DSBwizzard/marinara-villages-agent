@@ -6,6 +6,11 @@ import { parseSceneObject } from "./scene-json-syntax.js";
 type Entry = Record<string, unknown>;
 type Omission =
   "unknown_speaker" | "invalid_dialogue_tag" | "invalid_action_option" | "invalid_private_record" | "reply_limits";
+const labeledLine = (line: string) =>
+  line
+    .trim()
+    .replace(/^\u200b+(?=\[)/u, "")
+    .replace(/^[1-9]\d{0,2}[.)][ \t]+(?=\[)/u, "");
 const moveLine = /^\[move ([1-9]\d*)\]$/u;
 const dialogueLine = /^\[([^\[\]]+)\](?:\s*\[(to|whisper|choice) ([^\[\]]+)\])?\s*:\s*(.+)$/u;
 
@@ -31,8 +36,9 @@ export function readOrdinaryScene(
   };
   const endpoints = new Map<string, number>();
   for (const line of lines) {
-    if (/^\s*\[memories\]/u.test(line)) break;
-    const move = routeFor(line);
+    const label = labeledLine(line);
+    if (label.startsWith("[memories]")) break;
+    const move = routeFor(label);
     if (move) endpoints.set(move.route.actorId, (endpoints.get(move.route.actorId) ?? 0) + 1);
   }
 
@@ -53,7 +59,7 @@ export function readOrdinaryScene(
     return added;
   }
   for (const raw of lines) {
-    const line = raw.trim().replace(/^\u200b+(?=\[)/u, "");
+    const line = labeledLine(raw);
     if (line && !/^[\[\]{}\x60]/u.test(line)) {
       if (continuation) {
         const text = continuation.text + "\n" + line;

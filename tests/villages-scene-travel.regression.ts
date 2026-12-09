@@ -829,7 +829,7 @@ await runCase("scene-travel/local-permission", async () => {
       const choices = visitOptions(prompt);
       const option = choices.find((choice: { zoneId: string }) => choice.zoneId === "airstrip")?.option;
       assert(option, "The actual fitted reply includes the host's same-Venue invitation option");
-      assert(prompt.includes("attach its numeric choice"));
+      assert(prompt.includes("[speaker] [choice N]:"));
       if (mode === "unrelated")
         assert(
           !choices.some((choice: { zoneId: string }) => choice.zoneId === "unseen-room"),
@@ -935,7 +935,7 @@ await runCase("scene-travel/doorway-after-hours", async () => {
     calls++;
     assert.equal((options as { responseFormat?: unknown }).responseFormat, undefined);
     const prompt = messages.map(({ content }) => content).join("\n");
-    assert.ok(prompt.includes('{"scene":['));
+    assert.ok(prompt.includes("Write plain paragraphs.") || prompt.includes('{"scene":['));
     const choices = visitOptions(prompt);
     const choice = choices.find(
       (row: { actorId: string; zoneId: string }) => row.actorId === "mara" && row.zoneId === "common",
@@ -1374,9 +1374,7 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       assert(!reminder.includes('choice:"enter N"'));
       if (!localListeners.length) assert(reminder.includes("Initial listeners: " + JSON.stringify(["mara"])));
       const selected = fixtureCrossing(reminder, "mara", "back-room");
-      assert(
-        messages.some(({ content }) => content.includes("Mark an actual crossing with choice on its visible entry")),
-      );
+      assert(messages.some(({ content }) => content.includes("write [move N] alone on its own line")));
       const crossing = { visible: arrival, cross: selected };
       if (scenario === "declined") {
         return { content: writer(mara({ words: "I’ll keep the envelope here for you." })), finishReason: "stop" };
@@ -1501,7 +1499,7 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         else
           assert.equal(
             held.diagnostic.replyIssue,
-            ["unmarked-crossing", "ownerless-anchor", "unheard-anchor"].includes(scenario)
+            ["unknown-wrapper", "unmarked-crossing", "ownerless-anchor", "unheard-anchor"].includes(scenario)
               ? "invalid_dialogue_tag"
               : "structured_reply",
           );
@@ -1630,7 +1628,7 @@ await runCase("scene-travel/reading-steps", async () => {
   ];
   let calls = 0;
   host.model.chatComplete = async (messages) => {
-    assert(messages.some((msg) => msg.content.includes('{"scene":[')));
+    assert(messages.some((msg) => msg.content.includes("Write plain paragraphs.")));
     calls++;
     return {
       content: writer(
