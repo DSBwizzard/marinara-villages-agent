@@ -38,7 +38,7 @@ import {
   selectActorContinuity,
   selectRoomContinuity,
 } from "./continuity-retrieval.js";
-import { appendHistoryWithin, historySuffixStart, selectEpisodeHistory } from "./episodes.js";
+import { appendHistoryWithin, historyPressureBoundary, historySuffixStart, selectEpisodeHistory } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { estimatedTextTokens } from "./text-recall.js";
 import type { RecallPriority } from "./recall-priority.js";
@@ -512,7 +512,13 @@ export function narrationContinuityContext(
       ? appendHistoryWithin(exchanges, 6_144, weight)
       : sceneContextWindow
         ? exchanges
-        : exchanges.slice(historySuffixStart(exchanges, 6_144, weight));
+        : exchanges.slice(
+            historyPressureBoundary(
+              exchanges,
+              historySuffixStart(exchanges, 6_144, weight),
+              ({ block }) => block.transcriptOrdinal,
+            ),
+          );
   const transcriptAfter = parts.length;
   const sharedRecall = history.sharedRecall ?? [];
   const calendar = capturedSceneCalendar({ startedAt: at }, state.timeZone);

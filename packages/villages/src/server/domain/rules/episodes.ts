@@ -423,6 +423,21 @@ export function historySuffixStart<T>(rows: readonly T[], budget: number, weight
   return start;
 }
 
+/** Start on a stable boundary when it preserves the three most recent fitting rows. */
+export function historyPressureBoundary<T>(
+  rows: readonly T[],
+  firstFit: number,
+  ordinal: (row: T) => number | undefined,
+): number {
+  if (!firstFit) return firstFit;
+  const last = Math.min(firstFit + 3, rows.length - Math.min(3, rows.length - firstFit));
+  for (let start = firstFit; start <= last && start < rows.length; start++) {
+    const position = ordinal(rows[start]);
+    if (position !== undefined && position % 4 === 0) return start;
+  }
+  return firstFit;
+}
+
 /** Select complete exchanges locally; an earlier callback can use a witnessed excerpt. */
 export function selectEpisodeHistory(
   collection: EpisodeCollection,
@@ -529,18 +544,21 @@ export function selectEpisodeHistory(
   });
   if (sceneId) {
     const current = candidates.filter((row) => row.episode.sceneId === sceneId && row.index > after);
-    const sceneWindow =
-      sceneContextWindow === undefined
-        ? appendHistoryWithin(current, bytes, (row) => row.bytes)
-        : sceneContextWindow
-          ? current
-          : current.slice(historySuffixStart(current, bytes, (row) => row.bytes));
     const ordinal = new Map(
       collection.records
         .slice(after + 1)
         .filter((episode) => episode.sceneId === sceneId)
         .map((episode, index) => [episode.id, index]),
     );
+    const firstFit = sceneContextWindow === null ? historySuffixStart(current, bytes, (row) => row.bytes) : 0;
+    const sceneWindow =
+      sceneContextWindow === undefined
+        ? appendHistoryWithin(current, bytes, (row) => row.bytes)
+        : current.slice(
+            sceneContextWindow === null
+              ? historyPressureBoundary(current, firstFit, (row) => ordinal.get(row.view.id))
+              : 0,
+          );
     const sceneIds = new Set(sceneWindow.map((row) => row.view.id));
     const recalled = candidates.filter(({ score }) => score > 0).sort((a, b) => b.score - a.score || b.index - a.index);
     const sharedWords = ({ view }: (typeof candidates)[number]) =>
