@@ -2028,7 +2028,7 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
           name: "The Hearth",
           zones: [
             {
-              ...defaultVenueSpace("other"),
+              ...defaultVenueSpace("other", "A wooden threshold opens onto the street."),
               id: "exterior",
               name: "Entrance",
               kind: "exterior",
@@ -2036,7 +2036,7 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
               connectedTo: ["quarters"],
             },
             {
-              ...defaultVenueSpace("other"),
+              ...defaultVenueSpace("other", "There is a small cot by the wall."),
               id: "quarters",
               name: "Upstairs room",
               kind: "restricted",
@@ -2076,10 +2076,11 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
           prompt,
           /Crossing choices|For a lasting change|To introduce a new supporting character|Open resident proposals/,
         );
-        if (variant === "stale")
-          await repository.mutateAuthority((world) => {
-            findLocation(world, "hearth")!.zones![1].seen = false;
-          });
+        if (variant === "stale") {
+          const root = await host.documents.getById("villages", "villages-village");
+          root.data.venues.find(({ id }) => id === "hearth").zones[1].seen = false;
+          assert(await host.documents.update({ ...root, expectedRevision: root.revision }));
+        }
       }
       const row =
         calls === 1
