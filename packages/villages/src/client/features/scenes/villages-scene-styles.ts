@@ -281,7 +281,9 @@ ${tag}[data-scene-keyboard] .${tag}-room-screen[data-mobile="true"] .${tag}-chat
 .${tag}-room-actions-menu button:nth-child(7) { animation-delay:120ms; }
 .${tag}-room-actions-menu button:nth-child(8) { animation-delay:140ms; }
 @keyframes villages-scene-action-in { from { opacity:0; transform:translateX(-12px); } to { opacity:1; transform:translateX(0); } }
+.${tag}-room-screen .${tag}-chat-cast { pointer-events:none; }
 .villages-scene-portrait-trigger { position:absolute; inset:0; z-index:2; border:0; padding:0; background:transparent; cursor:pointer; pointer-events:auto; }
+.${tag}-room-screen[data-mobile="true"] .villages-scene-portrait-trigger { left:50%; right:auto; width:min(100%,max(44px,var(--portrait-action-width))); translate:-50% 0; }
 .villages-scene-portrait-trigger:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; border-radius:.75rem; }
 .villages-scene-portrait-actions { position:absolute; top:38%; left:82%; z-index:4; pointer-events:auto; display:grid; gap:.25rem; color:var(--foreground); text-shadow:none; font-size:1rem; }
 .villages-scene-portrait-actions[data-left="true"] { left:auto; right:82%; }

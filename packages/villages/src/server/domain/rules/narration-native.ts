@@ -241,7 +241,12 @@ export function prepareNarrationNative(
   const accessBefore = new Map(
     narrationAccessScopes(
       state,
-      ["player", ...(readset.source.scene.contactGeneration?.actorIds ?? readset.source.scene.activeIds)],
+      [
+        "player",
+        ...(readset.focusedDecision?.kind === "access"
+          ? [readset.focusedDecision.actorId]
+          : (readset.source.scene.contactGeneration?.actorIds ?? readset.source.scene.activeIds)),
+      ],
       scene.placeId,
     ).map((scope) => [scope.venueId, scope]),
   );

@@ -265,7 +265,8 @@ export function decodeTaggedSceneReply(
   const flatWriter = readset.writerBeats === 5;
   const orderedWriter = flatWriter || readset.writerBeats === 4;
   const authoritative = readset.authoritativeSceneBeats === true;
-  const authoredDecisions = readset.decisionBeats || sceneInputComposition(readset.source) !== undefined;
+  const authoredDecisions =
+    readset.decisionBeats || !!readset.focusedDecision || sceneInputComposition(readset.source) !== undefined;
   const followSpeech = (agrees: boolean, to: unknown, trespass: boolean) => {
     const room = scene.sceneAttendance?.layout?.find(({ id }) => id === to)?.name;
     if (!agrees) return to ? "I won't cross with you." : "I'll stop following here.";

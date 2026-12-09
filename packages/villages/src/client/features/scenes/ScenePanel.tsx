@@ -1162,6 +1162,7 @@ export function RoomPanel({
                   {
                     "--cast-center": `${((mobile ? mobileSlot?.x : slot?.x) ?? (index + 0.5) / displayed.length) * 100}%`,
                     "--cast-depth": `${mobileSlot?.depth ?? 0}px`,
+                    "--portrait-action-width": `${100 / (displayed.length + 2)}cqw`,
                     ...(slot
                       ? { "--cast-left": `${(slot.x - slot.width / 2) * 100}%`, "--cast-width": `${slot.width * 100}%` }
                       : {}),

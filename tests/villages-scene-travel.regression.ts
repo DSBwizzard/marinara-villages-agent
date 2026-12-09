@@ -2016,6 +2016,13 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
       configure(world) {
         world.spontaneousEvents = false;
         world.venues[0].name = "The Old Greens";
+        const second = structuredClone(world.villagers[0]);
+        Object.assign(second, {
+          characterId: "ella",
+          incarnation: "ella:access",
+          cardSnapshot: { ...second.cardSnapshot, id: "ella", name: "Ella" },
+        });
+        world.villagers.push(second);
         const hearth = venueFixture({
           id: "hearth",
           name: "The Hearth",
@@ -2039,9 +2046,15 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
           ],
         });
         initializeVenueAccess(hearth);
-        hearth.access!.managerIds = ["mara"];
+        hearth.access!.managerIds = ["mara", "ella"];
         hearth.zones![1].access!.mode = "permission-required";
         world.venues.push(hearth);
+      },
+      configureScene(scene) {
+        const ella = { characterId: "ella", name: "Ella", doing: "Listening" };
+        scene.participants.push(ella);
+        scene.sceneAttendance!.occupants.push({ ...ella, zoneId: "common" });
+        scene.activeIds.push("ella");
       },
     });
     const repository = createVillageRepository(() => host.documents as never);
