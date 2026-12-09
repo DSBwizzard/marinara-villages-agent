@@ -1304,7 +1304,7 @@ await runCase("weekly-agenda/composed-evidence", async () => {
       const packet = JSON.parse(messages.at(-2)!.content);
       assert.deepEqual(
         packet.map(({ kind }: { kind: string }) => kind),
-        ["spoken", "private", "spoken", "attempt", "spoken", "attempt"],
+        ["speech", "private", "speech", "attempt", "speech", "attempt"],
       );
       assert.deepEqual(
         packet.map((piece: { source?: object }) => piece.source),
