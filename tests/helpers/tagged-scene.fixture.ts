@@ -5,8 +5,8 @@ export function sceneChatDraft(message: string, kind: "say" | "do" = "say") {
 }
 
 export function crossingRows(prompt: string): [number, string, string | null, string, ...string[]][] {
-  const line = prompt.split("\n").find((row) => row.includes("Crossing choices [N,"));
-  return line ? JSON.parse(line.slice(line.indexOf("]: ", line.indexOf("Crossing choices [N,")) + 3)) : [];
+  const rows = /(?:Resident routes|Crossing choices) \[N,[^\n]*?\]: ([^\n]+)/u.exec(prompt);
+  return rows ? JSON.parse(rows[1]) : [];
 }
 export function fixtureCrossing(prompt: string, actor: string, to: string | null, trespass = false) {
   const row = crossingRows(prompt).find(

@@ -491,6 +491,8 @@ export function decodeTaggedSceneReply(
           });
           return eligible.length === 1 ? eligible[0] : undefined;
         },
+        // Keep the original citation position without creating a line or a witness.
+        () => positions.push("ignored-witness-" + (positions.length + 1)),
       )
     : undefined;
   const lines = writer

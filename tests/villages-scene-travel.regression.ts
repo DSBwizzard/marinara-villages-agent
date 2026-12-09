@@ -211,7 +211,7 @@ for (const scenario of [
       const prompt = messages.map(({ content }) => content).join("\n");
       if (prompt.includes("The player asks the resident for one visit")) {
         calls++;
-        assert.doesNotMatch(prompt, /Crossing choices|Visit choices|Scoped native access authority/);
+        assert.doesNotMatch(prompt, /Crossing choices|Resident routes|Visit choices|Scoped native access authority/);
         return {
           content: JSON.stringify({
             scene: [
@@ -280,7 +280,7 @@ for (const scenario of [
             .join(""),
           afterMove ? crossing.activity : beforeMove[calls - 1],
         );
-        assert.match(reminder, new RegExp(`Keep the player in "${zone}" until they use Move or Visit`));
+        assert.match(reminder, new RegExp(`Keep the player in "${zone}" until Move or Visit`));
         const segments =
           calls === 1
             ? [
@@ -1202,7 +1202,7 @@ await runCase("scene-travel/permission-across-doorway", async () => {
     calls++;
     if (calls === 1) return { content: writer(mara({ words: "I can hear you." })), finishReason: "stop" };
     const reminder = messages.at(-1)!.content;
-    assert(reminder.includes("Audible one Zone away (cannot see gestures until a crossing)"));
+    assert(reminder.includes("Audible one Zone away"));
     const choices = visitOptions(reminder);
     const grant = choices.find((row: { zoneId: string }) => row.zoneId === "back-room");
     assert(grant);
@@ -1372,17 +1372,10 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       const routes = crossingRows(reminder);
       assert.equal(routes.filter(([, id, to]) => id === "mara" && to === "back-room").length, 1);
       assert(!reminder.includes('choice:"enter N"'));
-      if (!localListeners.length)
-        assert(reminder.includes("heard the player before any crossing: " + JSON.stringify(["mara"])));
+      if (!localListeners.length) assert(reminder.includes("Initial listeners: " + JSON.stringify(["mara"])));
       const selected = fixtureCrossing(reminder, "mara", "back-room");
-      const example = messages
-        .flatMap(({ content }) => content.split("\n"))
-        .find((line) => line.startsWith('{"scene":') && line.includes('"choice":'));
-      assert(example, "the request illustrates the advertised decision inside a complete reply");
-      const replyShape = JSON.parse(example);
-      assert.deepEqual(Object.keys(replyShape), ["scene"]);
       assert(
-        replyShape.scene.some((entry: { choice?: number; kind: string }) => entry.choice && entry.kind === "visible"),
+        messages.some(({ content }) => content.includes("Mark an actual crossing with choice on its visible entry")),
       );
       const crossing = { visible: arrival, cross: selected };
       if (scenario === "declined") {
@@ -1566,7 +1559,10 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         const past = prompt
           .split("\n")
           .filter((line) => line.startsWith('{"interaction":'))
-          .flatMap((line) => JSON.parse(line).interaction.historyLines);
+          .flatMap((line) => {
+            const { historyLines, pastDialogue } = JSON.parse(line).interaction;
+            return historyLines ?? pastDialogue.map(([kind, who, text]: string[]) => ({ kind, who, text }));
+          });
         assert.deepEqual(past.find((line) => line.text === arrival)?.zoneCrossing, [
           { actor: "mara", couldSeePlayerBefore: false, couldSeePlayerAfter: true },
         ]);
@@ -1581,7 +1577,8 @@ await runCase("scene-travel/adjacent-arrival", async () => {
             finishReason: "stop",
           };
         const claim = past.find((line) => line.text === bluff);
-        assert(claim?.witnessedWords && !claim.zoneCrossing);
+        assert(claim && (claim.witnessedWords || (claim.kind === "words" && claim.who === "mara")));
+        assert(!claim.zoneCrossing);
         assert(!prompt.includes("Mara watched the note being hidden."));
         return { content: writer(mara({ words: "You can ask me again if you like." })), finishReason: "stop" };
       };
@@ -2074,7 +2071,7 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
         assert.match(prompt, /standing permission/);
         assert.doesNotMatch(
           prompt,
-          /Crossing choices|For a lasting change|To introduce a new supporting character|Open resident proposals/,
+          /Crossing choices|Resident routes|For a lasting change|To introduce a new supporting character|Open resident proposals/,
         );
         if (variant === "stale") {
           const root = await host.documents.getById("villages", "villages-village");

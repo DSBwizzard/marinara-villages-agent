@@ -311,7 +311,7 @@ async function checkNarrationAndSpeech(separate: boolean) {
   let calls = 0;
   host.model.chatComplete = async (messages: { content: string }[]) => {
     calls++;
-    assert(messages.at(-1)!.content.includes("Present speakers:"));
+    assert(messages.some(({ content }) => content.includes("withPlayer") || content.includes("Present speakers:")));
     return {
       finishReason: "stop",
       content: JSON.stringify({

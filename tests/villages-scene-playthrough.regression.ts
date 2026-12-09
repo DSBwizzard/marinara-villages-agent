@@ -704,8 +704,8 @@ for (const rating of ["sfw", "nsfw"] as const)
       await send("remember-tea", "What kind of tea did I say I like?", (messages) => {
         assert(messages.some((row) => row.content.includes(tea)));
         assert(
-          !messages.some((row) => row.content.includes("I'm going to want some space.")),
-          "bounded history omitted the first exchange",
+          messages.some((row) => row.content.includes("I'm going to want some space.")),
+          "a roomy connection keeps the first witnessed exchange",
         );
         return reply("Strong ginger tea.");
       });

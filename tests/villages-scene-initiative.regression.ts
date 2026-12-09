@@ -174,7 +174,10 @@ for (const { id, input, review } of cases) {
       assert.equal(prompt.includes(wish), id === "disagreement");
       const direction = fitted.messages[0].content.split("\n\n").find((block) => block.startsWith("GM of Villages."));
       assert(direction);
-      const controlDirection = direction.replace(/Continue from the latest beat\..*$/u, controlEnding);
+      const controlDirection = direction.replace(
+        /Answer the latest Say and Do in order\. Give the player their turn when the immediate response is clear\./u,
+        controlEnding,
+      );
       assert.notEqual(controlDirection, direction, "the matched prompts must vary their ending guidance");
       const candidate = fitted.messages;
       assert.equal(candidate.filter(({ content }) => content.includes(direction)).length, 1);

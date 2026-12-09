@@ -199,9 +199,12 @@ for (const context of [
     ...context,
     contactGeneration: scene.contactGeneration,
   });
+  const location = sceneLocationContext(context, venue, ["mari"], currentActivity);
   assert.deepEqual(
     scenePromptPacket(prompt, "location").location,
-    sceneLocationContext(context, venue, ["mari"], currentActivity),
+    context === moved
+      ? { venue: location.venue, zone: location.player.zone, withPlayer: [{ who: "mari", doing: "Talking" }] }
+      : location,
     "the actual writer refreshes positions on arrival and movement, in the current GM context",
   );
 }

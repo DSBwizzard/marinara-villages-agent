@@ -30,12 +30,22 @@ const entryFields = new Set([
   "evidence",
 ]);
 
+function inertWitnessEcho(value: unknown): boolean {
+  return (
+    object(value) &&
+    Object.keys(value).length === 1 &&
+    typeof value.ref === "string" &&
+    /^(?:h:|e)\d{1,12}\.\d{1,12}$/u.test(value.ref)
+  );
+}
+
 /** Adapt the flat wire to the ordered validator. A row supplies exactly one text channel and one choice. */
 export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields[] | null {
   if (Object.keys(value).some((key) => key !== "scene" && key !== "memories") || !Array.isArray(value.scene))
     return null;
   if (readset.villagerOpening && Object.hasOwn(value, "memories")) return null;
-  const result: { who?: unknown; parts: Fields[]; cross?: number; inferSpeaker?: true }[] = [];
+  const result: { who?: unknown; parts: Fields[]; cross?: number; inferSpeaker?: true; ignoredWitnessEcho?: true }[] =
+    [];
   const offset = readset.sceneSpeechActions?.length ?? 0;
   const selectedCrossings = new Set<number>();
   const action = readset.source.scene.contactGeneration?.sceneAction;
@@ -55,6 +65,26 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
   let introducedCharacter: string | undefined;
   for (const [index, supplied] of value.scene.entries()) {
     let row = supplied;
+    if (readset.ordinaryWitnessEchoRecovery && object(row) && inertWitnessEcho(row.witnessedWords)) {
+      if (
+        row.kind === "speech" &&
+        Object.keys(row).every((key) => ["kind", "who", "text", "witnessedWords"].includes(key))
+      ) {
+        const { witnessedWords: _echo, ...speech } = row;
+        row = speech;
+      } else if (
+        Object.keys(row).every((key) => key === "witnessedWords" || key === "source") &&
+        (row.source === undefined ||
+          (object(row.source) &&
+            Object.keys(row.source).length === 1 &&
+            typeof row.source.spoken === "number" &&
+            Number.isSafeInteger(row.source.spoken) &&
+            row.source.spoken > 0))
+      ) {
+        result.push({ ignoredWitnessEcho: true, parts: [] });
+        continue;
+      }
+    }
     if (readset.readableOrdinaryReply && object(row)) {
       if (
         (row.kind === "spoken" || row.kind === "dialogue") &&
