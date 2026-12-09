@@ -6,7 +6,7 @@ A conversation continues while someone from it remains within ordinary earshot, 
 
 After Founding, Home and Work show current arrangements. Pending offers keep their original terms and signatures. New job and housing proposals are deferred. REPAIR can correct an arrangement.
 
-Click or tap a character and use the shoeprints to open **Move With**. Pick a known, connected Zone you can both enter and write the invitation in your own words. If they agree, you make that crossing together. You can still ask a character to cross on their own in ordinary Say. **Move** checks access and capacity for each traveler and honors older saved company agreements.
+Click or tap a character and use the shoeprints to open **Move With**. Pick a known, connected Zone you can both enter and write the invitation in your own words. If they agree, you make that crossing together. You can still ask a character to cross on their own in ordinary Say. A resident can also leave the conversation from an adjacent Zone when they have an available exit. The scene updates their position at the point they go. **Move** checks access and capacity for each traveler and honors older saved company agreements.
 
 Villagers can still travel during their own encounters. Only travelers know the full journey from experience. A flexible break with no assigned place lets a Villager stay where they were last seen. A scheduled destination or obligation can call them away.
 

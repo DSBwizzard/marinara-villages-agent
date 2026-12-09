@@ -194,6 +194,7 @@ export function routeZoneEvents(
   explicitSceneEvidence = false,
   orderedSceneBeats: boolean | 2 = false,
   automaticReading = false,
+  remoteDeparturePlayback = false,
 ) {
   const venue = scene.contactGeneration?.venue;
   if (!venue) return false;
@@ -223,6 +224,16 @@ export function routeZoneEvents(
     )
       line.physicalIdsAfter = inZones([playerZone], index);
     const row = asRecord(segments[index]);
+    if (
+      remoteDeparturePlayback &&
+      line.kind === "narration" &&
+      orderedMoves.some(
+        (move) => move.segment === index && move.zoneId === "" && position(move.characterId, index - 1) !== playerZone,
+      )
+    ) {
+      line.narratorOnly = true;
+      delete line.physicalIdsAfter;
+    }
     if (line.narratorOnly) {
       line.zoneId = playerZone;
       line.heardBy = ["player"];

@@ -68,6 +68,7 @@ export type NarrationReadset = {
   unattributedPlayback?: true;
   sceneReplyContract?: true;
   readableOrdinaryReply?: true;
+  proseSceneReply?: true;
   ordinaryWitnessEchoRecovery?: true;
   scopedSceneActions?: true;
   scopedRoomTarget?: string;

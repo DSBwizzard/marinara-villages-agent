@@ -373,8 +373,10 @@ export function prepareNarrationNative(
       memoryRequire(command.type !== "permission.grant", "Use the current access decision");
     if (readset.decisionBeats)
       memoryRequire(command.type !== "appointment" && command.type !== "scene.end", "Use the current Scene action");
-    const sources = command.source.map((ref) => bindNarrationSource(ref, context));
     const beat = reply.segments[row.segment];
+    const remoteDeparture =
+      readset.proseSceneReply && command.type === "depart" && context.lines[row.segment].narratorOnly;
+    const sources = remoteDeparture ? [] : command.source.map((ref) => bindNarrationSource(ref, context));
     if (readset.taggedSceneReply && beat.kind === "dialogue" && beat.offerWork)
       memoryRequire(
         sources.every((source) =>
@@ -408,7 +410,8 @@ export function prepareNarrationNative(
         (source) =>
           source.moment && source.episodeId === readset.source.episodeId && source.moment.index <= row.segment,
       ) &&
-        (command.type === "scene.end" ||
+        (remoteDeparture ||
+          command.type === "scene.end" ||
           command.type === "move.request" ||
           (command.type === "move" && command.who === "player") ||
           (command.type === "contact.end" && command.who === "player") ||

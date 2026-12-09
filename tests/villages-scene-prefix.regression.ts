@@ -1,4 +1,4 @@
-// Test cases: scene-prefix/current-native-context, scene-prefix/ordinary-budget
+// Test cases: scene-prefix/current-native-context, scene-prefix/ordinary-budget, scene-prefix/prose-crossings
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
@@ -290,5 +290,76 @@ await runCase("scene-prefix/ordinary-budget", async () => {
     }
   } finally {
     mock.timers.reset();
+  }
+});
+
+await runCase("scene-prefix/prose-crossings", async () => {
+  const host = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world, now) {
+      configureSceneCostWorld(world, now, "ordinary");
+      world.spontaneousEvents = false;
+    },
+  });
+  const transcripts: string[][] = [];
+  let reply = 0;
+  host.model.chatComplete = async (messages) => {
+    assert(messages.some((message) => message.content.includes("Write plain paragraphs.")));
+    transcripts.push(
+      messages.filter((message) => message.content.includes('{"interaction":')).map(({ content }) => content),
+    );
+    const routeText = messages.at(-1)?.content.match(/Resident routes [^:\n]+: (\[\[.*\]\])/u)?.[1];
+    const routes: [number, string, string | null][] = routeText ? JSON.parse(routeText) : [];
+    const move = (to: string | null) => {
+      const row = routes.find(([, actor, destination]) => actor === "mara" && destination === to);
+      assert(row, "Expected Mara's route to " + to);
+      return "[move " + row[0] + "]";
+    };
+    const content = [
+      () =>
+        "[mara]: Try Juniper Steps.\n\n[mara]: Three strokes.\n\n[memories]: {invalid\nThis continuation is private.",
+      () => "[mara]: I can talk from the Entrance.\n\n" + move("exterior"),
+      () => "[mara]: I can hear you from here.\n\n[action mara]: Mara lifts the crate.",
+      () => "[mara]: I will be back in the room.\n\n" + move("common"),
+      () => "[mara]: I will give you a little quiet.\n\n" + move("exterior"),
+      () => "[mara]: See you tomorrow.\n\n" + move(null),
+      () => "The room is quiet.",
+    ][reply++]!();
+    return { content, finishReason: "stop" };
+  };
+  try {
+    await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    for (const [index, expected] of ["common", "exterior", "exterior", "common", "exterior", null, null].entries()) {
+      const answer = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId: "prose-crossing-" + index,
+          mode: "chat",
+          targetId: "",
+          expectedSceneRevision: host.scene().sceneRevision,
+          ...sceneChatDraft('"Would you like to talk?"'),
+        },
+      });
+      assert.equal(answer.statusCode, 200, answer.body);
+      const current = host.scene();
+      assert.equal(current.zoneId, "common");
+      const position = current.departedIds?.includes("mara")
+        ? null
+        : (current.accompanying?.find(({ characterId }) => characterId === "mara")?.zoneId ??
+          current.sceneAttendance?.occupants.find(({ characterId }) => characterId === "mara")?.zoneId);
+      assert.equal(position, expected, "Settled position after Send " + (index + 1));
+      assert.equal(current.submissions.at(-1)?.acceptance.status, "applied");
+      assert(!current.lines.some((line) => line.content.includes("This continuation is private.")));
+      assert(!current.lines.some((line) => line.content.includes("Mara lifts the crate.")));
+    }
+    assert.equal(reply, 7);
+    assert(host.scene().lines.some((line) => line.content === "Try Juniper Steps."));
+    assert(host.scene().lines.some((line) => line.content === "Three strokes."));
+    assert(transcripts[1][0], "A witnessed exchange should enter the prefix");
+    for (const next of transcripts.slice(2, 6)) assert.equal(next[0], transcripts[1][0]);
+  } finally {
+    await host.stop();
   }
 });
