@@ -664,8 +664,10 @@ export function createSceneWriting({
           zone.remainingPlaces,
       )
       .map((zone) => [companyZoneName(zone.id), zone.remainingPlaces]);
+    const attendanceRules =
+      "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use positions at the time of each beat. A resident can bluff. Their words establish what they said.";
     const attendanceDirection =
-      "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use positions at the time of each beat. A resident can bluff. Their words establish what they said. " +
+      (!ordinary ? attendanceRules + " " : "") +
       (!speakers.length && tagged
         ? "No established speaker is present. " +
           (mode === "greet"
@@ -761,6 +763,10 @@ export function createSceneWriting({
         SCENE_WRITER_FORMAT,
         ordinary
           ? "The attached part supplies its evidence. Speech records what was said. Visible results record what happened. Use the local time and light. Leave unobserved time unfilled."
+          : "",
+        ordinary ? attendanceRules : "",
+        ordinary
+          ? "New crossings and arrivals follow the player submission. Put a listed crossing choice on the visible entry where the actor crosses. Put later speech and action on later entries. Future plans stay conversational. Plan a time makes appointments."
           : "",
       ]),
       metadata: blocksFor([
@@ -1077,7 +1083,7 @@ export function createSceneWriting({
                 ? " For repeated wording, occurrence counts matches in Do passages followed by speech, starting at 1."
                 : "")
             : "") +
-          " Any new crossing or arrival follows the submission.\n" +
+          (ordinary ? "\n" : " Any new crossing or arrival follows the submission.\n") +
           (submission.some((part) => part.kind === "private")
             ? "Private thought guides this reply only. Keep it and its paraphrases out of shared narration. Residents need independent evidence to react.\n"
             : "")
@@ -1099,7 +1105,7 @@ export function createSceneWriting({
       (scene.visitorIntroduction
         ? 'Mark Mari’s first farewell words with choice:"farewell".'
         : [
-            groundedEntrance || adjacentSpeakers.length || crossings.length
+            !ordinary && (groundedEntrance || adjacentSpeakers.length || crossings.length)
               ? "Describe what the player can see. Someone across a doorway can speak within earshot."
               : "",
             visibleSpeakers.length ? "Present speakers: " + JSON.stringify(visibleSpeakers.map(speechHeader)) : "",
@@ -1108,7 +1114,10 @@ export function createSceneWriting({
                 JSON.stringify(adjacentSpeakers.map(speechHeader))
               : "",
             crossings.length
-              ? "Put the listed number in choice on the visible entry where the actor actually crosses. Put subsequent speech and action on later entries. Crossing choices [N, actor, Zone ID or null for leaving, destination, any conditions]: " +
+              ? (ordinary
+                  ? ""
+                  : "Put the listed number in choice on the visible entry where the actor actually crosses. Put subsequent speech and action on later entries. ") +
+                "Crossing choices [N, actor, Zone ID or null for leaving, destination, any conditions]: " +
                 JSON.stringify(
                   crossings.map((c, i) => [
                     sceneSpeechActions.length + i + 1,
@@ -1124,7 +1133,7 @@ export function createSceneWriting({
                 })
               : "",
             crossingLimits.length ? "Available Villager places by destination: " + JSON.stringify(crossingLimits) : "",
-            plan ? "" : "Future plans stay conversational. Plan a time makes appointments.",
+            ordinary || plan ? "" : "Future plans stay conversational. Plan a time makes appointments.",
             standingWithdrawal.length
               ? 'These issuers can withdraw the player’s existing standing invitation to this Zone. On words telling the player it is withdrawn use choice:"withdraw access". Issuers: ' +
                 JSON.stringify(standingWithdrawal)

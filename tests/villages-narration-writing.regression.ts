@@ -818,10 +818,10 @@ await runCase("narration-writing/departed-speaker", async () => {
   ).location;
   assert.equal(door.nextOpening, "18:00");
   assert.deepEqual(location.publicVisitingHours, [{ zone: shop.name, status: "open" }]);
-  assert.match(f.messages().at(-1).content, /Ordinary speech carries within a Zone and one connection away/u);
   const emptyCast = "No established speaker is present.";
   assert(f.messages().at(-1).content.includes(emptyCast));
   const emptyFormat = f.messages().find((row) => row.content.startsWith("## Response format\n")).content;
+  assert.match(emptyFormat, /Ordinary speech carries within a Zone and one connection away/u);
   const emptyExample = JSON.parse(emptyFormat.split("\n").find((line: string) => line.startsWith('{"scene"'))!);
   assert.deepEqual(Object.keys(emptyExample.scene[0]), ["kind", "text"]);
   assert.equal(emptyExample.scene[0].kind, "visible");
@@ -953,6 +953,14 @@ await runCase("narration-writing/single-request", async () => {
   assert.equal(messages[cut].role, "user");
   assert(!messages.some((message) => message.content.includes("[speaker-id]")));
   assert(messages[cut].content.includes('whisper:"recipient ID"'));
+  for (const rule of [
+    "Ordinary speech carries",
+    "New crossings and arrivals follow the player submission",
+    "Future plans stay conversational",
+  ]) {
+    assert(messages[cut].content.includes(rule), rule + " belongs in the cacheable format");
+    assert(!messages.slice(cut + 1).some(({ content }) => content.includes(rule)), rule + " is sent only once");
+  }
   assert.doesNotMatch(frame.content, /"whisper\|shout"/u);
   assert.match(system, /Portray residents in their own voices using what each knows/u);
   assert.match(system, /Only submitted speech is audible/u);
