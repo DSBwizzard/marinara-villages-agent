@@ -9,7 +9,7 @@ type Omission =
 function labeledLine(line: string) {
   return line
     .trim()
-    .replace(/^\u200b+/u, "")
+    .replace(/^[\s\u200b]+/u, "")
     .replace(/^\d+[.)][\s\u200b]*(?=\[)/u, "");
 }
 const moveLine = /^\[move ([1-9]\d*)\]$/u;
