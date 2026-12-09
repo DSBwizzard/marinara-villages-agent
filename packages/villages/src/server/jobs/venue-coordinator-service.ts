@@ -1138,6 +1138,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
                   ...(latest.rememberFor ? { submittedRememberFor: latest.rememberFor } : {}),
                   ...(latest.plan && { submittedPlan: latest.plan }),
                   ...(latest.accessRequest && { submittedAccessRequest: latest.accessRequest }),
+                  ...(latest.sceneAction && { submittedSceneAction: latest.sceneAction }),
                   ...(latest.moveWithZoneId && {
                     submittedMoveWith: { actorId: latest.targetId, zoneId: latest.moveWithZoneId },
                   }),
@@ -1171,6 +1172,7 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
                   ...(saved.rememberFor ? { submittedRememberFor: saved.rememberFor } : {}),
                   ...(saved.plan && { submittedPlan: saved.plan }),
                   ...(saved.accessRequest && { submittedAccessRequest: saved.accessRequest }),
+                  ...(saved.sceneAction && { submittedSceneAction: saved.sceneAction }),
                   ...(saved.moveWithZoneId && {
                     submittedMoveWith: { actorId: saved.targetId, zoneId: saved.moveWithZoneId },
                   }),

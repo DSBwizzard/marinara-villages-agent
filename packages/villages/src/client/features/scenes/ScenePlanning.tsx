@@ -9,12 +9,14 @@ export function ScenePlanning({
   actor,
   disabled,
   onPlan,
+  onAvailability,
   onClose,
 }: {
   sceneId: string;
   actor: { id: string; name: string };
   disabled: boolean;
   onPlan: (plan: ScenePlan, message: string) => void;
+  onAvailability?: (date: string, message: string) => void;
   onClose: () => void;
 }) {
   const [options, setOptions] = useState<ScenePlanningOptions>();
@@ -24,6 +26,7 @@ export function ScenePlanning({
   const [weekDate, setWeekDate] = useState<string>();
   const [showWeek, setShowWeek] = useState(false);
   const [error, setError] = useState("");
+  const [inquiry, setInquiry] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     void request<ScenePlanningOptions>(
@@ -56,8 +59,15 @@ export function ScenePlanning({
         autoComplete="off"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!place || !options?.residents.some(({ id }) => id === resident) || disabled) return;
+          if (!options?.residents.some(({ id }) => id === resident) || disabled) return;
           const fields = new FormData(event.currentTarget);
+          const message = String(fields.get("message")).trim();
+          if (!message) return;
+          if (inquiry) {
+            onAvailability?.(date, message);
+            return;
+          }
+          if (!place) return;
           const start = String(fields.get("start")),
             end = String(fields.get("end"));
           const minute = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
@@ -77,33 +87,47 @@ export function ScenePlanning({
             activity,
             time: { date, startMinute, endMinute, venueId: place.venue.id, zoneId: place.zone.id },
           };
-          const message = String(fields.get("message")).trim();
-          if (message) onPlan(plan, message);
+          onPlan(plan, message);
         }}
       >
         {error && <p role="alert">{error}</p>}
         {!options && !error && <p role="status">Loading residents and places…</p>}
+        {options?.residents.length && onAvailability ? (
+          <button
+            type="button"
+            onClick={() => {
+              setInquiry(!inquiry);
+              setError("");
+            }}
+          >
+            {inquiry ? "Propose a time" : "Ask about availability"}
+          </button>
+        ) : null}
         {options &&
           (!options.residents.length ? (
             <p>No resident is here to make plans.</p>
-          ) : !locations.length ? (
+          ) : !inquiry && !locations.length ? (
             <p>No known meeting place is available.</p>
           ) : (
             <>
-              <label>
-                Activity
-                <input autoComplete="off" name="activity" maxLength={240} required />
-              </label>
-              <label>
-                Place
-                <select value={destination || "0"} onChange={(e) => setDestination(e.target.value)}>
-                  {locations.map(({ venue, zone }, i) => (
-                    <option key={i} value={i}>
-                      {venue.name} — {zone.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {!inquiry && (
+                <>
+                  <label>
+                    Activity
+                    <input autoComplete="off" name="activity" maxLength={240} required />
+                  </label>
+                  <label>
+                    Place
+                    <select value={destination || "0"} onChange={(e) => setDestination(e.target.value)}>
+                      {locations.map(({ venue, zone }, i) => (
+                        <option key={i} value={i}>
+                          {venue.name} — {zone.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
               <label>
                 Village date
                 <input
@@ -111,18 +135,27 @@ export function ScenePlanning({
                   type="date"
                   value={date}
                   min={options.today}
+                  max={
+                    inquiry
+                      ? new Date(Date.parse(options.today) + 6 * 86_400_000).toISOString().slice(0, 10)
+                      : undefined
+                  }
                   onChange={(e) => setDate(e.target.value)}
                   required
                 />
               </label>
-              <label>
-                From
-                <input autoComplete="off" type="time" name="start" required />
-              </label>
-              <label>
-                Until
-                <input autoComplete="off" type="time" name="end" required />
-              </label>
+              {!inquiry && (
+                <>
+                  <label>
+                    From
+                    <input autoComplete="off" type="time" name="start" required />
+                  </label>
+                  <label>
+                    Until
+                    <input autoComplete="off" type="time" name="end" required />
+                  </label>
+                </>
+              )}
               <label>
                 What do you say?
                 <textarea autoComplete="off" name="message" maxLength={4000} required />
@@ -131,7 +164,7 @@ export function ScenePlanning({
                 Known Agenda
               </button>
               <button type="submit" disabled={disabled}>
-                Propose time
+                {inquiry ? "Ask about availability" : "Propose time"}
               </button>
             </>
           ))}

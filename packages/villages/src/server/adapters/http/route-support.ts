@@ -84,6 +84,7 @@ export type VenueTurnBody = {
   plan?: unknown;
   moveWithZoneId?: unknown;
   accessRequest?: unknown;
+  sceneAction?: unknown;
   sayLength?: unknown;
   composition?: unknown;
   retryOfAttemptId?: string;

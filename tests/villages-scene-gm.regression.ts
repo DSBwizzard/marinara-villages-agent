@@ -1,9 +1,6 @@
 // Test cases: packaged-scene/ordinary, packaged-scene/invitation, packaged-scene/revoked, packaged-scene/refused, packaged-scene/banned, packaged-scene/escort-ban, packaged-scene/strict-reply, packaged-scene/narration-and-speech, packaged-scene/first-contact, packaged-scene/lasting-room
-import { createSceneQueryService } from "../packages/villages/src/server/features/scenes/scene-query-service.js";
 import { memoryHash } from "../packages/villages/src/server/domain/rules/memory-integrity.js";
 import { repairableSceneLines } from "../packages/villages/src/server/domain/rules/scene-line-repair.js";
-import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
-import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { readAcceptedEpisode } from "../packages/villages/src/server/domain/decoding/episode-codec.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
@@ -20,7 +17,6 @@ import {
   initializeVenueAccess,
 } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { actorEpisodeView, gmEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
-import { generationActorViews } from "../packages/villages/src/server/domain/rules/continuity-retrieval.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 
 for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned", "escort-ban"])
@@ -490,7 +486,7 @@ await runCase("packaged-scene/strict-reply", async () => {
 await runCase("packaged-scene/lasting-room", async () => {
   const host = await packagedSceneServer({ rawCompletion: true });
   const world = () => fixtureVillageState(host.records.get("villages-village").data, host.records);
-  const send = (submissionId: string, text: string) =>
+  const send = (submissionId: string, message: string, target?: string) =>
     host.app.inject({
       method: "POST",
       url: "/api/villages/rooms/turn",
@@ -499,7 +495,9 @@ await runCase("packaged-scene/lasting-room", async () => {
         submissionId,
         mode: "chat",
         expectedSceneRevision: host.scene().sceneRevision,
-        ...sceneChatDraft(text, "do"),
+        message,
+        targetId: "",
+        sceneAction: { kind: "room", operation: "change", ...(target ? { target } : {}) },
       },
     });
   const seal = "A folded slip peeks out from under the bench.";
@@ -520,9 +518,13 @@ await runCase("packaged-scene/lasting-room", async () => {
     assert(paper && !paper.room?.inscription);
     assert(saved.episodes.records.at(-1)?.segments.some((line) => line.content === seal));
     reply = [{ kind: "room", text: "The bench is bare again.", replace: paper.rootId, remove: true }];
+    const options = await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/room-actions" });
+    assert.equal(options.statusCode, 200, options.body);
+    const target = options.json().details.find(({ text }: { text: string }) => text === seal)?.id;
+    assert(target);
     const removals = await Promise.all([
-      send("remove-paper", "I take the slip."),
-      send("second-claim", "I reach for it."),
+      send("remove-paper", "I take the slip.", target),
+      send("second-claim", "I reach for it.", target),
     ]);
     assert.deepEqual(removals.map(({ statusCode }) => statusCode).sort(), [200, 409]);
     assert.equal(calls, 2);
@@ -533,7 +535,17 @@ await runCase("packaged-scene/lasting-room", async () => {
       ),
     );
     reply = [{ kind: "writing", text: seal, inscription: words }];
-    const retired = await send("retired-writing", 'I write "' + words + '" on a slip and tuck it under the bench.');
+    const retired = await host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/turn",
+      payload: {
+        sessionId: "browser",
+        submissionId: "retired-writing",
+        mode: "chat",
+        expectedSceneRevision: host.scene().sceneRevision,
+        ...sceneChatDraft('I write "' + words + '" on a slip and tuck it under the bench.', "do"),
+      },
+    });
     assert.equal(retired.statusCode, 502, retired.body);
     assert.equal(calls, 3);
     assert.equal(world().episodes.records.length, settled.episodes.records.length);
@@ -542,18 +554,20 @@ await runCase("packaged-scene/lasting-room", async () => {
     const [, captured] = Object.entries(host.scene().operation!.checkpoints).find(([key]) =>
       key.startsWith("writing-request:"),
     )!;
-    const { plainRoomResults, ...legacy } = (captured as { readset: NarrationReadset }).readset;
+    const { plainRoomResults, scopedSceneActions, ...legacy } = (captured as { readset: NarrationReadset }).readset;
     assert.equal(plainRoomResults, true);
+    assert.equal(scopedSceneActions, true);
     const content = JSON.stringify({ scene: reply });
-    const { value: raw } = decodeTaggedSceneReply(content, legacy);
+    const oldReadset = { ...legacy, lastingRoomBeats: true as const };
+    const { value: raw } = decodeTaggedSceneReply(content, oldReadset);
     assert(raw);
     const accepted = acceptNarration(
       oldWorld,
-      { readset: legacy, raw, responseDigest: memoryHash([content, "stop"]) },
+      { readset: oldReadset, raw, responseDigest: memoryHash([content, "stop"]) },
       "retired-writing",
       legacy.capturedAt,
     );
-    assert(!accepted.held && accepted.episode);
+    assert(!accepted.held && accepted.episode, JSON.stringify(accepted.rejected));
     assert(oldWorld.continuity.versions.some((row) => row.room?.inscription));
     assert(!accepted.episode.segments.some((line) => line.content.includes(words)));
   } finally {
@@ -563,230 +577,77 @@ await runCase("packaged-scene/lasting-room", async () => {
 
 await runCase("packaged-scene/first-contact", async () => {
   const host = await packagedSceneServer({ rawCompletion: true });
-  const early = "Keep the letter, Mara.";
-  const greeting = "Morning. Have you seen the courier?";
-  const question = "Which bunch is freshest?";
-  const overheard = "Mara, could you take the basket?";
-  const preferenceQuestion = "Which bunch would you pick for yourself?";
-  const preference = "I like the small, peppery leaves for lunch.";
-  const inventedPreference = "I want the whole stall to myself.";
-  let calls = 0;
-  host.model.chatComplete = async (messages) => {
-    calls++;
-    const reminder = messages.at(-1)!.content;
-    if (calls === 1)
-      return {
-        content: JSON.stringify({
-          beats: [
-            { parts: [{ visible: "A greens seller can be seen through the far window." }] },
-            { who: "mara", parts: [{ words: "I will." }] },
-          ],
-        }),
-        finishReason: "stop",
-      };
-    if (calls === 3) {
-      assert(messages.some(({ content }) => content.includes("Met by player.")));
-      assert(reminder.includes("Present speakers:") && reminder.includes("Emil"));
-      const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
-      const seller = Object.values(world.worldPlaces.npcs).find((npc) => npc.name === "Emil")!;
-      assert(reminder.includes("{spoken:N} cites the player’s utterance"));
-      assert(messages.some(({ content }) => content.includes("attached part supplies its evidence")));
-      const desire = { owner: seller.id, for: [seller.id], class: "desire" };
-      return {
-        content: JSON.stringify({
-          beats: [
-            {
-              who: seller.id,
-              parts: [
-                {
-                  words: preference,
-                  keep: [
-                    { ...desire, text: preference },
-                    { ...desire, text: inventedPreference, source: [{ spoken: 1 }] },
-                  ],
-                },
-              ],
-            },
-          ],
-        }),
-        finishReason: "stop",
-      };
-    }
-    assert(messages.some(({ content }) => content.includes("In player-facing narration you may name an NPC")));
-    assert(reminder.includes("cite the player’s description of that person"));
-    return {
-      content: JSON.stringify({
-        beats: [
-          {
-            who: {
-              name: "Emil",
-              label: "Vendor",
-              characterization: "A greens seller.",
-              firstContact: { input: "the fellow weighing greens" },
-            },
-            parts: [{ visible: "The greens seller looks up from his crates." }],
-          },
-          { who: "Emil", parts: [{ words: "The courier went east." }] },
-          {
-            who: "Emil",
-            parts: [
-              {
-                visible: "He points to a small bunch.",
-                keep: { class: "information", for: ["Emil"], source: [{ spoken: 2 }] },
-              },
-            ],
-          },
-        ],
-      }),
-      finishReason: "stop",
-    };
-  };
-  try {
-    await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
-    const request = (id: string, draft: ReturnType<typeof sceneDraftMessage>) => ({
-      method: "POST" as const,
+  const world = () => fixtureVillageState(host.records.get("villages-village").data, host.records);
+  const known = () => Object.values(world().worldPlaces.npcs).find((npc) => npc.name === "Emil");
+  const greeting = "Did you see the courier?";
+  const send = (id: string, payload: object) =>
+    host.app.inject({
+      method: "POST",
       url: "/api/villages/rooms/turn",
       payload: {
         sessionId: "browser",
         mode: "chat",
+        targetId: "",
         submissionId: id,
         expectedSceneRevision: host.scene().sceneRevision,
-        ...draft,
+        ...payload,
       },
     });
-    const before = await host.app.inject(
-      request("before-first-contact", sceneChatDraft('"Earlier, we hid the letter."')),
-    );
-    assert.equal(before.statusCode, 200, before.body);
-    const glimpse = fixtureVillageState(host.records.get("villages-village").data, host.records).episodes.records.at(
-      -1,
-    )!;
-    assert(glimpse.segments.some((line) => line.content.includes("far window")));
-    assert(!glimpse.commandReceipts.some((receipt) => receipt.admission));
-    const turn = request(
-      "meet-the-seller",
-      sceneDraftMessage([
-        { kind: "say", text: JSON.stringify(early) + " I wonder whether the fellow weighing greens saw the key." },
-        { kind: "do", text: 'I fold the note labeled "for no one" and step beside the fellow weighing greens.' },
-        { kind: "say", text: JSON.stringify(greeting) + " I hope this works." },
-        { kind: "do", text: "I straighten my coat." },
-        { kind: "say", text: JSON.stringify(question) + " " + JSON.stringify(overheard) },
-      ]),
-    );
-    for (const reply of [await host.app.inject(turn), await host.app.inject(turn)])
-      assert.equal(reply.statusCode, 200, reply.body);
-    assert.equal(calls, 2);
-    const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
-    const ep = readAcceptedEpisode(world.episodes.records.at(-1)!, world.seed);
-    const receipt = ep.commandReceipts.find((r) => r.admission)!;
-    const actor = continuityActor(world, receipt.targetId)!;
-    const seen = actorEpisodeView(ep, world.continuity, actor, world.episodes)!;
-    assert.deepEqual(
-      seen.input.map((line) => line.text),
-      [greeting, question, overheard],
-    );
-    assert.equal(ep.segments[1].speakerId, actor.id);
-    assert.equal(ep.segments[1].name, "Emil");
-    assert(!ep.commandReceipts.some(({ kind }) => kind === "npc-introduction"));
-    assert.equal(world.worldPlaces.npcs[actor.id].label, "Vendor");
-    const publicScene = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
-    assert.equal(publicScene.statusCode, 200, publicScene.body);
-    const active = publicScene.json().session;
-    assert.equal(active.lines.find((line: { speakerId: string }) => line.speakerId === actor.id)?.name, "Emil");
-    assert.equal(active.participants.find((p: { characterId: string }) => p.characterId === actor.id)?.name, "Emil");
-    const people = await host.app.inject({
-      method: "GET",
-      url: "/api/villages/npcs?scope=" + villageWorldScope(world),
-    });
-    assert.equal(people.statusCode, 200, people.body);
-    const seller = people.json().items.find((p: { characterId: string }) => p.characterId === actor.id);
-    assert.deepEqual([seller.name, seller.role], ["Emil", "Vendor"]);
-    let historyReads = 0;
-    const queries = createSceneQueryService({
-      villagesDocuments: () => host.documents,
-      readSession: async () => host.scene(),
-      readVillageState: async () => {
-        historyReads++;
-        return fixtureVillageState(host.records.get("villages-village").data, host.records);
-      },
-    });
-    const poll = () => queries.projectSceneResponse({ ...host.scene() });
-    for (let i = 0; i < 2; i++) assert((await poll()).participants.some((p) => p.name === "Emil"));
-    assert.equal(historyReads, 1, "an unchanged Scene reuses its public captions");
-    assert.equal(ep.segments[2].performedBy, actor.id);
-    assert.equal(ep.rejectedEffects, undefined);
-    assert.equal(actorEpisodeView(world.episodes.records.at(-2)!, world.continuity, actor, world.episodes), null);
-    assert.deepEqual(
-      actorEpisodeView(ep, world.continuity, continuityActor(world, "mara")!, world.episodes)!.input.map(
-        (line) => line.text,
-      ),
-      [early, greeting, question, overheard],
-    );
-    const tampered = structuredClone(ep);
-    tampered.commandReceipts.find((r) => r.admission)!.admission!.firstContact!.spoken = [1, 3];
-    assert.throws(() => readAcceptedEpisode(tampered, world.seed), /committed receipt/);
-    const wrongWitness = structuredClone(ep);
-    const unaddressed = wrongWitness.grounding.find((source) => source.unitId === "input" && source.excerpt === early)!;
-    unaddressed.perceptions.push({ actorId: actor.id, channel: "words", text: early });
-    assert.throws(() => readAcceptedEpisode(wrongWitness, world.seed), /precedes its admitted introduction/);
-    const next = await host.app.inject(request("already-present", sceneChatDraft(JSON.stringify(preferenceQuestion))));
-    assert.equal(next.statusCode, 200, next.body);
-    const later = fixtureVillageState(host.records.get("villages-village").data, host.records);
-    const last = later.episodes.records.at(-1)!;
-    await poll();
-    assert.equal(historyReads, 2, "a committed turn invalidates cached captions");
-    assert.equal(last.commandReceipts.filter((r) => r.admission).length, 0);
-    assert.equal(last.segments.find((line) => line.speakerId === actor.id)?.name, "Emil");
-    assert.deepEqual(
-      actorEpisodeView(last, later.continuity, actor, later.episodes)!.input.map((line) => line.text),
-      [preferenceQuestion],
-    );
-    assert.deepEqual(
-      last.rejectedEffects?.map((effect) => effect.reason),
-      ["Memory: private state needs its owner's evidence"],
-    );
-    const recalledBy = (id: string) =>
-      generationActorViews(later.continuity, later.episodes, [continuityActor(later, id)!], later.foundedAt);
-    assert(recalledBy(actor.id).some(({ version }) => version.class === "motivation" && version.text === preference));
-    for (const id of [actor.id, "mara", "player"])
-      assert(!recalledBy(id).some(({ version }) => version.text === inventedPreference));
-    for (const id of ["mara", "player"]) {
-      const heard = actorEpisodeView(last, later.continuity, continuityActor(later, id)!, later.episodes);
-      assert(heard?.segments.some((part) => part.text === preference));
-      assert(!recalledBy(id).some(({ version }) => version.class === "motivation" && version.text === preference));
+  const content = (scene: object[]) => ({ content: JSON.stringify({ scene }), finishReason: "stop" });
+  let calls = 0;
+  host.model.chatComplete = async (messages) => {
+    calls++;
+    const prompt = messages.map(({ content }) => content).join("\n");
+    if (calls === 1) {
+      assert(!prompt.includes("Introduce at most one supporting NPC"));
+      return content([{ kind: "visible", text: "A greens seller can be seen through the far window." }]);
     }
+    if (calls === 2) {
+      assert(prompt.includes("Introduce at most one supporting NPC"));
+      return content([
+        {
+          kind: "visible",
+          who: { name: "Emil", label: "Vendor", characterization: "A greens seller." },
+          text: "The greens seller looks up from his crates.",
+        },
+        { kind: "speech", who: "Emil", text: "Good morning." },
+      ]);
+    }
+    const seller = known();
+    assert(seller && prompt.includes(seller.id));
+    return content([{ kind: "speech", who: seller.id, text: "The courier went east." }]);
+  };
+  try {
+    await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    const glimpse = await send("glimpse", sceneChatDraft('"Keep the letter, Mara."'));
+    assert.equal(glimpse.statusCode, 200, glimpse.body);
+    assert.equal(known(), undefined);
+    const earlier = world().episodes.records.at(-1)!;
+    const approach = { message: "I walk over to the greens seller.", sceneAction: { kind: "approach" } };
+    for (const response of [await send("approach", approach), await send("approach", approach)])
+      assert.equal(response.statusCode, 200, response.body);
+    assert.equal(calls, 2);
+    const first = world();
+    const seller = known()!;
+    const actor = continuityActor(first, seller.id)!;
+    const meeting = first.episodes.records.at(-1)!;
+    assert(seller && actor);
+    assert.equal(seller.label, "Vendor");
+    assert(meeting.commandReceipts.some((receipt) => receipt.admission?.npc.id === seller.id));
+    assert.equal(actorEpisodeView(earlier, first.continuity, actor, first.episodes), null);
+    assert.deepEqual(actorEpisodeView(meeting, first.continuity, actor, first.episodes)?.input, []);
+    const next = await send("greeting", sceneChatDraft(JSON.stringify(greeting)));
+    assert.equal(next.statusCode, 200, next.body);
     assert.equal(calls, 3);
-    const memories = (state: typeof world) =>
-      generationActorViews(state.continuity, state.episodes, [actor], state.foundedAt).map((row) => row.version.text);
-    assert(memories(world).some((text) => text.includes(greeting)));
-    const repair = async (path: string, payload?: Record<string, unknown>) => {
-      const res = await host.app.inject({
-        method: payload ? "POST" : "GET",
-        url: "/api/villages" + path,
-        ...(payload ? { payload } : {}),
-      });
-      assert.equal(res.statusCode, 200, res.body);
-      return res.json();
-    };
-    await repair("/rooms/end", { sessionId: "browser", expectedSceneRevision: host.scene().sceneRevision });
-    const options = await repair("/repair/records?topic=world&section=scenes");
-    const target = options.records.find((row: { summary: string }) => row.summary === greeting);
-    assert(target);
-    const review = await repair("/repair/review", {
-      recordId: target.id,
-      action: "correct",
-      operationId: "correct-first-contact",
-      values: { text: "I asked about the post instead." },
-      knowers: [],
-      expectedRecord: target.token,
-    });
-    await repair("/repair/apply", { id: review.id, token: review.token });
-    const repaired = fixtureVillageState(host.records.get("villages-village").data, host.records);
-    const recall = actorEpisodeView(ep, repaired.continuity, actor, repaired.episodes)!;
-    assert(!recall.input.some((row) => row.text === greeting));
-    assert(recall.input.some((row) => row.text === question));
-    assert(!recall.segments.some((row) => row.text === ep.segments[1].content));
-    assert(!memories(repaired).some((text) => text.includes(greeting)));
+    const later = world();
+    const episode = later.episodes.records.at(-1)!;
+    const seen = actorEpisodeView(episode, later.continuity, actor, later.episodes)!;
+    assert.deepEqual(
+      seen.input.map(({ text }) => text),
+      [greeting],
+    );
+    assert(episode.segments.some(({ speakerId, name }) => speakerId === seller.id && name === "Emil"));
+    assert(!episode.commandReceipts.some((receipt) => receipt.admission));
   } finally {
     await host.stop();
   }

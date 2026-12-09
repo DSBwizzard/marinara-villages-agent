@@ -180,6 +180,7 @@ export function narrationContinuityContext(
   proposalSigners: string[] = [],
   recallInput = input,
   focusedActorId?: string,
+  requiredRoomIds: string[] = [],
 ) {
   memoryRequire(state.seed === scene.villageSeed && scene.zoneId, "Scene continuity scope changed");
   const episodeId = sceneEpisodeId(state.seed, scene.id, operationId);
@@ -330,7 +331,7 @@ export function narrationContinuityContext(
   const roomSelection = selectRoomContinuity(state.continuity, state.episodes, room, at, {
     query: recallInput,
     bytes: capacity,
-    requiredIds: [],
+    requiredIds: requiredRoomIds,
     preferredIds: repairs.flatMap((repair) => repair.entries),
     wholeRoom: false,
     withheldVersions,

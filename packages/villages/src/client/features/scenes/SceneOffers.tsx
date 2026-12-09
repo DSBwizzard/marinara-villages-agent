@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { request, messageFrom } from "../../shared/api.js";
+import { SceneActionDialog } from "./SceneActionDialog.js";
+import type { SceneAction } from "../../../shared/contracts/village.js";
 import { ModalDialog } from "../../shared/ModalDialog.js";
 import type { AgendaTime, AgendaWeek } from "../../../shared/contracts/agenda.js";
 import { workTime } from "../../../shared/helpers/venue-work.js";
@@ -15,7 +17,11 @@ type Appointment = {
   place?: string;
   time?: Pick<AgendaTime, "date" | "startMinute" | "endMinute">;
 };
-type Offers = { offers: { token: string; terms: string; canWithdraw: boolean }[]; appointments?: Appointment[] };
+type Offers = {
+  offers: { token: string; terms: string; canWithdraw: boolean; canDecide?: boolean; actorIds?: string[] }[];
+  appointments?: Appointment[];
+  residents?: { id: string; name: string }[];
+};
 
 const appointmentDate = new Intl.DateTimeFormat(undefined, {
   weekday: "long",
@@ -28,12 +34,16 @@ export function SceneOffers({
   sceneId,
   disabled,
   noticeChips,
+  onSceneAction,
 }: {
   sceneId: string;
   disabled: boolean;
   noticeChips: HTMLDivElement | null;
+  onSceneAction?: (action: SceneAction, message: string) => Promise<boolean | undefined>;
 }) {
   const path = "/rooms/" + encodeURIComponent(sceneId) + "/offers";
+  const [discussion, setDiscussion] = useState<{ token?: string; actorIds?: string[] }>();
+  const [residents, setResidents] = useState<NonNullable<Offers["residents"]>>([]);
   const [choices, setChoices] = useState<Offers["offers"]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [appointmentsOpen, setAppointmentsOpen] = useState(false);
@@ -50,6 +60,7 @@ export function SceneOffers({
       .then((reply) => {
         if (!controller.signal.aborted) {
           setChoices(reply.offers ?? []);
+          setResidents(reply.residents ?? []);
           setAppointments(reply.appointments ?? []);
           setError("");
         }
@@ -150,6 +161,18 @@ export function SceneOffers({
                     <button type="button" disabled={disabled || busy} onClick={() => void confirm(offer)}>
                       Confirm appointment
                     </button>
+                    {onSceneAction && residents.some(({ id }) => id === offer.actorId) && (
+                      <button
+                        type="button"
+                        disabled={disabled || busy}
+                        onClick={() => {
+                          setAppointmentsOpen(false);
+                          setDiscussion({ token: offer.token, actorIds: [offer.actorId] });
+                        }}
+                      >
+                        Discuss offer
+                      </button>
+                    )}
                   </section>
                 ))}
                 {appointmentError && <p role="alert">{appointmentError}</p>}
@@ -158,19 +181,44 @@ export function SceneOffers({
           </>,
           noticeChips,
         )}
-      {choices.map(({ token, terms, canWithdraw }) => (
+      {onSceneAction && residents.length > 0 && (
+        <button type="button" disabled={disabled || busy} onClick={() => setDiscussion({})}>
+          Ask about an offer
+        </button>
+      )}
+      {discussion && onSceneAction && (
+        <SceneActionDialog
+          sceneId={sceneId}
+          kind="offer"
+          token={discussion.token}
+          residents={residents.filter(({ id }) => !discussion.actorIds || discussion.actorIds.includes(id))}
+          disabled={disabled || busy}
+          onClose={() => setDiscussion(undefined)}
+          onSend={onSceneAction}
+        />
+      )}
+      {choices.map(({ token, terms, canWithdraw, canDecide, actorIds }) => (
         <section aria-label="Offer" key={token}>
           <strong>Offer</strong> <span>{terms}</span>
-          <button type="button" disabled={disabled || busy} onClick={() => void choose(token, "accept")}>
-            {canWithdraw ? "Confirm terms" : "Accept"}
-          </button>
-          <button
-            type="button"
-            disabled={disabled || busy}
-            onClick={() => void choose(token, canWithdraw ? "withdraw" : "refuse")}
-          >
-            {canWithdraw ? "Withdraw" : "Decline"}
-          </button>
+          {onSceneAction && residents.some(({ id }) => actorIds?.includes(id)) && (
+            <button type="button" disabled={disabled || busy} onClick={() => setDiscussion({ token, actorIds })}>
+              Discuss offer
+            </button>
+          )}
+          {canDecide !== false && (
+            <>
+              <button type="button" disabled={disabled || busy} onClick={() => void choose(token, "accept")}>
+                {canWithdraw ? "Confirm terms" : "Accept"}
+              </button>
+              <button
+                type="button"
+                disabled={disabled || busy}
+                onClick={() => void choose(token, canWithdraw ? "withdraw" : "refuse")}
+              >
+                {canWithdraw ? "Withdraw" : "Decline"}
+              </button>
+            </>
+          )}
         </section>
       ))}
       {error && (

@@ -1,0 +1,230 @@
+// Test cases: scene-focused/availability, scene-focused/room, scene-focused/approach, scene-focused/offer
+import assert from "node:assert/strict";
+import { mock } from "node:test";
+import { runCase } from "../scripts/test-cases.mjs";
+import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
+import { applyAccessCommand } from "../packages/villages/src/server/domain/rules/venue-access.js";
+import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
+import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
+
+async function exercise(work: (input: Awaited<ReturnType<typeof packagedSceneServer>>) => Promise<void>) {
+  mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-09T10:00:00.000Z") });
+  const host = await packagedSceneServer({ rawCompletion: true });
+  try {
+    const active = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    assert.equal(active.statusCode, 200, active.body);
+    await work(host);
+  } finally {
+    await host.stop();
+    mock.timers.reset();
+  }
+}
+
+function send(host: Awaited<ReturnType<typeof packagedSceneServer>>, id: string, payload: object) {
+  return host.app.inject({
+    method: "POST",
+    url: "/api/villages/rooms/turn",
+    payload: {
+      sessionId: "browser",
+      submissionId: "focused-test-" + id,
+      expectedSceneRevision: host.scene().sceneRevision,
+      targetId: "",
+      mode: "chat",
+      ...payload,
+    },
+  });
+}
+
+await runCase("scene-focused/availability", async () =>
+  exercise(async (host) => {
+    let calls = 0;
+    host.model.chatComplete = async (messages) => {
+      calls++;
+      const prompt = messages.map(({ content }) => content).join("\n");
+      if (calls === 1) assert(!prompt.includes('attach choice:"agenda"'));
+      else assert(prompt.includes("availability inquiry for 2026-11-09"));
+      if (calls === 3) assert(prompt.includes("terms:{free:true}"));
+      return {
+        content: JSON.stringify({
+          scene: [
+            {
+              kind: "speech",
+              who: "mara",
+              text: calls === 3 ? "I'm free from 10:01 through the rest of today." : "Ask me again after lunch.",
+              ...(calls === 3 ? { choice: "agenda", terms: { free: true } } : {}),
+            },
+          ],
+        }),
+        finishReason: "stop",
+      };
+    };
+    const ordinary = await send(host, "ordinary", sceneChatDraft('"When are you free?"'));
+    assert.equal(ordinary.statusCode, 200, ordinary.body);
+    const focused = await send(host, "inquiry", {
+      targetId: "mara",
+      message: "When are you free?",
+      sceneAction: { kind: "availability", actorId: "mara", date: "2026-11-09" },
+    });
+    assert.equal(focused.statusCode, 200, focused.body);
+    assert.equal(calls, 2);
+    const stale = await send(host, "date", {
+      targetId: "mara",
+      message: "Are you free?",
+      sceneAction: { kind: "availability", actorId: "mara", date: "2026-12-31" },
+    });
+    assert.equal(stale.statusCode, 409, stale.body);
+    assert.equal(calls, 2);
+    const exact = await send(host, "exact", {
+      targetId: "mara",
+      message: "What is the full time you are free today?",
+      sceneAction: { kind: "availability", actorId: "mara", date: "2026-11-09" },
+    });
+    assert.equal(exact.statusCode, 200, exact.body);
+    const repo = createVillageRepository(() => host.documents as never);
+    const saved = await repo.readAuthority({ memories: true });
+    assert(saved.continuity.versions.some(({ agenda }) => agenda?.kind === "told" && agenda.actorId === "mara"));
+    assert.equal(calls, 3);
+  }),
+);
+
+await runCase("scene-focused/room", async () =>
+  exercise(async (host) => {
+    let calls = 0;
+    host.model.chatComplete = async (messages) => {
+      calls++;
+      assert(messages.some(({ content }) => content.includes("Resolve the attempted Room action")));
+      return {
+        content: JSON.stringify({ scene: [{ kind: "visible", text: "The bench stays where it is." }] }),
+        finishReason: "stop",
+      };
+    };
+    const list = await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/room-actions" });
+    assert.equal(list.statusCode, 200, list.body);
+    assert.equal(calls, 0);
+    const stale = await send(host, "room-stale", {
+      message: "I try to move the bench.",
+      sceneAction: { kind: "room", operation: "change", target: "stale" },
+    });
+    assert.equal(stale.statusCode, 409, stale.body);
+    assert.equal(calls, 0);
+    const reply = await send(host, "room-attempt", {
+      message: "I try to install a stool.",
+      sceneAction: { kind: "room", operation: "change" },
+    });
+    assert.equal(reply.statusCode, 200, reply.body);
+    assert.equal(calls, 1);
+  }),
+);
+
+await runCase("scene-focused/approach", async () =>
+  exercise(async (host) => {
+    let calls = 0;
+    host.model.chatComplete = async (messages) => {
+      calls++;
+      const prompt = messages.map(({ content }) => content).join("\n");
+      assert.equal(prompt.includes("Introduce at most one supporting NPC"), calls === 2);
+      return {
+        content: JSON.stringify({ scene: [{ kind: "visible", text: "No one comes over." }] }),
+        finishReason: "stop",
+      };
+    };
+    const ordinary = await send(host, "ordinary", sceneChatDraft('"Hello?"'));
+    assert.equal(ordinary.statusCode, 200, ordinary.body);
+    const reply = await send(host, "approach", {
+      message: "I approach the baker.",
+      sceneAction: { kind: "approach" },
+    });
+    assert.equal(reply.statusCode, 200, reply.body);
+    assert.equal(calls, 2);
+  }),
+);
+
+await runCase("scene-focused/offer", async () =>
+  exercise(async (host) => {
+    const repo = createVillageRepository(() => host.documents as never);
+    await repo.mutateAuthority((world) => {
+      const venue = world.venues[0];
+      venue.access!.managerIds = ["player"];
+      applyAccessCommand(
+        venue,
+        {
+          action: "work-propose",
+          operationId: "counter-discussion",
+          expectedRevision: venue.access!.revision,
+          zoneId: null,
+          characterId: "mara",
+          terms: {
+            characterId: "mara",
+            activity: "Mind the counter",
+            zoneId: "common",
+            accessZoneIds: ["common"],
+            days: ["Friday"],
+            startMinute: 540,
+            endMinute: 600,
+          },
+        },
+        "player",
+        world.setupAt,
+        ["player", "mara"],
+        [],
+        ["mara"],
+      );
+    });
+    const offers = async () => {
+      const response = await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/offers" });
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json().offers;
+    };
+    assert.deepEqual(await offers(), []);
+    let calls = 0;
+    host.model.chatComplete = async (messages) => {
+      calls++;
+      const prompt = messages.map(({ content }) => content).join("\n");
+      assert.equal(prompt.includes("counter-discussion"), calls > 1);
+      return {
+        content: JSON.stringify({
+          scene: [
+            {
+              kind: "speech",
+              who: "mara",
+              text:
+                calls === 1
+                  ? "Let's talk later."
+                  : calls === 2
+                    ? "The offer is to mind the counter Friday, nine to ten."
+                    : "I agree to those hours.",
+              ...(calls > 1 ? { choice: calls === 2 ? "proposal 1 present" : "proposal 1 agree" } : {}),
+            },
+          ],
+        }),
+        finishReason: "stop",
+      };
+    };
+    const ordinary = await send(host, "ordinary-offer", sceneChatDraft('"Was there an offer?"'));
+    assert.equal(ordinary.statusCode, 200, ordinary.body);
+    assert.deepEqual(await offers(), []);
+    const presented = await send(host, "present", {
+      targetId: "mara",
+      message: "Could you tell me about the offer?",
+      sceneAction: { kind: "offer", actorId: "mara" },
+    });
+    assert.equal(presented.statusCode, 200, presented.body);
+    const saved = await repo.readAuthority({ memories: true });
+    assert(saved.episodes.records.at(-1)?.arrangementDiscussions?.length);
+    const [card] = await offers();
+    assert(card?.terms.includes("Mind the counter"));
+    const accepted = await send(host, "known", {
+      targetId: "mara",
+      message: "Are you happy to work those hours?",
+      sceneAction: { kind: "offer", actorId: "mara", token: card.token },
+    });
+    assert.equal(accepted.statusCode, 200, accepted.body);
+    const settled = await repo.readAuthority({ memories: true });
+    assert(
+      settled.venues[0].access?.work?.some(
+        ({ characterId, activity }) => characterId === "mara" && activity === "Mind the counter",
+      ),
+    );
+    assert.equal(calls, 3);
+  }),
+);

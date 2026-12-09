@@ -127,37 +127,16 @@ function readWriterFrames(content: string): Fields | null {
 }
 
 export const sceneWriterRules =
-  "Return one JSON object with scene, one ordered list. Each entry has kind and text. Use speech for words, visible for action or surroundings, impression for private narration, and room for a lasting physical result. " +
+  "Return one JSON object with scene, one ordered list. Each entry has kind and text. Use speech for words, visible for action or surroundings, and impression for private narration. " +
   "Name speakers and performers with who. Leave who out for surroundings. Use only what can be seen or heard from the current side. Write naturally in any length or order. Player Do is an attempt. " +
   "Attach an offered choice to the entry where it happens. A numbered choice can identify the speaker or crossing actor. Name who makes a deciding gesture. Supply terms only for new terms the choice requests.";
 
 export const SCENE_PERSONAL_NOTE =
   'For a new personal perspective, optional "memories":[{"class":"desire","owner":"<actor ID>","text":"<motive>","source":["self"]}] goes alongside scene.';
 
-export function sceneWriterFormat(situation: { firstCrossing?: number; speaker: boolean; performer: boolean }) {
-  const scene = situation.speaker
-    ? [
-        { kind: "speech", who: "<speaker ID>", text: "<spoken line>" },
-        ...(situation.performer ? [{ kind: "visible", who: "<speaker ID>", text: "<their action>" }] : []),
-      ]
-    : [{ kind: "visible", text: "<surroundings from the player’s side>" }];
-  return (
-    "Scene format:\n" +
-    JSON.stringify({
-      scene: [
-        ...scene,
-        ...(situation.firstCrossing
-          ? [{ kind: "visible", text: "<actor crossing now>", choice: situation.firstCrossing }]
-          : []),
-      ],
-    }) +
-    "\n" +
-    (situation.firstCrossing
-      ? "Put a crossing number on the entry showing the person actually cross. Start subsequent speech or action in a separate entry. The game updates sight and hearing at the crossing. "
-      : "") +
-    'For directed speech use to:"listener ID" or whisper:"recipient ID".'
-  );
-}
+export const SCENE_WRITER_FORMAT =
+  'Scene format:\n{"scene":[{"kind":"visible","text":"The rain lets up."}]}\n' +
+  'For directed speech use to:"listener ID" or whisper:"recipient ID".';
 
 export function writerObjectText(content: string): string {
   return content.trim().replace(/^\x60{3}(?:json)?[ \t]*\r?\n([^]*?)\r?\n\x60{3}$/iu, "$1");

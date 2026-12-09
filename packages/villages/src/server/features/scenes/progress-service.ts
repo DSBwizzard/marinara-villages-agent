@@ -49,6 +49,7 @@ function matchesSceneRequest(scene: VenueScene, turn: VenueSubmission) {
     source.input === turn.message &&
     sceneAccessRequestKey(source.scene.contactGeneration?.accessRequest) ===
       sceneAccessRequestKey(turn.accessRequest) &&
+    memoryHash(source.scene.contactGeneration?.sceneAction ?? null) === memoryHash(turn.sceneAction ?? null) &&
     source.scene.contactGeneration?.moveWith?.zoneId === turn.moveWithZoneId &&
     (!turn.moveWithZoneId || source.scene.contactGeneration?.moveWith?.actorId === turn.targetId) &&
     sameSceneComposition(sceneInputComposition(source), sceneInputComposition(turn))

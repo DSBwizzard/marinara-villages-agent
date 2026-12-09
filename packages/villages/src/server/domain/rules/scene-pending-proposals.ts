@@ -26,7 +26,7 @@ type Offer = {
   refs: string[];
   revision: number;
 };
-type Signer = { signed?: true };
+type Signer = { signed?: true; presentationOnly?: true };
 export type SceneProposal =
   | Offer
   | ({ kind: "work"; actor: string; venue: string; id: string } & Signer)
@@ -34,6 +34,7 @@ export type SceneProposal =
 export type ProposalAnswer = "agree" | "decline" | "question" | "defer" | "present" | "counter" | "withdraw";
 
 export function availableProposalAnswers(p: SceneProposal): readonly ProposalAnswer[] {
+  if ((p.kind === "work" || p.kind === "housing") && p.presentationOnly) return ["present"];
   if (p.kind === "booking") return ["withdraw", "question", "defer"];
   if (p.kind === "appointment" && p.meeting)
     return p.signed

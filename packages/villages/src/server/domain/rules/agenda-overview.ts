@@ -5,6 +5,7 @@ import { actorEpisodeViews } from "./episodes.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import type { ContinuityEvidence, ContinuityView, ContinuityWrite } from "../models/continuity-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
+import { contactPosition } from "./venue-contact.js";
 import type { VenueScene } from "../models/scene-model.js";
 import { recentAgendaChanges } from "./agenda-changes.js";
 import type { VillageAgendaBlock, VillageState } from "../models/world.js";
@@ -352,6 +353,35 @@ export function sceneAppointmentChoices(world: VillageState, scene: VenueScene, 
       ];
     });
   });
+}
+
+export function sceneBookedDiscussions(world: VillageState, scene: VenueScene, now: Date) {
+  if (scene.status !== "active" || (scene.villageSeed && world.seed !== scene.villageSeed)) return [];
+  const residents = new Set(
+    (world.residentPlans.appointments ?? []).filter((row) => !row.cancelled).map((row) => row.resident.id),
+  );
+  return world.villagers
+    .filter(
+      ({ characterId }) =>
+        residents.has(characterId) &&
+        scene.activeIds.includes(characterId) &&
+        contactPosition(scene, characterId) === scene.zoneId,
+    )
+    .flatMap(({ characterId }) =>
+      knownAgenda(world, characterId, now, true)
+        .pending.filter(({ booked }) => booked)
+        .map((entry) => ({
+          id: entry.id,
+          actorId: characterId,
+          token: memoryHash([entry.token, "confirmed-discussion"]),
+          terms: [
+            entry.activity,
+            entry.time.date,
+            workTime(entry.time.startMinute) + "–" + workTime(entry.time.endMinute),
+            entry.place,
+          ].join(", "),
+        })),
+    );
 }
 
 /** Attach the live booking only to a participant's surviving view of its original offer. */

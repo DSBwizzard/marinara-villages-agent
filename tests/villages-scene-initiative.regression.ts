@@ -6,7 +6,6 @@ import { readVillagerCard } from "../packages/villages/src/server/adapters/engin
 import { configureVillageClock } from "../packages/villages/src/server/adapters/time/clock-gate.js";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
-import { ordinarySceneDirection } from "../packages/villages/src/server/domain/rules/narration-contract.js";
 import { ensureNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
 import { snapshotFromCard } from "../packages/villages/src/server/domain/rules/resident-card-snapshot.js";
 import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
@@ -166,14 +165,15 @@ for (const { id, input, review } of cases) {
       });
       assert.equal(readset.capturedAt, at);
       assert.deepEqual(readset.source.scene.activeIds, activeIds);
-      assert.equal(readset.circumstance?.targets[0]?.zoneId, development ? "exterior" : undefined);
+      assert.equal(readset.circumstance, null, "ordinary Send cannot originate an environmental development");
       assert.equal(
         prompt.includes(commitment),
         id === "commitment-before",
         "only the admitted resident gets his commitment",
       );
       assert.equal(prompt.includes(wish), id === "disagreement");
-      const direction = ordinarySceneDirection(readset.taggedSceneReply);
+      const direction = fitted.messages[0].content.split("\n\n").find((block) => block.startsWith("GM of Villages."));
+      assert(direction);
       const controlDirection = direction.replace(/Continue from the latest beat\..*$/u, controlEnding);
       assert.notEqual(controlDirection, direction, "the matched prompts must vary their ending guidance");
       const candidate = fitted.messages;

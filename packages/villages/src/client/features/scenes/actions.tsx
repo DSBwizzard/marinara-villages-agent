@@ -26,6 +26,7 @@ import {
   sameSceneMoveWith,
   sameSceneAccessRequest,
   sceneSubmissionAccessRequest,
+  sceneSubmissionAction,
   sceneSubmissionMoveWith,
   sceneSubmissionComposition,
   sceneSubmissionText,
@@ -524,6 +525,7 @@ export function useSendRoom(ports: {
         plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
         moveWith?: import("../../../shared/contracts/village.js").SceneMoveWith;
         accessRequest?: import("../../../shared/contracts/village.js").SceneAccessRequest;
+        sceneAction?: import("../../../shared/contracts/village.js").SceneAction;
         message: string;
       },
     ) => {
@@ -533,13 +535,19 @@ export function useSendRoom(ports: {
       const plan = authored?.plan;
       const moveWith = authored?.moveWith;
       const accessRequest = authored?.accessRequest;
+      const sceneAction = authored?.sceneAction;
       const turnInput = {
         message: text,
         mode: "chat" as const,
-        targetId: moveWith?.actorId ?? plan?.actorId ?? accessRequest?.actorId ?? "",
+        targetId:
+          moveWith?.actorId ??
+          plan?.actorId ??
+          accessRequest?.actorId ??
+          (sceneAction && "actorId" in sceneAction ? sceneAction.actorId : ""),
         ...(plan && { plan }),
         ...(moveWith && { moveWithZoneId: moveWith.zoneId }),
         ...(accessRequest && { accessRequest }),
+        ...(sceneAction && { sceneAction }),
         ...sceneCompositionFields(composition),
       };
       if (room === null || !room.id || roomEnded || roomBusy || roomSendInFlightRef.current || text.trim().length === 0)
@@ -622,6 +630,7 @@ export function useSendRoom(ports: {
               !sameScenePlan(pending.plan, plan) ||
               !sameSceneMoveWith(pending.moveWith, moveWith) ||
               !sameSceneAccessRequest(pending.accessRequest, accessRequest) ||
+              JSON.stringify(pending.sceneAction) !== JSON.stringify(sceneAction) ||
               !sameSceneComposition(composition, pending.composition);
             keptUnconfirmedId = true;
           }
@@ -647,6 +656,7 @@ export function useSendRoom(ports: {
           plan,
           moveWith,
           accessRequest,
+          sceneAction,
           composition: composition,
         });
         roomSubmissionIdRef.current = submissionId;
@@ -743,6 +753,7 @@ export function useSendRoom(ports: {
             plan,
             moveWith,
             accessRequest,
+            sceneAction,
           );
           return;
         }
@@ -775,6 +786,7 @@ export function useSendRoom(ports: {
               plan,
               moveWith,
               accessRequest,
+              sceneAction,
             );
             return;
           }
@@ -790,6 +802,7 @@ export function useSendRoom(ports: {
               !sameScenePlan(sceneSubmissionPlan(operation, submissionId), plan) ||
               !sameSceneMoveWith(sceneSubmissionMoveWith(operation, submissionId), moveWith) ||
               !sameSceneAccessRequest(sceneSubmissionAccessRequest(operation, submissionId), accessRequest) ||
+              JSON.stringify(sceneSubmissionAction(operation, submissionId)) !== JSON.stringify(sceneAction) ||
               !sameSceneComposition(sceneSubmissionComposition(operation, submissionId), composition));
           if (differentInput) {
             if (!authored && (!composerEditVersionRef || composerEditVersionRef.current === editVersion))
@@ -850,6 +863,7 @@ export function useSendRoom(ports: {
             plan,
             moveWith,
             accessRequest,
+            sceneAction,
           );
           setRoomError("");
         } else {
@@ -1214,6 +1228,7 @@ export function useRetrySavedScene(ports: {
           !operation.input?.plan &&
           !operation.input?.moveWithZoneId &&
           !operation.input?.accessRequest &&
+          !operation.input?.sceneAction &&
           roomDraft === operation.input?.message &&
           sameSceneComposition(composition, sceneInputComposition(operation.input))
         )

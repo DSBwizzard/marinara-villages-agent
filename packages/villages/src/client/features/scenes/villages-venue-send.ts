@@ -22,6 +22,7 @@ type SceneSendInput = {
   plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
   moveWithZoneId?: string;
   accessRequest?: import("../../../shared/contracts/village.js").SceneAccessRequest;
+  sceneAction?: import("../../../shared/contracts/village.js").SceneAction;
   sayLength?: number;
   composition?: ScenePartEnd[];
   contact?: { kind?: string; boundaryZoneId?: string };
@@ -67,6 +68,7 @@ export function sceneResend(
     JSON.stringify(prior.plan) === JSON.stringify(input.plan) &&
     prior.moveWithZoneId === input.moveWithZoneId &&
     JSON.stringify(prior.accessRequest) === JSON.stringify(input.accessRequest) &&
+    JSON.stringify(prior.sceneAction) === JSON.stringify(input.sceneAction) &&
     sameSceneComposition(sceneInputComposition(prior), sceneInputComposition(input)) &&
     prior.contact?.kind === input.contact?.kind &&
     prior.contact?.boundaryZoneId === input.contact?.boundaryZoneId;

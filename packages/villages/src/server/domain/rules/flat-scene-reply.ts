@@ -38,9 +38,18 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
   const result: { who?: unknown; parts: Fields[]; cross?: number }[] = [];
   const offset = readset.sceneSpeechActions?.length ?? 0;
   const selectedCrossings = new Set<number>();
-  if (readset.focusedDecision && Object.hasOwn(value, "memories")) return null;
+  const action = readset.source.scene.contactGeneration?.sceneAction;
+  if (
+    (readset.focusedDecision || action?.kind === "availability" || action?.kind === "offer") &&
+    Object.hasOwn(value, "memories")
+  )
+    return null;
   let planningDecisions = 0;
   let focusedDecisions = 0;
+  let scopedSelections = 0;
+  let roomResults = 0;
+  let repairClearances = 0;
+  let introducedCharacter: string | undefined;
   for (const [index, row] of value.scene.entries()) {
     if (!object(row) || Object.keys(row).some((key) => !entryFields.has(key))) return null;
     const { kind, text, who: named, performedBy, evidence, choice, terms, ...details } = row;
@@ -82,6 +91,49 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
     let selection = typeof choice === "string" && /^[1-9]\d*$/u.test(choice) ? Number(choice) : choice;
     if (readset.sceneReplyContract && choice === null && terms === undefined && evidence === undefined)
       selection = undefined;
+    if (readset.scopedSceneActions) {
+      if (kind === "room") {
+        if (action?.kind !== "room" || details.hidden !== undefined) return null;
+        roomResults++;
+        if (action.operation === "repair") {
+          if (!readset.repairs.some((repair) => repair.entries.some((id) => id === details.replace))) return null;
+        } else if (readset.scopedRoomTarget !== details.replace) return null;
+      }
+      if (selection === "agenda") {
+        if (action?.kind !== "availability" || who !== action.actorId || ++scopedSelections !== 1) return null;
+      }
+      if (typeof selection === "string" && selection.startsWith("proposal ")) {
+        if (
+          action?.kind !== "offer" ||
+          who !== action.actorId ||
+          ++scopedSelections !== 1 ||
+          (!action.token && !selection.endsWith(" present"))
+        )
+          return null;
+      }
+      if (selection === "circumstance") {
+        if (action?.kind !== "room") return null;
+        if (action.operation === "repair") {
+          if (++repairClearances !== 1) return null;
+        } else if (!readset.circumstance) return null;
+      }
+      if (action?.kind === "availability" || action?.kind === "offer") {
+        if (
+          kind !== "speech" ||
+          who !== action.actorId ||
+          details.keep !== undefined ||
+          (selection !== undefined &&
+            selection !== "agenda" &&
+            (typeof selection !== "string" || !selection.startsWith("proposal ")))
+        )
+          return null;
+      }
+      if (who && typeof who === "object") {
+        if (action?.kind !== "approach" || !object(who) || typeof who.name !== "string") return null;
+        if (introducedCharacter !== undefined && introducedCharacter !== who.name) return null;
+        introducedCharacter = who.name;
+      }
+    }
     const focused = readset.focusedDecision;
     if (focused) {
       if (
@@ -253,6 +305,15 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
       result.push(entry);
     }
   }
+  if (
+    readset.scopedSceneActions &&
+    action?.kind === "room" &&
+    action.operation === "repair" &&
+    roomResults &&
+    !repairClearances
+  )
+    return null;
+  if (readset.scopedSceneActions && action?.kind === "offer" && action.token && scopedSelections !== 1) return null;
   if (readset.focusedDecision ? focusedDecisions !== 1 : readset.proposedTime && !planningDecisions) return null;
   return result;
 }

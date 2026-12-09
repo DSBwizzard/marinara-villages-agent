@@ -1,5 +1,6 @@
 import type { VenueScene } from "../models/scene-model.js";
 import type { VillageState } from "../models/world.js";
+import { sceneAppointmentChoices, sceneBookedDiscussions } from "./agenda-overview.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, supportsMutualOffer } from "./continuity-actors.js";
 import { continuityHolderKey, continuityProtectionUnits, continuityViews } from "./continuity.js";
@@ -100,10 +101,48 @@ function availableOffers(world: VillageState, scene: VenueScene, at: string) {
   });
 }
 
-export function sceneOfferChoices(world: VillageState, scene: VenueScene, at: string) {
-  return [...availableOffers(world, scene, at), ...sceneArrangementChoices(world, scene, at)].map(
-    (offer) => offer.choice,
+export function sceneOfferReference(
+  world: VillageState,
+  scene: VenueScene,
+  at: string,
+  token: string,
+  actorId: string,
+) {
+  const idleScene = { ...scene, operation: undefined };
+  const common = availableOffers(world, idleScene, at).find(
+    (row) => row.choice.token === token && row.witnesses.includes(actorId),
   );
+  if (common) return { kind: "offer" as const, id: common.target.id };
+  const booked = sceneBookedDiscussions(world, idleScene, new Date(at)).find(
+    (row) => row.token === token && row.actorId === actorId,
+  );
+  if (booked) return { kind: "booking" as const, id: booked.id };
+  const pending = sceneAppointmentChoices(world, idleScene, new Date(at)).find(
+    (row) => row.token === token && row.actorId === actorId,
+  );
+  if (pending) return { kind: "appointment" as const, id: pending.id };
+  const arrangement = sceneArrangementChoices(world, idleScene, at).find(
+    (row) => row.choice.token === token && row.witnesses.includes(actorId),
+  );
+  if (!arrangement) return undefined;
+  const { kind, id, person, venue } = arrangement.offer;
+  return { kind, id, person, venue: venue.id };
+}
+
+export function sceneOfferChoices(world: VillageState, scene: VenueScene, at: string) {
+  return [
+    ...[...availableOffers(world, scene, at), ...sceneArrangementChoices(world, scene, at)].map((offer) => ({
+      ...offer.choice,
+      actorIds: offer.witnesses.filter((id) => id !== "player"),
+    })),
+    ...sceneBookedDiscussions(world, scene, new Date(at)).map(({ token, terms, actorId }) => ({
+      token,
+      terms,
+      actorIds: [actorId],
+      canWithdraw: false,
+      canDecide: false,
+    })),
+  ];
 }
 
 export function decideSceneOffer(

@@ -466,7 +466,9 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
               : {
                   sessionId: "browser",
                   submissionId: randomUUID(),
-                  ...sceneChatDraft(message),
+                  ...(id === "physical" || id === "combined"
+                    ? { message, sceneAction: { kind: "room", operation: "change" } }
+                    : sceneChatDraft(message)),
                   mode: "chat",
                   targetId: id === "movement-privacy" ? "bryn" : "",
                   expectedSceneRevision: host.scene().sceneRevision,

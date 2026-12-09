@@ -1,5 +1,6 @@
 import { hasPublishedRoomSubmission } from "./villages-room-reading";
 import { sceneDraftSpeech, type SceneComposition, type SceneMode } from "../../../shared/helpers/scene-composer.js";
+import { SceneActionDialog } from "./SceneActionDialog.js";
 import { ScenePlanning } from "./ScenePlanning.js";
 import type { ScenePlan } from "../../../shared/contracts/agenda.js";
 import { SceneComposer, type SceneComposerHandle } from "./SceneComposer.js";
@@ -16,6 +17,7 @@ import {
 } from "react";
 import type {
   ResidentSprite,
+  SceneAction,
   RoomRecordEvent,
   SceneChangeIssue,
   SceneView,
@@ -205,6 +207,7 @@ export function RoomPanel({
   onDraft,
   onSend,
   onPlan,
+  onSceneAction,
   onAskAccess,
   onMoveWith,
   sendOnEnter,
@@ -257,6 +260,7 @@ export function RoomPanel({
   onDraft: (value: string, composition: SceneComposition) => void;
   onSend: () => void;
   onAskAccess?: (accessRequest: SceneAccessRequest, message: string) => Promise<boolean | undefined>;
+  onSceneAction?: (action: SceneAction, message: string) => Promise<boolean | undefined>;
   onPlan?: (plan: ScenePlan, message: string) => Promise<boolean | undefined>;
   onMoveWith?: (moveWith: SceneMoveWith, message: string) => Promise<boolean | undefined>;
   sendOnEnter: boolean;
@@ -307,6 +311,7 @@ export function RoomPanel({
     portraitTriggerRef.current?.focus({ preventScroll: true });
   }
   const [planActor, setPlanActor] = useState<{ id: string; name: string }>();
+  const [sceneActionDialog, setSceneActionDialog] = useState<"room" | "approach">();
   const [actionsView, setActionsView] = useState<"menu" | "move" | null>(null);
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [noticeChips, setNoticeChips] = useState<HTMLDivElement | null>(null);
@@ -943,6 +948,23 @@ export function RoomPanel({
               >
                 <SceneActionIcon name="venue" />
               </button>
+              {onSceneAction &&
+                !ended &&
+                !room.visitorIntroduction &&
+                (["room", "approach"] as const).map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    role="menuitem"
+                    disabled={!canSend}
+                    onClick={() => {
+                      setActionsView(null);
+                      setSceneActionDialog(kind);
+                    }}
+                  >
+                    {kind === "room" ? "Change this place" : "Approach someone"}
+                  </button>
+                ))}
               <button
                 type="button"
                 role="menuitem"
@@ -987,6 +1009,19 @@ export function RoomPanel({
           ) : null}
         </span>
       </div>
+      {sceneActionDialog && onSceneAction && (
+        <SceneActionDialog
+          key={room.id + ":" + sceneActionDialog}
+          sceneId={room.id}
+          kind={sceneActionDialog}
+          disabled={!canSend}
+          onClose={() => {
+            setSceneActionDialog(undefined);
+            window.requestAnimationFrame(() => actionsTriggerRef.current?.focus({ preventScroll: true }));
+          }}
+          onSend={onSceneAction}
+        />
+      )}
       {planActor && onPlan && (
         <ScenePlanning
           key={room.id + ":" + planActor.id}
@@ -997,6 +1032,13 @@ export function RoomPanel({
             setPlanActor(undefined);
             closePortraitMenu();
           }}
+          onAvailability={
+            onSceneAction &&
+            (async (date, message) => {
+              if (await onSceneAction({ kind: "availability", actorId: planActor.id, date }, message))
+                setPlanActor(undefined);
+            })
+          }
           onPlan={async (plan, message) => {
             if (await onPlan(plan, message)) setPlanActor(undefined);
           }}
@@ -1471,6 +1513,7 @@ export function RoomPanel({
             sceneId={room.id}
             disabled={!canSend}
             noticeChips={noticeChips}
+            onSceneAction={onSceneAction}
           />
         )}
         <div className={`${ELEMENT_TAG}-scene-dock-tools`}>

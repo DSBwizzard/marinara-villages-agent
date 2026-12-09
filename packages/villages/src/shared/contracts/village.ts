@@ -641,6 +641,12 @@ type RoomParticipant = {
   /** What they were doing at that hour, in this village's terms, or `""`. */
   doing: string;
 };
+export type SceneAction =
+  | { kind: "availability"; actorId: string; date: string }
+  | { kind: "offer"; actorId: string; token?: string }
+  | { kind: "room"; operation: "change" | "repair"; target?: string }
+  | { kind: "approach" };
+
 export type SceneMoveWith = { actorId: string; zoneId: string };
 export type SceneAccessRequest = {
   actorId: string;
@@ -669,6 +675,7 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
   submittedPlan?: import("./agenda.js").ScenePlan;
   submittedMoveWith?: SceneMoveWith;
   submittedAccessRequest?: SceneAccessRequest;
+  submittedSceneAction?: SceneAction;
   submittedSayLength?: number;
   submittedComposition?: ScenePartEnd[];
   id: string;
@@ -690,6 +697,7 @@ export type RoomOperation = import("./scene-failure-diagnostic.js").SceneFailure
     plan?: import("./agenda.js").ScenePlan;
     moveWithZoneId?: string;
     accessRequest?: SceneAccessRequest;
+    sceneAction?: SceneAction;
     sayLength?: number;
     composition?: ScenePartEnd[];
     contact?: { kind?: string; boundaryZoneId?: string };

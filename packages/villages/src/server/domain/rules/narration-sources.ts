@@ -703,6 +703,8 @@ function submittedSceneSpeech(context: NarrationSourceContext) {
   if (
     context.scene.contactGeneration?.moveWith ||
     context.scene.contactGeneration?.accessRequest ||
+    context.scene.contactGeneration?.sceneAction?.kind === "availability" ||
+    context.scene.contactGeneration?.sceneAction?.kind === "offer" ||
     (context.scene.contactGeneration?.plan && composition === undefined)
   )
     return [{ text: context.input, start: 0, end: context.input.length }];
@@ -770,6 +772,8 @@ export function bindNarrationSource(
       composition !== undefined ||
       !!context.scene.contactGeneration?.moveWith ||
       !!context.scene.contactGeneration?.accessRequest ||
+      context.scene.contactGeneration?.sceneAction?.kind === "availability" ||
+      context.scene.contactGeneration?.sceneAction?.kind === "offer" ||
       !!context.scene.contactGeneration?.plan;
     const submitted = ref.ground?.kind === "spoken" ? submittedSceneSpeech(context) : [];
     const spokenIndex = submitted.findIndex((line) => selected.start >= line.start && selected.end <= line.end);
