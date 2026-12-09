@@ -116,6 +116,7 @@ export const sceneActionInput = z.discriminatedUnion("kind", [
     .strict(),
   z.object({ kind: z.literal("room"), operation: z.enum(["change", "repair"]), target: id.optional() }).strict(),
   z.object({ kind: z.literal("approach") }).strict(),
+  z.object({ kind: z.literal("whisper"), actorId: id }).strict(),
 ]);
 
 const saved = z

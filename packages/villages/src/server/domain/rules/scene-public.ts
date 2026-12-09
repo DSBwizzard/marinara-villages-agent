@@ -277,6 +277,9 @@ function authority(
     !scene.submissions.some((row) => row.acceptance.status === "pending" || row.acceptance.status === "held")
       ? { trespassReactionId: scene.trespassReaction.id }
       : {}),
+    ...(scene.status === "active" && scene.zoneId
+      ? { whisperRecipientIds: scene.activeIds.filter((id) => contactPosition(scene, id) === scene.zoneId) }
+      : {}),
     ...(moveWithDestinations.length ? { moveWithDestinations } : {}),
     ...(accessDestinations.length ? { accessDestinations } : {}),
     ...(scene.status === "active" && facts

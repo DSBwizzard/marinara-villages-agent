@@ -372,6 +372,9 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           onPlan={(plan, message) => sendRoom(undefined, undefined, { plan, message })}
           onMoveWith={(moveWith, message) => sendRoom(undefined, undefined, { moveWith, message })}
           onAskAccess={(accessRequest, message) => sendRoom(undefined, undefined, { accessRequest, message })}
+          onWhisper={(actorId, message) =>
+            sendRoom(undefined, undefined, { sceneAction: { kind: "whisper", actorId }, message })
+          }
           onViewVenue={() => {
             const place =
               snapshot?.settings.venues.find((place) => place.id === room.placeId) ??

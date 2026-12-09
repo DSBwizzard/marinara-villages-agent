@@ -40,7 +40,10 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
   const selectedCrossings = new Set<number>();
   const action = readset.source.scene.contactGeneration?.sceneAction;
   if (
-    (readset.focusedDecision || action?.kind === "availability" || action?.kind === "offer") &&
+    (readset.focusedDecision ||
+      action?.kind === "availability" ||
+      action?.kind === "offer" ||
+      action?.kind === "whisper") &&
     Object.hasOwn(value, "memories")
   )
     return null;
@@ -78,7 +81,15 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
         Object.keys(details).some((key) => !["cue", "expression", "look", "staging"].includes(key)))
     )
       return null;
-    const who = named === undefined ? performedBy : named;
+    if (
+      action?.kind === "whisper" &&
+      ((kind !== "speech" && kind !== "visible") ||
+        (named !== undefined && named !== action.actorId) ||
+        Object.keys(row).some((key) => !["kind", "text", "who"].includes(key)))
+    )
+      return null;
+    const who = action?.kind === "whisper" ? action.actorId : named === undefined ? performedBy : named;
+    if (action?.kind === "whisper" && kind === "speech") details.whisper = "player";
     // Only a bound cue can change sprites. Stray display hints carry no Scene authority.
     delete details.expression;
     delete details.look;

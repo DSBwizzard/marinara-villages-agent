@@ -277,6 +277,15 @@ export function createSceneWriting({
     const availability = sceneAction?.kind === "availability" ? sceneAction : undefined;
     const offerInquiry = sceneAction?.kind === "offer" ? sceneAction : undefined;
     const roomAction = sceneAction?.kind === "room" ? sceneAction : undefined;
+    const whisper = sceneAction?.kind === "whisper" ? sceneAction : undefined;
+    if (
+      whisper &&
+      (!scene.activeIds.includes(whisper.actorId) ||
+        contactPosition(scene, whisper.actorId) !== scene.zoneId ||
+        !selectedIds.includes(whisper.actorId))
+    ) {
+      throw conflict("That character is no longer close enough to whisper to.", "SCENE_STALE");
+    }
     const conversationalAction = availability ?? offerInquiry;
     const ordinary = mode === "chat" && !nativeCommands && !scene.visitorIntroduction;
     const decisionBeats = tagged && !spontaneousOpening && !focused;
@@ -297,8 +306,9 @@ export function createSceneWriting({
       hearsPlayerSpeech(scene, id, contactPosition(scene, id), playerZoneId, neighbors),
     );
     let spoken = 0;
-    const submission =
-      conversationalAction || (focused && (moveWith || accessRequest || inputComposition === undefined))
+    const submission = whisper
+      ? [{ kind: "speech" as const, text: input, source: { spoken: 1 } }]
+      : conversationalAction || (focused && (moveWith || accessRequest || inputComposition === undefined))
         ? [{ kind: "speech" as const, text: input, source: { spoken: 1 } }]
         : roomAction || sceneAction?.kind === "approach"
           ? [{ kind: "attempt" as const, text: input }]
@@ -351,7 +361,7 @@ export function createSceneWriting({
         recall,
         offerInquiry ? [offerInquiry.actorId] : [],
         writerInput,
-        focused?.actorId ?? conversationalAction?.actorId,
+        focused?.actorId ?? conversationalAction?.actorId ?? whisper?.actorId,
         changedRoom ? [changedRoom.id] : selectedRepair?.entries,
       );
     const selectedContext = rankRecall ? await rankRecall(writerInput, buildContext, signal) : buildContext();
@@ -1264,13 +1274,47 @@ export function createSceneWriting({
           ),
         ],
       });
+    const whisperBlocks =
+      whisper &&
+      buildVenueSceneBlocks({
+        direction: blocksFor([
+          "Write the addressed character's natural reaction to words only they heard. They can speak privately to the player or respond with a visible gesture. Use only what they know. Leave the player's next choice open.",
+          venueWritingDirection(village.narrationStyle, player.name, true),
+        ]),
+        identity: blocksFor([profiles[cast.findIndex(({ characterId }) => characterId === whisper.actorId)] ?? ""]),
+        format: blocksFor([
+          'Scene format: {"scene":[{"kind":"speech","text":"<private answer>"}]}',
+          'For a clear visible action use kind:"visible". Write only the addressed character. The game routes their speech as a whisper. Keep the private words out of visible action.',
+        ]),
+        transcript: context.parts.filter(({ block }) => block.transcript).map(({ block }) => block),
+        frame: blocksFor([JSON.stringify({ venue: venue.name, time: calendar.time })]),
+        conversation: context.parts
+          .filter(
+            ({ block }) => block.evidenceId === "relationship-attitudes" || block.evidenceId === "focused-perspective",
+          )
+          .map(({ block }) => block),
+        authoredInstructions: blocksFor(
+          cards
+            .filter(({ id }) => id === whisper.actorId)
+            .map(
+              (card) =>
+                card.postHistoryInstructions
+                  ?.replace(/\{\{char\}\}/gi, card.name)
+                  .replace(/\{\{user\}\}/gi, player.name) ?? "",
+            ),
+        ),
+        metadata: [],
+        circumstances: [],
+      });
     const fitted = fitVenueWritingMessages(
       model,
-      openingBlocks ?? focusedBlocks ?? conversationBlocks ?? blocks,
+      openingBlocks ?? focusedBlocks ?? conversationBlocks ?? whisperBlocks ?? blocks,
       submission ? JSON.stringify(submission) : writerInput,
       Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, spontaneousOpening ? 1024 : VENUE_REPLY_MAX_TOKENS),
       "Narration",
-      openingBlocks || focusedBlocks || conversationBlocks ? undefined : replyReminder + proposalReminder,
+      openingBlocks || focusedBlocks || conversationBlocks || whisperBlocks
+        ? undefined
+        : replyReminder + proposalReminder,
     );
     if (loreInspection) {
       const included = new Set((fitted.lore ?? []).map(({ bookId, id }) => JSON.stringify([bookId, id])));

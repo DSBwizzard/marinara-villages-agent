@@ -144,7 +144,7 @@ Read messages in small chunks with **Next**, and use **Transcript** to read earl
 
 For a first visit, try a greeting and a small action, then ask about the resident's day. Residents can agree, refuse, or suggest something else. A request or a future plan is not automatically a completed change.
 
-Ordinary speech reaches everyone in the speaker’s Zone and each directly connected Zone. You can speak to someone one room away using Say. A whisper reaches its one local recipient. Hearing someone across a connection gives you their words. Seeing their actions or exchanging an object requires being together. Saved exchanges retain their original witnesses.
+Ordinary speech reaches everyone in the speaker’s Zone and each directly connected Zone. You can speak to someone one room away using Say. Choose **Whisper** from a nearby character’s portrait actions to send words only they can hear. Type your words directly in the Whisper form. A bystander can still see a visible gesture. Hearing someone across a connection gives you their words. Seeing their actions or exchanging an object requires being together. Saved exchanges retain their original witnesses.
 
 Heard asides appear above the Scene card beside the passage they accompany and remain in the transcript. They follow the same hearing rules as ordinary dialogue, whispers, and shouts.
 
