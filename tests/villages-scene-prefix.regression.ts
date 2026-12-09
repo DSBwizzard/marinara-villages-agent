@@ -317,9 +317,9 @@ await runCase("scene-prefix/prose-crossings", async () => {
     };
     const content = [
       () =>
-        "1.[mara]: Try Juniper Steps.\n\n2. [mara] [to Unlisted recipient]: Three strokes.\n\n\u200b 3. \u200b[memories]: {invalid\nThis continuation is private.",
+        "1.[mara]: Try Juniper Steps.\n\n2. [mara]: Three strokes.\n\n\u200b 3. \u200b[memories]: {invalid\nThis continuation is private.",
       () => "[mara]: I can talk from the Entrance.\n\n" + move("exterior"),
-      () => "[mara]: I can hear you from here.\n\n[action mara]: Mara lifts the crate.",
+      () => "[mara] [to Unlisted recipient]: I can hear you from here.\n\n[action mara]: Mara lifts the crate.",
       () => "[mara]: I will be back in the room.\n\n" + move("common"),
       () => "[mara]: I will give you a little quiet.\n\n" + move("exterior"),
       () => "[mara]: See you tomorrow.\n\n" + move(null),
@@ -351,6 +351,11 @@ await runCase("scene-prefix/prose-crossings", async () => {
           current.sceneAttendance?.occupants.find(({ characterId }) => characterId === "mara")?.zoneId);
       assert.equal(position, expected, "Settled position after Send " + (index + 1));
       assert.equal(current.submissions.at(-1)?.acceptance.status, "applied");
+      if (index === 0) {
+        const diagnostic = current.submissions.at(-1)?.responseDiagnostics;
+        assert.equal(diagnostic?.parseStatus, "salvaged");
+        assert.equal(diagnostic?.replyIssue, "invalid_private_record");
+      }
       assert(!current.lines.some((line) => line.content.includes("This continuation is private.")));
       assert(!current.lines.some((line) => line.content.includes("Mara lifts the crate.")));
     }

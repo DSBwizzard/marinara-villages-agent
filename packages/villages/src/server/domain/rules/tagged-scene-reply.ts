@@ -2046,7 +2046,10 @@ export function decodeTaggedSceneReply(
   const recoverAsides = !readset.orderedSceneBeats && available > 0 && !commands.length && !visit;
   const hasUnnumbered = Boolean(preface.length || unnumberedNarration.size);
   if (!hasUnnumbered && !recoverAsides && !mixed.size && !simpleAsides.size)
-    return { value: { ...raw, segments: playable }, ...(omittedProsePart ? { repaired: true as const } : {}) };
+    return {
+      value: { ...raw, segments: playable },
+      ...(omittedProsePart ? { repaired: true as const, issue: omittedProsePart } : {}),
+    };
   const cited = new Set<unknown>();
   const required = new Set<unknown>(requiredDecisionBeats);
   const nativeCommands = raw.commands as Record<string, unknown>[];
@@ -2174,5 +2177,6 @@ export function decodeTaggedSceneReply(
   return {
     value: { ...raw, segments: recovered },
     ...(omittedProsePart || recovered.length > playable.length ? { repaired: true } : {}),
+    ...(omittedProsePart ? { issue: omittedProsePart } : {}),
   };
 }

@@ -1680,6 +1680,7 @@ export function createSceneWriting({
         raw,
         parsed,
       );
+      if (raw && taggedReply?.repaired && taggedReply.issue) diagnostics.replyIssue = taggedReply.issue;
       if (!raw) {
         const failure = completionFailure(completion, "scene-response", diagnostics.requestedOutputTokens) ?? {
           cause: tagged ? "invalid_reply" : "invalid_json",
