@@ -136,7 +136,7 @@ const positions = [
   "## Writing direction",
   "## Complete authored character identity",
   "## Authored post-history direction",
-  "## Response format and evidence metadata",
+  "## Response format\n",
   "## Witnessed conversation",
   "## Current Scene circumstances",
 ].map((heading) => prompt.indexOf(heading));

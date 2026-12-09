@@ -403,7 +403,7 @@ async function turn(id: string, raw: object, message?: string, contacted?: strin
     if (id === "mixed") {
       assert.deepEqual(
         parts.map((part) => part.kind),
-        ["private", "spoken", "private"],
+        ["private", "speech", "private"],
       );
       assert.equal(parts[1]!.text, "“We can discuss the harbour tomorrow.”");
     }
@@ -1087,7 +1087,7 @@ try {
   };
   const beforeComposed = completions;
   await request("/rooms/turn", composed);
-  assert.match(lastPrompt, /A witnessed result establishes what happened/);
+  assert.match(lastPrompt, /Visible results record what happened/);
   assert.doesNotMatch(lastPrompt, /visible-action/);
   assert.equal(turnOf(composed.submissionId)?.acceptance.status, "applied");
   const composedEpisode = episodeOf(composed.submissionId)!;
