@@ -126,7 +126,7 @@ await runCase("scene-prefix/current-native-context", async () => {
         assert.equal(packet.protections, undefined);
         assert.equal(changing.includes("Omit personal memories and feeling changes"), change === "protected");
         assert(!changing.includes("PRIVATE FORGOTTEN OBSERVATORY GREETING."));
-        assert(changing.includes("Scoped native access authority"));
+        assert(!changing.includes("Scoped native access authority"));
         return {
           content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Morning." }] }] }),
           finishReason: "stop",

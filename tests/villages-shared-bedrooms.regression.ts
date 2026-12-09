@@ -333,10 +333,11 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
   try {
     host.model.chatComplete = async (messages) => {
       calls++;
-      assert(messages.some(({ content }) => content.includes('choice:"bedroom"') && content.includes("Common")));
+      assert(messages.every(({ content }) => !content.includes('choice:"bedroom"')));
+      if (calls === 2) assert(messages.some(({ content }) => content.includes(words)));
       return {
         content: JSON.stringify({
-          beats: [{ who: "mara", parts: [{ words, choice: calls === 1 ? undefined : "bedroom" }] }],
+          beats: [{ who: "mara", parts: [{ words }] }],
         }),
         finishReason: "stop",
       };
@@ -354,11 +355,13 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
     const spoken = await send("shared");
     const before = await world();
     const episode = before.episodes.records.at(-1)!;
-    assert.deepEqual(episode.bedroomDisclosures, [
-      { lineId: episode.segments[0].id, venueId: "mill", zoneId: "common" },
-    ]);
-    assert.equal(await shown(), "common");
+    assert.equal(episode.bedroomDisclosures, undefined);
+    assert.equal(await shown(), undefined);
     const privateMove = structuredClone(before);
+    privateMove.episodes.records.at(-1)!.bedroomDisclosures = [
+      { lineId: episode.segments[0].id, venueId: "mill", zoneId: "common" },
+    ];
+    assert.equal(knownBedrooms(privateMove).get("mara")?.zoneId, "common");
     privateMove.venues[0].destinations!.mara.sleep = "other";
     assert.equal(knownBedrooms(privateMove).get("mara")?.zoneId, "common");
     privateMove.villagers[0].incarnation += "-replacement";
@@ -371,7 +374,7 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
     const records = host.records;
     await host.stop();
     host = await packagedSceneServer({ records, rawCompletion: true });
-    assert.equal(await shown(), "common");
+    assert.equal(await shown(), undefined);
     const options = await request("/repair/records?topic=world&section=scenes");
     const record = options.records.find(
       (row: { summary: string; id: string }) => row.summary === words && row.id.includes(episode.id),
