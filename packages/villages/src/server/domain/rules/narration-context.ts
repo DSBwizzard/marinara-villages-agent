@@ -483,7 +483,7 @@ export function narrationContinuityContext(
         episode,
         (id) => continuityActor(state, id)?.incarnation,
         roomResults,
-        writerIds.every((id) => contactPosition(scene, id) === scene.zoneId)
+        dialogueOnlyHistory || writerIds.every((id) => contactPosition(scene, id) === scene.zoneId)
           ? ["player", ...writerIds.filter((id) => id !== "player")].sort()
           : undefined,
         dialogueOnlyHistory && (transcript || compactOlderRecall),
