@@ -35,6 +35,7 @@ export function SceneWhisperForm({
       <label>
         What do you say?
         <textarea
+          autoComplete="off"
           ref={field}
           value={message}
           onChange={(event) => setMessage(event.target.value)}
