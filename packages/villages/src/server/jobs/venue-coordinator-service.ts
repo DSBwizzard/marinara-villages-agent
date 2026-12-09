@@ -1136,6 +1136,11 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
               ? {
                   submittedMessage: latest.message,
                   ...(latest.rememberFor ? { submittedRememberFor: latest.rememberFor } : {}),
+                  ...(latest.plan && { submittedPlan: latest.plan }),
+                  ...(latest.accessRequest && { submittedAccessRequest: latest.accessRequest }),
+                  ...(latest.moveWithZoneId && {
+                    submittedMoveWith: { actorId: latest.targetId, zoneId: latest.moveWithZoneId },
+                  }),
                   ...(latest.sayLength === undefined ? {} : { submittedSayLength: latest.sayLength }),
                   ...(latest.composition === undefined ? {} : { submittedComposition: latest.composition }),
                 }
@@ -1164,6 +1169,11 @@ export function createVenueCoordinator(ports: VenueCoordinatorPorts) {
               ? {
                   submittedMessage: saved.message,
                   ...(saved.rememberFor ? { submittedRememberFor: saved.rememberFor } : {}),
+                  ...(saved.plan && { submittedPlan: saved.plan }),
+                  ...(saved.accessRequest && { submittedAccessRequest: saved.accessRequest }),
+                  ...(saved.moveWithZoneId && {
+                    submittedMoveWith: { actorId: saved.targetId, zoneId: saved.moveWithZoneId },
+                  }),
                   ...(saved.sayLength === undefined ? {} : { submittedSayLength: saved.sayLength }),
                   ...(saved.composition === undefined ? {} : { submittedComposition: saved.composition }),
                 }

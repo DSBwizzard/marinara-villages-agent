@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { SceneView } from "../../../shared/contracts/village.js";
+import type { SceneAccessRequest, SceneMoveWith, SceneView } from "../../../shared/contracts/village.js";
 import { recordTurnTiming } from "../../shared/turn-timing.js";
 import { refreshSceneAfterFailure } from "./ScenePanel.js";
 import { hasPublishedRoomSubmission } from "./villages-room-reading.js";
@@ -15,11 +15,15 @@ import {
 } from "../../../shared/helpers/scene-composer.js";
 import type { ScenesState } from "./useScenesState.js";
 
+type ScenePlan = import("../../../shared/contracts/agenda.js").ScenePlan;
 type Pending = {
   sceneId: string;
   submissionId: string;
   text: string;
   rememberFor?: string;
+  plan?: ScenePlan;
+  moveWith?: SceneMoveWith;
+  accessRequest?: SceneAccessRequest;
   composition?: SceneComposition;
   started: number;
   editVersion: number;
@@ -33,6 +37,40 @@ export function sceneSubmissionText(operation: RoomOperation | null, submissionI
 }
 export function sceneSubmissionReminder(operation: RoomOperation | null, submissionId: string): string | undefined {
   if (operation?.id === submissionId) return operation.submittedRememberFor ?? operation.input?.rememberFor;
+}
+export function sceneSubmissionPlan(operation: RoomOperation | null, submissionId: string) {
+  if (operation?.id === submissionId) return operation.submittedPlan ?? operation.input?.plan;
+}
+export function sceneSubmissionMoveWith(operation: RoomOperation | null, submissionId: string) {
+  if (operation?.id !== submissionId) return;
+  const input = operation.input;
+  return (
+    operation.submittedMoveWith ??
+    (input?.targetId && input.moveWithZoneId ? { actorId: input.targetId, zoneId: input.moveWithZoneId } : undefined)
+  );
+}
+export function sceneSubmissionAccessRequest(operation: RoomOperation | null, submissionId: string) {
+  if (operation?.id === submissionId) return operation.submittedAccessRequest ?? operation.input?.accessRequest;
+}
+export function sameSceneAccessRequest(a?: SceneAccessRequest, b?: SceneAccessRequest) {
+  return (
+    a?.actorId === b?.actorId && a?.venueId === b?.venueId && a?.zoneId === b?.zoneId && a?.duration === b?.duration
+  );
+}
+export function sameSceneMoveWith(a?: SceneMoveWith, b?: SceneMoveWith) {
+  return a?.actorId === b?.actorId && a?.zoneId === b?.zoneId;
+}
+export function sameScenePlan(a?: ScenePlan, b?: ScenePlan) {
+  if (!a || !b) return a === b;
+  return (
+    a.actorId === b.actorId &&
+    a.activity === b.activity &&
+    a.time.date === b.time.date &&
+    a.time.startMinute === b.time.startMinute &&
+    a.time.endMinute === b.time.endMinute &&
+    a.time.venueId === b.time.venueId &&
+    (a.time.zoneId ?? "exterior") === (b.time.zoneId ?? "exterior")
+  );
 }
 export function sceneSubmissionComposition(
   operation: RoomOperation | null,
@@ -137,7 +175,10 @@ export function useTurnRecovery(ports: {
       draftParts.current =
         draft.composition === undefined ? null : { sceneId, text: draft.text, composition: draft.composition };
       setRoomDraft(
-        saved?.editVersion === draft.editVersion &&
+        !saved?.plan &&
+          !saved?.moveWith &&
+          !saved?.accessRequest &&
+          saved?.editVersion === draft.editVersion &&
           saved.text === draft.text &&
           sameSceneComposition(saved.composition, draft.composition)
           ? ""
@@ -182,6 +223,9 @@ export function useTurnRecovery(ports: {
       trace?: SceneFailure["trace"],
       rememberFor?: string,
       composition?: SceneComposition,
+      plan?: ScenePlan,
+      moveWith?: SceneMoveWith,
+      accessRequest?: SceneAccessRequest,
     ) => {
       recordTurnTiming(latest.current.room.id, submissionId, "recoveryStarted");
       const attempt = {
@@ -195,6 +239,9 @@ export function useTurnRecovery(ports: {
         trace,
         rememberFor,
         composition,
+        plan,
+        moveWith,
+        accessRequest,
       };
       track({ ...attempt, failure: undefined });
       owner.current = attempt;
@@ -209,6 +256,7 @@ export function useTurnRecovery(ports: {
       if (!pending || owner.current !== pending || latest.current.room?.id !== pending.sceneId) return;
       const token = pending;
       const finishDraft = (restore: boolean) => {
+        if (pending.plan || pending.moveWith || pending.accessRequest) return;
         if (!latest.current.editVersion || latest.current.editVersion.current === pending.editVersion)
           latest.current.setRoomDraft((current) => {
             if (restore) {
@@ -297,6 +345,12 @@ export function useTurnRecovery(ports: {
           pending.changed &&
           (acceptedText !== pending.text ||
             sceneSubmissionReminder(operation, pending.submissionId) !== pending.rememberFor ||
+            !sameScenePlan(sceneSubmissionPlan(operation, pending.submissionId), pending.plan) ||
+            !sameSceneMoveWith(sceneSubmissionMoveWith(operation, pending.submissionId), pending.moveWith) ||
+            !sameSceneAccessRequest(
+              sceneSubmissionAccessRequest(operation, pending.submissionId),
+              pending.accessRequest,
+            ) ||
             !sameSceneComposition(sceneSubmissionComposition(operation, pending.submissionId), pending.composition))
         ) {
           finishDraft(true);

@@ -4,8 +4,8 @@ import { captureSceneLayout } from "./scene-layout.js";
 import type { SceneAttendance, VenueScene } from "../models/scene-model.js";
 import type { VillageState, VillageVenue, VillagePlaceView } from "../models/world.js";
 import { agendaAt } from "./agenda-plan.js";
-import { agendaBlocksFor, agendaDateKey } from "./agenda-week.js";
-import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { agendaBlocksFor, agendaDateKey, agendaPersonalPlansPending } from "./agenda-week.js";
+import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { activeOuting, positionUntil, routineIdentity } from "./outing-presence.js";
 import { evaluateZoneAccess } from "./venue-access.js";
 import { contactNeighborIds } from "../../../shared/helpers/zone-contact.js";
@@ -193,6 +193,79 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
     }),
   );
   const attendance = captureSceneAttendance(village, venue.id, now, positions);
+  // During an unprepared week a free interval can continue at the last witnessed place.
+  // A fixed activity between captures ends that evidence even when the resident is free again.
+  const after = new ZonedDate(now, village.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const before = new ZonedDate(scene.sceneAttendance?.capturedAt ?? scene.startedAt, after.zone);
+  const nextDay = calendarDate(before, before.getFullYear(), before.getMonth(), before.getDate() + 1);
+  const today = agendaDateKey(after);
+  const recent =
+    before <= after &&
+    before.getTimezoneOffset() === after.getTimezoneOffset() &&
+    (agendaDateKey(before) === today || agendaDateKey(nextDay) === today);
+  const candidates: SceneAttendance["occupants"] = [];
+  for (const old of recent && !foundingRoster.length ? (scene.sceneAttendance?.occupants ?? []) : []) {
+    const resident = village.villagers.find((person) => person.characterId === old.characterId);
+    const agenda = resident?.agenda;
+    if (
+      !resident ||
+      !agenda ||
+      !agendaPersonalPlansPending(agenda, today) ||
+      positions.has(old.characterId) ||
+      scene.departedIds?.includes(old.characterId) ||
+      activeOuting(village, resident, now) ||
+      !scene.continuity?.facts.villagers.some(
+        (person) => person.characterId === old.characterId && person.incarnation === resident.incarnation,
+      )
+    )
+      continue;
+    const freeThrough = (day: Date, start: number, end: number) =>
+      agendaBlocksFor(agenda, day)
+        .filter((row) => row.endMinute > start && row.startMinute <= end)
+        .every(
+          (row) =>
+            row.purpose === "unplanned" &&
+            row.flexible &&
+            !row.venueId &&
+            !row.zoneId &&
+            !row.essential &&
+            !row.commitmentId &&
+            !row.restKind,
+        );
+    const firstMinute = before.getHours() * 60 + before.getMinutes(),
+      lastMinute = after.getHours() * 60 + after.getMinutes();
+    if (
+      agendaDateKey(before) === today
+        ? !freeThrough(after, firstMinute, lastMinute)
+        : !freeThrough(before, firstMinute, 1439) || !freeThrough(after, 0, lastMinute)
+    )
+      continue;
+    candidates.push({ ...old, name: resident.cardSnapshot.name, doing: "Taking care of their own affairs" });
+  }
+  // A restored escort can make a waiting guest eligible in the same room.
+  let admitted = true;
+  while (admitted && candidates.length) {
+    admitted = false;
+    for (const old of [...candidates]) {
+      const zone = resolveVenueZone(venue, old.zoneId);
+      if (
+        !zone ||
+        !physicallyUsableZone(village, venue, zone, now) ||
+        !evaluateZoneAccess(venue, zone, old.characterId, {
+          ...sceneAccessContext({ ...scene, sceneAttendance: attendance, accompanying }, after),
+          environment: village.narrative,
+        }).allowed ||
+        attendance.occupants.filter(
+          (row) => row.zoneId === zone.id && row.characterId !== old.characterId && !findNpc(village, row.characterId),
+        ).length >= MAX_ZONE_VILLAGERS
+      )
+        continue;
+      attendance.occupants = attendance.occupants.filter((row) => row.characterId !== old.characterId);
+      attendance.occupants.push(old);
+      candidates.splice(candidates.indexOf(old), 1);
+      admitted = true;
+    }
+  }
   const zoneId = scene.zoneId;
   if (
     scene.status === "opening" &&

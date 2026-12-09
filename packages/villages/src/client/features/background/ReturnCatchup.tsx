@@ -162,14 +162,16 @@ export function ReturnCatchup({
   const label = outage
     ? "Village unavailable"
     : canStart
-      ? "Catch-up needs attention"
-      : blocked
-        ? "Catch-up blocked"
-        : checking || settlingScene || batch || waiting
-          ? "Catching up…"
-          : agenda
-            ? "Preparing Agendas"
-            : undefined;
+      ? "Agendas need attention"
+      : !batch && !checkProblem && (startProblem || agenda?.failure)
+        ? "Agendas need attention"
+        : blocked
+          ? "Catch-up blocked"
+          : checking || settlingScene || batch
+            ? "Catching up…"
+            : agenda
+              ? "Preparing Agendas"
+              : undefined;
   const visible = enabled && !!label;
 
   useLayoutEffect(() => {
@@ -237,7 +239,7 @@ export function ReturnCatchup({
           ? "Couldn’t start catch-up."
           : (batch?.failureMessage ?? supportReason(batch?.diagnostic) ?? "Couldn’t finish an activity request.");
   const unavailable = outage && { ...outage, message: "The Village service is temporarily unavailable." };
-  const playBlocked = enabled && (waiting || checking || settlingScene || !!batch || !!checkProblem);
+  const playBlocked = enabled && (checking || settlingScene || !!batch || !!checkProblem);
 
   return (
     <AgendaWaiting value={playBlocked}>

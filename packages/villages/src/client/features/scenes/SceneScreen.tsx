@@ -368,6 +368,9 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           }}
           sendOnEnter={snapshot?.settings.sendOnEnter === true}
           onSend={() => void sendRoom(undefined, currentDraftComposition())}
+          onPlan={(plan, message) => sendRoom(undefined, undefined, { plan, message })}
+          onMoveWith={(moveWith, message) => sendRoom(undefined, undefined, { moveWith, message })}
+          onAskAccess={(accessRequest, message) => sendRoom(undefined, undefined, { accessRequest, message })}
           onViewVenue={() => {
             const place =
               snapshot?.settings.venues.find((place) => place.id === room.placeId) ??

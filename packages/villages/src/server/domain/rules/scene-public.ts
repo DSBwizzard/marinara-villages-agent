@@ -2,10 +2,13 @@ import { readPlayerIdentity } from "./village-projections.js";
 import { playerOuting, outingPresence } from "./venue-outing.js";
 import type { VillageState } from "../models/world.js";
 import { contactPosition } from "./venue-contact.js";
+import { sceneMoveWithPlan } from "./resident-movement.js";
+import { sceneAccessDestinations } from "./scene-visit-speech.js";
 import type { VenueRecordEvent, VenueScene, VenueSubmission } from "../models/scene-model.js";
 import { asRecord, asTrimmedString } from "./coerce.js";
 import { deriveVillageMoment } from "./village-clock.js";
 import { villageLighting } from "../../../shared/helpers/village-lighting.js";
+import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { readLoreUse } from "../../../shared/helpers/lore.js";
 import { conflict } from "./errors.js";
 import {
@@ -231,6 +234,27 @@ function authority(
   const presence =
     facts && scene.status === "active" && scene.zoneId ? outingPresence(facts as VillageState, travelAt) : undefined;
   const rejected = replyTurn?.acceptance.rejected ?? [];
+  const presentVenue = facts && findLocation(facts, scene.placeId);
+  const localTravelAt = new ZonedDate(travelAt, facts?.timeZone || "UTC");
+  const accessDestinations =
+    facts && Number.isFinite(travelAt.getTime())
+      ? scene.activeIds.flatMap((actorId) => {
+          const destinations = sceneAccessDestinations(facts, scene, actorId, travelAt);
+          return destinations.length ? [{ actorId, destinations }] : [];
+        })
+      : [];
+  const moveWithDestinations =
+    scene.status === "active" && facts && presentVenue && Number.isFinite(localTravelAt.getTime())
+      ? scene.activeIds.flatMap((actorId) => {
+          const zoneIds = (presentVenue.zones ?? []).flatMap((zone) =>
+            zone.seen &&
+            sceneMoveWithPlan(facts as VillageState, presentVenue, scene, { actorId, zoneId: zone.id }, localTravelAt)
+              ? [zone.id]
+              : [],
+          );
+          return zoneIds.length ? [{ actorId, zoneIds }] : [];
+        })
+      : [];
   return {
     ...(rejected.length
       ? {
@@ -252,6 +276,18 @@ function authority(
         scene.operation.id !== scene.trespassReaction.id)) &&
     !scene.submissions.some((row) => row.acceptance.status === "pending" || row.acceptance.status === "held")
       ? { trespassReactionId: scene.trespassReaction.id }
+      : {}),
+    ...(moveWithDestinations.length ? { moveWithDestinations } : {}),
+    ...(accessDestinations.length ? { accessDestinations } : {}),
+    ...(scene.status === "active" && facts
+      ? {
+          planningResidentIds: facts.villagers
+            .filter(
+              ({ characterId, agenda }) =>
+                agenda && visible.has(characterId) && contactPosition(scene, characterId) === scene.zoneId,
+            )
+            .map(({ characterId }) => characterId),
+        }
       : {}),
     movementCompanions: (scene.movementAgreements ?? []).flatMap((row) => {
       const person = scene.sceneAttendance?.occupants.find((actor) => actor.characterId === row.actorId);
@@ -359,7 +395,8 @@ export function publicSceneLiveReply(scene: VenueScene) {
   )
     return { id: "", lines: [] };
   const ids = new Set(turn?.replyLineIds ?? [arrival >= 0 ? lines[arrival].id : tail.id]);
-  const turnLines = lines.filter((line, index) => index >= arrival && ids.has(line.id));
+  const companionArrival = turn?.moveWithZoneId === scene.zoneId && turn?.replyLineIds?.includes(lines[arrival]?.id);
+  const turnLines = lines.filter((line, index) => (companionArrival || index >= arrival) && ids.has(line.id));
   const projected = publicSceneResponse(turnLines, new Set(scene.participants.map((person) => person.characterId)));
   const continues = new Map<string, string>();
   for (const [index, action] of turnLines.entries()) {

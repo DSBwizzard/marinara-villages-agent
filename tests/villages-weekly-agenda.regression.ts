@@ -1,4 +1,3 @@
-import { fixtureBeats } from "./helpers/scene-beats.fixture.mjs";
 // Test cases: weekly-agenda/visibility, weekly-agenda/agreement, weekly-agenda/shared-scene, weekly-agenda/opening-offer-echo, weekly-agenda/scene-scheduling, weekly-agenda/composed-evidence, weekly-agenda/held-decision, weekly-agenda/compact-context, weekly-agenda/coverage, weekly-agenda/pending-dates, weekly-agenda/return-refresh, weekly-agenda/scene-line-repair, weekly-agenda/activity-kind, weekly-agenda/full-memory, weekly-agenda/founding-replies, weekly-agenda/no-bookable-window
 import { captureSceneAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
@@ -493,7 +492,8 @@ await runCase("weekly-agenda/return-refresh", async () => {
         },
       });
       assert.equal(refused.statusCode, 409);
-      assert.match(refused.body, /today’s Agendas/);
+      assert.equal(refused.json().code, "SCENE_STALE");
+      assert.deepEqual(requests, []);
       const enter = await host.app.inject({
         method: "POST",
         url: "/api/villages/background/presence",
@@ -1081,93 +1081,55 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       configure(world, now) {
         const block = { startMinute: 540, endMinute: 660, venueId: "mill", zoneId: "common", activity: "Sort maps" };
         world.villagers[0].agenda = agendaFixture({
-          day: [block],
+          day: [
+            { ...block, startMinute: 0, endMinute: 720, essential: true },
+            { startMinute: 720, endMinute: 780, venueId: "", activity: "Free time", flexible: true },
+            { ...block, startMinute: 780, endMinute: 1440, essential: true },
+          ],
           generatedAt: now,
-          activeDay: { dateKey: now.slice(0, 10), weekday: "Tuesday", scheduleInformed: false, blocks: [block] },
+          activeDay: {
+            dateKey: now.slice(0, 10),
+            weekday: "Tuesday",
+            scheduleInformed: false,
+            blocks: [block, { ...block, startMinute: 660, endMinute: 1440, essential: true }],
+          },
         });
       },
     });
     let calls = 0;
     const offer = "Let's look through maps here tomorrow from noon to one.";
     host.model.chatComplete = async (messages: { content: string }[]) => {
-      const agenda = messages
-        .flatMap(({ content }) => content.split("\n"))
-        .find((line) => line.startsWith('{"agendaOptions":'));
-      assert(agenda, `turn ${calls + 1} uses fitted schedule evidence`);
-      const packet = JSON.parse(agenda);
-      const schedule = { ...time, zoneId: "common" };
-      const destination = packet.agendaDestinations.find(
-        ([, venue, zone]: [number, string, string]) => venue === "The Mill" && zone === "Common",
-      )?.[0];
-      assert(Number.isSafeInteger(destination), "The fitted packet provides the actual visit destination");
-      if (calls > 0) {
-        assert(packet.agendaOptions.some((slot: unknown[]) => slot[3] === tomorrow));
-        calls++;
-        const valid = calls === 2 || calls === 5;
-        const compact = { date: schedule.date, startMinute: schedule.startMinute, endMinute: schedule.endMinute };
+      calls++;
+      const prompt = messages.map((row) => row.content).join("\n");
+      if (calls === 2) {
+        assert(prompt.includes("The player proposes this appointment"));
+        return { content: maraReply({ words: offer, choice: "agree" }), finishReason: "stop" };
+      }
+      if (calls > 2) {
         return {
-          content: JSON.stringify({
-            beats: fixtureBeats([
-              {
-                who: "mara",
-                words: offer,
-                choice: "appointment",
-                terms: {
-                  activity: "Look through maps",
-                  time: valid
-                    ? { ...compact, destination }
-                    : calls === 3
-                      ? { ...compact, destination: packet.agendaDestinations.length + 1 }
-                      : { ...compact, destination, startMinute: 600, endMinute: 630 },
-                },
-              },
-              ...(calls === 5
-                ? [
-                    {
-                      parts: [
-                        {
-                          visible: "A breeze lifts a page.",
-                          keep: {
-                            id: "another-time",
-                            for: ["mara", "player"],
-                            about: ["mara"],
-                            class: "commitment",
-                            text: "Mara offers another appointment two hours later.",
-                            offer: { proposer: "mara", participants: ["mara", "player"] },
-                            agenda: {
-                              actorId: "mara",
-                              kind: "offer",
-                              activity: "Look through maps",
-                              time: {
-                                ...schedule,
-                                startMinute: schedule.startMinute + 120,
-                                endMinute: schedule.endMinute + 120,
-                              },
-                            },
-                            source: [{ segment: 1, act: "offer" }],
-                          },
-                        },
-                      ],
-                    },
-                  ]
-                : []),
-            ]),
-          }),
+          content: maraReply({ words: "I could make that.", choice: "appointment", terms: { activity: "Maps", time } }),
           finishReason: "stop",
         };
       }
-      calls++;
-      const slot = packet.agendaOptions.find(
-        (entry: unknown[]) => entry[2] === "Sort maps" && entry[3] === "2026-11-10",
-      )?.[0];
-      assert(Number.isSafeInteger(slot));
+      const line = prompt
+        .split("\n")
+        .find((row) => row.includes("If a resident tells the player one of these exact facts"))!;
+      const packet = JSON.parse(line.slice(line.indexOf('{"activities"')));
+      const slot = packet.activities.find((row: unknown[]) => row[2] === "Sort maps")?.[0];
+      assert(
+        slot &&
+          packet.free.some(
+            (row: unknown[]) => row[0] === "mara" && row[1] === tomorrow && row[2] === 720 && row[3] === 780,
+          ),
+        line,
+      );
       return {
         content: maraReply(
           { words: "I sort maps here from nine until eleven.", choice: "agenda", terms: { slot } },
           {
             words: "I have an hour free right after lunch tomorrow.",
             choice: "agenda",
-            terms: { available: { date: tomorrow, startMinute: 720, endMinute: 780 } },
+            terms: { free: true },
           },
         ),
         finishReason: "stop",
@@ -1184,7 +1146,12 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
             submissionId: randomUUID(),
             ...sceneChatDraft(message),
             mode: "chat",
-            targetId: "",
+            ...(calls === 1
+              ? {
+                  targetId: "mara",
+                  plan: { actorId: "mara", activity: "Look through maps", time: { ...time, zoneId: "common" } },
+                }
+              : { targetId: "" }),
             expectedSceneRevision: host.scene().sceneRevision,
           },
         });

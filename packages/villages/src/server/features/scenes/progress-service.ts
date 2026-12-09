@@ -38,12 +38,19 @@ export interface SceneProgressPorts {
   villagesLogger: typeof import("../../adapters/engine/runtime-host.js").villagesLogger;
 }
 
+function sceneAccessRequestKey(request: VenueSubmission["accessRequest"]) {
+  return request && JSON.stringify([request.actorId, request.venueId, request.zoneId, request.duration]);
+}
 function matchesSceneRequest(scene: VenueScene, turn: VenueSubmission) {
   const source = turn.narration?.readset.source;
   return (
     source?.scene.id === scene.id &&
     source.scene.villageSeed === scene.villageSeed &&
     source.input === turn.message &&
+    sceneAccessRequestKey(source.scene.contactGeneration?.accessRequest) ===
+      sceneAccessRequestKey(turn.accessRequest) &&
+    source.scene.contactGeneration?.moveWith?.zoneId === turn.moveWithZoneId &&
+    (!turn.moveWithZoneId || source.scene.contactGeneration?.moveWith?.actorId === turn.targetId) &&
     sameSceneComposition(sceneInputComposition(source), sceneInputComposition(turn))
   );
 }
@@ -221,22 +228,24 @@ export function createSceneProgress({
           }
           memoryRequire(episode, "narration acceptance returned no episode");
           applyAcceptedSceneDelta(saved, episode);
-          const accessChanged = episode.commandReceipts.some(
-            (receipt) =>
-              receipt.kind === "access" && receipt.targetId === saved.placeId && receipt.witnesses.includes("player"),
+          const accessTargets = new Set(
+            episode.commandReceipts.flatMap((receipt) =>
+              receipt.kind === "access" && receipt.witnesses.includes("player") ? [receipt.targetId] : [],
+            ),
           );
-          if (authority && accessChanged && saved.continuity) {
+          if (authority && accessTargets.size && saved.continuity) {
             const continuity = structuredClone(saved.continuity);
-            const captured = findLocation(continuity.facts, saved.placeId);
-            const current = findLocation(authority, saved.placeId);
-            if (captured && current) {
+            for (const venueId of accessTargets) {
+              const captured = findLocation(continuity.facts, venueId);
+              const current = findLocation(authority, venueId);
+              if (!captured || !current) continue;
               captured.access = structuredClone(current.access);
               for (const zone of captured.zones ?? []) {
                 const live = current.zones?.find(({ id }) => id === zone.id);
                 if (live) zone.access = structuredClone(live.access);
               }
-              saved.continuity = continuity;
             }
+            saved.continuity = continuity;
           }
           appendSceneInput(saved, entry);
           for (const line of episode.segments) {

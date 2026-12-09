@@ -326,11 +326,12 @@ export function compactSceneExchange(
         }
       : {}),
     historyLines: segmentsWithAudience.map(
-      ({ segment: { speakerId, kind, ...text }, shared, audiences, projections }) => {
+      ({ segment: { speakerId, kind, performedBy, ...text }, shared, audiences, projections }) => {
         return {
           pastSpeaker: speakerId,
           pastKind: kind,
           ...text,
+          ...(performedBy ? { who: performedBy } : {}),
           ...(shared
             ? {
                 witnessedWords: {

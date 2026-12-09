@@ -261,9 +261,13 @@ await withBrowser(browser, async () => {
     await expect(menu.getByRole("menuitem").first()).toHaveAttribute("aria-label", "Settings");
     await expect(menu.getByRole("menuitem", { name: "Transcript" })).toHaveCount(0);
     await expect(menu.getByRole("menuitem", { name: "Retry Turn" })).toHaveCount(0);
-    const items = await menu
-      .getByRole("menuitem")
-      .evaluateAll((nodes) => nodes.map((n) => ({ x: n.offsetLeft, delay: getComputedStyle(n).animationDelay })));
+    const items = await menu.getByRole("menuitem").evaluateAll((nodes) =>
+      nodes.map((n) => ({
+        label: n.getAttribute("aria-label"),
+        x: n.offsetLeft,
+        delay: getComputedStyle(n).animationDelay,
+      })),
+    );
     assert.equal(new Set(items.map((i) => i.x)).size, mobile ? 3 : 1);
     assert.equal(items[4].delay, "0.08s");
     await page.keyboard.press("ArrowDown");

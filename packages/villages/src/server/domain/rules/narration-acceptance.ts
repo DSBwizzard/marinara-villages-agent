@@ -1,7 +1,7 @@
 import { bedroomChoices } from "./bedroom-knowledge.js";
 import { workTermsKey } from "./arrangement-terms.js";
 import { allowsProposalAnswer, currentSceneProposal } from "./scene-pending-proposals.js";
-import { encounterBeats } from "../models/scene-model.js";
+import { encounterBeats, type VenueLine } from "../models/scene-model.js";
 import type { ContinuityWrite } from "../models/continuity-model.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 import type { ContinuityCollection, ContinuityEvidence, ContinuityHolder } from "../models/continuity-model.js";
@@ -11,6 +11,7 @@ import type { VillageState } from "../models/world.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, relationshipActors, relationshipCalendar } from "./continuity-actors.js";
 import {
+  INELIGIBLE_RELATIONSHIP_ACTOR,
   applyContinuityWrite,
   assertContinuityProvenance,
   continuityHolderKey,
@@ -43,7 +44,9 @@ import { SCENE_EXPRESSION_REJECTION } from "./sprite-expressions.js";
 import { admitNpcParticipants, bindNpcReferences, type NpcAdmission } from "./npc-participation.js";
 import { findLocation, findNpc } from "./places.js";
 import { venueDesignHash } from "./venue-structure.js";
-import { resolveVenueZone, zoneClosed } from "./venue-zones.js";
+import { resolveVenueZone, zoneArea, zoneClosed } from "./venue-zones.js";
+import { sceneMoveWithPlan } from "./resident-movement.js";
+import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { ContactMove } from "./venue-contact.js";
 import { contactPosition } from "./venue-contact.js";
 import {
@@ -255,6 +258,27 @@ export function acceptNarrationContinuity(
     ],
     native: Object.fromEntries(Object.entries(native.receipts).map(([id, receipt]) => ["native:" + id, receipt])),
   };
+  if (readset.proposedTime) {
+    const index = reply.segments.findIndex(
+      (part) => part.kind === "dialogue" && (part.declinePlan || part.offerAppointment),
+    );
+    const line = source.lines[index];
+    if (
+      !line ||
+      line.speakerId !== readset.proposedTime.actorId ||
+      line.contactHidden ||
+      !line.heardBy.includes("player") ||
+      line.soundOnly?.player ||
+      line.kind === "side"
+    )
+      return {
+        held: true as const,
+        rejected: [{ id: "plan-answer", reason: "The player must hear the resident answer the proposal." }],
+        acceptedIds: [],
+        usableIds: [],
+        episode: undefined,
+      };
+  }
   const disclosures: NonNullable<AcceptedEpisode["bedroomDisclosures"]> = [];
   for (const [index, part] of reply.segments.entries()) {
     if (part.kind !== "dialogue" || !part.shareBedroom) continue;
@@ -793,6 +817,41 @@ export function acceptNarrationContinuity(
         readset.writerBeats,
       );
       const write = keep.write;
+      const personal =
+        write.holders.every((holder) => holder.kind === "actor") &&
+        !!write.owner &&
+        ["perspective", "desire", "motivation", "viewpoint"].includes(keep.effectiveClass) &&
+        !isSceneDecisionKeep(note);
+      if (readset.personalSceneNotes && personal) {
+        if (
+          !header.requires.length &&
+          Object.keys(note).every((key) => key === "protection" || key === "replace" || actorNoteFields.has(key))
+        )
+          effect.independent = true;
+        memoryRequire(
+          readset.personalSceneNotes !== "protected" && !admission.protectedRoots.length,
+          "Personal notes are unavailable in this protected Scene.",
+        );
+        memoryRequire(
+          relationship.impact === undefined ||
+            relationship.impact === "small-positive" ||
+            relationship.impact === "small-negative",
+          "A Scene can record only a small Warmth change.",
+        );
+        memoryRequire(
+          relationship.romance === undefined ||
+            ["grows", "fades", "eases", "unwelcome"].includes(String(relationship.romance)),
+          "A Scene can record only a small Romantic Interest change.",
+        );
+        if (!note.text && (relationship.impact || relationship.romance)) {
+          memoryRequire(
+            [write.owner?.id, write.about?.[0]?.id].every((id) =>
+              admission.relationshipActors.some((actor) => actor.id === id),
+            ),
+            INELIGIBLE_RELATIONSHIP_ACTOR,
+          );
+        }
+      }
       const owner = write.owner;
       const subject = write.about?.[0];
       // The ordinary Memory must already have its own private holder, exact text and witnessed source.
@@ -1043,6 +1102,7 @@ export function acceptNarrationContinuity(
     }
     if (failed) continue;
     const roomOutcomes = new Set<string>();
+    const scoredDirections = new Set<string>();
     for (const id of ordered) {
       const keep = prepared.get(id);
       const roomOutcome =
@@ -1140,6 +1200,17 @@ export function acceptNarrationContinuity(
             write = { ...write, relationship: changes };
           }
           assertCurrentOfferDecision(scheduledWorld, write, readset.capturedAt, acceptedAt);
+          const direction =
+            readset.sceneReplyContract &&
+            owner &&
+            write.about?.length === 1 &&
+            (write.relationship?.impact || write.relationship?.romance)
+              ? JSON.stringify([owner.id, write.about[0].id])
+              : undefined;
+          memoryRequire(
+            !direction || !scoredDirections.has(direction),
+            "Only one feeling change per direction can be applied to the same exchange.",
+          );
           const next = applyContinuityWrite(continuity, write, keep.admission);
           if (write.closeOffer && (!readset.explicitSceneEvidence || write.closeOffer.by !== "player")) {
             const candidate = cloneAppointmentState(scheduledWorld);
@@ -1162,6 +1233,7 @@ export function acceptNarrationContinuity(
             );
           }
           continuity = next;
+          if (direction) scoredDirections.add(direction);
         }
         const receipt = native.receipts[id];
         if (receipt?.reading)
@@ -1445,6 +1517,66 @@ export function acceptNarrationContinuity(
         discussions.push({ requestId: receipt.id, termsKey, lineId: proof.unitId });
     }
   }
+  const moveWith = source.scene.contactGeneration?.moveWith;
+  const agreement =
+    moveWith &&
+    commandReceipts.find(
+      ({ movementAgreement }) =>
+        movementAgreement?.agrees &&
+        movementAgreement.actorId === moveWith.actorId &&
+        movementAgreement.zoneId === moveWith.zoneId,
+    );
+  const arrivalReceipts: string[] = [];
+  const segments = [...source.lines];
+  if (moveWith && agreement) {
+    const venue = findLocation(state, source.scene.placeId);
+    const at = new ZonedDate(readset.calendar.instant, readset.calendar.timeZone);
+    const trip = venue && sceneMoveWithPlan(state, venue, source.scene, moveWith, at);
+    memoryRequire(venue && trip, "The invitation's destination or access changed before the move.");
+    const { zone, from, travelers } = trip;
+    const companion = source.scene.participants.find(({ characterId }) => characterId === moveWith.actorId);
+    memoryRequire(companion, "The invitation lost its admitted companion.");
+    const witnesses = travelers.map(({ id }) => id);
+    const moveId = (id: string) => "native-" + memoryHash([source.episodeId, "move-with", id]).slice(0, 40);
+    const arrival: VenueLine = {
+      id: "arrival-" + memoryHash([source.scene.id, moveId("player")]).slice(0, 32),
+      kind: "narration",
+      role: "assistant",
+      speakerId: "__venue_scene__",
+      name: "Narration",
+      content: `You arrive at ${zone.kind === "exterior" ? source.scene.placeName : zone.name} with ${companion.name}.`,
+      at: acceptedAt,
+      zoneId: zone.id,
+      heardBy: witnesses,
+    };
+    for (const { id: actorId, path } of travelers) {
+      const id = moveId(actorId);
+      commandReceipts.push({
+        id,
+        kind: "movement",
+        targetId: zone.id,
+        revision: readset.sceneRevision,
+        text: actorId + " moved to " + zone.name + ".",
+        witnesses,
+        movement: {
+          actorId,
+          from,
+          zoneId: zone.id,
+          segment: segments.length,
+          path,
+          area: zoneArea(zone),
+          privateOwnerId: zone.ownerId ?? "",
+        },
+      });
+      arrivalReceipts.push(id);
+    }
+    const consentLine = source.lines[agreement.movementAgreement!.segment];
+    for (const scoped of Object.values(holderDependencies)) {
+      const antecedents = scoped[consentLine.id];
+      if (antecedents?.length) scoped[arrival.id] = antecedents;
+    }
+    segments.push(arrival);
+  }
   const episode: AcceptedEpisode = {
     format: 1,
     id: source.episodeId,
@@ -1468,7 +1600,7 @@ export function acceptNarrationContinuity(
       zoneId:
         actor.id === "player" ? source.scene.zoneId! : contactPosition(source.scene, actor.id) || source.scene.zoneId!,
     })),
-    segments: source.lines,
+    segments,
     ...(disclosures.length ? { bedroomDisclosures: disclosures } : {}),
     ...(discussions.length ? { arrangementDiscussions: discussions } : {}),
     grounding: [...grounding.values()],
@@ -1480,14 +1612,18 @@ export function acceptNarrationContinuity(
         .map((row) => ({ holder: source.actors.find((actor) => actor.id === row.npc.id)!, ids: row.offered })),
     ],
     commandReceipts,
-    ...(sceneEffects.length || nameReceipts.length || readset.automaticTrespass === 2
+    ...(sceneEffects.length || nameReceipts.length || arrivalReceipts.length || readset.automaticTrespass === 2
       ? {
           sceneDelta: {
             expectedRevision: readset.sceneRevision,
             ...(readset.automaticTrespass === 2 ? { trespassReactionId: submissionId } : {}),
             contactEndedIds: [...new Set(sceneEffects.flatMap((effect) => effect.contactEndedIds))],
             ...(sceneEffects.some((effect) => effect.closed) ? { closed: true as const } : {}),
-            receiptIds: [...sceneEffects.map((effect) => native.receipts[effect.effectId].id), ...nameReceipts],
+            receiptIds: [
+              ...sceneEffects.map((effect) => native.receipts[effect.effectId].id),
+              ...nameReceipts,
+              ...arrivalReceipts,
+            ],
           },
         }
       : {}),

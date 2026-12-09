@@ -22,6 +22,7 @@ await runCase("scene-playthrough/actor-beat", async () => {
   const host = await packagedSceneServer({
     rawCompletion: true,
     configure(world) {
+      world.spontaneousEvents = false;
       const neighbor = structuredClone(world.villagers[0]);
       neighbor.characterId = "bryn";
       neighbor.incarnation = "bryn:packaged";
@@ -414,7 +415,7 @@ for (const rating of ["sfw", "nsfw"] as const)
             owner: "mara",
             for: ["mara"],
             about: ["player"],
-            relationship: { impact: "meaningful-negative" },
+            relationship: { impact: "small-negative" },
             source: [{ segment: "beat", perceive: { kind: "seen", by: ["mara"] } }],
           },
         ],

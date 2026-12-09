@@ -1,4 +1,4 @@
-import type { AgendaAppointmentOffer, AgendaTime, AgendaWeek } from "../../../shared/contracts/agenda.js";
+import type { AgendaAppointmentOffer, AgendaTime, AgendaWeek, ScenePlan } from "../../../shared/contracts/agenda.js";
 import { workTime } from "../../../shared/helpers/venue-work.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { actorEpisodeViews } from "./episodes.js";
@@ -81,6 +81,15 @@ export function sceneAgendaPlaces(
     });
     return zones.length ? [{ id, name: venue.name, zones }] : [];
   });
+}
+
+export function scenePlanDestination(world: VillageState, scene: VenueScene, plan: ScenePlan, at: Date) {
+  if (!availableProposalAppointment(world, plan.actorId, plan.time, at.toISOString())) return;
+  const venue = sceneAgendaPlaces(world, scene, [plan.actorId], [{ id: plan.time.venueId }], at).find(
+    (v) => v.id === plan.time.venueId,
+  );
+  const zone = venue?.zones.find((z) => z.id === (plan.time.zoneId ?? "exterior") && z.speakers.includes(plan.actorId));
+  if (venue && zone) return { venue, zone };
 }
 
 export function sceneAgendaContext(
@@ -654,6 +663,20 @@ export function sceneAgendaEvidence(
     return;
   }
   if (kind === "offer") {
+    if (readset.explicitPlanning) {
+      const plan = readset.proposedTime;
+      memoryRequire(
+        plan &&
+          plan.actorId === actorId &&
+          plan.activity === evidence.activity &&
+          time.date === plan.time.date &&
+          time.startMinute === plan.time.startMinute &&
+          time.endMinute === plan.time.endMinute &&
+          time.venueId === plan.time.venueId &&
+          (time.zoneId ?? "exterior") === (plan.time.zoneId ?? "exterior"),
+        "The appointment must match the player's proposed terms.",
+      );
+    }
     time.zoneId ??= "exterior";
     const venue = findLocation(world, time.venueId);
     const zone = venue && resolveVenueZone(venue, time.zoneId);

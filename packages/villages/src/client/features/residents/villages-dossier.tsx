@@ -12,7 +12,7 @@ import { VillagerSignature } from "./villages-signature.js";
 import { VillagerWishJournal } from "./villages-wish-journal.js";
 import type { ResidentSprite } from "../../../shared/contracts/village.js";
 import { ResidentArtwork } from "./ResidentArtwork.js";
-import { WeeklyAgenda } from "./WeeklyAgenda.js";
+import { WeeklyAgenda } from "../../shared/WeeklyAgenda.js";
 
 export type DossierSection = "overview" | "relationships" | "wishes" | "memories" | "arrangements" | "venues";
 type ProfileSection = DossierSection | "tools";
