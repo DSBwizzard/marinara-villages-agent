@@ -1198,13 +1198,13 @@ export function createSceneWriting({
                 ? "Audible one Zone away: " + JSON.stringify(adjacentSpeakers.map(speechHeader))
                 : "",
               proseOrdinary && speakers.length
-                ? "For an action whose performer matters use [action speaker]:. A private player impression uses [impression]:. Directed speech uses [speaker] [to recipient]:."
+                ? "For an action whose performer matters use [action speaker]:. A private player impression uses [impression]:. Conversation is audible without a recipient label. Use [to player] only when explicitly directing a line to the player."
                 : "",
               crossings.length
                 ? proseOrdinary
                   ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
                     JSON.stringify(crossingRows) +
-                    "\nIf someone moves, write [move N] alone on its own line. The game renders the crossing. Put later dialogue after it. Pick at most one destination per resident. Staying needs no marker."
+                    "\nIf someone moves, write [move N] alone on its own line. The game renders the crossing. Put later dialogue after it. Pick one final destination per resident. Use leave Scene to depart completely, or a Zone to remain in the Scene there. Staying needs no marker."
                   : ordinarySend
                     ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
                       JSON.stringify(crossingRows) +
@@ -1485,7 +1485,7 @@ export function createSceneWriting({
           writerBeats: 5 as const,
           sceneReplyContract: true as const,
           ...(ordinarySend && ({ readableOrdinaryReply: true, ordinaryWitnessEchoRecovery: true } as const)),
-          ...(proseOrdinary && { proseSceneReply: true as const }),
+          ...(proseOrdinary && { proseSceneReply: true as const, prosePlayerName: player.name }),
           ...(focused ? { focusedDecision: focused } : {}),
           ...(npcIntroduction && { localNpcBeats: true as const }),
           normalizedSceneHeaders: 2 as const,

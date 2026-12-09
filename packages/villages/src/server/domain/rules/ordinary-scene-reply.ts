@@ -111,11 +111,15 @@ export function readOrdinaryScene(
       omit("unknown_speaker");
       break;
     }
-    const recipient = channel === "whisper" || channel === "to" ? identify(target) : undefined;
-    if ((channel === "whisper" || channel === "to") && !recipient) {
+    const recipient =
+      channel === "whisper" || channel === "to"
+        ? (identify(target) ?? (channel === "to" && readset.prosePlayerName === target.trim() ? "player" : undefined))
+        : undefined;
+    if (channel === "whisper" && !recipient) {
       omit("invalid_dialogue_tag");
       break;
     }
+    if (channel === "to" && !recipient) omit("invalid_dialogue_tag");
     const visit = channel === "choice" && /^[1-9]\d*$/u.test(target) ? Number(target) : undefined;
     const choice =
       channel !== "choice"

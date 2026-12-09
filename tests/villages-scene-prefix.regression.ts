@@ -317,7 +317,7 @@ await runCase("scene-prefix/prose-crossings", async () => {
     };
     const content = [
       () =>
-        "1.[mara]: Try Juniper Steps.\n\n2. [mara]: Three strokes.\n\n\u200b 3. \u200b[memories]: {invalid\nThis continuation is private.",
+        "1.[mara]: Try Juniper Steps.\n\n2. [mara] [to Unlisted recipient]: Three strokes.\n\n\u200b 3. \u200b[memories]: {invalid\nThis continuation is private.",
       () => "[mara]: I can talk from the Entrance.\n\n" + move("exterior"),
       () => "[mara]: I can hear you from here.\n\n[action mara]: Mara lifts the crate.",
       () => "[mara]: I will be back in the room.\n\n" + move("common"),
