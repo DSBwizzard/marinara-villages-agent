@@ -183,6 +183,7 @@ export function* sceneWriterParts(
   recordScenery: (explicitView: boolean) => void,
   joinAtPart: (id: string, profile: Fields | undefined, channel: string) => boolean,
   onlyAudibleSpeaker: () => string | undefined,
+  skipWitnessEcho: () => void,
 ): Generator<string[], boolean | "unknown_speaker"> {
   const flatReply = readset.writerBeats === 5;
   const ordered = flatReply || readset.writerBeats === 4;
@@ -228,6 +229,10 @@ export function* sceneWriterParts(
     : wireBeats;
   const enforcement = readset.automaticTrespass === 2 ? encounterEnforcement(beats, readset, actorId) : undefined;
   for (let beat of beats) {
+    if (flatReply && object(beat) && beat.ignoredWitnessEcho === true) {
+      skipWitnessEcho();
+      continue;
+    }
     if (
       !ordered &&
       readset.localNpcBeats &&

@@ -58,6 +58,7 @@ export type VenueWritingSections = {
   direction: VenueWritingBlock[];
   identity: VenueWritingBlock[];
   format: VenueWritingBlock[];
+  privateChanges?: VenueWritingBlock[];
   transcript?: VenueWritingBlock[];
   frame?: VenueWritingBlock[];
   circumstances: VenueWritingBlock[];
@@ -73,6 +74,7 @@ export function buildVenueSceneBlocks(sections: VenueWritingSections): VenueWrit
     identity: "Complete authored character identity",
     authoredInstructions: "Authored post-history direction",
     format: "Response format",
+    privateChanges: "Optional private changes",
     transcript: "Witnessed Scene transcript",
     metadata: "Response format and evidence metadata",
     frame: "Current Scene reference",
@@ -88,7 +90,9 @@ export function buildVenueSceneBlocks(sections: VenueWritingSections): VenueWrit
       { text: `## ${headings[section]}`, ...(section === "transcript" && { transcriptHeading: true as const }) },
       ...blocks,
     ];
-    return ["format", "transcript", "metadata", "frame", "conversation", "circumstances"].includes(section)
+    return ["format", "privateChanges", "transcript", "metadata", "frame", "conversation", "circumstances"].includes(
+      section,
+    )
       ? titled.map((block) => ({ ...block, role: "user" as const }))
       : titled;
   });

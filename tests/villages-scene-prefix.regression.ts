@@ -96,8 +96,8 @@ await runCase("scene-prefix/current-native-context", async () => {
         assert.equal(frame?.role, "user");
         assert(!frame.cacheBreakpoint);
         frames.push(frame.content.split("\n").find((line: string) => line.startsWith('{"location":')));
-        assert(!stable.includes("Crossing choices [N,"));
-        assert(changing.includes("Crossing choices [N,"));
+        assert(!stable.includes("Resident routes [N,"));
+        assert(changing.includes("Resident routes [N,"));
         for (const authored of [
           "AUTHORED RIVERSIDE SETTING",
           "AUTHORED WORLD RULE",

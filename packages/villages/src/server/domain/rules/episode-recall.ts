@@ -188,6 +188,7 @@ export function compactSceneExchange(
   currentIncarnation: (id: string) => string | undefined,
   roomResults: ReadonlySet<string>,
   compactAudience?: readonly string[],
+  dialogueOnly = false,
 ) {
   const visible: Record<string, ContinuityEvidence> = {};
   const citation = (ref: string) => {
@@ -335,6 +336,22 @@ export function compactSceneExchange(
         (segment.kind === "narration" || segment.kind === "dialogue"),
     )
   ) {
+    if (dialogueOnly) {
+      return {
+        exchange: {
+          pastDialogue: [
+            ...[...inputs.values()].map(([row]) => ["words", "player", row.text]),
+            ...segmentsWithAudience.map(({ segment }) =>
+              segment.kind === "narration"
+                ? ["action", segment.performedBy ?? null, "text" in segment ? segment.text : ""]
+                : ["words", segment.speakerId, "text" in segment ? segment.text : ""],
+            ),
+          ],
+        },
+        sources: visible,
+        audience: [...compactAudience],
+      };
+    }
     return {
       exchange: {
         pastExchange: "e" + exchangeNumber,

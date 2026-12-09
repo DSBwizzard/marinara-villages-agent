@@ -894,7 +894,31 @@ await runCase("narration-writing/departed-speaker", async () => {
   const present = fixture();
   const request = await present.writing.prepareVenueTurnMessages(present.scene, "Hello?", "chat");
   assert(!request.fitted.messages.at(-1)!.content.includes(emptyCast));
-  assert(request.fitted.messages.at(-1)!.content.includes("Present speakers:"));
+  assert(
+    request.fitted.messages.some(
+      ({ content }) => content.includes("withPlayer") || content.includes("Present speakers:"),
+    ),
+  );
+  const ordinaryReply = (segment: number) =>
+    JSON.stringify({
+      scene: [
+        { witnessedWords: { ref: "h:29.5" }, source: { spoken: 1 } },
+        { kind: "speech", who: present.id, text: "I am still here." },
+      ],
+      memories: [{ owner: present.id, about: "player", warmth: "warmer", source: [{ segment }] }],
+    });
+  for (const [segment, label] of [
+    [1, "ignored-witness-1"],
+    [2, "beat-2"],
+  ] as const) {
+    const decoded = decodeTaggedSceneReply(ordinaryReply(segment), request.readset).value;
+    assert(decoded);
+    assert.deepEqual(
+      (decoded.segments as { id: string }[]).map(({ id }) => id),
+      ["beat-2"],
+    );
+    assert.deepEqual((decoded.keep as { source: object[] }[])[0].source, [{ segment: label }]);
+  }
   const presentFormat = request.fitted.messages.find((row) => row.content.startsWith("## Response format\n"))!;
   assert.equal(presentFormat.content, emptyFormat, "The ordinary reply example is stable across cast changes.");
   assert(
@@ -968,8 +992,8 @@ await runCase("narration-writing/single-request", async () => {
   assert(messages[cut].content.includes('whisper:"recipient ID"'));
   for (const rule of [
     "Ordinary speech carries",
-    "New crossings and arrivals follow the player submission",
-    "Future plans stay conversational",
+    "Past dialogue rows show words or action",
+    "A future plan in dialogue leaves the calendar alone",
   ]) {
     assert(messages[cut].content.includes(rule), rule + " belongs in the cacheable format");
     assert(!messages.slice(cut + 1).some(({ content }) => content.includes(rule)), rule + " is sent only once");
@@ -1003,7 +1027,7 @@ await runCase("narration-writing/single-request", async () => {
     messages.at(-1)?.content ?? "",
     /^## Scene reply reminder\nKeep the player in .* until Move or Visit\./u,
   );
-  assert(messages.at(-1)!.content.includes("Present speakers:"));
+  assert(messages.some(({ content }) => content.includes("Present speakers:")));
 
   const deepSeek = fixture(undefined, "deepseek-flash");
   const fresh = fixture(undefined, "deepseek-flash");
@@ -1024,7 +1048,7 @@ await runCase("narration-writing/single-request", async () => {
   assert.equal(boundary.content, "## Current player submission");
   assert.deepEqual(submitted, { role: "user", content: exact });
   assert.match(reminder.content, /^## Scene reply reminder\nKeep the player in .* until Move or Visit\./u);
-  assert(reminder.content.includes("Present speakers:"));
+  assert(messages.some(({ content }) => content.includes("withPlayer") || content.includes("Present speakers:")));
   assert.doesNotMatch(
     deepSeek
       .messages()
@@ -2534,7 +2558,7 @@ await runCase("narration-writing/history-prefix", async () => {
         .every((row) => !row.content.includes('{"interaction":')),
     );
     const tail = request.fitted.messages.slice(request.fitted.messages.indexOf(cacheBoundary!) + 1);
-    assert(tail.some((row) => row.content.includes("Crossing choices [N,")));
+    assert(tail.some((row) => row.content.includes("Resident routes [N,")));
     assert(tail.some((row) => row.role === "user" && row.content.includes("## Current Scene circumstances")));
     assert.equal(tail.at(-3)?.content, "## Current player submission");
     assert.equal(tail.at(-2)?.content, keyword);

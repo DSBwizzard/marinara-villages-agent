@@ -211,7 +211,7 @@ for (const scenario of [
       const prompt = messages.map(({ content }) => content).join("\n");
       if (prompt.includes("The player asks the resident for one visit")) {
         calls++;
-        assert.doesNotMatch(prompt, /Crossing choices|Visit choices|Scoped native access authority/);
+        assert.doesNotMatch(prompt, /Crossing choices|Resident routes|Visit choices|Scoped native access authority/);
         return {
           content: JSON.stringify({
             scene: [
@@ -1374,7 +1374,9 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       assert(!reminder.includes('choice:"enter N"'));
       if (!localListeners.length) assert(reminder.includes("Initial listeners: " + JSON.stringify(["mara"])));
       const selected = fixtureCrossing(reminder, "mara", "back-room");
-      assert(messages.some(({ content }) => content.includes("Put a listed crossing choice on the visible entry")));
+      assert(
+        messages.some(({ content }) => content.includes("Mark an actual crossing with choice on its visible entry")),
+      );
       const crossing = { visible: arrival, cross: selected };
       if (scenario === "declined") {
         return { content: writer(mara({ words: "I’ll keep the envelope here for you." })), finishReason: "stop" };
@@ -1557,7 +1559,10 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         const past = prompt
           .split("\n")
           .filter((line) => line.startsWith('{"interaction":'))
-          .flatMap((line) => JSON.parse(line).interaction.historyLines);
+          .flatMap((line) => {
+            const { historyLines, pastDialogue } = JSON.parse(line).interaction;
+            return historyLines ?? pastDialogue.map(([kind, who, text]: string[]) => ({ kind, who, text }));
+          });
         assert.deepEqual(past.find((line) => line.text === arrival)?.zoneCrossing, [
           { actor: "mara", couldSeePlayerBefore: false, couldSeePlayerAfter: true },
         ]);
@@ -1572,7 +1577,8 @@ await runCase("scene-travel/adjacent-arrival", async () => {
             finishReason: "stop",
           };
         const claim = past.find((line) => line.text === bluff);
-        assert(claim?.witnessedWords && !claim.zoneCrossing);
+        assert(claim && (claim.witnessedWords || (claim.kind === "words" && claim.who === "mara")));
+        assert(!claim.zoneCrossing);
         assert(!prompt.includes("Mara watched the note being hidden."));
         return { content: writer(mara({ words: "You can ask me again if you like." })), finishReason: "stop" };
       };
@@ -2065,7 +2071,7 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
         assert.match(prompt, /standing permission/);
         assert.doesNotMatch(
           prompt,
-          /Crossing choices|For a lasting change|To introduce a new supporting character|Open resident proposals/,
+          /Crossing choices|Resident routes|For a lasting change|To introduce a new supporting character|Open resident proposals/,
         );
         if (variant === "stale") {
           const root = await host.documents.getById("villages", "villages-village");

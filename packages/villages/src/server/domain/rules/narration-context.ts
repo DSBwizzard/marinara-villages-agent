@@ -72,6 +72,7 @@ type Part = {
   sharedLoreWords?: string[];
   plainRecall?: true;
   readOnly?: true;
+  uncitedTranscript?: true;
 };
 
 function sharedLoreWords(
@@ -182,6 +183,7 @@ export function narrationContinuityContext(
   focusedActorId?: string,
   requiredRoomIds: string[] = [],
   sceneContextWindow?: number | null,
+  dialogueOnlyHistory = false,
 ) {
   memoryRequire(state.seed === scene.villageSeed && scene.zoneId, "Scene continuity scope changed");
   const episodeId = sceneEpisodeId(state.seed, scene.id, operationId);
@@ -456,7 +458,11 @@ export function narrationContinuityContext(
   const contextScopes = new Map(
     [...actors, ...npcCandidates.map((row) => row.holder)].map((holder) => [holder.id, holder.incarnation]),
   );
-  const historyPart = (view: (typeof history.episodes)[number], transcript: boolean): Part => {
+  const historyPart = (
+    view: (typeof history.episodes)[number],
+    transcript: boolean,
+    compactOlderRecall = false,
+  ): Part => {
     let localAlias = 0;
     const exchangeNumber = episodeOrder.get(view.id)! + 1,
       episode = state.episodes.records[exchangeNumber - 1],
@@ -473,13 +479,14 @@ export function narrationContinuityContext(
         interaction,
         recall.sources,
         exchangeNumber,
-        transcript,
+        transcript || compactOlderRecall,
         episode,
         (id) => continuityActor(state, id)?.incarnation,
         roomResults,
         writerIds.every((id) => contactPosition(scene, id) === scene.zoneId)
           ? ["player", ...writerIds.filter((id) => id !== "player")].sort()
           : undefined,
+        dialogueOnlyHistory,
       );
     const text = JSON.stringify({
       interaction: transcript ? compact.exchange : { ...compact.exchange, at: interaction.at },
@@ -489,6 +496,7 @@ export function narrationContinuityContext(
       ...emptyPart(),
       ...recall,
       sources: compact.sources,
+      ...("pastDialogue" in compact.exchange && { uncitedTranscript: true as const }),
       sharedLoreWords: sharedLoreWords(episode, view, loreAudience),
       block: {
         text,
@@ -857,7 +865,7 @@ export function narrationContinuityContext(
       }),
     },
   });
-  function selectParts(transcript: Part[]) {
+  function selectParts(transcript: Part[], compactOlderRecall = false) {
     const transcriptIds = new Set(transcript.map((part) => part.episodeIds[0]));
     const sceneParts = [...parts.slice(0, transcriptAfter), ...transcript, ...parts.slice(transcriptAfter)];
     const bookedRecall = sharedRecall.filter((view) => bookedEpisodes.has(view.id) && !transcriptIds.has(view.id));
@@ -903,7 +911,7 @@ export function narrationContinuityContext(
     const tryOlder = (candidates = recallCandidates, limit = recallBudget, priority = 0) => {
       for (const view of candidates) {
         if (earlierIds.has(view.id)) continue;
-        const part = historyPart(view, false);
+        const part = historyPart(view, false, compactOlderRecall && priority === 0);
         if (!takeRecall(part, limit)) continue;
         if (priority) part.block.pruningPriority = priority;
         sceneParts.push(part);
@@ -1016,7 +1024,10 @@ export function narrationContinuityContext(
     requestedMemory,
     ...selectParts(transcript),
     withTranscript: (ids: ReadonlySet<string>) =>
-      selectParts(transcript.filter(({ block }) => ids.has(block.evidenceId!))),
+      selectParts(
+        transcript.filter(({ block }) => ids.has(block.evidenceId!)),
+        dialogueOnlyHistory,
+      ),
     access: narrationAccessScopes(captured, ["player", ...writerIds], scene.placeId),
     residence: narrationResidenceContext(captured, ["player", ...writerIds], at),
     places: narrationPlaceContext(captured, ["player", ...writerIds]),
@@ -1055,7 +1066,7 @@ export function fittedNarrationReadset(
 ): NarrationReadset {
   const included = new Set(evidenceIds);
   const parts = context.parts.filter((part) => included.has(part.block.evidenceId!));
-  const citable = parts.filter((part) => !part.readOnly);
+  const citable = parts.filter((part) => !part.readOnly && !part.uncitedTranscript);
   const historical = Object.assign({}, ...citable.map((part) => part.sources)) as Record<string, ContinuityEvidence>;
   const readOnlyKnowledge = parts.filter((part) => part.readOnly).flatMap((part) => Object.values(part.sources));
   memoryRequire(

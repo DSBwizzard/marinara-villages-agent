@@ -97,6 +97,37 @@ try {
   );
   assert(recovered.episode!.segments[0].narratorOnly);
   assert.deepEqual(recovered.episode!.segments[0].heardBy, ["player"]);
+  const echoRecovered = await send('"The red key is called Larkspur."', [], "published", undefined, () =>
+    JSON.stringify({
+      scene: [
+        { witnessedWords: { ref: "h:29.5" }, source: { spoken: 1 } },
+        { kind: "speech", text: "Larkspur. You named the key.", witnessedWords: { ref: "e21.1" } },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    echoRecovered.episode!.segments.map(({ speakerId, content }) => [speakerId, content]),
+    [["mara", "Larkspur. You named the key."]],
+  );
+  assert.deepEqual(echoRecovered.episode!.commandReceipts, []);
+  const callback = await send('"What did I call the red key?"', [{ who: "mara", parts: [{ words: "Larkspur." }] }]);
+  const history = callback.prompt.split("\n").filter((line) => line.startsWith('{"interaction":'));
+  const rememberedKey = history.find((line) => line.includes("Larkspur"));
+  assert(rememberedKey);
+  assert.deepEqual(JSON.parse(rememberedKey).interaction.pastDialogue, [
+    ["words", "player", "The red key is called Larkspur."],
+    ["words", "mara", "Larkspur. You named the key."],
+  ]);
+  for (const unsafe of [
+    { witnessedWords: { ref: "h:29.5", by: ["player"] } },
+    { witnessedWords: { ref: "h:29.5" }, source: { spoken: 1, act: "accept" } },
+    { kind: "speech", who: "mara", text: "I agree.", witnessedWords: { ref: "h:29.5" }, choice: 1 },
+    { kind: "visible", text: "She steps out.", choices: [{ id: 1 }, { id: 2 }] },
+  ]) {
+    await send('"What now?"', [], "held", undefined, () =>
+      JSON.stringify({ scene: [{ kind: "speech", who: "mara", text: "Tea?" }, unsafe] }),
+    );
+  }
   for (const tail of ['{"memories":[],"memories":[]}', '{"memories":[]}{}', '{"commands":[]}']) {
     await send(
       '"What now?"',
@@ -153,7 +184,10 @@ try {
   const remembered = paced.prompt
     .split("\n")
     .filter((line) => line.startsWith('{"interaction":'))
-    .flatMap((line) => JSON.parse(line).interaction.historyLines);
+    .flatMap((line) => {
+      const { historyLines, pastDialogue } = JSON.parse(line).interaction;
+      return historyLines ?? pastDialogue.map(([kind, who, text]: string[]) => ({ kind, who, text }));
+    });
   assert(remembered.some((line) => line.text === "She sets a cup down. She pauses." && line.who === "mara"));
   assert(remembered.every((line) => line.kind !== "speech" || !line.performedBy));
   assert((await world()).venues[0].access!.managerIds.includes("mara"));
