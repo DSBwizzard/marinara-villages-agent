@@ -2430,6 +2430,7 @@ await runCase("narration-writing/history-prefix", async () => {
     const [line] = recall.interaction.historyLines;
     assert.equal(line.text, quote);
     const evidence = request.readset.source.historical[line.witnessedWords.ref];
+    assert.deepEqual([...line.witnessedWords.by].sort(), [f.id, "player"].sort());
     assert.equal(evidence.episodeId, "exchange-1");
     assert.equal(evidence.excerpt, quote);
     assert.deepEqual(evidence.perceptions.map(({ actorId }) => actorId).sort(), [f.id, "player"].sort());

@@ -111,6 +111,9 @@ try {
   );
   assert.deepEqual(echoRecovered.episode!.commandReceipts, []);
   const callback = await send('"What did I call the red key?"', [{ who: "mara", parts: [{ words: "Larkspur." }] }]);
+  assert(callback.prompt.includes('"withPlayer"'));
+  assert(!callback.prompt.includes("Present speakers:"));
+  assert(!callback.prompt.includes("Hearing groups (GM only):"));
   const history = callback.prompt.split("\n").filter((line) => line.startsWith('{"interaction":'));
   const rememberedKey = history.find((line) => line.includes("Larkspur"));
   assert(rememberedKey);

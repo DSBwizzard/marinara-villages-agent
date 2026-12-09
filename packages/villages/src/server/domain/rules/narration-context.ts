@@ -479,14 +479,14 @@ export function narrationContinuityContext(
         interaction,
         recall.sources,
         exchangeNumber,
-        transcript || compactOlderRecall,
+        transcript,
         episode,
         (id) => continuityActor(state, id)?.incarnation,
         roomResults,
         writerIds.every((id) => contactPosition(scene, id) === scene.zoneId)
           ? ["player", ...writerIds.filter((id) => id !== "player")].sort()
           : undefined,
-        dialogueOnlyHistory,
+        dialogueOnlyHistory && (transcript || compactOlderRecall),
       );
     const text = JSON.stringify({
       interaction: transcript ? compact.exchange : { ...compact.exchange, at: interaction.at },

@@ -314,7 +314,7 @@ export function compactSceneExchange(
   const sharedByAll = (ids: readonly string[]) =>
     compactAudience && ids.length === compactAudience.length && ids.every((id) => compactAudience.includes(id));
   if (
-    transcript &&
+    (transcript || dialogueOnly) &&
     compactAudience?.length &&
     !former.size &&
     !letters?.length &&
