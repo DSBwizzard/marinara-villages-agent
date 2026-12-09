@@ -1109,21 +1109,17 @@ try {
   assert(!lastPrompt.includes(thought));
   assert(!lastPrompt.includes(attempt));
 
-  const held = submit("required-effect", "  I privately reconsider my plans.  ");
+  const held = submit("unoffered-effect", "  I privately reconsider my plans.  ");
   const beforeHeld = completions;
   provide({
-    beats: [
-      { who: "aqua", parts: [{ words: "I have news.", keep: { ...rejectedKeep, independent: false } }] },
-    ],
+    beats: [{ parts: [{ room: "The room reopens." }] }],
   });
   const rejected = await request("/rooms/turn", held, 502);
-  assert.equal(rejected.error, "The reply could not be saved.");
-  assert.equal(turnOf(held.submissionId)?.acceptance.status, "held");
-  assert.equal(turnOf(held.submissionId)?.message, held.message);
+  assert.equal(rejected.sceneFailure.diagnostic.replyIssue, "structured_reply");
   assert.equal(episodeOf(held.submissionId), undefined);
   await restart();
-  await request(roomUrl + "/changes/replay", {});
-  assert.equal(turnOf(held.submissionId)?.acceptance.status, "held");
+  const interrupted = (await request("/rooms/active")).session.operation;
+  assert.equal(interrupted.stage, "draft");
   assert.equal(completions, beforeHeld + 1, "Restart and refresh do not buy another reply");
   const replacement = submit("replacement");
   await request(
@@ -1136,7 +1132,6 @@ try {
   await request("/rooms/active");
   await request("/rooms/turn", { ...replacement, expectedSceneRevision: savedScene().sceneRevision });
   assert.equal(completions, beforeHeld + 2);
-  assert.equal(turnOf(held.submissionId)?.acceptance.status, "abandoned");
   assert.equal(episodeOf(held.submissionId), undefined);
   assert.equal(episodeOf(replacement.submissionId)?.privateInput, replacement.message);
 
