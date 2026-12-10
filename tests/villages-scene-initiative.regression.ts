@@ -175,7 +175,7 @@ for (const { id, input, review } of cases) {
       const direction = fitted.messages[0].content.split("\n\n").find((block) => block.startsWith("GM of Villages."));
       assert(direction);
       const controlDirection = direction.replace(
-        /Answer the latest Say and Do in order\. Give the player their turn when the immediate response is clear\./u,
+        /Answer the latest Say and Do in order\..*reactions to one another\..*leave the player room to respond\./u,
         controlEnding,
       );
       assert.notEqual(controlDirection, direction, "the matched prompts must vary their ending guidance");
