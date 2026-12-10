@@ -147,7 +147,7 @@ for (const mode of ["chat", "greet"] as const) {
   assert.match(withRating.prompt, /NSFW: Explicit adult intimacy and graphic violence are permitted/);
   assert.doesNotMatch(withRating.prompt, /SFW: Mature themes/);
   if (mode === "chat") {
-    assert.match(withRating.prompt, /Let them initiate, disagree, hesitate or stay quiet/);
+    assert.match(withRating.prompt, /Let a small moment stay small, and leave the player room to respond/);
     assert.match(withRating.prompt, /Respect current Room facts, access, consent and the shared clock/);
   } else {
     assert.equal(withRating.prompt.split(CHARACTER_DIALOGUE_DIRECTION).length - 1, 1);
