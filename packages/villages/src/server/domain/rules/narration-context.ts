@@ -489,7 +489,13 @@ export function narrationContinuityContext(
         dialogueOnlyHistory && (transcript || compactOlderRecall),
       );
     const text = JSON.stringify({
-      interaction: transcript ? compact.exchange : { ...compact.exchange, at: interaction.at },
+      interaction: transcript
+        ? compact.exchange
+        : {
+            ...compact.exchange,
+            at: interaction.at,
+            ...("pastDialogue" in compact.exchange && { witnesses: compact.audience }),
+          },
       ...(transcript ? {} : { earlierRecall: true }),
     });
     return {
@@ -754,8 +760,27 @@ export function narrationContinuityContext(
           part.episodeIds.push(...view.version.sources.map((source) => source.episodeId));
           if (!informal && !appointment && row.current && holder.id !== "player" && continuityGuidesHolder(view))
             part.offered.push({ holder, ids: [row.id] });
+          const [statement] = view.version.sources;
+          const heardFrom =
+            dialogueOnlyHistory &&
+            row.class === "perspective" &&
+            row.owner === row.for &&
+            !view.repaired &&
+            (view.version.relationshipScore !== undefined || view.version.romanticInterest !== undefined) &&
+            view.version.sources.length === 1 &&
+            statement?.kind === "speech" &&
+            statement.actorId !== row.for &&
+            statement.actorId &&
+            statement.excerpt === row.text &&
+            statement.perceptions.some(
+              (perception) =>
+                perception.actorId === row.for && perception.channel === "words" && perception.text === row.text,
+            )
+              ? statement.actorId
+              : undefined;
           return {
             ...row,
+            ...(heardFrom && { heardWords: { from: heardFrom, text: row.text }, text: undefined }),
             ...(appointment ? { offer: undefined, agenda: undefined, appointment } : {}),
             id: ref,
             ...(row.parent ? { parent: actorRefs.get(JSON.stringify([row.for, row.parent])) ?? row.parent } : {}),
@@ -911,7 +936,20 @@ export function narrationContinuityContext(
     const tryOlder = (candidates = recallCandidates, limit = recallBudget, priority = 0) => {
       for (const view of candidates) {
         if (earlierIds.has(view.id)) continue;
-        const part = historyPart(view, false, compactOlderRecall && priority === 0);
+        const episode = episodesById.get(view.id)!;
+        const ordinaryExcerpt =
+          dialogueOnlyHistory && priority === 0 && !bookedEpisodes.has(view.id) && !view.letters?.length;
+        const excerpt = ordinaryExcerpt ? witnessedMoment(episode, view, writerIds, undefined, recall) : view;
+        if (!excerpt) continue;
+        let part = historyPart(excerpt, false, compactOlderRecall && priority === 0);
+        if (
+          ordinaryExcerpt &&
+          excerpt.segments.length &&
+          excerpt.groundedInput.length &&
+          recallTokens + estimatedTextTokens(part.block.text) > limit
+        ) {
+          part = historyPart({ ...excerpt, groundedInput: [] }, false, compactOlderRecall);
+        }
         if (!takeRecall(part, limit)) continue;
         if (priority) part.block.pruningPriority = priority;
         sceneParts.push(part);
@@ -941,7 +979,12 @@ export function narrationContinuityContext(
     if (!opening && !factsAdded && !earlyRecall) tryOlder();
     // A highly relevant exchange can exceed the entire recall allowance. Keep one complete,
     // jointly witnessed unit when no ranked exchange fitted. Never cut a citable source in half.
-    if ((!opening || !scene.visitEvent) && history.recallCandidates?.length && !fullRankedExchange) {
+    if (
+      !dialogueOnlyHistory &&
+      (!opening || !scene.visitEvent) &&
+      history.recallCandidates?.length &&
+      !fullRankedExchange
+    ) {
       for (const view of history.recallCandidates) {
         if (earlierIds.has(view.id)) continue;
         const episode = episodesById.get(view.id)!;

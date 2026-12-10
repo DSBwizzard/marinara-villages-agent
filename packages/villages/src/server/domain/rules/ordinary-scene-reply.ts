@@ -15,7 +15,39 @@ function labeledLine(line: string) {
 const moveLine = /^\[move ([1-9]\d*)\]$/u;
 const dialogueLine = /^\[([^\[\]]+)\](?:\s*\[(to|whisper|choice) ([^\[\]]+)\])?\s*:\s*(.+)$/u;
 
-/** Read only the ordinary writer's line labels. All routed speech and consequences still use the ordered validator. */
+function inlineSpeechLines(line: string, identify: (name: string) => string | undefined) {
+  const parts: string[] = [];
+  let start = 0;
+  let cursor = 0;
+  let quote: string | undefined;
+  // Only an unquoted sentence boundary can introduce an inline public speaker label.
+  for (const match of line.matchAll(/(?<=[.!?])[ \t]+(\[([^\[\]]{1,160})\][ \t]*:[ \t]*["“])/gu)) {
+    for (; cursor < match.index; cursor++) {
+      const character = line[cursor];
+      if (character === "\\") cursor++;
+      else if (quote) {
+        if (character === quote && (!/['’]/u.test(quote) || !/[\p{L}\p{N}]/u.test(line[cursor + 1] ?? "")))
+          quote = undefined;
+      } else if (character === '"' || character === "“" || character === "«" || character === "‘") {
+        quote = { '"': '"', "“": "”", "«": "»", "‘": "’" }[character];
+      } else if (character === "'" && !/[\p{L}\p{N}]/u.test(line[cursor - 1] ?? "")) {
+        quote = "'";
+      }
+    }
+    if (quote) continue;
+    parts.push(line.slice(start, match.index));
+    const actor = identify(match[2]);
+    if (!actor || actor === "player") {
+      parts.push("[unknown inline speaker]");
+      return parts;
+    }
+    start = match.index + match[0].length - match[1].length;
+  }
+  parts.push(line.slice(start));
+  return parts;
+}
+
+/** Routed speech and consequences use the ordered validator. */
 export function readOrdinaryScene(
   content: string,
   readset: NarrationReadset,
@@ -59,10 +91,15 @@ export function readOrdinaryScene(
     paragraph = [];
     return added;
   }
-  for (const raw of lines) {
-    const line = labeledLine(raw);
+  for (let index = 0; index < lines.length; index++) {
+    let line = labeledLine(lines[index]);
     const resemblesControl = /^(?:\d+[.)])?[-+*>_#\x60\s\u200b]*\[/u.test(line);
     if (line && !resemblesControl && !/^[\]{}\x60]/u.test(line)) {
+      if (!continuation && !paragraph.length) {
+        const [narration, ...speeches] = inlineSpeechLines(line, identify);
+        line = narration;
+        if (speeches.length) lines.splice(index + 1, 0, ...speeches);
+      }
       if (continuation) {
         const text = continuation.text + "\n" + line;
         if (text.length > NARRATION_SEGMENT_CHARACTERS) {

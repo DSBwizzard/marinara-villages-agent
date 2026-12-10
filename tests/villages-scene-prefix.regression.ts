@@ -1,4 +1,4 @@
-// Test cases: scene-prefix/current-native-context, scene-prefix/ordinary-budget, scene-prefix/prose-crossings
+// Test cases: scene-prefix/current-native-context, scene-prefix/ordinary-budget, scene-prefix/prose-crossings, scene-prefix/inline-speech, scene-prefix/returning-resident
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
@@ -290,6 +290,161 @@ await runCase("scene-prefix/ordinary-budget", async () => {
     }
   } finally {
     mock.timers.reset();
+  }
+});
+
+await runCase("scene-prefix/returning-resident", async () => {
+  mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-09T10:00:00.000Z") });
+  const host = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world, now) {
+      configureSceneCostWorld(world, now, "ordinary");
+      world.spontaneousEvents = false;
+    },
+    embeddings: {
+      spaceId: "local:Xenova/all-MiniLM-L6-v2:q8:mean:normalized:v1",
+      embed: async (texts) => texts.map((text) => (/leav|left|tomorrow/iu.test(text) ? [1, 0] : [0, 1])),
+    },
+  });
+  const captures: string[] = [];
+  host.model.chatComplete = async (messages) => {
+    const content = messages.map(({ content }) => content).join("\n");
+    captures.push(content);
+    if (captures.length === 1)
+      return {
+        content:
+          '[mara]: The sunny site sounds right for your pie stand.\n\n[memories]: {"memories":[{"owner":"mara","about":"player","warmth":"warmer","source":[{"spoken":1}]}]}',
+        finishReason: "stop",
+      };
+    if (captures.length === 2) {
+      const route = content.match(/Resident routes [^:\n]+: (\[\[.*\]\])/u)?.[1];
+      const leave =
+        route &&
+        (JSON.parse(route) as [number, string, string | null][]).find(
+          ([, actor, destination]) => actor === "mara" && destination === null,
+        );
+      assert(leave);
+      return {
+        content: "[mara]: I'll come back tomorrow after I finish my shift.\n\n[move " + leave[0] + "]",
+        finishReason: "stop",
+      };
+    }
+    return { content: "[mara]: I take mine plain.", finishReason: "stop" };
+  };
+  const send = async (session: { id: string; sceneRevision: number }, submissionId: string, text: string) => {
+    const response = await host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/turn",
+      payload: {
+        sessionId: session.id,
+        submissionId,
+        mode: "chat",
+        targetId: "",
+        expectedSceneRevision: session.sceneRevision,
+        ...sceneChatDraft('"' + text + '"'),
+      },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json().session;
+  };
+  try {
+    const start = (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
+    const talked = await send(start, "pie-owner", "I am weighing sites for my pie stand.");
+    const left = await send(talked, "prior-departure", "Please leave me here.");
+    assert(host.scene().departedIds?.includes("mara"));
+    const ending = await host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/end",
+      payload: { sessionId: start.id, expectedSceneRevision: left.sceneRevision },
+    });
+    assert.equal(ending.statusCode, 200, ending.body);
+    mock.timers.setTime(Date.parse("2026-11-10T10:00:00.000Z"));
+    const entry = await host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms",
+      payload: { venueId: "mill", zoneId: "common" },
+    });
+    assert.equal(entry.statusCode, 200, entry.body);
+    const returned = entry.json().session;
+    assert(returned.activeIds.includes("mara"));
+    const tea = await send(returned, "present-at-tea", "How do you take your tea?");
+    assert(
+      tea.lines.some(
+        (line: { speakerId: string; content: string }) =>
+          line.speakerId === "mara" && line.content === "I take mine plain.",
+      ),
+    );
+    const teaRequest = captures[2];
+    assert(
+      teaRequest.indexOf("## Current Scene reference") >
+        teaRequest.indexOf("## Witnessed conversation and recalled memories"),
+    );
+    assert.match(teaRequest, /"withPlayer":\[\{"who":"mara"|"characterId":"mara"/u);
+    assert.match(teaRequest, /"heardWords":\{"from":"player","text":"I am weighing sites for my pie stand\."\}/u);
+    assert(!teaRequest.includes("Mara leaves."));
+    await send(tea, "exact-older-quote", "Why did you leave last time, and when did you say you'd be back?");
+    assert(captures[3].includes("I'll come back tomorrow after I finish my shift."));
+    assert(captures[3].includes("earlierRecall"));
+    assert.equal(captures.length, 4);
+  } finally {
+    await host.stop();
+    mock.timers.reset();
+  }
+});
+
+await runCase("scene-prefix/inline-speech", async () => {
+  const host = await packagedSceneServer({ rawCompletion: true });
+  const captures: string[] = [];
+  const replies = [
+    'Mara taps one knuckle against the bench. [mara]: "The pie stand belongs to you."',
+    '[mara]: "The sign said: [mara]: quoted words. [mara]: \\"Keep the brackets.\\" [move 1]"',
+    'Mara sets down her cup. [unknown-id]: "These words have no known speaker."',
+    '[impression]: I keep this thought private. [mara]: "No one can hear this."\nThe thought continues. [mara]: "This is still private."',
+    'The sign reads ‘Keep quiet. [mara]: "Come in."’ The mill keeps turning.',
+  ];
+  host.model.chatComplete = async (messages) => {
+    captures.push(messages.map(({ content }) => content).join("\n"));
+    return { content: replies[captures.length - 1], finishReason: "stop" };
+  };
+  try {
+    await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    for (const index of replies.keys()) {
+      const answer = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId: "inline-speech-" + index,
+          mode: "chat",
+          targetId: "",
+          expectedSceneRevision: host.scene().sceneRevision,
+          ...sceneChatDraft('"Do you want to talk about the pie stand?"'),
+        },
+      });
+      assert.equal(answer.statusCode, 200, answer.body);
+    }
+    const scene = host.scene();
+    assert(scene.lines.some((line) => line.content === "Mara taps one knuckle against the bench."));
+    assert(scene.lines.some((line) => line.speakerId === "mara" && line.content === '"The pie stand belongs to you."'));
+    assert(
+      captures[1].includes('["words","mara","\\"The pie stand belongs to you.\\""]') ||
+        (captures[1].includes('"pastSpeaker":"mara"') && captures[1].includes("The pie stand belongs to you.")),
+    );
+    assert(scene.lines.some((line) => line.speakerId === "mara" && line.content.includes("[move 1]")));
+    assert.equal(scene.zoneId, "common");
+    assert(scene.lines.some((line) => line.content === "Mara sets down her cup."));
+    assert(!scene.lines.some((line) => line.content.includes("no known speaker")));
+    assert(
+      !scene.lines.some(
+        (line) => line.speakerId === "mara" && /no one can hear this|this is still private/iu.test(line.content),
+      ),
+    );
+    assert(!captures[4].includes("This is still private."));
+    assert(scene.lines.some((line) => line.content.includes("The sign reads")));
+    assert(!scene.lines.some((line) => line.speakerId === "mara" && line.content.includes("Come in.")));
+    assert(!captures[0].includes("Usually a short reaction"));
+  } finally {
+    await host.stop();
   }
 });
 

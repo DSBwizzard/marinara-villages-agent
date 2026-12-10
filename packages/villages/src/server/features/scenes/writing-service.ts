@@ -813,7 +813,7 @@ export function createSceneWriting({
         ]),
         format: blocksFor([
           proseOrdinary
-            ? "Write plain paragraphs. For speech, put the actual resident name or ID in square brackets followed by a colon and their words. Keep gestures outside speech. Usually a short reaction and a few lines of dialogue are enough. Follow the latest Say and Do in order. Player Do is an attempt."
+            ? "Write plain paragraphs. For speech, put the actual resident name or ID in square brackets followed by a colon and their words. Keep gestures outside speech. Follow the latest Say and Do in order. Player Do is an attempt."
             : SCENE_WRITER_FORMAT,
           ordinary && !proseOrdinary
             ? "The attached part supplies its evidence. Speech records what was said. Visible results record what happened. Use the local time and light. Leave unobserved time unfilled."
@@ -969,6 +969,7 @@ export function createSceneWriting({
           ),
         ),
         transcript: context.parts.filter((part) => part.block.transcript).map((part) => part.block),
+        frameAfterRecall: ordinarySend,
         frame: blocksFor([
           ...visitorStatus,
           ...Object.keys(npcSpeakerNames).map((id) =>

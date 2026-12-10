@@ -375,6 +375,7 @@ export function compactSceneExchange(
     ...(groundedInput.length
       ? {
           groundedInput: [...inputs.values()].map((rows) => ({
+            ...(transcript ? {} : { who: "player" }),
             text: rows[0].text,
             channel: rows[0].channel,
             perceivedBy: rows.map((row) => [row.for, row.source.map(citation)]),
