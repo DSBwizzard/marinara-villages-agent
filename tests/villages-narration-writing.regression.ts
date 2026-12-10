@@ -988,7 +988,7 @@ await runCase("narration-writing/single-request", async () => {
   assert(messages[cut].content.includes("put the actual resident name or ID in square brackets"));
   for (const rule of [
     "Ordinary speech carries",
-    "Earlier dialogue is what people knew then",
+    "History records what people witnessed then",
     "Future plans stay conversational",
   ]) {
     assert(messages[cut].content.includes(rule), rule + " belongs in the cacheable format");

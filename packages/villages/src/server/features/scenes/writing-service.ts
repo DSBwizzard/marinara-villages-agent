@@ -802,10 +802,6 @@ export function createSceneWriting({
         !conversationalAction && scoredRelationships && !context.protections.length && !scene.visitorIntroduction
           ? SCENE_RELATIONSHIP_KEEP
           : "";
-      const prosePrivateFormat =
-        personalNote || relationshipNote
-          ? 'For a lasting personal change only, finish with [memories]: {"memories":[...]}. Segment references count paragraphs and labeled lines in order. Keep the visible reply unnumbered.'
-          : "";
       const blocks = buildVenueSceneBlocks({
         direction: blocksFor([
           proseOrdinary ? "" : sceneWriterRules,
@@ -817,7 +813,7 @@ export function createSceneWriting({
         ]),
         format: blocksFor([
           proseOrdinary
-            ? "Write plain paragraphs. For speech, put the actual resident name or ID in brackets followed by a colon and their words. Keep gestures outside speech. Usually a short reaction and a few lines of dialogue are enough. Follow the latest Say and Do in order. Player Do is an attempt."
+            ? "Write plain paragraphs. For speech, put the actual resident name or ID in square brackets followed by a colon and their words. Keep gestures outside speech. Usually a short reaction and a few lines of dialogue are enough. Follow the latest Say and Do in order. Player Do is an attempt."
             : SCENE_WRITER_FORMAT,
           ordinary && !proseOrdinary
             ? "The attached part supplies its evidence. Speech records what was said. Visible results record what happened. Use the local time and light. Leave unobserved time unfilled."
@@ -836,9 +832,18 @@ export function createSceneWriting({
           proseOrdinary
             ? "For a listed resident route, put [move N] alone where the resident moves. The game renders it. Put later dialogue after the marker. Pick one endpoint per resident. Use leave Scene for full departure. Staying needs no marker."
             : "",
-          ...(proseOrdinary ? [prosePrivateFormat, personalNote, relationshipNote] : []),
+          proseOrdinary
+            ? 'When Optional private changes permits it, put lasting changes in one final [memories]: {"memories":[...]} line. Count paragraphs and labeled lines for segment references. Keep the visible reply unnumbered.'
+            : "",
         ]),
-        privateChanges: ordinarySend && !proseOrdinary ? blocksFor([personalNote, relationshipNote]) : [],
+        privateChanges: ordinarySend
+          ? blocksFor([
+              proseOrdinary && personalNote
+                ? 'For a new personal perspective, use {"class":"desire","owner":"<actor ID>","text":"<motive>","source":["self"]}.'
+                : personalNote,
+              relationshipNote,
+            ])
+          : [],
         metadata: blocksFor([
           relationshipSources.size
             ? PLAY_RELATIONSHIP_RULE +
