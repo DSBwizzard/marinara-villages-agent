@@ -95,11 +95,19 @@ export function readOrdinaryScene(
       continue;
     }
     const match = dialogueLine.exec(line);
-    if (!match) {
+    const [, bareLabel, bareBody] = (match ? null : /^\[([^\[\]]+)\][ \t]+(.+)$/u.exec(line)) ?? [];
+    const bareSafe =
+      bareLabel &&
+      bareBody &&
+      (bareLabel === "action" || bareLabel === "impression"
+        ? !/^[\[\]{}\x60]/u.test(bareBody.trimStart())
+        : /^["“]/u.test(bareBody) && identify(bareLabel));
+    const [, label, channel, target, body] =
+      match ?? (bareSafe ? [line, bareLabel, undefined, undefined, bareBody] : []);
+    if (!label || !body) {
       omit("invalid_dialogue_tag");
       break;
     }
-    const [, label, channel, target, body] = match;
     let text = body;
     if (label === "impression" && !channel) {
       if (!add({ kind: "impression", text })) break;
@@ -115,10 +123,16 @@ export function readOrdinaryScene(
     }
     const explicitlyLabeled = !/^["“]/u.test(body) && body.includes(":");
     const prefixedName =
-      !channel && literalSpeaker && explicitlyLabeled ? /^(.{1,160}?):[ \t]+(.+)$/u.exec(body) : null;
-    const embeddedSpeaker = prefixedName ? identify(prefixedName[1]) : undefined;
-    if (embeddedSpeaker && prefixedName) text = prefixedName[2];
-    const who = label === "action" ? undefined : (embeddedSpeaker ?? identify(typed?.[2] ?? label));
+      !channel && (literalSpeaker || label === "action") && explicitlyLabeled
+        ? /^(.{1,160}?):[ \t]+(.+)$/u.exec(body)
+        : null;
+    const embeddedActor = prefixedName ? identify(prefixedName[1]) : undefined;
+    if (label === "action" && !embeddedActor && /^(?:player:|npc:|new:|[0-9a-f]{8}-[0-9a-f-]{27,}:)/iu.test(body)) {
+      omit("unknown_speaker");
+      break;
+    }
+    if (embeddedActor && prefixedName) text = prefixedName[2];
+    const who = embeddedActor ?? (label === "action" ? undefined : identify(typed?.[2] ?? label));
     const inferSpeaker = literalSpeaker && !channel && !explicitlyLabeled;
     if ((!who && !(performer && label === "action") && !inferSpeaker) || who === "player") {
       omit("unknown_speaker");

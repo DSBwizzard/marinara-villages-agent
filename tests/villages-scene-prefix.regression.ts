@@ -317,9 +317,9 @@ await runCase("scene-prefix/prose-crossings", async () => {
     };
     const content = [
       () =>
-        "1.[mara]: Try Juniper Steps.\n\n2. [speaker]: mara: Three strokes.\n\n[speaker]: The chalk is on the bench.\n\n\u200b 3. \u200b[memories]: {invalid\nThis continuation is private.",
+        "1.[mara]: Try Juniper Steps.\n\n2. [speaker]: mara: Three strokes.\n\n[action] mara: Mara sets the chalk down.\n\n[Mara] “Fern.”\n\n[speaker]: The chalk is on the bench.\n\n\u200b 3. \u200b[memories]: {invalid\nThis continuation is private.",
       () => "[mara]: I can talk from the Entrance.\n\n" + move("exterior"),
-      () => "[mara] [to Unlisted recipient]: I can hear you from here.\n\n[action mara]: Mara lifts the crate.",
+      () => "[mara] [to Unlisted recipient]: I can hear you from here.\n\n[action] mara: Mara lifts the crate.",
       () => "[speaker:mara]: I will be back in the room.\n\n" + move("common"),
       () => "[mara]: I will give you a little quiet.\n\n" + move("exterior"),
       () => "[mara]: See you tomorrow.\n\n" + move(null),
@@ -362,6 +362,11 @@ await runCase("scene-prefix/prose-crossings", async () => {
     assert.equal(reply, 7);
     assert(host.scene().lines.some((line) => line.content === "Try Juniper Steps." && line.speakerId === "mara"));
     assert(host.scene().lines.some((line) => line.content === "Three strokes."));
+    assert(host.scene().lines.some((line) => line.content === "“Fern.”" && line.speakerId === "mara"));
+    assert(
+      host.scene().lines.some((line) => line.content === "Mara sets the chalk down." && line.performedBy === "mara"),
+      "A supplied resident ID binds the visible action without becoming part of playback",
+    );
     assert(
       host.scene().lines.some((line) => line.content === "The chalk is on the bench." && line.speakerId === "mara"),
     );
