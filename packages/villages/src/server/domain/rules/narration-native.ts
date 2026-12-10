@@ -748,6 +748,8 @@ export function prepareNarrationNative(
     try {
       const next = structuredClone(candidate),
         result = apply(next, row);
+      if (readset.finalResidentCrossings && "move" in result && result.move.characterId !== "player")
+        assertSceneMovementCapacity(context.scene, [...native.moves, result.move]);
       candidate = next;
       native.receipts[row.effect.id] = result.receipt;
       native.sources[row.effect.id] = result.sources;
@@ -842,10 +844,12 @@ export function acceptNarration(
       );
     }
   }
-  const raw = publication.raw;
+  let raw = publication.raw;
+  const omittedCrossings = new Map<string, string>();
   const selectCandidate = () =>
     resolveNarrationEffects((excluded) => {
       const prepared = prepareNarrationNative(state, publication.readset, raw, submissionId, at, excluded);
+
       const result = prepared.routingFailure
         ? {
             ...selectSceneEffects(prepared.native.effects, prepared.native.movementDependencies ?? []),
@@ -859,6 +863,8 @@ export function acceptNarration(
             submissionId,
             at,
             state,
+            raw,
+            [...omittedCrossings].map(([id, reason]) => ({ id, reason })),
           );
       return {
         ...prepared,
@@ -873,7 +879,26 @@ export function acceptNarration(
     });
   let selected: ReturnType<typeof selectCandidate>;
   try {
-    selected = selectCandidate();
+    for (;;) {
+      selected = selectCandidate();
+      if (!publication.readset.finalResidentCrossings || !selected.routingFailure || !Array.isArray(raw.commands))
+        break;
+      // A final crossing owns its narration. Recheck the surviving reply before committing any evidence.
+      const failed = new Map(selected.result.rejected.map(({ id, reason }) => [id, reason]));
+      const rejected = raw.commands
+        .map(asRecord)
+        .filter(
+          ({ id, type, who }) =>
+            typeof id === "string" && failed.has(id) && (type === "move" || type === "depart") && who !== "player",
+        );
+      if (!rejected.length || !Array.isArray(raw.segments)) break;
+      const anchors = new Set(rejected.map(({ at }) => at));
+      const segments = raw.segments.filter((row) => !anchors.has(asRecord(row).id));
+      if (!segments.length) break;
+      const ids = new Set(rejected.map(({ id }) => id));
+      for (const id of ids) omittedCrossings.set(String(id), failed.get(String(id))!);
+      raw = { ...raw, segments, commands: raw.commands.filter((row) => !ids.has(asRecord(row).id)) };
+    }
   } catch (error) {
     if (!(error instanceof TaggedNpcAdmissionFailure)) throw error;
     return {

@@ -150,6 +150,7 @@ function describeReplyFailure(turn: VenueSubmission, checks: unknown[], rejected
     finishReason: turn.responseDiagnostics?.finishReason,
     requestedOutputTokens: turn.responseDiagnostics?.requestedOutputTokens,
     modelAttempts: turn.requestMetrics?.length,
+    residentCrossings: turn.responseDiagnostics?.residentCrossings,
   });
 }
 

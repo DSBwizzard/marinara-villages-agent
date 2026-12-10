@@ -69,6 +69,7 @@ export type NarrationReadset = {
   sceneReplyContract?: true;
   readableOrdinaryReply?: true;
   proseSceneReply?: true;
+  finalResidentCrossings?: true;
   prosePlayerName?: string;
   ordinaryWitnessEchoRecovery?: true;
   scopedSceneActions?: true;

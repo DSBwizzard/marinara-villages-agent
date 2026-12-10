@@ -2,16 +2,25 @@ import type { NarrationReadset } from "../models/narration-model.js";
 import { modelJsonWithinBounds } from "./json-reply.js";
 import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS } from "./narration-contract.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
+import { contactNeighbors, contactPosition } from "./venue-contact.js";
+import { sceneDraftParts, sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 
 type Entry = Record<string, unknown>;
 type Omission =
-  "unknown_speaker" | "invalid_dialogue_tag" | "invalid_action_option" | "invalid_private_record" | "reply_limits";
+  | "unknown_speaker"
+  | "invalid_dialogue_tag"
+  | "invalid_action_option"
+  | "invalid_private_record"
+  | "missing_entrance_viewpoint"
+  | "reply_limits";
 function labeledLine(line: string) {
   return line
     .trim()
     .replace(/^[\s\u200b]+/u, "")
     .replace(/^\d+[.)][\s\u200b]*(?=\[)/u, "");
 }
+const moveHeader = /^\[move(?:\s|\])/u;
+const malformedMoveHeader = /^[-+*>_#\x60\s]*\[\s*move\b/iu;
 const moveLine = /^\[move ([1-9]\d*)\]$/u;
 const dialogueLine = /^\[([^\[\]]+)\](?:\s*\[(to|whisper|choice) ([^\[\]]+)\])?\s*:\s*(.+)$/u;
 
@@ -47,6 +56,14 @@ function inlineSpeechLines(line: string, identify: (name: string) => string | un
   return parts;
 }
 
+export function sceneDoorwayActors(readset: NarrationReadset) {
+  const scene = readset.source.scene;
+  const neighbors = contactNeighbors(readset.source.venue, scene.zoneId ?? "exterior", scene);
+  return new Set(
+    readset.source.actors.filter(({ id }) => neighbors.includes(contactPosition(scene, id))).map(({ id }) => id),
+  );
+}
+
 /** Routed speech and consequences use the ordered validator. */
 export function readOrdinaryScene(
   content: string,
@@ -67,16 +84,28 @@ export function readOrdinaryScene(
     const route = readset.sceneCrossings?.[number - offset - 1];
     return route && !route.after ? { number, route } : undefined;
   };
+  const finalCrossings = readset.finalResidentCrossings;
+  const acrossDoorway = finalCrossings ? sceneDoorwayActors(readset) : new Set<string>();
+  const hasPlayerAttempt =
+    finalCrossings &&
+    sceneDraftParts(readset.source.input, sceneInputComposition(readset.source)).some((part) => part.kind === "do");
+  const trailer = lines.findIndex((line) => labeledLine(line).startsWith("[memories]"));
+  const replyLines = lines.slice(0, trailer < 0 ? lines.length : trailer);
+  let lastProse = -1;
+  const routes: (NonNullable<ReturnType<typeof routeFor>> & { index: number })[] = [];
   const endpoints = new Map<string, number>();
-  for (const line of lines) {
-    const label = labeledLine(line);
-    if (label.startsWith("[memories]")) break;
-    const move = routeFor(label);
-    if (move) endpoints.set(move.route.actorId, (endpoints.get(move.route.actorId) ?? 0) + 1);
-  }
+  const omitRoute = () => omit("invalid_action_option");
+  if (!finalCrossings)
+    for (const line of replyLines) {
+      const move = routeFor(labeledLine(line));
+      if (move) endpoints.set(move.route.actorId, (endpoints.get(move.route.actorId) ?? 0) + 1);
+    }
 
   let paragraph: string[] = [];
   let continuation: Entry | undefined;
+  let quarantined = false;
+  let unclosedSpeech: RegExp | undefined;
+  let removedProse = false;
   function add(entry: Entry) {
     if (scene.length >= MAX_NARRATION_SEGMENTS || String(entry.text).length > NARRATION_SEGMENT_CHARACTERS) {
       omit("reply_limits");
@@ -87,18 +116,34 @@ export function readOrdinaryScene(
   }
   function flush() {
     if (!paragraph.length) return true;
-    const added = add({ kind: "visible", text: paragraph.join("\n") });
+    const added = acrossDoorway.size || add({ kind: "visible", text: paragraph.join("\n") });
+    if (acrossDoorway.size) {
+      removedProse = true;
+      omit("missing_entrance_viewpoint");
+    }
     paragraph = [];
     return added;
   }
   for (let index = 0; index < lines.length; index++) {
     let line = labeledLine(lines[index]);
+    if (unclosedSpeech) {
+      lastProse = index;
+      if (unclosedSpeech.test(line)) unclosedSpeech = undefined;
+      continue;
+    }
     const resemblesControl = /^(?:\d+[.)])?[-+*>_#\x60\s\u200b]*\[/u.test(line);
     if (line && !resemblesControl && !/^[\]{}\x60]/u.test(line)) {
+      lastProse = index;
+      if (quarantined) {
+        removedProse = true;
+        continue;
+      }
       if (!continuation && !paragraph.length) {
         const [narration, ...speeches] = inlineSpeechLines(line, identify);
         line = narration;
-        if (speeches.length) lines.splice(index + 1, 0, ...speeches);
+        if (speeches.length) {
+          lines.splice(index + 1, 0, ...speeches);
+        }
       }
       if (continuation) {
         const text = continuation.text + "\n" + line;
@@ -122,15 +167,27 @@ export function readOrdinaryScene(
       // Private record continuation is never playback.
       break;
     }
-    if (/^\[move(?:\s|\])/u.test(line)) {
+    if (finalCrossings ? malformedMoveHeader.test(line) : moveHeader.test(line)) {
       const move = routeFor(line);
+      if (finalCrossings) {
+        if (move) {
+          routes.push({ ...move, index });
+          endpoints.set(move.route.actorId, (endpoints.get(move.route.actorId) ?? 0) + 1);
+        } else {
+          removedProse = true;
+          omitRoute();
+        }
+        quarantined = true;
+        continue;
+      }
       if (!move || endpoints.get(move.route.actorId) !== 1) {
-        omit("invalid_action_option");
+        omitRoute();
         break;
       }
       if (!add({ kind: "visible", choice: move.number, text: crossingText(move.route) })) break;
       continue;
     }
+    lastProse = index;
     const match = dialogueLine.exec(line);
     const [, bareLabel, bareBody] = (match ? null : /^\[([^\[\]]+)\][ \t]+(.+)$/u.exec(line)) ?? [];
     const bareSafe =
@@ -146,7 +203,20 @@ export function readOrdinaryScene(
       break;
     }
     let text = body;
+    if (finalCrossings && /^"(?:\\.|[^"\\])*$/u.test(text)) {
+      removedProse = true;
+      omit("invalid_dialogue_tag");
+      unclosedSpeech = /(?<!\\)"/u;
+      continue;
+    }
+    if (finalCrossings && /^“[^”]*$/u.test(text)) {
+      removedProse = true;
+      omit("invalid_dialogue_tag");
+      unclosedSpeech = /”/u;
+      continue;
+    }
     if (label === "impression" && !channel) {
+      quarantined = false;
       if (!add({ kind: "impression", text })) break;
       continuation = scene.at(-1);
       continue;
@@ -171,7 +241,10 @@ export function readOrdinaryScene(
     if (embeddedActor && prefixedName) text = prefixedName[2];
     const who = embeddedActor ?? (label === "action" ? undefined : identify(typed?.[2] ?? label));
     const inferSpeaker = literalSpeaker && !channel && !explicitlyLabeled;
-    if ((!who && !(performer && label === "action") && !inferSpeaker) || who === "player") {
+    if (
+      (!who && !(performer && label === "action") && !inferSpeaker) ||
+      (who === "player" && !(performer && hasPlayerAttempt))
+    ) {
       omit("unknown_speaker");
       break;
     }
@@ -199,6 +272,27 @@ export function readOrdinaryScene(
       omit("invalid_action_option");
       break;
     }
+    quarantined = false;
+    if (performer && ((!who && acrossDoorway.size) || (!!who && acrossDoorway.has(who)))) {
+      removedProse = true;
+      omit("missing_entrance_viewpoint");
+      quarantined = true;
+      continue;
+    }
+    if (who && acrossDoorway.has(who) && !performer) {
+      // Preserve a complete spoken passage. Untagged material after it has no remote viewpoint.
+      const [labeled, ...speeches] = channel ? [text] : inlineSpeechLines(text, identify);
+      if (speeches.length) {
+        removedProse = true;
+        lines.splice(index + 1, 0, ...speeches);
+      }
+      text = labeled.trimEnd();
+      const quoted = /^(?:"(?:\\.|[^"\\])*"|“[^”]*”)/u.exec(text)?.[0];
+      if (quoted && quoted.length < text.length) {
+        omit("missing_entrance_viewpoint");
+        text = quoted;
+      }
+    }
     if (
       !add({
         kind: performer ? "visible" : "speech",
@@ -209,8 +303,27 @@ export function readOrdinaryScene(
       })
     )
       break;
-    continuation = scene.at(-1);
+    const remote = !!who && acrossDoorway.has(who);
+    if (remote && channel) quarantined = true;
+    continuation = remote ? undefined : scene.at(-1);
   }
   flush();
+  if (finalCrossings) {
+    for (const { index, number, route } of routes) {
+      if (index <= lastProse || endpoints.get(route.actorId) !== 1) {
+        removedProse = true;
+        omitRoute();
+      } else if (!add({ kind: "visible", choice: number, text: crossingText(route) })) break;
+    }
+    // Dropping an ambiguous beat changes numeric references. Input and self evidence keep their identity.
+    if (removedProse && memories) {
+      const retained = memories.filter((note) => {
+        const source = (note as Entry | null)?.source;
+        return !Array.isArray(source) || !source.some((ref) => ref && typeof ref === "object" && "segment" in ref);
+      });
+      if (retained.length !== memories.length) omit("invalid_private_record");
+      memories = retained;
+    }
+  }
   return { scene, memories };
 }

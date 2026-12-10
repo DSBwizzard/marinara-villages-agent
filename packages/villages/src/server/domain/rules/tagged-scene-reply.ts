@@ -494,7 +494,9 @@ export function decodeTaggedSceneReply(
         },
         // Keep the original citation position without creating a line or a witness.
         () => positions.push("ignored-witness-" + (positions.length + 1)),
-        (omission) => (omittedProsePart ??= omission),
+        (omission) => {
+          if (omission === "invalid_action_option" || !omittedProsePart) omittedProsePart = omission;
+        },
       )
     : undefined;
   const lines = writer
@@ -1942,6 +1944,7 @@ export function decodeTaggedSceneReply(
   const readSurroundings = (prose: string) =>
     plainNarration(prose, readset.relaxedNarrationProse ? "relaxed" : "strict", markedNarrationHeader);
   if (!playable.length) {
+    if (readset.finalResidentCrossings && omittedProsePart) return { value: null, issue: omittedProsePart };
     if (requireEntranceViewpoint || (readset.groundedEntrance && !readset.witnessedSceneNarration))
       return { value: null, issue: issue ?? "no_playable_lines" };
     const plain = readSurroundings(

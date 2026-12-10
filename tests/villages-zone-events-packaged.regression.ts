@@ -739,7 +739,7 @@ try {
     "terrace",
   );
 
-  assert.match(JSON.stringify(untagged), /invalid_dialogue_tag/);
+  assert.match(JSON.stringify(untagged), /missing_entrance_viewpoint/);
 
   const unbound = await entranceTurn(
     "entrance-unbound",
@@ -748,17 +748,16 @@ try {
       setting("The tap makes the glass rattle once."),
       person("aqua", { words: "One moment." }, { visible: "Aqua opens the door and stands beside you." }),
     ),
-    false,
-    502,
   );
-  assert.match(JSON.stringify(unbound), /invalid_dialogue_tag/);
-  assert.equal(episodeOf("entrance-unbound"), undefined);
+  assert.match(JSON.stringify(unbound.lines), /One moment/);
+  assert.doesNotMatch(JSON.stringify(unbound.lines), /opens the door|glass rattle/);
+  assert.deepEqual(episodeOf("entrance-unbound")!.commandReceipts, []);
   assert.deepEqual(savedEntrance().activeIds, []);
   const windowParagraphs = ["Rain beads on the glass.", "A bolt scrapes.", "Light spills across the sill."];
   const visible = await entranceTurn(
     "entrance-visible",
     "I wait by the window.",
-    writer(...windowParagraphs.map(setting)),
+    writer(...windowParagraphs.map((text) => ({ parts: [{ private: text }] }))),
   );
   assert(lastPrompt.includes("The viewpoint is the player’s side"));
   assert.deepEqual(
@@ -783,7 +782,7 @@ try {
   const ordinaryRain = await entranceTurn(
     "entrance-observed-rain",
     "I look at the windowsill again.",
-    writer(setting("Rain pools beneath the window.")),
+    writer({ parts: [{ private: "Rain pools beneath the window." }] }),
   );
   assert.equal(ordinaryRain.lines.at(-1).content, "Rain pools beneath the window.");
   assert(
@@ -807,10 +806,24 @@ try {
   await entranceTurn(
     "entrance-cue",
     "Did anybody notice?",
-    writer(setting("A floorboard creaks across the threshold.")),
+    writer({ parts: [{ private: "A floorboard creaks across the threshold." }] }),
   );
   assert.deepEqual(savedEntrance().doorwayContacts, []);
   assert.deepEqual(episodeOf("entrance-cue")!.segments[0].heardBy, ["player"]);
+
+  const privateWords = await entranceTurn(
+    "entrance-private-continuation",
+    "I wait outside the entrance.",
+    '[aqua] [whisper feddy]: Keep this quiet.\nThis stays between us. [aqua]: "The blue ledger is under the mat."\n\n[aqua]: "I can hear you."',
+  );
+  assert.match(JSON.stringify(privateWords.lines), /I can hear you/);
+  assert.doesNotMatch(JSON.stringify(privateWords.lines), /ledger|Keep this quiet/);
+  const privateEpisode = episodeOf("entrance-private-continuation")!;
+  assert(!privateEpisode.segments.some((line) => line.content.includes("blue ledger")));
+  assert.deepEqual(privateEpisode.segments.find((line) => line.content === "Keep this quiet.")!.heardBy.toSorted(), [
+    "aqua",
+    "feddy",
+  ]);
 
   const audible = await entranceTurn(
     "entrance-ordinary",
@@ -918,13 +931,9 @@ try {
   );
   assert.equal(episodeOf("entrance-unknown-actor"), undefined);
   const steppedOut = await entranceTurn("entrance-crossing", "I wait beside the entrance.", (prompt) =>
-    writer(person("aqua", { words: "Words from before the crossing." }), {
+    writer(person("aqua", { words: "Words from before the crossing." }, { words: "I’ll step outside." }), {
       cross: fixtureCrossing(prompt, "aqua", "exterior"),
-      parts: [
-        { visible: "Aqua rounds the corner of the terrace and stops beside the entrance post." },
-        { words: "I can talk out here." },
-        { visible: "Aqua brushes dust from a sleeve." },
-      ],
+      parts: [{ visible: "Aqua rounds the corner of the terrace and stops beside the entrance post." }],
     }),
   );
   assert.equal(steppedOut.zoneId, "exterior");
@@ -933,19 +942,16 @@ try {
     steppedOut.participants.map((person: { characterId: string }) => person.characterId),
     ["aqua"],
   );
-  assert.match(
-    JSON.stringify(steppedOut.lines),
-    /Aqua rounds the corner of the terrace and stops beside the entrance post/,
-  );
-  assert.match(JSON.stringify(steppedOut.lines), /I can talk out here/);
-  assert.match(JSON.stringify(steppedOut.lines), /Aqua brushes dust from a sleeve/);
+  assert.match(JSON.stringify(steppedOut.lines), /Aqua steps into/);
+  assert.match(JSON.stringify(steppedOut.lines), /step outside/);
   assert.match(JSON.stringify(steppedOut), /Words from before the crossing/);
   assert.doesNotMatch(JSON.stringify(steppedOut), /Distant Resident/);
   const crossing = episodeOf("entrance-crossing")!;
   assert.equal(crossing.commandReceipts[0].movement?.from, "terrace");
   assert.deepEqual(crossing.segments[0].heardBy.toSorted(), ["aqua", "feddy", "neighbor", "player"]);
-  assert.deepEqual(crossing.segments[2].heardBy.toSorted(), ["aqua", "feddy", "player"]);
-  assert.deepEqual(crossing.segments[3].heardBy.toSorted(), ["aqua", "player"]);
+  assert.deepEqual(crossing.segments[1].heardBy.toSorted(), ["aqua", "feddy", "neighbor", "player"]);
+  assert.equal(crossing.commandReceipts[0].movement?.segment, 2);
+  assert(crossing.segments[2].heardBy.includes("player"));
   const steppedBack = await entranceTurn(
     "entrance-crossing-back",
     "I wait while Aqua heads back to the terrace.",
@@ -957,7 +963,7 @@ try {
   );
   assert.deepEqual(steppedBack.activeIds, []);
   assert.deepEqual(steppedBack.participants, []);
-  assert.match(JSON.stringify(steppedBack.lines), /Aqua lifts a hand in farewell and heads back onto the terrace/);
+  assert.match(JSON.stringify(steppedBack.lines), /Aqua steps into/);
   assert.equal(savedEntrance().doorwayContacts?.[0]?.characterZoneId, "terrace");
 
   await restart(beforeAnswer);

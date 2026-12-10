@@ -390,7 +390,7 @@ await runCase("gm-effects/relationship-answer", async () => {
 for (const scenario of scenarios)
   await runCase("gm-effects/" + scenario, async () => {
     const leave = scenario === "empty-leave",
-      held = scenario === "past-appointment" || scenario === "capacity" || scenario === "circumstance";
+      held = scenario === "past-appointment" || scenario === "circumstance";
     const host = await packagedSceneServer({
       configure(world, now) {
         if (scenario === "npc")
@@ -640,13 +640,16 @@ for (const scenario of scenarios)
         assert.equal(world.episodes.records.filter((episode) => episode.sceneId === "browser").length, 0);
         assert.equal(response.statusCode, 502);
         assert(response.json().sceneFailure || turn?.progressError);
-        if (scenario === "capacity")
-          for (const id of ["mara", "bryn"])
-            assert.equal(scene.accompanying!.find((row) => row.characterId === id)!.zoneId, "common");
       } else {
         assert.equal(turn.acceptance.status, "applied");
         const episode = world.episodes.records.find((row) => row.id === turn.episodeId)!;
         assert(episode, "the public reply has its canonical accepted Episode");
+        if (scenario === "capacity") {
+          assert.equal(scene.accompanying!.find((row) => row.characterId === "mara")!.zoneId, "exterior");
+          assert.equal(scene.accompanying!.find((row) => row.characterId === "bryn")!.zoneId, "common");
+          assert.equal(episode.commandReceipts.filter(({ movement }) => movement).length, 1);
+          assert.match(turn.acceptance.rejected[0]!.reason, /overcrowd/i);
+        }
         if (leave) {
           assert.equal(scene.status, "closed");
           const selected = await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
