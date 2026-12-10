@@ -99,15 +99,27 @@ export function readOrdinaryScene(
       omit("invalid_dialogue_tag");
       break;
     }
-    const [, label, channel, target, text] = match;
+    const [, label, channel, target, body] = match;
+    let text = body;
     if (label === "impression" && !channel) {
       if (!add({ kind: "impression", text })) break;
       continuation = scene.at(-1);
       continue;
     }
-    const performer = label.startsWith("action ") && !channel;
-    const who = identify(performer ? label.slice(7) : label);
-    if (!who || who === "player") {
+    const literalSpeaker = label === "speaker" && !identify(label);
+    const typed = /^(speaker|action)(?::[ \t]*|[ \t]+)(.+)$/u.exec(label);
+    const performer = label === "action" || typed?.[1] === "action";
+    if (performer && channel) {
+      omit("invalid_dialogue_tag");
+      break;
+    }
+    const prefixedName = !channel && literalSpeaker ? /^(.{1,160}?):[ \t]+(.+)$/u.exec(body) : null;
+    const embeddedSpeaker = prefixedName ? identify(prefixedName[1]) : undefined;
+    if (embeddedSpeaker && prefixedName) text = prefixedName[2];
+    const who = label === "action" ? undefined : (embeddedSpeaker ?? identify(typed?.[2] ?? label));
+    const labeledIdentity = /^[\p{L}\p{N}_.-]+:\S/u.test(body);
+    const inferSpeaker = literalSpeaker && !channel && !prefixedName && !labeledIdentity;
+    if ((!who && !(performer && label === "action") && !inferSpeaker) || who === "player") {
       omit("unknown_speaker");
       break;
     }
@@ -138,7 +150,7 @@ export function readOrdinaryScene(
     if (
       !add({
         kind: performer ? "visible" : "speech",
-        ...(performer ? { performedBy: who } : { who }),
+        ...(who ? (performer ? { performedBy: who } : { who }) : {}),
         text,
         ...(channel && recipient ? { [channel]: recipient } : {}),
         ...(choice !== undefined ? { choice } : {}),

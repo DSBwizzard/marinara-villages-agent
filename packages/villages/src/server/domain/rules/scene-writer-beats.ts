@@ -431,7 +431,11 @@ export function* sceneWriterParts(
       const crossing =
         firstPart && route ? route : crossingIndex ? readset.sceneCrossings?.[Number(crossingIndex[1]) - 1] : undefined;
       const inferred = beat.inferSpeaker === true ? onlyAudibleSpeaker() : undefined;
-      if (beat.inferSpeaker === true && !inferred) return "unknown_speaker";
+      if (beat.inferSpeaker === true && !inferred) {
+        if (!ordinaryProse) return "unknown_speaker";
+        omit("unknown_speaker");
+        return count > 0;
+      }
       const who = actorId(name === undefined ? (crossing?.actorId ?? inferred) : name);
       if (name !== undefined && (!who || !identifier(who))) return "unknown_speaker";
       if (++count > MAX_NARRATION_SEGMENTS || !object(part)) return false;

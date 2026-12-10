@@ -813,7 +813,7 @@ export function createSceneWriting({
         ]),
         format: blocksFor([
           proseOrdinary
-            ? "Write plain paragraphs. Label speech on its own line: [speaker]: Would you like tea? Use a listed speaker name or ID. Player Do is an attempt."
+            ? "Write plain paragraphs. On a speech line, put the actual resident name or ID in square brackets, then a colon and the words they say. Player Do is an attempt."
             : SCENE_WRITER_FORMAT,
           ordinary && !proseOrdinary
             ? "The attached part supplies its evidence. Speech records what was said. Visible results record what happened. Use the local time and light. Leave unobserved time unfilled."
@@ -1198,7 +1198,7 @@ export function createSceneWriting({
                 ? "Audible one Zone away: " + JSON.stringify(adjacentSpeakers.map(speechHeader))
                 : "",
               proseOrdinary && speakers.length
-                ? "For an action whose performer matters use [action speaker]:. A private player impression uses [impression]:. Conversation is audible without a recipient label. Use [to player] only when explicitly directing a line to the player."
+                ? "For a gesture whose performer matters, write action and the actual resident ID in the brackets. Write physical actions outside speech. A private player impression uses [impression]:. Conversation is audible without a recipient label. Use [to player] only when explicitly directing a line to the player."
                 : "",
               crossings.length
                 ? proseOrdinary

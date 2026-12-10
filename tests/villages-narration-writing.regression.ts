@@ -985,7 +985,7 @@ await runCase("narration-writing/single-request", async () => {
   assert(cut >= 0 && cut < messages.indexOf(frame));
   assert.equal(messages[cut].role, "user");
   assert(!messages.some((message) => message.content.includes("[speaker-id]")));
-  assert(messages[cut].content.includes("[speaker]: Would you like tea?"));
+  assert(messages[cut].content.includes("put the actual resident name or ID in square brackets"));
   for (const rule of [
     "Ordinary speech carries",
     "Earlier dialogue is what people knew then",
