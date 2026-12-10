@@ -35,16 +35,37 @@ export function sameSceneRoutine(village: VillageState, scene: VenueScene, actor
   const timeZone = village.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const before = new ZonedDate(scene.sceneAttendance?.capturedAt ?? scene.startedAt, timeZone);
   const after = new ZonedDate(now, timeZone);
-  const block = (person: typeof resident, at: Date) =>
-    agendaAt(person.agenda, at.getHours() * 60 + at.getMinutes(), at);
-  const date = agendaDateKey(after);
-  if (agendaDateKey(before) !== date) return false;
-  const beforeMinute = before.getHours() * 60 + before.getMinutes();
-  const afterMinute = after.getHours() * 60 + after.getMinutes();
+  const minute = (at: Date) => at.getHours() * 60 + at.getMinutes();
+  const block = (person: typeof resident, at: Date) => agendaAt(person.agenda, minute(at), at);
+  if (
+    after < before ||
+    previous.incarnation !== resident.incarnation ||
+    routineIdentity(block(previous, before)) !== routineIdentity(block(resident, before))
+  )
+    return false;
+  if (!resident.agenda) return true;
+  let start = before;
+  const lastDay = agendaDateKey(after);
+  while (agendaDateKey(start) !== lastDay) {
+    if (positionUntil(resident, start) < 1440) return false;
+    const nextDay = new ZonedDate(
+      calendarDate(start, start.getFullYear(), start.getMonth(), start.getDate() + 1),
+      timeZone,
+    );
+    const lastBeforeMidnight = new ZonedDate(nextDay.getTime() - 1, timeZone);
+    // A repeated local hour may have already crossed an attendance boundary.
+    if (
+      nextDay <= start ||
+      start.getTimezoneOffset() !== lastBeforeMidnight.getTimezoneOffset() ||
+      routineIdentity(block(resident, lastBeforeMidnight)) !== routineIdentity(block(resident, nextDay))
+    )
+      return false;
+    start = nextDay;
+  }
   return (
-    afterMinute >= beforeMinute &&
-    routineIdentity(block(previous, before)) === routineIdentity(block(resident, before)) &&
-    afterMinute < positionUntil(resident, before)
+    start.getTimezoneOffset() === after.getTimezoneOffset() &&
+    minute(after) >= minute(start) &&
+    minute(after) < positionUntil(resident, start)
   );
 }
 
