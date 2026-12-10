@@ -164,7 +164,7 @@ export function readOrdinaryScene(
     const resemblesControl = /^(?:\d+[.)])?[-+*>_#\x60\s\u200b]*\[/u.test(line);
     if (line && !resemblesControl && !/^[\]{}\x60]/u.test(line)) {
       lastProse = index;
-      if (!continuation && !paragraph.length && quarantined !== "private") {
+      if (!continuation && (finalCrossings || !paragraph.length) && quarantined !== "private") {
         const [narration, ...speeches] = inlineSpeechLines(line, identify, finalCrossings);
         line = narration;
         if (speeches.length) {

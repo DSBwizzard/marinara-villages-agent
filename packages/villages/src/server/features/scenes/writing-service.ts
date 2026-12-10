@@ -829,7 +829,7 @@ export function createSceneWriting({
         ]),
         format: blocksFor([
           proseOrdinary
-            ? "Write plain paragraphs. For speech, put the actual resident name or ID in square brackets followed by a colon and their words. Put gestures and each new spoken passage on separate lines. Follow the latest Say and Do in order. Player Do is an attempt."
+            ? "Write plain paragraphs. Give the resident’s actual answer its own line: [resident name or ID]: “spoken words”. After a gesture, start their next words with their label again. Player Do is an attempt."
             : SCENE_WRITER_FORMAT,
           ordinary && !proseOrdinary
             ? "The attached part supplies its evidence. Speech records what was said. Visible results record what happened. Use the local time and light. Leave unobserved time unfilled."
@@ -843,7 +843,7 @@ export function createSceneWriting({
                 ? "New crossings and arrivals follow the player submission. Put a listed crossing choice on the visible entry where the actor crosses. Put later speech and action on later entries. Future plans stay conversational. Plan a time makes appointments."
                 : "",
           proseOrdinary
-            ? "Label a gesture that needs a performer with action and their actual ID in brackets. Use [impression]: for a private player impression. Speech is public by default."
+            ? "Use [action ID]: for a witnessed gesture. For a whole passage only the player perceives, including a mix of words and gesture, use [impression]: followed by what the player can see or hear. A plain speaker line follows normal hearing rules."
             : "",
           proseOrdinary
             ? "At a doorway, label visible actions with a local actor. Use [action player]: for the visible result of a submitted Do. Someone across the doorway contributes audible words only. When recalling an exchange, someone who heard the words can repeat them. Only someone recorded as seeing the action can describe it as an eyewitness."
