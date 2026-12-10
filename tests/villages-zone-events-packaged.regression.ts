@@ -1000,7 +1000,7 @@ try {
     "entrance-npc-follow-up",
     "I raise the parcel toward the glass, keeping my feet outside.",
     writer(
-      setting("The parcel catches the light from the window."),
+      { parts: [{ private: "The parcel catches the light from the window." }] },
       person(
         shopkeeper,
         {
