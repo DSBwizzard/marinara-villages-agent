@@ -370,7 +370,7 @@ export function compactSceneExchange(
   }
   const exchange = {
     pastExchange: "e" + exchangeNumber,
-    inputWithheld: true,
+    ...(!dialogueOnly && { inputWithheld: true }),
     ...(former.size ? { formerActors: [...former] } : {}),
     ...(groundedInput.length
       ? {
@@ -395,7 +395,7 @@ export function compactSceneExchange(
     historyLines: segmentsWithAudience.map(
       ({ segment: { speakerId, kind, performedBy, ...text }, shared, audiences, projections }) => {
         return {
-          pastSpeaker: speakerId,
+          ...((!dialogueOnly || kind !== "narration") && { pastSpeaker: speakerId }),
           kind: kind === "dialogue" ? "speech" : kind === "narration" ? "visible" : kind,
           ...text,
           ...(performedBy ? { who: performedBy } : {}),

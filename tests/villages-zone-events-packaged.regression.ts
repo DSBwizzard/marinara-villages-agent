@@ -615,7 +615,7 @@ try {
   assert(entrance.lines.some((line: { content: string }) => line.content === "You arrive at The Old Greens."));
   assert.equal(completions, beforeEmpty, "An empty Old Greens visit and Zone crossing use zero GM calls");
   answer = {
-    content: JSON.stringify({ scene: [{ kind: "visible", text: "Wind rustles the leaves." }] }),
+    content: "Wind rustles the leaves.",
     finishReason: "stop",
   };
   const sent = (

@@ -505,7 +505,7 @@ export function narrationContinuityContext(
         ...(transcript
           ? {
               transcript: true,
-              transcriptAt: interaction.at,
+              transcriptAt: dialogueOnlyHistory ? interaction.at.replace(/:\d{2}\.\d{3}Z$/u, "Z") : interaction.at,
               transcriptAudience: compact.audience,
               transcriptOrdinal: history.ordinal?.get(view.id),
             }

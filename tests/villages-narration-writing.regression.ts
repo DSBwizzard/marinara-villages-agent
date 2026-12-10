@@ -1019,10 +1019,7 @@ await runCase("narration-writing/single-request", async () => {
   assert.equal(reply.readset.source.scene.submissions.length, 0);
   assert.deepEqual(f.formats, [undefined]);
   assert.deepEqual(messages.at(-2), { role: "user", content: input });
-  assert.match(
-    messages.at(-1)?.content ?? "",
-    /^## Scene reply reminder\nKeep the player in .* until Move or Visit\./u,
-  );
+  assert.match(messages.at(-1)?.content ?? "", /^## Scene reply reminder\b/u);
   assert(messages.some(({ content }) => content.includes("Present speakers:")));
 
   const deepSeek = fixture(undefined, "deepseek-flash");
@@ -1043,7 +1040,7 @@ await runCase("narration-writing/single-request", async () => {
   const [boundary, submitted, reminder] = deepSeek.messages().slice(-3);
   assert.equal(boundary.content, "## Current player submission");
   assert.deepEqual(submitted, { role: "user", content: exact });
-  assert.match(reminder.content, /^## Scene reply reminder\nKeep the player in .* until Move or Visit\./u);
+  assert.match(reminder.content, /^## Scene reply reminder\b/u);
   assert(messages.some(({ content }) => content.includes("withPlayer") || content.includes("Present speakers:")));
   assert.doesNotMatch(
     deepSeek

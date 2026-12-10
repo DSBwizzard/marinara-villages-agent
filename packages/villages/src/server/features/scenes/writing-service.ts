@@ -802,6 +802,10 @@ export function createSceneWriting({
         !conversationalAction && scoredRelationships && !context.protections.length && !scene.visitorIntroduction
           ? SCENE_RELATIONSHIP_KEEP
           : "";
+      const prosePrivateFormat =
+        personalNote || relationshipNote
+          ? 'For a lasting personal change only, finish with [memories]: {"memories":[...]}. Segment references count paragraphs and labeled lines in order. Keep the visible reply unnumbered.'
+          : "";
       const blocks = buildVenueSceneBlocks({
         direction: blocksFor([
           proseOrdinary ? "" : sceneWriterRules,
@@ -813,29 +817,28 @@ export function createSceneWriting({
         ]),
         format: blocksFor([
           proseOrdinary
-            ? "Write plain paragraphs. On a speech line, put the actual resident name or ID in square brackets, then a colon and the words they say. Player Do is an attempt."
+            ? "Write plain paragraphs. For speech, put the actual resident name or ID in brackets followed by a colon and their words. Keep gestures outside speech. Usually a short reaction and a few lines of dialogue are enough. Follow the latest Say and Do in order. Player Do is an attempt."
             : SCENE_WRITER_FORMAT,
           ordinary && !proseOrdinary
             ? "The attached part supplies its evidence. Speech records what was said. Visible results record what happened. Use the local time and light. Leave unobserved time unfilled."
             : "",
           ordinary ? attendanceRules : "",
           proseOrdinary
-            ? "Earlier dialogue is what people knew then. Use the current Scene reference for present facts. Future plans stay conversational."
+            ? "History records what people witnessed then. Use the current Scene reference for present facts. Keep the player in their Zone until Move or Visit. Future plans stay conversational."
             : ordinarySend
               ? "Past dialogue rows show words or action, actor ID, and quoted text. They are witnessed history. A future plan in dialogue leaves the calendar alone."
               : ordinary
                 ? "New crossings and arrivals follow the player submission. Put a listed crossing choice on the visible entry where the actor crosses. Put later speech and action on later entries. Future plans stay conversational. Plan a time makes appointments."
                 : "",
+          proseOrdinary
+            ? "Label a gesture that needs a performer with action and their actual ID in brackets. Use [impression]: for a private player impression. Speech is public by default. Use [to player] for explicitly directed speech."
+            : "",
+          proseOrdinary
+            ? "For a listed resident route, put [move N] alone where the resident moves. The game renders it. Put later dialogue after the marker. Pick one endpoint per resident. Use leave Scene for full departure. Staying needs no marker."
+            : "",
+          ...(proseOrdinary ? [prosePrivateFormat, personalNote, relationshipNote] : []),
         ]),
-        privateChanges: ordinarySend
-          ? blocksFor([
-              proseOrdinary && (personalNote || relationshipNote)
-                ? 'If a lasting personal change occurs, finish with one private line: [memories]: {"memories":[...]}. For a segment reference, count prose paragraphs and labeled lines in order. Keep the visible reply unnumbered. Omit the private line when there is no lasting change.'
-                : "",
-              personalNote,
-              relationshipNote,
-            ])
-          : [],
+        privateChanges: ordinarySend && !proseOrdinary ? blocksFor([personalNote, relationshipNote]) : [],
         metadata: blocksFor([
           relationshipSources.size
             ? PLAY_RELATIONSHIP_RULE +
@@ -1149,7 +1152,7 @@ export function createSceneWriting({
           ? "The viewpoint is the player’s side of this entrance. A voice through a doorway gives no view of its speaker.\n"
           : "") +
         (submission
-          ? "Follow the submission in order." +
+          ? (proseOrdinary ? "" : "Follow the submission in order.") +
             (spoken
               ? initialListeners.length
                 ? sameRoomPair
@@ -1173,7 +1176,9 @@ export function createSceneWriting({
           : "") +
         (mode === "leave"
           ? "Finish the departure and end before arrival. "
-          : `Keep the player in ${JSON.stringify("name" in playerZone ? playerZone.name : playerZone.id)} until Move or Visit. Residents may cross separately. `) +
+          : proseOrdinary
+            ? ""
+            : `Keep the player in ${JSON.stringify("name" in playerZone ? playerZone.name : playerZone.id)} until Move or Visit. Residents may cross separately. `) +
         attendanceDirection +
         (location.residents.some((resident) => resident.arrivedWithPlayerFrom)
           ? "A resident with arrivedWithPlayerFrom has already made that crossing with the player. Continue from their shared arrival. Other residents know only what they witnessed.\n"
@@ -1197,14 +1202,10 @@ export function createSceneWriting({
               adjacentSpeakers.length
                 ? "Audible one Zone away: " + JSON.stringify(adjacentSpeakers.map(speechHeader))
                 : "",
-              proseOrdinary && speakers.length
-                ? "For a gesture whose performer matters, write action and the actual resident ID in the brackets. Write physical actions outside speech. A private player impression uses [impression]:. Conversation is audible without a recipient label. Use [to player] only when explicitly directing a line to the player."
-                : "",
               crossings.length
                 ? proseOrdinary
                   ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
-                    JSON.stringify(crossingRows) +
-                    "\nIf someone moves, write [move N] alone on its own line. The game renders the crossing. Put later dialogue after it. Pick one final destination per resident. Use leave Scene to depart completely, or a Zone to remain in the Scene there. Staying needs no marker."
+                    JSON.stringify(crossingRows)
                   : ordinarySend
                     ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
                       JSON.stringify(crossingRows) +
