@@ -2251,7 +2251,7 @@ await runCase("narration-writing/long-followup", async () => {
   assert(callbackBlock);
   assert.deepEqual(
     callbackBlock.interaction.historyLines.map((line: { text: string }) => line.text),
-    curtain.segments.map((line) => line.content),
+    curtain.segments.slice(1, 3).map((line) => line.content),
   );
   assert.deepEqual(
     [
@@ -2261,13 +2261,16 @@ await runCase("narration-writing/long-followup", async () => {
           .map((source) => source.unitId),
       ),
     ].sort(),
-    curtain.segments.map((line) => line.id).sort(),
+    curtain.segments
+      .slice(1, 3)
+      .map((line) => line.id)
+      .sort(),
   );
   const units = Object.values(excerpt.readset.admission.provenance ?? {}).flat();
   assert(!units.includes(episodeUnit(curtain, "input")));
   assert.deepEqual(
     curtain.segments.map((line) => units.includes(episodeUnit(curtain, line.id))),
-    [true, true, true, true],
+    [false, true, true, false],
   );
 });
 

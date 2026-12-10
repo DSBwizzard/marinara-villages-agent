@@ -64,11 +64,19 @@ export function witnessedMoment(
   const best = ranked[0];
   // An earlier meeting supplies context on its own. A topical excerpt needs its own relevance score.
   if (!best || (typeof id === "string" && !zoneId && best.score <= 0)) return;
-  const { segments, groundedInput } = best.moment;
+  const { groundedInput } = best.moment;
+  const segments = [...best.moment.segments];
   if (typeof id === "string" || !segments.length || !peers.includes(segments[0].speakerId))
     return { ...view, segments, groundedInput, letters: [] };
   // Keep the single witnessed lead-in. Several submissions have no reliable link to an individual answer.
   const speaker = segments[0].speakerId;
+  const next = view.segments[view.segments.indexOf(segments[0]) + 1];
+  if (
+    best.score > 0 &&
+    next?.speakerId === speaker &&
+    ranked.some(({ moment, score }) => score > 0 && moment.segments[0] === next)
+  )
+    segments.push(next);
   const prompts = view.groundedInput.filter(
     (input) =>
       input.for === speaker &&

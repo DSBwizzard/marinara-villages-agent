@@ -932,10 +932,21 @@ export function narrationContinuityContext(
           !Object.values(part.sources).every((source) => words.has(JSON.stringify([source.actorId, source.excerpt])))),
     );
     const earlierIds = new Set(transcriptIds);
+    const rankedIds = new Set(history.recallCandidates?.map((view) => view.id));
     let fullRankedExchange = false;
     const tryOlder = (candidates = recallCandidates, limit = recallBudget, priority = 0) => {
+      let fallback: Part | undefined;
+      const retain = (part: Part, episodeId: string) => {
+        if (!takeRecall(part, limit)) return false;
+        if (priority) part.block.pruningPriority = priority;
+        sceneParts.push(part);
+        earlierIds.add(episodeId);
+        if (rankedIds.has(episodeId)) fullRankedExchange = true;
+        return true;
+      };
       for (const view of candidates) {
         if (earlierIds.has(view.id)) continue;
+        if (fallback && !rankedIds.has(view.id)) return retain(fallback, fallback.episodeIds[0]);
         const episode = episodesById.get(view.id)!;
         const ordinaryExcerpt =
           dialogueOnlyHistory && priority === 0 && !bookedEpisodes.has(view.id) && !view.letters?.length;
@@ -945,24 +956,31 @@ export function narrationContinuityContext(
         if (
           ordinaryExcerpt &&
           excerpt.segments.length &&
-          excerpt.groundedInput.length &&
+          (excerpt.groundedInput.length || excerpt.segments.length > 1) &&
           recallTokens + estimatedTextTokens(part.block.text) > limit
         ) {
-          part = historyPart({ ...excerpt, groundedInput: [] }, false, compactOlderRecall);
+          part = historyPart(
+            { ...excerpt, groundedInput: [], segments: excerpt.segments.slice(0, 1) },
+            false,
+            compactOlderRecall,
+          );
         }
-        if (!takeRecall(part, limit)) continue;
-        if (priority) part.block.pruningPriority = priority;
-        sceneParts.push(part);
-        earlierIds.add(view.id);
-        if (history.recallCandidates?.includes(view)) fullRankedExchange = true;
-        return true;
+        if (
+          ordinaryExcerpt &&
+          rankedIds.has(view.id) &&
+          recallTokens + estimatedTextTokens(historyPart(view, false, compactOlderRecall).block.text) > limit
+        ) {
+          // Give a complete, shorter topical exchange a chance before using a fragment of a much longer one.
+          if (!fallback && recallTokens + estimatedTextTokens(part.block.text) <= limit) fallback = part;
+          continue;
+        }
+        if (retain(part, view.id)) return true;
       }
-      return false;
+      return fallback ? retain(fallback, fallback.episodeIds[0]) : false;
     };
     const bookedAdded = bookedRecall.length > 0 && tryOlder(bookedRecall, recallBudget, 2);
     if (!opening || !scene.visitEvent) {
       const encounterLimit = Math.min(recallBudget, recallTokens + Math.floor(recallBudget / 2));
-      const rankedIds = new Set(history.recallCandidates?.map((view) => view.id));
       for (const view of history.encounterRecall ?? []) {
         // Give a topical match from this exchange its first chance before spending its one evidence block.
         if (!rankedIds.has(view.id)) tryOlder([view], encounterLimit, 1);
