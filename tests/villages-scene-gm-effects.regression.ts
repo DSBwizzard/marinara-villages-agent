@@ -216,7 +216,8 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     const prompt = messages.map(({ content }) => content).join("\n");
     const response = ++calls;
     if (response === 1) {
-      assert(prompt.includes('"memories":[{"class":"desire"') && prompt.includes("goes alongside scene"));
+      assert(prompt.includes('{"class":"desire","owner":"<actor ID>"'));
+      assert(prompt.includes('[memories]: {"memories":[...]}'));
       assert(prompt.includes('"source":["self"]'));
     }
     assert.doesNotMatch(prompt, /The game records the exact requested fact/u);
