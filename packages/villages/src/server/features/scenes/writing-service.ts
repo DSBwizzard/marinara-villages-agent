@@ -724,7 +724,7 @@ export function createSceneWriting({
       const attendanceRules =
         "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. " +
         (proseOrdinary
-          ? "Use starting positions for dialogue and action. "
+          ? "Use starting positions for dialogue and action. The game narrates resident crossings afterward. "
           : "Use positions at the time of each beat. ") +
         "A resident can bluff. Their words establish what they said.";
       const attendanceDirection =
@@ -855,7 +855,7 @@ export function createSceneWriting({
         privateChanges: ordinarySend
           ? blocksFor([
               proseOrdinary && personalNote
-                ? 'For a new personal perspective, use {"class":"desire","owner":"<actor ID>","text":"<motive>","source":["self"]}.'
+                ? 'New motive: {"class":"desire","owner":"<actor ID>","text":"<motive>","source":["self"]}.'
                 : personalNote,
               relationshipNote,
             ])
@@ -1228,7 +1228,7 @@ export function createSceneWriting({
                 ? proseOrdinary
                   ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
                     JSON.stringify(crossingRows) +
-                    "\nPortray speech and action on the starting side. Leave crossing narration to the game. Use [move N] on its own line after all prose, once per moving resident. Put any [memories] last."
+                    "\nAfter prose, one [move N] line per moving resident."
                   : ordinarySend
                     ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
                       JSON.stringify(crossingRows) +

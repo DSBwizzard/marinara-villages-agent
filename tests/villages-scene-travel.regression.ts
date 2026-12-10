@@ -1385,11 +1385,8 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       assert(!reminder.includes('choice:"enter N"'));
       if (!localListeners.length) assert(reminder.includes("Initial listeners: " + JSON.stringify(["mara"])));
       const selected = fixtureCrossing(reminder, "mara", "back-room");
-      assert(
-        messages.some(({ content }) =>
-          /Leave crossing narration to the game\. Use \[move N\] on its own line after all prose/u.test(content),
-        ),
-      );
+      assert(messages.some(({ content }) => content.includes("The game narrates resident crossings afterward.")));
+      assert(reminder.includes("After prose, one [move N] line per moving resident."));
       const crossing = { visible: arrival, cross: selected };
       if (scenario === "declined") {
         return { content: writer(mara({ words: "I’ll keep the envelope here for you." })), finishReason: "stop" };
