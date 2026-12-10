@@ -113,12 +113,13 @@ export function readOrdinaryScene(
       omit("invalid_dialogue_tag");
       break;
     }
-    const prefixedName = !channel && literalSpeaker ? /^(.{1,160}?):[ \t]+(.+)$/u.exec(body) : null;
+    const explicitlyLabeled = !/^["“]/u.test(body) && body.includes(":");
+    const prefixedName =
+      !channel && literalSpeaker && explicitlyLabeled ? /^(.{1,160}?):[ \t]+(.+)$/u.exec(body) : null;
     const embeddedSpeaker = prefixedName ? identify(prefixedName[1]) : undefined;
     if (embeddedSpeaker && prefixedName) text = prefixedName[2];
     const who = label === "action" ? undefined : (embeddedSpeaker ?? identify(typed?.[2] ?? label));
-    const labeledIdentity = /^[\p{L}\p{N}_.-]+:\S/u.test(body);
-    const inferSpeaker = literalSpeaker && !channel && !prefixedName && !labeledIdentity;
+    const inferSpeaker = literalSpeaker && !channel && !explicitlyLabeled;
     if ((!who && !(performer && label === "action") && !inferSpeaker) || who === "player") {
       omit("unknown_speaker");
       break;
