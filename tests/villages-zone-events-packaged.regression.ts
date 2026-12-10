@@ -814,7 +814,9 @@ try {
   const privateWords = await entranceTurn(
     "entrance-private-continuation",
     "I wait outside the entrance.",
-    '[aqua] [whisper feddy]: Keep this quiet.\nThis stays between us. [aqua]: "The blue ledger is under the mat."\n\n[aqua]: "I can hear you."',
+    "[aqua] [whisper feddy]: Keep this quiet.\n" +
+      "[move 999999]\n[unknown]: Impossible.\n[action aqua]: An unseen gesture.\n" +
+      'This stays between us. [aqua]: "The blue ledger is under the mat."\n\n[aqua]: "I can hear you."',
   );
   assert.match(JSON.stringify(privateWords.lines), /I can hear you/);
   assert.doesNotMatch(JSON.stringify(privateWords.lines), /ledger|Keep this quiet/);

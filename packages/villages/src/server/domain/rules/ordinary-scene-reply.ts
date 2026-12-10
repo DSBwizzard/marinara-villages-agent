@@ -118,13 +118,14 @@ export function readOrdinaryScene(
 
   let paragraph: string[] = [];
   let continuation: Entry | undefined;
-  let quarantined = false;
+  let quarantined: false | "prose" | "private" = false;
   let unclosedSpeech: RegExp | undefined;
   let removedProse = false;
   function omitLine(issue: Omission, text = "") {
     omit(issue);
     removedProse = true;
-    quarantined = true;
+    quarantined =
+      quarantined === "private" || /\[(?:whisper|private|impression|memories)\b/iu.test(text) ? "private" : "prose";
     unclosedSpeech = closingQuote(text);
   }
   function add(entry: Entry) {
@@ -155,7 +156,7 @@ export function readOrdinaryScene(
     const resemblesControl = /^(?:\d+[.)])?[-+*>_#\x60\s\u200b]*\[/u.test(line);
     if (line && !resemblesControl && !/^[\]{}\x60]/u.test(line)) {
       lastProse = index;
-      if (!continuation && !paragraph.length) {
+      if (!continuation && !paragraph.length && quarantined !== "private") {
         const [narration, ...speeches] = inlineSpeechLines(line, identify, finalCrossings);
         line = narration;
         if (speeches.length) {
@@ -199,7 +200,7 @@ export function readOrdinaryScene(
           removedProse = true;
           omitRoute();
         }
-        quarantined = true;
+        if (quarantined !== "private") quarantined = "prose";
         continue;
       }
       if (!move || endpoints.get(move.route.actorId) !== 1) {
@@ -296,7 +297,7 @@ export function readOrdinaryScene(
         omit("invalid_dialogue_tag");
         break;
       }
-      omitLine("invalid_dialogue_tag", text);
+      omitLine("invalid_dialogue_tag", line);
       continue;
     }
     if (channel === "to" && !recipient) omit("invalid_dialogue_tag");
@@ -319,13 +320,13 @@ export function readOrdinaryScene(
       omitLine("invalid_action_option");
       continue;
     }
-    quarantined = false;
     if (performer && ((!who && acrossDoorway.size) || (!!who && acrossDoorway.has(who)))) {
       removedProse = true;
       omit("missing_entrance_viewpoint");
-      quarantined = true;
+      if (quarantined !== "private") quarantined = "prose";
       continue;
     }
+    quarantined = false;
     if (finalCrossings && !performer) {
       const [labeled, ...speeches] = inlineSpeechLines(text, identify, true);
       if (speeches.length) {
@@ -370,7 +371,7 @@ export function readOrdinaryScene(
     )
       break;
     const remote = !!who && acrossDoorway.has(who);
-    if (remote && channel) quarantined = true;
+    if (remote && channel) quarantined = channel === "whisper" ? "private" : "prose";
     continuation = remote ? undefined : scene.at(-1);
   }
   flush();
