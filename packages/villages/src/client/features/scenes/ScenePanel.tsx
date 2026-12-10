@@ -44,6 +44,7 @@ import { CardFlipSprite } from "../../shared/CardFlipSprite.js";
 import { useReadingPages } from "../../shared/useReadingPages.js";
 import { DialogueReader } from "../../shared/DialogueReader.js";
 import { SceneHistory } from "./SceneHistory.js";
+import { ReportSceneTurn } from "./ReportSceneTurn.js";
 import { SceneOffers } from "./SceneOffers.js";
 import { classifyVillagesParagraph } from "../../../shared/helpers/scene-paragraphs.js";
 import { speechDelivery } from "../../../shared/helpers/scene-speech.js";
@@ -1554,6 +1555,9 @@ export function RoomPanel({
           >
             <SceneActionIcon name="transcript" />
           </button>
+          {room.liveReplyId && step?.id && worldScope && !introductionActive ? (
+            <ReportSceneTurn key={step.id} sceneId={room.id} scope={worldScope} lineId={step.id} />
+          ) : null}
           {!waitingToCompose && !ended && !introductionActive && (
             <button
               ref={moveTriggerRef}

@@ -168,6 +168,13 @@ export function registerSceneEntryRoutes(engine: FastifyInstance) {
       return fail(reply, error, "reading Scene history");
     }
   });
+  app.get<{ Params: { id: string }; Querystring: unknown }>("/rooms/:id/turn-report", async (request, reply) => {
+    try {
+      return await sceneQueries().readTurnReport(readChatId(request.params.id), request.query);
+    } catch (error) {
+      return fail(reply, error, "reading the Scene turn report");
+    }
+  });
   app.get("/progress/debug", async (_request, reply) => {
     try {
       if (!villagesDebugAgentsEnabled()) throw notFound("Progress debugging is unavailable.");

@@ -225,6 +225,10 @@
     },
     {
       "method": "get",
+      "path": "/rooms/:id/turn-report"
+    },
+    {
+      "method": "get",
       "path": "/progress/debug"
     },
     {

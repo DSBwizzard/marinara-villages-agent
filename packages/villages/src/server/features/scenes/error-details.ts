@@ -145,6 +145,8 @@ function describeReplyFailure(turn: VenueSubmission, checks: unknown[], rejected
     checks,
     rejected,
     parseStatus: turn.responseDiagnostics?.parseStatus,
+    replyIssue: turn.responseDiagnostics?.replyIssue,
+    jsonIssue: turn.responseDiagnostics?.jsonIssue,
     finishReason: turn.responseDiagnostics?.finishReason,
     requestedOutputTokens: turn.responseDiagnostics?.requestedOutputTokens,
     modelAttempts: turn.requestMetrics?.length,
