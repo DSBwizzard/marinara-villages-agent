@@ -271,7 +271,7 @@ for (const scenario of [
       }
       if (crossing) {
         const submitted = messages.at(-2)?.content;
-        const reminder = messages.at(-1)?.content ?? "";
+
         const afterMove = calls > beforeMove.length;
         const zone = afterMove ? crossing.destination : crossing.origin;
         assert.equal(
@@ -280,7 +280,12 @@ for (const scenario of [
             .join(""),
           afterMove ? crossing.activity : beforeMove[calls - 1],
         );
-        assert.match(reminder, new RegExp(`Keep the player in "${zone}" until Move or Visit`));
+        const location = messages
+          .flatMap(({ content }) => content.split("\n"))
+          .find((line) => line.startsWith('{"location":'));
+        assert(location, "The Scene supplies its current location");
+        const sceneLocation = JSON.parse(location).location;
+        assert.equal((sceneLocation.zone ?? sceneLocation.player.zone).name, zone);
         const segments =
           calls === 1
             ? [
@@ -1374,7 +1379,7 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       assert(!reminder.includes('choice:"enter N"'));
       if (!localListeners.length) assert(reminder.includes("Initial listeners: " + JSON.stringify(["mara"])));
       const selected = fixtureCrossing(reminder, "mara", "back-room");
-      assert(messages.some(({ content }) => content.includes("write [move N] alone on its own line")));
+      assert(messages.some(({ content }) => content.includes("put [move N] alone where the resident moves")));
       const crossing = { visible: arrival, cross: selected };
       if (scenario === "declined") {
         return { content: writer(mara({ words: "I’ll keep the envelope here for you." })), finishReason: "stop" };
