@@ -673,10 +673,21 @@ export function createSceneWriting({
               mapId: venue.presentation.mapId,
               query: `${venue.name}\n${writerInput}`,
             }).filter((person) => !selectedIds.includes(person.id));
-      const directory = sceneSpeakerDirectory(scene, npcSpeakerNames, context.npcCandidates);
+      const npcSpeakerLabels: NonNullable<NarrationReadset["npcSpeakerLabels"]> = {};
+      for (const { characterId } of [...scene.participants, ...(scene.sceneAttendance?.occupants ?? [])]) {
+        if (context.metNpcIds.includes(characterId)) continue;
+        const npc = findNpc(village, characterId);
+        if (npc) npcSpeakerLabels[characterId] = unfamiliarNpcLabel(npc);
+      }
+      const directory = sceneSpeakerDirectory(
+        scene,
+        npcSpeakerNames,
+        context.npcCandidates,
+        proseOrdinary ? npcSpeakerLabels : undefined,
+      );
       for (const resident of location.residents) {
         const npc = findNpc(village, resident.characterId);
-        if (npc) resident.name = context.metNpcIds.includes(npc.id) ? npc.name : unfamiliarNpcLabel(npc);
+        if (npc) resident.name = npcSpeakerLabels[npc.id] ?? npc.name;
       }
       const speechHeader = (id: string) =>
         directory.preferred(id, location.residents.find((p) => p.characterId === id)?.name);
@@ -835,7 +846,7 @@ export function createSceneWriting({
             ? "Label a gesture that needs a performer with action and their actual ID in brackets. Use [impression]: for a private player impression. Speech is public by default."
             : "",
           proseOrdinary
-            ? "At a doorway, label visible actions with a local actor. Use [action player]: for the visible result of a submitted Do. Someone across the doorway contributes audible words only. The game narrates actual crossings."
+            ? "At a doorway, label visible actions with a local actor. Use [action player]: for the visible result of a submitted Do. Someone across the doorway contributes audible words only."
             : "",
           proseOrdinary
             ? 'When Optional private changes permits it, put lasting changes in one final [memories]: {"memories":[...]} line. Count paragraphs and labeled lines for segment references. Keep the visible reply unnumbered.'
@@ -1217,7 +1228,7 @@ export function createSceneWriting({
                 ? proseOrdinary
                   ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
                     JSON.stringify(crossingRows) +
-                    "\nAfter all dialogue and action, use [move N] on its own line for each resident crossing. One route per resident. Put any [memories] last."
+                    "\nPortray speech and action on the starting side. Leave crossing narration to the game. Use [move N] on its own line after all prose, once per moving resident. Put any [memories] last."
                   : ordinarySend
                     ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
                       JSON.stringify(crossingRows) +
@@ -1527,6 +1538,7 @@ export function createSceneWriting({
           ...(tagged
             ? {
                 npcSpeakerNames,
+                ...(proseOrdinary && Object.keys(npcSpeakerLabels).length ? { npcSpeakerLabels } : {}),
                 metNpcIds: context.metNpcIds,
                 compactSceneDecisions: true as const,
                 validateAppointmentAvailability: true as const,

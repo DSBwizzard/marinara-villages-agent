@@ -89,6 +89,7 @@ export type NarrationReadset = {
   terminalSceneRepair?: true;
   metNpcIds?: string[];
   npcSpeakerNames?: Record<string, string>;
+  npcSpeakerLabels?: Record<string, string>;
   explicitNpcIntroduction?: true;
   npcFirstContact?: true | 2 | "approach";
   relaxedNarrationProse?: true;
