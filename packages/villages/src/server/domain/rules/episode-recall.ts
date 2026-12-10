@@ -7,6 +7,7 @@ import { episodeUnit } from "../decoding/episode-codec.js";
 import { episodeContextActors, episodeContextRooms } from "./episode-sources.js";
 import { actorEpisodeView, recallEpisodeSpeech, recallEpisodeMail, type selectEpisodeHistory } from "./episodes.js";
 import { memoryHash } from "./memory-integrity.js";
+import { sceneQuotedPassage } from "./scene-quoted-passage.js";
 type Actor = Extract<ContinuityHolder, { kind: "actor" }>;
 
 /** Scene and correspondence prompts share exact perception and inherited private-context provenance. */
@@ -25,6 +26,21 @@ export function projectEpisodeRecall(
     episodeIds: [episode.id],
   };
   const aliases: { ref: string; holder: string; evidence: ContinuityEvidence }[] = [];
+  // Keep old playback and Repair units intact. The original mixed span cannot certify the clipped words.
+  const clippedSpeech = new Map<string, string>();
+  for (const line of episode.segments) {
+    if (line.role !== "assistant" || line.kind !== "dialogue" || (line.delivery && line.delivery !== "ordinary"))
+      continue;
+    const parts = sceneQuotedPassage(line.content);
+    if (parts)
+      clippedSpeech.set(
+        line.id,
+        parts
+          .filter((part) => part.kind === "speech")
+          .map((part) => part.text)
+          .join(" "),
+      );
+  }
   for (const holder of holders) {
     const own = actorEpisodeView(episode, state.continuity, holder, state.episodes);
     if (!own) continue;
@@ -44,6 +60,7 @@ export function projectEpisodeRecall(
       ),
     );
     const eligible = episode.grounding.flatMap((source) => {
+      if (clippedSpeech.has(source.unitId)) return [];
       try {
         const projected = actorContinuityEvidence(source, holder.id);
         return inputs.some((row) => row.id === source.id && row.text === projected.excerpt) ||
@@ -62,7 +79,7 @@ export function projectEpisodeRecall(
       }
     });
     for (const segment of witnessedLines)
-      if (!eligible.some((source) => source.unitId === segment.id)) {
+      if (!clippedSpeech.has(segment.id) && !eligible.some((source) => source.unitId === segment.id)) {
         const source = recallEpisodeSpeech(episode, segment.id, state.continuity, holder, state.episodes);
         if (source) eligible.push(source);
       }
@@ -163,16 +180,16 @@ export function projectEpisodeRecall(
     })),
     segments: segments.map((row) => ({
       ...row,
+      ...("text" in row && clippedSpeech.has(row.id) ? { text: clippedSpeech.get(row.id)! } : {}),
       perceivedBy: Object.fromEntries(
         Object.entries(row.perceivedBy).map(([id, channel]) => [
           id,
           { channel, source: sourceRefs(id, row.id, "text" in row ? row.text : "") },
         ]),
       ),
-      projections: row.projections.map((projection) => ({
-        ...projection,
-        source: sourceRefs(projection.for, row.id, projection.text),
-      })),
+      projections: row.projections
+        .filter((projection) => projection.channel !== "words" || !clippedSpeech.has(row.id))
+        .map((projection) => ({ ...projection, source: sourceRefs(projection.for, row.id, projection.text) })),
     })),
   };
   return { ...part, interaction };

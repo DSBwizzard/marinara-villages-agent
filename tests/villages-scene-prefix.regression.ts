@@ -401,6 +401,13 @@ await runCase("scene-prefix/inline-speech", async () => {
     'Mara sets down her cup. [unknown-id]: "These words have no known speaker."',
     '[impression]: I keep this thought private. [mara]: "No one can hear this."\nThe thought continues. [mara]: "This is still private."',
     'The sign reads ‘Keep quiet. [mara]: "Come in."’ The mill keeps turning.',
+    "[unknown]: Yes, I can hear you. [mara] She straightens up. [mara]: I want to get it right.\n\nShe nods at the latch. [mara]: Is that the ordinary way here?",
+    '[mara]: "Steady the near end." She waits, watching the gap. "Set it down now."',
+    '[mara]: "Mind the latch." Eve speaks. "These are Eve’s words."',
+    '[mara] [to player]: "The public words." She whispers beside you. "These are private words."',
+    '[mara]: "The latch is loose." She whispers to you. "A private continuation."',
+    "[unknown]: ‘The first line of a quote.\n[mara]: Still in the quotation.\nThe quote closes.’\n[mara]: This is a new answer.",
+    'The sign reads "The first line of the sign.\n[mara]: This remains sign text.\nThe sign ends here."\n[mara]: The sign is from the mill.',
   ];
   host.model.chatComplete = async (messages) => {
     captures.push(messages.map(({ content }) => content).join("\n"));
@@ -442,6 +449,32 @@ await runCase("scene-prefix/inline-speech", async () => {
     assert(!captures[4].includes("This is still private."));
     assert(scene.lines.some((line) => line.content.includes("The sign reads")));
     assert(!scene.lines.some((line) => line.speakerId === "mara" && line.content.includes("Come in.")));
+    const recovered = scene.lines.filter(
+      (line) => line.content === "I want to get it right." || line.content === "Is that the ordinary way here?",
+    );
+    assert.deepEqual(
+      recovered.map(({ speakerId, content }) => [speakerId, content]),
+      [
+        ["mara", "I want to get it right."],
+        ["mara", "Is that the ordinary way here?"],
+      ],
+    );
+    const split = scene.lines.filter((line) =>
+      /Steady the near end|watching the gap|Set it down now/u.test(line.content),
+    );
+    assert.deepEqual(
+      split.map(({ kind }) => kind),
+      ["dialogue", "narration", "dialogue"],
+    );
+    assert(
+      !scene.lines.some(({ content }) =>
+        /Yes, I can hear you|Eve’s words|These are private words|A private continuation|Still in the quotation|remains sign text/u.test(
+          content,
+        ),
+      ),
+    );
+    assert(scene.lines.some(({ content }) => content === "This is a new answer."));
+    assert(scene.lines.some(({ content }) => content === "The sign is from the mill."));
     assert(!captures[0].includes("Usually a short reaction"));
   } finally {
     await host.stop();

@@ -2,6 +2,7 @@ import type { NarrationReadset } from "../models/narration-model.js";
 import { modelJsonWithinBounds } from "./json-reply.js";
 import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS } from "./narration-contract.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
+import { firstSceneQuote, sceneQuotedPassage } from "./scene-quoted-passage.js";
 import { contactNeighbors, contactPosition } from "./venue-contact.js";
 import { sceneDraftParts, sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
 
@@ -21,50 +22,57 @@ function labeledLine(line: string) {
 }
 const moveHeader = /^\[move(?:\s|\])/u;
 const malformedMoveHeader = /^[-+*>_#\x60\s]*\[\s*move\b/iu;
+const reservedInlineLabel = /^(?:impression|private|whisper|memories|move|action|speaker)\b/iu;
 const moveLine = /^\[move ([1-9]\d*)\]$/u;
-const quotedSpeech = /^("(?:\\.|[^"\\])*"|“[^”]*”)/u;
-function closingQuote(text: string) {
-  let closing: string | undefined;
-  for (const [mark] of text.matchAll(/\\.|["“”]/gu)) {
-    if (closing === mark) closing = undefined;
-    else if (!closing && (mark === '"' || mark === "“")) closing = mark === "“" ? "”" : '"';
+function closingQuote(text: string, closing?: string, start = 0, end = text.length) {
+  for (let index = start; index < end; index++) {
+    const character = text[index];
+    if (character === "\\") index++;
+    else if (closing) {
+      if (character === closing && (!/['’]/u.test(closing) || !/[\p{L}\p{N}]/u.test(text[index + 1] ?? "")))
+        closing = undefined;
+    } else if (character === '"' || character === "“" || character === "«" || character === "‘") {
+      closing = { '"': '"', "“": "”", "«": "»", "‘": "’" }[character];
+    } else if (character === "'" && !/[\p{L}\p{N}]/u.test(text[index - 1] ?? "")) closing = "'";
   }
-  if (closing) return closing === "”" ? /”/u : /(?<!\\)"/u;
+  return closing;
 }
 const dialogueLine = /^\[([^\[\]]+)\](?:\s*\[(to|whisper|choice) ([^\[\]]+)\])?\s*:\s*(.+)$/u;
 
-function inlineSpeechLines(line: string, identify: (name: string) => string | undefined, current = false) {
+function inlineSpeechLines(
+  line: string,
+  identify: (name: string) => string | undefined,
+  current = false,
+  publicOnly = false,
+) {
   const parts: string[] = [];
   let start = 0;
   let cursor = 0;
   let quote: string | undefined;
+  let unresolved = publicOnly;
   // Only unquoted controls can split a line. Older admissions retain their original syntax.
   const labels = current
-    ? /(?<=[.!?,"”])[ \t]+(\[([^\[\]]{1,160})\][ \t]*:[ \t]*["“])|[ \t]+(\[([^\[\]]{1,160})\][ \t]*\[(?:to|whisper|choice)\b[^\[\]]*\](?:[ \t]*:)?)|[ \t]*(\[(?:whisper|private|impression|memories)\b[^\[\]]*\])/giu
+    ? /(?<=[.!?,"”])[ \t]+(\[([^\[\]]{1,160})\][ \t]*:[ \t]*)|[ \t]+(\[([^\[\]]{1,160})\][ \t]*\[(?:to|whisper|choice)\b[^\[\]]*\](?:[ \t]*:)?)|[ \t]*(\[(?:whisper|private|impression|memories)\b[^\[\]]*\])/giu
     : /(?<=[.!?])[ \t]+(\[([^\[\]]{1,160})\][ \t]*:[ \t]*["“])/gu;
   for (const match of line.matchAll(labels)) {
-    for (; cursor < match.index; cursor++) {
-      const character = line[cursor];
-      if (character === "\\") cursor++;
-      else if (quote) {
-        if (character === quote && (!/['’]/u.test(quote) || !/[\p{L}\p{N}]/u.test(line[cursor + 1] ?? "")))
-          quote = undefined;
-      } else if (character === '"' || character === "“" || character === "«" || character === "‘") {
-        quote = { '"': '"', "“": "”", "«": "»", "‘": "’" }[character];
-      } else if (character === "'" && !/[\p{L}\p{N}]/u.test(line[cursor - 1] ?? "")) {
-        quote = "'";
-      }
-    }
+    quote = closingQuote(line, quote, cursor, match.index);
+    cursor = match.index;
     if (quote) continue;
     parts.push(line.slice(start, match.index));
     const opening = match[1] ?? match[3] ?? match[5];
     const name = match[2] ?? match[4];
     const actor = name && identify(name);
     const startOfControl = match.index + match[0].length - opening.length;
-    if (!actor || actor === "player") {
-      parts.push("[unknown inline speaker]" + (current ? " " + line.slice(startOfControl) : ""));
+    if (current && match[1] && (!actor || actor === "player") && !reservedInlineLabel.test(name ?? "")) {
+      start = startOfControl;
+      unresolved = true;
+      continue;
+    }
+    if (!actor || actor === "player" || (unresolved && !match[1])) {
+      parts.push("[unknown inline recovery [invalid]]" + (current ? " " + line.slice(startOfControl) : ""));
       return parts;
     }
+    unresolved = false;
     start = startOfControl;
   }
   parts.push(line.slice(start));
@@ -119,7 +127,7 @@ export function readOrdinaryScene(
   let paragraph: string[] = [];
   let continuation: Entry | undefined;
   let quarantined: false | "prose" | "private" = false;
-  let unclosedSpeech: RegExp | undefined;
+  let unclosedSpeech: string | undefined;
   let removedProse = false;
   function omitLine(issue: Omission, text = "") {
     omit(issue);
@@ -150,7 +158,7 @@ export function readOrdinaryScene(
     let line = labeledLine(lines[index]);
     if (unclosedSpeech) {
       lastProse = index;
-      if (unclosedSpeech.test(line)) unclosedSpeech = undefined;
+      unclosedSpeech = closingQuote(line, unclosedSpeech);
       continue;
     }
     const resemblesControl = /^(?:\d+[.)])?[-+*>_#\x60\s\u200b]*\[/u.test(line);
@@ -163,6 +171,10 @@ export function readOrdinaryScene(
           if (finalCrossings) removedProse = true;
           lines.splice(index + 1, 0, ...speeches);
         }
+      }
+      if (finalCrossings && closingQuote(line)) {
+        omitLine("invalid_dialogue_tag", line);
+        continue;
       }
       if (quarantined) {
         removedProse = true;
@@ -239,16 +251,8 @@ export function readOrdinaryScene(
       omitLine("invalid_dialogue_tag", text);
       continue;
     }
-    if (finalCrossings && /^"(?:\\.|[^"\\])*$/u.test(text)) {
-      removedProse = true;
-      omit("invalid_dialogue_tag");
-      unclosedSpeech = /(?<!\\)"/u;
-      continue;
-    }
-    if (finalCrossings && /^“[^”]*$/u.test(text)) {
-      removedProse = true;
-      omit("invalid_dialogue_tag");
-      unclosedSpeech = /”/u;
+    if (finalCrossings && closingQuote(text)) {
+      omitLine("invalid_dialogue_tag", text);
       continue;
     }
     if (label === "impression" && !channel) {
@@ -285,7 +289,11 @@ export function readOrdinaryScene(
         omit("unknown_speaker");
         break;
       }
-      omitLine("unknown_speaker");
+      if (!channel && !reservedInlineLabel.test(label) && !/^["“]/u.test(text) && quarantined !== "private") {
+        const [unknown, ...speeches] = inlineSpeechLines(text, identify, true, true);
+        omitLine("unknown_speaker", unknown);
+        lines.splice(index + 1, 0, ...speeches);
+      } else omitLine("unknown_speaker", line);
       continue;
     }
     const recipient =
@@ -334,30 +342,33 @@ export function readOrdinaryScene(
         if (channel !== "whisper") lines.splice(index + 1, 0, ...speeches);
       }
       text = labeled.trimEnd();
-      if (speeches.length && who && !acrossDoorway.has(who)) {
-        const quoted = quotedSpeech.exec(text)?.[0];
-        if (quoted && quoted.length < text.length) {
-          removedProse = true;
-          text = quoted;
-        }
+    }
+    const remote = !!who && acrossDoorway.has(who);
+    if (finalCrossings && channel && !performer) {
+      const first = firstSceneQuote(text);
+      if (first && first.length !== text.length) {
+        removedProse = true;
+        if (remote) omit("missing_entrance_viewpoint");
+        text = first;
       }
     }
-    if (who && acrossDoorway.has(who) && !performer) {
-      const first = quotedSpeech.exec(text)?.[0];
-      if (first && first.length < text.length) {
-        const words = [first];
-        let rest = text.slice(first.length);
-        while (!channel) {
-          // Only a pause can bridge explicit quotes without suggesting a new speaker or audience.
-          const bridge = /^\s+(?:A (?:(?:brief|long) )?pause\.\s+)?(?=["“])/iu.exec(rest)?.[0];
-          const next = bridge && quotedSpeech.exec(rest.slice(bridge.length))?.[0];
-          if (!next) break;
-          words.push(next);
-          rest = rest.slice(bridge.length + next.length);
-        }
-        omit("missing_entrance_viewpoint");
+    if (finalCrossings && who && !performer && !channel) {
+      const parts = sceneQuotedPassage(text, !remote);
+      if (parts) {
+        // Splitting a beat changes numeric references. Keep independently addressed memories.
         removedProse = true;
-        text = words.map((word) => word.slice(1, -1)).join(" ");
+        if (remote) {
+          const words = parts.filter((part) => part.kind === "speech").map((part) => part.text.slice(1, -1));
+          if (!add({ kind: "speech", who, text: words.join(" ") })) break;
+          omit("missing_entrance_viewpoint");
+          continue;
+        }
+        for (const part of parts) {
+          if (part.kind === "speech") {
+            if (!add({ ...part, who })) break;
+          } else if (!add({ ...part, performedBy: who })) break;
+        }
+        continue;
       }
     }
     if (
@@ -370,9 +381,11 @@ export function readOrdinaryScene(
       })
     )
       break;
-    const remote = !!who && acrossDoorway.has(who);
     if (remote && channel) quarantined = channel === "whisper" ? "private" : "prose";
-    continuation = remote ? undefined : scene.at(-1);
+    continuation =
+      remote || (finalCrossings && channel !== "whisper" && !performer && firstSceneQuote(text))
+        ? undefined
+        : scene.at(-1);
   }
   flush();
   if (finalCrossings) {
