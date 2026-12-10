@@ -158,6 +158,13 @@ export type SceneFailureDiagnostic = {
   modelAttempts?: number;
 };
 
+export type PublishedSceneTurnReport = {
+  reference: string;
+  outcome: "published" | "partial";
+  lines: number;
+  diagnostic?: SceneFailureDiagnostic;
+};
+
 export type SceneFailureMetadata = {
   failureCause?: string;
   failureStage?: string;

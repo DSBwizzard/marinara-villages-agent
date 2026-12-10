@@ -2,12 +2,12 @@ import { useRef, useState, type ComponentPropsWithoutRef } from "react";
 import { ELEMENT_TAG } from "./constants.js";
 import { formatSupportReport, type SupportAction, type SupportNotice, type SupportOutcome } from "./support-report.js";
 
-export function CopyErrorReport({ report }: { report: string }) {
+export function CopyErrorReport({ report, label = "Copy error report" }: { report: string; label?: string }) {
   // Remount the clipboard feedback when the underlying error changes.
-  return <CopyControl key={report} report={report} />;
+  return <CopyControl key={report} report={report} label={label} />;
 }
 
-function CopyControl({ report }: { report: string }) {
+function CopyControl({ report, label }: { report: string; label: string }) {
   const [state, setState] = useState<"copied" | "manual">();
   const owner = useRef(0);
   return (
@@ -25,9 +25,11 @@ function CopyControl({ report }: { report: string }) {
           }
         }}
       >
-        Copy error report
+        {label}
       </button>
-      {state === "copied" ? <span role="status">Error report copied.</span> : null}
+      {state === "copied" ? (
+        <span role="status">{label === "Copy error report" ? "Error report copied." : "Turn report copied."}</span>
+      ) : null}
       {state === "manual" ? (
         <textarea
           aria-label="Error report"

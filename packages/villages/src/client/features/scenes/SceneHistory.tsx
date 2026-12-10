@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { SceneHistoryPage } from "../../../shared/contracts/scene-history.js";
 import type { RoomLine } from "../../../shared/contracts/village.js";
 import { isSceneAside, speechDelivery } from "../../../shared/helpers/scene-speech.js";
@@ -6,6 +6,7 @@ import { request } from "../../shared/api.js";
 import { ELEMENT_TAG } from "../../shared/constants.js";
 import { drawVillagesNodes } from "../../shared/presentation.js";
 import { SceneErrorChip } from "./scene-errors.js";
+import { ReportSceneTurn } from "./ReportSceneTurn.js";
 import { sceneFailure, type SceneFailure } from "./scene-error-report.js";
 import { SceneActionIcon } from "./SceneActionIcon.js";
 import { SceneFace } from "./SceneFace.js";
@@ -28,7 +29,8 @@ export function SceneMessage({
   playerPortrait,
   nameStyle,
   speechStyle,
-}: MessageStyle & { line: RoomLine }) {
+  turnReport,
+}: MessageStyle & { line: RoomLine; turnReport?: ReactNode }) {
   const narration = line.role !== "user" && (line.kind === "narration" || line.speakerId === "__venue_scene__");
   const name = line.role === "user" ? playerName : narration ? "Narration" : line.name || "Resident";
   const key = `message-${line.id ?? "line"}-`;
@@ -83,6 +85,7 @@ export function SceneMessage({
             </p>
           )}
         </div>
+        {turnReport}
       </div>
     </article>
   );
@@ -261,6 +264,7 @@ export function SceneHistory({
                     portraits={portraits}
                     nameStyle={nameStyle}
                     speechStyle={speechStyle}
+                    turnReport={line.inputOf ? <ReportSceneTurn sceneId={sceneId} scope={scope} lineId={id} /> : null}
                   />
                 )
               ) : null;
