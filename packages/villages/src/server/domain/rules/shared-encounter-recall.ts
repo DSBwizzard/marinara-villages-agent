@@ -70,7 +70,9 @@ export function witnessedMoment(
     return { ...view, segments, groundedInput, letters: [] };
   // Keep the single witnessed lead-in. Several submissions have no reliable link to an individual answer.
   const speaker = segments[0].speakerId;
-  const next = view.segments[view.segments.indexOf(segments[0]) + 1];
+  const originalIndex = episode.segments.findIndex((line) => line.id === segments[0].id);
+  const nextId = originalIndex < 0 ? undefined : episode.segments[originalIndex + 1]?.id;
+  const next = view.segments.find((line) => line.id === nextId);
   if (
     best.score > 0 &&
     next?.speakerId === speaker &&
