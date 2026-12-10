@@ -590,10 +590,10 @@ try {
   await restart(baseline);
   await request("/rooms/end", { sessionId: sceneId, expectedSceneRevision: savedScene().sceneRevision });
   await setSpontaneousEvents(true);
+  const beforeEmpty = completions;
   const green = (await request("/rooms", { venueId: "old-greens", zoneId: "exterior" })).session;
   assert.equal(green.status, "active");
   assert.equal(green.visitEventOpening, undefined);
-  const beforeEmpty = completions;
   assert.equal((await request("/rooms/greet", { sessionId: green.id })).session.status, "active");
   const trail = (
     await request("/rooms/zone", {
