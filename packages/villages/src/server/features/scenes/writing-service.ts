@@ -832,7 +832,7 @@ export function createSceneWriting({
                 ? "New crossings and arrivals follow the player submission. Put a listed crossing choice on the visible entry where the actor crosses. Put later speech and action on later entries. Future plans stay conversational. Plan a time makes appointments."
                 : "",
           proseOrdinary
-            ? "Label a gesture that needs a performer with action and their actual ID in brackets. Use [impression]: for a private player impression. Speech is public by default. Use [to player] for explicitly directed speech."
+            ? "Label a gesture that needs a performer with action and their actual ID in brackets. Use [impression]: for a private player impression. Speech is public by default."
             : "",
           proseOrdinary
             ? "At a doorway, label visible actions with a local actor. Use [action player]: for the visible result of a submitted Do. Someone across the doorway contributes audible words only. The game narrates actual crossings."
@@ -1294,7 +1294,7 @@ export function createSceneWriting({
                 scene: [{ kind: "speech", who: focused.actorId, text: "<their answer>", choice: "agree" }],
               }),
             'Use exactly one choice on the resident’s answer: "agree" for agreement to these terms now, or "no agreement" for a refusal, question or hesitation. ' +
-              (moveWith ? "A visible gesture can answer in place of speech. " : "") +
+              (moveWith ? 'For a silent answer use kind:"visible" on the deciding entry. ' : "") +
               "Extra lines by this resident may omit choice. Use only the proposed terms. Keep the natural answer consistent with the decision.",
           ]),
           frame: blocksFor([

@@ -65,6 +65,16 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
   let introducedCharacter: string | undefined;
   for (const [index, supplied] of value.scene.entries()) {
     let row = supplied;
+    // A separately authored, undecided gesture cannot affect a focused invitation.
+    if (
+      readset.focusedDecision?.kind === "move" &&
+      object(row) &&
+      row.kind === "gesture" &&
+      row.who === readset.focusedDecision.actorId &&
+      typeof row.text === "string" &&
+      Object.keys(row).every((key) => key === "kind" || key === "who" || key === "text")
+    )
+      continue;
     if (readset.ordinaryWitnessEchoRecovery && object(row) && inertWitnessEcho(row.witnessedWords)) {
       if (
         row.kind === "speech" &&

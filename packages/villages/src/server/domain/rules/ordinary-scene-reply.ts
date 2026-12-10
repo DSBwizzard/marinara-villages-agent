@@ -22,15 +22,27 @@ function labeledLine(line: string) {
 const moveHeader = /^\[move(?:\s|\])/u;
 const malformedMoveHeader = /^[-+*>_#\x60\s]*\[\s*move\b/iu;
 const moveLine = /^\[move ([1-9]\d*)\]$/u;
+const quotedSpeech = /^("(?:\\.|[^"\\])*"|“[^”]*”)/u;
+function closingQuote(text: string) {
+  let closing: string | undefined;
+  for (const [mark] of text.matchAll(/\\.|["“”]/gu)) {
+    if (closing === mark) closing = undefined;
+    else if (!closing && (mark === '"' || mark === "“")) closing = mark === "“" ? "”" : '"';
+  }
+  if (closing) return closing === "”" ? /”/u : /(?<!\\)"/u;
+}
 const dialogueLine = /^\[([^\[\]]+)\](?:\s*\[(to|whisper|choice) ([^\[\]]+)\])?\s*:\s*(.+)$/u;
 
-function inlineSpeechLines(line: string, identify: (name: string) => string | undefined) {
+function inlineSpeechLines(line: string, identify: (name: string) => string | undefined, current = false) {
   const parts: string[] = [];
   let start = 0;
   let cursor = 0;
   let quote: string | undefined;
-  // Only an unquoted sentence boundary can introduce an inline public speaker label.
-  for (const match of line.matchAll(/(?<=[.!?])[ \t]+(\[([^\[\]]{1,160})\][ \t]*:[ \t]*["“])/gu)) {
+  // Only unquoted controls can split a line. Older admissions retain their original syntax.
+  const labels = current
+    ? /(?<=[.!?,"”])[ \t]+(\[([^\[\]]{1,160})\][ \t]*:[ \t]*["“])|[ \t]+(\[([^\[\]]{1,160})\][ \t]*\[(?:to|whisper|choice)\b[^\[\]]*\](?:[ \t]*:)?)|[ \t]*(\[(?:whisper|private|impression|memories)\b[^\[\]]*\])/giu
+    : /(?<=[.!?])[ \t]+(\[([^\[\]]{1,160})\][ \t]*:[ \t]*["“])/gu;
+  for (const match of line.matchAll(labels)) {
     for (; cursor < match.index; cursor++) {
       const character = line[cursor];
       if (character === "\\") cursor++;
@@ -45,12 +57,15 @@ function inlineSpeechLines(line: string, identify: (name: string) => string | un
     }
     if (quote) continue;
     parts.push(line.slice(start, match.index));
-    const actor = identify(match[2]);
+    const opening = match[1] ?? match[3] ?? match[5];
+    const name = match[2] ?? match[4];
+    const actor = name && identify(name);
+    const startOfControl = match.index + match[0].length - opening.length;
     if (!actor || actor === "player") {
-      parts.push("[unknown inline speaker]");
+      parts.push("[unknown inline speaker]" + (current ? " " + line.slice(startOfControl) : ""));
       return parts;
     }
-    start = match.index + match[0].length - match[1].length;
+    start = startOfControl;
   }
   parts.push(line.slice(start));
   return parts;
@@ -106,6 +121,12 @@ export function readOrdinaryScene(
   let quarantined = false;
   let unclosedSpeech: RegExp | undefined;
   let removedProse = false;
+  function omitLine(issue: Omission, text = "") {
+    omit(issue);
+    removedProse = true;
+    quarantined = true;
+    unclosedSpeech = closingQuote(text);
+  }
   function add(entry: Entry) {
     if (scene.length >= MAX_NARRATION_SEGMENTS || String(entry.text).length > NARRATION_SEGMENT_CHARACTERS) {
       omit("reply_limits");
@@ -134,16 +155,17 @@ export function readOrdinaryScene(
     const resemblesControl = /^(?:\d+[.)])?[-+*>_#\x60\s\u200b]*\[/u.test(line);
     if (line && !resemblesControl && !/^[\]{}\x60]/u.test(line)) {
       lastProse = index;
+      if (!continuation && !paragraph.length) {
+        const [narration, ...speeches] = inlineSpeechLines(line, identify, finalCrossings);
+        line = narration;
+        if (speeches.length) {
+          if (finalCrossings) removedProse = true;
+          lines.splice(index + 1, 0, ...speeches);
+        }
+      }
       if (quarantined) {
         removedProse = true;
         continue;
-      }
-      if (!continuation && !paragraph.length) {
-        const [narration, ...speeches] = inlineSpeechLines(line, identify);
-        line = narration;
-        if (speeches.length) {
-          lines.splice(index + 1, 0, ...speeches);
-        }
       }
       if (continuation) {
         const text = continuation.text + "\n" + line;
@@ -199,10 +221,23 @@ export function readOrdinaryScene(
     const [, label, channel, target, body] =
       match ?? (bareSafe ? [line, bareLabel, undefined, undefined, bareBody] : []);
     if (!label || !body) {
-      omit("invalid_dialogue_tag");
-      break;
+      if (!finalCrossings) {
+        omit("invalid_dialogue_tag");
+        break;
+      }
+      omitLine("invalid_dialogue_tag", line);
+      continue;
     }
-    let text = body;
+    // Older prompts showed this marker by itself. Only accept it inside an attributed speech line.
+    let text = finalCrossings && !channel && identify(label) ? body.replace(/^\[to player\][ \t]+/u, "") : body;
+    if (finalCrossings && /^[ \t]*\[(?:whisper|private|impression|memories)\b/iu.test(text)) {
+      omitLine("invalid_dialogue_tag", text);
+      continue;
+    }
+    if (finalCrossings && channel === "whisper" && closingQuote(text)) {
+      omitLine("invalid_dialogue_tag", text);
+      continue;
+    }
     if (finalCrossings && /^"(?:\\.|[^"\\])*$/u.test(text)) {
       removedProse = true;
       omit("invalid_dialogue_tag");
@@ -245,16 +280,24 @@ export function readOrdinaryScene(
       (!who && !(performer && label === "action") && !inferSpeaker) ||
       (who === "player" && !(performer && hasPlayerAttempt))
     ) {
-      omit("unknown_speaker");
-      break;
+      if (!finalCrossings) {
+        omit("unknown_speaker");
+        break;
+      }
+      omitLine("unknown_speaker");
+      continue;
     }
     const recipient =
       channel === "whisper" || channel === "to"
         ? (identify(target) ?? (channel === "to" && readset.prosePlayerName === target.trim() ? "player" : undefined))
         : undefined;
     if (channel === "whisper" && !recipient) {
-      omit("invalid_dialogue_tag");
-      break;
+      if (!finalCrossings) {
+        omit("invalid_dialogue_tag");
+        break;
+      }
+      omitLine("invalid_dialogue_tag", text);
+      continue;
     }
     if (channel === "to" && !recipient) omit("invalid_dialogue_tag");
     const visit = channel === "choice" && /^[1-9]\d*$/u.test(target) ? Number(target) : undefined;
@@ -269,8 +312,12 @@ export function readOrdinaryScene(
               ? visit
               : undefined;
     if (channel === "choice" && choice === undefined) {
-      omit("invalid_action_option");
-      break;
+      if (!finalCrossings) {
+        omit("invalid_action_option");
+        break;
+      }
+      omitLine("invalid_action_option");
+      continue;
     }
     quarantined = false;
     if (performer && ((!who && acrossDoorway.size) || (!!who && acrossDoorway.has(who)))) {
@@ -279,18 +326,37 @@ export function readOrdinaryScene(
       quarantined = true;
       continue;
     }
-    if (who && acrossDoorway.has(who) && !performer) {
-      // Preserve a complete spoken passage. Untagged material after it has no remote viewpoint.
-      const [labeled, ...speeches] = channel ? [text] : inlineSpeechLines(text, identify);
+    if (finalCrossings && !performer) {
+      const [labeled, ...speeches] = inlineSpeechLines(text, identify, true);
       if (speeches.length) {
         removedProse = true;
-        lines.splice(index + 1, 0, ...speeches);
+        if (channel !== "whisper") lines.splice(index + 1, 0, ...speeches);
       }
       text = labeled.trimEnd();
-      const quoted = /^(?:"(?:\\.|[^"\\])*"|“[^”]*”)/u.exec(text)?.[0];
-      if (quoted && quoted.length < text.length) {
+      if (speeches.length && who && !acrossDoorway.has(who)) {
+        const quoted = quotedSpeech.exec(text)?.[0];
+        if (quoted && quoted.length < text.length) {
+          removedProse = true;
+          text = quoted;
+        }
+      }
+    }
+    if (who && acrossDoorway.has(who) && !performer) {
+      const first = quotedSpeech.exec(text)?.[0];
+      if (first && first.length < text.length) {
+        const words = [first];
+        let rest = text.slice(first.length);
+        while (!channel) {
+          // Only a pause can bridge explicit quotes without suggesting a new speaker or audience.
+          const bridge = /^\s+(?:A (?:(?:brief|long) )?pause\.\s+)?(?=["“])/iu.exec(rest)?.[0];
+          const next = bridge && quotedSpeech.exec(rest.slice(bridge.length))?.[0];
+          if (!next) break;
+          words.push(next);
+          rest = rest.slice(bridge.length + next.length);
+        }
         omit("missing_entrance_viewpoint");
-        text = quoted;
+        removedProse = true;
+        text = words.map((word) => word.slice(1, -1)).join(" ");
       }
     }
     if (

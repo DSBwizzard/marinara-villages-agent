@@ -515,6 +515,10 @@ export function* sceneWriterParts(
           positionAtBeat(who) !== positionAtBeat(String(part.whisper)))
       ) {
         omit("invalid_dialogue_tag");
+        if (readset.finalResidentCrossings) {
+          skipWitnessEcho();
+          continue;
+        }
         return count > 1;
       }
       if (
