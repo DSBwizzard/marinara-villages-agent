@@ -1134,7 +1134,7 @@ try {
     409,
   );
   assert.equal(completions, beforeHeld + 1);
-  provide({ segments: [{ kind: "narration", text: "You watch the light on the water." }] });
+  answer = { content: "[impression]: You watch the light on the water.", finishReason: "stop" };
   await request("/rooms/active");
   await request("/rooms/turn", { ...replacement, expectedSceneRevision: savedScene().sceneRevision });
   assert.equal(completions, beforeHeld + 2);
@@ -1338,7 +1338,7 @@ try {
       const payload = submit(id);
       const text = "Exactly once prose " + id;
       const before = completions;
-      provide({ segments: [{ kind: "narration", text }] });
+      answer = { content: "[impression]: " + text, finishReason: "stop" };
       fault = { id, owner, time };
       await request("/rooms/turn", payload, 500);
       assert.equal(fault, undefined, "The intended storage boundary was exercised");
