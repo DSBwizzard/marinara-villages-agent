@@ -223,6 +223,11 @@ for (const mode of ["greet", "chat", "leave"] as const) {
   assert.deepEqual(scenePromptPacket(prompt, "location").location.residents, []);
   assert(!prompt.includes(card.description), "an absent resident's profile cannot supply an invented response");
   assert.doesNotMatch(prompt, /HIDDEN ROOM NAME|HIDDEN OCCUPANT|HIDDEN ACTIVITY/);
+  if (mode === "chat") {
+    assert.match(prompt, /Write plain paragraphs/);
+    assert.doesNotMatch(prompt, /Present speakers:|Audible one Zone away:/);
+    continue;
+  }
   const example = prompt.split("\n").find((line) => line.startsWith('{"scene":'));
   assert(example);
   assert.deepEqual(
