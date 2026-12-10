@@ -409,6 +409,8 @@ await runCase("scene-prefix/inline-speech", async () => {
     '[mara]: "Start here." She speaks quietly enough for only you to catch it. "Quiet continuation."',
     '[mara]: "See here." She writes it on a slip of paper. "Writing continuation."',
     "[unknown]: ‘The first line of a quote.\n[mara]: Still in the quotation.\nThe quote closes.’\n[mara]: This is a new answer.",
+    "A dog rubs against the table.\nMara sets the kettle down. [mara]: Yes, come back when the tables are cleared.",
+    "[impression]: The window catches her reflection. “Only from here,” she says where you can hear.\nShe turns back to the counter.",
     'The sign reads "The first line of the sign.\n[mara]: This remains sign text.\nThe sign ends here."\n[mara]: The sign is from the mill.',
   ];
   host.model.chatComplete = async (messages) => {
@@ -478,6 +480,18 @@ await runCase("scene-prefix/inline-speech", async () => {
     assert(scene.lines.some(({ content }) => content === "This is a new answer."));
     assert(scene.lines.some(({ content }) => content === "The sign is from the mill."));
     assert(!captures[0].includes("Usually a short reaction"));
+    assert(
+      scene.lines.some(
+        (line) => line.speakerId === "mara" && line.content === "Yes, come back when the tables are cleared.",
+      ),
+    );
+    const viewpoint = scene.lines.find((line) => line.content.includes("The window catches her reflection."));
+    assert(viewpoint?.narratorOnly);
+    assert(viewpoint.content.includes("she says where you can hear."));
+    assert.deepEqual(viewpoint.heardBy, ["player"]);
+    assert(!captures.at(-1)!.includes("The window catches her reflection."));
+    assert(captures[0].includes("For a whole passage only the player perceives"));
+    assert(captures[0].includes("start their next words with their label again"));
   } finally {
     await host.stop();
   }
