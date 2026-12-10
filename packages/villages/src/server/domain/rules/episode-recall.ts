@@ -370,11 +370,12 @@ export function compactSceneExchange(
   }
   const exchange = {
     pastExchange: "e" + exchangeNumber,
-    inputWithheld: true,
+    ...(!dialogueOnly && { inputWithheld: true }),
     ...(former.size ? { formerActors: [...former] } : {}),
     ...(groundedInput.length
       ? {
           groundedInput: [...inputs.values()].map((rows) => ({
+            ...(transcript ? {} : { who: "player" }),
             text: rows[0].text,
             channel: rows[0].channel,
             perceivedBy: rows.map((row) => [row.for, row.source.map(citation)]),
@@ -395,7 +396,7 @@ export function compactSceneExchange(
     historyLines: segmentsWithAudience.map(
       ({ segment: { speakerId, kind, performedBy, ...text }, shared, audiences, projections }) => {
         return {
-          pastSpeaker: speakerId,
+          ...((!dialogueOnly || kind !== "narration") && { pastSpeaker: speakerId }),
           kind: kind === "dialogue" ? "speech" : kind === "narration" ? "visible" : kind,
           ...text,
           ...(performedBy ? { who: performedBy } : {}),

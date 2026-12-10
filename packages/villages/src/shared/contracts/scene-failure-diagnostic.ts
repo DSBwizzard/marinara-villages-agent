@@ -196,8 +196,9 @@ export function sceneFailureDiagnostic(value: unknown): SceneFailureDiagnostic |
     rejected,
     checks,
     parseStatus: row.parseStatus && parseStatuses.has(row.parseStatus) ? row.parseStatus : undefined,
-    ...(row.parseStatus === "invalid"
-      ? { jsonIssue: readSceneJsonIssue(row.jsonIssue), replyIssue: readSceneReplyIssue(row.replyIssue) }
+    ...(row.parseStatus === "invalid" ? { jsonIssue: readSceneJsonIssue(row.jsonIssue) } : {}),
+    ...(row.parseStatus === "invalid" || row.parseStatus === "salvaged"
+      ? { replyIssue: readSceneReplyIssue(row.replyIssue) }
       : {}),
     finishReason: row.finishReason && finishReasons.has(row.finishReason) ? row.finishReason : undefined,
     responseLength: count(row.responseLength),

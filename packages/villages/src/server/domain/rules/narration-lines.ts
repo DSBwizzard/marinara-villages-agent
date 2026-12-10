@@ -36,6 +36,7 @@ export function narrationLines(
     NarrationReadset,
     | "orderedSceneBeats"
     | "writerBeats"
+    | "proseSceneReply"
     | "taggedSceneReply"
     | "metNpcIds"
     | "npcSpeakerNames"
@@ -78,6 +79,7 @@ export function narrationLines(
     nameFormat.explicitSceneEvidence,
     nameFormat.orderedSceneBeats,
     !!nameFormat.writerBeats,
+    nameFormat.proseSceneReply,
   );
   if (scene.pendingNpcAdmissions?.length) fenceIntroductionWitnesses(lines, scene.pendingNpcAdmissions);
   if (settleSceneSpriteCues(lines, presentation, episodeId)) onExpressionRejected?.();

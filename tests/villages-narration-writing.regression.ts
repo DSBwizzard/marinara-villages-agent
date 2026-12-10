@@ -835,11 +835,7 @@ await runCase("narration-writing/departed-speaker", async () => {
   assert(f.messages().at(-1).content.includes(emptyCast));
   const emptyFormat = f.messages().find((row) => row.content.startsWith("## Response format\n")).content;
   assert.match(emptyFormat, /Ordinary speech carries within a Zone and one connection away/u);
-  const emptyExample = JSON.parse(emptyFormat.split("\n").find((line: string) => line.startsWith('{"scene"'))!);
-  assert.deepEqual(Object.keys(emptyExample.scene[0]), ["kind", "text"]);
-  assert.equal(emptyExample.scene[0].kind, "visible");
-  assert.equal(emptyExample.scene.length, 1);
-  assert(emptyFormat.includes('{"kind":"speech","who":"<speaker ID>"'));
+  assert(emptyFormat.includes("Write plain paragraphs."));
   const scenery = writer(visible("The shutters rattle."));
   const { sceneReplyContract, ...oldCapture } = publication.readset;
   assert.equal(sceneReplyContract, true);
@@ -989,11 +985,11 @@ await runCase("narration-writing/single-request", async () => {
   assert(cut >= 0 && cut < messages.indexOf(frame));
   assert.equal(messages[cut].role, "user");
   assert(!messages.some((message) => message.content.includes("[speaker-id]")));
-  assert(messages[cut].content.includes('whisper:"recipient ID"'));
+  assert(messages[cut].content.includes("put the actual resident name or ID in square brackets"));
   for (const rule of [
     "Ordinary speech carries",
-    "Past dialogue rows show words or action",
-    "A future plan in dialogue leaves the calendar alone",
+    "History records what people witnessed then",
+    "Future plans stay conversational",
   ]) {
     assert(messages[cut].content.includes(rule), rule + " belongs in the cacheable format");
     assert(!messages.slice(cut + 1).some(({ content }) => content.includes(rule)), rule + " is sent only once");
@@ -1023,10 +1019,7 @@ await runCase("narration-writing/single-request", async () => {
   assert.equal(reply.readset.source.scene.submissions.length, 0);
   assert.deepEqual(f.formats, [undefined]);
   assert.deepEqual(messages.at(-2), { role: "user", content: input });
-  assert.match(
-    messages.at(-1)?.content ?? "",
-    /^## Scene reply reminder\nKeep the player in .* until Move or Visit\./u,
-  );
+  assert.match(messages.at(-1)?.content ?? "", /^## Scene reply reminder\b/u);
   assert(messages.some(({ content }) => content.includes("Present speakers:")));
 
   const deepSeek = fixture(undefined, "deepseek-flash");
@@ -1037,7 +1030,7 @@ await runCase("narration-writing/single-request", async () => {
     .messages()
     .map(({ content }) => content)
     .join("\n");
-  assert(taggedPrompt.includes('{"scene":['));
+  assert(taggedPrompt.includes("Write plain paragraphs."));
   assert.doesNotMatch(taggedPrompt, /Begin with \{"segments":|Return "segments".*one JSON object/u);
   assert.equal(tagged.readset.taggedSceneReply, true);
   assert.deepEqual(fresh.formats, [undefined]);
@@ -1047,7 +1040,7 @@ await runCase("narration-writing/single-request", async () => {
   const [boundary, submitted, reminder] = deepSeek.messages().slice(-3);
   assert.equal(boundary.content, "## Current player submission");
   assert.deepEqual(submitted, { role: "user", content: exact });
-  assert.match(reminder.content, /^## Scene reply reminder\nKeep the player in .* until Move or Visit\./u);
+  assert.match(reminder.content, /^## Scene reply reminder\b/u);
   assert(messages.some(({ content }) => content.includes("withPlayer") || content.includes("Present speakers:")));
   assert.doesNotMatch(
     deepSeek
@@ -1086,7 +1079,7 @@ await runCase("narration-writing/single-request", async () => {
     "chat",
   );
   const casualPrompt = casual.fitted.messages.map((row) => row.content).join("\n");
-  assert(casualPrompt.includes("The attached part supplies its evidence"));
+  assert(casualPrompt.includes("Write plain paragraphs."));
   assert.doesNotMatch(casualPrompt, /visible-action/u);
   assert.doesNotMatch(casualPrompt, /For a lasting change use kind:|Open resident proposals/u);
   assert.doesNotMatch(
@@ -2258,7 +2251,7 @@ await runCase("narration-writing/long-followup", async () => {
   assert(callbackBlock);
   assert.deepEqual(
     callbackBlock.interaction.historyLines.map((line: { text: string }) => line.text),
-    curtain.segments.map((line) => line.content),
+    curtain.segments.slice(1, 3).map((line) => line.content),
   );
   assert.deepEqual(
     [
@@ -2268,13 +2261,16 @@ await runCase("narration-writing/long-followup", async () => {
           .map((source) => source.unitId),
       ),
     ].sort(),
-    curtain.segments.map((line) => line.id).sort(),
+    curtain.segments
+      .slice(1, 3)
+      .map((line) => line.id)
+      .sort(),
   );
   const units = Object.values(excerpt.readset.admission.provenance ?? {}).flat();
   assert(!units.includes(episodeUnit(curtain, "input")));
   assert.deepEqual(
     curtain.segments.map((line) => units.includes(episodeUnit(curtain, line.id))),
-    [true, true, true, true],
+    [false, true, true, false],
   );
 });
 

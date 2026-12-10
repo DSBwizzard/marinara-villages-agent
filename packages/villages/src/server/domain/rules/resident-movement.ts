@@ -468,6 +468,7 @@ export function sceneCrossingOptions(
   options: ReturnType<typeof residentMovementOptions>,
   at: Date,
   groundedEntrance: boolean,
+  adjacentDeparture = false,
 ) {
   const choices: SceneCrossing[] = [];
   const playerZone = scene.zoneId ?? "exterior";
@@ -481,7 +482,10 @@ export function sceneCrossingOptions(
       if (row.zoneIds.includes(to)) choices.push({ actorId, from, to });
       else if (row.trespassZoneIds.includes(to)) choices.push({ actorId, from, to, trespass: true });
     }
-    if (from === playerZone && contactPath(state, venue, from, "exterior", actorId, scene, at))
+    if (
+      (from === playerZone || (adjacentDeparture && adjacent.includes(from))) &&
+      contactPath(state, venue, from, "exterior", actorId, scene, at)
+    )
       choices.push({ actorId, from, to: null });
   }
   return choices;

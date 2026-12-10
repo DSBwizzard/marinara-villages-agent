@@ -391,6 +391,7 @@ export function decodeTaggedSceneReply(
   let effectIndex = 0;
   let issue: SceneReplyIssue | undefined;
   let cueRejected = false;
+  let omittedProsePart: SceneReplyIssue | undefined;
   let omittedUnseenAction = false;
   let playerPerceivedLocalActor = false;
   const localContribution = (beat: Beat) => {
@@ -493,6 +494,7 @@ export function decodeTaggedSceneReply(
         },
         // Keep the original citation position without creating a line or a witness.
         () => positions.push("ignored-witness-" + (positions.length + 1)),
+        (omission) => (omittedProsePart ??= omission),
       )
     : undefined;
   const lines = writer
@@ -510,7 +512,7 @@ export function decodeTaggedSceneReply(
       const next = writer.next();
       if (next.done === true) {
         if (typeof next.value === "string") return { value: null, issue: next.value };
-        if (!next.value) return { value: null, issue: "structured_reply" };
+        if (!next.value) return { value: null, issue: omittedProsePart ?? "structured_reply" };
         break;
       }
       lines.push(...next.value);
@@ -2044,7 +2046,10 @@ export function decodeTaggedSceneReply(
   const recoverAsides = !readset.orderedSceneBeats && available > 0 && !commands.length && !visit;
   const hasUnnumbered = Boolean(preface.length || unnumberedNarration.size);
   if (!hasUnnumbered && !recoverAsides && !mixed.size && !simpleAsides.size)
-    return { value: { ...raw, segments: playable } };
+    return {
+      value: { ...raw, segments: playable },
+      ...(omittedProsePart ? { repaired: true as const, issue: omittedProsePart } : {}),
+    };
   const cited = new Set<unknown>();
   const required = new Set<unknown>(requiredDecisionBeats);
   const nativeCommands = raw.commands as Record<string, unknown>[];
@@ -2169,5 +2174,9 @@ export function decodeTaggedSceneReply(
       },
     );
   }
-  return { value: { ...raw, segments: recovered }, ...(recovered.length > playable.length ? { repaired: true } : {}) };
+  return {
+    value: { ...raw, segments: recovered },
+    ...(omittedProsePart || recovered.length > playable.length ? { repaired: true } : {}),
+    ...(omittedProsePart ? { issue: omittedProsePart } : {}),
+  };
 }

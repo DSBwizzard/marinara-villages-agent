@@ -590,10 +590,10 @@ try {
   await restart(baseline);
   await request("/rooms/end", { sessionId: sceneId, expectedSceneRevision: savedScene().sceneRevision });
   await setSpontaneousEvents(true);
+  const beforeEmpty = completions;
   const green = (await request("/rooms", { venueId: "old-greens", zoneId: "exterior" })).session;
   assert.equal(green.status, "active");
   assert.equal(green.visitEventOpening, undefined);
-  const beforeEmpty = completions;
   assert.equal((await request("/rooms/greet", { sessionId: green.id })).session.status, "active");
   const trail = (
     await request("/rooms/zone", {
@@ -615,7 +615,7 @@ try {
   assert(entrance.lines.some((line: { content: string }) => line.content === "You arrive at The Old Greens."));
   assert.equal(completions, beforeEmpty, "An empty Old Greens visit and Zone crossing use zero GM calls");
   answer = {
-    content: JSON.stringify({ scene: [{ kind: "visible", text: "Wind rustles the leaves." }] }),
+    content: "Wind rustles the leaves.",
     finishReason: "stop",
   };
   const sent = (
@@ -1087,7 +1087,7 @@ try {
   };
   const beforeComposed = completions;
   await request("/rooms/turn", composed);
-  assert.match(lastPrompt, /Visible results record what happened/);
+  assert.match(lastPrompt, /Write plain paragraphs/);
   assert.doesNotMatch(lastPrompt, /visible-action/);
   assert.equal(turnOf(composed.submissionId)?.acceptance.status, "applied");
   const composedEpisode = episodeOf(composed.submissionId)!;

@@ -65,11 +65,12 @@ export type VenueWritingSections = {
   conversation: VenueWritingBlock[];
   authoredInstructions: VenueWritingBlock[];
   metadata: VenueWritingBlock[];
+  frameAfterRecall?: boolean;
 };
 
 /** Stable rules and complete identities precede all changing Scene facts. */
 export function buildVenueSceneBlocks(sections: VenueWritingSections): VenueWritingBlock[] {
-  const headings: Record<keyof VenueWritingSections, string> = {
+  const headings: Record<Exclude<keyof VenueWritingSections, "frameAfterRecall">, string> = {
     direction: "Writing direction",
     identity: "Complete authored character identity",
     authoredInstructions: "Authored post-history direction",
@@ -81,7 +82,9 @@ export function buildVenueSceneBlocks(sections: VenueWritingSections): VenueWrit
     conversation: "Witnessed conversation and recalled memories",
     circumstances: "Current Scene circumstances",
   };
-  return (Object.keys(headings) as (keyof VenueWritingSections)[]).flatMap((section) => {
+  const order = Object.keys(headings) as (keyof typeof headings)[];
+  if (sections.frameAfterRecall) order.splice(order.indexOf("frame"), 2, "conversation", "frame");
+  return order.flatMap((section) => {
     const blocks = (sections[section] ?? []).filter((block) => block.text.trim());
     const breakpoint = section === "format";
     if (breakpoint && blocks.length) blocks[blocks.length - 1] = { ...blocks.at(-1)!, cacheBreakpoint: true };

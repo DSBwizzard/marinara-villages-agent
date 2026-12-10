@@ -43,7 +43,7 @@ export function coerceResponseDiagnostics(value: unknown): ResponseDiagnostics |
   const raw = asRecord(value);
   if (!["complete", "salvaged", "invalid"].includes(String(raw.parseStatus))) return undefined;
   const jsonIssue = raw.parseStatus === "invalid" ? readSceneJsonIssue(raw.jsonIssue) : undefined;
-  const replyIssue = raw.parseStatus === "invalid" ? readSceneReplyIssue(raw.replyIssue) : undefined;
+  const replyIssue = raw.parseStatus !== "complete" ? readSceneReplyIssue(raw.replyIssue) : undefined;
   return {
     model: asTrimmedString(raw.model).slice(0, 160),
     connectionId: asTrimmedString(raw.connectionId).slice(0, 160),

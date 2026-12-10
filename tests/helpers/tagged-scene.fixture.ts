@@ -19,7 +19,8 @@ export function fixtureCrossing(prompt: string, actor: string, to: string | null
 
 /** Translate the older fixture notation into the current reply format. Deliberately malformed fixtures stay raw. */
 export function flatFixtureReply(messages: { content: string }[], content: string) {
-  if (!messages.some((row) => row.content.includes('{"scene":['))) return content;
+  if (!messages.some((row) => row.content.includes('{"scene":[') || row.content.includes("Write plain paragraphs.")))
+    return content;
   const raw = parseSceneObject(content) as Record<string, any> | null;
   if (!raw || !Array.isArray(raw.beats) || Object.keys(raw).some((key) => !["beats", "memories"].includes(key)))
     return content;
@@ -74,7 +75,12 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
   const flat = flatFixtureReply(messages, content);
   if (flat !== content) return flat;
   const reminder = messages.at(-1)?.content ?? "";
-  const writer = messages.some((row) => row.content.includes('{"beats":[') || row.content.includes('{"scene":['));
+  const writer = messages.some(
+    (row) =>
+      row.content.includes('{"beats":[') ||
+      row.content.includes('{"scene":[') ||
+      row.content.includes("Write plain paragraphs."),
+  );
   const typedSpeech = reminder.includes('{"words":"<audible words>"}');
   if (!writer && !typedSpeech && !reminder.includes("Put each lasting change on its own tag line.")) return content;
   const entrance = reminder.includes("Narration [scene]:");

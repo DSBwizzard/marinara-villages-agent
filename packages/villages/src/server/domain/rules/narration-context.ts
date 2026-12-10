@@ -489,7 +489,13 @@ export function narrationContinuityContext(
         dialogueOnlyHistory && (transcript || compactOlderRecall),
       );
     const text = JSON.stringify({
-      interaction: transcript ? compact.exchange : { ...compact.exchange, at: interaction.at },
+      interaction: transcript
+        ? compact.exchange
+        : {
+            ...compact.exchange,
+            at: interaction.at,
+            ...("pastDialogue" in compact.exchange && { witnesses: compact.audience }),
+          },
       ...(transcript ? {} : { earlierRecall: true }),
     });
     return {
@@ -505,7 +511,7 @@ export function narrationContinuityContext(
         ...(transcript
           ? {
               transcript: true,
-              transcriptAt: interaction.at,
+              transcriptAt: dialogueOnlyHistory ? interaction.at.replace(/:\d{2}\.\d{3}Z$/u, "Z") : interaction.at,
               transcriptAudience: compact.audience,
               transcriptOrdinal: history.ordinal?.get(view.id),
             }
@@ -754,8 +760,27 @@ export function narrationContinuityContext(
           part.episodeIds.push(...view.version.sources.map((source) => source.episodeId));
           if (!informal && !appointment && row.current && holder.id !== "player" && continuityGuidesHolder(view))
             part.offered.push({ holder, ids: [row.id] });
+          const [statement] = view.version.sources;
+          const heardFrom =
+            dialogueOnlyHistory &&
+            row.class === "perspective" &&
+            row.owner === row.for &&
+            !view.repaired &&
+            (view.version.relationshipScore !== undefined || view.version.romanticInterest !== undefined) &&
+            view.version.sources.length === 1 &&
+            statement?.kind === "speech" &&
+            statement.actorId !== row.for &&
+            statement.actorId &&
+            statement.excerpt === row.text &&
+            statement.perceptions.some(
+              (perception) =>
+                perception.actorId === row.for && perception.channel === "words" && perception.text === row.text,
+            )
+              ? statement.actorId
+              : undefined;
           return {
             ...row,
+            ...(heardFrom && { heardWords: { from: heardFrom, text: row.text }, text: undefined }),
             ...(appointment ? { offer: undefined, agenda: undefined, appointment } : {}),
             id: ref,
             ...(row.parent ? { parent: actorRefs.get(JSON.stringify([row.for, row.parent])) ?? row.parent } : {}),
@@ -907,24 +932,55 @@ export function narrationContinuityContext(
           !Object.values(part.sources).every((source) => words.has(JSON.stringify([source.actorId, source.excerpt])))),
     );
     const earlierIds = new Set(transcriptIds);
+    const rankedIds = new Set(history.recallCandidates?.map((view) => view.id));
     let fullRankedExchange = false;
     const tryOlder = (candidates = recallCandidates, limit = recallBudget, priority = 0) => {
-      for (const view of candidates) {
-        if (earlierIds.has(view.id)) continue;
-        const part = historyPart(view, false, compactOlderRecall && priority === 0);
-        if (!takeRecall(part, limit)) continue;
+      let fallback: Part | undefined;
+      const retain = (part: Part, episodeId: string) => {
+        if (!takeRecall(part, limit)) return false;
         if (priority) part.block.pruningPriority = priority;
         sceneParts.push(part);
-        earlierIds.add(view.id);
-        if (history.recallCandidates?.includes(view)) fullRankedExchange = true;
+        earlierIds.add(episodeId);
+        if (rankedIds.has(episodeId)) fullRankedExchange = true;
         return true;
+      };
+      for (const view of candidates) {
+        if (earlierIds.has(view.id)) continue;
+        if (fallback && !rankedIds.has(view.id)) return retain(fallback, fallback.episodeIds[0]);
+        const episode = episodesById.get(view.id)!;
+        const ordinaryExcerpt =
+          dialogueOnlyHistory && priority === 0 && !bookedEpisodes.has(view.id) && !view.letters?.length;
+        const excerpt = ordinaryExcerpt ? witnessedMoment(episode, view, writerIds, undefined, recall) : view;
+        if (!excerpt) continue;
+        let part = historyPart(excerpt, false, compactOlderRecall && priority === 0);
+        if (
+          ordinaryExcerpt &&
+          excerpt.segments.length &&
+          (excerpt.groundedInput.length || excerpt.segments.length > 1) &&
+          recallTokens + estimatedTextTokens(part.block.text) > limit
+        ) {
+          part = historyPart(
+            { ...excerpt, groundedInput: [], segments: excerpt.segments.slice(0, 1) },
+            false,
+            compactOlderRecall,
+          );
+        }
+        if (
+          ordinaryExcerpt &&
+          rankedIds.has(view.id) &&
+          recallTokens + estimatedTextTokens(historyPart(view, false, compactOlderRecall).block.text) > limit
+        ) {
+          // Give a complete, shorter topical exchange a chance before using a fragment of a much longer one.
+          if (!fallback && recallTokens + estimatedTextTokens(part.block.text) <= limit) fallback = part;
+          continue;
+        }
+        if (retain(part, view.id)) return true;
       }
-      return false;
+      return fallback ? retain(fallback, fallback.episodeIds[0]) : false;
     };
     const bookedAdded = bookedRecall.length > 0 && tryOlder(bookedRecall, recallBudget, 2);
     if (!opening || !scene.visitEvent) {
       const encounterLimit = Math.min(recallBudget, recallTokens + Math.floor(recallBudget / 2));
-      const rankedIds = new Set(history.recallCandidates?.map((view) => view.id));
       for (const view of history.encounterRecall ?? []) {
         // Give a topical match from this exchange its first chance before spending its one evidence block.
         if (!rankedIds.has(view.id)) tryOlder([view], encounterLimit, 1);
@@ -941,7 +997,12 @@ export function narrationContinuityContext(
     if (!opening && !factsAdded && !earlyRecall) tryOlder();
     // A highly relevant exchange can exceed the entire recall allowance. Keep one complete,
     // jointly witnessed unit when no ranked exchange fitted. Never cut a citable source in half.
-    if ((!opening || !scene.visitEvent) && history.recallCandidates?.length && !fullRankedExchange) {
+    if (
+      !dialogueOnlyHistory &&
+      (!opening || !scene.visitEvent) &&
+      history.recallCandidates?.length &&
+      !fullRankedExchange
+    ) {
       for (const view of history.recallCandidates) {
         if (earlierIds.has(view.id)) continue;
         const episode = episodesById.get(view.id)!;
