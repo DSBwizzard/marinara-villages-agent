@@ -258,6 +258,11 @@ export function anonymousSceneErrorReport(items: SceneErrorReportItem[]) {
       else if ((diagnostic && item.held) || (published && item.publishedWarning === "detail"))
         lines.push("Phase: reply validation");
       if (diagnostic) {
+        const routes = diagnostic.residentCrossings;
+        if (routes)
+          lines.push(
+            `Resident routes: ${routes.offered} offered, ${routes.selected} selected, ${routes.committed ?? "unknown"} committed`,
+          );
         if (diagnostic.replyIssue)
           lines.push("Reply parser: " + sceneReplyIssues[diagnostic.replyIssue] + " (" + diagnostic.replyIssue + ")");
         if (diagnostic.jsonIssue)

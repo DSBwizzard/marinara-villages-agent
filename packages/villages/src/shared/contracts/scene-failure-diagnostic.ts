@@ -156,6 +156,7 @@ export type SceneFailureDiagnostic = {
   responseLength?: number;
   requestedOutputTokens?: number;
   modelAttempts?: number;
+  residentCrossings?: ReturnType<typeof readResidentCrossingCounts>;
 };
 
 export type PublishedSceneTurnReport = {
@@ -164,6 +165,24 @@ export type PublishedSceneTurnReport = {
   lines: number;
   diagnostic?: SceneFailureDiagnostic;
 };
+
+export function readResidentCrossingCounts(value: unknown) {
+  if (!value || typeof value !== "object") return;
+  const row = value as { offered?: unknown; selected?: unknown; committed?: unknown };
+  const count = (number: unknown) =>
+    typeof number === "number" && Number.isSafeInteger(number) && number >= 0 && number <= 256 ? number : undefined;
+  const offered = count(row.offered),
+    selected = count(row.selected),
+    committed = count(row.committed);
+  if (
+    offered === undefined ||
+    selected === undefined ||
+    selected > offered ||
+    (committed !== undefined && committed > selected)
+  )
+    return;
+  return { offered, selected, ...(committed !== undefined && { committed }) };
+}
 
 export type SceneFailureMetadata = {
   failureCause?: string;
@@ -199,6 +218,7 @@ export function sceneFailureDiagnostic(value: unknown): SceneFailureDiagnostic |
     });
     if (checks.length === 3) break;
   }
+  const residentCrossings = readResidentCrossingCounts(row.residentCrossings);
   return {
     rejected,
     checks,
@@ -211,5 +231,6 @@ export function sceneFailureDiagnostic(value: unknown): SceneFailureDiagnostic |
     responseLength: count(row.responseLength),
     requestedOutputTokens: count(row.requestedOutputTokens),
     modelAttempts: count(row.modelAttempts),
+    ...(residentCrossings && { residentCrossings }),
   };
 }

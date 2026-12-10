@@ -171,8 +171,10 @@ export function acceptNarrationContinuity(
   submissionId: string,
   acceptedAt: string,
   authority = state,
+  raw = publication.raw,
+  omittedCrossings: { id: string; reason: string }[] = [],
 ) {
-  const { readset, native, raw } = publication;
+  const { readset, native } = publication;
   const digest = memoryHash([publication.responseDigest, publication.raw, readset]);
   // A lost acknowledgement must not rebase a committed request onto changed heads or incarnations.
   const prior = acceptedNarrationEpisode(state, publication, submissionId);
@@ -1632,10 +1634,9 @@ export function acceptNarrationContinuity(
     ...(readset.admission.room ? { room: readset.admission.room } : {}),
   };
   const warnings = expressionRejected ? [{ id: "!sprite-expression", reason: SCENE_EXPRESSION_REJECTION }] : [];
-  const rejected = [...new Map([...selection.rejected, ...warnings].map((row) => [row.id, row])).values()].slice(
-    0,
-    MAX_SCENE_REJECTIONS,
-  );
+  const rejected = [
+    ...new Map([...selection.rejected, ...omittedCrossings, ...warnings].map((row) => [row.id, row])).values(),
+  ].slice(0, MAX_SCENE_REJECTIONS);
   if (rejected.length) episode.rejectedEffects = rejected;
   const episodes = appendEpisode(state.episodes, episode, state.seed);
   assertContinuityRetention(continuity, episodes);

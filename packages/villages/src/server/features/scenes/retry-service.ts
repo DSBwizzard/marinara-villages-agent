@@ -316,6 +316,13 @@ export function createSceneRetry(ports: RetryPorts) {
                 entry.recordEvents = notices;
                 entry.acceptance = { status: "applied", rejected: accepted!.rejected };
                 entry.responseDiagnostics = publication.responseDiagnostics;
+                if (entry.responseDiagnostics?.residentCrossings)
+                  entry.responseDiagnostics.residentCrossings = {
+                    ...entry.responseDiagnostics.residentCrossings,
+                    committed: episode.commandReceipts.filter(
+                      ({ movement, departure }) => movement?.actorId !== "player" && (movement || departure),
+                    ).length,
+                  };
                 entry.requestMetrics = ports.venueRequestMetrics();
                 entry.timing = operation.timing;
                 entry.changeSequence = saved.changeSequence = (saved.changeSequence ?? 0) + 1;

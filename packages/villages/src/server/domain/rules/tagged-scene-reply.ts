@@ -164,6 +164,7 @@ export function sceneSpeakerDirectory(
   scene: NarrationReadset["source"]["scene"],
   names: NarrationReadset["npcSpeakerNames"],
   candidates: readonly Pick<NarrationReadset["npcCandidates"][number], "npc">[],
+  labels: NarrationReadset["npcSpeakerLabels"] = {},
   aliasKey: (s: string) => string = npcNameKey,
   requireUniqueIdentity = true,
 ) {
@@ -175,6 +176,7 @@ export function sceneSpeakerDirectory(
     ...scene.participants.map((p) => [p.characterId, p.name]),
     ...(scene.sceneAttendance?.occupants ?? []).map((p) => [p.characterId, p.name]),
     ...Object.entries(names ?? {}),
+    ...Object.entries(labels),
     ...candidates.flatMap(({ npc }) => [
       [npc.id, npc.name],
       [npc.id, npc.label],
@@ -202,6 +204,8 @@ export function sceneSpeakerDirectory(
   for (const { characterId, name } of scene.participants) {
     if (!speakers.has(characterId)) continue;
     addAlias(name, characterId);
+    const publicLabel = labels[characterId];
+    if (publicLabel) addAlias(publicLabel, characterId);
     const npcName = names?.[characterId];
     if (npcName) addAlias(npcName, characterId, npcName);
   }
@@ -219,6 +223,7 @@ export function sceneSpeakerDirectory(
       !/^[\p{L}][\p{L}\p{M}'’ -]*$/u.test(display) ||
       controlPrefix.test(display) ||
       namedActionPrefix.test(display) ||
+      (labels[id] === display && /^(?:move|memories|impression|speaker)(?: |$)/iu.test(display)) ||
       /^(?:beat|proposals?|return|enter|remember|narration|player)(?: |$)/iu.test(display)
     )
       return id;
@@ -293,6 +298,7 @@ export function decodeTaggedSceneReply(
       scene,
       readset.npcSpeakerNames,
       readset.npcCandidates,
+      readset.npcSpeakerLabels,
       aliasKey,
       readset.normalizedSceneHeaders === 2,
     );
@@ -494,7 +500,9 @@ export function decodeTaggedSceneReply(
         },
         // Keep the original citation position without creating a line or a witness.
         () => positions.push("ignored-witness-" + (positions.length + 1)),
-        (omission) => (omittedProsePart ??= omission),
+        (omission) => {
+          if (omission === "invalid_action_option" || !omittedProsePart) omittedProsePart = omission;
+        },
       )
     : undefined;
   const lines = writer
@@ -1942,6 +1950,7 @@ export function decodeTaggedSceneReply(
   const readSurroundings = (prose: string) =>
     plainNarration(prose, readset.relaxedNarrationProse ? "relaxed" : "strict", markedNarrationHeader);
   if (!playable.length) {
+    if (readset.finalResidentCrossings && omittedProsePart) return { value: null, issue: omittedProsePart };
     if (requireEntranceViewpoint || (readset.groundedEntrance && !readset.witnessedSceneNarration))
       return { value: null, issue: issue ?? "no_playable_lines" };
     const plain = readSurroundings(

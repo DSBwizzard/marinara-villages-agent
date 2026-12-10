@@ -2,13 +2,29 @@ import type { NarrationReadset } from "../models/narration-model.js";
 import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS, isSceneDecisionKeep } from "./narration-contract.js";
 import { flatSceneBeats } from "./flat-scene-reply.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
-import { readOrdinaryScene } from "./ordinary-scene-reply.js";
+import { readOrdinaryScene, sceneDoorwayActors } from "./ordinary-scene-reply.js";
 import type { SceneReplyIssue } from "../../../shared/contracts/scene-failure-diagnostic.js";
 import { publicWorkRoute } from "../../../shared/helpers/venue-work.js";
 import { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
 import { modelJsonWithinBounds, readModelJsonObject } from "./json-reply.js";
 
 type Fields = Record<string, unknown>;
+
+function residentCrossingText(
+  readset: NarrationReadset,
+  route: NonNullable<NarrationReadset["sceneCrossings"]>[number],
+) {
+  const known = !route.actorId.startsWith("npc:") || readset.metNpcIds?.includes(route.actorId);
+  const name = known
+    ? readset.source.scene.participants.find((person) => person.characterId === route.actorId)?.name
+    : undefined;
+  if (route.from !== readset.source.scene.zoneId && route.to === null) return "The doorway falls quiet.";
+  const destination = readset.source.venue.zones?.find((zone) => zone.id === route.to)?.name;
+  return (
+    (name ?? "Someone") +
+    (route.to === null ? " leaves." : destination ? " steps into " + destination + "." : " steps away.")
+  );
+}
 const object = (value: unknown): value is Fields => !!value && typeof value === "object" && !Array.isArray(value);
 const only = (value: Fields, keys: string[]) => Object.keys(value).every((key) => keys.includes(key));
 const identifier = (value: unknown): value is string =>
@@ -189,27 +205,11 @@ export function* sceneWriterParts(
   omit: (issue: SceneReplyIssue) => void,
 ): Generator<string[], boolean | SceneReplyIssue> {
   const flatReply = readset.writerBeats === 5;
+  const splitView = !!readset.finalResidentCrossings && sceneDoorwayActors(readset).size > 0;
   const ordered = flatReply || readset.writerBeats === 4;
   const ordinaryProse = readset.proseSceneReply && !content.trimStart().startsWith("{");
   const reply: Fields | null = ordinaryProse
-    ? readOrdinaryScene(
-        content,
-        readset,
-        identify,
-        (route) => {
-          const known = !route.actorId.startsWith("npc:") || readset.metNpcIds?.includes(route.actorId);
-          const name = known
-            ? readset.source.scene.participants.find((person) => person.characterId === route.actorId)?.name
-            : undefined;
-          if (route.from !== readset.source.scene.zoneId && route.to === null) return "The doorway falls quiet.";
-          const destination = readset.source.venue.zones?.find((zone) => zone.id === route.to)?.name;
-          return (
-            (name ?? "Someone") +
-            (route.to === null ? " leaves." : destination ? " steps into " + destination + "." : " steps away.")
-          );
-        },
-        omit,
-      )
+    ? readOrdinaryScene(content, readset, identify, (route) => residentCrossingText(readset, route), omit)
     : ordered
       ? modelJsonWithinBounds(content)
         ? (parseSceneObject(content) ?? (readset.readableOrdinaryReply ? readOrdinaryFrames(content) : null))
@@ -222,6 +222,34 @@ export function* sceneWriterParts(
       ? reply.beats
       : null;
   if (!wireBeats?.length) return false;
+  // Older structured forms can still express a final route. Give them the same audience and authority.
+  if (readset.finalResidentCrossings && !ordinaryProse) {
+    const lastProse = wireBeats.findLastIndex((beat) => !object(beat) || !Object.hasOwn(beat, "cross"));
+    const routes = new Map<number, NonNullable<NarrationReadset["sceneCrossings"]>[number]>();
+    const offset = readset.sceneSpeechActions?.length ?? 0;
+    for (const [index, beat] of wireBeats.entries()) {
+      if (!object(beat) || !Number.isSafeInteger(beat.cross)) continue;
+      const route = readset.sceneCrossings?.[Number(beat.cross) - offset - 1];
+      if (route && !route.after) routes.set(index, route);
+    }
+    for (let index = wireBeats.length - 1; index >= 0; index--) {
+      const beat = wireBeats[index];
+      if (!object(beat) || !Object.hasOwn(beat, "cross")) continue;
+      const route = routes.get(index);
+      if (
+        index > lastProse &&
+        route &&
+        Array.isArray(beat.parts) &&
+        beat.parts.length === 1 &&
+        [...routes.values()].filter((entry) => entry.actorId === route.actorId).length === 1
+      )
+        beat.parts = [{ visible: residentCrossingText(readset, route) }];
+      else {
+        wireBeats[index] = { ignoredWitnessEcho: true, parts: [] };
+        omit("invalid_action_option");
+      }
+    }
+  }
   const memoryEntries =
     ordinaryProse && readset.personalSceneNotes === "protected"
       ? undefined
@@ -446,8 +474,9 @@ export function* sceneWriterParts(
       }
       if (!object(part)) return false;
       if (crossing && (who !== crossing.actorId || positionAtBeat(who) !== crossing.from)) {
-        if (!ordinaryProse) return false;
+        if (!ordinaryProse && !readset.finalResidentCrossings) return false;
         omit("invalid_action_option");
+        if (readset.finalResidentCrossings) continue;
         return count > 1;
       }
       const authoredPart = part;
@@ -456,18 +485,25 @@ export function* sceneWriterParts(
       );
       if (channels.length !== 1) return false;
       const channel = channels[0]!;
+      if (splitView && channel === "visible" && !crossing && !who && !authoredPart.actors) {
+        omit("missing_entrance_viewpoint");
+        skipWitnessEcho();
+        continue;
+      }
       if (ordinaryProse && who && !crossing && !positionAtBeat(who)) {
         omit("unknown_speaker");
         return count > 1;
       }
       if (
-        ordinaryProse &&
+        (ordinaryProse || splitView) &&
         who &&
         !crossing &&
         channel === "visible" &&
         positionAtBeat(who) !== positionAtBeat("player")
       ) {
+        if (part.choice !== undefined) return "invalid_dialogue_tag";
         // Unseen gestures cannot become player playback or evidence. Keep later audible speech.
+        if (readset.finalResidentCrossings) omit("missing_entrance_viewpoint");
         skipWitnessEcho();
         continue;
       }
@@ -479,6 +515,10 @@ export function* sceneWriterParts(
           positionAtBeat(who) !== positionAtBeat(String(part.whisper)))
       ) {
         omit("invalid_dialogue_tag");
+        if (readset.finalResidentCrossings) {
+          skipWitnessEcho();
+          continue;
+        }
         return count > 1;
       }
       if (

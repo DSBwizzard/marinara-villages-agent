@@ -256,6 +256,10 @@ export function createSceneProgress({
           }
           entry.replyLineIds = episode.segments.map((line) => line.id);
           entry.episodeId = episode.id;
+          if (entry.responseDiagnostics?.residentCrossings)
+            entry.responseDiagnostics.residentCrossings.committed = episode.commandReceipts.filter(
+              ({ movement, departure }) => movement?.actorId !== "player" && (movement || departure),
+            ).length;
           if (notices.length) entry.recordEvents = notices;
           else delete entry.recordEvents;
           entry.acceptance = { status: "applied", rejected: accepted.rejected };

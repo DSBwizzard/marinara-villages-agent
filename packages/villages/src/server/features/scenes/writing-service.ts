@@ -30,6 +30,7 @@ import {
   VillagesRequestError,
 } from "../../domain/rules/errors.js";
 import { connectionFailureKind } from "../../domain/rules/connection-failure.js";
+import { asRecord } from "../../domain/rules/coerce.js";
 import { inspectedLoreUse, villageLoreContext } from "../../domain/rules/lore-context.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
 import { ordinarySceneDirection, SCENE_RELATIONSHIP_KEEP } from "../../domain/rules/narration-contract.js";
@@ -672,10 +673,21 @@ export function createSceneWriting({
               mapId: venue.presentation.mapId,
               query: `${venue.name}\n${writerInput}`,
             }).filter((person) => !selectedIds.includes(person.id));
-      const directory = sceneSpeakerDirectory(scene, npcSpeakerNames, context.npcCandidates);
+      const npcSpeakerLabels: NonNullable<NarrationReadset["npcSpeakerLabels"]> = {};
+      for (const { characterId } of [...scene.participants, ...(scene.sceneAttendance?.occupants ?? [])]) {
+        if (context.metNpcIds.includes(characterId)) continue;
+        const npc = findNpc(village, characterId);
+        if (npc) npcSpeakerLabels[characterId] = unfamiliarNpcLabel(npc);
+      }
+      const directory = sceneSpeakerDirectory(
+        scene,
+        npcSpeakerNames,
+        context.npcCandidates,
+        proseOrdinary ? npcSpeakerLabels : undefined,
+      );
       for (const resident of location.residents) {
         const npc = findNpc(village, resident.characterId);
-        if (npc) resident.name = context.metNpcIds.includes(npc.id) ? npc.name : unfamiliarNpcLabel(npc);
+        if (npc) resident.name = npcSpeakerLabels[npc.id] ?? npc.name;
       }
       const speechHeader = (id: string) =>
         directory.preferred(id, location.residents.find((p) => p.characterId === id)?.name);
@@ -710,7 +722,11 @@ export function createSceneWriting({
         )
         .map((zone) => [companyZoneName(zone.id), zone.remainingPlaces]);
       const attendanceRules =
-        "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. Use positions at the time of each beat. A resident can bluff. Their words establish what they said.";
+        "Ordinary speech carries within a Zone and one connection away. Only people in the same Zone can see one another. " +
+        (proseOrdinary
+          ? "Use starting positions for dialogue and action. "
+          : "Use positions at the time of each beat. ") +
+        "A resident can bluff. Their words establish what they said.";
       const attendanceDirection =
         (!ordinary ? attendanceRules + " " : "") +
         (!speakers.length && tagged
@@ -827,10 +843,10 @@ export function createSceneWriting({
                 ? "New crossings and arrivals follow the player submission. Put a listed crossing choice on the visible entry where the actor crosses. Put later speech and action on later entries. Future plans stay conversational. Plan a time makes appointments."
                 : "",
           proseOrdinary
-            ? "Label a gesture that needs a performer with action and their actual ID in brackets. Use [impression]: for a private player impression. Speech is public by default. Use [to player] for explicitly directed speech."
+            ? "Label a gesture that needs a performer with action and their actual ID in brackets. Use [impression]: for a private player impression. Speech is public by default."
             : "",
           proseOrdinary
-            ? "For a listed resident route, put [move N] alone where the resident moves. The game renders it. Put later dialogue after the marker. Pick one endpoint per resident. Use leave Scene for full departure. Staying needs no marker."
+            ? "At a doorway, label visible actions with a local actor. Use [action player]: for the visible result of a submitted Do. Someone across the doorway contributes audible words only."
             : "",
           proseOrdinary
             ? 'When Optional private changes permits it, put lasting changes in one final [memories]: {"memories":[...]} line. Count paragraphs and labeled lines for segment references. Keep the visible reply unnumbered.'
@@ -1211,7 +1227,8 @@ export function createSceneWriting({
               crossings.length
                 ? proseOrdinary
                   ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
-                    JSON.stringify(crossingRows)
+                    JSON.stringify(crossingRows) +
+                    "\nPortray speech and action on the starting side. Leave crossing narration to the game. Use [move N] on its own line after all prose, once per moving resident. Put any [memories] last."
                   : ordinarySend
                     ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
                       JSON.stringify(crossingRows) +
@@ -1288,7 +1305,7 @@ export function createSceneWriting({
                 scene: [{ kind: "speech", who: focused.actorId, text: "<their answer>", choice: "agree" }],
               }),
             'Use exactly one choice on the resident’s answer: "agree" for agreement to these terms now, or "no agreement" for a refusal, question or hesitation. ' +
-              (moveWith ? "A visible gesture can answer in place of speech. " : "") +
+              (moveWith ? 'For a silent answer use kind:"visible" on the deciding entry. ' : "") +
               "Extra lines by this resident may omit choice. Use only the proposed terms. Keep the natural answer consistent with the decision.",
           ]),
           frame: blocksFor([
@@ -1492,7 +1509,11 @@ export function createSceneWriting({
           writerBeats: 5 as const,
           sceneReplyContract: true as const,
           ...(ordinarySend && ({ readableOrdinaryReply: true, ordinaryWitnessEchoRecovery: true } as const)),
-          ...(proseOrdinary && { proseSceneReply: true as const, prosePlayerName: player.name }),
+          ...(proseOrdinary && {
+            proseSceneReply: true as const,
+            finalResidentCrossings: true as const,
+            prosePlayerName: player.name,
+          }),
           ...(focused ? { focusedDecision: focused } : {}),
           ...(npcIntroduction && { localNpcBeats: true as const }),
           normalizedSceneHeaders: 2 as const,
@@ -1517,6 +1538,7 @@ export function createSceneWriting({
           ...(tagged
             ? {
                 npcSpeakerNames,
+                ...(proseOrdinary && Object.keys(npcSpeakerLabels).length ? { npcSpeakerLabels } : {}),
                 metNpcIds: context.metNpcIds,
                 compactSceneDecisions: true as const,
                 validateAppointmentAvailability: true as const,
@@ -1687,6 +1709,14 @@ export function createSceneWriting({
         raw,
         parsed,
       );
+      if (request.readset.finalResidentCrossings) {
+        diagnostics.residentCrossings = {
+          offered: request.readset.sceneCrossings?.length ?? 0,
+          selected: Array.isArray(raw?.commands)
+            ? raw.commands.filter((command) => ["move", "depart"].includes(String(asRecord(command).type))).length
+            : 0,
+        };
+      }
       if (raw && taggedReply?.repaired && taggedReply.issue) diagnostics.replyIssue = taggedReply.issue;
       if (!raw) {
         const failure = completionFailure(completion, "scene-response", diagnostics.requestedOutputTokens) ?? {

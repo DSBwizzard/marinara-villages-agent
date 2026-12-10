@@ -330,8 +330,8 @@ function response(id: SceneCostCase, messages: any[]) {
       return {
         segments: [
           dialogue("bryn", "I can hear you from here.", "before"),
+          dialogue("bryn", "I'll come closer so we can talk.", "before-crossing"),
           { ...narration("Bryn crosses from the Workshop into the Common room.", "cross"), requires: ["move"] },
-          dialogue("bryn", "Now we can talk here.", "after"),
         ],
         commands: [
           {
@@ -560,7 +560,9 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           assert(across.heardBy.includes("player") && across.viaDoorway);
           assert(accepted.body.includes(across.content));
           assert.equal(scene.accompanying!.find((row) => row.characterId === "bryn")!.zoneId, "common");
-          assert(scene.lines.find((line) => line.content === "Now we can talk here.")!.heardBy.includes("player"));
+          const intent = scene.lines.find((line) => line.content === "I'll come closer so we can talk.")!;
+          assert(intent.heardBy.includes("player") && intent.viaDoorway);
+          assert.equal(intent.zoneId, "workshop");
         }
         if (id === "long-history") {
           assert.equal(scene.submissions.length, 202, "the long history consists of accepted native turns");

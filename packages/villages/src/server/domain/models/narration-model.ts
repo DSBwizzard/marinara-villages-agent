@@ -69,6 +69,7 @@ export type NarrationReadset = {
   sceneReplyContract?: true;
   readableOrdinaryReply?: true;
   proseSceneReply?: true;
+  finalResidentCrossings?: true;
   prosePlayerName?: string;
   ordinaryWitnessEchoRecovery?: true;
   scopedSceneActions?: true;
@@ -88,6 +89,7 @@ export type NarrationReadset = {
   terminalSceneRepair?: true;
   metNpcIds?: string[];
   npcSpeakerNames?: Record<string, string>;
+  npcSpeakerLabels?: Record<string, string>;
   explicitNpcIntroduction?: true;
   npcFirstContact?: true | 2 | "approach";
   relaxedNarrationProse?: true;

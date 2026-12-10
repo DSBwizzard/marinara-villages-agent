@@ -1,6 +1,6 @@
 import { fixtureBeats } from "./helpers/scene-beats.fixture.mjs";
 // Test cases: scene-playthrough/sfw, scene-playthrough/nsfw, scene-playthrough/rejected-draft, scene-playthrough/untyped-speech, scene-playthrough/actor-beat, scene-playthrough/ordinary-opening
-import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
+import { fixtureCrossing, sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { continuityRelationships } from "../packages/villages/src/server/domain/rules/continuity-library.js";
@@ -709,17 +709,8 @@ for (const rating of ["sfw", "nsfw"] as const)
         );
         return reply("Strong ginger tea.");
       });
-      await send("leave-cast", "I tell Mara to get out of my sight.", () => ({
-        segments: [{ ...narration("Mara steps out through the open door."), requires: ["departure"] }],
-        commands: [
-          {
-            id: "departure",
-            type: "depart",
-            who: "mara",
-            at: "beat",
-            source: [{ segment: "beat", perceive: { kind: "seen", by: ["player"] } }],
-          },
-        ],
+      await send("leave-cast", "I tell Mara to get out of my sight.", (messages) => ({
+        content: "[move " + fixtureCrossing(messages.at(-1)!.content, "mara", null) + "]",
       }));
       assert(!host.scene().activeIds.includes("mara"), "Mara left the Scene only after the admitted crossing");
       await failAndSend(

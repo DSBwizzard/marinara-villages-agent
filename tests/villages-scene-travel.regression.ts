@@ -1,5 +1,5 @@
 import { fixtureBeats } from "./helpers/scene-beats.fixture.mjs";
-// Test cases: scene-travel/prepared-place, scene-travel/unprepared-place, scene-travel/invitation, scene-travel/revoked, scene-travel/restore, scene-travel/prose-only, scene-travel/group-visit, scene-travel/overheard, scene-travel/boundary, scene-travel/open-park-boundary, scene-travel/trespass, scene-travel/crossing-rejected, scene-travel/departure-rejected, scene-travel/resident-crossing, scene-travel/resident-departure, scene-travel/follow-after-move, scene-travel/local-permission, scene-travel/doorway-after-hours, scene-travel/mixed-speech-actions, scene-travel/declined-room, scene-travel/permission-across-doorway, scene-travel/adjacent-arrival, scene-travel/flat-doorway-witness, scene-travel/reading-steps, scene-travel/multiple-invitations, scene-travel/move-with, scene-travel/focused-access-and-disclosure
+// Test cases: scene-travel/prepared-place, scene-travel/unprepared-place, scene-travel/invitation, scene-travel/revoked, scene-travel/restore, scene-travel/prose-only, scene-travel/group-visit, scene-travel/overheard, scene-travel/boundary, scene-travel/open-park-boundary, scene-travel/trespass, scene-travel/crossing-rejected, scene-travel/departure-rejected, scene-travel/resident-crossing, scene-travel/resident-departure, scene-travel/follow-after-move, scene-travel/local-permission, scene-travel/doorway-after-hours, scene-travel/mixed-speech-actions, scene-travel/declined-room, scene-travel/permission-across-doorway, scene-travel/adjacent-arrival, scene-travel/flat-doorway-witness, scene-travel/reading-steps, scene-travel/multiple-invitations, scene-travel/final-crossing-recovery, scene-travel/move-with, scene-travel/focused-access-and-disclosure
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { sceneChatDraft, fixtureCrossing, crossingRows } from "./helpers/tagged-scene.fixture.js";
 import { scenePromptPacket } from "./fixtures/villages-scene-writing.fixture.js";
@@ -259,10 +259,11 @@ for (const scenario of [
               ]
             : calls === 2
               ? [
-                  { kind: "crossing", who: "ella", to: "kitchen", text: "Ella comes into the Kitchen after you." },
                   { kind: "dialogue", speakerId: "ella", text: ellaArrivalLine },
+                  { kind: "crossing", who: "ella", to: "kitchen", text: "Ella comes into the Kitchen after you." },
                 ]
-              : [{ kind: "narration", text: "Ella takes the plate." }];
+              : [{ kind: "visible", who: "ella", text: "Ella takes the plate." }];
+        if (calls === 3) return { content: JSON.stringify({ scene: segments }), finishReason: "stop" };
         return {
           content: JSON.stringify({ segments }),
           finishReason: "stop",
@@ -292,7 +293,13 @@ for (const scenario of [
                 { kind: "dialogue", speakerId: "ella", text: ellaFarewell },
                 { kind: "narration", text: crossing.approach },
               ]
-            : [{ kind: "narration", text: afterMove ? crossing.arrival : crossing.approach }];
+            : [
+                {
+                  kind: "narration",
+                  ...(afterMove && { actors: ["player"] }),
+                  text: afterMove ? crossing.arrival : crossing.approach,
+                },
+              ];
         return {
           content: JSON.stringify({ segments }),
           finishReason: "stop",
@@ -310,13 +317,13 @@ for (const scenario of [
               ...(residentCrossing
                 ? [{ kind: "dialogue", speakerId: "ella", text: "Bring us something good.", presentation: "aside" }]
                 : []),
-              residentCrossing
-                ? { kind: "crossing", who: "mara", to: "exterior", text: "Gidget slips out through the door." }
-                : { kind: "departure", who: "mara", text: "Gidget waves and heads home." },
               ...(residentCrossing
                 ? [{ kind: "dialogue", speakerId: "mara", text: "There is a breeze outside." }]
                 : []),
               { kind: "dialogue", speakerId: "ella", text: "We can stay here a while." },
+              residentCrossing
+                ? { kind: "crossing", who: "mara", to: "exterior", text: "Gidget slips out through the door." }
+                : { kind: "departure", who: "mara", text: "Gidget waves and heads home." },
             ],
             ...(residentCrossing
               ? {
@@ -520,7 +527,7 @@ for (const scenario of [
         const arrived = afterMove.json().session;
         assert.deepEqual(arrived.activeIds, ["ella"]);
         const kitchenSpeech = host.scene().lines.find((line) => line.content === ellaArrivalLine);
-        assert.equal(kitchenSpeech?.zoneId, "kitchen");
+        assert.equal(kitchenSpeech?.zoneId, "common");
         assert.deepEqual(kitchenSpeech.heardBy.toSorted(), ["ella", "mara", "player"]);
         assert.equal(calls, 2);
         const current = (await getActive()).json().session;
@@ -548,7 +555,7 @@ for (const scenario of [
           assert.equal(aside?.presentation, "aside");
           assert.equal(aside.asideFor, saved.lines.find((line) => line.content === "I'll go check on something.")?.id);
           assert.deepEqual(aside.heardBy.toSorted(), ["ella", "mara", "player"]);
-          assert.equal(saved.submissions.at(-1)?.acceptance.rejected.length, 1);
+          assert(!world.continuity.versions.some(({ text }) => text === "Gidget is pleased the player asked."));
           assert(outcome.body.includes("There is a breeze outside."));
           assert(saved.lines.find((line) => line.content === "There is a breeze outside.")?.heardBy.includes("player"));
           const move = await host.app.inject({
@@ -1282,9 +1289,8 @@ await runCase("scene-travel/permission-across-doorway", async () => {
     const answer = ep.segments.find((line) => line.content.includes("my aunt"));
     assert(answer?.heardBy.includes("player"));
     assert(answer.viaDoorway);
-    const ambient = ep.segments.find((line) => line.content.includes("scratchy voice"))!;
     const action = ep.segments.find((line) => line.content.includes("fold the note"))!;
-    assert(ambient.heardBy.includes("player") && !ambient.performedBy);
+    assert(!ep.segments.some((line) => line.content.includes("scratchy voice")));
     assert.equal(action.performedBy, "player");
     const committed = await world();
     for (const id of ["player", "mara"]) {
@@ -1295,7 +1301,7 @@ await runCase("scene-travel/permission-across-doorway", async () => {
         recalled.some((part) => part.text === action.content),
         id === "player",
       );
-      if (id === "mara") assert(!recalled.some((part) => part.text === ambient.content));
+      assert(!recalled.some((part) => part.text.includes("scratchy voice")));
     }
     assert(!ep.segments.some((line) => line.content.includes("shoulder")));
     assert.equal(calls, 3);
@@ -1379,7 +1385,11 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       assert(!reminder.includes('choice:"enter N"'));
       if (!localListeners.length) assert(reminder.includes("Initial listeners: " + JSON.stringify(["mara"])));
       const selected = fixtureCrossing(reminder, "mara", "back-room");
-      assert(messages.some(({ content }) => content.includes("put [move N] alone where the resident moves")));
+      assert(
+        messages.some(({ content }) =>
+          /Leave crossing narration to the game\. Use \[move N\] on its own line after all prose/u.test(content),
+        ),
+      );
       const crossing = { visible: arrival, cross: selected };
       if (scenario === "declined") {
         return { content: writer(mara({ words: "I’ll keep the envelope here for you." })), finishReason: "stop" };
@@ -1389,9 +1399,10 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         return {
           content: JSON.stringify({
             beats: [
-              { cross: selected, parts: [{ visible: arrival }, { words: "For your eyes only.", whisper: "player" }] },
+              { who: "leo", parts: [{ words: "For your eyes only.", whisper: "player" }] },
+              { who: "leo", parts: [{ visible: handoff }] },
+              { cross: selected, parts: [{ visible: arrival }] },
               { cross: outward, parts: [{ visible: "Leo steps through to the other side." }] },
-              { who: "mara", parts: [{ visible: handoff }] },
             ],
           }),
           finishReason: "stop",
@@ -1439,8 +1450,8 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         content: JSON.stringify({
           beats: fixtureBeats([
             ...(established ? [] : [{ who: "mara", words: "Give me a moment." }]),
-            crossing,
             { who: "mara", words: "Is the weather holding?" },
+            crossing,
           ]),
         }),
         finishReason: "stop",
@@ -1458,6 +1469,23 @@ await runCase("scene-travel/adjacent-arrival", async () => {
       const payload = { ...input, ...sceneResend(null, input, "step-inside") };
       const send = () => host.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload });
       const result = await send();
+      if (["unmarked-crossing", "ownerless-anchor", "unheard-anchor"].includes(scenario)) {
+        assert.equal(result.statusCode, 200, result.body);
+        assert(!host.scene().activeIds.includes("mara"));
+        assert(host.scene().lines.some((line) => line.content === "Give me a moment."));
+        assert(!result.body.includes("Between the two of us."));
+        if (scenario === "unheard-anchor") {
+          const whisper = host.scene().lines.find((line) => line.content === "Between the two of us.")!;
+          assert.deepEqual(whisper.heardBy.toSorted(), ["eve", "leo"]);
+        }
+        assert(
+          !host
+            .scene()
+            .lines.some((line) => line.content === arrival || line.content === "Mara steps into the room beside you."),
+        );
+        assert.equal(calls, 1);
+        continue;
+      }
       if (scenario === "declined" || scenario === "opposite") {
         assert.equal(result.statusCode, 200, result.body);
         assert.equal((await send()).statusCode, 200);
@@ -1482,8 +1510,8 @@ await runCase("scene-travel/adjacent-arrival", async () => {
             ],
           );
           assert(seen("player").some((row) => row.text === handoff));
-          assert(seen("mara").some((row) => row.channel === "sight" && row.text === handoff));
-          assert(!seen("leo").some((row) => row.text === handoff || row.text === "For your eyes only."));
+          assert(seen("leo").some((row) => row.channel === "sight" && row.text === handoff));
+          assert(!seen("mara").some((row) => row.text === handoff || row.text === "For your eyes only."));
         }
         continue;
       }
@@ -1504,9 +1532,8 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         else
           assert.equal(
             held.diagnostic.replyIssue,
-            ["unknown-wrapper", "unmarked-crossing", "ownerless-anchor", "unheard-anchor"].includes(scenario)
-              ? "invalid_dialogue_tag"
-              : "structured_reply",
+            ["unknown-wrapper", "stale"].includes(scenario) ? "invalid_action_option" : "structured_reply",
+            scenario,
           );
         assert(!host.scene().activeIds.includes("mara"));
         const state = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
@@ -1529,12 +1556,10 @@ await runCase("scene-travel/adjacent-arrival", async () => {
         assert.equal(ep.segments[0]!.content, "Give me a moment.");
         assert(ep.segments[0]!.viaDoorway && ep.segments[0]!.heardBy.includes("player"));
       }
-      const [crossing, after] = ep.segments.slice(-2);
-      assert.equal(crossing.content, arrival);
-      assert.equal(after.speakerId, "mara");
-      if (established)
-        assert.notEqual(after.readingBeat, crossing.readingBeat, "new speech follows the completed crossing");
-      assert(after.heardBy.includes("player") && !after.viaDoorway);
+      const [speech, crossing] = ep.segments.slice(-2);
+      assert.match(crossing.content, /steps into Back Room/);
+      assert.equal(speech.speakerId, "mara");
+      assert(speech.heardBy.includes("player") && speech.viaDoorway);
       const inputEvidence = ep.grounding.find(
         (row) => row.kind === "speech" && row.actorId === "player" && row.excerpt === words,
       );
@@ -1566,7 +1591,7 @@ await runCase("scene-travel/adjacent-arrival", async () => {
             const { historyLines, pastDialogue } = JSON.parse(line).interaction;
             return historyLines ?? pastDialogue.map(([kind, who, text]: string[]) => ({ kind, who, text }));
           });
-        assert.deepEqual(past.find((line) => line.text === arrival)?.zoneCrossing, [
+        assert.deepEqual(past.find((line) => line.text === crossing.content)?.zoneCrossing, [
           { actor: "mara", couldSeePlayerBefore: false, couldSeePlayerAfter: true },
         ]);
         if (calls === 2)
@@ -1639,7 +1664,7 @@ await runCase("scene-travel/reading-steps", async () => {
       content: writer(
         mara({ words: words[0] }, { visible: words[1], keep: { for: ["player"], class: "information" } }),
         mara({ visible: "\n\n" + words[2] }, { words: words[3] }),
-        { parts: [{ visible: lift }] },
+        { parts: [{ visible: lift, actors: ["player", "mara"] }] },
       ),
       finishReason: "stop",
     };
@@ -1680,8 +1705,8 @@ await runCase("scene-travel/reading-steps", async () => {
       ["dialogue", "narration", "narration", "dialogue", "narration"],
     );
     for (const [actor, expected] of [
-      ["player", words],
-      ["mara", words],
+      ["player", [...words, lift]],
+      ["mara", [...words, lift]],
       ["bryn", [words[0], words[3]]],
     ] as const) {
       const view = actorEpisodeView(episode, state.continuity, continuityActor(state, actor)!, state.episodes)!;
@@ -1779,18 +1804,18 @@ await runCase("scene-travel/flat-doorway-witness", async () => {
               mode === "departure"
                 ? [
                     { kind: "speech", who: "mara", text: speaks },
+                    { kind: "visible", text: afterDeparture, view: "scene" },
                     {
                       kind: "visible",
                       text: "Mara walks out of the shop.",
                       choice: fixtureCrossing(prompt, "mara", null),
                     },
-                    { kind: "visible", text: afterDeparture, view: "scene" },
                   ]
                 : mode === "crossing"
                   ? [
                       { kind: "speech", who: "mara", text: speaks },
-                      { kind: "visible", text: arrives, choice: fixtureCrossing(prompt, "mara", "exterior") },
                       { kind: "visible", who: "mara", text: local },
+                      { kind: "visible", text: arrives, choice: fixtureCrossing(prompt, "mara", "exterior") },
                     ]
                   : [
                       { kind: "visible", text: claim, ...(mode === "split-view" && { view: "scene" }) },
@@ -1825,17 +1850,17 @@ await runCase("scene-travel/flat-doorway-witness", async () => {
         actorEpisodeView(episode, state.continuity, continuityActor(state, id)!, state.episodes);
       assert(view("player")?.segments.some((part) => part.text === speaks && part.channel === "words"));
       if (mode === "missing-view" || mode === "split-view") {
-        assert(first.json().session.lines.some((line: { content: string }) => line.content === claim));
-        assert(episode.segments.some((part) => part.content === claim && part.narratorOnly));
+        assert(!first.json().session.lines.some((line: { content: string }) => line.content === claim));
+        assert(!episode.segments.some((part) => part.content === claim));
         assert(!episode.grounding.some((proof) => proof.excerpt === claim));
         for (const id of ["player", "mara"]) assert(!view(id)?.segments.some((part) => part.text === claim));
         assert.equal((await send("flat-doorway-next")).statusCode, 200);
         assert.equal(calls, 2);
       } else if (mode === "departure") {
         assert(episode.commandReceipts.some((receipt) => receipt.kind === "departure"));
-        assert(episode.segments.some((part) => part.content === afterDeparture && part.narratorOnly));
-        assert(!view("player")?.segments.some((part) => part.text === afterDeparture));
-        assert(!view("mara")?.segments.some((part) => part.text === afterDeparture));
+        assert(episode.segments.some((part) => part.content === afterDeparture));
+        assert(view("player")?.segments.some((part) => part.text === afterDeparture));
+        assert(view("mara")?.segments.some((part) => part.text === afterDeparture));
       } else {
         assert.equal(episode.commandReceipts.filter((receipt) => receipt.kind === "movement").length, 1);
         assert(
@@ -1843,7 +1868,7 @@ await runCase("scene-travel/flat-doorway-witness", async () => {
             (receipt) => receipt.movement?.segment === 1 && receipt.movement.zoneId === "exterior",
           ),
         );
-        assert(view("player")?.segments.some((part) => part.text === local && part.channel === "sight"));
+        assert(!view("player")?.segments.some((part) => part.text === local && part.channel === "sight"));
         assert(host.scene().activeIds.includes("mara"));
       }
     } finally {
@@ -1852,8 +1877,159 @@ await runCase("scene-travel/flat-doorway-witness", async () => {
   }
 });
 
+await runCase("scene-travel/final-crossing-recovery", async () => {
+  for (const variant of [
+    "malformed",
+    "inline",
+    "duplicate",
+    "quoted",
+    "wrapped",
+    "only-invalid",
+    "last-slot",
+    "mixed-dialogue",
+  ] as const) {
+    const residents = ["bryn", "eve", "leo", "sela"];
+    const host = await packagedSceneServer({
+      rawCompletion: true,
+      configure(world) {
+        world.spontaneousEvents = false;
+        if (variant !== "last-slot" && variant !== "mixed-dialogue") return;
+        if (variant === "mixed-dialogue") {
+          const venue = world.venues[0];
+          venue.zones!.find(({ id }) => id === "common")!.connectedTo.push("back-room");
+          venue.zones!.push({
+            ...defaultVenueSpace("other"),
+            id: "back-room",
+            name: "Back Room",
+            description: "A small room beyond the doorway.",
+            kind: "public",
+            seen: true,
+            connectedTo: ["common"],
+          });
+          initializeVenueAccess(venue);
+        }
+        const original = world.villagers[0];
+        for (const [index, id] of residents.entries()) {
+          const copy = structuredClone(original);
+          copy.characterId = id;
+          copy.incarnation = id + ":crossing-recovery";
+          copy.cardSnapshot = { ...copy.cardSnapshot, id, name: id };
+          if (index > 0 && copy.agenda?.activeDay)
+            for (const block of copy.agenda.activeDay.blocks)
+              block.zoneId = variant === "mixed-dialogue" && id === "eve" ? "back-room" : "exterior";
+          world.villagers.push(copy);
+        }
+      },
+      configureScene(scene) {
+        if (variant !== "last-slot" && variant !== "mixed-dialogue") return;
+        for (const [index, id] of residents.entries()) {
+          const zoneId = variant === "mixed-dialogue" && id === "eve" ? "back-room" : index ? "exterior" : "common";
+          const person = { characterId: id, name: id, doing: "Listening", zoneId };
+          scene.sceneAttendance!.occupants.push(person);
+          scene.participants.push(person);
+          scene.accompanying!.push({ characterId: id, zoneId });
+          if (!index) scene.activeIds.push(id);
+        }
+      },
+    });
+    let calls = 0;
+    const words = "I can tell you about the millstones.";
+    try {
+      host.model.chatComplete = async (messages) => {
+        calls++;
+        const prompt = messages.at(-1)!.content;
+        const route = fixtureCrossing(prompt, "mara", "exterior");
+        const mark = "[move " + route + "]";
+        const speech = '[mara]: "' + words + '"';
+        const content = {
+          malformed: mark.slice(0, -1) + " mara exterior]\n\n" + speech,
+          inline: mark + "\n" + speech,
+          duplicate: speech + "\n\n" + mark + "\n" + mark,
+          quoted: '[mara]: "There is a sign.\n' + mark + '\nThat is what it says."\n' + speech,
+          wrapped: "**" + mark + "**\n" + speech,
+          "only-invalid": "[move 99999]",
+          "mixed-dialogue":
+            '[mara]: [to player] "I hear you." She tilts her head. [mara]: "' +
+            words +
+            '"\n\n' +
+            "[narration] The visitor crosses without permission.\n\n" +
+            'From across the doorway, [eve]: "I heard you." A pause. "I could not see the millstones."\n\n' +
+            '[eve] [whisper absent]: "Private example."\n\n' +
+            "[mara]: [whisper eve] Private example inside a public label.\n\n" +
+            '[mara]: "Public lead-in." [mara] [whisper absent]: "Private example in an inline Whisper."\n\n' +
+            '[eve]: "I am standing here." She whispers to Leo. "Private example in a second quote."\n\n' +
+            '[eve]: "Mind the gate." Leo speaks. "Do not give this line to Eve."\n\n' +
+            '[speaker mara]: [whisper eve] "Private example first sentence." A pause. "Private example opener\n' +
+            '[mara]: Private example continuation\nClosing private."\n\n' +
+            '[mara] [whisper player]: "Private example first sentence." A pause. "Private example opener\n' +
+            '[mara]: Private example continuation\nClosing private."\n\n' +
+            '[mara]: "There is a sign that reads [mara]: Stop."',
+          "last-slot":
+            variant === "last-slot"
+              ? speech +
+                "\n[bryn]: I heard the question.\n\n" +
+                mark +
+                "\n[move " +
+                fixtureCrossing(prompt, "bryn", "exterior") +
+                "]"
+              : "",
+        }[variant];
+        return { content, finishReason: "stop" };
+      };
+      const active = async () =>
+        (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
+      const first = await active();
+      const payload = {
+        sessionId: first.id,
+        submissionId: "replay-" + variant,
+        mode: "chat",
+        expectedSceneRevision: first.sceneRevision,
+        ...sceneChatDraft('"What do you like about your work?"'),
+      };
+      const send = () => host.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload });
+      const reply = await send();
+      assert.equal(reply.statusCode, variant === "only-invalid" ? 502 : 200, reply.body);
+      assert.equal(calls, 1);
+      const world = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+      const episode = world.episodes.records.find(({ submissionId }) => submissionId === payload.submissionId);
+      if (variant === "only-invalid") {
+        assert(!episode);
+        assert.equal(host.scene().operation?.status, "interrupted");
+        assert.equal(host.scene().operation?.input?.message, payload.message);
+        continue;
+      }
+      assert(episode);
+      assert(episode.segments.some((line) => line.speakerId === "mara" && line.content.includes(words)));
+      assert(!episode.segments.some((line) => line.content.includes("[move")));
+      if (variant === "mixed-dialogue") {
+        const heard = episode.segments.find((line) => line.speakerId === "eve");
+        assert(heard?.heardBy.includes("player"));
+        assert.match(heard.content, /I heard you\. I could not see the millstones\./u);
+        assert(episode.segments.some((line) => line.content.includes("sign that reads [mara]: Stop.")));
+        assert(episode.segments.some((line) => line.content.includes("Public lead-in.")));
+        assert(
+          !episode.segments.some((line) =>
+            /Private example|Do not give this line to Eve|crosses without permission|\[to player\]/u.test(line.content),
+          ),
+        );
+      }
+      const moves = episode.commandReceipts.flatMap(({ movement }) => (movement ? [movement.actorId] : []));
+      assert.deepEqual(moves, variant === "last-slot" ? ["mara"] : []);
+      assert((await active()).activeIds.includes("mara") === (variant !== "last-slot"));
+      assert.equal((await send()).statusCode, 200);
+      assert.equal(calls, 1);
+      if (variant === "last-slot") {
+        assert.equal(host.scene().submissions.at(-1)?.responseDiagnostics?.residentCrossings?.committed, 1);
+        assert.equal(host.scene().submissions.at(-1)?.acceptance.rejected.length, 1);
+      }
+    } finally {
+      await host.stop();
+    }
+  }
+});
+
 await runCase("scene-travel/move-with", async () => {
-  for (const caseId of ["accept", "decline", "omitted", "hallway", "dismiss", "stale"] as const) {
+  for (const caseId of ["accept", "gesture", "decline", "omitted", "hallway", "dismiss", "stale"] as const) {
     const host = await packagedSceneServer({
       rawCompletion: true,
       configure(world) {
@@ -1882,7 +2058,8 @@ await runCase("scene-travel/move-with", async () => {
       assert.equal(reply.statusCode, 200, reply.body);
       return reply.json().session;
     };
-    const invite = caseId === "accept" || caseId === "decline" || caseId === "omitted" || caseId === "stale";
+    const accepted = caseId === "accept" || caseId === "gesture";
+    const invite = ["accept", "gesture", "decline", "omitted", "stale"].includes(caseId);
     const question =
       caseId === "hallway"
         ? '"Clareece, please step into the hallway."'
@@ -1891,6 +2068,7 @@ await runCase("scene-travel/move-with", async () => {
           : "Want to find somewhere quieter with me?";
     const answer = {
       accept: "I'd like that. It is stuffy in here.",
+      gesture: "Yes. Lead on and I will follow.",
       decline: "I think I'll stay by the fire a while.",
       omitted: "I'd like that. It is stuffy in here.",
       hallway: "Of course. Call if you need me.",
@@ -1905,8 +2083,8 @@ await runCase("scene-travel/move-with", async () => {
       assert.doesNotMatch(prompt, /Company choices|follow locally|stop following/u);
       assert.equal(prompt.includes("Move With invitation [character, destination]"), invite);
       const scene = [{ kind: "speech", who: "mara", text: answer }];
-      if (invite && caseId !== "omitted")
-        Object.assign(scene[0], { choice: caseId === "accept" ? "agree" : "no agreement" });
+      if (invite && caseId !== "omitted") Object.assign(scene[0], { choice: accepted ? "agree" : "no agreement" });
+      if (caseId === "gesture") scene.unshift({ kind: "gesture", who: "mara", text: "She smooths her cuffs." });
       if (!invite) {
         scene.push({
           kind: "visible",
@@ -1946,7 +2124,7 @@ await runCase("scene-travel/move-with", async () => {
       }
       assert.equal(response.statusCode, 200, response.body);
       const saved = host.scene();
-      assert.equal(saved.zoneId, caseId === "accept" ? "hallway" : "common");
+      assert.equal(saved.zoneId, accepted ? "hallway" : "common");
       assert(!(saved.movementAgreements ?? []).length);
       if (caseId === "dismiss") assert(saved.departedIds?.includes("mara"));
       else
@@ -1959,8 +2137,7 @@ await runCase("scene-travel/move-with", async () => {
         published.lines.some(({ content }) => content === answer),
         response.body,
       );
-      if (caseId === "accept")
-        assert(published.lines.some(({ content }) => content === "You arrive at Hallway with Clareece."));
+      if (accepted) assert(published.lines.some(({ content }) => content === "You arrive at Hallway with Clareece."));
       const repository = createVillageRepository(() => host.documents as never);
       const { episodes } = await repository.readAuthority({ memories: true });
       const episode = episodes.records.find(({ submissionId }) => submissionId === payload.submissionId)!;
@@ -1973,11 +2150,11 @@ await runCase("scene-travel/move-with", async () => {
       );
       assert.deepEqual(
         episode.commandReceipts.flatMap(({ movement }) => (movement ? [movement.actorId] : [])).sort(),
-        caseId === "accept" ? ["mara", "player"] : caseId === "hallway" ? ["mara"] : [],
+        accepted ? ["mara", "player"] : caseId === "hallway" ? ["mara"] : [],
       );
       assert.equal((await send()).statusCode, 200);
       assert.equal(calls, 1, "Replaying the invitation never asks again");
-      if (caseId === "accept") {
+      if (accepted) {
         host.model.chatComplete = async (messages) => {
           const { location } = scenePromptPacket(messages.map(({ content }) => content).join("\n"), "location");
           const companion = location.residents.find(({ characterId }) => characterId === "mara");
