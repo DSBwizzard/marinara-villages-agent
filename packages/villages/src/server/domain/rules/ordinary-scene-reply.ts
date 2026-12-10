@@ -357,6 +357,8 @@ export function readOrdinaryScene(
       if (parts) {
         // Splitting a beat changes numeric references. Keep independently addressed memories.
         removedProse = true;
+        if (!remote && parts.map((part) => part.text).join(" ") !== text.replace(/\s+/gu, " "))
+          omit("invalid_dialogue_tag");
         if (remote) {
           const words = parts.filter((part) => part.kind === "speech").map((part) => part.text.slice(1, -1));
           if (!add({ kind: "speech", who, text: words.join(" ") })) break;

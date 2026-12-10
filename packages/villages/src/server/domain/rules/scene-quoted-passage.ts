@@ -16,11 +16,10 @@ export function sceneQuotedPassage(
     const prose = (edge < 0 ? remaining : remaining.slice(0, edge)).trimEnd();
     // A labeled line does not license a second speaker or a change of delivery.
     const pause = /^A (?:(?:brief|long) )?pause\.$/iu.test(prose);
-    const localGesture =
+    const localPause =
       local &&
-      /^(?:He|She|They) [^\p{Lu}]+[.!?]$/u.test(prose) &&
-      !/\b(?:whisper\w*|murmur\w*|mouth\w*|think\w*|under (?:his|her|their) breath)\b/iu.test(prose);
-    if (prose && !pause && !localGesture) break;
+      /^(?:He waits|She waits|They wait)(?:, (?:breathing|watching|looking) [^\p{Lu},.!?;:]+)*\.$/u.test(prose);
+    if (prose && !pause && !localPause) break;
     if (prose) parts.push({ kind: "visible", text: prose });
     if (edge < 0) break;
     remaining = remaining.slice(edge);

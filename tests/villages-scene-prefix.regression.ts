@@ -406,6 +406,8 @@ await runCase("scene-prefix/inline-speech", async () => {
     '[mara]: "Mind the latch." Eve speaks. "These are Eve’s words."',
     '[mara] [to player]: "The public words." She whispers beside you. "These are private words."',
     '[mara]: "The latch is loose." She whispers to you. "A private continuation."',
+    '[mara]: "Start here." She speaks quietly enough for only you to catch it. "Quiet continuation."',
+    '[mara]: "See here." She writes it on a slip of paper. "Writing continuation."',
     "[unknown]: ‘The first line of a quote.\n[mara]: Still in the quotation.\nThe quote closes.’\n[mara]: This is a new answer.",
     'The sign reads "The first line of the sign.\n[mara]: This remains sign text.\nThe sign ends here."\n[mara]: The sign is from the mill.',
   ];
@@ -468,7 +470,7 @@ await runCase("scene-prefix/inline-speech", async () => {
     );
     assert(
       !scene.lines.some(({ content }) =>
-        /Yes, I can hear you|Eve’s words|These are private words|A private continuation|Still in the quotation|remains sign text/u.test(
+        /Yes, I can hear you|Eve’s words|These are private words|A private continuation|Quiet continuation|Writing continuation|Still in the quotation|remains sign text/u.test(
           content,
         ),
       ),
