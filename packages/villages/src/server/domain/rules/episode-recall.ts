@@ -332,6 +332,14 @@ export function compactSceneExchange(
   const inputs = Map.groupBy(groundedInput, ({ id, channel, text }) => JSON.stringify([id, channel, text]));
   const sharedByAll = (ids: readonly string[]) =>
     compactAudience && ids.length === compactAudience.length && ids.every((id) => compactAudience.includes(id));
+  const publicCaptions =
+    dialogueOnly &&
+    transcript &&
+    segmentsWithAudience.length > 0 &&
+    segmentsWithAudience.every(
+      ({ segment, caption }) =>
+        segment.kind === "narration" || (!!caption && currentSpeaker?.(caption) === segment.speakerId),
+    );
   if (
     (transcript || dialogueOnly) &&
     compactAudience?.length &&
@@ -342,7 +350,7 @@ export function compactSceneExchange(
       ({ segment, audiences, projections, ordinaryDelivery, shared }) =>
         ordinaryDelivery &&
         !shared?.act &&
-        !segment.speakerId.startsWith("npc:") &&
+        (publicCaptions || !segment.speakerId.startsWith("npc:")) &&
         Object.hasOwn(segment, "text") &&
         !Object.hasOwn(segment, "gmOnlyText") &&
         !Object.hasOwn(segment, "witnessedRoomResult") &&
@@ -363,25 +371,19 @@ export function compactSceneExchange(
           : ["words", segment.speakerId, "text" in segment ? segment.text : ""],
       );
       return {
-        sharedExchange:
-          transcript &&
-          reply.length &&
-          segmentsWithAudience.every(
-            ({ segment, caption }) =>
-              segment.kind === "narration" || (!!caption && currentSpeaker?.(caption) === segment.speakerId),
-          )
-            ? {
-                player: player.map(([, , words]) => "“" + words + "”").join("\n"),
-                reply: segmentsWithAudience
-                  .map(({ segment, caption }) => {
-                    const text = "text" in segment ? segment.text : "";
-                    if (segment.kind === "narration")
-                      return (segment.performedBy ? "[action " + segment.performedBy + "]: " : "") + text;
-                    return caption + ": " + (/^["“]/u.test(text) ? text : "“" + text + "”");
-                  })
-                  .join("\n\n"),
-              }
-            : undefined,
+        sharedExchange: publicCaptions
+          ? {
+              player: player.map(([, , words]) => "“" + words + "”").join("\n"),
+              reply: segmentsWithAudience
+                .map(({ segment, caption }) => {
+                  const text = "text" in segment ? segment.text : "";
+                  if (segment.kind === "narration")
+                    return (segment.performedBy ? "[action " + segment.performedBy + "]: " : "[action]: ") + text;
+                  return caption + ": " + (/^["“]/u.test(text) ? text : "“" + text + "”");
+                })
+                .join("\n\n"),
+            }
+          : undefined,
         exchange: { pastDialogue: [...player, ...reply] },
         sources: visible,
         audience: [...compactAudience],

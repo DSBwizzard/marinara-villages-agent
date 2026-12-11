@@ -1,4 +1,4 @@
-// Test cases: scene-prefix/current-native-context, scene-prefix/ordinary-budget, scene-prefix/prose-crossings, scene-prefix/inline-speech, scene-prefix/returning-resident, scene-prefix/duplicate-captions
+// Test cases: scene-prefix/current-native-context, scene-prefix/ordinary-budget, scene-prefix/prose-crossings, scene-prefix/inline-speech, scene-prefix/returning-resident, scene-prefix/duplicate-captions, scene-prefix/shared-npc
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
@@ -270,6 +270,82 @@ await runCase("scene-prefix/duplicate-captions", async () => {
       assert.equal(turn.statusCode, 200, turn.body);
     }
     assert.equal(calls, 2);
+  } finally {
+    await host.stop();
+  }
+});
+
+await runCase("scene-prefix/shared-npc", async () => {
+  const id = "npc:basket-maker";
+  const host = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world, now) {
+      configureSceneCostWorld(world, now, "multi-resident");
+      for (const resident of world.villagers) resident.cardSnapshot.name = "Robin";
+      world.worldPlaces.npcs[id] = {
+        id,
+        revision: 1,
+        name: "Emil",
+        label: "Basket maker",
+        characterization: "Mends baskets.",
+        facts: [],
+        associations: [{ placeId: "mill", role: "Basket maker" }],
+        availability: "",
+        disabled: false,
+        source: "fixture",
+        updatedAt: now,
+      };
+    },
+    configureScene(scene) {
+      scene.activeIds = [id, "mara", "bryn"];
+      scene.participants = scene.activeIds.map((characterId) => ({
+        characterId,
+        name: characterId === id ? "Emil" : "Robin",
+        doing: "Mending baskets",
+      }));
+      scene.sceneAttendance!.occupants = scene.participants.map((p) => ({ ...p, zoneId: "common" }));
+      scene.accompanying = scene.activeIds.map((characterId) => ({ characterId, zoneId: "common" }));
+    },
+  });
+  host.resources.listCharacters = async () =>
+    ["mara", "bryn"].map((id) => ({ id, revision: 1, data: { id, name: "Robin", description: "A resident." } }));
+  const thought = "I wonder if the handle will hold.";
+  let calls = 0;
+  host.model.chatComplete = async (messages) => {
+    if (++calls === 2) {
+      assert(!messages.some(({ content }) => content.includes(thought)));
+      assert(messages.some(({ role, content }) => role === "assistant" && content === "Emil: “This one is willow.”"));
+    }
+    if (calls === 2) return { content: "[bryn]: That one is ash.\n" + id + ": “Yes, ash.”", finishReason: "stop" };
+    if (calls === 3) {
+      const guarded = messages.find(
+        ({ role, content }) =>
+          role === "user" && content.includes('"pastSpeaker":"npc:basket-maker"') && content.includes("Yes, ash."),
+      );
+      assert(guarded?.content.includes('"playerTranscriptLabel":"Emil"'));
+      assert(guarded.content.includes('"witnessedWords"'));
+    }
+    return { content: id + ": “This one is willow.”", finishReason: "stop" };
+  };
+  try {
+    await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    for (const message of [thought, '"What about the next one?"', '"And the handle?"']) {
+      const res = await host.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          submissionId: "basket-" + calls,
+          mode: "chat",
+          targetId: "",
+          expectedSceneRevision: host.scene().sceneRevision,
+          ...sceneChatDraft(message),
+        },
+      });
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(res.json().session.lines.at(-1).speakerId, id);
+    }
+    assert.equal(calls, 3);
   } finally {
     await host.stop();
   }
