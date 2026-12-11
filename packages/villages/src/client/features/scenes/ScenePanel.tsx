@@ -1,5 +1,10 @@
 import { hasPublishedRoomSubmission } from "./villages-room-reading";
-import { sceneDraftSpeech, type SceneComposition, type SceneMode } from "../../../shared/helpers/scene-composer.js";
+import {
+  onlySpokenSceneDraft,
+  sceneDraftSpeech,
+  type SceneComposition,
+  type SceneMode,
+} from "../../../shared/helpers/scene-composer.js";
 import { SceneActionDialog } from "./SceneActionDialog.js";
 import { ScenePlanning } from "./ScenePlanning.js";
 import type { ScenePlan } from "../../../shared/contracts/agenda.js";
@@ -261,7 +266,7 @@ export function RoomPanel({
   portraits: PortraitMap;
   sprites: Record<string, ResidentSprite | null>;
   onDraft: (value: string, composition: SceneComposition) => void;
-  onSend: () => void;
+  onSend: (addressedId?: string) => void;
   onWhisper?: (actorId: string, message: string) => Promise<boolean | undefined>;
   onAskAccess?: (accessRequest: SceneAccessRequest, message: string) => Promise<boolean | undefined>;
   onSceneAction?: (action: SceneAction, message: string) => Promise<boolean | undefined>;
@@ -330,6 +335,7 @@ export function RoomPanel({
   const memoryTriggerRef = useRef<HTMLButtonElement | null>(null);
   const memoryCloseRef = useRef<HTMLButtonElement | null>(null);
   const composerRef = useRef<SceneComposerHandle>(null);
+  const [address, setAddress] = useState({ scene: "", zone: "", id: "" });
   const [composerMode, setComposerMode] = useState<SceneMode>("say");
   const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const historyRef = useRef<HTMLDivElement | null>(null);
@@ -680,10 +686,19 @@ export function RoomPanel({
   const travel = room.travel;
   const visits = travel ? [travel, ...(travel.alternatives ?? [])] : [];
   const selectedVisit = visits.find((visit) => visit.id === selectedTravelId) ?? travel;
+  const doorwayVoices = (room.doorwayContacts ?? []).filter((c) => c.playerZoneId === room.zoneId);
+  const addressableDraft = onlySpokenSceneDraft(draft, draftComposition);
+  const recipient =
+    addressableDraft &&
+    address.scene === room.id &&
+    address.zone === room.zoneId &&
+    doorwayVoices.some((c) => c.characterId === address.id)
+      ? address.id
+      : "";
   const submitComposer = () => {
     if (!canSend || !draft.trim()) return;
     setActionsView(null);
-    onSend();
+    onSend(recipient || undefined);
   };
 
   useLayoutEffect(() => {
@@ -1667,6 +1682,29 @@ export function RoomPanel({
                       </button>
                     ))}
                   </div>
+                  {doorwayVoices.length > 0 && addressableDraft ? (
+                    <select
+                      aria-label="Address your words"
+                      value={recipient}
+                      disabled={!canCompose}
+                      onChange={(event) =>
+                        setAddress({ scene: room.id, zone: room.zoneId ?? "", id: event.target.value })
+                      }
+                    >
+                      <option value="">Speak here</option>
+                      {doorwayVoices.map(({ characterId }, index) => {
+                        const label =
+                          room.lines.findLast((line) => line.viaDoorway && line.speakerId === characterId)?.name ??
+                          room.participants.find((p) => p.characterId === characterId)?.name ??
+                          (doorwayVoices.length === 1 ? "nearby voice" : "nearby voice " + (index + 1));
+                        return (
+                          <option key={characterId} value={characterId}>
+                            Reply across to {label}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  ) : null}
                   <button
                     type="button"
                     className={`${ELEMENT_TAG}-chat-send`}

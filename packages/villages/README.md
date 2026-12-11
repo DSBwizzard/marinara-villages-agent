@@ -114,13 +114,13 @@ On a phone, Locations uses one full-width scrolling page with category filters, 
 
 ## Have a Scene
 
-Scenes use one GM response for dialogue and gameplay updates. This build requires fresh Scene format 5; retired formats are rejected without conversion or changes to their saved bytes. Ordinary conversation needs only narration and dialogue. Meaningful lasting developments use shared continuity; code validates native actions and retains witnessed access and circumstance outcomes. Wishes, relationships and Memories update during play without separate fictional lifecycle processors or a Scene-end model request.
+Scenes use one GM response for dialogue and gameplay updates. This build requires fresh Scene format 5; retired formats are rejected without conversion or changes to their saved bytes. In an ordinary shared room, the GM writes the exchange as prose. Villages saves the passage for the people who experienced it. For an established voice across a doorway, enter quoted Say and choose **Reply across to** to address that person. Someone across the doorway can hear public words and audible cues. Private words and actions on the other side stay on their own side. A reply guided by an unspoken thought stays available in player playback. Use the focused actions below to change travel, permissions or appointments.
 
 A reading step can be a single word, a stretch of narration, or speech together with the speaker’s action. A blank line gives the scene a pause. Villages fits longer passages to your screen. Use **Next** to read on. Each person remembers only the parts they could hear or see. A visible event can be witnessed even when nobody has spoken. You can reread the narrator’s impressions in playback. Later Scenes draw on what people saw or heard and on each character’s own saved feelings. If Mara’s smile seemed rehearsed to you, that impression stays in the original Scene. Mara can have her own reason for smiling.
 
 A Scene is an ongoing interaction within one Venue. It can continue as you move between that Venue's Zones.
 
-You can discuss a pending Work, Housing, or personal offer through ordinary **Send**. The resident can agree to its exact terms, decline, ask a question, or put the decision off. Questions, deferrals, and conversations about something else keep the proposal open. If a resident agrees to an appointment you proposed, choose **Confirm appointment** to book it.
+You can talk about an offer in ordinary **Send**. To request a decision on its saved terms, use **Discuss offer**. If a resident agrees to an appointment through **Plan a time**, choose **Confirm appointment** to book it.
 
 When the exact terms of an existing offer are known and the people involved are present, the Scene shows an offer card. Choose **Discuss offer** to ask a resident about those terms in your own words. Choose **Ask about an offer** to give a present resident a chance to bring up an offer. Hearing a presentation can reveal the card. **Accept**, **Decline**, **Confirm terms**, and **Withdraw** record your own decision. Confirm an appointment separately after the resident agrees.
 

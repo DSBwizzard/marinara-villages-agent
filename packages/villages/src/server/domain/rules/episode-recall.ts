@@ -195,6 +195,106 @@ export function projectEpisodeRecall(
   return { ...part, interaction };
 }
 
+/** Common witnessed text is read-only. Every retained line keeps its own Repair ancestry. */
+export function sharedSceneExchange(
+  state: VillageState,
+  episode: AcceptedEpisode,
+  view: ReturnType<typeof selectEpisodeHistory>["episodes"][number],
+  audience: readonly string[],
+  scopes: Map<string, string>,
+) {
+  const inputs = new Map<string, string>();
+  const provenance: Record<string, string[]> = {};
+  const add = (key: string, unit: string) => {
+    (provenance[key] ??= []).push(unit);
+  };
+  const original = [
+    ...episode.actors.map((actor) => ({ kind: "actor" as const, ...actor })),
+    ...episodeContextActors(episode),
+  ];
+  const dependencies = [...original, ...(episode.room ? [episode.room] : []), ...episodeContextRooms(episode)];
+  for (const row of view.groundedInput) {
+    if (inputs.has(row.id) || row.channel !== "words") continue;
+    const proof = episode.grounding.find(
+      (source) => source.id === row.id && source.kind === "speech" && source.actorId === "player",
+    );
+    if (
+      !proof ||
+      !audience.every(
+        (id) =>
+          view.groundedInput.some(
+            (r) => r.id === row.id && r.for === id && r.channel === "words" && r.text === row.text,
+          ) && proof.perceptions.some((r) => r.actorId === id && r.channel === "words" && r.text === row.text),
+      )
+    )
+      continue;
+    inputs.set(row.id, row.text);
+    for (const holder of original.filter((holder) => audience.includes(holder.id)))
+      add(continuityHolderKey(holder), continuitySourceUnit(proof));
+  }
+  const reply: string[] = [];
+  for (const row of view.segments) {
+    const line = episode.segments.find((part) => part.id === row.id);
+    if (
+      !line ||
+      line.narratorOnly ||
+      line.contactHidden ||
+      line.kind === "whisper" ||
+      line.presentation === "aside" ||
+      (line.delivery && line.delivery !== "ordinary") ||
+      (line.targetId &&
+        !(line.viaDoorway && line.targetId === "player" && line.kind === "dialogue") &&
+        !(
+          line.kind === "dialogue" &&
+          audience.every((id) => id === line.speakerId || id === line.targetId) &&
+          episode.commandReceipts.some(
+            (receipt) =>
+              audience.every((id) => receipt.witnesses.includes(id)) &&
+              episode.dependencies["native:" + receipt.id]?.includes(episodeUnit(episode, line.id)),
+          )
+        ))
+    )
+      continue;
+    const channel = line.kind === "dialogue" ? "words" : line.kind === "narration" ? "sight" : undefined;
+    const common = channel && "text" in row && audience.every((id) => row.perceivedBy[id] === channel);
+    const sound = line.soundOnly?.text;
+    const heard =
+      !!sound &&
+      audience.every((id) =>
+        row.projections.some((r) => r.for === id && r.channel === "sound-only" && r.text === sound),
+      );
+    if (!common && !heard) continue;
+    if (common && "text" in row && channel === "words" && sceneQuotedPassage(row.text)) continue;
+    const relevant = dependencies.filter(
+      (holder) =>
+        (holder.kind === "actor" && audience.includes(holder.id)) ||
+        !!episode.holderDependencies?.[continuityHolderKey(holder)]?.[line.id]?.length,
+    );
+    if (
+      relevant.some(
+        (holder) =>
+          holder.kind === "actor" &&
+          (scopes.get(holder.id) ?? continuityActor(state, holder.id)?.incarnation ?? holder.incarnation) !==
+            holder.incarnation,
+      )
+    )
+      continue;
+    for (const holder of relevant) {
+      if (holder.kind === "actor") scopes.set(holder.id, holder.incarnation);
+      add(continuityHolderKey(holder), episodeUnit(episode, line.id));
+    }
+    if (common && "text" in row) reply.push(channel === "words" && line.name ? line.name + ": " + row.text : row.text);
+    else if (heard) reply.push(sound!);
+  }
+  return {
+    exchange: {
+      player: [...inputs.values()].map((text) => JSON.stringify(text)).join("\n"),
+      reply: reply.join("\n\n"),
+    },
+    provenance,
+  };
+}
+
 /** Shorten the on-wire projection while leaving immutable line IDs in the readset. */
 export function compactSceneExchange(
   { formerActors, groundedInput, letters, segments }: ReturnType<typeof projectEpisodeRecall>["interaction"],

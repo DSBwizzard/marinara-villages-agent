@@ -32,6 +32,20 @@ export const sceneNoticeSchema = z
   })
   .strict()
   .refine((row) => (row.kind === "wish") === (row.wishUpdate !== undefined));
+const scenePassage = z
+  .object({
+    kind: z.enum(["room", "doorway", "voice"]),
+    actors: z.array(id).max(32),
+    privateGuidance: z.literal(true).optional(),
+  })
+  .strict()
+  .refine(
+    (p) =>
+      new Set(p.actors).size === p.actors.length &&
+      (p.kind !== "voice" || p.actors.length === 1) &&
+      (p.kind !== "doorway" || p.actors.length > 0) &&
+      (!p.privateGuidance || p.kind === "room"),
+  );
 const subjects = z
   .array(z.object({ id: z.string().min(1).max(160), incarnation: z.string().min(1).max(160) }).strict())
   .max(256)
@@ -117,6 +131,7 @@ export const sceneActionInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("room"), operation: z.enum(["change", "repair"]), target: id.optional() }).strict(),
   z.object({ kind: z.literal("approach") }).strict(),
   z.object({ kind: z.literal("whisper"), actorId: id }).strict(),
+  z.object({ kind: z.literal("address"), actorId: id }).strict(),
 ]);
 
 const saved = z
@@ -197,6 +212,11 @@ const saved = z
             row.source.episodeId === sceneEpisodeId(row.source.seed, row.source.scene.id, row.source.operationId) &&
             Array.isArray(row.source.actors) &&
             row.source.actors.length <= 32 &&
+            (row.scenePassage === undefined ||
+              (scenePassage.safeParse(row.scenePassage).success &&
+                row.scenePassage.actors.every(
+                  (id) => id !== "player" && row.source.actors.some((actor) => actor.id === id),
+                ))) &&
             z
               .array(z.object({ characterId: id, arrivedAt: at, leavesAt: at }).strict())
               .max(32)

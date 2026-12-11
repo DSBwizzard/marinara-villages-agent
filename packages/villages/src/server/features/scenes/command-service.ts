@@ -1664,6 +1664,13 @@ export function createSceneCommands({
           zoneId: input.contact?.boundaryZoneId,
           contactKind: input.contact?.kind,
         });
+    if (
+      !prior &&
+      input.sceneAction?.kind === "address" &&
+      (admitted.contactGeneration?.leadSpeakerId !== input.targetId ||
+        !admitted.doorwayContacts?.some((c) => c.characterId === input.targetId && c.playerZoneId === admitted.zoneId))
+    )
+      throw conflict("That voice is no longer within reach. Review who is here.", "SCENE_STALE");
     if (input.plan && !prior) admitted.contactGeneration!.plan = input.plan;
     if (input.moveWithZoneId && !prior)
       admitted.contactGeneration!.moveWith = { actorId: input.targetId, zoneId: input.moveWithZoneId };

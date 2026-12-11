@@ -22,6 +22,7 @@ await withBrowser(browser, async () => {
     let issues = [];
     let summary = { pending: 0, failed: 0, rejected: 1 };
     let mutatingRequests = 0;
+    let addressed;
     let moves = 0;
     const destination = snapshot.settings.venues.find((venue) => venue.id === "mill").zones[1];
     destination.name = "Workshop";
@@ -47,6 +48,7 @@ await withBrowser(browser, async () => {
       startedAt: now,
       lastActivityAt: now,
       sceneRevision: 2,
+      doorwayContacts: [{ characterId: "mara", playerZoneId: "exterior", characterZoneId: destination.id }],
       activeIds: [],
       participants: [{ characterId: "mara", name: "Mara", doing: "Talking" }],
       lines: [
@@ -104,6 +106,15 @@ await withBrowser(browser, async () => {
           at: now,
         });
         return fulfill(route, { json: authorSceneResponse({ session }, snapshot.worldScope) });
+      }
+      if (
+        path.endsWith("/rooms/turn") &&
+        route.request().method() === "POST" &&
+        route.request().postDataJSON().sceneAction?.kind === "address"
+      ) {
+        assert(!addressed);
+        addressed = route.request().postDataJSON();
+        return fulfill(route, { json: authorSceneResponse({ session, recordEvents: [] }, snapshot.worldScope) });
       }
       if (route.request().method() !== "GET" && /\/(?:turn|generate|interpret|replay)(?:\/|$)/u.test(path))
         mutatingRequests++;
@@ -170,6 +181,17 @@ await withBrowser(browser, async () => {
     // The new Zone has Mara, but the saved end of the old conversation has an empty cast.
     const next = page.getByRole("button", { name: "Next paragraph", exact: true });
     while ((await next.isVisible()) && (await next.isEnabled())) await next.click();
+    const composer = page.getByRole("textbox", { name: "Message at The Mill" });
+    const recipient = page.getByRole("combobox", { name: "Address your words" });
+    await composer.fill("I privately wonder if she can hear me.");
+    await expect(recipient).toHaveCount(0);
+    await composer.fill('"Can you hear me over there?"');
+    await recipient.selectOption("mara");
+    await expect(recipient).toHaveValue("mara");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect.poll(() => addressed?.sceneAction).toEqual({ kind: "address", actorId: "mara" });
+    assert.equal(addressed.targetId, "mara");
+    assert.equal(addressed.message, '"Can you hear me over there?"');
     await page.getByRole("button", { name: "Move", exact: true }).click();
     await page
       .getByRole("dialog", { name: "Move to Zone" })

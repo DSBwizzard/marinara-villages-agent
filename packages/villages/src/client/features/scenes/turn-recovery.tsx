@@ -183,7 +183,7 @@ export function useTurnRecovery(ports: {
         !saved?.plan &&
           !saved?.moveWith &&
           !saved?.accessRequest &&
-          !saved?.sceneAction &&
+          (!saved?.sceneAction || saved.sceneAction.kind === "address") &&
           saved?.editVersion === draft.editVersion &&
           saved.text === draft.text &&
           sameSceneComposition(saved.composition, draft.composition)
@@ -264,7 +264,13 @@ export function useTurnRecovery(ports: {
       if (!pending || owner.current !== pending || latest.current.room?.id !== pending.sceneId) return;
       const token = pending;
       const finishDraft = (restore: boolean) => {
-        if (pending.plan || pending.moveWith || pending.accessRequest || pending.sceneAction) return;
+        if (
+          pending.plan ||
+          pending.moveWith ||
+          pending.accessRequest ||
+          (pending.sceneAction && pending.sceneAction.kind !== "address")
+        )
+          return;
         if (!latest.current.editVersion || latest.current.editVersion.current === pending.editVersion)
           latest.current.setRoomDraft((current) => {
             if (restore) {

@@ -1410,6 +1410,15 @@ export function acceptNarrationContinuity(
       const grounded =
         !part.requires?.length ||
         (readset.writerBeats && part.requires.every((id) => selection.acceptedIds.includes(id)));
+      if (readset.scenePassage?.kind === "doorway" && part.sound && line.soundOnly && grounded) {
+        const by = [...new Set([...line.soundOnly.characterIds, ...(line.soundOnly.player ? ["player"] : [])])];
+        if (by.length) {
+          const cue = bindNarrationSource({ segment: part.id, perceive: { kind: "sound-only", by } }, source);
+          currentSources.push(cue);
+          actionWitnesses.set(line.id, new Set(by));
+        }
+        continue;
+      }
       const visible = readset.witnessedSceneNarration && !part.sound && grounded && !line.presenceChange;
       if (!line.performedBy && !visible && !(readset.orderedSceneBeats === 2 && part.afterSpeech)) continue;
       const segment = part.id;

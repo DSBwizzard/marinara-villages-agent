@@ -528,6 +528,7 @@ export function useSendRoom(ports: {
         sceneAction?: import("../../../shared/contracts/village.js").SceneAction;
         message: string;
       },
+      addressedId?: string,
     ) => {
       if (contactRecovery?.sceneId === room?.id && !replacement) return;
       const editVersion = composerEditVersionRef?.current ?? 0;
@@ -535,7 +536,8 @@ export function useSendRoom(ports: {
       const plan = authored?.plan;
       const moveWith = authored?.moveWith;
       const accessRequest = authored?.accessRequest;
-      const sceneAction = authored?.sceneAction;
+      const sceneAction =
+        authored?.sceneAction ?? (addressedId ? { kind: "address" as const, actorId: addressedId } : undefined);
       const turnInput = {
         message: text,
         mode: "chat" as const,
@@ -1228,7 +1230,7 @@ export function useRetrySavedScene(ports: {
           !operation.input?.plan &&
           !operation.input?.moveWithZoneId &&
           !operation.input?.accessRequest &&
-          !operation.input?.sceneAction &&
+          (!operation.input?.sceneAction || operation.input.sceneAction.kind === "address") &&
           roomDraft === operation.input?.message &&
           sameSceneComposition(composition, sceneInputComposition(operation.input))
         )
