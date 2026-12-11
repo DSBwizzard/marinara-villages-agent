@@ -7,6 +7,7 @@ import { isSceneAside, MAX_SCENE_ASIDES, speechDelivery } from "../../../shared/
 import { MAX_ZONE_VILLAGERS } from "./venue-model.js";
 import { readStagingCues } from "../../../shared/helpers/scene-staging.js";
 import { sceneLayoutVenue } from "./scene-layout.js";
+import { scenePresentIds } from "./scene-record.js";
 import { venueZones } from "./venue-zones.js";
 
 /** Loud sound reaches at most two captured Zone connections. */
@@ -202,9 +203,7 @@ export function routeZoneEvents(
   let withheldAdjacentPassage = false;
   const legacySound = !scene.contactGeneration?.hearing;
   const connectedSpeech = scene.contactGeneration?.hearing === "connected";
-  const ids = [
-    ...new Set([...(scene.sceneAttendance?.occupants ?? []).map((person) => person.characterId), ...scene.activeIds]),
-  ].filter((id) => !scene.departedIds?.includes(id));
+  const ids = scenePresentIds(scene);
   const playerZoneAt = (index: number) =>
     playerMoves.findLast((move) => move.segment <= index)?.zoneId ?? scene.zoneId ?? "exterior";
   const orderedMoves = moves.toSorted((a, b) => a.segment - b.segment);

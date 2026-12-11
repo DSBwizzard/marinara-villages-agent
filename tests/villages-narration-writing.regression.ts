@@ -410,8 +410,20 @@ await runCase("narration-writing/wait-for-absent-villager", async () => {
   absent.scene.activeIds = [];
   absent.scene.participants = [];
   absent.scene.sceneAttendance!.occupants = [];
+  const stale = structuredClone(absent.scene);
+  stale.sceneAttendance!.layout![0].name = "Earlier entrance";
+  const hello = '"Anyone there?"';
+  await assert.rejects(
+    absent.writing.generate(stale, hello, "chat", undefined, undefined, undefined, false, undefined, [
+      { kind: "say", end: hello.length },
+    ]),
+    (error: any) => error.code === "SCENE_STALE",
+  );
+  assert.equal(absent.calls.purchases, 0);
+  assert.equal(absent.calls.resolutions, 0);
+  assert.deepEqual(ranked, []);
   const draft = '"A turquoise rook." I worry about my hat.';
-  absent.respondWith(writer(visible("Wind catches the brim of your hat.")));
+  absent.respondWith("Wind catches the brim of your hat.");
   const projected = await absent.writing.generate(
     absent.scene,
     draft,
@@ -426,10 +438,7 @@ await runCase("narration-writing/wait-for-absent-villager", async () => {
   assert.equal(projected.readset.source.input, draft);
   assert(!JSON.stringify(absent.messages()).includes("turquoise rook"));
   assert.deepEqual(ranked, [" I worry about my hat."]);
-  assert.equal(absent.loreQueries.length, 2);
-  assert(
-    absent.loreQueries.every((query) => query.includes("I worry about my hat.") && !query.includes("turquoise rook")),
-  );
+  assert.deepEqual(absent.loreQueries, [], "An ordinary passage does not issue a separate lore query.");
   const saved = acceptNarration(absent.state, projected, "alone", projected.readset.capturedAt);
   assert(!saved.held);
   assert.equal(saved.episode!.privateInput, draft);
@@ -2333,7 +2342,7 @@ await runCase("narration-writing/witnessed-return", async () => {
     !recalled.sources.some((s) => s.excerpt.includes("kitchen shutters")),
     "the unfitted rest of an Episode has no citation",
   );
-  await send("first-hello", '"Hello again."', writer(says("Mara", "Good afternoon.")));
+  await send("first-hello", '"Hello again."', "Mara smiles. “Good afternoon.”");
   preferred = spoken;
   recalled = await returned();
   assert(

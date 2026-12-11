@@ -61,7 +61,7 @@ import { sceneRepairOffers } from "./narration-circumstance.js";
 import { sceneSpriteSelection } from "./sprite-expressions.js";
 import { contactPosition } from "./venue-contact.js";
 import { sceneSpeakerDirectory } from "./tagged-scene-reply.js";
-import { sceneHearingAudience } from "./scene-record.js";
+import { sceneHearingAudience, scenePresentIds } from "./scene-record.js";
 import { recalledAppointment, sceneConfirmedAppointments } from "./agenda-overview.js";
 
 type Part = {
@@ -191,21 +191,13 @@ export function narrationContinuityContext(
 ) {
   memoryRequire(state.seed === scene.villageSeed && scene.zoneId, "Scene continuity scope changed");
   const episodeId = sceneEpisodeId(state.seed, scene.id, operationId);
-  const actors = [
-    ...new Set([
-      "player",
-      ...(scene.sceneAttendance?.occupants ?? []).map((row) => row.characterId),
-      ...scene.activeIds,
-    ]),
-  ]
-    .filter((id) => !scene.departedIds?.includes(id))
-    .map((id) => {
-      const holder = continuityActor(state, id);
-      memoryRequire(holder, "captured Scene actor no longer has an identity");
-      const captured = scene.continuity && findCardCharacter(scene.continuity.facts, id);
-      memoryRequire(!captured || captured.incarnation === holder.incarnation, "captured resident incarnation changed");
-      return holder;
-    });
+  const actors = ["player", ...scenePresentIds(scene)].map((id) => {
+    const holder = continuityActor(state, id);
+    memoryRequire(holder, "captured Scene actor no longer has an identity");
+    const captured = scene.continuity && findCardCharacter(scene.continuity.facts, id);
+    memoryRequire(!captured || captured.incarnation === holder.incarnation, "captured resident incarnation changed");
+    return holder;
+  });
   memoryRequire(actors.length <= 32, "the complete Scene witness roster exceeds the retained episode bound");
   const writerIds =
     passage?.actors ?? (focusedActorId ? [focusedActorId] : (scene.contactGeneration?.actorIds ?? scene.activeIds));

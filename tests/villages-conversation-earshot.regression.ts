@@ -8,6 +8,7 @@ import { applyAcceptedSceneDelta } from "../packages/villages/src/server/domain/
 import type { AcceptedEpisode } from "../packages/villages/src/server/domain/models/episode-model.js";
 
 const host = await packagedSceneServer({
+  rawCompletion: true,
   configure(world) {
     const zones = world.venues[0].zones!;
     const common = zones.find((zone) => zone.id === "common")!;
@@ -44,8 +45,9 @@ async function send(input: string, line: string, spoken = false) {
       )
       .map((m) => m.content)
       .join("\n");
-    const segment = spoken ? { kind: "dialogue", speakerId: "mara", text: line } : { kind: "narration", text: line };
-    return { content: JSON.stringify({ segments: [segment] }), finishReason: "stop" };
+    const voice = messages.some((message) => message.content.includes("Only the addressed character replies"));
+    if (voice) assert(spoken);
+    return { content: voice ? JSON.stringify({ words: line }) : line, finishReason: "stop" };
   };
   const submissionId = randomUUID();
   const res = await app.inject({
@@ -57,7 +59,7 @@ async function send(input: string, line: string, spoken = false) {
       mode: "chat",
       expectedSceneRevision: scene.sceneRevision,
       message: input,
-      composition: [{ kind: "say", end: input.length }],
+      composition: [{ kind: scene.zoneId === "garden" ? "do" : "say", end: input.length }],
     },
   });
   assert.equal(res.statusCode, 200, res.body);
@@ -131,9 +133,11 @@ try {
   assert(next.transcript.includes("Welcome back."));
   await move("hall");
   await move("garden");
-  const solo = await send('"Can anyone hear?"', "Water drips from the eaves.");
+  const solo = await send("I look up at the roof.", "Water drips from the eaves.");
   assert(!solo.transcript.includes("Welcome back."));
-  assert((await send('"Hello?"', "A drop lands on the path.")).transcript.includes("Water drips from the eaves."));
+  assert(
+    (await send("I watch the path.", "A drop lands on the path.")).transcript.includes("Water drips from the eaves."),
+  );
   const state = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
   const recall = (submission: string, id: string) =>
     actorEpisodeView(

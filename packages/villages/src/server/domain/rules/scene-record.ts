@@ -3,16 +3,19 @@ import { contactPosition } from "./venue-contact.js";
 import { findCardCharacter } from "./visitors.js";
 import type { VenueLine, VenueScene } from "../models/scene-model.js";
 
-export function sceneActorPositions(session: VenueScene) {
+// A recorded move can place an admitted actor. It cannot admit another witness.
+export function scenePresentIds(session: VenueScene) {
   const ids = new Set([
     ...(session.sceneAttendance?.occupants ?? []).map(({ characterId }) => characterId),
-    ...(session.accompanying ?? []).map(({ characterId }) => characterId),
     ...session.activeIds,
   ]);
+  return [...ids].filter((id) => id !== "player" && !session.departedIds?.includes(id));
+}
+
+export function sceneActorPositions(session: VenueScene) {
   const positions = new Map([["player", session.zoneId ?? "exterior"]]);
-  for (const id of ids) {
-    if (id === "player" || session.departedIds?.includes(id)) continue;
-    const zone = contactPosition(session, id) || (session.activeIds.includes(id) ? session.zoneId : "");
+  for (const id of scenePresentIds(session)) {
+    const zone = contactPosition(session, id);
     if (zone) positions.set(id, zone);
   }
   return positions;

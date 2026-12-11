@@ -118,6 +118,8 @@ Scenes use one GM response for dialogue and gameplay updates. This build require
 
 A reading step can be a single word, a stretch of narration, or speech together with the speaker’s action. A blank line gives the scene a pause. Villages fits longer passages to your screen. Use **Next** to read on. Each person remembers only the parts they could hear or see. A visible event can be witnessed even when nobody has spoken. You can reread the narrator’s impressions in playback. Later Scenes draw on what people saw or heard and on each character’s own saved feelings. If Mara’s smile seemed rehearsed to you, that impression stays in the original Scene. Mara can have her own reason for smiling.
 
+If you send only spoken words and nobody can reply, the Scene shows “Nobody answers.” without a GM call. You can reread your words in history. Anyone close enough to hear still hears them. A **Do** or an unspoken thought still gets a GM turn.
+
 A Scene is an ongoing interaction within one Venue. It can continue as you move between that Venue's Zones.
 
 You can talk about an offer in ordinary **Send**. To request a decision on its saved terms, use **Discuss offer**. If a resident agrees to an appointment through **Plan a time**, choose **Confirm appointment** to book it.

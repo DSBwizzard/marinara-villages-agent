@@ -192,9 +192,9 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
       (!!findNpc(village, id) || sameSceneRoutine(village, scene, id, now))
     );
   };
-  const accompanying = (scene.accompanying ?? []).filter((row) => sameRoutine(row.characterId));
+  const continuing = (scene.accompanying ?? []).filter((row) => sameRoutine(row.characterId));
   const positions = new Map(
-    accompanying.flatMap((row) => {
+    continuing.flatMap((row) => {
       const zone = resolveVenueZone(venue, row.zoneId);
       return zone
         ? [
@@ -214,6 +214,13 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
     }),
   );
   const attendance = captureSceneAttendance(village, venue.id, now, positions);
+  // Capacity can displace a companion. NPCs and founders retain the original admission below.
+  const accompanying = continuing.filter(({ characterId, zoneId }) => {
+    if (!positions.has(characterId) || scene.departedIds?.includes(characterId)) return false;
+    if (findNpc(village, characterId) || gatheringIds.includes(characterId))
+      return scene.sceneAttendance?.occupants.some((row) => row.characterId === characterId);
+    return attendance.occupants.some((row) => row.characterId === characterId && row.zoneId === zoneId);
+  });
   // During an unprepared week a free interval can continue at the last witnessed place.
   // A fixed activity between captures ends that evidence even when the resident is free again.
   const after = new ZonedDate(now, village.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
