@@ -5,9 +5,6 @@ export const LORE_ACTIVITY_STYLES = `
 .villages-lore-host[data-daylight=true]{${STORYBOOK_DAY_PALETTE}}
 .villages-lore-workarea{flex:1;min-height:0;min-width:0;overflow:hidden}
 .villages-lore-host .${P}-home-full[data-mobile=true] .${P}-home-map-viewport{min-height:max(0px,calc(88px - var(--villages-exploration-inset,0px)))}
-.villages-lore-global{position:absolute;z-index:25;right:1rem;bottom:1rem}
-.villages-lore-host:has(.${P}-desk-workspace[data-phone-navigation])>.villages-lore-global{bottom:calc(var(--menu-bottom-nav-height) + 1rem)}
-.villages-lore-chip-slot{display:contents}
 .villages-founding-lore{position:absolute;z-index:25;top:4.5rem;left:1rem}.villages-founding-lore:empty{display:none}
 .villages-lore-notice{position:relative;font-size:.8125rem}
 .${P}-scene-notice-chips .villages-lore-notice{position:static}
@@ -21,6 +18,5 @@ export const LORE_ACTIVITY_STYLES = `
 .villages-lore-head button{min-width:44px;min-height:44px;background:transparent;color:inherit;border:0;font:inherit;cursor:pointer}
 .villages-lore-popout ul{list-style:none;margin:0;padding:.5rem .75rem;display:grid;gap:.35rem;overflow-wrap:anywhere}
 .villages-lore-popout p{margin:.75rem;overflow-wrap:anywhere}
-.villages-lore-global .villages-lore-popout{top:auto;bottom:calc(100% + .5rem);left:auto;right:0}
 @container(max-width:620px){.villages-lore-chip{min-height:44px}}
 `;

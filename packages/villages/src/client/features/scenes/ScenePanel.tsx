@@ -52,8 +52,6 @@ import { SceneMoveDialog, type SceneMoveZone } from "./SceneMoveDialog.js";
 import { useAgendaWaiting } from "../../shared/agenda-access.js";
 import type { ZoneLayout } from "../../../shared/helpers/zone-layout.js";
 
-const emptyLore: NonNullable<SceneView["lore"]> = [];
-
 export function sceneZoneLabel(zone?: { name: string }): string {
   return zone?.name || "Zone";
 }
@@ -775,7 +773,7 @@ export function RoomPanel({
               }
             }}
           />
-          <LoreActivitySlot entries={room.lore ?? emptyLore} />
+          {room.status === "active" && !ended ? <LoreActivitySlot entries={room.lore} /> : null}
           {notices.length > 0 ? (
             <div className={`${ELEMENT_TAG}-room-notices`} aria-live="polite">
               <button

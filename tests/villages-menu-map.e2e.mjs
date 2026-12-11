@@ -48,9 +48,17 @@ await withBrowser(browser, async () => {
       releaseStatus = resolve;
     });
     let session = null;
+    let loreHistoryReads = 0;
+    const lore = [
+      { id: "bells", bookId: "village", bookName: "Village lore", name: "The evening bells", targets: ["GM"] },
+    ];
     await page.route("**/api/villages**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       let value = state;
+      if (path.endsWith("/debug/lore")) {
+        loreHistoryReads++;
+        return fulfill(route, { json: { scope: state.worldScope, revision: 1, records: [{ entries: lore }] } });
+      }
       if (path.endsWith("/places"))
         return fulfill(route, {
           json: placesPage(state, new URL(route.request().url()).searchParams.get("query") ?? ""),
@@ -428,6 +436,7 @@ await withBrowser(browser, async () => {
       "cancelled navigation preserves the unsaved placement",
     );
     session = {
+      lore,
       version: 2,
       id: "scene-map",
       sceneRevision: 1,
@@ -457,6 +466,11 @@ await withBrowser(browser, async () => {
     await mount();
     const composer = page.locator("[data-villages-scene-composer]");
     await expect(composer).toBeVisible();
+    const loreChip = page.getByRole("button", { name: /^Lorebooks,/ });
+    await loreChip.click();
+    await expect(page.getByRole("region", { name: "Lorebooks used" })).toContainText(lore[0].name);
+    await page.screenshot({ path: resolve(".build-tmp", "scene-lorebook-" + width + ".png") });
+    await loreChip.press("Escape");
     await composer.fill("An unfinished thought");
     const beforeBrowsing = writes.length;
     await page.getByRole("button", { name: "Venue actions", exact: true }).click();
@@ -467,6 +481,7 @@ await withBrowser(browser, async () => {
       .getByRole("button", { name: "Return to Scene", exact: true });
     const returnToScene = page.getByRole("button", { name: "Return to Scene", exact: true });
     await expect(mapReturn).toBeInViewport({ ratio: 1 });
+    await expect(loreChip).toHaveCount(0);
     await page
       .getByRole("navigation", { name: "Village exploration" })
       .getByRole("button", { name: "Locations" })
@@ -497,6 +512,8 @@ await withBrowser(browser, async () => {
     await page.getByRole("menuitem", { name: "Map", exact: true }).click();
     await page.locator(`[data-pin-id="${state.settings.venues[mobile ? 0 : 1].id}"]`).click();
     const arrival = page.locator("." + P + "-venue-profile");
+    await expect(arrival.getByRole("button", { name: "Return to Scene", exact: true })).toBeVisible();
+    await expect(loreChip).toHaveCount(0);
     await arrival.getByRole("button", { name: "Return to Scene", exact: true }).click();
     await expect(composer).toBeVisible();
     await expect(composer).toHaveText("An unfinished thought");
@@ -509,6 +526,7 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("button", { name: "Visit", exact: true })).toHaveCount(0);
     await expect(page.locator("[data-desk]")).toHaveAttribute("data-desk", "places");
     await expect(page.locator("[data-desk]")).toHaveAttribute("data-phase", "open");
+    await expect(loreChip).toHaveCount(0);
     const menuNav = page.getByRole("navigation", { name: "Village navigation", exact: true });
     const openSettings = async () => {
       await page.getByRole("button", { name: "Venue actions", exact: true }).click();
@@ -524,6 +542,8 @@ await withBrowser(browser, async () => {
     if (process.env.VILLAGES_MENU_SCREENSHOTS)
       await page.screenshot({ path: resolve(process.env.VILLAGES_MENU_SCREENSHOTS, `scene-settings-${width}.png`) });
     await menuNav.getByRole("button", { name: "People" }).click();
+    await expect(page.getByRole("heading", { name: "People", exact: true })).toBeVisible();
+    await expect(loreChip).toHaveCount(0);
     await expect(returnToScene).toBeEnabled();
     await page
       .getByRole("navigation", { name: mobile ? "Village exploration" : "Village navigation", exact: true })
@@ -545,6 +565,8 @@ await withBrowser(browser, async () => {
     await expect(composer).toHaveText("An unfinished thought");
     if (process.env.VILLAGES_MENU_SCREENSHOTS)
       await page.screenshot({ path: resolve(process.env.VILLAGES_MENU_SCREENSHOTS, `scene-return-${width}.png`) });
+    await expect(loreChip).toBeVisible();
+    assert.equal(loreHistoryReads, 0, "Village screens never request fallback Lorebook activity");
     assert.equal(writes.length, beforeBrowsing, "map browsing preserves the active Scene without world commands");
     await page.close();
   }
