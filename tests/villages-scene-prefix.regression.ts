@@ -542,8 +542,13 @@ await runCase("scene-prefix/inline-speech", async () => {
     'The sign reads "The first line of the sign.\n[mara]: This remains sign text.\nThe sign ends here."\n[mara]: The sign is from the mill.',
     "The sign reads: “Closed for winter.”\nMara: “Come back in spring.”\nShe pockets the key.",
     "[mara]: Give me a moment.\nUnknown: “The ledger is hidden.”\nUnknown: “Read [move 2].”",
-    "Private: “For our ears only.”\nMara: “The key is under the mat.”\n[mara]: The door is open.",
+    "Private: “For our ears only.”\nMara:“The key is under the mat.”\n[mara]: The door is open.",
     "[impression]: The letters are faint.\nMara: “These words belong to the sign.”",
+    '[mara]: "The split reed is here." Mara adjusts the basket. [speaker mara]: "Use the blue twine."',
+    '[mara]: "In the open." She tells Eve alone, "Under the lid."\n[mara]: "The counter is ready."',
+    '[impression]: "Leave the spare key." [speaker mara]: "The drawer is private."\n[mara]: "There is tea."',
+    "Mara:“The kettle is ready.”",
+    '[mara]: "The plaque reads: [speaker mara]: KEEP AWAY." [speaker mara]: "It faces the yard."',
   ];
   host.model.chatComplete = async (messages) => {
     captures.push(messages.map(({ content }) => content).join("\n"));
@@ -634,6 +639,31 @@ await runCase("scene-prefix/inline-speech", async () => {
     assert(viewpoint.content.includes("she says where you can hear."));
     assert.deepEqual(viewpoint.heardBy, ["player"]);
     assert(!captures.at(-1)!.includes("The window catches her reflection."));
+    const preserved = scene.lines.filter(({ content }) =>
+      /split reed|adjusts the basket|blue twine|counter is ready|There is tea|kettle is ready|faces the yard/u.test(
+        content,
+      ),
+    );
+    assert.deepEqual(
+      preserved.map(({ kind, speakerId, content }) => [kind, speakerId ?? null, content]),
+      [
+        ["dialogue", "mara", '"The split reed is here."'],
+        ["dialogue", "mara", '"Use the blue twine."'],
+        ["dialogue", "mara", '"The counter is ready."'],
+        ["dialogue", "mara", '"There is tea."'],
+        ["dialogue", "mara", "“The kettle is ready.”"],
+        ["dialogue", "mara", '"It faces the yard."'],
+      ],
+    );
+    assert(
+      !scene.lines.some(
+        ({ speakerId, content }) => speakerId === "mara" && /drawer is private|Under the lid/u.test(content),
+      ),
+    );
+    assert(!scene.lines.some(({ content }) => content === "Mara adjusts the basket."));
+    assert(!scene.lines.some(({ content }) => content.includes("Under the lid.")));
+    assert(captures[21].includes("Use the blue twine."));
+    assert(!captures.at(-1)!.includes("The drawer is private."));
     assert(captures[0].includes("for private player perception"));
     assert(captures[0].includes("Repeat the name when speech resumes"));
   } finally {

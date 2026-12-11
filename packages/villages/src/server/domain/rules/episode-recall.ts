@@ -31,11 +31,11 @@ export function projectEpisodeRecall(
   for (const line of episode.segments) {
     if (line.role !== "assistant" || line.kind !== "dialogue" || (line.delivery && line.delivery !== "ordinary"))
       continue;
-    const parts = sceneQuotedPassage(line.content);
-    if (parts)
+    const passage = sceneQuotedPassage(line.content);
+    if (passage)
       clippedSpeech.set(
         line.id,
-        parts
+        passage.parts
           .filter((part) => part.kind === "speech")
           .map((part) => part.text)
           .join(" "),
