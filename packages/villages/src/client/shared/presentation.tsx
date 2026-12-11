@@ -44,6 +44,14 @@ export function venuePictureOf(venues: readonly VillageVenue[], room: SceneView)
   return "";
 }
 
+export function venueEntranceArtwork(venue: VillageVenue, night: boolean) {
+  const entrance = venue.zones?.find((zone) => zone.kind === "exterior");
+  return (
+    (night && entrance?.dayNight ? entrance.nightImage : undefined) ??
+    (entrance?.image === undefined ? venue.presentation.image : entrance.image)
+  );
+}
+
 /** Engine list metadata used to identify saved connections in the picker. */
 export function connectionOptionsFrom(rows: readonly EngineConnectionRow[]): VillageConnectionOption[] {
   const options: VillageConnectionOption[] = [];
