@@ -502,15 +502,17 @@ export function createSceneWriting({
         );
         const solo = !passage.actors.length;
         const direction = [
-          solo
-            ? "The player is alone here. Describe the surroundings and the immediate result of their attempt, including a failure. Do not introduce another person, voice or reaction. Travel and lasting changes happen through the game controls."
-            : "Write a social scene in Villages. Give the residents their own voices and room to respond to one another. Use dialogue, gestures and atmosphere as the moment earns. Ground exact personal arrangements in supplied facts. Only the current player submission asks for a new response. When someone recalls a conversation, keep what they actually said, including any questions. The player owns their words and choices. Continue from their submission. When resolving their attempt, show who acts and what others can perceive of the result, including a failure. People remain in their current locations. Lasting changes, permissions, bookings and travel happen through the game controls.",
-          venueWritingDirection(village.narrationStyle, player.name, solo ? "solo" : "compact"),
+          remote
+            ? "Only the addressed character replies from across the doorway. Speak in their own voice to " +
+              player.name +
+              ". They can hear the player but cannot see or take part in actions on the other side. Answer from what they know and hear. Leave the player’s next choice open."
+            : solo
+              ? "The player is alone here. Describe the surroundings and the immediate result of their attempt, including a failure. Do not introduce another person, voice or reaction. Travel and lasting changes happen through the game controls."
+              : "Write a social scene in Villages. Give the residents their own voices and room to respond to one another. Use dialogue, gestures and atmosphere as the moment earns. Ground exact personal arrangements in supplied facts. Only the current player submission asks for a new response. When someone recalls a conversation, keep what they actually said, including any questions. The player owns their words and choices. Continue from their submission. When resolving their attempt, show who acts and what others can perceive of the result, including a failure. People remain in their current locations. Lasting changes, permissions, bookings and travel happen through the game controls.",
+          venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
         ];
         const format = remote
-          ? "Only the addressed character replies from across the doorway. The player speaking to them is " +
-            player.name +
-            '. Return {"words":"their exact audible answer to the player"}. Gestures and impressions cannot be heard. Their view of the player’s side is obstructed.'
+          ? "Write only the words they call back, on one line. Omit the speaker label, quotation marks, gestures and narration."
           : solo
             ? "Write in paragraphs. Use private thoughts only to guide this reply."
             : passage.kind === "room"
@@ -574,7 +576,9 @@ export function createSceneWriting({
         const fitted = fitSceneWritingMessages(
           model,
           blocks,
-          JSON.stringify(writerSubmission),
+          remote
+            ? player.name + " calls to " + (people[0]?.name ?? passage.actors[0]) + ": " + writerInput
+            : JSON.stringify(writerSubmission),
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
         );
         return {

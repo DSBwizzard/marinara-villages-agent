@@ -41,7 +41,7 @@ const doorway = z
     scene: z
       .array(
         z.discriminatedUnion("kind", [
-          z.object({ kind: z.literal("visible"), text }).strict(),
+          z.object({ kind: z.literal("visible"), text, who: z.string().trim().length(0).nullish() }).strict(),
           z.object({ kind: z.enum(["speech", "quiet"]), who: z.string(), text }).strict(),
           z.object({ kind: z.literal("sound"), who: z.string(), text: text.max(300) }).strict(),
         ]),
@@ -51,16 +51,36 @@ const doorway = z
   })
   .strict();
 
-export function readScenePassage(content: string, scope: ScenePassage) {
+// The address fixes the speaker and audience. Never extract a quotation from mixed prose.
+function spokenAnswer(raw: string, speaker: string, resolveSpeaker?: (name: string) => string | undefined) {
+  if (raw.startsWith("{") || raw.startsWith("\x60\x60\x60")) {
+    const value = readModelJsonObject({ content: raw, finishReason: "stop" }).value;
+    const legacy = z.object({ words: text }).strict().safeParse(value);
+    if (!legacy.success) return;
+    raw = legacy.data.words;
+  }
+  const label = /^([^:\r\n\[\]{}"“”]+):[ \t]+/u.exec(raw);
+  if (label && resolveSpeaker?.(label[1]) === speaker) raw = raw.slice(label[0].length);
+  const words = raw.replace(/^(?:"([^"]+)"|“([^“”]+)”|‘([^‘]+)’)$/u, "$1$2$3");
+  // Preserve times like 4:30, but never credit another speaker's label to this resident.
+  if (/[\r\n\u2028\u2029"“”‘{}\[\]<>*\x60]|(?<!\d):|:(?!\d)/u.test(words.normalize("NFKC"))) return;
+  return text.safeParse(words).data;
+}
+
+export function readScenePassage(
+  content: string,
+  scope: ScenePassage,
+  resolveSpeaker?: (name: string) => string | undefined,
+) {
   const invalid = { value: null, issue: "structured_reply" as const };
   const limits = { value: null, issue: "reply_limits" as const };
   const raw = content.trim();
   if (!raw) return invalid;
   if (raw.length > MODEL_JSON_MAX_CHARACTERS) return limits;
   if (scope.kind === "voice") {
-    const value = readModelJsonObject({ content: raw, finishReason: "stop" }).value;
-    const voice = z.object({ words: text }).strict().safeParse(value);
-    return voice.success
+    if (scope.actors.length !== 1) return invalid;
+    const words = spokenAnswer(raw, scope.actors[0], resolveSpeaker);
+    return words
       ? {
           value: {
             segments: [
@@ -68,7 +88,7 @@ export function readScenePassage(content: string, scope: ScenePassage) {
                 kind: "dialogue",
                 speakerId: scope.actors[0],
                 targetId: "player",
-                text: voice.data.words,
+                text: words,
               },
             ],
           },
@@ -81,7 +101,8 @@ export function readScenePassage(content: string, scope: ScenePassage) {
     if (!rows.success) return invalid;
     const segments = [];
     for (const row of rows.data.scene) {
-      if ("who" in row && !scope.actors.includes(row.who)) return { value: null, issue: "unknown_speaker" as const };
+      if (row.kind !== "visible" && !scope.actors.includes(row.who))
+        return { value: null, issue: "unknown_speaker" as const };
       if (row.kind === "speech" || row.kind === "quiet")
         segments.push({
           kind: "dialogue",
@@ -95,14 +116,18 @@ export function readScenePassage(content: string, scope: ScenePassage) {
     }
     return { value: { segments } };
   }
-  // A declared private impression from a retained writer is playback only. Never infer
-  // who said an inline quotation or turn a narrated decision into a world operation.
-  const paragraphs = raw.split(/\r?\n\s*\r?\n|\r?\n(?=\[(?:impression|action)\]:)/u);
+  // Ordinary prose has no commands. Quarantine a separate old private trailer in
+  // full, or a standalone final move directive. Never look for orders in dialogue.
+  const notes = /\n[ \t]*\[memories\][ \t]*:/iu.exec(raw);
+  const prose = notes ? raw.slice(0, notes.index).trimEnd() : raw;
+  const body = prose.replace(/\n[ \t]*\[move\b[^\r\n\[\]]*\][ \t]*$/iu, "").trimEnd();
+  const paragraphs = body.split(/\r?\n\s*\r?\n|\r?\n(?=\[(?:impression|action)\]:)/u);
   const segments = [];
   for (const paragraph of paragraphs) {
     const impression = paragraph.startsWith("[impression]:");
     // The former public action label carries no authority or performer identity.
     let remaining = paragraph.replace(/^\[(?:action|impression)\]:/u, "").trim();
+    if (/\[\s*(?:whisper|private|impression|memories|move)\b/iu.test(remaining.normalize("NFKC"))) return invalid;
     if (/^\s*(?:\{|\[|\x60\x60\x60|<\/?(?:think|analysis)>)/imu.test(remaining)) return invalid;
     if (!remaining) return invalid;
     while (remaining) {
@@ -121,5 +146,11 @@ export function readScenePassage(content: string, scope: ScenePassage) {
       remaining = remaining.slice(end).trimStart();
     }
   }
-  return { value: { segments } };
+  return {
+    value: { segments },
+    ...(body !== raw && {
+      repaired: true as const,
+      issue: notes ? ("invalid_private_record" as const) : ("invalid_action_option" as const),
+    }),
+  };
 }

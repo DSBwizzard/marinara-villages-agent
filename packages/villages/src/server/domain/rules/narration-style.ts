@@ -25,7 +25,7 @@ export function coerceVillageNarrationStyle(value: unknown): VillageNarrationSty
 export function venueWritingDirection(
   style: VillageNarrationStyle,
   playerName: string,
-  mode: "full" | "compact" | "solo",
+  mode: "full" | "compact" | "solo" | "voice",
 ): string {
   const person =
     style.person === "first"
@@ -37,6 +37,7 @@ export function venueWritingDirection(
     style.rating === "nsfw"
       ? "NSFW: Explicit adult intimacy and graphic violence are permitted when the player and Scene lead there."
       : "SFW: Mature themes, romance, and conflict can play out. Keep violence non-graphic and leave explicit intimacy off-page.";
+  if (mode === "voice") return rating;
   if (mode !== "full")
     return [
       "## Venue writing",

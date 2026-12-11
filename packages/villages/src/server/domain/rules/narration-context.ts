@@ -522,7 +522,9 @@ export function narrationContinuityContext(
             transcript: true,
             transcriptOrdinal: history.ordinal?.get(view.id),
             transcriptAudience: audience,
-            ...(exchange.reply && { sharedExchange: exchange }),
+            // A lone voice may have heard somebody else's line. Keep the witnessed
+            // transcript as reference instead of asking that voice to continue it.
+            ...(passage.kind !== "voice" && exchange.reply && { sharedExchange: exchange }),
           }),
         },
       };

@@ -283,7 +283,18 @@ export function decodeTaggedSceneReply(
   repaired?: true;
   issue?: SceneReplyIssue;
 } {
-  if (readset.scenePassage) return readScenePassage(content, readset.scenePassage);
+  if (readset.scenePassage)
+    return readScenePassage(
+      content,
+      readset.scenePassage,
+      (name) =>
+        sceneSpeakerDirectory(
+          readset.source.scene,
+          readset.npcSpeakerNames,
+          readset.npcCandidates,
+          readset.npcSpeakerLabels,
+        ).resolveAlias(name)?.id,
+    );
   if (content.length > MODEL_JSON_MAX_CHARACTERS) return { value: null, issue: "reply_limits" };
   const scene = readset.source.scene;
   const flatWriter = readset.writerBeats === 5;
