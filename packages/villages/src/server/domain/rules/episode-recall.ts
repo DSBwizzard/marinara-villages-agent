@@ -284,7 +284,7 @@ export function sharedSceneExchange(
       add(continuityHolderKey(holder), episodeUnit(episode, line.id));
     }
     if (common && "text" in row) reply.push(channel === "words" && line.name ? line.name + ": " + row.text : row.text);
-    else if (heard) reply.push(sound!);
+    else if (heard) reply.push("Sound only: " + sound);
   }
   return {
     exchange: {

@@ -503,12 +503,10 @@ export function createSceneWriting({
         const solo = !passage.actors.length;
         const direction = [
           remote
-            ? "Only the addressed character replies from across the doorway. Speak in their own voice to " +
-              player.name +
-              ". They can hear the player but cannot see or take part in actions on the other side. Answer from what they know and hear. Leave the player’s next choice open."
+            ? "Only the addressed character replies. Speak in their own voice, with their own feelings and initiative. They can hear the player but have no view of the player’s side this turn. Distinguish prior knowledge and audible evidence from guesses."
             : solo
               ? "The player is alone here. Describe the surroundings and the immediate result of their attempt, including a failure. Do not introduce another person, voice or reaction. Travel and lasting changes happen through the game controls."
-              : "Write a social scene in Villages. Give the residents their own voices and room to respond to one another. Use dialogue, gestures and atmosphere as the moment earns. Ground exact personal arrangements in supplied facts. Only the current player submission asks for a new response. When someone recalls a conversation, keep what they actually said, including any questions. The player owns their words and choices. Continue from their submission. When resolving their attempt, show who acts and what others can perceive of the result, including a failure. People remain in their current locations. Lasting changes, permissions, bookings and travel happen through the game controls.",
+              : "Write a social scene in Villages. Follow through on the last exchange. Give each resident a distinct voice, their own wants and a reaction to the others. Let a gesture, a detail of the place or a change in tone show how they feel about each other. Let a conversation develop when there is more to say. Keep the player's past and personal arrangements grounded in supplied facts. Preserve who said what, including questions. Words can offer, promise or speculate. They do not perform the act. Let residents respond to invitations here. Only game controls change locations, access or bookings.",
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
         ];
         const format = remote
@@ -518,6 +516,23 @@ export function createSceneWriting({
             : passage.kind === "room"
               ? "Write the publicly perceptible exchange directly in paragraphs. Weave words and gestures together, making the speaker clear in the prose. Keep inner thoughts private. A private part of the submission guides this reply alone."
               : 'Write only {"scene":[{"kind":"visible","text":"the local action or setting"},{"kind":"speech","who":"local character ID","text":"only their audible words"}]}. Use only the listed local resident IDs for who. The game already displayed the player’s submission. Start with the response. Only spoken words carry around the doorway unless someone actually makes a distinct audible sound. Use kind:"sound" with who and only the sound as text when that happens. For quiet words meant only for the player use kind:"quiet" with who and the words. People on the other side listen this beat.';
+        // The composer already distinguishes a spoken offer from an attempt. Keep
+        // the changing turn boundary after shared history, outside the cached rules.
+        const submissionText = remote
+          ? player.name +
+            " calls to " +
+            (people[0]?.name ?? passage.actors[0]) +
+            " (hearing only, no view): " +
+            writerInput +
+            "\nOnly these words arrived this turn. If a plan depends on a signal, check what actually sounded. Wait for any unmet condition."
+          : solo
+            ? JSON.stringify(writerSubmission)
+            : [
+                writerSubmission.some((part) => part.kind === "attempt")
+                  ? "Resolve only the listed attempts, including possible failure. Leave further action to the player."
+                  : "The player takes no action this turn. Leave any offered action for them to take.",
+                JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
+              ].join("\n");
         const blocks = buildVenueSceneBlocks({
           direction: direction.map((text) => ({ text })),
           identity: [
@@ -576,9 +591,7 @@ export function createSceneWriting({
         const fitted = fitSceneWritingMessages(
           model,
           blocks,
-          remote
-            ? player.name + " calls to " + (people[0]?.name ?? passage.actors[0]) + ": " + writerInput
-            : JSON.stringify(writerSubmission),
+          submissionText,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
         );
         return {

@@ -1,4 +1,4 @@
-// Test cases: scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer
+// Test cases: scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
@@ -380,6 +380,70 @@ await runCase("scene-passage/private-guidance", async () => {
   }
 });
 
+await runCase("scene-passage/offer", async () => {
+  const h = await packagedSceneServer({ rawCompletion: true });
+  const offer = "Let me hold it. Shall we go outside after?";
+  const answer = "Mara braces the hinge. “If you can keep it level, I’ll even carry the tea.”";
+  let calls = 0;
+  try {
+    const zone = h.scene().zoneId;
+    h.model.chatComplete = async (messages) => {
+      calls++;
+      const [boundary, parts] = messages.at(-1)!.content.split("\n");
+      assert.match(boundary, /no action/);
+      assert.deepEqual(JSON.parse(parts), [{ speech: JSON.stringify(offer) }]);
+      return { content: answer, finishReason: "stop" };
+    };
+    const first = await send(h, "offer-help", offer);
+    assert.equal(first.zoneId, zone);
+    assert.equal(episode(h, "offer-help").e.commandReceipts.length, 0);
+    assert(first.lines.some((line: { content: string }) => line.content === answer));
+    const cold = await packagedSceneServer({ rawCompletion: true, records: structuredClone(h.records) });
+    try {
+      const attempt = "I steady the hinge.";
+      const words = '"Good enough?"';
+      const message = attempt + "\n\n" + words;
+      cold.model.chatComplete = async (messages) => {
+        calls++;
+        const [boundary, parts] = messages.at(-1)!.content.split("\n");
+        assert.match(boundary, /only the listed attempts/);
+        assert.deepEqual(JSON.parse(parts), [{ attempt }, { speech: words }]);
+        assert(messages.some((m) => m.content.includes(offer)));
+        assert(messages.some((m) => m.role === "assistant" && m.content === answer));
+        return { content: "Mara slides the pin home. “Perfect. What do you take in yours?”", finishReason: "stop" };
+      };
+      const active = (await cold.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
+      const res = await cold.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          mode: "chat",
+          sessionId: active.id,
+          expectedSceneRevision: active.sceneRevision,
+          submissionId: "actually-help",
+          message,
+          composition: [
+            { kind: "do", end: attempt.length },
+            { kind: "say", end: message.length },
+          ],
+        },
+      });
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(res.json().session.zoneId, zone);
+      assert.equal(calls, 2);
+      assert(
+        episode(cold, "actually-help")
+          .view("mara")
+          .some((row) => row.text.includes("slides the pin home")),
+      );
+    } finally {
+      await cold.stop();
+    }
+  } finally {
+    await h.stop();
+  }
+});
+
 await runCase("scene-passage/cup", async () => {
   const h = await packagedSceneServer({ rawCompletion: true });
   try {
@@ -640,13 +704,15 @@ await runCase("scene-passage/doorway", async () => {
       cold.model.chatComplete = async (m) => {
         const text = m.map((row) => row.content).join("\n");
         assert(text.includes(heard));
-        assert(text.includes(sound));
+        assert(text.includes("Sound only: " + sound));
         assert(!text.includes(quiet));
         assert(!/cobalt|lavender/i.test(text));
         assert(text.includes("Only the addressed character replies"));
+        assert(!text.includes("The wall blocks"));
+        assert(m.at(-1)!.content.includes("Only these words arrived this turn."));
         assert(!text.includes("Write a social scene"));
         assert(!m.some((row) => row.role === "assistant"));
-        assert.match(m.at(-1)!.content, /calls to Aqua: "What did you hear\?"/);
+        assert.match(m.at(-1)!.content, /calls to Aqua \(hearing only, no view\): "What did you hear\?"/);
         return {
           content: "Aqua: I heard Mara call out about the corner. What were you carrying?",
           finishReason: "stop",
