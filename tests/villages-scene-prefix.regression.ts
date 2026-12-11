@@ -466,7 +466,7 @@ await runCase("scene-prefix/inline-speech", async () => {
     'The sign reads "The first line of the sign.\n[mara]: This remains sign text.\nThe sign ends here."\n[mara]: The sign is from the mill.',
     "The sign reads: “Closed for winter.”\nMara: “Come back in spring.”\nShe pockets the key.",
     "[mara]: Give me a moment.\nUnknown: “The ledger is hidden.”\nUnknown: “Read [move 2].”",
-    'Private: “For our ears only.”\nMara: “The key is under the mat.”\n[mara]: The door is open.',
+    "Private: “For our ears only.”\nMara: “The key is under the mat.”\n[mara]: The door is open.",
     "[impression]: The letters are faint.\nMara: “These words belong to the sign.”",
   ];
   host.model.chatComplete = async (messages) => {
