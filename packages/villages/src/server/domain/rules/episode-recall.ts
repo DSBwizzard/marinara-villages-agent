@@ -206,6 +206,7 @@ export function compactSceneExchange(
   roomResults: ReadonlySet<string>,
   compactAudience?: readonly string[],
   dialogueOnly = false,
+  currentSpeaker?: (caption: string) => string | undefined,
 ) {
   const visible: Record<string, ContinuityEvidence> = {};
   const citation = (ref: string) => {
@@ -307,6 +308,7 @@ export function compactSceneExchange(
         }),
         ...(crossed?.length ? { zoneCrossing: crossed } : {}),
       },
+      caption,
       shared: shared ? { actors: words.map((row) => row!.actor), ref: first.ref, act: first.evidence.act } : undefined,
       audiences,
       projections,
@@ -330,6 +332,14 @@ export function compactSceneExchange(
   const inputs = Map.groupBy(groundedInput, ({ id, channel, text }) => JSON.stringify([id, channel, text]));
   const sharedByAll = (ids: readonly string[]) =>
     compactAudience && ids.length === compactAudience.length && ids.every((id) => compactAudience.includes(id));
+  const publicCaptions =
+    dialogueOnly &&
+    transcript &&
+    segmentsWithAudience.length > 0 &&
+    segmentsWithAudience.every(
+      ({ segment, caption }) =>
+        segment.kind === "narration" || (!!caption && currentSpeaker?.(caption) === segment.speakerId),
+    );
   if (
     (transcript || dialogueOnly) &&
     compactAudience?.length &&
@@ -340,7 +350,7 @@ export function compactSceneExchange(
       ({ segment, audiences, projections, ordinaryDelivery, shared }) =>
         ordinaryDelivery &&
         !shared?.act &&
-        !segment.speakerId.startsWith("npc:") &&
+        (publicCaptions || !segment.speakerId.startsWith("npc:")) &&
         Object.hasOwn(segment, "text") &&
         !Object.hasOwn(segment, "gmOnlyText") &&
         !Object.hasOwn(segment, "witnessedRoomResult") &&
@@ -354,17 +364,27 @@ export function compactSceneExchange(
     )
   ) {
     if (dialogueOnly) {
+      const player = [...inputs.values()].map(([row]) => ["words", "player", row.text]);
+      const reply = segmentsWithAudience.map(({ segment }) =>
+        segment.kind === "narration"
+          ? ["action", segment.performedBy ?? null, "text" in segment ? segment.text : ""]
+          : ["words", segment.speakerId, "text" in segment ? segment.text : ""],
+      );
       return {
-        exchange: {
-          pastDialogue: [
-            ...[...inputs.values()].map(([row]) => ["words", "player", row.text]),
-            ...segmentsWithAudience.map(({ segment }) =>
-              segment.kind === "narration"
-                ? ["action", segment.performedBy ?? null, "text" in segment ? segment.text : ""]
-                : ["words", segment.speakerId, "text" in segment ? segment.text : ""],
-            ),
-          ],
-        },
+        sharedExchange: publicCaptions
+          ? {
+              player: player.map(([, , words]) => "“" + words + "”").join("\n"),
+              reply: segmentsWithAudience
+                .map(({ segment, caption }) => {
+                  const text = "text" in segment ? segment.text : "";
+                  if (segment.kind === "narration")
+                    return (segment.performedBy ? "[action " + segment.performedBy + "]: " : "[action]: ") + text;
+                  return caption + ": " + (/^["“]/u.test(text) ? text : "“" + text + "”");
+                })
+                .join("\n\n"),
+            }
+          : undefined,
+        exchange: { pastDialogue: [...player, ...reply] },
         sources: visible,
         audience: [...compactAudience],
       };

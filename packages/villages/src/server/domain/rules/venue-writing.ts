@@ -43,6 +43,7 @@ export type VenueWritingBlock = {
   transcriptAt?: string;
   transcriptOrdinal?: number;
   transcriptAudience?: string[];
+  sharedExchange?: { player: string; reply: string };
   evidenceId?: string;
   /** Each group needs at least one retained source. */
   requiresEvidence?: string[][];
@@ -130,6 +131,19 @@ export function assembleVenueWritingMessages(
         text.push(JSON.stringify({ at, audience: audienceChanged ? block.transcriptAudience : undefined }));
       transcriptAt = block.transcriptAt;
       if (audience !== undefined) transcriptAudience = audience;
+    }
+    if (block.sharedExchange) {
+      const { player, reply } = block.sharedExchange;
+      if (player) text.push(player);
+      if (!text.length) text.push("No shared player words.");
+      messages.push({ role: "user", content: text.join("\n\n") });
+      messages.push({
+        role: "assistant",
+        content: reply,
+        ...(block === transcriptEnd ? { cacheBreakpoint: true } : {}),
+      });
+      text = [];
+      continue;
     }
     if (block.text) text.push(block.text);
     if ((block.cacheBreakpoint || block.transcript) && text.length) {

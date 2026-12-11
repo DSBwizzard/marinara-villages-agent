@@ -2,7 +2,7 @@
 
 Location is the umbrella for playable destinations. Venue is a status admitting a Location to village mechanics.
 
-A conversation continues while someone from it remains within ordinary earshot, including one connected Zone away. When the last participant leaves earshot, the next exchange starts from the current surroundings. The transcript, each witness’s memories, and any agreements keep their original meaning.
+A conversation continues while someone from it remains within ordinary earshot, including one connected Zone away. When the last participant leaves earshot, the next exchange starts from the current surroundings. The transcript, each witness’s memories, and any agreements keep their original meaning. People together can recall ordinary speech and visible actions. Across a doorway, a resident can remember the words they heard. A description with an unclear viewpoint can appear for the player without giving that resident an eyewitness memory.
 
 Choose **Report this turn** while reading a reply or under the message that started it in **Transcript**. You can copy the turn reference and diagnostics without including what anyone said.
 

@@ -146,11 +146,7 @@ export function readOrdinaryScene(
   }
   function flush() {
     if (!paragraph.length) return true;
-    const added = acrossDoorway.size || add({ kind: "visible", text: paragraph.join("\n") });
-    if (acrossDoorway.size) {
-      removedProse = true;
-      omit("missing_entrance_viewpoint");
-    }
+    const added = add({ kind: acrossDoorway.size ? "impression" : "visible", text: paragraph.join("\n") });
     paragraph = [];
     return added;
   }
@@ -160,6 +156,32 @@ export function readOrdinaryScene(
       lastProse = index;
       unclosedSpeech = closingQuote(line, unclosedSpeech);
       continue;
+    }
+    if (finalCrossings && /^(?:whisper|private|impression|memories)\b[^:\[\]]{0,160}:/iu.test(line)) {
+      if (!flush()) break;
+      continuation = undefined;
+      lastProse = index;
+      omitLine("invalid_private_record", line);
+      quarantined = "private";
+      continue;
+    }
+    // Only a standalone cast caption can start public speech. Private continuations keep their delivery.
+    if (finalCrossings && quarantined !== "private" && !continuation?.whisper && continuation?.kind !== "impression") {
+      const caption = /^([^\[\]{}"“”\x60]{1,200}?):[ \t]+(["“].+)$/u.exec(line);
+      if (caption) {
+        const reserved = reservedInlineLabel.test(caption[1]);
+        const actor = !reserved && identify(caption[1]);
+        if (actor && actor !== "player") line = "[" + caption[1] + "]: " + caption[2];
+        else {
+          if (!flush()) break;
+          continuation = undefined;
+          lastProse = index;
+          if (reserved || quarantined || closingQuote(line) || /[\[\]{}\x60]/u.test(line))
+            omitLine("invalid_dialogue_tag", line);
+          else if (!add({ kind: "impression", text: line })) break;
+          continue;
+        }
+      }
     }
     const resemblesControl = /^(?:\d+[.)])?[-+*>_#\x60\s\u200b]*\[/u.test(line);
     if (line && !resemblesControl && !/^[\]{}\x60]/u.test(line)) {
@@ -328,7 +350,7 @@ export function readOrdinaryScene(
       omitLine("invalid_action_option");
       continue;
     }
-    if (performer && ((!who && acrossDoorway.size) || (!!who && acrossDoorway.has(who)))) {
+    if (performer && who && acrossDoorway.has(who)) {
       removedProse = true;
       omit("missing_entrance_viewpoint");
       if (quarantined !== "private") quarantined = "prose";
@@ -375,7 +397,7 @@ export function readOrdinaryScene(
     }
     if (
       !add({
-        kind: performer ? "visible" : "speech",
+        kind: performer ? (!who && acrossDoorway.size ? "impression" : "visible") : "speech",
         ...(who ? (performer ? { performedBy: who } : { who }) : {}),
         text,
         ...(channel && recipient ? { [channel]: recipient } : {}),

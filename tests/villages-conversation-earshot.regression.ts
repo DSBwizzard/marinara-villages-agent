@@ -36,7 +36,12 @@ async function send(input: string, line: string, spoken = false) {
   host.model.chatComplete = async (messages) => {
     calls++;
     transcript = messages
-      .filter((m) => m.content.includes("## Witnessed Scene transcript") || m.content.startsWith('{"at":'))
+      .filter(
+        (m) =>
+          m.content.includes("## Witnessed Scene transcript") ||
+          m.content.startsWith('{"at":') ||
+          m.role === "assistant",
+      )
       .map((m) => m.content)
       .join("\n");
     const segment = spoken ? { kind: "dialogue", speakerId: "mara", text: line } : { kind: "narration", text: line };

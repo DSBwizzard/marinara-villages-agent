@@ -829,7 +829,7 @@ export function createSceneWriting({
         ]),
         format: blocksFor([
           proseOrdinary
-            ? "Write plain paragraphs. Give the resident’s actual answer its own line: [resident name or ID]: “spoken words”. After a gesture, start their next words with their label again. Player Do is an attempt."
+            ? "Write plain paragraphs. Stay in the player’s viewpoint. Put spoken words on their own line as Name: “words”. Repeat the name when speech resumes. Player Do is an attempt."
             : SCENE_WRITER_FORMAT,
           ordinary && !proseOrdinary
             ? "The attached part supplies its evidence. Speech records what was said. Visible results record what happened. Use the local time and light. Leave unobserved time unfilled."
@@ -843,10 +843,10 @@ export function createSceneWriting({
                 ? "New crossings and arrivals follow the player submission. Put a listed crossing choice on the visible entry where the actor crosses. Put later speech and action on later entries. Future plans stay conversational. Plan a time makes appointments."
                 : "",
           proseOrdinary
-            ? "Use [action ID]: for a witnessed gesture. For a whole passage only the player perceives, including a mix of words and gesture, use [impression]: followed by what the player can see or hear. A plain speaker line follows normal hearing rules."
+            ? "Use [action ID]: when who performed an action matters, including [action player]: for the visible result of a Do. Use [impression]: for private player perception."
             : "",
-          proseOrdinary
-            ? "At a doorway, label visible actions with a local actor. Use [action player]: for the visible result of a submitted Do. Someone across the doorway contributes audible words only. When recalling an exchange, someone who heard the words can repeat them. Only someone recorded as seeing the action can describe it as an eyewitness."
+          proseOrdinary && adjacentSpeakers.length
+            ? "Across a doorway, give the distant speaker’s audible words. Only eyewitnesses can recall seeing an action."
             : "",
           proseOrdinary
             ? 'When Optional private changes permits it, put lasting changes in one final [memories]: {"memories":[...]} line. Count paragraphs and labeled lines for segment references. Keep the visible reply unnumbered.'

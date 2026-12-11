@@ -985,7 +985,7 @@ await runCase("narration-writing/single-request", async () => {
   assert(cut >= 0 && cut < messages.indexOf(frame));
   assert.equal(messages[cut].role, "user");
   assert(!messages.some((message) => message.content.includes("[speaker-id]")));
-  assert(messages[cut].content.includes("[resident name or ID]: “spoken words”"));
+  assert(messages[cut].content.includes("Name: “words”"));
   for (const rule of [
     "Ordinary speech carries",
     "History records what people witnessed then",
@@ -2465,7 +2465,7 @@ await runCase("narration-writing/history-prefix", async () => {
       at,
       zoneId: "parlor",
       heardBy: [f.id, "player"],
-      content: (keyword + " weathered wood catches the afternoon light. ")
+      content: ("Board " + count + " of " + keyword + " catches the afternoon light. ")
         .repeat(longExchange ? 60 : count > 12 ? 28 : 7)
         .slice(0, 1999),
     }));
@@ -2533,10 +2533,13 @@ await runCase("narration-writing/history-prefix", async () => {
         undefined,
       );
     }
-    const blocks = request.fitted.messages
-      .flatMap((row) => row.content.split("\n\n"))
-      .filter((row) => row.startsWith('{"interaction":'));
-    const active = blocks.filter((row) => !JSON.parse(row).earlierRecall);
+    const cut = request.fitted.messages.findLastIndex((row) => row.cacheBreakpoint);
+    const prefix = request.fitted.messages.slice(0, cut + 1);
+    const active = prefix.flatMap(({ role, content }) =>
+      role === "assistant"
+        ? [content]
+        : content.split("\n\n").filter((row) => row.startsWith('{"interaction":') && !JSON.parse(row).earlierRecall),
+    );
     assert.equal(request.fitted.maxTokens, 4096);
     if (count === 13) {
       assert.equal(active.length, 0, "an exchange too large for this connection sets a continuity boundary");
@@ -2544,11 +2547,15 @@ await runCase("narration-writing/history-prefix", async () => {
       previous = [];
       continue;
     }
-    assert.equal(JSON.parse(active.at(-1)!).interaction.pastExchange, "e" + count);
-    assert.deepEqual(blocks.slice(0, active.length), active);
-    const cacheBoundary = request.fitted.messages.findLast((row) => row.cacheBreakpoint);
-    assert(cacheBoundary?.content.endsWith(active.at(-1)!));
-    assert.equal(cacheBoundary.role, "user");
+    const cacheBoundary = prefix.at(-1)!;
+    assert(cacheBoundary.content.endsWith(active.at(-1)!));
+    if (count <= 2) {
+      assert.equal(cacheBoundary.role, "user");
+      assert.equal(JSON.parse(active.at(-1)!).interaction.pastExchange, "e" + count);
+    } else {
+      assert.equal(cacheBoundary.role, "assistant");
+      assert(cacheBoundary.content.startsWith("Mara: “Board " + count + " of " + keyword));
+    }
     assert(
       request.fitted.messages
         .filter((row) => row.role === "system")
