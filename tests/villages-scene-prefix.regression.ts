@@ -466,6 +466,7 @@ await runCase("scene-prefix/inline-speech", async () => {
     'The sign reads "The first line of the sign.\n[mara]: This remains sign text.\nThe sign ends here."\n[mara]: The sign is from the mill.',
     "The sign reads: “Closed for winter.”\nMara: “Come back in spring.”\nShe pockets the key.",
     "[mara]: Give me a moment.\nUnknown: “The ledger is hidden.”\nUnknown: “Read [move 2].”",
+    'Private: “For our ears only.”\nMara: “The key is under the mat.”\n[mara]: The door is open.',
     "[impression]: The letters are faint.\nMara: “These words belong to the sign.”",
   ];
   host.model.chatComplete = async (messages) => {
@@ -544,6 +545,7 @@ await runCase("scene-prefix/inline-speech", async () => {
     assert(
       !scene.lines.some((line) => line.speakerId === "mara" && /ledger is hidden|Read \[move 2\]/u.test(line.content)),
     );
+    assert(!scene.lines.some((line) => line.content.includes("The key is under the mat.")));
     assert(!captures.at(-1)!.includes("The ledger is hidden."));
     assert(!captures[0].includes("Usually a short reaction"));
     assert(

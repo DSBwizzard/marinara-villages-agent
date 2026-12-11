@@ -157,6 +157,14 @@ export function readOrdinaryScene(
       unclosedSpeech = closingQuote(line, unclosedSpeech);
       continue;
     }
+    if (finalCrossings && /^(?:whisper|private|impression|memories)\b[^:\[\]]{0,160}:/iu.test(line)) {
+      if (!flush()) break;
+      continuation = undefined;
+      lastProse = index;
+      omitLine("invalid_private_record", line);
+      quarantined = "private";
+      continue;
+    }
     // Only a standalone cast caption can start public speech. Private continuations keep their delivery.
     if (finalCrossings && quarantined !== "private" && !continuation?.whisper && continuation?.kind !== "impression") {
       const caption = /^([^\[\]{}"“”\x60]{1,200}?):[ \t]+(["“].+)$/u.exec(line);
