@@ -1,10 +1,12 @@
-// Test cases: scene-prefix/current-native-context, scene-prefix/ordinary-budget, scene-prefix/prose-crossings, scene-prefix/inline-speech, scene-prefix/returning-resident, scene-prefix/duplicate-captions, scene-prefix/shared-npc
+// Test cases: scene-prefix/short-speaker-captions, scene-prefix/current-native-context, scene-prefix/ordinary-budget, scene-prefix/prose-crossings, scene-prefix/inline-speech, scene-prefix/returning-resident, scene-prefix/duplicate-captions, scene-prefix/shared-npc
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
+import { sceneSpeakerDirectory } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
+import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
 import { configureSceneCostWorld } from "./fixtures/scene-cost.fixture.js";
 import { seedFoundingCircumstances } from "../packages/villages/src/server/domain/rules/founding-circumstances.js";
 import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
@@ -520,6 +522,140 @@ await runCase("scene-prefix/returning-resident", async () => {
   }
 });
 
+await runCase("scene-prefix/short-speaker-captions", async () => {
+  const actor = "2aa482ab-fa33-4aa6-bf82-3b726866ea79";
+  const other = "5cf166de-4a30-4869-bb78-131f1aed15c2";
+  const name = "Tavi North";
+  const replies = [
+    'Tavi: "Oh. You mean tomorrow?"',
+    "She steadies her mug against the chipped sill.",
+    'Tavi North: "Yes. I would be glad to come."',
+    "She draws a wobbly circle in the condensation.",
+    'Tavi: "Would you bring the blue lantern?"',
+    "[impression]: That last question sounds easier for her.",
+  ].join("\n\n");
+  const first = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world) {
+      const resident = world.villagers[0];
+      resident.characterId = actor;
+      resident.cardSnapshot.id = actor;
+      resident.cardSnapshot.name = name;
+    },
+    configureScene(scene) {
+      scene.activeIds = [actor];
+      scene.participants = [{ characterId: actor, name, doing: "Keeping warm", zoneId: "common" }];
+      scene.sceneAttendance!.occupants = structuredClone(scene.participants);
+      scene.accompanying = [];
+    },
+  });
+  try {
+    first.resources.listCharacters = async () => [{ id: actor, revision: 1, data: { name } }];
+    const active = await first.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    assert.equal(active.statusCode, 200, active.body);
+    const captured = first.scene();
+    assert.equal(sceneSpeakerDirectory(captured, {}, []).shortCaption("Tavi"), actor);
+    const collision = { characterId: other, name: "Tavi Reed", doing: "Reading", zoneId: "exterior" };
+    const twoPresent = {
+      ...captured,
+      activeIds: [actor, other],
+      participants: [...captured.participants, collision],
+    };
+    assert.equal(sceneSpeakerDirectory(twoPresent, {}, []).shortCaption("Tavi"), undefined);
+    const offstage = { ...twoPresent, activeIds: [actor] };
+    assert.equal(sceneSpeakerDirectory(offstage, {}, []).shortCaption("Tavi"), undefined);
+    assert.equal(sceneSpeakerDirectory(offstage, {}, []).resolveAlias(name)?.id, actor);
+    const namedId = {
+      ...captured,
+      activeIds: ["tavi"],
+      participants: [{ ...captured.participants[0], characterId: "tavi" }],
+      sceneAttendance: {
+        ...captured.sceneAttendance!,
+        occupants: [{ ...captured.sceneAttendance!.occupants[0], characterId: "tavi" }],
+      },
+    };
+    assert.equal(sceneSpeakerDirectory(namedId, {}, []).shortCaption("Tavi"), "tavi");
+
+    let calls = 0;
+    first.model.chatComplete = async (messages) => {
+      calls++;
+      assert(messages.some(({ content }) => content.includes('Present speakers: ["Tavi North"]')));
+      return { content: replies, finishReason: "stop" };
+    };
+    const route = "/api/villages/rooms/turn";
+    const payload = {
+      sessionId: "browser",
+      submissionId: "short-caption-date",
+      mode: "chat",
+      targetId: "",
+      expectedSceneRevision: captured.sceneRevision,
+      ...sceneChatDraft('"Would you like to come with me tomorrow?"'),
+    };
+    const response = await first.app.inject({ method: "POST", url: route, payload });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(calls, 1);
+    const world = fixtureVillageState(first.records.get("villages-village").data, first.records);
+    const episode = world.episodes.records.find((entry) => entry.submissionId === payload.submissionId)!;
+    assert.deepEqual(
+      episode.segments.map(({ kind, content }) => [kind, content]),
+      [
+        ["dialogue", '"Oh. You mean tomorrow?"'],
+        ["narration", "She steadies her mug against the chipped sill."],
+        ["dialogue", '"Yes. I would be glad to come."'],
+        ["narration", "She draws a wobbly circle in the condensation."],
+        ["dialogue", '"Would you bring the blue lantern?"'],
+        ["narration", "That last question sounds easier for her."],
+      ],
+    );
+    for (const line of episode.segments.filter(({ kind }) => kind === "dialogue")) {
+      assert.equal(line.speakerId, actor);
+      assert.deepEqual(line.heardBy.toSorted(), [actor, "player"].sort());
+    }
+    assert(episode.segments.at(-1)!.narratorOnly);
+    const duplicate = await first.app.inject({ method: "POST", url: route, payload });
+    assert.equal(duplicate.statusCode, 200, duplicate.body);
+    assert.equal(calls, 1);
+
+    const reloaded = await packagedSceneServer({
+      records: new Map(structuredClone([...first.records])),
+      rawCompletion: true,
+    });
+    try {
+      reloaded.resources.listCharacters = first.resources.listCharacters;
+      reloaded.model.chatComplete = async (messages) => {
+        calls++;
+        const request = messages.map(({ content }) => content).join("\n");
+        for (const line of [
+          "Oh. You mean tomorrow?",
+          "Yes. I would be glad to come.",
+          "Would you bring the blue lantern?",
+        ])
+          assert(request.includes(line));
+        assert(!request.includes("That last question sounds easier for her."));
+        return { content: 'Tavi: "Yes, and I asked for a lantern."', finishReason: "stop" };
+      };
+      const active = await reloaded.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      assert.equal(active.statusCode, 200, active.body);
+      const followup = await reloaded.app.inject({
+        method: "POST",
+        url: route,
+        payload: {
+          ...payload,
+          submissionId: "short-caption-followup",
+          expectedSceneRevision: reloaded.scene().sceneRevision,
+          ...sceneChatDraft('"What did we say earlier?"'),
+        },
+      });
+      assert.equal(followup.statusCode, 200, followup.body);
+      assert.equal(calls, 2);
+    } finally {
+      await reloaded.stop();
+    }
+  } finally {
+    await first.stop();
+  }
+});
+
 await runCase("scene-prefix/inline-speech", async () => {
   const host = await packagedSceneServer({ rawCompletion: true });
   const captures: string[] = [];
@@ -542,8 +678,13 @@ await runCase("scene-prefix/inline-speech", async () => {
     'The sign reads "The first line of the sign.\n[mara]: This remains sign text.\nThe sign ends here."\n[mara]: The sign is from the mill.',
     "The sign reads: “Closed for winter.”\nMara: “Come back in spring.”\nShe pockets the key.",
     "[mara]: Give me a moment.\nUnknown: “The ledger is hidden.”\nUnknown: “Read [move 2].”",
-    "Private: “For our ears only.”\nMara: “The key is under the mat.”\n[mara]: The door is open.",
+    "Private: “For our ears only.”\nMara:“The key is under the mat.”\n[mara]: The door is open.",
     "[impression]: The letters are faint.\nMara: “These words belong to the sign.”",
+    '[mara]: "The split reed is here." Mara adjusts the basket. [speaker mara]: "Use the blue twine."',
+    '[mara]: "In the open." She tells Eve alone, "Under the lid."\n[mara]: "The counter is ready."',
+    '[impression]: "Leave the spare key." [speaker mara]: "The drawer is private."\n[mara]: "There is tea."',
+    "Mara:“The kettle is ready.”",
+    '[mara]: "The plaque reads: [speaker mara]: KEEP AWAY." [speaker mara]: "It faces the yard."',
   ];
   host.model.chatComplete = async (messages) => {
     captures.push(messages.map(({ content }) => content).join("\n"));
@@ -634,6 +775,31 @@ await runCase("scene-prefix/inline-speech", async () => {
     assert(viewpoint.content.includes("she says where you can hear."));
     assert.deepEqual(viewpoint.heardBy, ["player"]);
     assert(!captures.at(-1)!.includes("The window catches her reflection."));
+    const preserved = scene.lines.filter(({ content }) =>
+      /split reed|adjusts the basket|blue twine|counter is ready|There is tea|kettle is ready|faces the yard/u.test(
+        content,
+      ),
+    );
+    assert.deepEqual(
+      preserved.map(({ kind, speakerId, content }) => [kind, speakerId ?? null, content]),
+      [
+        ["dialogue", "mara", '"The split reed is here."'],
+        ["dialogue", "mara", '"Use the blue twine."'],
+        ["dialogue", "mara", '"The counter is ready."'],
+        ["dialogue", "mara", '"There is tea."'],
+        ["dialogue", "mara", "“The kettle is ready.”"],
+        ["dialogue", "mara", '"It faces the yard."'],
+      ],
+    );
+    assert(
+      !scene.lines.some(
+        ({ speakerId, content }) => speakerId === "mara" && /drawer is private|Under the lid/u.test(content),
+      ),
+    );
+    assert(!scene.lines.some(({ content }) => content === "Mara adjusts the basket."));
+    assert(!scene.lines.some(({ content }) => content.includes("Under the lid.")));
+    assert(captures[21].includes("Use the blue twine."));
+    assert(!captures.at(-1)!.includes("The drawer is private."));
     assert(captures[0].includes("for private player perception"));
     assert(captures[0].includes("Repeat the name when speech resumes"));
   } finally {

@@ -829,7 +829,7 @@ export function createSceneWriting({
         ]),
         format: blocksFor([
           proseOrdinary
-            ? "Write plain paragraphs. Stay in the player’s viewpoint. Put spoken words on their own line as Name: “words”. Repeat the name when speech resumes. Player Do is an attempt."
+            ? "Write plain paragraphs. Stay in the player’s viewpoint. Put each stretch of speech on its own line as Name: “words”, using a listed speaker. Put gestures and other narration in separate paragraphs. Repeat the name when speech resumes. Player Do is an attempt."
             : SCENE_WRITER_FORMAT,
           ordinary && !proseOrdinary
             ? "The attached part supplies its evidence. Speech records what was said. Visible results record what happened. Use the local time and light. Leave unobserved time unfilled."
@@ -1218,7 +1218,8 @@ export function createSceneWriting({
               !ordinary && (groundedEntrance || adjacentSpeakers.length || crossings.length)
                 ? "Describe what the player can see. Someone across a doorway can speak within earshot."
                 : "",
-              visibleSpeakers.length && !sameRoomPair
+              visibleSpeakers.length &&
+              (!sameRoomPair || (proseOrdinary && speechHeader(visibleSpeakers[0]).includes(" ")))
                 ? "Present speakers: " + JSON.stringify(visibleSpeakers.map(speechHeader))
                 : "",
               adjacentSpeakers.length

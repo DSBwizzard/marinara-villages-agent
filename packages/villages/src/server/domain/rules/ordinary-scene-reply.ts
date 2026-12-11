@@ -37,6 +37,7 @@ function closingQuote(text: string, closing?: string, start = 0, end = text.leng
   }
   return closing;
 }
+const typedSceneLabel = /^(speaker|action)(?::[ \t]*|[ \t]+)(.+)$/u;
 const dialogueLine = /^\[([^\[\]]+)\](?:\s*\[(to|whisper|choice) ([^\[\]]+)\])?\s*:\s*(.+)$/u;
 
 function inlineSpeechLines(
@@ -61,7 +62,8 @@ function inlineSpeechLines(
     parts.push(line.slice(start, match.index));
     const opening = match[1] ?? match[3] ?? match[5];
     const name = match[2] ?? match[4];
-    const actor = name && identify(name);
+    const typed = current && match[1] && name ? typedSceneLabel.exec(name) : undefined;
+    const actor = name && typed?.[1] !== "action" && identify(typed?.[2] ?? name);
     const startOfControl = match.index + match[0].length - opening.length;
     if (current && match[1] && (!actor || actor === "player") && !reservedInlineLabel.test(name ?? "")) {
       start = startOfControl;
@@ -94,6 +96,7 @@ export function readOrdinaryScene(
   identify: (name: string) => string | undefined,
   crossingText: (route: NonNullable<NarrationReadset["sceneCrossings"]>[number]) => string,
   omit: (issue: Omission) => void,
+  shortCaption?: (name: string) => string | undefined,
 ) {
   const scene: Entry[] = [];
   let memories: unknown[] | undefined;
@@ -167,11 +170,14 @@ export function readOrdinaryScene(
     }
     // Only a standalone cast caption can start public speech. Private continuations keep their delivery.
     if (finalCrossings && quarantined !== "private" && !continuation?.whisper && continuation?.kind !== "impression") {
-      const caption = /^([^\[\]{}"“”\x60]{1,200}?):[ \t]+(["“].+)$/u.exec(line);
+      const caption = /^([^\[\]{}"“”\x60]{1,200}?):[ \t]*(["“].+)$/u.exec(line);
       if (caption) {
         const reserved = reservedInlineLabel.test(caption[1]);
-        const actor = !reserved && identify(caption[1]);
-        if (actor && actor !== "player") line = "[" + caption[1] + "]: " + caption[2];
+        const [label, words] = [caption[1].trim(), caption[2]];
+        // A short name can confirm a complete spoken line. Mixed prose keeps its existing playback scope.
+        const actor =
+          !reserved && (identify(label) ?? (firstSceneQuote(words) === words ? shortCaption?.(label) : undefined));
+        if (actor && actor !== "player") line = "[" + actor + "]: " + words;
         else {
           if (!flush()) break;
           continuation = undefined;
@@ -284,7 +290,7 @@ export function readOrdinaryScene(
       continue;
     }
     const literalSpeaker = label === "speaker" && !identify(label);
-    const typed = /^(speaker|action)(?::[ \t]*|[ \t]+)(.+)$/u.exec(label);
+    const typed = typedSceneLabel.exec(label);
     const performer = label === "action" || typed?.[1] === "action";
     if (performer && channel) {
       omit("invalid_dialogue_tag");
@@ -375,12 +381,12 @@ export function readOrdinaryScene(
       }
     }
     if (finalCrossings && who && !performer && !channel) {
-      const parts = sceneQuotedPassage(text, !remote);
-      if (parts) {
+      const passage = sceneQuotedPassage(text, !remote);
+      if (passage) {
+        const { parts, remainder } = passage;
         // Splitting a beat changes numeric references. Keep independently addressed memories.
         removedProse = true;
-        if (!remote && parts.map((part) => part.text).join(" ") !== text.replace(/\s+/gu, " "))
-          omit("invalid_dialogue_tag");
+        if (!remote && remainder) omit("invalid_dialogue_tag");
         if (remote) {
           const words = parts.filter((part) => part.kind === "speech").map((part) => part.text.slice(1, -1));
           if (!add({ kind: "speech", who, text: words.join(" ") })) break;
