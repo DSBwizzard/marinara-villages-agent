@@ -1602,8 +1602,11 @@ await runCase("scene-travel/adjacent-arrival", async () => {
             finishReason: "stop",
           };
         const claim = past.find((line) => line.text === bluff);
-        assert(claim && (claim.witnessedWords || (claim.kind === "words" && claim.who === "mara")));
-        assert(!claim.zoneCrossing);
+        assert(
+          claim?.witnessedWords ||
+            messages.some(({ role, content }) => role === "assistant" && content.includes("Mara: “" + bluff + "”")),
+        );
+        assert(!claim?.zoneCrossing);
         assert(!prompt.includes("Mara watched the note being hidden."));
         return { content: writer(mara({ words: "You can ask me again if you like." })), finishReason: "stop" };
       };

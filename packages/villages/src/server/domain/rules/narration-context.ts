@@ -59,6 +59,7 @@ import { nativeCircumstanceRoots } from "./native-continuity.js";
 import { sceneRepairOffers } from "./narration-circumstance.js";
 import { sceneSpriteSelection } from "./sprite-expressions.js";
 import { contactPosition } from "./venue-contact.js";
+import { sceneSpeakerDirectory } from "./tagged-scene-reply.js";
 import { sceneHearingAudience } from "./scene-record.js";
 import { recalledAppointment, sceneConfirmedAppointments } from "./agenda-overview.js";
 
@@ -458,6 +459,7 @@ export function narrationContinuityContext(
   const contextScopes = new Map(
     [...actors, ...npcCandidates.map((row) => row.holder)].map((holder) => [holder.id, holder.incarnation]),
   );
+  const speakers = sceneSpeakerDirectory(scene, undefined, npcCandidates);
   const historyPart = (
     view: (typeof history.episodes)[number],
     transcript: boolean,
@@ -487,6 +489,7 @@ export function narrationContinuityContext(
           ? ["player", ...writerIds.filter((id) => id !== "player")].sort()
           : undefined,
         dialogueOnlyHistory && (transcript || compactOlderRecall),
+        (caption) => speakers.resolveAlias(caption)?.id,
       );
     const text = JSON.stringify({
       interaction: transcript
@@ -511,6 +514,7 @@ export function narrationContinuityContext(
         ...(transcript
           ? {
               transcript: true,
+              sharedExchange: compact.sharedExchange,
               transcriptAt: dialogueOnlyHistory ? interaction.at.replace(/:\d{2}\.\d{3}Z$/u, "Z") : interaction.at,
               transcriptAudience: compact.audience,
               transcriptOrdinal: history.ordinal?.get(view.id),

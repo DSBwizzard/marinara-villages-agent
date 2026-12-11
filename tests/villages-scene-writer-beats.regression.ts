@@ -114,13 +114,9 @@ try {
   assert(callback.prompt.includes('"withPlayer"'));
   assert(!callback.prompt.includes("Present speakers:"));
   assert(!callback.prompt.includes("Hearing groups (GM only):"));
-  const history = callback.prompt.split("\n").filter((line) => line.startsWith('{"interaction":'));
-  const rememberedKey = history.find((line) => line.includes("Larkspur"));
-  assert(rememberedKey);
-  assert.deepEqual(JSON.parse(rememberedKey).interaction.pastDialogue, [
-    ["words", "player", "The red key is called Larkspur."],
-    ["words", "mara", "Larkspur. You named the key."],
-  ]);
+  assert(callback.prompt.includes("“The red key is called Larkspur.”"));
+  const publicSpeaker = echoRecovered.episode!.segments[0].name;
+  assert(callback.prompt.includes(publicSpeaker + ": “Larkspur. You named the key.”"));
   for (const unsafe of [
     { witnessedWords: { ref: "h:29.5", by: ["player"] } },
     { witnessedWords: { ref: "h:29.5" }, source: { spoken: 1, act: "accept" } },
@@ -191,7 +187,10 @@ try {
       const { historyLines, pastDialogue } = JSON.parse(line).interaction;
       return historyLines ?? pastDialogue.map(([kind, who, text]: string[]) => ({ kind, who, text }));
     });
-  assert(remembered.some((line) => line.text === "She sets a cup down. She pauses." && line.who === "mara"));
+  assert(
+    paced.prompt.includes("[action mara]: She sets a cup down. She pauses.") ||
+      remembered.some((line) => line.text === "She sets a cup down. She pauses." && line.who === "mara"),
+  );
   assert(remembered.every((line) => line.kind !== "speech" || !line.performedBy));
   assert((await world()).venues[0].access!.managerIds.includes("mara"));
   const speech = {
