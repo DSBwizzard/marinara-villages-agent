@@ -1,10 +1,12 @@
-// Test cases: scene-prefix/current-native-context, scene-prefix/ordinary-budget, scene-prefix/prose-crossings, scene-prefix/inline-speech, scene-prefix/returning-resident, scene-prefix/duplicate-captions, scene-prefix/shared-npc
+// Test cases: scene-prefix/short-speaker-captions, scene-prefix/current-native-context, scene-prefix/ordinary-budget, scene-prefix/prose-crossings, scene-prefix/inline-speech, scene-prefix/returning-resident, scene-prefix/duplicate-captions, scene-prefix/shared-npc
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
+import { sceneSpeakerDirectory } from "../packages/villages/src/server/domain/rules/tagged-scene-reply.js";
+import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
 import { configureSceneCostWorld } from "./fixtures/scene-cost.fixture.js";
 import { seedFoundingCircumstances } from "../packages/villages/src/server/domain/rules/founding-circumstances.js";
 import { retainNativeFact } from "../packages/villages/src/server/domain/rules/native-continuity.js";
@@ -517,6 +519,140 @@ await runCase("scene-prefix/returning-resident", async () => {
   } finally {
     await host.stop();
     mock.timers.reset();
+  }
+});
+
+await runCase("scene-prefix/short-speaker-captions", async () => {
+  const actor = "2aa482ab-fa33-4aa6-bf82-3b726866ea79";
+  const other = "5cf166de-4a30-4869-bb78-131f1aed15c2";
+  const name = "Tavi North";
+  const replies = [
+    'Tavi: "Oh. You mean tomorrow?"',
+    "She steadies her mug against the chipped sill.",
+    'Tavi North: "Yes. I would be glad to come."',
+    "She draws a wobbly circle in the condensation.",
+    'Tavi: "Would you bring the blue lantern?"',
+    "[impression]: That last question sounds easier for her.",
+  ].join("\n\n");
+  const first = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world) {
+      const resident = world.villagers[0];
+      resident.characterId = actor;
+      resident.cardSnapshot.id = actor;
+      resident.cardSnapshot.name = name;
+    },
+    configureScene(scene) {
+      scene.activeIds = [actor];
+      scene.participants = [{ characterId: actor, name, doing: "Keeping warm", zoneId: "common" }];
+      scene.sceneAttendance!.occupants = structuredClone(scene.participants);
+      scene.accompanying = [];
+    },
+  });
+  try {
+    first.resources.listCharacters = async () => [{ id: actor, revision: 1, data: { name } }];
+    const active = await first.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    assert.equal(active.statusCode, 200, active.body);
+    const captured = first.scene();
+    assert.equal(sceneSpeakerDirectory(captured, {}, []).shortCaption("Tavi"), actor);
+    const collision = { characterId: other, name: "Tavi Reed", doing: "Reading", zoneId: "exterior" };
+    const twoPresent = {
+      ...captured,
+      activeIds: [actor, other],
+      participants: [...captured.participants, collision],
+    };
+    assert.equal(sceneSpeakerDirectory(twoPresent, {}, []).shortCaption("Tavi"), undefined);
+    const offstage = { ...twoPresent, activeIds: [actor] };
+    assert.equal(sceneSpeakerDirectory(offstage, {}, []).shortCaption("Tavi"), undefined);
+    assert.equal(sceneSpeakerDirectory(offstage, {}, []).resolveAlias(name)?.id, actor);
+    const namedId = {
+      ...captured,
+      activeIds: ["tavi"],
+      participants: [{ ...captured.participants[0], characterId: "tavi" }],
+      sceneAttendance: {
+        ...captured.sceneAttendance!,
+        occupants: [{ ...captured.sceneAttendance!.occupants[0], characterId: "tavi" }],
+      },
+    };
+    assert.equal(sceneSpeakerDirectory(namedId, {}, []).shortCaption("Tavi"), "tavi");
+
+    let calls = 0;
+    first.model.chatComplete = async (messages) => {
+      calls++;
+      assert(messages.some(({ content }) => content.includes('Present speakers: ["Tavi North"]')));
+      return { content: replies, finishReason: "stop" };
+    };
+    const route = "/api/villages/rooms/turn";
+    const payload = {
+      sessionId: "browser",
+      submissionId: "short-caption-date",
+      mode: "chat",
+      targetId: "",
+      expectedSceneRevision: captured.sceneRevision,
+      ...sceneChatDraft('"Would you like to come with me tomorrow?"'),
+    };
+    const response = await first.app.inject({ method: "POST", url: route, payload });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(calls, 1);
+    const world = fixtureVillageState(first.records.get("villages-village").data, first.records);
+    const episode = world.episodes.records.find((entry) => entry.submissionId === payload.submissionId)!;
+    assert.deepEqual(
+      episode.segments.map(({ kind, content }) => [kind, content]),
+      [
+        ["dialogue", '"Oh. You mean tomorrow?"'],
+        ["narration", "She steadies her mug against the chipped sill."],
+        ["dialogue", '"Yes. I would be glad to come."'],
+        ["narration", "She draws a wobbly circle in the condensation."],
+        ["dialogue", '"Would you bring the blue lantern?"'],
+        ["narration", "That last question sounds easier for her."],
+      ],
+    );
+    for (const line of episode.segments.filter(({ kind }) => kind === "dialogue")) {
+      assert.equal(line.speakerId, actor);
+      assert.deepEqual(line.heardBy.toSorted(), [actor, "player"].sort());
+    }
+    assert(episode.segments.at(-1)!.narratorOnly);
+    const duplicate = await first.app.inject({ method: "POST", url: route, payload });
+    assert.equal(duplicate.statusCode, 200, duplicate.body);
+    assert.equal(calls, 1);
+
+    const reloaded = await packagedSceneServer({
+      records: new Map(structuredClone([...first.records])),
+      rawCompletion: true,
+    });
+    try {
+      reloaded.resources.listCharacters = first.resources.listCharacters;
+      reloaded.model.chatComplete = async (messages) => {
+        calls++;
+        const request = messages.map(({ content }) => content).join("\n");
+        for (const line of [
+          "Oh. You mean tomorrow?",
+          "Yes. I would be glad to come.",
+          "Would you bring the blue lantern?",
+        ])
+          assert(request.includes(line));
+        assert(!request.includes("That last question sounds easier for her."));
+        return { content: 'Tavi: "Yes, and I asked for a lantern."', finishReason: "stop" };
+      };
+      const active = await reloaded.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      assert.equal(active.statusCode, 200, active.body);
+      const followup = await reloaded.app.inject({
+        method: "POST",
+        url: route,
+        payload: {
+          ...payload,
+          submissionId: "short-caption-followup",
+          expectedSceneRevision: reloaded.scene().sceneRevision,
+          ...sceneChatDraft('"What did we say earlier?"'),
+        },
+      });
+      assert.equal(followup.statusCode, 200, followup.body);
+      assert.equal(calls, 2);
+    } finally {
+      await reloaded.stop();
+    }
+  } finally {
+    await first.stop();
   }
 });
 

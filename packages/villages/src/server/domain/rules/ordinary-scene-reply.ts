@@ -96,6 +96,7 @@ export function readOrdinaryScene(
   identify: (name: string) => string | undefined,
   crossingText: (route: NonNullable<NarrationReadset["sceneCrossings"]>[number]) => string,
   omit: (issue: Omission) => void,
+  shortCaption?: (name: string) => string | undefined,
 ) {
   const scene: Entry[] = [];
   let memories: unknown[] | undefined;
@@ -172,8 +173,11 @@ export function readOrdinaryScene(
       const caption = /^([^\[\]{}"“”\x60]{1,200}?):[ \t]*(["“].+)$/u.exec(line);
       if (caption) {
         const reserved = reservedInlineLabel.test(caption[1]);
-        const actor = !reserved && identify(caption[1]);
-        if (actor && actor !== "player") line = "[" + caption[1] + "]: " + caption[2];
+        const [label, words] = [caption[1].trim(), caption[2]];
+        // A short name can confirm a complete spoken line. Mixed prose keeps its existing playback scope.
+        const actor =
+          !reserved && (identify(label) ?? (firstSceneQuote(words) === words ? shortCaption?.(label) : undefined));
+        if (actor && actor !== "player") line = "[" + actor + "]: " + words;
         else {
           if (!flush()) break;
           continuation = undefined;

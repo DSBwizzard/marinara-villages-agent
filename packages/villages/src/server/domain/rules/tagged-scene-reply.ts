@@ -216,6 +216,22 @@ export function sceneSpeakerDirectory(
       ? match
       : undefined;
   };
+  function shortCaption(label: string) {
+    if (!/^[\p{L}][\p{L}\p{M}'’-]*$/u.test(label)) return undefined;
+    const owners = new Set(
+      identities.filter(([, name]) => aliasKey(name.trim().split(/\s+/u)[0]) === aliasKey(label)).map(([id]) => id),
+    );
+    const [id] = owners;
+    return owners.size === 1 &&
+      speakers.has(id) &&
+      belongsOnlyTo(label, id) &&
+      !labels[id] &&
+      scene.participants.some(
+        (person) => person.characterId === id && aliasKey(person.name.trim().split(/\s+/u)[0]) === aliasKey(label),
+      )
+      ? id
+      : undefined;
+  }
   const preferred = (id: string, display: string | undefined) => {
     if (
       !display ||
@@ -250,6 +266,7 @@ export function sceneSpeakerDirectory(
     capturedIdentities,
     addAlias,
     resolveAlias,
+    shortCaption,
     preferred,
     attributed,
     belongsOnlyTo,
@@ -293,15 +310,24 @@ export function decodeTaggedSceneReply(
   const aliasKey = readset.explicitNpcIntroduction
     ? npcNameKey
     : (label: string) => label.normalize("NFKC").trim().toLowerCase();
-  const { speakers, aliases, ambiguous, capturedIdentities, addAlias, resolveAlias, attributed, belongsOnlyTo } =
-    sceneSpeakerDirectory(
-      scene,
-      readset.npcSpeakerNames,
-      readset.npcCandidates,
-      readset.npcSpeakerLabels,
-      aliasKey,
-      readset.normalizedSceneHeaders === 2,
-    );
+  const {
+    speakers,
+    aliases,
+    ambiguous,
+    capturedIdentities,
+    addAlias,
+    resolveAlias,
+    shortCaption,
+    attributed,
+    belongsOnlyTo,
+  } = sceneSpeakerDirectory(
+    scene,
+    readset.npcSpeakerNames,
+    readset.npcCandidates,
+    readset.npcSpeakerLabels,
+    aliasKey,
+    readset.normalizedSceneHeaders === 2,
+  );
   const isActorLabel = (label: string) => {
     const key = aliasKey(label);
     return speakers.has(label) || capturedIdentities.has(key) || aliases.has(key) || ambiguous.has(key);
@@ -448,6 +474,7 @@ export function decodeTaggedSceneReply(
         content,
         readset,
         (name) => (name === "player" || speakers.has(name) || newcomers.has(name) ? name : resolveAlias(name)?.id),
+        shortCaption,
         (text, starts) => paragraphs.set(positions.length, { text, starts }),
         positionAtBeat,
         (explicitView) => {

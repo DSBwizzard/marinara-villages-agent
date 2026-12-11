@@ -196,6 +196,7 @@ export function* sceneWriterParts(
   content: string,
   readset: NarrationReadset,
   identify: (name: string) => string | undefined,
+  shortCaption: (name: string) => string | undefined,
   onParagraphs: (text: string, starts: number[]) => void,
   positionAtBeat: (id: string) => string,
   recordScenery: (explicitView: boolean) => void,
@@ -209,7 +210,7 @@ export function* sceneWriterParts(
   const ordered = flatReply || readset.writerBeats === 4;
   const ordinaryProse = readset.proseSceneReply && !content.trimStart().startsWith("{");
   const reply: Fields | null = ordinaryProse
-    ? readOrdinaryScene(content, readset, identify, (route) => residentCrossingText(readset, route), omit)
+    ? readOrdinaryScene(content, readset, identify, (route) => residentCrossingText(readset, route), omit, shortCaption)
     : ordered
       ? modelJsonWithinBounds(content)
         ? (parseSceneObject(content) ?? (readset.readableOrdinaryReply ? readOrdinaryFrames(content) : null))
