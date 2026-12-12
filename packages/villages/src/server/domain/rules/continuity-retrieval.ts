@@ -28,7 +28,7 @@ import type { RecallPriority } from "./recall-priority.js";
 import { recallTerms } from "./text-recall.js";
 import { protectedGenerationSources, recentSharedEpisodes } from "./episodes.js";
 
-function rank<T>(rows: T[], query: string, prose: (row: T) => string) {
+export function rankRecallText<T>(rows: T[], query: string, prose: (row: T) => string) {
   const terms = new Set(recallTerms(query)),
     frequencies = new Map<string, number>();
   const documents = rows.map((row, index) => {
@@ -658,7 +658,7 @@ export function selectActorContinuity(
     (row) => row.id,
   );
   let includedRelationship = false;
-  for (const { row } of rank(recentRelationships, request.query, (row) => row.version.text)) {
+  for (const { row } of rankRecallText(recentRelationships, request.query, (row) => row.version.text)) {
     const group = shared.get(row.id);
     if (!group) continue;
     shared.delete(row.id);

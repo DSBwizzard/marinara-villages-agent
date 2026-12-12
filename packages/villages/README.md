@@ -146,6 +146,8 @@ Read messages in small chunks with **Next**, and use **Transcript** to read earl
 
 For a first visit, try a greeting and a small action, then ask about the resident's day. Residents can agree, refuse, or suggest something else. A request or a future plan is not automatically a completed change.
 
+If a long conversation no longer fits, Villages can bring back an earlier exchange that everyone here witnessed in this Zone. Mentioning a detail from that exchange can help a resident remember.
+
 With quoted **Say** alone, leave **Speak here** selected for local conversation. Choose **Call out to** a known connected Zone or **Reply across to** an established voice for a single Send. People beside you hear your words. One person in the other Zone can hear and answer. Only you and that person hear the answer. A call grants no access. Choose **Whisper** from a nearby character’s portrait actions to send words only they can hear. Type your words directly in the Whisper form. A bystander can still see a visible gesture. Hearing someone across a connection gives you their words. Seeing their actions or exchanging an object requires being together. Saved exchanges retain their original witnesses.
 
 Heard asides appear above the Scene card beside the passage they accompany and remain in the transcript. They follow the same hearing rules as ordinary dialogue and whispers.

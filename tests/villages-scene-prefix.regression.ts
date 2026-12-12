@@ -505,10 +505,37 @@ await runCase("scene-prefix/returning-resident", async () => {
     assert(teaRequest.indexOf("last break in this conversation") > teaRequest.indexOf("No fixed hour."));
     assert(teaRequest.includes('"id":"mara"'));
     assert(!teaRequest.includes("Mara leaves."));
-    await send(tea, "exact-older-quote", "Why did you leave last time, and when did you say you'd be back?");
+    let latest = await send(
+      tea,
+      "exact-older-quote",
+      "Why did you leave last time, and when did you say you'd be back?",
+    );
     assert(captures[3].includes("I'll come back tomorrow after I finish my shift."));
     assert(!captures[3].includes("[memories]"));
     assert.equal(captures.length, 4);
+    for (let n = 1; n <= 4; n++) latest = await send(latest, "cup-" + n, "Tea sample number " + n + ".");
+
+    // Four exchanges fit. A callback must earn the fourth slot, keeping the latest three intact.
+    const fit = host.model.fitContext;
+    host.model.fitContext = (messages, options) => {
+      const result = fit(messages, options);
+      const rows = messages.filter((row) => row.role === "assistant").length;
+      const recalled = messages.some((row) => row.content.includes("sunny site"));
+      if (rows + Number(recalled) > 4) return { ...result, messages: [], trimmed: true };
+      return result;
+    };
+    latest = await send(latest, "pressure-plain", "Another cup?");
+    assert(!captures[8].includes("sunny site"));
+    await send(latest, "pressure-recall", "Which site sounded right for the pie stand?");
+    const recovered = captures[9];
+    assert.equal(captures.length, 10);
+    assert.equal(recovered.split("The sunny site sounds right for your pie stand.").length, 2);
+    assert(recovered.includes("I am weighing sites for my pie stand."));
+    assert(recovered.includes("2026-11-09"));
+    assert(!recovered.includes("[memories]"));
+    assert(recovered.includes("I'll come back tomorrow after I finish my shift."));
+    for (const recent of ["Tea sample number 3.", "Tea sample number 4.", "Another cup?"])
+      assert(recovered.includes(recent) && recovered.indexOf(recent) < recovered.indexOf("sunny site"));
   } finally {
     await host.stop();
     mock.timers.reset();

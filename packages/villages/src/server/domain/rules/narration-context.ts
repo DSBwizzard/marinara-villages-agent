@@ -34,6 +34,7 @@ import {
 } from "./continuity.js";
 import {
   generationActorViews,
+  rankRecallText,
   unavailableEvidenceVersions,
   relationshipAttitudes,
   selectActorContinuity,
@@ -985,7 +986,7 @@ export function narrationContinuityContext(
       }),
     },
   });
-  function selectParts(transcript: Part[], compactOlderRecall = false) {
+  function selectParts(transcript: Part[], compactOlderRecall = false, earlier?: Part) {
     const transcriptIds = new Set(transcript.map((part) => part.episodeIds[0]));
     const sceneParts = [...parts.slice(0, transcriptAfter), ...transcript, ...parts.slice(transcriptAfter)];
     const bookedRecall = sharedRecall.filter((view) => bookedEpisodes.has(view.id) && !transcriptIds.has(view.id));
@@ -1042,6 +1043,10 @@ export function narrationContinuityContext(
       for (const view of candidates) {
         if (earlierIds.has(view.id)) continue;
         if (fallback && !rankedIds.has(view.id)) return retain(fallback, fallback.episodeIds[0]);
+        if (earlier?.episodeIds[0] === view.id) {
+          if (retain(earlier, view.id)) return true;
+          continue;
+        }
         const episode = episodesById.get(view.id)!;
         const ordinaryExcerpt =
           !sharedRoom && dialogueOnlyHistory && priority === 0 && !bookedEpisodes.has(view.id) && !view.letters?.length;
@@ -1113,6 +1118,11 @@ export function narrationContinuityContext(
     if (!opening || !scene.visitEvent) {
       for (const view of history.encounterRecall ?? []) tryOlder([view], recallBudget, 1);
     }
+    // Keep bookings and existing semantic matches ahead of a text-only hit.
+    if (earlier && !earlierIds.has(earlier.episodeIds[0]) && takeRecall(earlier)) {
+      earlier.block.pruningPriority = -1;
+      sceneParts.push(earlier);
+    }
     const evidenceIds = new Set([...retained].map((part) => part.block.evidenceId));
     const bounded = sceneParts
       .filter((part) => retained.has(part) && hasWritingEvidence(part.block, evidenceIds))
@@ -1180,11 +1190,33 @@ export function narrationContinuityContext(
     memoryChange,
     requestedMemory,
     ...selectParts(transcript),
-    withTranscript: (ids: ReadonlySet<string>) =>
-      selectParts(
-        transcript.filter(({ block }) => ids.has(block.evidenceId!)),
-        dialogueOnlyHistory,
-      ),
+    withTranscript: (ids: ReadonlySet<string>) => {
+      const kept = transcript.filter(({ block }) => ids.has(block.evidenceId!));
+      // Search the exact common projection, never a draft or a private Episode.
+      // A cold local index may only have vectors for the newest exchanges.
+      if (sharedRoom && kept.length) {
+        const [match] = rankRecallText(transcript, recallInput, (part) => part.block.text);
+        if (match?.score > 0 && !ids.has(match.row.block.evidenceId!)) {
+          const { text, evidenceId, transcriptAt } = match.row.block;
+          const earlier: Part = {
+            ...match.row,
+            block: {
+              text: JSON.stringify({ at: transcriptAt }) + "\n" + text,
+              evidenceId,
+              optional: "history",
+            },
+          };
+          const selected = selectParts(kept, dialogueOnlyHistory, earlier);
+          // Try free space first. Only offer the oldest row in trade, keeping the last three.
+          const trade =
+            kept.length > 3 && selected.parts.includes(earlier)
+              ? { evidenceId: evidenceId!, select: () => selectParts(kept.slice(1), dialogueOnlyHistory, earlier) }
+              : undefined;
+          return { selected, trade };
+        }
+      }
+      return { selected: selectParts(kept, dialogueOnlyHistory), trade: undefined };
+    },
     access: narrationAccessScopes(captured, ["player", ...writerIds], scene.placeId),
     residence: narrationResidenceContext(captured, ["player", ...writerIds], at),
     places: narrationPlaceContext(captured, ["player", ...writerIds]),

@@ -425,17 +425,20 @@ export function createSceneWriting({
     const fittedIds = new Set(request.fitted.evidenceIds);
     const excluded = initialContext.parts.some(({ block }) => block.transcript && !fittedIds.has(block.evidenceId!));
     if (excluded && request.fitted.trimmed) {
-      const reconsidered = initialContext.withTranscript(fittedIds);
-      const refreshed = await assembleRequest({ ...initialContext, ...reconsidered }).catch((error: unknown) => {
-        if (!(error instanceof VillagesRequestError) || error.code !== "scene-context-capacity") throw error;
-        return request;
-      });
-      const refreshedIds = new Set(refreshed.fitted.evidenceIds);
-      if (
-        refreshed.fitted.maxTokens === request.fitted.maxTokens &&
-        reconsidered.parts.every(({ block }) => !block.transcript || refreshedIds.has(block.evidenceId!))
-      )
-        request = refreshed;
+      const { selected, trade } = initialContext.withTranscript(fittedIds);
+      const refit = async (selection: typeof selected) => {
+        const refreshed = await assembleRequest({ ...initialContext, ...selection }).catch((error: unknown) => {
+          if (!(error instanceof VillagesRequestError) || error.code !== "scene-context-capacity") throw error;
+        });
+        if (!refreshed || refreshed.fitted.maxTokens !== request.fitted.maxTokens) return;
+        const ids = new Set(refreshed.fitted.evidenceIds);
+        if (selection.parts.every(({ block }) => !block.transcript || ids.has(block.evidenceId!))) return refreshed;
+      };
+      request = (await refit(selected)) ?? request;
+      if (trade && !request.fitted.evidenceIds.includes(trade.evidenceId)) {
+        const swapped = await refit(trade.select());
+        if (swapped?.fitted.evidenceIds.includes(trade.evidenceId)) request = swapped;
+      }
     }
     const retained = await venueCheckpoint("writing-request:" + key, async () => request);
     assertRequestIdentity(retained, original, input);
