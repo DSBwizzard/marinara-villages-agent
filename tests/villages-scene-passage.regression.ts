@@ -282,7 +282,7 @@ await runCase("scene-passage/shared-date", async () => {
       repaired.model.chatComplete = async (m) => {
         const text = m.map((row) => row.content).join("\n");
         assert(text.includes(correction), "replacement missing from corrected history");
-        assert(text.includes("Leave unstated actors"));
+        assert(m.at(-1)?.content.includes("Personal recollection"));
         assert(!text.includes(passage));
         return { content: "Mara checks the light.", finishReason: "stop" };
       };
@@ -600,6 +600,12 @@ await runCase("scene-passage/voice", async () => {
     segments: [{ kind: "dialogue", speakerId: "mara", targetId: "player", delivery: "whisper", text: quiet.text }],
   });
   assert.equal(readScenePassage('Answer: {"scene":[{"kind":"quiet"', scope).value, null);
+  assert.deepEqual(
+    readScenePassage('Mara, Jr.: "Yes."', scope, (label) => (label === "Mara, Jr." ? "mara" : undefined)).value,
+    {
+      segments: [{ kind: "dialogue", speakerId: "mara", text: "Yes." }],
+    },
+  );
   const caption = 'Mara: "Ready."';
   assert.deepEqual(readScenePassage(caption, scope, identify).value, {
     segments: [{ kind: "dialogue", speakerId: "mara", text: "Ready." }],
@@ -707,7 +713,7 @@ await runCase("scene-passage/doorway", async () => {
     const sound = "A clink as she slides the lavender key aside with her knuckles.";
     const quiet = "Under the saucer.";
     h.model.chatComplete = async (m) => {
-      assert(m.some((row) => row.content.includes("Only spoken words carry")));
+      assert(m.some((row) => row.content.includes("Only labeled public speech carries")));
       return {
         content: JSON.stringify({
           scene: [
@@ -732,6 +738,8 @@ await runCase("scene-passage/doorway", async () => {
     const clear = "Give it a moment.";
     h.model.chatComplete = async (m) => {
       assert(!m[1].content.includes('{"scene"'));
+      assert(m.at(-1)?.content.includes("Mara: “…”"));
+      assert(!m.at(-1)?.content.includes("Aqua"));
       return { content: local + "\n\nMara: “" + clear + "”", finishReason: "stop" };
     };
     const shown = await send(h, "door-prose", "Is it safe?");

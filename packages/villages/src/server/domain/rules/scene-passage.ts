@@ -68,6 +68,8 @@ function spokenAnswer(raw: string, speaker: string, resolveSpeaker?: (name: stri
   return text.safeParse(words).data;
 }
 
+export const passageSpeakerLabel = (name: string) => /^[\p{L}\p{M}\p{N} .,’'-]+$/u.test(name);
+
 export function readScenePassage(
   content: string,
   scope: ScenePassage,
@@ -136,11 +138,10 @@ export function readScenePassage(
     // Only a complete, standalone public caption can travel. Do this before
     // splitting long prose so wrapping cannot create a new speaker boundary.
     if (captions && !impression && remaining === paragraph.trim() && remaining.length <= NARRATION_SEGMENT_CHARACTERS) {
-      const caption =
-        /^([\p{L}\p{M}\p{N} .’'-]+):[ \t]+(?:"([^"“”\r\n\u2028\u2029]+)"|“([^"“”\r\n\u2028\u2029]+)”)$/u.exec(
-          remaining,
-        );
-      const speakerId = caption && resolveSpeaker?.(caption[1]);
+      const caption = /^([^:\r\n]+):[ \t]+(?:"([^"“”\r\n\u2028\u2029]+)"|“([^"“”\r\n\u2028\u2029]+)”)$/u.exec(
+        remaining,
+      );
+      const speakerId = caption && passageSpeakerLabel(caption[1]) && resolveSpeaker?.(caption[1]);
       const words = (caption?.[2] ?? caption?.[3])?.trim();
       if (speakerId && scope.actors.includes(speakerId) && words && !/[\[\]{}<>*\x60]/u.test(words.normalize("NFKC"))) {
         if (segments.length >= MAX_NARRATION_SEGMENTS) return limits;

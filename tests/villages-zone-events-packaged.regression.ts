@@ -273,11 +273,13 @@ const model = {
   fitContext: (messages: any[], options: any) => ({ messages, ...options, trimmed: false }),
   async chatComplete(messages: { role: string; content: string }[], options?: { responseFormat?: unknown }) {
     completions++;
-    assert.match(messages[0].content, /GM of Villages/);
+    assert.equal(messages[0].role, "system");
+    assert.match(messages[0].content, /GM of Villages|## Writing direction/);
     const prompt = messages.map(({ content }) => content).join("\n");
     lastPrompt = prompt;
     if (!prompt.includes("Show a brief moment already in progress")) assert.equal(messages.at(-2)?.role, "user");
-    lastInput = messages.at(-2)?.content ?? "";
+    const boundary = messages.findIndex((m) => m.content === "## Current player submission");
+    lastInput = messages[boundary >= 0 ? boundary + 1 : messages.length - 2]?.content ?? "";
     if (lastInput === contactMessage) {
       assert.match(prompt, /Contact context: .*"boundaryZoneId":"kitchen"/u);
       assert.doesNotMatch(prompt, /"kind":"knock"|doorway contact/iu);
@@ -386,27 +388,27 @@ const submit = (id: string, message = "I watch the water.") => ({
   expectedSceneRevision: savedScene().sceneRevision,
 });
 const provide = (raw: object) => (answer = { content: JSON.stringify(raw), finishReason: "stop" });
-async function turn(id: string, raw: object, message?: string, contacted?: string) {
+async function turn(id: string, raw: object | string, message?: string, contacted?: string) {
   const payload = {
     ...submit(id, message),
     ...(contacted
       ? { composition: undefined, mode: "contact", contact: { kind: "call", boundaryZoneId: contacted } }
       : {}),
   };
-  provide(raw);
+  if (typeof raw === "string") answer = { content: raw, finishReason: "stop" };
+  else provide(raw);
   const before = completions;
   const result = await request("/rooms/turn", payload);
   if (contacted) assert.equal(lastInput, payload.message);
   else {
-    const parts = JSON.parse(lastInput) as { kind: string; text: string }[];
-    assert(parts.every((part) => payload.message.includes(part.text)));
     if (id === "mixed") {
+      const parts = JSON.parse(lastInput.split("\n").at(-1)!);
       assert.deepEqual(
-        parts.map((part) => part.kind),
+        parts.map((part: object) => Object.keys(part)[0]),
         ["private", "speech", "private"],
       );
-      assert.equal(parts[1]!.text, "“We can discuss the harbour tomorrow.”");
-    }
+      assert.equal(parts[1].speech, "“We can discuss the harbour tomorrow.”");
+    } else assert(lastInput.includes(payload.message));
   }
   assert.equal(completions, before + 1);
   assert.equal(turnOf(id)?.acceptance.status, "applied");
@@ -440,22 +442,8 @@ try {
 
   const spoken = "We can discuss the harbour tomorrow.";
   const original = "  I privately think of the hidden brass key.\nI say, “" + spoken + "”  🪑";
-  const ordinary = await turn(
-    "mixed",
-    {
-      segments: [{ id: "reply", kind: "dialogue", speakerId: "aqua", text: "Tomorrow sounds good." }],
-      keep: [
-        {
-          id: "remember",
-          for: ["aqua", "player"],
-          class: "information",
-          text: spoken,
-          source: [{ input: spoken, ground: { kind: "spoken", to: ["aqua"] } }],
-        },
-      ],
-    },
-    original,
-  );
+  // Bystanders can hear the quoted player words. The response has private guidance.
+  const ordinary = await turn("mixed", "Aqua smiles. “Tomorrow sounds good.”", original);
   const mixed = episodeOf("mixed")!;
   const savedInput = savedScene().lines.find((line) => line.kind === "input")!;
   assert.equal(savedInput.content, original);
@@ -464,7 +452,7 @@ try {
   assert(!JSON.stringify(mixed.grounding).includes("hidden brass key"));
   const logicalWorld = storedVillage(records);
   assert(
-    continuityViews(logicalWorld.continuity, continuityActor(logicalWorld, "aqua")!, at, new Set()).some(
+    !continuityViews(logicalWorld.continuity, continuityActor(logicalWorld, "aqua")!, at, new Set()).some(
       (view) => view.version.text === spoken,
     ),
   );
@@ -480,7 +468,7 @@ try {
     );
     const recalled = JSON.stringify(view);
     assert.equal(recalled.includes(spoken), canHear);
-    assert.equal(recalled.includes("Tomorrow sounds good."), canHear);
+    assert(!recalled.includes("Tomorrow sounds good."), "private guidance does not give the reply to bystanders");
     assert(!recalled.includes("hidden brass key"));
   }
   const scope = ordinary.session.playback.scope;
@@ -526,9 +514,7 @@ try {
   const doorwayPublic = JSON.stringify(await history(scope));
   assert.match(doorwayPublic, /I can hear you from the Kitchen/);
   assert.doesNotMatch(JSON.stringify(doorway) + doorwayPublic, /Distant Resident|UNSEEN BEDROOM FURNITURE|"soundOnly"/);
-  await turn("local", {
-    segments: [{ kind: "dialogue", speakerId: "aqua", text: "The tide is coming in." }],
-  });
+  await turn("local", "Aqua: “The tide is coming in.”", '"How is the water?"');
   const local = episodeOf("local")!.segments[0];
   assert.deepEqual(local.heardBy.toSorted(), ["aqua", "feddy", "neighbor", "player"]);
   assert.equal(local.soundOnly, undefined);
@@ -698,21 +684,23 @@ try {
     submissionId: string,
     message: string,
     content: string | ((prompt: string) => string),
-    contact: boolean | "approach" = false,
+    contact: false | "approach" | "address" | "aqua" | "feddy" = false,
     status = 200,
   ) {
     const { session: current } = await request("/rooms/active");
     assert.equal(current.id, entranceId);
+    const call = contact === "aqua" || contact === "feddy";
     const payload = {
       sessionId: entranceId,
       submissionId,
-      ...(contact ? { message: message } : sceneChatDraft(message)),
-      mode: contact === true ? "contact" : "chat",
+      ...(call || contact === "approach" ? { message } : sceneChatDraft(message)),
+      ...(contact === "address" ? { targetId: "aqua", sceneAction: { kind: "address", actorId: "aqua" } } : {}),
+      mode: call ? "contact" : "chat",
       expectedSceneRevision: current.sceneRevision,
       ...(current.operation?.kind === "turn" && !!current.operation.error && current.operation.status !== "running"
         ? { replaceOfOperationId: current.operation.id, retryOfAttemptId: current.operation.attemptId }
         : {}),
-      ...(contact === true ? { targetId: "aqua", contact: { kind: "call", boundaryZoneId: "terrace" } } : {}),
+      ...(call ? { targetId: contact, contact: { kind: "call", boundaryZoneId: "terrace" } } : {}),
       ...(contact === "approach" ? { targetId: "", sceneAction: { kind: "approach" } } : {}),
     };
     answer = { content, finishReason: "stop" };
@@ -739,7 +727,7 @@ try {
     "terrace",
   );
 
-  assert.match(JSON.stringify(untagged), /missing_entrance_viewpoint/);
+  assert.match(JSON.stringify(untagged), /structured_reply/);
 
   const unbound = await entranceTurn(
     "entrance-unbound",
@@ -748,18 +736,15 @@ try {
       setting("The tap makes the glass rattle once."),
       person("aqua", { words: "One moment." }, { visible: "Aqua opens the door and stands beside you." }),
     ),
+    false,
+    502,
   );
-  assert.match(JSON.stringify(unbound.lines), /One moment/);
-  assert.doesNotMatch(JSON.stringify(unbound.lines), /opens the door|glass rattle/);
-  assert.deepEqual(episodeOf("entrance-unbound")!.commandReceipts, []);
+  assert.doesNotMatch(JSON.stringify(unbound), /One moment|opens the door|glass rattle/);
+  assert.equal(episodeOf("entrance-unbound"), undefined);
   assert.deepEqual(savedEntrance().activeIds, []);
   const windowParagraphs = ["Rain beads on the glass.", "A bolt scrapes.", "Light spills across the sill."];
-  const visible = await entranceTurn(
-    "entrance-visible",
-    "I wait by the window.",
-    writer(...windowParagraphs.map((text) => ({ parts: [{ private: text }] }))),
-  );
-  assert(lastPrompt.includes("The viewpoint is the player’s side"));
+  const visible = await entranceTurn("entrance-visible", "I wait by the window.", windowParagraphs.join("\n\n"));
+  assert(lastPrompt.includes("The player is alone here."));
   assert.deepEqual(
     visible.lines.slice(-3).map((line: { content: string }) => line.content),
     windowParagraphs,
@@ -782,7 +767,7 @@ try {
   const ordinaryRain = await entranceTurn(
     "entrance-observed-rain",
     "I look at the windowsill again.",
-    writer({ parts: [{ private: "Rain pools beneath the window." }] }),
+    "Rain pools beneath the window.",
   );
   assert.equal(ordinaryRain.lines.at(-1).content, "Rain pools beneath the window.");
   assert(
@@ -803,11 +788,7 @@ try {
     502,
   );
   assert.equal(episodeOf("entrance-impossible-gesture"), undefined);
-  await entranceTurn(
-    "entrance-cue",
-    "Did anybody notice?",
-    writer({ parts: [{ private: "A floorboard creaks across the threshold." }] }),
-  );
+  await entranceTurn("entrance-cue", "Did anybody notice?", "A floorboard creaks across the threshold.");
   assert.deepEqual(savedEntrance().doorwayContacts, []);
   assert.deepEqual(episodeOf("entrance-cue")!.segments[0].heardBy, ["player"]);
 
@@ -817,23 +798,19 @@ try {
     "[aqua] [whisper feddy]: Keep this quiet.\n" +
       "[move 999999]\n[unknown]: Impossible.\n[action aqua]: An unseen gesture.\n" +
       'This stays between us. [aqua]: "The blue ledger is under the mat."\n\n[aqua]: "I can hear you."',
+    false,
+    502,
   );
-  assert.match(JSON.stringify(privateWords.lines), /I can hear you/);
-  assert.doesNotMatch(JSON.stringify(privateWords.lines), /ledger|Keep this quiet/);
-  const privateEpisode = episodeOf("entrance-private-continuation")!;
-  assert(!privateEpisode.segments.some((line) => line.content.includes("blue ledger")));
-  assert.deepEqual(privateEpisode.segments.find((line) => line.content === "Keep this quiet.")!.heardBy.toSorted(), [
-    "aqua",
-    "feddy",
-  ]);
+  assert.doesNotMatch(JSON.stringify(privateWords), /ledger|Keep this quiet|I can hear you/);
+  assert.equal(episodeOf("entrance-private-continuation"), undefined);
 
   const audible = await entranceTurn(
     "entrance-ordinary",
     "I listen at the entrance.",
-    writer(person("aqua", { words: "The tide will turn soon." })),
+    "You hear a wave break on the shore.",
   );
-  assert(audible.lines.some((line: { content: string }) => line.content === "The tide will turn soon."));
-  assert(episodeOf("entrance-ordinary")!.segments[0].heardBy.includes("player"));
+  assert(audible.lines.some((line: { content: string }) => line.content === "You hear a wave break on the shore."));
+  assert.deepEqual(episodeOf("entrance-ordinary")!.segments[0].heardBy, ["player"]);
   assert.deepEqual(savedEntrance().doorwayContacts, []);
 
   const offstage = await entranceTurn(
@@ -884,7 +861,7 @@ try {
         person("distant", { visible: "Distant Resident stops beside you." }),
         person("aqua", { words: "I can talk out here." }),
       ),
-    false,
+    "aqua",
     502,
   );
   assert.doesNotMatch(JSON.stringify(missingCrossingProse), /Water drips|I can talk out here/);
@@ -895,7 +872,7 @@ try {
     "entrance-contact-other-listener",
     'I call toward the terrace, "Is anyone there?"',
     writer(person("aqua", { words: "Feddy, can you hear that?", to: "Feddy Fastbayer" })),
-    true,
+    "aqua",
   );
   const overheard = episodeOf("entrance-contact-other-listener")!.segments[0];
   assert.equal(overheard.targetId, "feddy");
@@ -906,7 +883,7 @@ try {
     "entrance-contact-answer",
     'I call toward the terrace, "Is anyone there?"',
     writer(setting("The terrace falls quiet."), person("aqua", { words: "I hear you from here." })),
-    true,
+    "aqua",
   );
   assert.match(JSON.stringify(contactAnswer.lines), /I hear you from here/);
   assert.match(JSON.stringify(contactAnswer.lines), /The terrace falls quiet/);
@@ -916,8 +893,9 @@ try {
   assert.equal(episodeOf("entrance-contact-answer")!.commandReceipts.length, 0);
   const continuedAnswer = await entranceTurn(
     "entrance-contact-continues",
-    'I ask, "Can you still hear me?"',
-    writer(person("aqua", { words: "Yes, from the terrace." })),
+    '"Can you still hear me?"',
+    "Yes, from the terrace.",
+    "address",
   );
   assert.doesNotMatch(JSON.stringify(continuedAnswer.lines), /Aqua sits beside you/);
   assert.match(JSON.stringify(continuedAnswer.lines), /Yes, from the terrace/);
@@ -928,15 +906,19 @@ try {
     "entrance-unknown-actor",
     "I wait beside the entrance.",
     writer(person("distant", { visible: "Distant Resident joins the conversation." })),
-    false,
+    "aqua",
     502,
   );
   assert.equal(episodeOf("entrance-unknown-actor"), undefined);
-  const steppedOut = await entranceTurn("entrance-crossing", "I wait beside the entrance.", (prompt) =>
-    writer(person("aqua", { words: "Words from before the crossing." }, { words: "I’ll step outside." }), {
-      cross: fixtureCrossing(prompt, "aqua", "exterior"),
-      parts: [{ visible: "Aqua rounds the corner of the terrace and stops beside the entrance post." }],
-    }),
+  const steppedOut = await entranceTurn(
+    "entrance-crossing",
+    "I wait beside the entrance.",
+    (prompt) =>
+      writer(person("aqua", { words: "Words from before the crossing." }, { words: "I’ll step outside." }), {
+        cross: fixtureCrossing(prompt, "aqua", "exterior"),
+        parts: [{ visible: "Aqua rounds the corner of the terrace and stops beside the entrance post." }],
+      }),
+    "aqua",
   );
   assert.equal(steppedOut.zoneId, "exterior");
   assert.deepEqual(steppedOut.activeIds, ["aqua"]);
@@ -944,7 +926,7 @@ try {
     steppedOut.participants.map((person: { characterId: string }) => person.characterId),
     ["aqua"],
   );
-  assert.match(JSON.stringify(steppedOut.lines), /Aqua steps into/);
+  assert.match(JSON.stringify(steppedOut.lines), /Aqua rounds the corner/);
   assert.match(JSON.stringify(steppedOut.lines), /step outside/);
   assert.match(JSON.stringify(steppedOut), /Words from before the crossing/);
   assert.doesNotMatch(JSON.stringify(steppedOut), /Distant Resident/);
@@ -962,10 +944,11 @@ try {
         cross: fixtureCrossing(prompt, "aqua", "terrace"),
         parts: [{ visible: "Aqua lifts a hand in farewell and heads back onto the terrace." }],
       }),
+    "feddy",
   );
   assert.deepEqual(steppedBack.activeIds, []);
   assert.deepEqual(steppedBack.participants, []);
-  assert.match(JSON.stringify(steppedBack.lines), /Aqua steps into/);
+  assert.match(JSON.stringify(steppedBack.lines), /Aqua lifts a hand/);
   assert.equal(savedEntrance().doorwayContacts?.[0]?.characterZoneId, "terrace");
 
   await restart(beforeAnswer);
@@ -991,27 +974,15 @@ try {
   );
   await entranceTurn(
     "entrance-npc-ungrounded-departure",
-    "I raise the parcel.",
-    writer(person("Mera", { words: "Let me see." }), {
-      parts: [{ visible: "The shopkeeper slips behind the chained door." }],
-    }),
+    '"Can you see the parcel?"',
+    "Mera: “Let me see.”\n\nThe shopkeeper slips behind the chained door.",
   );
   assert.deepEqual(episodeOf("entrance-npc-ungrounded-departure")?.commandReceipts, []);
   assert.deepEqual(savedEntrance().activeIds, [shopkeeper]);
   const stillOutside = await entranceTurn(
     "entrance-npc-follow-up",
-    "I raise the parcel toward the glass, keeping my feet outside.",
-    writer(
-      { parts: [{ private: "The parcel catches the light from the window." }] },
-      person(
-        shopkeeper,
-        {
-          visible:
-            "She looks at the parcel, then at your face, and doesn't reach for it. Her cloth goes into her apron pocket.",
-        },
-        { words: "That's not from my shelves." },
-      ),
-    ),
+    '"Does this parcel look familiar?"',
+    "[impression]: The parcel catches the light from the window.\n\nShe looks at the parcel, then at your face, and doesn't reach for it. Her cloth goes into her apron pocket.\n\nMera: “That's not from my shelves.”",
   );
   assert.equal(stillOutside.zoneId, "exterior");
   assert.deepEqual(stillOutside.activeIds, [shopkeeper]);
@@ -1038,6 +1009,7 @@ try {
   assert(followUp.segments.slice(1).every(({ heardBy }) => heardBy.includes("player") && heardBy.includes(shopkeeper)));
 
   await restart(baseline);
+  // Explicit contact can still settle independent evidence. Ordinary passages cannot create keeps.
   const validKeep = {
     id: "news",
     for: ["player"],
@@ -1046,10 +1018,15 @@ try {
     source: [{ segment: "news" }],
   };
   const rejectedKeep = { ...validKeep, id: "discard", source: [{ segment: "missing" }], independent: true };
-  await turn("optional-effect", {
-    segments: [{ id: "news", kind: "dialogue", speakerId: "aqua", text: validKeep.text }],
-    keep: [validKeep, rejectedKeep],
-  });
+  await turn(
+    "optional-effect",
+    {
+      segments: [{ id: "news", kind: "dialogue", speakerId: "aqua", text: validKeep.text }],
+      keep: [validKeep, rejectedKeep],
+    },
+    "What about the workshop?",
+    "kitchen",
+  );
   const optionalEpisode = episodeOf("optional-effect")!;
   assert.equal(optionalEpisode.continuityVersionIds.length, 1);
   assert.deepEqual(
@@ -1057,6 +1034,8 @@ try {
     ["discard"],
   );
   assert.deepEqual(turnOf("optional-effect")?.acceptance.rejected, optionalEpisode.rejectedEffects);
+  await restart();
+  assert.equal((await request("/rooms/active")).session.replyWarning, "detail");
 
   const thought = "I secretly suspect the old compass is stolen.",
     attempt = "I try to push the cup away.",
@@ -1068,52 +1047,25 @@ try {
         { kind: "do", end: thought.length + 2 + attempt.length },
       ],
     };
-  answer = {
-    content: writer(
-      person("player", { visible: observation, keep: { id: "observed", for: ["aqua"], class: "experience" } }),
-      person("aqua", {
-        words: "Easy there.",
-        keep: [
-          {
-            id: "attempt",
-            for: ["aqua"],
-            class: "experience",
-            source: [{ input: attempt, ground: { kind: "visible-action", to: ["aqua"] } }],
-          },
-          {
-            id: "thought",
-            class: "perspective",
-            for: ["player"],
-            owner: "player",
-            text: thought,
-            source: [{ input: thought, ground: { kind: "private" } }],
-          },
-        ],
-      }),
-    ),
-    finishReason: "stop",
-  };
+  answer = { content: observation + "\n\nEasy there.", finishReason: "stop" };
   const beforeComposed = completions;
   await request("/rooms/turn", composed);
-  assert.match(lastPrompt, /Write plain paragraphs/);
+  assert.match(lastPrompt, /Write the public scene directly/);
   assert.doesNotMatch(lastPrompt, /visible-action/);
   assert.equal(turnOf(composed.submissionId)?.acceptance.status, "applied");
   const composedEpisode = episodeOf(composed.submissionId)!;
-  assert.equal(composedEpisode.continuityVersionIds.length, 1);
-  assert.deepEqual(
-    composedEpisode.rejectedEffects?.map(({ id }) => id),
-    ["attempt", "thought"],
-  );
-  assert.equal(
-    storedVillage(records).continuity.versions.find(({ id }) => id === composedEpisode.continuityVersionIds[0])?.text,
-    observation,
-  );
+  assert.equal(composedEpisode.continuityVersionIds.length, 0);
+  assert(composedEpisode.segments.every((line) => line.narratorOnly && !line.heardBy.includes("aqua")));
+  assert.equal(composedEpisode.segments[0].content, observation);
   assert(!composedEpisode.grounding.some(({ excerpt }) => excerpt === thought || excerpt === attempt));
   await restart();
-  assert.equal((await request("/rooms/active")).session.replyWarning, "detail");
+  assert(
+    (await request("/rooms/active")).session.lines.some((line: { content: string }) => line.content === observation),
+  );
   await request("/rooms/turn", composed);
   assert.equal(completions, beforeComposed + 1);
-  await turn("composed-next", { segments: [{ kind: "dialogue", speakerId: "aqua", text: "The table is dry." }] });
+  await turn("composed-next", "Aqua: “The table is dry.”", '"How is the table?"');
+  assert(!lastPrompt.includes(observation));
   assert(!lastPrompt.includes(thought));
   assert(!lastPrompt.includes(attempt));
 
@@ -1249,7 +1201,8 @@ try {
   assert.equal(completions, beforeGathering + 1);
   const resumed = (await request("/rooms/active")).session;
   assert.deepEqual(resumed.activeIds, founded.activeIds, "The admitted cast is still present for the player's reply");
-  provide({ segments: [{ kind: "dialogue", speakerId: "aqua", text: "Two by the window, please." }] });
+  const replyAtGathering = "Aqua waves toward the window. “Two by the window, please.”";
+  answer = { content: replyAtGathering, finishReason: "stop" };
   const answered = (
     await request("/rooms/turn", {
       sessionId: founded.id,
@@ -1260,7 +1213,7 @@ try {
       ...sceneChatDraft('"Where do you want the plates?"'),
     })
   ).session;
-  assert.equal(answered.lines.at(-1)?.content, "Two by the window, please.");
+  assert.equal(answered.lines.at(-1)?.content, replyAtGathering);
   assert.equal(completions, beforeGathering + 2);
   assert.deepEqual((await request("/rooms/active")).session.activeIds, ["neighbor"], "Routine attendance resumes");
 

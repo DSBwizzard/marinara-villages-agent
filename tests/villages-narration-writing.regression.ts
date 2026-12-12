@@ -2311,15 +2311,16 @@ await runCase("narration-writing/witnessed-return", async () => {
     assert.equal(f.calls.purchases, requests + 1);
     return result.episode;
   };
+  // A private thought guides only its own reply. Establish the witnessed
+  // exchange on a public turn so the later visit can actually recall it.
+  await send("private", secret, "Mara looks up.");
   const meeting = await send(
     "parcel",
-    '"' + spoken + '" ' + secret,
-    writer(
-      { who: f.id, parts: [{ visible: exchanged }] },
-      ...Array.from({ length: 5 }, (_, n) =>
-        says("Mara", "The wind rattled the kitchen shutters overnight. ".repeat(22) + n),
-      ),
-    ),
+    JSON.stringify(spoken),
+    [
+      exchanged,
+      ...Array.from({ length: 5 }, (_, n) => "The wind rattled the kitchen shutters overnight. ".repeat(22) + n),
+    ].join("\n\n"),
   );
   assert.equal(meeting.continuityVersionIds.length, 0, "the Episode itself must suffice");
   const returned = async () => {

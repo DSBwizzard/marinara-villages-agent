@@ -81,7 +81,7 @@ import { zoneEventHearingContext, zoneEventScene } from "../../domain/rules/zone
 import { contactNeighbors, contactPosition, hearsPlayerSpeech } from "../../domain/rules/venue-contact.js";
 import { bedroomChoices } from "../../domain/rules/bedroom-knowledge.js";
 import { sceneHearingAudience } from "../../domain/rules/scene-record.js";
-import { captureScenePassage } from "../../domain/rules/scene-passage.js";
+import { captureScenePassage, passageSpeakerLabel } from "../../domain/rules/scene-passage.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
 import { capturedSceneCalendar, sceneWritingCalendar } from "../../domain/rules/scene-calendar.js";
 import { decodeTaggedSceneReply, sceneSpeakerDirectory } from "../../domain/rules/tagged-scene-reply.js";
@@ -436,6 +436,15 @@ export function createSceneWriting({
     trace?.("preparation and context fit", performance.now() - started);
     return { ...retained, resolvedModel: await capturedModel(retained, model) };
 
+    function passageLabels(selectedContext: ReturnType<typeof buildContext>): Record<string, string> {
+      return Object.fromEntries(
+        (passage?.actors ?? []).flatMap((id) => {
+          const npc = findNpc(village, id);
+          return npc && !selectedContext.metNpcIds.includes(id) ? [[id, unfamiliarNpcLabel(npc)]] : [];
+        }),
+      );
+    }
+
     function passageReadset(selectedContext: ReturnType<typeof buildContext>, evidenceIds: string[]): NarrationReadset {
       const readset = fittedNarrationReadset(
         authority,
@@ -462,12 +471,7 @@ export function createSceneWriting({
         explicitNpcIntroduction: true,
         metNpcIds: selectedContext.metNpcIds,
         npcSpeakerNames,
-        npcSpeakerLabels: Object.fromEntries(
-          passage!.actors.flatMap((id) => {
-            const npc = findNpc(village, id);
-            return npc && !selectedContext.metNpcIds.includes(id) ? [[id, unfamiliarNpcLabel(npc)]] : [];
-          }),
-        ),
+        npcSpeakerLabels: passageLabels(selectedContext),
         playerNavigation: "explicit",
         retryEpisodeRevision: authority.episodes.revision,
       };
@@ -506,6 +510,17 @@ export function createSceneWriting({
         const captions =
           !passage.privateGuidance &&
           (passage.kind === "doorway" || people.some((person) => person.characterId.startsWith(NPC_PREFIX)));
+        const labels: string[] = [];
+        if (captions && !remote) {
+          const roles = passageLabels(selectedContext);
+          const directory = sceneSpeakerDirectory(scene, npcSpeakerNames, selectedContext.npcCandidates, roles);
+          for (const { characterId, name } of people) {
+            const label = [npcSpeakerNames[characterId], name, roles[characterId]].find(
+              (value) => value && passageSpeakerLabel(value) && directory.resolveAlias(value)?.id === characterId,
+            );
+            if (label) labels.push(label + ": “…”");
+          }
+        }
         const direction = [
           remote
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
@@ -523,8 +538,8 @@ export function createSceneWriting({
           ? "Write only the words they call back, on one line. Omit the speaker label, quotation marks, gestures and narration."
           : solo
             ? "Write in paragraphs. Use private thoughts only to guide this reply."
-            : captions
-              ? "Write the local scene in prose. Give each public speech its own paragraph as Name: “words” using a present speaker. Keep gestures and surroundings separate. Only spoken words carry beyond this room. Keep private thoughts private."
+            : labels.length
+              ? "Write a local scene in script form. Only labeled public speech carries. Keep private thoughts private."
               : "Write the public scene directly in natural paragraphs. Make the speaker clear. Begin after the player's words. Keep private thoughts private.";
         // Keep the changing turn outside both the stable format and witnessed history.
         const submissionText = remote
@@ -567,8 +582,7 @@ export function createSceneWriting({
                     ? profile +
                       "\nThe player has not met this person. Refer to them as " +
                       unfamiliarNpcLabel(npc) +
-                      " in narration until they speak to the player." +
-                      (captions && !remote ? " Use their full name in the speech label." : "")
+                      " in narration until they speak to the player."
                     : profile,
               };
             }),
@@ -615,11 +629,24 @@ export function createSceneWriting({
             ),
           ],
         });
+        const reminder = [
+          labels.length
+            ? "Give each speech a paragraph of its own. Use one of these labels, then only their words in quotes:\n" +
+              labels.join("\n\n") +
+              "\n\nPut gestures in separate paragraphs. Repeat the label when speech resumes. Leave the player and their belongings in their control."
+            : "",
+          references.some(({ block }) => block.evidenceId?.startsWith("shared-correction:"))
+            ? "A corrected account gives facts. Personal recollection extends only to what it states. If asked, have the character distinguish what they know for sure from what they cannot account for. No invented explanation."
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
         const fitted = fitSceneWritingMessages(
           model,
           blocks,
           submissionText,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
+          reminder,
         );
         return {
           fitted,
