@@ -336,9 +336,7 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
       assert(messages.every(({ content }) => !content.includes('choice:"bedroom"')));
       if (calls === 2) assert(messages.some(({ content }) => content.includes(words)));
       return {
-        content: JSON.stringify({
-          beats: [{ who: "mara", parts: [{ words }] }],
-        }),
+        content: calls === 1 ? words : JSON.stringify({ scene: [{ kind: "speech", text: words }] }),
         finishReason: "stop",
       };
     };
@@ -348,7 +346,9 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
         submissionId,
         mode: "chat",
         expectedSceneRevision: (await request("/rooms/active")).session.sceneRevision,
-        ...sceneChatDraft('"Where do you sleep?"'),
+        ...(submissionId === "shared"
+          ? { message: "Where do you sleep?", targetId: "mara", sceneAction: { kind: "whisper", actorId: "mara" } }
+          : sceneChatDraft('"Where do you sleep?"')),
       });
     await send("unmarked");
     assert.equal(await shown(), undefined);

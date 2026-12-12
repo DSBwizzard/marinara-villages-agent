@@ -454,9 +454,7 @@ export function narrationContinuityContext(
     parts.push({
       ...emptyPart(),
       provenance: {
-        [continuityHolderKey(perspective.holder)]: [
-          continuitySourceUnit(continuityKnowledge(perspective, state.seed, episodeId)),
-        ],
+        [continuityHolderKey(perspective.holder)]: [continuityVersionUnit(perspective.version.id)],
       },
       block: {
         text:
@@ -733,7 +731,8 @@ export function narrationContinuityContext(
         ...(passage &&
           audience.every((id) => group.knownFor.some(({ actorId }) => actorId === id)) && {
             passageReference: true as const,
-            uncitedTranscript: true as const,
+            // Preserve each holder's knowledge proof without granting citation or edit authority.
+            readOnly: true as const,
           }),
         block: {
           text: JSON.stringify({

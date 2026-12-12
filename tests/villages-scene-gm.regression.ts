@@ -71,13 +71,14 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       : "  *I privately think about the silver key.* I ask, “Tea?”\n  🪑  ";
     host.model.chatComplete = async (messages: any[]) => {
       calls++;
-      const submission = JSON.parse(messages.at(invited && calls === 1 ? -1 : -2).content);
+      const last = messages.at(-1).content;
+      const submission = JSON.parse(invited ? last : last.slice(last.indexOf("\n") + 1));
       if (calls === 1 && !invited) {
         assert.deepEqual(
-          submission.map((part: { kind: string }) => part.kind),
+          submission.map((part: object) => Object.keys(part)[0]),
           ["private", "speech", "private"],
         );
-        assert.deepEqual(submission[1], { kind: "speech", text: "“Tea?”", source: { spoken: 1 } });
+        assert.deepEqual(submission[1], { speech: "“Tea?”" });
       } else if (calls === 1) {
         assert.deepEqual(submission, [{ kind: "speech", text: message, source: { spoken: 1 } }]);
         const prompt = messages.map((row) => row.content).join("\n");
@@ -96,7 +97,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
           }),
           finishReason: "stop",
         };
-      } else assert.deepEqual(submission, [{ kind: "private", text: "Why?" }]);
+      } else assert.deepEqual(submission, [{ private: "Why?" }]);
       if (calls === 2)
         assert(
           messages.every((row) => !row.content.includes(message)),
@@ -104,37 +105,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
         );
       return {
         finishReason: "stop",
-        content: JSON.stringify({
-          segments: [
-            {
-              id: "said",
-              kind: "dialogue",
-              speakerId: "mara",
-              text: invited
-                ? "Yes, you can use the workshop now."
-                : calls === 1
-                  ? "Tea sounds good."
-                  : "It is a quiet way to spend the afternoon.",
-              ...(invited ? { requires: ["invite"] } : {}),
-            },
-          ],
-          ...(invited
-            ? {
-                commands: [
-                  {
-                    id: "invite",
-                    type: "access.decide",
-                    by: "mara",
-                    venue: "mill",
-                    zone: "workshop",
-                    decision: { outcome: "invite-now", visitor: "player" },
-                    at: "said",
-                    source: ["said"],
-                  },
-                ],
-              }
-            : {}),
-        }),
+        content: calls === 1 ? "Tea sounds good." : "It is a quiet way to spend the afternoon.",
         usage: { inputTokens: 10, outputTokens: 10 },
       };
     };
@@ -307,11 +278,11 @@ async function checkNarrationAndSpeech(separate: boolean) {
   const ambient = "She turns the cup once on its saucer.";
   const speech = "I read “Please wait here” on the sign.";
   const whisper = "I think someone is waiting.";
-  const thought = "*I wonder if I should leave.*";
+  const attempt = "I lay a board on the empty table.";
   let calls = 0;
   host.model.chatComplete = async (messages: { content: string }[]) => {
     calls++;
-    assert(messages.some(({ content }) => content.includes("withPlayer") || content.includes("Present speakers:")));
+    assert(messages.some(({ content }) => content.includes('{"scene":[')));
     return {
       finishReason: "stop",
       content: JSON.stringify({
@@ -344,7 +315,8 @@ async function checkNarrationAndSpeech(separate: boolean) {
       payload: {
         sessionId: "browser",
         submissionId: "narration-and-speech",
-        ...sceneChatDraft(thought),
+        message: attempt,
+        sceneAction: { kind: "room", operation: "change" },
         mode: "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
@@ -554,13 +526,25 @@ await runCase("packaged-scene/lasting-room", async () => {
     const [, captured] = Object.entries(host.scene().operation!.checkpoints).find(([key]) =>
       key.startsWith("writing-request:"),
     )!;
-    const { plainRoomResults, scopedSceneActions, ...legacy } = (captured as { readset: NarrationReadset }).readset;
-    assert.equal(plainRoomResults, true);
-    assert.equal(scopedSceneActions, true);
+    const { scenePassage, ...legacy } = (captured as { readset: NarrationReadset }).readset;
+    assert(scenePassage);
     const content = JSON.stringify({ scene: reply });
-    const oldReadset = { ...legacy, lastingRoomBeats: true as const };
-    const { value: raw } = decodeTaggedSceneReply(content, oldReadset);
-    assert(raw);
+    const oldReadset = {
+      ...legacy,
+      namedSpeechActions: true as const,
+      normalizedSceneHeaders: 2 as const,
+      sceneReplyContract: true as const,
+      writerBeats: 5 as const,
+      taggedSceneReply: true as const,
+      authoritativeSceneBeats: true as const,
+      orderedSceneBeats: 2 as const,
+      actorBeatParts: true as const,
+      witnessedSceneNarration: true as const,
+      decisionBeats: true as const,
+      lastingRoomBeats: true as const,
+    };
+    const { value: raw, issue } = decodeTaggedSceneReply(content, oldReadset);
+    assert(raw, JSON.stringify([issue, Object.keys(oldReadset)]));
     const accepted = acceptNarration(
       oldWorld,
       { readset: oldReadset, raw, responseDigest: memoryHash([content, "stop"]) },
@@ -600,7 +584,7 @@ await runCase("packaged-scene/first-contact", async () => {
     const prompt = messages.map(({ content }) => content).join("\n");
     if (calls === 1) {
       assert(!prompt.includes("Introduce at most one supporting NPC"));
-      return content([{ kind: "visible", text: "A greens seller can be seen through the far window." }]);
+      return { content: "A greens seller can be seen through the far window.", finishReason: "stop" };
     }
     if (calls === 2) {
       assert(prompt.includes("Introduce at most one supporting NPC"));
@@ -615,7 +599,7 @@ await runCase("packaged-scene/first-contact", async () => {
     }
     const seller = known();
     assert(seller && prompt.includes(seller.id));
-    return content([{ kind: "speech", who: seller.id, text: "The courier went east." }]);
+    return { content: "Emil: “The courier went east.”", finishReason: "stop" };
   };
   try {
     await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });

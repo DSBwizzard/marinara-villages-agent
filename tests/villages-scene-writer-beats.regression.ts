@@ -1,3 +1,4 @@
+import { archivedSceneCapture, replayArchivedScene } from "./helpers/archived-scene.fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
@@ -10,7 +11,6 @@ import { generationActorViews } from "../packages/villages/src/server/domain/rul
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { configureSceneCostWorld } from "./fixtures/scene-cost.fixture.js";
 import { fixture as residentWorldFixture } from "./fixtures/villages-resident-world.fixture.js";
-import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 
 const host = await packagedSceneServer({
   rawCompletion: true,
@@ -32,7 +32,7 @@ async function send(
   expectedStatus: "published" | "held" | "partial" = "published",
   memories?: object[],
   frame?: (scene: string) => string,
-  approach = false,
+  approach: boolean | "visit" = false,
 ) {
   let calls = 0;
   let prompt = "";
@@ -56,11 +56,21 @@ async function send(
       sessionId: "browser",
       submissionId,
       expectedSceneRevision: host.scene().sceneRevision,
-      ...(approach ? { message: input, targetId: "", sceneAction: { kind: "approach" } } : sceneChatDraft(input)),
+      ...(approach === "visit"
+        ? {
+            message: input,
+            targetId: "mara",
+            accessRequest: { actorId: "mara", venueId: "mill", zoneId: "workshop", duration: "visit" },
+          }
+        : {
+            message: input,
+            targetId: "",
+            sceneAction: approach ? { kind: "approach" } : { kind: "room", operation: "change" },
+          }),
     },
   });
   assert.equal(calls, 1, res.body);
-  assert(prompt.includes(approach ? '{"scene":[' : "Write plain paragraphs."));
+  assert(prompt.includes('{"scene":['));
   const episode = (await world()).episodes.records.find((e) => e.submissionId === submissionId);
   if (expectedStatus !== "held") {
     assert.equal(res.statusCode, 200, res.body);
@@ -73,50 +83,53 @@ async function send(
   return { episode, prompt };
 }
 try {
-  const recovered = await send(
+  // Recovery rules apply only to requests that captured the earlier flat writer.
+  await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+  const oldWorld = structuredClone(await world()),
+    prior = host.scene();
+  function archived(input: string, content: string) {
+    const id = randomUUID(),
+      capture = archivedSceneCapture(oldWorld, prior, input, id);
+    return replayArchivedScene(oldWorld, prior, capture, id, content);
+  }
+  const recovered = archived(
     '"Tell me quietly."',
-    [],
-    "published",
-    undefined,
-    () =>
-      JSON.stringify({
-        scene: [
-          { kind: "narration", text: "A pause seems to last a lifetime." },
-          { kind: "spoken", who: "mara", text: "I heard you." },
-          { kind: "dialogue", text: "The wheel is running." },
-        ],
-      }) + '\n{"memories":[]}',
+    JSON.stringify({
+      scene: [
+        { kind: "narration", text: "A pause seems to last a lifetime." },
+        { kind: "spoken", who: "mara", text: "I heard you." },
+        { kind: "dialogue", text: "The wheel is running." },
+      ],
+    }) + '\n{"memories":[]}',
   );
   assert.deepEqual(
-    recovered.episode!.segments.map(({ content, speakerId }) => [content, speakerId]),
+    recovered.episode.segments.map(({ content, speakerId }) => [content, speakerId]),
     [
       ["A pause seems to last a lifetime.", "__venue_scene__"],
       ["I heard you.", "mara"],
       ["The wheel is running.", "mara"],
     ],
   );
-  assert(recovered.episode!.segments[0].narratorOnly);
-  assert.deepEqual(recovered.episode!.segments[0].heardBy, ["player"]);
-  const echoRecovered = await send('"The red key is called Larkspur."', [], "published", undefined, () =>
+  assert(recovered.episode.segments[0].narratorOnly);
+  assert.deepEqual(recovered.episode.segments[0].heardBy, ["player"]);
+  const echo = archived(
+    '"The red key is called Larkspur."',
     JSON.stringify({
       scene: [
         { witnessedWords: { ref: "h:29.5" }, source: { spoken: 1 } },
         { kind: "speech", text: "Larkspur. You named the key.", witnessedWords: { ref: "e21.1" } },
       ],
     }),
-  );
+  ).episode;
   assert.deepEqual(
-    echoRecovered.episode!.segments.map(({ speakerId, content }) => [speakerId, content]),
+    echo.segments.map((s) => [s.speakerId, s.content]),
     [["mara", "Larkspur. You named the key."]],
   );
-  assert.deepEqual(echoRecovered.episode!.commandReceipts, []);
-  const callback = await send('"What did I call the red key?"', [{ who: "mara", parts: [{ words: "Larkspur." }] }]);
-  assert(callback.prompt.includes('"withPlayer"'));
-  assert(!callback.prompt.includes("Present speakers:"));
-  assert(!callback.prompt.includes("Hearing groups (GM only):"));
-  assert(callback.prompt.includes("“The red key is called Larkspur.”"));
-  const publicSpeaker = echoRecovered.episode!.segments[0].name;
-  assert(callback.prompt.includes(publicSpeaker + ": “Larkspur. You named the key.”"));
+  assert.deepEqual(echo.commandReceipts, []);
+  for (const actor of ["mara", "player"]) {
+    const view = actorEpisodeView(echo, oldWorld.continuity, continuityActor(oldWorld, actor)!, oldWorld.episodes);
+    assert(view?.segments.some((row) => row.text === "Larkspur. You named the key."));
+  }
   for (const unsafe of [
     { witnessedWords: { ref: "h:29.5", by: ["player"] } },
     { witnessedWords: { ref: "h:29.5" }, source: { spoken: 1, act: "accept" } },
@@ -239,42 +252,46 @@ try {
   ]) {
     await send('"What else?"', [], "held", undefined, () => JSON.stringify({ scene: [{ ...speech, ...bad }] }));
   }
-  function workshopVisitChoice(prompt: string) {
-    const entry = prompt.split("\n").find((line) => line.startsWith("Visit choices "));
-    const options = JSON.parse(entry!.match(/: (\[.*\])\. Move/u)![1]) as [number, string, string, string][];
-    return options.find((row) => row[1] === "mara" && row[2] === "mill" && row[3] === "workshop")![0];
-  }
   for (const who of [undefined, null, "", { id: "mara" }]) {
     await send(
       '"Can I go in?"',
-      (prompt) => [{ parts: [{ choice: workshopVisitChoice(prompt) }] }],
+      [{ parts: [{ choice: "agree" }] }],
       "held",
       undefined,
       (scene) =>
         JSON.stringify({
-          scene: [{ kind: "visible", text: "Someone nods.", who, choice: JSON.parse(scene).beats[0].parts[0].choice }],
+          scene: [{ kind: "speech", text: "Of course.", who, choice: JSON.parse(scene).beats[0].parts[0].choice }],
         }),
+      "visit",
     );
     assert(!(await world()).venues[0].access!.permissions.some((p) => p.zoneId === "workshop"));
   }
-  const invite = await send('"Shall we?"', (prompt) => {
-    return [
-      {
-        who: "mara",
-        parts: [
-          {
-            visible: "She holds the door.\n\nShe beckons you through.",
-            choice: String(workshopVisitChoice(prompt)),
-          },
-        ],
-      },
-    ];
-  });
+  const invite = await send(
+    '"Shall we?"',
+    (prompt) => {
+      assert(prompt.includes("Workshop"));
+      return [
+        {
+          who: "mara",
+          parts: [
+            {
+              words: "Of course.\n\nCome in.",
+              choice: "agree",
+            },
+          ],
+        },
+      ];
+    },
+    "published",
+    undefined,
+    undefined,
+    "visit",
+  );
   const access = (await world()).venues[0].access!.permissions;
   assert(access.some((p) => p.visitorId === "player" && p.zoneId === "workshop" && !p.accompaniedBy));
-  assert(invite.episode!.segments.some((s) => s.kind === "narration" && s.performedBy === "mara"));
+  assert(invite.episode!.segments.some((s) => s.speakerId === "mara" && s.content.includes("Of course.")));
   assert.equal(invite.episode!.commandReceipts.filter((r) => r.kind === "access").length, 1);
-  assert.deepEqual(liveSteps(), ["She holds the door.", "She beckons you through."]);
+  assert.deepEqual(liveSteps(), ["Of course.", "Come in."]);
   const granted = await send('"What about tomorrow?"', [
     {
       who: "mara",
@@ -433,10 +450,19 @@ try {
     source: [{ spoken: 1 }],
   };
   const scored = await send(
-    '"I stayed to hear you play."',
-    [{ who: "mara", parts: [{ words: "You did." }] }],
+    "I move over to make space on the bench.",
+    [
+      { who: "player", parts: [{ visible: "You make space at the bench." }] },
+      { who: "mara", parts: [{ words: "Thanks for making room." }] },
+    ],
     "published",
-    [warmth],
+    [
+      {
+        ...warmth,
+        text: "It matters that they made room.",
+        source: [{ segment: 1, perceive: { kind: "seen", by: ["mara"] } }],
+      },
+    ],
   );
   const scoredWorld = await world();
   assert(
@@ -445,7 +471,7 @@ try {
         scored.episode!.continuityVersionIds.includes(v.id) &&
         (v.relationshipScore ?? 0) > 0 &&
         v.sources.some(
-          (s) => s.actorId === "player" && s.perceptions.some((p) => p.actorId === "mara" && p.channel === "words"),
+          (s) => s.actorId === "player" && s.perceptions.some((p) => p.actorId === "mara" && p.channel === "sight"),
         ),
     ),
   );

@@ -1301,62 +1301,14 @@ await runCase("weekly-agenda/composed-evidence", async () => {
     calls++;
     if (calls === 1) {
       assert(prompt.includes(secret), "the current GM can use the author's thought");
-      const packet = JSON.parse(messages.at(-2)!.content);
-      assert.deepEqual(
-        packet.map(({ kind }: { kind: string }) => kind),
-        ["speech", "private", "speech", "attempt", "speech", "attempt"],
-      );
-      assert.deepEqual(
-        packet.map((piece: { source?: object }) => piece.source),
-        [{ spoken: 1 }, undefined, { spoken: 2 }, undefined, { spoken: 3 }, undefined],
-      );
-      const perspective = {
-        class: "perspective",
-        current: true,
-        owner: "mara",
-        for: ["mara"],
-        about: ["player"],
-        relationship: { impact: "small-positive", romance: "grows" },
-      };
-      const spokenLine = "Hello. I heard the bell this morning.";
-      const forgedClaims = [
-        { id: "false-do-speech", text: inaccessible, ground: { kind: "spoken", to: ["mara"] } },
-        { id: "false-speech", text: secret, ground: { kind: "spoken", to: ["mara"] } },
-        { id: "false-action", text: attempt, ground: { kind: "visible-action", to: ["mara"] } },
-      ];
-      return {
-        content: maraReply({
-          words: spokenLine,
-          keep: [
-            { id: "source-backed", for: ["player"], class: "information", text: secret },
-            { ...perspective, id: "unsupported-score", source: ["self"], text: "She feels flattered." },
-            {
-              ...perspective,
-              id: "unavailable-line",
-              source: [{ spoken: 4 }],
-              text: "She feels reassured.",
-            },
-            {
-              ...perspective,
-              id: "witnessed-score",
-              source: [packet[4].source],
-              text: "She appreciates the second greeting.",
-            },
-            ...forgedClaims.map(({ id, text, ground }) => ({
-              id,
-              for: ["mara"],
-              class: "information",
-              text,
-              source: [{ input: text, ground }],
-            })),
-          ],
-        }),
-        finishReason: "stop",
-      };
+      assert(prompt.includes(attempt));
+      assert(prompt.includes(inaccessible));
+      assert(!prompt.includes("relationshipAnswersDue"));
+      return { content: "Mara smiles. “Hello. I heard the bell this morning.”", finishReason: "stop" };
     }
     assert(!prompt.includes(secret), "a later GM request does not receive the previous private thought");
     assert(prompt.includes(quote), "the later GM request receives the witnessed greeting");
-    return { content: maraReply({ words: "I can show you the way." }), finishReason: "stop" };
+    return { content: "I can show you the way.", finishReason: "stop" };
   };
   try {
     assert.equal((await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).statusCode, 200);
@@ -1401,10 +1353,7 @@ await runCase("weekly-agenda/composed-evidence", async () => {
     assert(!host.scene().submissions.some((row) => row.id === id));
     const first = await send(message, composition, id);
     assert.equal(first.statusCode, 200, first.body);
-    const warning = first.json().session.replyWarningDiagnostic;
-    assert(warning.checks.some(({ code }: { code: string }) => code === "missing_relationship_event"));
-    assert(warning.checks.some(({ code }: { code: string }) => code === "unknown_spoken_line"));
-    assert(!JSON.stringify(warning).includes(secret));
+    assert.equal(first.json().session.replyWarningDiagnostic, undefined);
     assert.equal(calls, 1);
     assert.equal(host.scene().submissions.at(-1)?.message, message);
     assert.equal(host.scene().submissions.at(-1)?.acceptance.status, "applied", first.body);
@@ -1414,27 +1363,17 @@ await runCase("weekly-agenda/composed-evidence", async () => {
       episode.grounding.filter(({ unitId }) => unitId === "input").map(({ excerpt }) => excerpt),
       [quote, inline, question],
     );
-    assert.deepEqual(
-      host
-        .scene()
-        .submissions.at(-1)
-        ?.acceptance.rejected.map(({ id }) => id)
-        .sort(),
-      ["false-action", "false-do-speech", "false-speech", "unavailable-line", "unsupported-score"],
+    const inputProofs = episode.grounding.filter(({ unitId }) => unitId === "input");
+    assert.equal(inputProofs[0].range?.start, message.indexOf(quote));
+    assert.equal(inputProofs.at(-1)!.range?.start, message.lastIndexOf(question));
+    assert.deepEqual(episode.rejectedEffects ?? [], []);
+    assert.equal(
+      episode.continuityVersionIds.length,
+      0,
+      "ordinary dialogue cannot grant unrequested scores or memories",
     );
-    const witnessed = world.continuity.versions.find(
-      ({ text, romanticInterest }) => text === question && romanticInterest === 1,
-    )!;
-    const finalUtterance = episode.grounding.filter(({ unitId }) => unitId === "input").at(-1)!;
-    assert.equal(witnessed.sources[0].id, finalUtterance.id);
-    assert.equal(witnessed.sources[0].range?.start, message.lastIndexOf(question));
-    assert.equal(witnessed.romanticInterest, 1);
-    assert((witnessed.relationshipScore ?? 0) > 0);
-    assert(
-      !world.continuity.versions.some(({ text }) => text === "She feels flattered." || text === "She feels reassured."),
-    );
-    assert(world.continuity.versions.some(({ text }) => text === "Hello. I heard the bell this morning."));
-    assert(!world.continuity.versions.some(({ text }) => text === secret));
+    for (const unsupported of [secret, attempt, inaccessible])
+      assert(!JSON.stringify(episode.grounding).includes(unsupported));
     assert.equal((await send(message, [{ kind: "say", end: message.length }], id)).statusCode, 409);
     assert.equal(calls, 1);
     const next = await send('"Let us go."', [{ kind: "say", end: 12 }]);
@@ -1454,7 +1393,7 @@ await runCase("weekly-agenda/held-decision", async () => {
       content:
         calls === 1
           ? maraReply({ words: "That would be lovely." }, { words: "Come through.", choice: 9000 })
-          : maraReply({ words: "The kitchen is still locked." }),
+          : "The kitchen is still locked.",
       finishReason: "stop",
     };
   };
@@ -1623,17 +1562,15 @@ await runCase("weekly-agenda/scene-line-repair", async () => {
     await request("/rooms/active");
     const denial = "It would be a lie to say that I stole the key.";
     const message = '"' + denial + '" I keep my suspicions to myself. "Goodbye."';
-    host.model.chatComplete = async () => ({
-      content: maraReply({
-        ...{ words: "Hello there." },
-        keep: {
-          for: ["mara"],
-          class: "information",
-          source: [{ input: "I stole the key", ground: { kind: "spoken", to: ["mara"] } }],
-        },
-      }),
-      finishReason: "stop",
+    host.model.chatComplete = async () => ({ content: "Hello there.", finishReason: "stop" });
+    await request("/rooms/turn", {
+      sessionId: "browser",
+      submissionId: randomUUID(),
+      expectedSceneRevision: host.scene().sceneRevision,
+      ...sceneChatDraft('"Hello."'),
+      mode: "chat",
     });
+    host.model.chatComplete = async () => ({ content: "She nods.", finishReason: "stop" });
     const turn = await request("/rooms/turn", {
       sessionId: "browser",
       submissionId: randomUUID(),
@@ -1669,7 +1606,7 @@ await runCase("weekly-agenda/scene-line-repair", async () => {
       ),
     );
     const readWorld = () => fixtureVillageState(host.records.get("villages-village").data, host.records);
-    assert(readWorld().continuity.versions.some(({ text }) => text === denial));
+    assert(readWorld().episodes.records.some((e) => e.grounding.some((g) => g.excerpt === denial)));
     const correctedPlayer = "The player denied taking the key.";
     const playerReview = await request("/repair/review", {
       recordId: playerLine.id,
@@ -1740,70 +1677,49 @@ await runCase("weekly-agenda/activity-kind", () => {
   }
 });
 await runCase("weekly-agenda/full-memory", async () => {
-  const host = await packagedSceneServer({ rawCompletion: true });
+  const { world: before, publish } = fixture({ composed: true });
   const opening = "Mara ".repeat(240).trimEnd() + ".";
   const answer = "Several reasons. ".repeat(92) + "I decline the invitation.";
   const both = opening + "\n" + answer;
   const input = '"' + opening + '"';
-  const response = maraReply({
-    words: answer,
-    keep: {
-      for: ["mara", "player"],
-      class: "information",
-      source: [{ segment: 1 }, { input: "Mara", occurrence: 1, ground: { kind: "spoken", to: ["mara"] } }],
+  // Previously saved two-source Memories remain intact when the current writer no longer creates them.
+  const result = publish(
+    {
+      segments: [{ id: "reply", kind: "dialogue", speakerId: "mara", text: answer }],
+      keep: [
+        {
+          id: "both",
+          for: ["mara", "player"],
+          class: "information",
+          source: ["reply", { input: "Mara", occurrence: 1, ground: { kind: "spoken", to: ["mara"] } }],
+        },
+      ],
     },
-  });
-  let calls = 0;
-  host.model.chatComplete = async () => {
-    calls++;
-    return { content: response, finishReason: "stop" };
-  };
-  try {
-    await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
-    const id = randomUUID();
-    const sent = await host.app.inject({
-      method: "POST",
-      url: "/api/villages/rooms/turn",
-      payload: {
-        sessionId: "browser",
-        submissionId: id,
-        expectedSceneRevision: host.scene().sceneRevision,
-        mode: "chat",
-        ...sceneChatDraft(input),
-      },
+    "original-memory",
+    input,
+  );
+  assert(!result.held, JSON.stringify(result.rejected));
+  const world = coerceVillageState(JSON.parse(JSON.stringify(before)));
+  assertContinuityRetention(world.continuity, world.episodes);
+  const mara = continuityActor(world, "mara")!;
+  const versions = world.continuity.versions.filter((v) => v.text === both);
+  assert.equal(versions.length, 2);
+  assert(Buffer.byteLength(both) > 2400);
+  const select = (bytes: number) =>
+    selectActorContinuity(world.continuity, world.episodes, [mara], later, {
+      query: "invitation",
+      bytes,
+      requiredIds: [],
+      identity: (id) => continuityActor(world, id),
     });
-    assert.equal(sent.statusCode, 200, sent.body);
-    assert.deepEqual(host.scene().submissions.at(-1)?.acceptance.rejected, []);
-    const cold = await packagedSceneServer({ records: structuredClone(host.records) });
-    try {
-      const world = fixtureVillageState(cold.records.get("villages-village").data, cold.records);
-      assertContinuityRetention(world.continuity, world.episodes);
-      const mara = continuityActor(world, "mara")!;
-      const versions = world.continuity.versions.filter((v) => v.text === both);
-      assert.equal(versions.length, 2);
-      assert(Buffer.byteLength(both) > 2400);
-      const select = (bytes: number) =>
-        selectActorContinuity(world.continuity, world.episodes, [mara], new Date().toISOString(), {
-          query: "invitation",
-          bytes,
-          requiredIds: [],
-          identity: (id) => continuityActor(world, id),
-        });
-      const row = select(10000).packet.entries.find((v) => v.text === both);
-      assert.deepEqual(row?.evidence, [
-        { kind: "speech", by: "player" },
-        { kind: "speech", by: "mara" },
-      ]);
-      const tight = select(700).packet;
-      assert(!tight.entries.some((v) => v.id === row?.id));
-      assert(!JSON.stringify(tight).includes("Several reasons"));
-      assert.equal(calls, 1);
-    } finally {
-      await cold.stop();
-    }
-  } finally {
-    await host.stop();
-  }
+  const row = select(10000).packet.entries.find((v) => v.text === both);
+  assert.deepEqual(row?.evidence, [
+    { kind: "speech", by: "player" },
+    { kind: "speech", by: "mara" },
+  ]);
+  const tight = select(700).packet;
+  assert(!tight.entries.some((v) => v.id === row?.id));
+  assert(!JSON.stringify(tight).includes("Several reasons"));
 });
 
 await runCase("weekly-agenda/no-bookable-window", async () => {
@@ -1843,7 +1759,7 @@ await runCase("weekly-agenda/no-bookable-window", async () => {
     );
     assert(!packet.includes("[appointment]:"), "a full calendar keeps its facts without advertising a booking form");
     return {
-      content: maraReply({ words: "I can show you the machinery while I work." }),
+      content: "I can show you the machinery while I work.",
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };

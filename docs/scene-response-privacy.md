@@ -14,6 +14,8 @@ Projection performs no model request and changes no saved authority. Provider-fr
 
 ## Ordinary conversations across a doorway
 
-People in the room share the visible exchange. When another listener is across a doorway, only a separate, clearly attributed public line can carry to them. The GM writes that line as a name followed by quoted speech. Villages keeps mixed prose, gestures and descriptions of sounds local, even when the GM puts words in the same paragraph. A reply to a directly addressed distant voice has one known speaker and contains only their words.
+People in the room share the visible exchange. When another listener is across a doorway, only a separate, clearly attributed public line can carry to them. The GM writes a name followed by quoted speech on its own line. A single line break separates speakers or a gesture from speech. Villages keeps gestures, descriptions of sounds and lines that mix words with action local. Previously admitted requests keep their original paragraph boundaries. A reply to a directly addressed distant voice has one known speaker and contains only their words.
+
+After the witnessed conversation and any recalled accounts, the GM receives the saved location and current cast. A character’s account of travel cannot move anyone. Shared current facts retain the evidence for each holder without giving the GM permission to edit the facts.
 
 A previously admitted doorway reply can still contain separate public and whispered lines. A pending description of a sound stays local on recovery because it can also describe an unseen action. Already published Episodes retain their original audiences and sound-only evidence. This rule leaves the separate Zone event and historical sound routing intact.
