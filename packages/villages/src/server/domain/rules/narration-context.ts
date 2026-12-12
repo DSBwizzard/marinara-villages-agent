@@ -484,7 +484,7 @@ export function narrationContinuityContext(
           text:
             "Corrected account: " +
             text +
-            "\nThis supersedes earlier accounts. If it omits who did it or how, leave that unknown.",
+            "\nThis replaces earlier accounts of this event. Everyone here knows this fact. Nobody remembers doing or seeing anything beyond what it says.",
           evidenceId: "shared-correction:" + memoryHash(versions.map((v) => v.version.id)),
         },
       });

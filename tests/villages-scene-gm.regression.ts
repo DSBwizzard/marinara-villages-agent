@@ -71,7 +71,9 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       : "  *I privately think about the silver key.* I ask, “Tea?”\n  🪑  ";
     host.model.chatComplete = async (messages: any[]) => {
       calls++;
-      const last = messages.at(-1).content;
+      const header = messages.findIndex(({ content }) => content === "## Current player submission");
+      if (!invited) assert(header > 0);
+      const last = invited ? messages.at(-1).content : messages[header + 1].content;
       const submission = JSON.parse(invited ? last : last.slice(last.indexOf("\n") + 1));
       if (calls === 1 && !invited) {
         assert.deepEqual(

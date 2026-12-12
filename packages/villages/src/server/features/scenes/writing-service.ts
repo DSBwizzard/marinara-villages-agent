@@ -530,10 +530,10 @@ export function createSceneWriting({
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Leave them alone and in place."
-              : "Let the person addressed answer in their own voice. Invent reactions freely. For past events use the original exchange, including who asked and who answered. A later retelling can be wrong. Only the player's own turns establish their words and attempts. A promise stays open until fulfilled. Leave access, bookings and the player's actions to the game and player.",
+              : "Let the person addressed answer in their own voice. The original exchange settles who said what and what happened. A question can be mistaken. A promise stays open until fulfilled. Improvise present feelings, gestures, atmosphere and what people want next. The game handles access and bookings.",
           ...(people.length > 1
             ? [
-                "Let a remark land with someone else when it matters. Follow the teasing, tension or affection between them. Anyone can stay quiet or give others space here.",
+                "After the answer, when someone else has a stake, let a remark draw them in. Follow the teasing, disagreement or affection back and forth. Anyone can stay quiet.",
               ]
             : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
@@ -552,18 +552,18 @@ export function createSceneWriting({
             (people[0]?.name ?? passage.actors[0]) +
             " (hearing only, no view): " +
             writerInput +
-            "\nOnly these words arrived this turn. Distinguish actual sounds from expected ones."
+            "\nOnly these words arrived this turn. Answer each part from what you heard. Say when something was out of sight."
           : writerSubmission.length === 1 && writerSubmission[0].kind !== "private"
             ? player.name +
               (writerSubmission[0].kind === "speech"
-                ? " speaks and takes no action. Leave offers and handovers open."
+                ? " speaks and takes no action. Residents can accept an offer, then wait for the player to act."
                 : " attempts only this action. It may fail.") +
               "\n" +
               writerInput
             : [
                 writerSubmission.some((part) => part.kind === "attempt")
                   ? "Resolve only the listed attempts, including possible failure."
-                  : "The player takes no action this turn.",
+                  : "The player takes no action. Even an accepted offer still awaits their action.",
                 JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
               ].join("\n");
         const blocks = buildVenueSceneBlocks({
@@ -606,7 +606,7 @@ export function createSceneWriting({
             ...(!remote && !solo
               ? [
                   {
-                    text: "The game fixes the location below, even if a previous reply described a move. Everyone stays in this room through the last line. Answer invitations here.",
+                    text: "The game fixes the location below. Everyone stays in this room through the last line, even after an invitation.",
                   },
                 ]
               : []),
@@ -641,11 +641,17 @@ export function createSceneWriting({
             ),
           ],
         });
-        const reminder = labels.length
-          ? "Use these public speech labels. Repeat the label after each gesture.\n" +
-            labels.join("\n\n") +
-            "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
-          : "";
+        const reminder = [
+          labels.length
+            ? "Keep actions on separate lines. Give public words their own labelled line, even after a gesture. Use plain words without emphasis marks.\n" +
+              labels.join("\n")
+            : "",
+          !remote && !solo && writerSubmission.some((part) => part.kind === "speech")
+            ? "When recalling the past, give just what the record says in the character's own words. Keep the original speaker and terms. Extra detail belongs in their reaction today."
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
         const fitted = fitSceneWritingMessages(
           model,
           blocks,

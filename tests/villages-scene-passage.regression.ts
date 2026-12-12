@@ -200,6 +200,8 @@ await runCase("scene-passage/full-room", async () => {
   try {
     host.model.chatComplete = async (messages) => {
       assert(messages[0].content.includes("someone else"));
+      assert(messages[0].content.includes("back and forth"));
+      assert(messages[0].content.includes("Anyone can stay quiet"));
       assert(messages.some((m) => m.content.includes("Everyone stays in this room through the last line")));
       assert(messages[1].cacheBreakpoint);
       return { content: gesture + "\n\nMara: “" + promise + "”", finishReason: "stop" };
@@ -288,7 +290,10 @@ await runCase("scene-passage/shared-date", async () => {
         const text = m.map((row) => row.content).join("\n");
         assert(text.includes(correction), "replacement missing from corrected history");
         assert(
-          m.some((row) => row.content.includes("Corrected account:") && row.content.includes("leave that unknown")),
+          m.some(
+            (row) =>
+              row.content.includes("Corrected account:") && row.content.includes("Nobody remembers doing or seeing"),
+          ),
         );
         assert(!text.includes(passage));
         return { content: "Mara checks the light.", finishReason: "stop" };
@@ -349,7 +354,8 @@ await runCase("scene-passage/private-guidance", async () => {
   try {
     const active = (await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
     h.model.chatComplete = async (messages) => {
-      assert(messages.at(-1)!.content.includes(thought));
+      assert(messages.at(-2)!.content.includes(thought));
+      assert(!messages.at(-1)!.content.includes(thought));
       return { content: reply, finishReason: "stop" };
     };
     const r = await h.app.inject({
@@ -398,8 +404,9 @@ await runCase("scene-passage/offer", async () => {
     const zone = h.scene().zoneId;
     h.model.chatComplete = async (messages) => {
       calls++;
-      const [boundary, parts] = messages.at(-1)!.content.split("\n");
+      const [boundary, parts] = messages.at(-2)!.content.split("\n");
       assert.match(boundary, /no action/);
+      assert.match(boundary, /accept an offer.*wait for the player to act/);
       assert.equal(parts, JSON.stringify(offer));
       assert(!messages[0].content.includes("someone else"));
       assert(messages[1].cacheBreakpoint);
@@ -416,7 +423,7 @@ await runCase("scene-passage/offer", async () => {
       const message = attempt + "\n\n" + words;
       cold.model.chatComplete = async (messages) => {
         calls++;
-        const [boundary, parts] = messages.at(-1)!.content.split("\n");
+        const [boundary, parts] = messages.at(-2)!.content.split("\n");
         assert.match(boundary, /only the listed attempts/);
         assert.deepEqual(JSON.parse(parts), [{ attempt }, { speech: words }]);
         assert(messages.some((m) => m.content.includes(offer)));
@@ -427,7 +434,8 @@ await runCase("scene-passage/offer", async () => {
         assert(messages[frame].content.includes('"zone":"Common"'));
         assert(!messages[frame].content.includes("workshop"));
         assert(messages[0].content.includes("A promise stays open"));
-        assert(messages[0].content.includes("Only the player's own turns"));
+        assert(messages.at(-1)!.content.includes("original speaker and terms"));
+        assert(!boundary.includes("wait for the player to act"));
         return { content: "Mara slides the pin home. “Perfect. What do you take in yours?”", finishReason: "stop" };
       };
       const active = (await cold.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
@@ -472,6 +480,19 @@ await runCase("scene-passage/cup", async () => {
     assert(!e.commandReceipts.length);
     assert(view("mara").some((row) => row.text === failed));
     assert(e.segments.every((row) => !row.performedBy));
+    let calls = 0;
+    h.model.chatComplete = async (messages) => {
+      calls++;
+      const cause = messages.findIndex(({ role, content }) => role === "assistant" && content === failed);
+      assert(cause > 1 && messages[cause].cacheBreakpoint);
+      assert(messages.at(-2)!.content.includes("Was it my push"));
+      assert(messages.at(-1)!.content.includes("record says"));
+      assert(!messages.slice(0, cause).some((m) => m.content.includes("Was it my push")));
+      return { content: "Mara taps the board. “Right there. Feel the ridge?”", finishReason: "stop" };
+    };
+    await send(h, "cup-recall", "Was it my push or the board?");
+    assert.equal(calls, 1);
+    assert.deepEqual(episode(h, "cup-recall").e.commandReceipts, []);
   } finally {
     await h.stop();
   }
