@@ -64,6 +64,14 @@ async function exchange(lines, check, follow, options = {}, plan, askAvailabilit
               }
             : sceneDraftMessage([{ kind: "say", text }])),
         mode: "chat",
+        ...(options.across &&
+          id === "first" && {
+            mode: "contact",
+            targetId: "mara",
+            message: "I call through the door.",
+            contact: { kind: "call", boundaryZoneId: "common" },
+            sceneAction: undefined,
+          }),
         sessionId: "browser",
         submissionId: id,
         ...(id === "first" && plan && { targetId: plan.actorId, plan }),
@@ -127,6 +135,7 @@ await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
       undefined,
       adjacent
         ? {
+            across: true,
             configureScene(scene) {
               scene.zoneId = "exterior";
               scene.area = "outside";

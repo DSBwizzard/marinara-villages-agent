@@ -2039,13 +2039,17 @@ await runCase("narration-acceptance/player-movement", () => {
     publication.native.playerMoves = [{ effectId: "walk", zoneId: "exterior", segment: 0 }];
     publication.native.sceneEffects = [{ effectId: "walk", contactEndedIds: [] }];
     const result = acceptNarrationContinuity(f.state, publication, "submission", later);
+    if (!afterMove) {
+      assert(result.held, "a recipient left behind cannot ground words spoken after the crossing");
+      continue;
+    }
     assert.equal(result.held, false);
     const source = result.episode!.grounding.find((source) => source.unitId === "input")!;
     assert.equal(source.positions!.player, "exterior");
     assert.equal(source.perceptions[0].actorId, recipient);
     assert(
       !result.episode!.segments[0].heardBy.includes(f.id),
-      "the adjacent listener hears the words but cannot see the action outside",
+      "the person left behind cannot witness the action outside",
     );
   }
 });

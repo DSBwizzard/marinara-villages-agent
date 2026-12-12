@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { VenueScene } from "../models/scene-model.js";
 import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS } from "./narration-contract.js";
 import { NPC_PREFIX } from "./places.js";
-import { sceneHearingAudience } from "./scene-record.js";
+import { contactPosition } from "./venue-contact.js";
 import { MODEL_JSON_MAX_CHARACTERS, readModelJsonObject } from "./json-reply.js";
 
 export type ScenePassage = {
@@ -13,27 +13,18 @@ export type ScenePassage = {
   publicLines?: true;
 };
 
-/** Use the full acoustic roster, including bystanders outside the bounded writing cast. */
 export function captureScenePassage(
   scene: VenueScene,
   cast: string[],
   spoken: boolean,
   privateGuidance: boolean,
 ): ScenePassage {
-  const audience = sceneHearingAudience(scene);
-  const near = cast.filter((id) => audience.some(([person, zone]) => person === id && zone === scene.zoneId));
-  const distant = cast.filter((id) => audience.some(([person, zone]) => person === id && zone !== scene.zoneId));
-  const addressed = scene.contactGeneration?.leadSpeakerId;
-  const voice =
-    addressed && distant.includes(addressed)
-      ? addressed
-      : !near.length && distant.length === 1
-        ? distant[0]
-        : undefined;
-  if (spoken && voice) return { kind: "voice", actors: [voice] };
+  const voice = scene.contactGeneration?.leadSpeakerId;
+  if (spoken && voice && cast.includes(voice) && scene.contactGeneration?.doorwayVoiceIds?.includes(voice))
+    return { kind: "voice", actors: [voice] };
   return {
-    kind: !privateGuidance && near.length && audience.some(([, zone]) => zone !== scene.zoneId) ? "doorway" : "room",
-    actors: near,
+    kind: "room",
+    actors: cast.filter((id) => contactPosition(scene, id) === scene.zoneId),
     ...(privateGuidance && { privateGuidance: true }),
   };
 }

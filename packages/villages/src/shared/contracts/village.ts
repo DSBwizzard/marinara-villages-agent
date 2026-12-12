@@ -647,6 +647,7 @@ export type SceneAction =
   | { kind: "room"; operation: "change" | "repair"; target?: string }
   | { kind: "approach" }
   | { kind: "whisper"; actorId: string }
+  | { kind: "call"; zoneId: string }
   | { kind: "address"; actorId: string };
 
 export type SceneMoveWith = { actorId: string; zoneId: string };

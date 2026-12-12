@@ -43,19 +43,19 @@ await runCase("scene-playthrough/actor-beat", async () => {
   });
   const thought = "She wonders whether the parcel is for her.";
   const gesture = "She nudges the saucer into the light.";
-  const words = "There.";
+  const words = "Mara: “There.”";
   let calls = 0;
   let nextContext = "";
   host.model.chatComplete = async (messages) => {
     calls++;
-    assert(messages.some((message) => message.content.includes("Start every public line")));
+    assert(!messages.some((message) => message.content.includes("Start every public line")));
     assert(!messages.at(-1)!.content.includes("Give a decision its own header."));
     assert(!messages.at(-1)!.content.includes("terms and line fields"));
     if (calls === 2) nextContext = messages.map((message) => message.content).join("\n");
     return {
       content:
         calls === 1
-          ? ["Mara: “" + words + "”", "[impression]: " + thought, gesture, "Mara: “See it?”"].join("\n\n")
+          ? [words, "[impression]: " + thought, gesture, "Mara: “See it?”"].join("\n\n")
           : calls === 2
             ? "Mara: “Yes.”"
             : "Mara: “Yes.”\nShe watches you.",
@@ -80,12 +80,12 @@ await runCase("scene-playthrough/actor-beat", async () => {
     const lines = host.scene().lines.filter((line) => line.role === "assistant");
     assert.deepEqual(
       lines.map((line) => line.content),
-      [words, thought, gesture, "See it?"],
+      [words, thought, gesture, "Mara: “See it?”"],
     );
     const live = publicSceneLiveReply(host.scene());
     assert.deepEqual(
       sceneReadingSteps(live.lines, live.id).map((step) => step.text),
-      [words, thought, gesture, "See it?"],
+      [words, thought, gesture, "Mara: “See it?”"],
     );
     assert(lines[1].narratorOnly && !lines[1].performedBy && !lines[2].performedBy);
     assert.equal((await send(first)).statusCode, 200);
@@ -97,20 +97,14 @@ await runCase("scene-playthrough/actor-beat", async () => {
       assert.deepEqual(
         view?.segments.map(({ channel, text }) => [channel, text]),
         [
-          ["words", words],
+          ["sight", words],
           ["sight", gesture],
-          ["words", "See it?"],
+          ["sight", "Mara: “See it?”"],
         ],
       );
     }
     const adjacent = actorEpisodeView(episode, world.continuity, continuityActor(world, "bryn")!, world.episodes);
-    assert.deepEqual(
-      adjacent?.segments.map(({ channel, text }) => [channel, text]),
-      [
-        ["words", words],
-        ["words", "See it?"],
-      ],
-    );
+    assert.deepEqual(adjacent?.segments ?? [], []);
     assert.equal((await send(input("later"))).statusCode, 200);
     assert(nextContext.includes(gesture) && nextContext.includes(words));
     assert(!nextContext.includes(thought));
@@ -121,16 +115,13 @@ await runCase("scene-playthrough/actor-beat", async () => {
     const saved = after.episodes.records.find((row) => row.submissionId === "explicit-channels")!;
     assert.deepEqual(
       saved.segments.map((line) => [line.kind, line.content]),
-      [
-        ["dialogue", "Yes."],
-        ["narration", "She watches you."],
-      ],
+      [["narration", "Mara: “Yes.”\nShe watches you."]],
     );
     assert.deepEqual(
       actorEpisodeView(saved, after.continuity, continuityActor(after, "bryn")!, after.episodes)?.segments.map(
         (line) => line.text,
-      ),
-      ["Yes."],
+      ) ?? [],
+      [],
     );
     assert.equal(calls, 3);
   } finally {

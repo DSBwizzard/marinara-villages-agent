@@ -302,7 +302,8 @@ export function createSceneWriting({
     }
     const conversationalAction = availability ?? offerInquiry;
     const ordinary = mode === "chat" && !nativeCommands && !scene.visitorIntroduction;
-    const addressed = sceneAction?.kind === "address";
+    const call = sceneAction?.kind === "call";
+    const addressed = sceneAction?.kind === "address" || call;
     const ordinarySend = ordinary && !focused && (!sceneAction || addressed) && !rememberFor;
     const proseOrdinary = ordinarySend && !scene.contactGeneration?.trespassReactionId;
     const decisionBeats = tagged && !spontaneousOpening && !focused;
@@ -355,7 +356,11 @@ export function createSceneWriting({
             submission.some((part) => part.kind === "private"),
           )
         : undefined;
-    if (addressed && passage?.kind !== "voice") throw badRequest("Use spoken Say alone to reply across the doorway.");
+    if (
+      addressed &&
+      (!passage || !onlySpokenSceneDraft(input, inputComposition) || (!call && passage.kind !== "voice"))
+    )
+      throw badRequest("Use spoken Say alone to reply across the doorway.");
     const writerSubmission =
       passage?.kind === "voice" ? submission?.filter((part) => part.kind === "speech") : submission;
     const writerInput = writerSubmission?.map((part) => part.text).join("\n") ?? input;
@@ -376,9 +381,10 @@ export function createSceneWriting({
       roomOptions && roomAction?.operation === "change"
         ? roomOptions.details.find(({ token }) => token === roomAction.target)
         : undefined;
-    // Bystanders can still hear the input even when nobody is available to reply.
     const unanswered =
-      passage && !sceneAction && !passage.actors.length && onlySpokenSceneDraft(input, inputComposition);
+      passage &&
+      onlySpokenSceneDraft(input, inputComposition) &&
+      (call ? passage.kind !== "voice" : !sceneAction && !passage.actors.length);
     let contextWindow: number | null = null;
     const buildContext = (recall?: import("../../domain/rules/recall-priority.js").RecallPriority) =>
       narrationContinuityContext(
@@ -511,9 +517,7 @@ export function createSceneWriting({
           (part) => part.passageReference && (!remote || !part.block.evidenceId?.startsWith("room-context:")),
         );
         const solo = !passage.actors.length;
-        const captions =
-          !passage.privateGuidance &&
-          (passage.kind === "doorway" || people.some((person) => person.characterId.startsWith(NPC_PREFIX)));
+        const captions = !passage.privateGuidance && people.some((person) => person.characterId.startsWith(NPC_PREFIX));
         const labels: string[] = [];
         if (captions && !remote) {
           const roles = passageLabels(selectedContext);
@@ -533,7 +537,7 @@ export function createSceneWriting({
               : "Let the person addressed answer in their own voice. The original exchange settles who said what and what happened. A question can be mistaken. A promise stays open until fulfilled. Improvise present feelings, gestures, atmosphere and what people want next. The game handles access and bookings.",
           ...(people.length > 1
             ? [
-                "After the answer, when someone else has a stake, let a remark draw them in. Follow the teasing, disagreement or affection back and forth. Anyone can stay quiet.",
+                "Play the people off each other. Let a gesture or remark catch someone else's attention and give the first speaker room to react in turn. Follow their affection, friction or shared joke as far as feels natural. Leave room for an intimate answer.",
               ]
             : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
@@ -617,7 +621,6 @@ export function createSceneWriting({
                 calendar: sceneWritingCalendar(selectedContext.calendar),
                 people: people.map(({ characterId, doing }) => ({ id: characterId, doing })),
                 ...(arrivedWithPlayerFrom && { arrivedWithPlayerFrom }),
-                ...(passage.kind === "doorway" && { listeningBeyond: true }),
               }),
             },
           ],
@@ -646,7 +649,7 @@ export function createSceneWriting({
             labels.join("\n\n") +
             "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
           : !remote && !solo && writerSubmission.some((part) => part.kind === "speech")
-            ? "When recalling the past, give just what the record says in the character's own words. Keep the original speaker and terms. Extra detail belongs in their reaction today."
+            ? "When recalling the past, keep the original speaker and terms. Knowing a fact does not make someone a witness. Put the character's imagination into how they react now."
             : "";
         const fitted = fitSceneWritingMessages(
           model,
@@ -1479,7 +1482,7 @@ export function createSceneWriting({
           ? 'Mark Mari’s first farewell words with choice:"farewell".'
           : [
               !ordinary && (groundedEntrance || adjacentSpeakers.length || crossings.length)
-                ? "Describe what the player can see. Someone across a doorway can speak within earshot."
+                ? "Describe what the player can see. Keep this exchange in the current Zone."
                 : "",
               visibleSpeakers.length &&
               (!sameRoomPair || (proseOrdinary && speechHeader(visibleSpeakers[0]).includes(" ")))

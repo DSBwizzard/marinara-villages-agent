@@ -1663,6 +1663,8 @@ export function createSceneCommands({
           targetId: input.rememberFor || input.targetId,
           zoneId: input.contact?.boundaryZoneId,
           contactKind: input.contact?.kind,
+          address: input.sceneAction?.kind === "address",
+          callZoneId: input.sceneAction?.kind === "call" ? input.sceneAction.zoneId : undefined,
         });
     if (
       !prior &&

@@ -37,7 +37,7 @@ const base = coerceSession({
 });
 const arrival = {
   segments: [
-    { kind: "dialogue", speakerId: "a", text: "Hold on.", delivery: "shout" },
+    { kind: "dialogue", speakerId: "a", targetId: "player", text: "Hold on.", delivery: "shout" },
     { kind: "narration", id: "cross", text: "A steps outside to talk with you.", requires: ["move"] },
     {
       kind: "dialogue",
@@ -58,7 +58,7 @@ const arrival = {
   ],
 };
 function accept(raw: unknown, turn: string, startingScene = base) {
-  const scene = zoneEventScene(startingScene, venue, { targetId: "a" });
+  const scene = zoneEventScene(startingScene, venue, { targetId: "a", contactKind: "call" });
   const context = narrationContinuityContext(state, scene, venue, "operation-" + turn, "Hello from outside.", at);
   const readset = fittedNarrationReadset(
     state,

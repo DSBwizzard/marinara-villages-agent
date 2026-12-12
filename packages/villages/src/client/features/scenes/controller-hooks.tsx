@@ -404,10 +404,12 @@ export function useSceneInterruptedSubmission(ports: {
         if ((operation.input.mode !== "contact" && editVersion !== 0) || composerEditVersionRef.current !== editVersion)
           return;
         const text = operation.input.message;
+        const recipient = operation.input.sceneAction;
         const composition = sceneInputComposition(operation.input);
         setRoomDraft((current) => {
           if (current) return current;
-          roomDraftParts.current = composition === undefined ? null : { sceneId: room.id, text, composition };
+          roomDraftParts.current =
+            composition === undefined ? null : { sceneId: room.id, text, composition, recipient };
           return text;
         });
       })

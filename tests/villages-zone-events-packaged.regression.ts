@@ -457,7 +457,7 @@ try {
     ),
   );
   for (const [id, canHear] of [
-    ["neighbor", true],
+    ["neighbor", false],
     ["distant", false],
   ] as const) {
     const view = actorEpisodeView(
@@ -516,7 +516,7 @@ try {
   assert.doesNotMatch(JSON.stringify(doorway) + doorwayPublic, /Distant Resident|UNSEEN BEDROOM FURNITURE|"soundOnly"/);
   await turn("local", "Aqua: “The tide is coming in.”", '"How is the water?"');
   const local = episodeOf("local")!.segments[0];
-  assert.deepEqual(local.heardBy.toSorted(), ["aqua", "feddy", "neighbor", "player"]);
+  assert.deepEqual(local.heardBy.toSorted(), ["aqua", "feddy", "player"]);
   assert.equal(local.soundOnly, undefined);
   const beforeRestart = completions;
   await restart();
@@ -527,7 +527,13 @@ try {
     "crossing",
     {
       segments: [
-        { id: "before", kind: "dialogue", speakerId: "neighbor", text: "I can hear the gulls from here." },
+        {
+          id: "before",
+          kind: "dialogue",
+          speakerId: "neighbor",
+          targetId: "player",
+          text: "I can hear the gulls from here.",
+        },
         {
           id: "cross",
           kind: "narration",
@@ -873,10 +879,9 @@ try {
     'I call toward the terrace, "Is anyone there?"',
     writer(person("aqua", { words: "Feddy, can you hear that?", to: "Feddy Fastbayer" })),
     "aqua",
+    502,
   );
-  const overheard = episodeOf("entrance-contact-other-listener")!.segments[0];
-  assert.equal(overheard.targetId, "feddy");
-  assert(overheard.heardBy.includes("player"));
+  assert.equal(episodeOf("entrance-contact-other-listener"), undefined);
   assert.deepEqual(savedEntrance().doorwayContacts, []);
   await restart(beforeAnswer);
   const contactAnswer = await entranceTurn(
@@ -932,8 +937,8 @@ try {
   assert.doesNotMatch(JSON.stringify(steppedOut), /Distant Resident/);
   const crossing = episodeOf("entrance-crossing")!;
   assert.equal(crossing.commandReceipts[0].movement?.from, "terrace");
-  assert.deepEqual(crossing.segments[0].heardBy.toSorted(), ["aqua", "feddy", "neighbor", "player"]);
-  assert.deepEqual(crossing.segments[1].heardBy.toSorted(), ["aqua", "feddy", "neighbor", "player"]);
+  assert.deepEqual(crossing.segments[0].heardBy.toSorted(), ["aqua", "player"]);
+  assert.deepEqual(crossing.segments[1].heardBy.toSorted(), ["aqua", "player"]);
   assert.equal(crossing.commandReceipts[0].movement?.segment, 2);
   assert(crossing.segments[2].heardBy.includes("player"));
   const steppedBack = await entranceTurn(

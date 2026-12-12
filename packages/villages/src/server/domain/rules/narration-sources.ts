@@ -843,7 +843,10 @@ export function bindNarrationSource(
       const origin = position(context, "player", moment);
       memoryRequire(origin, "input has no captured player position");
       const neighbors = contactNeighbors(context.venue, origin, context.scene);
-      const words = ground.kind === "spoken" && ground.delivery === "shout" ? [origin, ...neighbors] : [origin];
+      const words =
+        ground.kind === "spoken" && ground.delivery === "shout" && context.scene.contactGeneration?.hearing !== "local"
+          ? [origin, ...neighbors]
+          : [origin];
       if (ground.kind === "spoken" && ground.delivery === "whisper")
         memoryRequire(
           ground.targetId &&

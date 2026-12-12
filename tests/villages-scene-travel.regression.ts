@@ -481,7 +481,7 @@ for (const scenario of [
           assert.equal(calls, 2);
           const kitchenSpeech = host.scene().lines.find((line) => line.content.includes(ellaArrivalLine));
           assert.equal(kitchenSpeech?.zoneId, "kitchen");
-          assert.deepEqual(kitchenSpeech.heardBy.toSorted(), ["ella", "mara", "player"]);
+          assert.deepEqual(kitchenSpeech.heardBy.toSorted(), ["ella", "player"]);
           assert.deepEqual(
             host
               .scene()
@@ -1148,7 +1148,7 @@ await runCase("scene-travel/permission-across-doorway", async () => {
         sessionId: "browser",
         expectedSceneRevision: host.scene().sceneRevision,
         ...sceneChatDraft(text),
-        ...(across && { targetId: "mara" }),
+        ...(across && { targetId: "", sceneAction: { kind: "call" as const, zoneId: "common" } }),
       };
       return host.app.inject({
         method: "POST",
@@ -1305,6 +1305,9 @@ await runCase("scene-travel/adjacent-arrival", async () => {
           mode: "chat",
           expectedSceneRevision: active.json().session.sceneRevision,
           ...sceneChatDraft(input),
+          ...(established
+            ? { targetId: "mara", sceneAction: { kind: "address" as const, actorId: "mara" } }
+            : { targetId: "", sceneAction: { kind: "call" as const, zoneId: "common" } }),
         };
         const payload = { ...draft, ...sceneResend(null, draft, "step-inside") };
         const send = () => host.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload });
@@ -1567,7 +1570,7 @@ await runCase("scene-travel/reading-steps", async () => {
     for (const [actor, expected] of [
       ["player", [...words, lift]],
       ["mara", [...words, lift]],
-      ["bryn", [words[0], words[3]]],
+      ["bryn", []],
     ] as const) {
       const view = actorEpisodeView(episode, state.continuity, continuityActor(state, actor)!, state.episodes)!;
       assert.deepEqual(
@@ -1609,7 +1612,7 @@ await runCase("scene-travel/reading-steps", async () => {
       const recalled = actorEpisodeView(episode, fixed.continuity, holder, fixed.episodes)?.segments ?? [];
       assert(!recalled.some((row) => row.text === words[1]));
       assert(!recalled.some((row) => row.text === words[2]));
-      if (actor === "bryn") assert(recalled.some((row) => row.text === words[3]));
+      if (actor === "bryn") assert.deepEqual(recalled, []);
       const memories = generationActorViews(fixed.continuity, fixed.episodes, [holder], fixed.foundedAt).map(
         (row) => row.version.text,
       );

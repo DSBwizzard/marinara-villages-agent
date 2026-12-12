@@ -57,6 +57,7 @@ async function send(input: string, line: string, spoken = false) {
       sessionId: scene.id,
       submissionId,
       mode: "chat",
+      ...(scene.zoneId === "hall" && { targetId: "", sceneAction: { kind: "call", zoneId: "common" } }),
       expectedSceneRevision: scene.sceneRevision,
       message: input,
       composition: [{ kind: scene.zoneId === "garden" ? "do" : "say", end: input.length }],
@@ -74,7 +75,7 @@ try {
   const admitted = (
     await createVillageRepository(() => host.documents as never).readAuthority({ memories: true })
   ).episodes.records.find((ep) => ep.submissionId === first.submissionId)!;
-  // A later arrival must not bridge an earlier gap. An arrival before the crossing can bridge it.
+  // Even a new arrival at the door cannot bridge the earlier gap.
   for (const arrivesFirst of [false, true]) {
     const scene = structuredClone(atDoor);
     const npc = {
@@ -117,11 +118,11 @@ try {
       sceneDelta: { expectedRevision: scene.sceneRevision, contactEndedIds: [], receiptIds: [] },
     };
     applyAcceptedSceneDelta(scene, episode);
-    assert.equal(scene.conversationThrough, arrivesFirst ? undefined : admitted.id);
+    assert.equal(scene.conversationThrough, admitted.id);
   }
   assert(
-    (await send('"Still there?"', "Every turn of it.", true)).transcript.includes(line),
-    "An adjoining doorway keeps the conversation in earshot.",
+    !(await send('"Still there?"', "Every turn of it.", true)).transcript.includes(line),
+    "Calling across a connection does not reopen the shared transcript.",
   );
   await move("garden");
   await move("hall");

@@ -6,6 +6,7 @@ import {
   residentMovementOptions,
   sceneCrossingOptions,
 } from "../../packages/villages/src/server/domain/rules/resident-movement.js";
+import { contactNeighbors, contactPosition } from "../../packages/villages/src/server/domain/rules/venue-contact.js";
 import { zoneEventScene } from "../../packages/villages/src/server/domain/rules/zone-events.js";
 import type { NarrationReadset } from "../../packages/villages/src/server/domain/models/narration-model.js";
 import type { VenueScene } from "../../packages/villages/src/server/domain/models/scene-model.js";
@@ -46,6 +47,17 @@ export function archivedSceneCapture(
 ): NarrationReadset {
   const venue = world.venues.find((v) => v.id === session.placeId)!;
   const scene = zoneEventScene(session, venue);
+  // This older writer was admitted with connected hearing, including adjacent speakers.
+  const generation = scene.contactGeneration!;
+  generation.hearing = "connected";
+  const neighbors = contactNeighbors(venue, session.zoneId!, session);
+  const adjacent = session.sceneAttendance!.occupants.filter((row) =>
+    neighbors.includes(contactPosition(session, row.characterId)),
+  );
+  generation.remoteIds = adjacent.map((row) => row.characterId);
+  generation.doorwayVoiceIds = generation.remoteIds;
+  generation.actorIds = [...new Set([...generation.localIds, ...generation.remoteIds])];
+  scene.participants = [...scene.participants, ...adjacent];
   const at = new Date();
   const context = narrationContinuityContext(world, scene, venue, operation, input, at.toISOString(), true, true);
   const readset = fittedNarrationReadset(

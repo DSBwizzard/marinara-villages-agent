@@ -484,7 +484,7 @@ export function narrationContinuityContext(
           text:
             "Corrected account: " +
             text +
-            "\nThis replaces earlier accounts. If asked, give just the fact in character, then move straight to what they want to do now. Skip invented explanations of how they know or how it happened.",
+            "\nThis replaces earlier accounts. Only the stated facts are known. Who saw, did or explained something is unknown unless stated, even if the question assumes it. Give the fact in character, then react in the present.",
           evidenceId: "shared-correction:" + memoryHash(versions.map((v) => v.version.id)),
         },
       });

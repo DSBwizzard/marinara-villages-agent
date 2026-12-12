@@ -1,7 +1,7 @@
 import type { VenueReplyLine, VenueScene } from "../models/scene-model.js";
 import type { VillageVenue } from "../models/world.js";
 import { asRecord, asTrimmedString } from "./coerce.js";
-import { badGateway, VillagesRequestError } from "./errors.js";
+import { badRequest, badGateway, VillagesRequestError } from "./errors.js";
 import { contactNeighbors, contactPosition, type ContactIntent, type ContactMove } from "./venue-contact.js";
 import { isSceneAside, MAX_SCENE_ASIDES, speechDelivery } from "../../../shared/helpers/scene-speech.js";
 import { MAX_ZONE_VILLAGERS } from "./venue-model.js";
@@ -32,117 +32,53 @@ export function zoneEventScene(
     zoneId?: string;
     contactKind?: ContactIntent["kind"];
     priorityIds?: string[];
+    callZoneId?: string;
+    address?: boolean;
   } = {},
 ): VenueScene {
   const occupants = (scene.sceneAttendance?.occupants ?? []).filter(
     (person) => !scene.departedIds?.includes(person.characterId),
   );
-  // Delivery is never capped. Only the cast offered a reaction/initiative beat is bounded.
+  const local = scene.activeIds.filter((id) => contactPosition(scene, id) === scene.zoneId);
   const neighbors = contactNeighbors(venue, scene.zoneId ?? "exterior", scene);
-  const near = occupants.filter((person) => neighbors.includes(contactPosition(scene, person.characterId)));
-  const move = scene.navigationReceipts?.at(-1);
-  const cutoff =
-    scene.conversationThrough &&
-    scene.submissions.findLastIndex((turn) => turn.episodeId === scene.conversationThrough);
-  const currentTurns =
-    typeof cutoff === "number" ? (cutoff < 0 ? [] : scene.submissions.slice(cutoff + 1)) : scene.submissions;
-  const currentLines = scene.conversationThrough && new Set(currentTurns.flatMap((turn) => turn.replyLineIds ?? []));
-  const previous = move && currentTurns.findLast((turn) => turn.acceptance.status === "applied");
-  const previousSpeakers = new Set<string>();
-  if (
-    move &&
-    move.originZoneId !== move.destinationZoneId &&
-    move.destinationZoneId === scene.zoneId &&
-    previous?.zoneIdAtTurn === move.originZoneId &&
-    Date.parse(previous.at) <= Date.parse(move.at)
-  ) {
-    const replyIds = new Set(previous.replyLineIds);
-    for (const line of scene.lines) {
-      if (
-        replyIds.has(line.id) &&
-        line.kind === "dialogue" &&
-        line.zoneId === move.originZoneId &&
-        !line.contactHidden &&
-        !line.viaDoorway &&
-        line.heardBy?.includes("player")
-      )
-        previousSpeakers.add(line.speakerId);
-    }
-  }
-  const continuing = new Set(
-    scene.lines
-      .filter(
-        (line) =>
-          (!currentLines || currentLines.has(line.id)) &&
-          !line.contactHidden &&
-          line.kind !== "narration" &&
-          line.role !== "user",
-      )
-      .slice(-2)
-      .map((line) => line.speakerId),
-  );
   const layout = venueZones(sceneLayoutVenue(venue, scene));
-  const seenZones = new Set(layout.filter((zone) => zone.seen && !zone.closed).map((zone) => zone.id));
-  const established = near.filter((person) =>
-    scene.doorwayContacts?.some(
-      (contact) =>
-        contact.characterId === person.characterId &&
-        contact.playerZoneId === scene.zoneId &&
-        contact.characterZoneId === contactPosition(scene, person.characterId),
-    ),
-  );
-  // Contact targets influence casting and invitations. The audience comes from positions.
-  const publicDoorway = new Set(
-    scene.zoneId === "exterior" || scene.area === "outside" || intent.zoneId
-      ? layout
-          .filter((zone) => zone.kind === "public" && !zone.closed && (!intent.zoneId || zone.id === intent.zoneId))
-          .map((zone) => zone.id)
-      : [],
-  );
-  const atPublicDoorway = ({ characterId }: { characterId: string }) =>
-    publicDoorway.has(contactPosition(scene, characterId));
-  const doorway = near.filter(atPublicDoorway);
-  const contactTargets = intent.contactKind
-    ? doorway.filter(({ characterId }) => !intent.targetId || intent.targetId === characterId)
-    : [];
-  const hosts = contactTargets.filter(({ characterId }) => venue.access?.managerIds.includes(characterId));
-  const opening = hosts.length === 1 ? hosts : contactTargets.length === 1 ? contactTargets : [];
-  const eligible = near.filter(
-    (person) =>
-      (seenZones.has(contactPosition(scene, person.characterId)) &&
-        (!scene.activeIds.length || intent.targetId === person.characterId)) ||
-      established.includes(person) ||
-      opening.includes(person) ||
-      (previousSpeakers.has(person.characterId) && contactPosition(scene, person.characterId) === move?.originZoneId),
-  );
-  const selectedRemote = eligible.filter((person) => person.characterId === intent.targetId);
-  const doorwayVoice = [...new Set([...established, ...opening].map(({ characterId }) => characterId))];
-  const publicNeighbors = near.filter((person) =>
-    layout.some(
-      (zone) => zone.id === contactPosition(scene, person.characterId) && zone.kind === "public" && !zone.closed,
-    ),
-  );
-  const candidates = [...selectedRemote, ...opening, ...established, ...eligible, ...publicNeighbors];
-  const offered = [...new Map(candidates.map((person) => [person.characterId, person])).values()].slice(0, 4);
+  const call = intent.callZoneId;
+  if (
+    call &&
+    (!neighbors.includes(call) ||
+      !layout.some((z) => z.id === call && !z.closed && (z.seen || z.kind === "public" || z.kind === "exterior")))
+  )
+    throw badRequest("Call toward a connected Zone you know.");
+  // The player chooses a direction or an established voice. Never list unseen residents.
+  const candidates = occupants.filter(({ characterId: id }) => {
+    const zone = contactPosition(scene, id);
+    if (!neighbors.includes(zone)) return false;
+    if (call) return zone === call;
+    if (intent.address)
+      return (
+        id === intent.targetId &&
+        scene.doorwayContacts?.some(
+          (entry) => entry.characterId === id && entry.playerZoneId === scene.zoneId && entry.characterZoneId === zone,
+        )
+      );
+    return (
+      !!intent.contactKind &&
+      (!intent.zoneId || intent.zoneId === zone) &&
+      (!intent.targetId || intent.targetId === id) &&
+      layout.some((z) => z.id === zone && (z.kind === "public" || z.kind === "exterior") && !z.closed)
+    );
+  });
+  const voice = (candidates.find((p) => venue.access?.managerIds.includes(p.characterId)) ?? candidates[0])
+    ?.characterId;
   const priority = [
-    ...[...(intent.priorityIds ?? []), ...(intent.targetId ? [intent.targetId] : [])].filter(
-      (id) => scene.activeIds.includes(id) && contactPosition(scene, id) === scene.zoneId,
+    ...(voice ? [voice] : []),
+    ...[...(intent.priorityIds ?? []), ...(intent.targetId ? [intent.targetId] : [])].filter((id) =>
+      local.includes(id),
     ),
-    ...selectedRemote.map((person) => person.characterId),
-    ...scene.activeIds.filter((id) => continuing.has(id)),
-    ...opening.map((person) => person.characterId),
-    ...scene.activeIds,
-    ...offered.map((person) => person.characterId),
+    ...local,
   ];
-  const actorIds = [...new Set(priority)].slice(0, MAX_ZONE_VILLAGERS);
-  const selected = actorIds;
-  const leadSpeakerId =
-    intent.targetId &&
-    selected.includes(intent.targetId) &&
-    ((scene.activeIds.includes(intent.targetId) && contactPosition(scene, intent.targetId) === scene.zoneId) ||
-      doorwayVoice.includes(intent.targetId))
-      ? intent.targetId
-      : undefined;
+  const selected = [...new Set(priority)].slice(0, MAX_ZONE_VILLAGERS);
+  const leadSpeakerId = voice ?? (intent.targetId && selected.includes(intent.targetId) ? intent.targetId : undefined);
   const cast = selected.flatMap((id) => {
     const person =
       scene.participants.find((entry) => entry.characterId === id) ??
@@ -154,15 +90,15 @@ export function zoneEventScene(
     participants: cast,
     contactGeneration: {
       zoneEvents: true,
-      hearing: "connected",
+      hearing: "local",
       venue,
       instruction: "",
       ...(intent.contactKind ? { contactKind: intent.contactKind } : {}),
-      localIds: scene.activeIds,
+      localIds: local,
       ...(leadSpeakerId ? { leadSpeakerId } : {}),
-      remoteIds: offered.map((person) => person.characterId).filter((id) => selected.includes(id)),
-      ...(doorwayVoice.length ? { doorwayVoiceIds: doorwayVoice.filter((id) => selected.includes(id)) } : {}),
-      ...(actorIds ? { actorIds } : {}),
+      remoteIds: voice ? [voice] : [],
+      ...(voice ? { doorwayVoiceIds: [voice] } : {}),
+      actorIds: selected,
     },
   };
 }
@@ -279,7 +215,7 @@ export function routeZoneEvents(
     const loud = speechDelivery(line) === "shout" && spoken;
     const playerNear = near.includes(playerZone);
     const localPassage = row.localPassage === true;
-    const carriesAcross = spoken && (loud || connectedSpeech);
+    const carriesAcross = spoken && (connectedSpeech || (loud && scene.contactGeneration?.hearing !== "local"));
     line.heardBy = carriesAcross ? inZones(near, index) : local;
     if (speechDelivery(line) === "whisper") {
       if (
@@ -297,6 +233,8 @@ export function routeZoneEvents(
       line.targetId === "player" &&
       !!scene.contactGeneration?.doorwayVoiceIds?.includes(actor) &&
       (!explicitSceneEvidence || (playerZone === scene.zoneId && origin === contactPosition(scene, actor)));
+    // A deliberate exchange reaches just the two ends. The called voice has no other listeners.
+    if (doorwayVoice && scene.contactGeneration?.hearing === "local") line.heardBy = [actor];
     const playerWords =
       speechDelivery(line) === "whisper"
         ? line.targetId === "player"

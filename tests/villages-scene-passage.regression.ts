@@ -20,7 +20,7 @@ import { readScenePassage } from "../packages/villages/src/server/domain/rules/s
 await import(pathToFileURL(resolve("packages/villages/server.mjs")).href);
 mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-10T20:00:00Z") });
 type Host = Awaited<ReturnType<typeof packagedSceneServer>>;
-async function send(h: Host, id: string, message: string, kind: "say" | "do" = "say", targetId = "") {
+async function send(h: Host, id: string, message: string, kind: "say" | "do" = "say", targetId = "", callZone = "") {
   const active = await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
   assert.equal(active.statusCode, 200, active.body);
   const scene = active.json().session;
@@ -33,6 +33,7 @@ async function send(h: Host, id: string, message: string, kind: "say" | "do" = "
       expectedSceneRevision: scene.sceneRevision,
       submissionId: id,
       targetId,
+      ...(callZone && { sceneAction: { kind: "call", zoneId: callZone } }),
       ...(targetId && { sceneAction: { kind: "address", actorId: targetId } }),
       ...sceneChatDraft(kind === "say" ? JSON.stringify(message) : message, kind),
     },
@@ -98,6 +99,9 @@ await runCase("scene-passage/unanswered", async () => {
         [JSON.stringify(words), "Nobody answers."],
       );
       assert.equal(episode(cold, "empty-say").e.id, e.id);
+      const unanswered = await send(cold, "empty-call", "Is anyone outside?", "say", "", "exterior");
+      assert.equal(unanswered.lines.at(-1).content, "Nobody answers.");
+      assert.equal(calls, 0);
       await send(cold, "empty-do", "I lift the basket.", "do");
       assert.equal(calls, 1);
       for (const [id, draft] of [
@@ -157,7 +161,7 @@ await runCase("scene-passage/listener", async () => {
     assert.equal(play.lines.at(-1).content, "Nobody answers.");
     const { e, view } = episode(host, "out-of-sight");
     assert(
-      e.grounding.some((row) =>
+      !e.grounding.some((row) =>
         row.perceptions.some((p) => p.actorId === "mara" && p.channel === "words" && p.text.includes(words)),
       ),
     );
@@ -200,8 +204,8 @@ await runCase("scene-passage/full-room", async () => {
   try {
     host.model.chatComplete = async (messages) => {
       assert(messages[0].content.includes("someone else"));
-      assert(messages[0].content.includes("back and forth"));
-      assert(messages[0].content.includes("Anyone can stay quiet"));
+      assert(messages[0].content.includes("react in turn"));
+      assert(messages[0].content.includes("Leave room for an intimate answer"));
       assert(messages.some((m) => m.content.includes("Everyone stays in this room through the last line")));
       assert(messages[1].cacheBreakpoint);
       return { content: gesture + "\n\nMara: “" + promise + "”", finishReason: "stop" };
@@ -214,9 +218,12 @@ await runCase("scene-passage/full-room", async () => {
     function checkWitnesses(h: Host) {
       const { view } = episode(h, "cup-promise");
       for (const id of [...first.activeIds, "guest"]) {
-        assert(view(id).some((row) => row.text === promise));
         assert.equal(
-          view(id).some((row) => row.text === gesture),
+          view(id).some((row) => row.text.includes(promise)),
+          id !== "guest",
+        );
+        assert.equal(
+          view(id).some((row) => row.text.includes(gesture)),
           id !== "guest",
         );
       }
@@ -293,8 +300,8 @@ await runCase("scene-passage/shared-date", async () => {
           m.some(
             (row) =>
               row.content.includes("Corrected account:") &&
-              row.content.includes("give just the fact in character") &&
-              row.content.includes("Skip invented explanations"),
+              row.content.includes("Give the fact in character") &&
+              row.content.includes("Who saw, did or explained"),
           ),
         );
         assert(!text.includes(passage));
@@ -488,7 +495,7 @@ await runCase("scene-passage/cup", async () => {
       const cause = messages.findIndex(({ role, content }) => role === "assistant" && content === failed);
       assert(cause > 1 && messages[cause].cacheBreakpoint);
       assert(messages.at(-2)!.content.includes("Was it my push"));
-      assert(messages.at(-1)!.content.includes("record says"));
+      assert(messages.at(-1)!.content.includes("Knowing a fact does not make someone a witness"));
       assert(!messages.slice(0, cause).some((m) => m.content.includes("Was it my push")));
       return { content: "Mara taps the board. “Right there. Feel the ridge?”", finishReason: "stop" };
     };
@@ -761,7 +768,7 @@ await runCase("scene-passage/doorway", async () => {
     },
     configureScene(s) {
       s.sceneAttendance!.occupants.push({ characterId: "aqua", name: "Aqua", zoneId: "exterior", doing: "Listening" });
-      s.doorwayContacts = [{ characterId: "aqua", playerZoneId: "common", characterZoneId: "exterior" }];
+      s.doorwayContacts = [];
     },
   });
   try {
@@ -770,58 +777,65 @@ await runCase("scene-passage/doorway", async () => {
     const sound = "A clink as she slides the lavender key aside with her knuckles.";
     const quiet = "Under the saucer.";
     h.model.chatComplete = async (m) => {
-      assert(m.some((row) => row.content.includes("Start every public line with the speaker's label")));
-      return {
-        content: JSON.stringify({
-          scene: [
-            { kind: "visible", text: seen, who: "" },
-            { kind: "speech", who: "mara", text: heard },
-            { kind: "quiet", who: "mara", text: quiet },
-            { kind: "sound", who: "mara", text: sound },
-          ],
-        }),
-        finishReason: "stop",
-      };
+      const prompt = m.map((r) => r.content).join("\n");
+      assert(!prompt.includes("Start every public line"));
+      assert(!prompt.includes("listeningBeyond"));
+      return { content: [seen, "Mara: “" + heard + "”", quiet, sound].join("\n\n"), finishReason: "stop" };
     };
-    await send(h, "door-lift", "Help me lift it.");
-    const { e, view } = episode(h, "door-lift");
-    assert.equal(view("tess").length, 0);
-    assert(view("mara").some((row) => row.text === seen));
-    assert(view("aqua").some((row) => row.text === heard && row.speakerId === "mara"));
-    assert(!view("aqua").some((row) => row.text === seen || row.text === quiet));
-    assert(!view("aqua").some((row) => row.text === sound));
-    assert(view("mara").some((row) => row.text === sound));
+    const shown = await send(h, "door-lift", "Help me lift it.");
+    const lift = episode(h, "door-lift");
+    assert.deepEqual(lift.view("tess"), []);
+    assert.deepEqual(lift.view("aqua"), []);
+    assert(!lift.e.grounding.some((row) => row.perceptions.some((p) => p.actorId === "aqua")));
+    for (const word of [seen, heard, quiet, sound]) {
+      assert(lift.view("mara").some((row) => row.text.includes(word)));
+      assert(shown.lines.some((line: { content: string }) => line.content.includes(word)));
+    }
+    const answer = "Wait for one tap.";
+    h.model.chatComplete = async (m) => {
+      const text = m.map((r) => r.content).join("\n");
+      assert(!text.includes(heard));
+      assert(!/cobalt|lavender/i.test(text));
+      assert(text.includes("Only the addressed character replies"));
+      return { content: answer, finishReason: "stop" };
+    };
+    const contacted = await send(h, "first-call", "Can anyone hear me?", "say", "", "exterior");
+    assert.equal(contacted.zoneId, "common");
+    const { e, view } = episode(h, "first-call");
+    assert.deepEqual(
+      view("aqua").map((x) => x.text),
+      [answer],
+    );
+    assert.deepEqual(view("mara"), []);
+    assert.deepEqual(e.commandReceipts, []);
+    assert(
+      e.grounding.some((row) =>
+        row.perceptions.some((p) => p.actorId === "aqua" && p.text.includes("Can anyone hear me?")),
+      ),
+    );
     const local = "“Easy,” Mara says, nudging the crate. “I have it.”";
     const clear = "Give it a moment.";
     const movement = "Mara hoists the crate.";
     const again = "There it goes!";
     h.model.chatComplete = async (m) => {
-      assert(!m[1].content.includes('{"scene"'));
-      assert(m.at(-1)?.content.includes("Mara: “…”"));
-      assert(m.at(-1)?.content.includes("without emphasis marks"));
       assert(!m.at(-1)?.content.includes("Aqua"));
       return {
         content: local + "\n\nMara: “" + clear + "”\n" + movement + "\nMara: “" + again + "”",
         finishReason: "stop",
       };
     };
-    const shown = await send(h, "door-prose", "Is it safe?");
-    assert(shown.lines.some((line: { content: string }) => line.content === local));
+    await send(h, "door-prose", "Is it safe?");
     const prose = episode(h, "door-prose");
-    assert.deepEqual(
-      prose.view("aqua").map((row) => row.text),
-      [clear, again],
-    );
-    assert(prose.view("mara").some((row) => row.text === local));
-    assert(prose.view("mara").some((row) => row.text === movement));
-    assert(shown.lines.some((line: { content: string }) => line.content === movement));
+    assert.deepEqual(prose.view("aqua"), []);
+    assert(prose.view("mara").some((row) => row.text.includes(movement)));
     const cold = await packagedSceneServer({ rawCompletion: true, records: structuredClone(h.records) });
     try {
       cold.model.chatComplete = async (m) => {
         const text = m.map((row) => row.content).join("\n");
-        assert(text.includes(heard));
-        assert(text.includes(clear));
-        assert(text.includes(again));
+        assert(text.includes(answer));
+        assert(!text.includes(heard));
+        assert(!text.includes(clear));
+        assert(!text.includes(again));
         assert(!text.includes(movement));
         assert(!text.includes(local));
         assert(!text.includes(sound));
@@ -834,7 +848,7 @@ await runCase("scene-passage/doorway", async () => {
         assert(!m.some((row) => row.role === "assistant"));
         assert.match(m.at(-1)!.content, /calls to Aqua \(hearing only, no view\): "What did you hear\?"/);
         return {
-          content: "Aqua: I heard Mara call out about the corner. What were you carrying?",
+          content: "Aqua: Just you calling. What happened?",
           finishReason: "stop",
         };
       };
@@ -862,18 +876,14 @@ await runCase("scene-passage/doorway", async () => {
       assert(
         episode(cold, "door-answer")
           .view("player")
-          .some(
-            (row) =>
-              row.speakerId === "aqua" &&
-              row.text === "I heard Mara call out about the corner. What were you carrying?",
-          ),
+          .some((row) => row.speakerId === "aqua" && row.text === "Just you calling. What happened?"),
       );
       cold.model.chatComplete = async () => {
         throw new Error("Duplicate addressed Send purchased another reply");
       };
       await send(cold, "door-answer", "What did you hear?", "say", "aqua");
       const repository = createVillageRepository(() => cold.documents as never);
-      const cue = e.segments.find((line) => line.content === heard)!;
+      const cue = e.segments.find((line) => line.content === answer)!;
       await repository.mutateAuthority(
         (state) =>
           repairSceneLine(state, e.id + ":" + cue.id, "Wait for two taps.", "repair-call", new Date().toISOString()),
@@ -882,12 +892,13 @@ await runCase("scene-passage/doorway", async () => {
       cold.model.chatComplete = async (messages) => {
         const text = messages.map((m) => m.content).join("\n");
         assert(text.includes("Wait for two taps."));
+        assert(!text.includes(answer));
         assert(!text.includes(heard));
         assert(!text.includes(sound));
         assert(!text.includes(seen));
-        return { content: '{"words":"I heard Mara say to wait."}', finishReason: "stop" };
+        return { content: '{"words":"I said to wait for two taps."}', finishReason: "stop" };
       };
-      await send(cold, "after-call-repair", "What did Mara say?", "say", "aqua");
+      await send(cold, "after-call-repair", "What did you say?", "say", "aqua");
     } finally {
       await cold.stop();
     }

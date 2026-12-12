@@ -1829,7 +1829,7 @@ await runCase("narration-writing/explicit-player-delivery", () => {
   );
   assert.deepEqual(
     lines.map((line) => line.heardBy.includes("player")),
-    [true, true, true, true],
+    [true, false, true, false],
   );
   assert.equal(lines[1].soundOnly, undefined);
   const context = narrationContinuityContext(f.state, scene, f.venue, "route", "", at);
