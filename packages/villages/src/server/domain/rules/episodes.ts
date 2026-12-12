@@ -447,7 +447,13 @@ export function selectEpisodeHistory(
   bytes: number,
   sceneId?: string,
   recall?: RecallPriority,
-  present?: { zoneId: string; ids: readonly string[]; alone?: boolean; conversationThrough?: string },
+  present?: {
+    zoneId: string;
+    ids: readonly string[];
+    alone?: boolean;
+    conversationThrough?: string;
+    sharedPlaceId?: string;
+  },
   sceneSpeakers?: ReadonlySet<string>,
   sceneContextWindow?: number | null,
 ) {
@@ -532,24 +538,44 @@ export function selectEpisodeHistory(
     ]
       .filter(Boolean)
       .join("\n");
+    // Co-presence is only the first gate. sharedSceneExchange checks each word and action.
+    const sharedVisit =
+      present?.sharedPlaceId &&
+      episode.sceneId &&
+      episode.room?.placeId === present.sharedPlaceId &&
+      episode.room.zoneId === present.zoneId &&
+      holders.every((holder) =>
+        episode.actors.some(
+          (actor) =>
+            actor.id === holder.id && actor.incarnation === holder.incarnation && actor.zoneId === present.zoneId,
+        ),
+      );
     return [
       {
         index,
         episode,
         view,
-        bytes: !sceneId || episode.sceneId === sceneId ? Buffer.byteLength(JSON.stringify(view)) : 0,
+        sharedVisit,
+        bytes: !sceneId || episode.sceneId === sceneId || sharedVisit ? Buffer.byteLength(JSON.stringify(view)) : 0,
         score: prose ? (recall?.(prose, episode.sceneId === sceneId && index > after ? 3 : 1) ?? 0) : 0,
       },
     ];
   });
   if (sceneId) {
-    const current = candidates.filter((row) => row.episode.sceneId === sceneId && row.index > after);
-    const ordinal = new Map(
-      collection.records
-        .slice(after + 1)
-        .filter((episode) => episode.sceneId === sceneId)
-        .map((episode, index) => [episode.id, index]),
+    const { incidental, appointmentUnits } = incidentalHistory(candidates, continuity.versions);
+    // Keep earlier bookings on the calendar path, even if the reply includes a gesture.
+    const current = candidates.filter(
+      ({ episode, index, sharedVisit }) =>
+        (episode.sceneId === sceneId && index > after) || (sharedVisit && !appointmentUnits.has(episode.id)),
     );
+    const ordinal = present?.sharedPlaceId
+      ? new Map(current.map(({ view }, index) => [view.id, index]))
+      : new Map(
+          collection.records
+            .slice(after + 1)
+            .filter((episode) => episode.sceneId === sceneId)
+            .map((episode, index) => [episode.id, index]),
+        );
     const firstFit = sceneContextWindow === null ? historySuffixStart(current, bytes, (row) => row.bytes) : 0;
     const sceneWindow =
       sceneContextWindow === undefined
@@ -577,7 +603,6 @@ export function selectEpisodeHistory(
           ),
       );
 
-    const incidental = incidentalHistory(candidates, continuity.versions);
     return {
       incidentalSharedRecall: incidental
         .toReversed()

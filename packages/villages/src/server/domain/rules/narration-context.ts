@@ -249,6 +249,7 @@ export function narrationContinuityContext(
     : action?.kind === "whisper"
       ? holders.filter(({ id }) => id === action.actorId)
       : holders;
+  const sharedRoom = passage?.kind === "room" && writerIds.length > 0 && historyHolders.length === audience.length;
   const history = selectEpisodeHistory(
     state.episodes,
     state.continuity,
@@ -262,6 +263,7 @@ export function narrationContinuityContext(
       ids: writerIds.filter((id) => contactPosition(scene, id) === scene.zoneId),
       alone: sceneHearingAudience(scene).length === 0,
       conversationThrough: scene.conversationThrough,
+      ...(sharedRoom && { sharedPlaceId: scene.placeId }),
     },
     new Set(writerIds),
     sceneContextWindow,
@@ -510,6 +512,7 @@ export function narrationContinuityContext(
         audience,
         transcript ? contextScopes : new Map(contextScopes),
       );
+      const when = transcript && sharedRoom && capturedSceneCalendar({ startedAt: view.at }, state.timeZone);
       return {
         ...emptyPart(),
         episodeIds: [episode.id],
@@ -523,6 +526,7 @@ export function narrationContinuityContext(
             transcript: true,
             transcriptOrdinal: history.ordinal?.get(view.id),
             transcriptAudience: audience,
+            ...(when && { transcriptAt: when.date + " " + when.time }),
             // A lone voice may have heard somebody else's line. Keep the witnessed
             // transcript as reference instead of asking that voice to continue it.
             ...(passage.kind !== "voice" && exchange.reply && { sharedExchange: exchange }),
@@ -1035,10 +1039,11 @@ export function narrationContinuityContext(
         if (fallback && !rankedIds.has(view.id)) return retain(fallback, fallback.episodeIds[0]);
         const episode = episodesById.get(view.id)!;
         const ordinaryExcerpt =
-          dialogueOnlyHistory && priority === 0 && !bookedEpisodes.has(view.id) && !view.letters?.length;
+          !sharedRoom && dialogueOnlyHistory && priority === 0 && !bookedEpisodes.has(view.id) && !view.letters?.length;
         const excerpt = ordinaryExcerpt ? witnessedMoment(episode, view, writerIds, undefined, recall) : view;
         if (!excerpt) continue;
         let part = historyPart(excerpt, false, compactOlderRecall && priority === 0);
+        if (!part.block.text) continue;
         if (
           ordinaryExcerpt &&
           excerpt.segments.length &&

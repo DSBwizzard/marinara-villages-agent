@@ -448,7 +448,11 @@ await runCase("scene-prefix/returning-resident", async () => {
       };
     if (captures.length === 2) {
       assert(!content.includes("Resident routes"));
-      return { content: "I'll come back tomorrow after I finish my shift.", finishReason: "stop" };
+      return {
+        content:
+          'Mara counts on her fingers.\n\n"I\'ll come back tomorrow after I finish my shift."\n\nShe nods.\n\n"No fixed hour."',
+        finishReason: "stop",
+      };
     }
     return { content: "I take mine plain.", finishReason: "stop" };
   };
@@ -491,10 +495,13 @@ await runCase("scene-prefix/returning-resident", async () => {
     const tea = await send(returned, "present-at-tea", "How do you take your tea?");
     assert(tea.lines.some((line: { speakerId: string; content: string }) => line.content === "I take mine plain."));
     const teaRequest = captures[2];
-    assert(
-      teaRequest.indexOf("## Current Scene reference") >
-        teaRequest.indexOf("## Witnessed conversation and recalled memories"),
-    );
+    const question = teaRequest.indexOf("Please leave me here.");
+    const answer = teaRequest.indexOf("I'll come back tomorrow after I finish my shift.");
+    assert(question > 0 && question < teaRequest.indexOf("Mara counts on her fingers."));
+    assert(answer > teaRequest.indexOf("Mara counts on her fingers.") && answer < teaRequest.indexOf("No fixed hour."));
+    assert(teaRequest.indexOf("No fixed hour.") < teaRequest.indexOf("## Current Scene reference"));
+    assert(teaRequest.includes("2026-11-09") && teaRequest.includes("2026-11-10"));
+    assert.equal(teaRequest.split("No fixed hour.").length, 2);
     assert(teaRequest.includes('"id":"mara"'));
     assert(!teaRequest.includes("Mara leaves."));
     await send(tea, "exact-older-quote", "Why did you leave last time, and when did you say you'd be back?");

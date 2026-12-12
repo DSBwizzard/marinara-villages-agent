@@ -128,14 +128,18 @@ try {
   await move("hall");
   await move("common");
   const returned = await send('"I am back."', "Welcome back.", true);
-  assert(!returned.transcript.includes(line), "Returning without a Send must not resume the old live transcript.");
+  assert(returned.transcript.includes(line), "The same people can recall their conversation back in the room.");
+  assert(returned.transcript.includes("What is that noise?"));
+  assert.equal(returned.transcript.split(line).length, 2);
   assert(!returned.transcript.includes("Every turn of it."));
   const next = await send('"Thank you."', "The wheel keeps turning.");
   assert(next.transcript.includes("Welcome back."));
+  assert(next.transcript.includes(line));
   await move("hall");
   await move("garden");
   const solo = await send("I look up at the roof.", "Water drips from the eaves.");
   assert(!solo.transcript.includes("Welcome back."));
+  assert(!solo.transcript.includes(line));
   assert(
     (await send("I watch the path.", "A drop lands on the path.")).transcript.includes("Water drips from the eaves."),
   );

@@ -649,7 +649,7 @@ export function createSceneWriting({
             labels.join("\n\n") +
             "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
           : !remote && !solo && writerSubmission.some((part) => part.kind === "speech")
-            ? "When recalling the past, keep the original speaker and terms. Knowing a fact does not make someone a witness. Put the character's imagination into how they react now."
+            ? "Keep the original speaker and terms. Knowing a fact does not make someone a witness. Leave gaps in the past open. Put the character's imagination into how they react now."
             : "";
         const fitted = fitSceneWritingMessages(
           model,

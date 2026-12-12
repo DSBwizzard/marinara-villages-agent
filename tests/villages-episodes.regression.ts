@@ -595,6 +595,7 @@ await runCase("episodes/identity", () => {
 
 await runCase("episodes/shared-followup", async () => {
   const first = episode("fair", "Would you like to visit the fair?", "Yes, I have been looking forward to it.");
+  first.room = { kind: "room", placeId: "mill", zoneId: "parlor" };
   let history = appendEpisode(emptyEpisodes(), first, "world");
   for (const id of ["leo-one", "leo-two"]) {
     const other = episode(id, "How is the garden?", "The beans are growing well.");
@@ -617,6 +618,24 @@ await runCase("episodes/shared-followup", async () => {
     selected.episodes.some((row) => row.id === first.id),
     "intervening player–Leo conversations cannot displace Mara's last shared question and answer",
   );
+  const returning = (listeners: (typeof mara)[], sharedPlaceId = "mill", budget = 1800) =>
+    selectEpisodeHistory(
+      cold.value.episodes,
+      cold.value.continuity,
+      [player, ...listeners],
+      "",
+      budget,
+      "later",
+      undefined,
+      { sharedPlaceId, zoneId: "parlor", ids: listeners.map(({ id }) => id) },
+      undefined,
+      null,
+    ).episodes.map(({ id }) => id);
+  assert.deepEqual(returning([mara]), ["fair"]);
+  assert.deepEqual(returning([mara, leo]), [], "A new listener did not share that visit.");
+  assert.deepEqual(returning([{ ...mara, incarnation: "replacement" }]), []);
+  assert.deepEqual(returning([mara], "somewhere-else"), []);
+  assert.deepEqual(returning([mara], "mill", 1), [], "An oversized exchange must drop as a unit.");
 });
 
 await runCase("episodes/ancestry", () => {
