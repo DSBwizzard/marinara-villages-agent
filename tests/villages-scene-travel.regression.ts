@@ -2,7 +2,6 @@ import { fixtureBeats } from "./helpers/scene-beats.fixture.mjs";
 // Test cases: scene-travel/prepared-place, scene-travel/unprepared-place, scene-travel/invitation, scene-travel/revoked, scene-travel/restore, scene-travel/prose-only, scene-travel/group-visit, scene-travel/overheard, scene-travel/boundary, scene-travel/open-park-boundary, scene-travel/trespass, scene-travel/crossing-rejected, scene-travel/departure-rejected, scene-travel/resident-crossing, scene-travel/resident-departure, scene-travel/follow-after-move, scene-travel/local-permission, scene-travel/doorway-after-hours, scene-travel/mixed-speech-actions, scene-travel/declined-room, scene-travel/permission-across-doorway, scene-travel/adjacent-arrival, scene-travel/flat-doorway-witness, scene-travel/reading-steps, scene-travel/multiple-invitations, scene-travel/final-crossing-recovery, scene-travel/move-with, scene-travel/focused-access-and-disclosure
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { sceneChatDraft, fixtureCrossing, crossingRows } from "./helpers/tagged-scene.fixture.js";
-import { scenePromptPacket } from "./fixtures/villages-scene-writing.fixture.js";
 import { sceneReadingSteps } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
@@ -2086,12 +2085,8 @@ await runCase("scene-travel/move-with", async () => {
       if (invite && caseId !== "omitted") Object.assign(scene[0], { choice: accepted ? "agree" : "no agreement" });
       if (caseId === "gesture") scene.unshift({ kind: "gesture", who: "mara", text: "She smooths her cuffs." });
       if (!invite) {
-        scene.push({
-          kind: "visible",
-          who: "mara",
-          text: caseId === "hallway" ? "Clareece steps into the hall." : "Clareece turns and walks out.",
-          ...{ choice: fixtureCrossing(prompt, "mara", caseId === "hallway" ? "hallway" : null) },
-        });
+        assert.doesNotMatch(prompt, /Resident routes|Crossing choices/);
+        return { content: answer, finishReason: "stop" };
       }
       return { content: JSON.stringify({ scene }), finishReason: "stop" };
     };
@@ -2126,8 +2121,10 @@ await runCase("scene-travel/move-with", async () => {
       const saved = host.scene();
       assert.equal(saved.zoneId, accepted ? "hallway" : "common");
       assert(!(saved.movementAgreements ?? []).length);
-      if (caseId === "dismiss") assert(saved.departedIds?.includes("mara"));
-      else
+      if (!invite) {
+        assert(!saved.departedIds?.includes("mara"));
+        assert(saved.activeIds.includes("mara"));
+      } else
         assert.equal(
           saved.accompanying?.find(({ characterId }) => characterId === "mara")?.zoneId,
           caseId === "decline" ? "common" : "hallway",
@@ -2150,22 +2147,18 @@ await runCase("scene-travel/move-with", async () => {
       );
       assert.deepEqual(
         episode.commandReceipts.flatMap(({ movement }) => (movement ? [movement.actorId] : [])).sort(),
-        accepted ? ["mara", "player"] : caseId === "hallway" ? ["mara"] : [],
+        accepted ? ["mara", "player"] : [],
       );
       assert.equal((await send()).statusCode, 200);
       assert.equal(calls, 1, "Replaying the invitation never asks again");
       if (accepted) {
         host.model.chatComplete = async (messages) => {
-          const { location } = scenePromptPacket(messages.map(({ content }) => content).join("\n"), "location");
-          const companion = location.residents.find(({ characterId }) => characterId === "mara");
-          assert.equal(companion.arrivedWithPlayerFrom.id, "common");
-          assert.equal(companion.zone.id, "hallway");
-          return {
-            content: JSON.stringify({
-              scene: [{ kind: "speech", who: "mara", text: "The hall is quiet this afternoon." }],
-            }),
-            finishReason: "stop",
-          };
+          const frame = messages.find((m) => m.content.startsWith("## Current Scene reference"));
+          const context = JSON.parse(frame!.content.split("\n")[2]);
+          assert.equal(context.zone, "Hallway");
+          assert(context.people.some((p: { id: string }) => p.id === "mara"));
+          assert.equal(context.arrivedWithPlayerFrom, "Common");
+          return { content: "The hall is quiet this afternoon.", finishReason: "stop" };
         };
         const next = await host.app.inject({
           method: "POST",
@@ -2259,17 +2252,13 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
           assert(await host.documents.update({ ...root, expectedRevision: root.revision }));
         }
       }
-      const row =
-        calls === 1
-          ? { kind: "speech", who: "mara", text: told }
-          : calls === 2
-            ? { kind: "speech", who: "mara", text: "Yes, that’s the room." }
-            : {
-                kind: "speech",
-                who: "mara",
-                text: variant === "decline" ? "I’d rather keep that private." : yes,
-                ...(variant !== "omitted" && { choice: variant === "decline" ? "no agreement" : "agree" }),
-              };
+      if (calls < 3) return { content: calls === 1 ? told : "Yes, that’s the room.", finishReason: "stop" };
+      const row = {
+        kind: "speech",
+        who: "mara",
+        text: variant === "decline" ? "I’d rather keep that private." : yes,
+        ...(variant !== "omitted" && { choice: variant === "decline" ? "no agreement" : "agree" }),
+      };
       return { content: JSON.stringify({ scene: [row] }), finishReason: "stop" };
     };
     const active = async () =>

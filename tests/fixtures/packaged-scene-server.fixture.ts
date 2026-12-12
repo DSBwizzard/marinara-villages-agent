@@ -189,6 +189,14 @@ export async function packagedSceneServer(
     }),
     chatComplete: async (messages: any[], _options?: unknown) => {
       calls++;
+      if (messages.some((row) => row.content.includes("Write the public scene directly in natural paragraphs."))) {
+        assert(messages.some((row) => row.content === "## Current player submission"));
+        return {
+          content: "Mara says, “Hello there.”",
+          finishReason: "stop",
+          usage: { inputTokens: 10, outputTokens: 10 },
+        };
+      }
       assert.match(messages[0].content, /GM of Villages/, "Only the current GM writer may dispatch");
       return {
         content: JSON.stringify({

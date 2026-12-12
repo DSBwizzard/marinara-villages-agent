@@ -631,9 +631,9 @@ export function createSceneWriting({
         });
         const reminder = [
           labels.length
-            ? "Give each speech a paragraph of its own. Use one of these labels, then only their words in quotes:\n" +
+            ? "Every audible line needs its own paragraph in this form. Choose the speaker each time.\n" +
               labels.join("\n\n") +
-              "\n\nPut gestures in separate paragraphs. Repeat the label when speech resumes. Leave the player and their belongings in their control."
+              "\n\nUse plain words inside the quotes, without emphasis marks. Put actions in their own paragraphs. Start a new labeled line after a gesture. Leave the player's actions and belongings to them."
             : "",
           references.some(({ block }) => block.evidenceId?.startsWith("shared-correction:"))
             ? "A corrected account gives facts. Personal recollection extends only to what it states. If asked, have the character distinguish what they know for sure from what they cannot account for. No invented explanation."

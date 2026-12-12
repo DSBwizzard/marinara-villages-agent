@@ -1,5 +1,7 @@
 // Test cases: scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { mock } from "node:test";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { villageWorldScope } from "../packages/villages/src/server/domain/rules/village-identity.js";
@@ -14,6 +16,8 @@ import { continuityActor } from "../packages/villages/src/server/domain/rules/co
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { readScenePassage } from "../packages/villages/src/server/domain/rules/scene-passage.js";
 
+// The packaged zoned calendar subclasses Date. Load it before mocking the clock.
+await import(pathToFileURL(resolve("packages/villages/server.mjs")).href);
 mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-10T20:00:00Z") });
 type Host = Awaited<ReturnType<typeof packagedSceneServer>>;
 async function send(h: Host, id: string, message: string, kind: "say" | "do" = "say", targetId = "") {
@@ -740,6 +744,7 @@ await runCase("scene-passage/doorway", async () => {
     h.model.chatComplete = async (m) => {
       assert(!m[1].content.includes('{"scene"'));
       assert(m.at(-1)?.content.includes("Mara: “…”"));
+      assert(m.at(-1)?.content.includes("without emphasis marks"));
       assert(!m.at(-1)?.content.includes("Aqua"));
       return { content: local + "\n\nMara: “" + clear + "”", finishReason: "stop" };
     };
