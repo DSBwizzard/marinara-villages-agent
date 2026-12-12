@@ -529,7 +529,7 @@ export function createSceneWriting({
               : "Continue from the player's latest contribution. Let the person addressed respond in their own voice. Invent reactions freely. Keep past events, speakers and agreements faithful to the record. Stay here. Leave travel, access, bookings and the player's actions to the game and player.",
           ...(people.length > 1
             ? [
-                "Let a remark land with someone else when it matters. Follow the teasing, tension or affection between them. Give quieter people room to stay quiet.",
+                "Let a remark land with someone else when it matters. Follow the teasing, tension or affection between them. Anyone can stay quiet. Everyone stays in this room through the last line, even when giving others space.",
               ]
             : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),

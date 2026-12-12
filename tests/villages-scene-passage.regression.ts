@@ -196,6 +196,7 @@ await runCase("scene-passage/full-room", async () => {
   try {
     host.model.chatComplete = async (messages) => {
       assert(messages[0].content.includes("someone else"));
+      assert(messages[0].content.includes("Everyone stays in this room through the last line"));
       assert(messages[1].cacheBreakpoint);
       return { content: gesture + "\n\nMara: “" + promise + "”", finishReason: "stop" };
     };
