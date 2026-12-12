@@ -172,9 +172,9 @@ export function StartingHistoryPreparation({
           )}
         </details>
       ) : null}
-      {!people && !needsClarification && !loreReview && !active ? (
+      {!people && !needsClarification && !active ? (
         <details>
-          <summary>Details and connections</summary>
+          <summary>{loreReview ? "Model connections" : "Details and connections"}</summary>
           <ErrorNotice action="preparation" message={message} />
           {connections}
         </details>

@@ -303,6 +303,7 @@ await withBrowser(browser, async () => {
     await fits();
     const lore = history.getByRole("region", { name: "Starting lore" });
     await expect(lore.getByRole("button", { name: "Use all 30 entries this time" })).toBeVisible();
+    await expect(history.getByText("Model connections", { exact: true })).toBeInViewport({ ratio: 1 });
     assert.equal(loreChoices, 0);
     assert(await lore.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
     if (screenshotDir) await page.screenshot({ path: resolve(screenshotDir, "starting-lore-" + width + ".png") });
