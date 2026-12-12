@@ -9,6 +9,8 @@ export type ScenePassage = {
   kind: "room" | "doorway" | "voice";
   actors: string[];
   privateGuidance?: true;
+  /** Only new requests reserve a complete caption line for public words. */
+  publicLines?: true;
 };
 
 /** Use the full acoustic roster, including bystanders outside the bounded writing cast. */
@@ -135,34 +137,52 @@ export function readScenePassage(
     if (/\[\s*(?:whisper|private|impression|memories|move)\b/iu.test(remaining.normalize("NFKC"))) return invalid;
     if (/^\s*(?:\{|\[|\x60\x60\x60|<\/?(?:think|analysis)>)/imu.test(remaining)) return invalid;
     if (!remaining) return invalid;
-    // Only a complete, standalone public caption can travel. Do this before
-    // splitting long prose so wrapping cannot create a new speaker boundary.
-    if (captions && !impression && remaining === paragraph.trim() && remaining.length <= NARRATION_SEGMENT_CHARACTERS) {
-      const caption = /^([^:\r\n]+):[ \t]+(?:"([^"“”\r\n\u2028\u2029]+)"|“([^"“”\r\n\u2028\u2029]+)”)$/u.exec(
-        remaining,
-      );
+    const canSpeak = captions && !impression && remaining === paragraph.trim();
+    // Identify the speaker only at original boundaries, never after wrapping.
+    const lines = canSpeak && scope.publicLines ? remaining.split(/\r?\n/u) : [remaining];
+    // Keep wrapped narration together. A newline alone must not use another saved line.
+    let local: string[] = [];
+    for (const line of lines) {
+      const caption =
+        canSpeak &&
+        /^([^:\r\n]+):[ \t]+(?:"([^"“”\r\n\u2028\u2029]+)"|“([^"“”\r\n\u2028\u2029]+)”)$/u.exec(line.trim());
       const speakerId = caption && passageSpeakerLabel(caption[1]) && resolveSpeaker?.(caption[1]);
-      const words = (caption?.[2] ?? caption?.[3])?.trim();
-      if (speakerId && scope.actors.includes(speakerId) && words && !/[\[\]{}<>*\x60]/u.test(words.normalize("NFKC"))) {
-        if (segments.length >= MAX_NARRATION_SEGMENTS) return limits;
-        segments.push({ kind: "dialogue", speakerId, text: words });
+      const words = caption && (caption[2] ?? caption[3])?.trim();
+      if (
+        !caption ||
+        !speakerId ||
+        !scope.actors.includes(speakerId) ||
+        !words ||
+        caption[0].length > NARRATION_SEGMENT_CHARACTERS ||
+        /[\[\]{}<>*\x60]/u.test(words.normalize("NFKC"))
+      ) {
+        local.push(line);
         continue;
       }
+      if (!flushLocal() || segments.length >= MAX_NARRATION_SEGMENTS) return limits;
+      segments.push({ kind: "dialogue", speakerId, text: words });
     }
-    while (remaining) {
-      // Keep long prose readable using the saved line limit. Never cut a word or drop the tail.
-      const end =
-        remaining.length <= NARRATION_SEGMENT_CHARACTERS
-          ? remaining.length
-          : remaining.slice(0, NARRATION_SEGMENT_CHARACTERS + 1).search(/\s\S*$/u);
-      if (end <= 0 || segments.length >= MAX_NARRATION_SEGMENTS) return limits;
-      const words = remaining.slice(0, end);
-      segments.push({
-        kind: "narration",
-        text: words,
-        ...((impression || scope.privateGuidance) && { narratorOnly: true }),
-      });
-      remaining = remaining.slice(end).trimStart();
+    if (!flushLocal()) return limits;
+
+    function flushLocal() {
+      remaining = local.join("\n").trim();
+      local = [];
+      while (remaining) {
+        // Keep long prose readable using the saved line limit. Never cut a word or drop the tail.
+        const end =
+          remaining.length <= NARRATION_SEGMENT_CHARACTERS
+            ? remaining.length
+            : remaining.slice(0, NARRATION_SEGMENT_CHARACTERS + 1).search(/\s\S*$/u);
+        if (end <= 0 || segments.length >= MAX_NARRATION_SEGMENTS) return false;
+        const words = remaining.slice(0, end);
+        segments.push({
+          kind: "narration",
+          text: words,
+          ...((impression || scope.privateGuidance) && { narratorOnly: true }),
+        });
+        remaining = remaining.slice(end).trimStart();
+      }
+      return true;
     }
   }
   return {

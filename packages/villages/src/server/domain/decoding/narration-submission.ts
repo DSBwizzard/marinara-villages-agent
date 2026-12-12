@@ -37,6 +37,7 @@ const scenePassage = z
     kind: z.enum(["room", "doorway", "voice"]),
     actors: z.array(id).max(32),
     privateGuidance: z.literal(true).optional(),
+    publicLines: z.literal(true).optional(),
   })
   .strict()
   .refine(
@@ -44,6 +45,7 @@ const scenePassage = z
       new Set(p.actors).size === p.actors.length &&
       (p.kind !== "voice" || p.actors.length === 1) &&
       (p.kind !== "doorway" || p.actors.length > 0) &&
+      (!p.publicLines || (p.kind !== "voice" && !p.privateGuidance && p.actors.length > 0)) &&
       (!p.privateGuidance || p.kind === "room"),
   );
 const subjects = z

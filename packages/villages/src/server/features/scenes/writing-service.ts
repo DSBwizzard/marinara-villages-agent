@@ -445,7 +445,11 @@ export function createSceneWriting({
       );
     }
 
-    function passageReadset(selectedContext: ReturnType<typeof buildContext>, evidenceIds: string[]): NarrationReadset {
+    function passageReadset(
+      selectedContext: ReturnType<typeof buildContext>,
+      evidenceIds: string[],
+      publicLines = false,
+    ): NarrationReadset {
       const readset = fittedNarrationReadset(
         authority,
         {
@@ -461,7 +465,7 @@ export function createSceneWriting({
       return {
         ...readset,
         source: { ...readset.source, ...sceneCompositionFields(inputComposition!) },
-        scenePassage: passage,
+        scenePassage: publicLines && passage ? { ...passage, publicLines: true } : passage,
         taggedSceneReply: true,
         strictSceneReply: true,
         explicitSceneEvidence: true,
@@ -526,10 +530,10 @@ export function createSceneWriting({
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Leave them alone and in place."
-              : "Continue from the player's latest contribution. Let the person addressed respond in their own voice. Invent reactions freely. Keep past events, speakers and agreements faithful to the record. Stay here. Leave travel, access, bookings and the player's actions to the game and player.",
+              : "Let the person addressed answer in their own voice. Invent reactions freely. For past events use the original exchange, including who asked and who answered. A later retelling can be wrong. Only the player's own turns establish their words and attempts. A promise stays open until fulfilled. Leave access, bookings and the player's actions to the game and player.",
           ...(people.length > 1
             ? [
-                "Let a remark land with someone else when it matters. Follow the teasing, tension or affection between them. Anyone can stay quiet. Everyone stays in this room through the last line, even when giving others space.",
+                "Let a remark land with someone else when it matters. Follow the teasing, tension or affection between them. Anyone can stay quiet or give others space here.",
               ]
             : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
@@ -539,7 +543,7 @@ export function createSceneWriting({
           : solo
             ? "Write in paragraphs. Use private thoughts only to guide this reply."
             : labels.length
-              ? "Write a local scene in script form. Only labeled public speech carries. Keep private thoughts private."
+              ? "Write a local scene. Start every public line with the speaker's label and put only their audible words in quotes. Keep gestures outside the labels. Omit private speech and thoughts."
               : "Write the public scene directly in natural paragraphs. Make the speaker clear. Begin after the player's words. Keep private thoughts private.";
         // Keep the changing turn outside both the stable format and witnessed history.
         const submissionText = remote
@@ -596,8 +600,16 @@ export function createSceneWriting({
             })),
           format: [{ text: format }],
           transcript: history.filter(({ block }) => block.transcript).map(({ block }) => block),
+          frameAfterRecall: true,
           conversation: history.filter(({ block }) => !block.transcript).map(({ block }) => block),
           frame: [
+            ...(!remote && !solo
+              ? [
+                  {
+                    text: "The game fixes the location below, even if a previous reply described a move. Everyone stays in this room through the last line. Answer invitations here.",
+                  },
+                ]
+              : []),
             {
               text: JSON.stringify({
                 venue: venue.name,
@@ -629,18 +641,11 @@ export function createSceneWriting({
             ),
           ],
         });
-        const reminder = [
-          labels.length
-            ? "Every audible line needs its own paragraph in this form. Choose the speaker each time.\n" +
-              labels.join("\n\n") +
-              "\n\nUse plain words inside the quotes, without emphasis marks. Put actions in their own paragraphs. Start a new labeled line after a gesture. Leave the player's actions and belongings to them."
-            : "",
-          references.some(({ block }) => block.evidenceId?.startsWith("shared-correction:"))
-            ? "A corrected account gives facts. Personal recollection extends only to what it states. If asked, have the character distinguish what they know for sure from what they cannot account for. No invented explanation."
-            : "",
-        ]
-          .filter(Boolean)
-          .join("\n\n");
+        const reminder = labels.length
+          ? "Use these public speech labels. Repeat the label after each gesture.\n" +
+            labels.join("\n\n") +
+            "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
+          : "";
         const fitted = fitSceneWritingMessages(
           model,
           blocks,
@@ -651,7 +656,7 @@ export function createSceneWriting({
         return {
           fitted,
           model: { model: model.model, connectionId: model.connectionId },
-          readset: passageReadset(selectedContext, fitted.evidenceIds),
+          readset: passageReadset(selectedContext, fitted.evidenceIds, labels.length > 0),
         };
       }
       const repairs = ordinary
