@@ -845,7 +845,15 @@ await runCase("starting-history/use-cited-history", async () => {
   const lore = "Historia:  \r\n- una carta\r\n\r\n- un libro.";
   const flattened = "Historia: una carta un libro.";
   const uncited = { for: ["leo"], about: ["mara"], text: "Sin evidencia.", class: "information", citations: [] };
-  for (const variant of ["valid", "unknown", "uncited-perspective", "no-evidence", "wrong-quote", "duplicate-card"]) {
+  for (const variant of [
+    "founding",
+    "valid",
+    "unknown",
+    "uncited-perspective",
+    "no-evidence",
+    "wrong-quote",
+    "duplicate-card",
+  ]) {
     const f = await fixture(
       (packet) => ({
         notes: [
@@ -867,17 +875,32 @@ await runCase("starting-history/use-cited-history", async () => {
       [lore],
     );
     try {
+      if (variant !== "valid") {
+        await f.repository.mutateAuthority((state) => {
+          state.foundingPreparation = { status: "pending", currentId: "", completedIds: [], error: "" };
+        });
+      }
       await f.feature.prepare();
       const job = f.job();
+      if (variant === "founding") {
+        const state = await f.cold();
+        assert.equal(job.data.status, "completed", job.data.error);
+        assert(startingHistoryReady(state));
+        assert.equal(state.continuity.records.length, 1);
+        assert.equal(continuityViews(state.continuity, continuityActor(state, "leo")!, at, new Set()).length, 0);
+        assert.equal(f.calls(), 1, "Founding keeps only cited knowledge on the first request");
+        continue;
+      }
       assert.equal(job.data.status, "failed");
       const summary = (await f.service.backgroundWorkSummaries()).find((row) => row.id === job.id)!;
-      assert.ok(summary.savedHistoryDigest);
+      assert.equal(!!summary.savedHistoryDigest, variant === "valid", "Only offer a usable saved reply");
       const use = (digest: string) =>
         f.service.retryBackgroundJob(job.id, job.data.attempt, "use-cited", job.data.instanceId, {
           citedNotesFrom: digest,
         });
       await assert.rejects(use("0".repeat(64)), /changed/);
       if (variant === "valid") {
+        assert.ok(summary.savedHistoryDigest);
         await use(summary.savedHistoryDigest);
         await f.service.settleBackgroundWork();
         await use(summary.savedHistoryDigest);
@@ -892,7 +915,7 @@ await runCase("starting-history/use-cited-history", async () => {
         const retained = job.data.input.sources.find((row: { readLore?: boolean }) => row.readLore);
         assert.equal(retained.content.slice(start, end), lore);
       } else {
-        await assert.rejects(use(summary.savedHistoryDigest));
+        await assert.rejects(use(job.data.steps.at(-1).responseRef.digest));
         const state = await f.cold();
         assert(!startingHistoryReady(state));
         assert.equal(state.continuity.records.length, 0);
@@ -1168,7 +1191,10 @@ await runCase("starting-history/creator-conflict", async () => {
     clarified
       ? result()
       : {
-          notes: [{ ...result().notes[1], for: ["leo"], about: ["player"] }],
+          notes: [
+            { ...result().notes[1], for: ["leo"], about: ["player"] },
+            { for: ["leo"], about: ["mara"], class: "information", text: "Unverified.", citations: [] },
+          ],
           conflicts: [
             {
               actorIds: ["mara"],
@@ -1182,6 +1208,9 @@ await runCase("starting-history/creator-conflict", async () => {
         },
   );
   try {
+    await f.repository.mutateAuthority((state) => {
+      state.foundingPreparation = { status: "pending", currentId: "", completedIds: [], error: "" };
+    });
     await f.feature.prepare();
     const state = await f.cold();
     assert(!startingHistoryReady(state));

@@ -238,6 +238,7 @@ export function createVillageSnapshot({
             ...village.foundingPreparation,
             canPlay: canEnterFoundedVillage(village) && (!!residenceAccess || foundersReady),
             startingHistoryReady: foundersReady,
+            ...(!foundersReady && village.startingHistory.conflicts.length ? { historyConflict: true as const } : {}),
             ...(!foundersReady && village.startingHistory.loreReview
               ? { startingLoreReview: village.startingHistory.loreReview }
               : {}),

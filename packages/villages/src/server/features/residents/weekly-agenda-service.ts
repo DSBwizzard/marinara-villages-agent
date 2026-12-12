@@ -220,7 +220,8 @@ function firstWeekActivity(row: unknown, places: Input["residents"][number]["pla
   }
   const fields = asRecord(row);
   if (Object.keys(fields).some((key) => !["kind", "label", "place", "minutes"].includes(key))) return null;
-  const { kind, label, place = 0, minutes } = fields;
+  const { kind, label, place: rawPlace = 0, minutes } = fields;
+  const place = typeof rawPlace === "string" && /^(0|[1-9]\d*)$/u.test(rawPlace) ? Number(rawPlace) : rawPlace;
   const choice = locatedActivity(label, place, places);
   if (!choice) return null;
   const rest = kind === "nap" || kind === "break";
@@ -315,7 +316,10 @@ function parseWeek(
         const value = residentDays[day];
         const wrapped = asRecord(value);
         const suggestions =
-          (daysById || ordered) && Object.keys(wrapped).length === 1 && "activities" in wrapped
+          (daysById || ordered) &&
+          "activities" in wrapped &&
+          (Object.keys(wrapped).length === 1 ||
+            (founding && Object.keys(wrapped).length === 2 && wrapped.date === date))
             ? wrapped.activities
             : value;
         if (!Array.isArray(suggestions))
@@ -326,6 +330,7 @@ function parseWeek(
         let nextSlot = 0;
         let napPlanned = false;
         for (const row of suggestions) {
+          if (!slots?.length || nextSlot === slots.length) break;
           const choice = founding
             ? firstWeekActivity(row, resident.places)
             : agendaChoice(
@@ -334,9 +339,7 @@ function parseWeek(
                 inclusiveRest(step),
                 step === CARD_STEP,
               );
-          if (!choice && founding)
-            invalid(`Agenda day ${day + 1} contains an invalid activity. Check its label, kind, place and duration.`);
-          if (!slots?.length || nextSlot === slots.length) continue;
+          // A rejected suggestion has no place on the calendar. Check coverage after fitting the others.
           if (!choice) continue;
           usableToday++;
           const key = clean(choice.activity);
@@ -349,7 +352,6 @@ function parseWeek(
           }
           choices[slots[nextSlot++]!] = choice;
           accepted++;
-          if (!founding && nextSlot === slots.length) break;
         }
         if (!slots?.length) continue;
         if (!usableToday) invalid();

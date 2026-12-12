@@ -367,7 +367,7 @@ const release = configureVillagesRuntime({
         const invalid = mode === "routine-invalid" || (mode === "routine-one-fail" && actorId === "aqua");
         if (packet.residents) {
           if (packet.setup) assert.equal(packet.residents.length, 1, "Founding sends one character card at a time");
-          const planned = keyedStarterReply(packet, "Station activity", invalid ? "0" : 0);
+          const planned = keyedStarterReply(packet, "Station activity", invalid ? "unlisted" : 0);
           if (mode === "routine-recovery-current" && actorId === "aqua")
             planned.setup.rest = [
               { kind: "sleep", startMinute: 0, endMinute: 360 },
