@@ -420,12 +420,18 @@ export function createSceneWriting({
     }
     const model = await resolveModel(connectionId);
     contextWindow = model.maxContext && model.maxContext > 0 ? model.maxContext : null;
-    const initialContext = rankRecall ? await rankRecall(writerInput, buildContext, signal) : buildContext();
+    // Both local searches share one deadline, even on a cold index.
+    const recallDeadline = AbortSignal.timeout(2500);
+    const initialContext = rankRecall
+      ? await rankRecall(writerInput, buildContext, signal, recallDeadline)
+      : buildContext();
     let request = await assembleRequest(initialContext);
     const fittedIds = new Set(request.fitted.evidenceIds);
     const excluded = initialContext.parts.some(({ block }) => block.transcript && !fittedIds.has(block.evidenceId!));
     if (excluded && request.fitted.trimmed) {
-      const { selected, trade } = initialContext.withTranscript(fittedIds);
+      const { query, select } = initialContext.recallAfterFit(fittedIds);
+      const { selected, trade } =
+        rankRecall && query ? await rankRecall(query, select, signal, recallDeadline) : select();
       const refit = async (selection: typeof selected) => {
         const refreshed = await assembleRequest({ ...initialContext, ...selection }).catch((error: unknown) => {
           if (!(error instanceof VillagesRequestError) || error.code !== "scene-context-capacity") throw error;

@@ -425,6 +425,8 @@ await runCase("scene-prefix/ordinary-budget", async () => {
 
 await runCase("scene-prefix/returning-resident", async () => {
   mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-09T10:00:00.000Z") });
+  const queries: string[] = [];
+  let offline = false;
   const host = await packagedSceneServer({
     rawCompletion: true,
     configure(world, now) {
@@ -433,7 +435,17 @@ await runCase("scene-prefix/returning-resident", async () => {
     },
     embeddings: {
       spaceId: "local:Xenova/all-MiniLM-L6-v2:q8:mean:normalized:v1",
-      embed: async (texts) => texts.map((text) => (/leav|left|tomorrow/iu.test(text) ? [1, 0] : [0, 1])),
+      embed: async (texts) => {
+        queries.push(texts[0]);
+        if (offline) throw new Error("Local search unavailable");
+        return texts.map((text) =>
+          /sunny site|pastry stall/iu.test(text)
+            ? [0, 0, 1]
+            : /leav|left|tomorrow/iu.test(text)
+              ? [1, 0, 0]
+              : [0, 1, 0],
+        );
+      },
     },
   });
   const captures: string[] = [];
@@ -526,7 +538,7 @@ await runCase("scene-prefix/returning-resident", async () => {
     };
     latest = await send(latest, "pressure-plain", "Another cup?");
     assert(!captures[8].includes("sunny site"));
-    await send(latest, "pressure-recall", "Which site sounded right for the pie stand?");
+    latest = await send(latest, "pressure-recall", "Which site sounded right for the pie stand?");
     const recovered = captures[9];
     assert.equal(captures.length, 10);
     assert.equal(recovered.split("The sunny site sounds right for your pie stand.").length, 2);
@@ -536,6 +548,25 @@ await runCase("scene-prefix/returning-resident", async () => {
     assert(recovered.includes("I'll come back tomorrow after I finish my shift."));
     for (const recent of ["Tea sample number 3.", "Tea sample number 4.", "Another cup?"])
       assert(recovered.includes(recent) && recovered.indexOf(recent) < recovered.indexOf("sunny site"));
+
+    // Let the exact wording fall out. The reply to the paraphrase never repeats the answer.
+    for (let n = 5; n <= 9; n++) latest = await send(latest, "cup-" + n, "Tea sample number " + n + ".");
+    const topic = "Which spot would suit my pastry stall?";
+    const follow = "Could you say more?";
+    queries.length = 0;
+    latest = await send(latest, "pressure-meaning", "Mara, " + topic);
+    latest = await send(latest, "pressure-follow", follow);
+    assert(queries.includes(topic + "\nTea sample number 9."));
+    assert(queries.includes(follow + "\n" + topic));
+    for (const request of captures.slice(-2)) {
+      assert(request.includes("Mara, " + topic));
+      assert.equal(request.split("The sunny site sounds right for your pie stand.").length, 2);
+      assert(!request.includes("[memories]"));
+    }
+    latest = await send(latest, "pressure-reset", "More tea?");
+    offline = true;
+    await send(latest, "pressure-word", "Weighing?");
+    assert(captures.at(-1)!.includes("The sunny site sounds right for your pie stand."));
   } finally {
     await host.stop();
     mock.timers.reset();

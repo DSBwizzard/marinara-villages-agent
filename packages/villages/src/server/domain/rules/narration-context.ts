@@ -42,7 +42,7 @@ import {
 } from "./continuity-retrieval.js";
 import { appendHistoryWithin, historyPressureBoundary, historySuffixStart, selectEpisodeHistory } from "./episodes.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
-import { estimatedTextTokens } from "./text-recall.js";
+import { estimatedTextTokens, recallTerms } from "./text-recall.js";
 import type { RecallPriority } from "./recall-priority.js";
 import { hasWritingEvidence, type VenueWritingBlock } from "./venue-writing.js";
 import { sceneContinuityView } from "./scene-continuity.js";
@@ -1118,9 +1118,8 @@ export function narrationContinuityContext(
     if (!opening || !scene.visitEvent) {
       for (const view of history.encounterRecall ?? []) tryOlder([view], recallBudget, 1);
     }
-    // Keep bookings and existing semantic matches ahead of a text-only hit.
+    // The pressure search can have a better match than a cold index of recent history.
     if (earlier && !earlierIds.has(earlier.episodeIds[0]) && takeRecall(earlier)) {
-      earlier.block.pruningPriority = -1;
       sceneParts.push(earlier);
     }
     const evidenceIds = new Set([...retained].map((part) => part.block.evidenceId));
@@ -1154,6 +1153,70 @@ export function narrationContinuityContext(
         .filter(({ text }) => text.length <= 4000)
         .slice(-6),
     };
+  }
+  function recallAfterFit(ids: ReadonlySet<string>) {
+    const kept = transcript.filter(({ block }) => ids.has(block.evidenceId!));
+    const last = kept.at(-1)?.block;
+    // For follow-ups reuse only the previous shared player words from this visit.
+    // A character's retelling can itself be wrong.
+    const previous =
+      last && last === transcript.at(-1)?.block && !last.beforeBreak ? last.sharedExchange?.player : undefined;
+    const topic = (text: string) => {
+      text = text.replace(/^"|"$/gu, "");
+      const comma = text.indexOf(",");
+      if (comma < 1) return text;
+      const name = text.slice(0, comma).trim();
+      return speakers.resolveAlias(name) || speakers.shortCaption(name) ? text.slice(comma + 1).trim() : text;
+    };
+    const current = sharedRoom && last ? topic(recallInput) : "";
+    // A single distinctive word can change the topic even when local vectors are unavailable.
+    const terms = recallTerms(current);
+    const exact =
+      terms.length === 1 ? transcript.filter((part) => recallTerms(part.block.text).includes(terms[0])) : [];
+    const query =
+      current && exact.length !== 1 ? [current, previous && topic(previous)].filter(Boolean).join("\n") : "";
+    const ranked = query
+      ? rankRecallText(previous ? transcript.slice(0, -1) : transcript, query, (part) => part.block.text)
+      : [];
+    const lexical = ranked[0]?.score >= Math.log1p(ranked.length) ? ranked[0] : undefined;
+    const clear = lexical && lexical.score >= 2 * (ranked[1]?.score ?? 0);
+    // The initial local search can spend its entire cold batch on rows that still fit.
+    // Use the same bounded ranker on the omitted common projection, never on private drafts.
+    const select = (similarity?: RecallPriority) => {
+      // Already visible rows can rule out a spurious match, but index missing rows first.
+      const [match, second] = ranked
+        .map(({ row, score }) => ({
+          row,
+          semantic: similarity?.(row.block.text, ids.has(row.block.evidenceId!) ? -1 : score) ?? 0,
+        }))
+        .sort((a, b) => b.semantic - a.semantic);
+      // Require a lead among qualifying local matches. On a near tie prefer distinctive words.
+      const best =
+        exact.length === 1
+          ? exact[0]
+          : match && match.semantic - (second?.semantic ?? 0) >= 0.05
+            ? match.row
+            : lexical?.row;
+      if (!best || ids.has(best.block.evidenceId!))
+        return { selected: selectParts(kept, dialogueOnlyHistory), trade: undefined };
+      const { text, evidenceId, transcriptAt } = best.block;
+      const earlier: Part = {
+        ...best,
+        block: {
+          text: JSON.stringify({ at: transcriptAt }) + "\n" + text,
+          evidenceId,
+          optional: "history",
+        },
+      };
+      const selected = selectParts(kept, dialogueOnlyHistory, earlier);
+      // Try free space first. Only offer the oldest row in trade, keeping the last three.
+      const trade =
+        kept.length > 3 && selected.parts.includes(earlier)
+          ? { evidenceId: evidenceId!, select: () => selectParts(kept.slice(1), dialogueOnlyHistory, earlier) }
+          : undefined;
+      return { selected, trade };
+    };
+    return { query: clear ? "" : query, select };
   }
   return {
     episodeId,
@@ -1190,33 +1253,7 @@ export function narrationContinuityContext(
     memoryChange,
     requestedMemory,
     ...selectParts(transcript),
-    withTranscript: (ids: ReadonlySet<string>) => {
-      const kept = transcript.filter(({ block }) => ids.has(block.evidenceId!));
-      // Search the exact common projection, never a draft or a private Episode.
-      // A cold local index may only have vectors for the newest exchanges.
-      if (sharedRoom && kept.length) {
-        const [match] = rankRecallText(transcript, recallInput, (part) => part.block.text);
-        if (match?.score > 0 && !ids.has(match.row.block.evidenceId!)) {
-          const { text, evidenceId, transcriptAt } = match.row.block;
-          const earlier: Part = {
-            ...match.row,
-            block: {
-              text: JSON.stringify({ at: transcriptAt }) + "\n" + text,
-              evidenceId,
-              optional: "history",
-            },
-          };
-          const selected = selectParts(kept, dialogueOnlyHistory, earlier);
-          // Try free space first. Only offer the oldest row in trade, keeping the last three.
-          const trade =
-            kept.length > 3 && selected.parts.includes(earlier)
-              ? { evidenceId: evidenceId!, select: () => selectParts(kept.slice(1), dialogueOnlyHistory, earlier) }
-              : undefined;
-          return { selected, trade };
-        }
-      }
-      return { selected: selectParts(kept, dialogueOnlyHistory), trade: undefined };
-    },
+    recallAfterFit,
     access: narrationAccessScopes(captured, ["player", ...writerIds], scene.placeId),
     residence: narrationResidenceContext(captured, ["player", ...writerIds], at),
     places: narrationPlaceContext(captured, ["player", ...writerIds]),
