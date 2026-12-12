@@ -292,7 +292,9 @@ await runCase("scene-passage/shared-date", async () => {
         assert(
           m.some(
             (row) =>
-              row.content.includes("Corrected account:") && row.content.includes("No personal recollection beyond it"),
+              row.content.includes("Corrected account:") &&
+              row.content.includes("give just the fact in character") &&
+              row.content.includes("Skip invented explanations"),
           ),
         );
         assert(!text.includes(passage));
