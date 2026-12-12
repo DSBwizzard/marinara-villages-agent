@@ -483,7 +483,10 @@ export function narrationContinuityContext(
         block: {
           optional: "memory",
           pruningPriority: 1,
-          text: "Corrected account: " + text,
+          text:
+            "Corrected account: " +
+            text +
+            "\nKeep exactly what this establishes. Leave unstated actors, reasons and earlier events unknown.",
           evidenceId: "shared-correction:" + memoryHash(versions.map((v) => v.version.id)),
         },
       });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { VenueScene } from "../models/scene-model.js";
 import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS } from "./narration-contract.js";
+import { NPC_PREFIX } from "./places.js";
 import { sceneHearingAudience } from "./scene-record.js";
 import { MODEL_JSON_MAX_CHARACTERS, readModelJsonObject } from "./json-reply.js";
 
@@ -36,7 +37,7 @@ export function captureScenePassage(
 }
 
 const text = z.string().trim().min(1).max(NARRATION_SEGMENT_CHARACTERS);
-const doorway = z
+const legacyDoorway = z
   .object({
     scene: z
       .array(
@@ -95,9 +96,11 @@ export function readScenePassage(
         }
       : invalid;
   }
-  if (scope.kind === "doorway") {
+  // Already purchased doorway replies can still contain the old structured rows.
+  // A freeform sound description can include unseen actions. Keep it local.
+  if (scope.kind === "doorway" && (raw.includes("{") || raw.startsWith("\x60\x60\x60"))) {
     const value = readModelJsonObject({ content: raw, finishReason: "stop" }).value;
-    const rows = doorway.safeParse(value);
+    const rows = legacyDoorway.safeParse(value);
     if (!rows.success) return invalid;
     const segments = [];
     for (const row of rows.data.scene) {
@@ -110,8 +113,6 @@ export function readScenePassage(
           text: row.text,
           ...(row.kind === "quiet" && { delivery: "whisper", targetId: "player" }),
         });
-      else if (row.kind === "sound")
-        segments.push({ kind: "narration", text: row.text, sound: { sourceId: row.who, text: row.text } });
       else segments.push({ kind: "narration", text: row.text });
     }
     return { value: { segments } };
@@ -121,6 +122,8 @@ export function readScenePassage(
   const notes = /\n[ \t]*\[memories\][ \t]*:/iu.exec(raw);
   const prose = notes ? raw.slice(0, notes.index).trimEnd() : raw;
   const body = prose.replace(/\n[ \t]*\[move\b[^\r\n\[\]]*\][ \t]*$/iu, "").trimEnd();
+  const captions =
+    !scope.privateGuidance && (scope.kind === "doorway" || scope.actors.some((id) => id.startsWith(NPC_PREFIX)));
   const paragraphs = body.split(/\r?\n\s*\r?\n|\r?\n(?=\[(?:impression|action)\]:)/u);
   const segments = [];
   for (const paragraph of paragraphs) {
@@ -130,6 +133,21 @@ export function readScenePassage(
     if (/\[\s*(?:whisper|private|impression|memories|move)\b/iu.test(remaining.normalize("NFKC"))) return invalid;
     if (/^\s*(?:\{|\[|\x60\x60\x60|<\/?(?:think|analysis)>)/imu.test(remaining)) return invalid;
     if (!remaining) return invalid;
+    // Only a complete, standalone public caption can travel. Do this before
+    // splitting long prose so wrapping cannot create a new speaker boundary.
+    if (captions && !impression && remaining === paragraph.trim() && remaining.length <= NARRATION_SEGMENT_CHARACTERS) {
+      const caption =
+        /^([\p{L}\p{M}\p{N} .’'-]+):[ \t]+(?:"([^"“”\r\n\u2028\u2029]+)"|“([^"“”\r\n\u2028\u2029]+)”)$/u.exec(
+          remaining,
+        );
+      const speakerId = caption && resolveSpeaker?.(caption[1]);
+      const words = (caption?.[2] ?? caption?.[3])?.trim();
+      if (speakerId && scope.actors.includes(speakerId) && words && !/[\[\]{}<>*\x60]/u.test(words.normalize("NFKC"))) {
+        if (segments.length >= MAX_NARRATION_SEGMENTS) return limits;
+        segments.push({ kind: "dialogue", speakerId, text: words });
+        continue;
+      }
+    }
     while (remaining) {
       // Keep long prose readable using the saved line limit. Never cut a word or drop the tail.
       const end =

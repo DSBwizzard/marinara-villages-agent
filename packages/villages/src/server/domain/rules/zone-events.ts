@@ -196,7 +196,6 @@ export function routeZoneEvents(
   orderedSceneBeats: boolean | 2 = false,
   automaticReading = false,
   remoteDeparturePlayback = false,
-  publicSound = false,
 ) {
   const venue = scene.contactGeneration?.venue;
   if (!venue) return false;
@@ -309,7 +308,7 @@ export function routeZoneEvents(
       line.contactHidden = !playerWords;
     }
     if (row.sound !== undefined) {
-      if (!legacySound && !publicSound) throw new InvalidNarratedSound();
+      if (!legacySound) throw new InvalidNarratedSound();
       const cue = asRecord(row.sound);
       const sourceId = asTrimmedString(cue.sourceId);
       const text = asTrimmedString(cue.text);
@@ -336,9 +335,9 @@ export function routeZoneEvents(
         // under this same line ID; neither visuals nor evidence audiences expand.
         line.soundOnly = {
           characterIds: (cue.loud === true ? inZones(loudRange, index) : inZones(soundZones, index)).filter(
-            (id) => publicSound || !local.includes(id),
+            (id) => !local.includes(id),
           ),
-          player: publicSound && soundZones.includes(playerZone),
+          player: false,
           text,
         };
       }

@@ -37,7 +37,6 @@ export function narrationLines(
     | "orderedSceneBeats"
     | "writerBeats"
     | "proseSceneReply"
-    | "scenePassage"
     | "taggedSceneReply"
     | "metNpcIds"
     | "npcSpeakerNames"
@@ -81,7 +80,6 @@ export function narrationLines(
     nameFormat.orderedSceneBeats,
     !!nameFormat.writerBeats,
     nameFormat.proseSceneReply,
-    nameFormat.scenePassage?.kind === "doorway",
   );
   if (scene.pendingNpcAdmissions?.length) fenceIntroductionWitnesses(lines, scene.pendingNpcAdmissions);
   if (settleSceneSpriteCues(lines, presentation, episodeId)) onExpressionRejected?.();

@@ -79,7 +79,6 @@ import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
 import { completionFailure } from "../../domain/rules/work-failure.js";
 import { zoneEventHearingContext, zoneEventScene } from "../../domain/rules/zone-events.js";
 import { contactNeighbors, contactPosition, hearsPlayerSpeech } from "../../domain/rules/venue-contact.js";
-import { npcEncounterIndex } from "../../domain/rules/npc-encounters.js";
 import { bedroomChoices } from "../../domain/rules/bedroom-knowledge.js";
 import { sceneHearingAudience } from "../../domain/rules/scene-record.js";
 import { captureScenePassage } from "../../domain/rules/scene-passage.js";
@@ -347,11 +346,8 @@ export function createSceneWriting({
                   });
               });
     // Keep the original input in the evidence readset. Only the writer's view can select context.
-    const unfamiliarNpc =
-      Object.keys(npcSpeakerNames).length &&
-      Object.keys(npcSpeakerNames).some((id) => !npcEncounterIndex(authority).has(id));
     const passage =
-      proseOrdinary && (!unfamiliarNpc || addressed) && !scene.contactGeneration?.contactKind && submission
+      proseOrdinary && !scene.contactGeneration?.contactKind && submission
         ? captureScenePassage(
             scene,
             speakers,
@@ -466,6 +462,12 @@ export function createSceneWriting({
         explicitNpcIntroduction: true,
         metNpcIds: selectedContext.metNpcIds,
         npcSpeakerNames,
+        npcSpeakerLabels: Object.fromEntries(
+          passage!.actors.flatMap((id) => {
+            const npc = findNpc(village, id);
+            return npc && !selectedContext.metNpcIds.includes(id) ? [[id, unfamiliarNpcLabel(npc)]] : [];
+          }),
+        ),
         playerNavigation: "explicit",
         retryEpisodeRevision: authority.episodes.revision,
       };
@@ -501,36 +503,48 @@ export function createSceneWriting({
           (part) => part.passageReference && (!remote || !part.block.evidenceId?.startsWith("room-context:")),
         );
         const solo = !passage.actors.length;
+        const captions =
+          !passage.privateGuidance &&
+          (passage.kind === "doorway" || people.some((person) => person.characterId.startsWith(NPC_PREFIX)));
         const direction = [
           remote
-            ? "Only the addressed character replies. Speak in their own voice, with their own feelings and initiative. They can hear the player but have no view of the player’s side this turn. Distinguish prior knowledge and audible evidence from guesses."
+            ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
-              ? "The player is alone here. Describe the surroundings and the immediate result of their attempt, including a failure. Do not introduce another person, voice or reaction. Travel and lasting changes happen through the game controls."
-              : "Write a social scene in Villages. Follow through on the last exchange. Give each resident a distinct voice, their own wants and a reaction to the others. Let a gesture, a detail of the place or a change in tone show how they feel about each other. Let a conversation develop when there is more to say. Keep the player's past and personal arrangements grounded in supplied facts. Preserve who said what, including questions. Words can offer, promise or speculate. They do not perform the act. Let residents respond to invitations here. Only game controls change locations, access or bookings.",
+              ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Leave them alone and in place."
+              : "Continue from the player's latest contribution. Let the person addressed respond in their own voice. Invent reactions freely. Keep past events, speakers and agreements faithful to the record. Stay here. Leave travel, access, bookings and the player's actions to the game and player.",
+          ...(people.length > 1
+            ? [
+                "Let a remark land with someone else when it matters. Follow the teasing, tension or affection between them. Give quieter people room to stay quiet.",
+              ]
+            : []),
           venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
         ];
         const format = remote
           ? "Write only the words they call back, on one line. Omit the speaker label, quotation marks, gestures and narration."
           : solo
             ? "Write in paragraphs. Use private thoughts only to guide this reply."
-            : passage.kind === "room"
-              ? "Write the publicly perceptible exchange directly in paragraphs. Weave words and gestures together, making the speaker clear in the prose. Keep inner thoughts private. A private part of the submission guides this reply alone."
-              : 'Write only {"scene":[{"kind":"visible","text":"the local action or setting"},{"kind":"speech","who":"local character ID","text":"only their audible words"}]}. Use only the listed local resident IDs for who. The game already displayed the player’s submission. Start with the response. Only spoken words carry around the doorway unless someone actually makes a distinct audible sound. Use kind:"sound" with who and only the sound as text when that happens. For quiet words meant only for the player use kind:"quiet" with who and the words. People on the other side listen this beat.';
-        // The composer already distinguishes a spoken offer from an attempt. Keep
-        // the changing turn boundary after shared history, outside the cached rules.
+            : captions
+              ? "Write the local scene in prose. Give each public speech its own paragraph as Name: “words” using a present speaker. Keep gestures and surroundings separate. Only spoken words carry beyond this room. Keep private thoughts private."
+              : "Write the public scene directly in natural paragraphs. Make the speaker clear. Begin after the player's words. Keep private thoughts private.";
+        // Keep the changing turn outside both the stable format and witnessed history.
         const submissionText = remote
           ? player.name +
             " calls to " +
             (people[0]?.name ?? passage.actors[0]) +
             " (hearing only, no view): " +
             writerInput +
-            "\nOnly these words arrived this turn. If a plan depends on a signal, check what actually sounded. Wait for any unmet condition."
-          : solo
-            ? JSON.stringify(writerSubmission)
+            "\nOnly these words arrived this turn. Distinguish actual sounds from expected ones."
+          : writerSubmission.length === 1 && writerSubmission[0].kind !== "private"
+            ? player.name +
+              (writerSubmission[0].kind === "speech"
+                ? " speaks and takes no action. Leave offers and handovers open."
+                : " attempts only this action. It may fail.") +
+              "\n" +
+              writerInput
             : [
                 writerSubmission.some((part) => part.kind === "attempt")
-                  ? "Resolve only the listed attempts, including possible failure. Leave further action to the player."
-                  : "The player takes no action this turn. Leave any offered action for them to take.",
+                  ? "Resolve only the listed attempts, including possible failure."
+                  : "The player takes no action this turn.",
                 JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
               ].join("\n");
         const blocks = buildVenueSceneBlocks({
@@ -544,7 +558,20 @@ export function createSceneWriting({
                 worldRules: village.worldRules,
               }),
             },
-            ...people.map((person) => ({ text: profiles[cast.indexOf(person)] })),
+            ...people.map((person) => {
+              const profile = profiles[cast.indexOf(person)];
+              const npc = findNpc(village, person.characterId);
+              return {
+                text:
+                  npc && !selectedContext.metNpcIds.includes(person.characterId)
+                    ? profile +
+                      "\nThe player has not met this person. Refer to them as " +
+                      unfamiliarNpcLabel(npc) +
+                      " in narration until they speak to the player." +
+                      (captions && !remote ? " Use their full name in the speech label." : "")
+                    : profile,
+              };
+            }),
           ],
           authoredInstructions: cards
             .filter((card) => passage.actors.includes(card.id) && card.postHistoryInstructions)

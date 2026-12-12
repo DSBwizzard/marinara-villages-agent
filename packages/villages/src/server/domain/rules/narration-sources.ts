@@ -364,6 +364,13 @@ export function readSceneNarrationReply(
           })
         : undefined;
     const parsed = readNarrationReply(segments ? { ...payload, segments } : payload, speakers);
+    // A pre-decoded doorway checkpoint duplicated local prose as a sound.
+    // Drop the routing hint on the parsed copy only. The original owns the replay digest.
+    if (readset.scenePassage?.kind === "doorway") {
+      for (const row of parsed.segments) {
+        if (row.kind === "narration" && row.sound?.text === row.text && !row.sound.loud) delete row.sound;
+      }
+    }
     const command = sceneVisitCommand(parsed, readset, visit);
     const commands = [...parsed.commands, ...(command ? [command] : [])];
     memoryRequire(commands.length + movements.length <= 16, "too many native Scene actions");
