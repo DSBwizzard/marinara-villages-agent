@@ -4,6 +4,7 @@ import {
   proposalEffect,
   type ProposalAnswer,
 } from "./scene-pending-proposals.js";
+import { readScenePassage } from "./scene-passage.js";
 import { encounterBeats } from "../models/scene-model.js";
 import { asRecord } from "./coerce.js";
 import { sceneInputComposition } from "../../../shared/helpers/scene-composer.js";
@@ -282,6 +283,19 @@ export function decodeTaggedSceneReply(
   repaired?: true;
   issue?: SceneReplyIssue;
 } {
+  if (readset.scenePassage) {
+    const directory = sceneSpeakerDirectory(
+      readset.source.scene,
+      readset.npcSpeakerNames,
+      readset.npcCandidates,
+      readset.npcSpeakerLabels,
+    );
+    return readScenePassage(
+      content,
+      readset.scenePassage,
+      (name) => directory.resolveAlias(name)?.id ?? directory.shortCaption(name),
+    );
+  }
   if (content.length > MODEL_JSON_MAX_CHARACTERS) return { value: null, issue: "reply_limits" };
   const scene = readset.source.scene;
   const flatWriter = readset.writerBeats === 5;

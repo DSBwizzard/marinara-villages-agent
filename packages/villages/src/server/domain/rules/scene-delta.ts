@@ -29,9 +29,8 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
       .toSorted((a, b) => a.segment - b.segment);
   if (episode.commandReceipts.some((r) => r.movement || r.admission || r.departure)) {
     const initial = sceneActorPositions(scene);
-    const layout = scene.sceneAttendance?.layout ?? [];
     const listeners = (positions: ReadonlyMap<string, string>) =>
-      new Set(hearingAudienceAt(positions, layout).map(([id]) => id));
+      new Set(hearingAudienceAt(positions).map(([id]) => id));
     let previous = listeners(initial);
     let ended = false;
     for (const { positions } of positionedEpisodeLines(episode, initial)) {

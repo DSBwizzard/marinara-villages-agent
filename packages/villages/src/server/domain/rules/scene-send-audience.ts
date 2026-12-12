@@ -40,12 +40,23 @@ export function sceneAudienceMatches(state: VillageState, scene: VenueScene, rea
   }
   const before = sceneAccessContext(source.scene).positions!,
     after = sceneAccessContext(projected).positions!;
+  const generation = source.scene.contactGeneration;
+  const contacts = (source.scene.doorwayContacts ?? []).filter(
+    (c) => generation?.hearing !== "local" || generation.remoteIds.includes(c.characterId),
+  );
   const visible = new Set([
     "player",
     ...source.scene.activeIds,
     ...(source.scene.contactGeneration?.remoteIds ?? []),
-    ...(source.scene.doorwayContacts ?? []).map((contact) => contact.characterId),
+    ...contacts.map((contact) => contact.characterId),
   ]);
+  if (generation?.hearing === "local" && generation.sceneAction?.kind === "call") {
+    // Even an unanswered call depends on the absence of a voice at this destination.
+    const origin = generation.sceneAction.zoneId;
+    for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      if (before[id] === origin || after[id] === origin) visible.add(id);
+    }
+  }
   if (source.scene.contactGeneration?.hearing === "connected") {
     const origins = new Set(["player", ...(source.scene.contactGeneration.actorIds ?? [])].map((id) => before[id]));
     const audible = new Set(
@@ -60,7 +71,7 @@ export function sceneAudienceMatches(state: VillageState, scene: VenueScene, rea
       .map((person) => person.characterId)
       .sort();
   if (
-    (source.scene.doorwayContacts ?? []).some(
+    contacts.some(
       (original) =>
         !live.doorwayContacts.some(
           (current) =>

@@ -7,6 +7,7 @@ import { ELEMENT_TAG } from "../../shared/constants.js";
 import { playerDisplayName, venuePictureOf } from "../../shared/presentation.js";
 import { recordTurnTiming } from "../../shared/turn-timing.js";
 import type { SceneErrorItem } from "./scene-errors.js";
+import { rememberSceneRecipient } from "./turn-recovery.js";
 import { sceneErrorCause } from "./scene-error-message.js";
 import { sceneFailure } from "./scene-error-report.js";
 import { currentRoom, RoomPanel, sceneZoneLabel } from "./ScenePanel.js";
@@ -96,6 +97,8 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
     return parts?.sceneId === sceneId && parts?.text === roomDraft ? parts.composition : roomDraft.length;
   };
   const composition = currentDraftComposition();
+  const parts = roomDraftParts.current;
+  const recipient = parts?.sceneId === sceneId && parts?.text === roomDraft ? parts.recipient : undefined;
   const sameFailedTurn =
     room?.operation?.kind === "turn" &&
     roomErrorTrace?.submissionId === room.operation.id &&
@@ -203,6 +206,19 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           picture={venuePictureOf(room.status === "closed" ? sceneVenues : (snapshot?.settings.venues ?? []), room)}
           draft={roomDraft}
           draftComposition={composition}
+          draftRecipient={recipient}
+          onRecipient={(choice) => {
+            composerEditVersionRef.current++;
+            const current = roomDraftParts.current;
+            if (current?.sceneId === room.id && current.text === roomDraft) current.recipient = choice;
+            rememberSceneRecipient(
+              snapshot?.worldScope ?? "",
+              room.id,
+              roomDraft,
+              composerEditVersionRef.current,
+              choice,
+            );
+          }}
           contactRecovery={contactRecovery?.sceneId === room.id ? contactRecovery : null}
           recoveryDestination={(() => {
             const input = contactRecovery?.sceneId === room.id ? contactRecovery.operation.input : undefined;
@@ -296,6 +312,7 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
             return (venue.zones ?? []).map((zone) => ({
               id: zone.id,
               label: sceneZoneLabel(zone),
+              callable: !zone.closed && (zone.seen || zone.kind === "public" || zone.kind === "exterior"),
               connectedTo: zone.connectedTo ?? [],
               image: ((lighting === "night" && zone.dayNight ? zone.nightImage : null) ?? zone.image)?.url,
               allowed:
@@ -363,11 +380,18 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           onDraft={(value, next: SceneComposition) => {
             composerEditVersionRef.current++;
             roomSubmissionIdRef.current = null;
-            roomDraftParts.current = { sceneId: room.id, text: value, composition: next };
+            const current = roomDraftParts.current;
+            roomDraftParts.current = {
+              sceneId: room.id,
+              text: value,
+              composition: next,
+              recipient:
+                value && current?.sceneId === room.id && current.text === roomDraft ? current.recipient : undefined,
+            };
             setRoomDraft(value);
           }}
           sendOnEnter={snapshot?.settings.sendOnEnter === true}
-          onSend={() => void sendRoom(undefined, currentDraftComposition())}
+          onSend={(addressedId) => void sendRoom(undefined, currentDraftComposition(), undefined, addressedId)}
           onSceneAction={(sceneAction, message) => sendRoom(undefined, undefined, { sceneAction, message })}
           onPlan={(plan, message) => sendRoom(undefined, undefined, { plan, message })}
           onMoveWith={(moveWith, message) => sendRoom(undefined, undefined, { moveWith, message })}

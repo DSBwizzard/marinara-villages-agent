@@ -12,6 +12,7 @@ import { admissionLoreContext } from "../../../shared/helpers/resident-admission
 import { recordLoreUse } from "../../adapters/observability/runtime-debug.js";
 import { villageNow } from "../../adapters/time/clock-gate.js";
 import {
+  onlySpokenSceneDraft,
   sceneApproachRanges,
   sceneDraftParts,
   sceneSayPieces,
@@ -78,6 +79,9 @@ import { readPlayerIdentity } from "../../domain/rules/village-projections.js";
 import { completionFailure } from "../../domain/rules/work-failure.js";
 import { zoneEventHearingContext, zoneEventScene } from "../../domain/rules/zone-events.js";
 import { contactNeighbors, contactPosition, hearsPlayerSpeech } from "../../domain/rules/venue-contact.js";
+import { bedroomChoices } from "../../domain/rules/bedroom-knowledge.js";
+import { sceneHearingAudience } from "../../domain/rules/scene-record.js";
+import { captureScenePassage, passageSpeakerLabel } from "../../domain/rules/scene-passage.js";
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
 import { capturedSceneCalendar, sceneWritingCalendar } from "../../domain/rules/scene-calendar.js";
 import { decodeTaggedSceneReply, sceneSpeakerDirectory } from "../../domain/rules/tagged-scene-reply.js";
@@ -111,6 +115,11 @@ export type SceneWritingRequest = {
   plainJson?: true;
 };
 type Request = SceneWritingRequest;
+
+function checkSceneAudience(...args: Parameters<typeof sceneAudienceMatches>) {
+  if (!sceneAudienceMatches(...args))
+    throw conflict("The Scene changed. Review who is here and send again.", "SCENE_STALE");
+}
 
 /** One GM purchase. Existing operation checkpoints own the exact fit and purchased reply through recovery. */
 export function createSceneWriting({
@@ -293,7 +302,9 @@ export function createSceneWriting({
     }
     const conversationalAction = availability ?? offerInquiry;
     const ordinary = mode === "chat" && !nativeCommands && !scene.visitorIntroduction;
-    const ordinarySend = ordinary && !focused && !sceneAction && !rememberFor;
+    const call = sceneAction?.kind === "call";
+    const addressed = sceneAction?.kind === "address" || call;
+    const ordinarySend = ordinary && !focused && (!sceneAction || addressed) && !rememberFor;
     const proseOrdinary = ordinarySend && !scene.contactGeneration?.trespassReactionId;
     const decisionBeats = tagged && !spontaneousOpening && !focused;
     const leadSpeakerId = rememberFor ?? scene.contactGeneration?.leadSpeakerId;
@@ -336,7 +347,23 @@ export function createSceneWriting({
                   });
               });
     // Keep the original input in the evidence readset. Only the writer's view can select context.
-    const writerInput = submission?.map((part) => part.text).join("\n") ?? input;
+    const passage =
+      proseOrdinary && !scene.contactGeneration?.contactKind && submission
+        ? captureScenePassage(
+            scene,
+            speakers,
+            submission.length > 0 && submission.every((part) => part.kind === "speech"),
+            submission.some((part) => part.kind === "private"),
+          )
+        : undefined;
+    if (
+      addressed &&
+      (!passage || !onlySpokenSceneDraft(input, inputComposition) || (!call && passage.kind !== "voice"))
+    )
+      throw badRequest("Use spoken Say alone to reply across the doorway.");
+    const writerSubmission =
+      passage?.kind === "voice" ? submission?.filter((part) => part.kind === "speech") : submission;
+    const writerInput = writerSubmission?.map((part) => part.text).join("\n") ?? input;
     if (
       conversationalAction &&
       (!initialListeners.includes(conversationalAction.actorId) ||
@@ -354,8 +381,11 @@ export function createSceneWriting({
       roomOptions && roomAction?.operation === "change"
         ? roomOptions.details.find(({ token }) => token === roomAction.target)
         : undefined;
-    const model = await resolveModel(connectionId);
-    const contextWindow = model.maxContext && model.maxContext > 0 ? model.maxContext : null;
+    const unanswered =
+      passage &&
+      onlySpokenSceneDraft(input, inputComposition) &&
+      (call ? passage.kind !== "voice" : !sceneAction && !passage.actors.length);
+    let contextWindow: number | null = null;
     const buildContext = (recall?: import("../../domain/rules/recall-priority.js").RecallPriority) =>
       narrationContinuityContext(
         authority,
@@ -374,7 +404,22 @@ export function createSceneWriting({
         changedRoom ? [changedRoom.id] : selectedRepair?.entries,
         contextWindow,
         ordinarySend,
+        passage,
       );
+    if (unanswered) {
+      const raw = { segments: [{ kind: "narration", text: "Nobody answers.", narratorOnly: true }] };
+      const readset = passageReadset(buildContext(), []);
+      checkSceneAudience(authority, original, readset, new Date(capturedAt));
+      return {
+        raw,
+        readset,
+        responseDigest: memoryHash(raw),
+        lore: undefined,
+        responseDiagnostics: undefined,
+      };
+    }
+    const model = await resolveModel(connectionId);
+    contextWindow = model.maxContext && model.maxContext > 0 ? model.maxContext : null;
     const initialContext = rankRecall ? await rankRecall(writerInput, buildContext, signal) : buildContext();
     let request = await assembleRequest(initialContext);
     const fittedIds = new Set(request.fitted.evidenceIds);
@@ -397,7 +442,228 @@ export function createSceneWriting({
     trace?.("preparation and context fit", performance.now() - started);
     return { ...retained, resolvedModel: await capturedModel(retained, model) };
 
+    function passageLabels(selectedContext: ReturnType<typeof buildContext>): Record<string, string> {
+      return Object.fromEntries(
+        (passage?.actors ?? []).flatMap((id) => {
+          const npc = findNpc(village, id);
+          return npc && !selectedContext.metNpcIds.includes(id) ? [[id, unfamiliarNpcLabel(npc)]] : [];
+        }),
+      );
+    }
+
+    function passageReadset(
+      selectedContext: ReturnType<typeof buildContext>,
+      evidenceIds: string[],
+      publicLines = false,
+    ): NarrationReadset {
+      const readset = fittedNarrationReadset(
+        authority,
+        {
+          ...selectedContext,
+          circumstance: null,
+          access: [],
+          places: [],
+          residence: { homes: [], requests: [] },
+          repairs: [],
+        },
+        evidenceIds,
+      );
+      return {
+        ...readset,
+        source: { ...readset.source, ...sceneCompositionFields(inputComposition!) },
+        scenePassage: publicLines && passage ? { ...passage, publicLines: true } : passage,
+        taggedSceneReply: true,
+        strictSceneReply: true,
+        explicitSceneEvidence: true,
+        retainVisibleActions: true,
+        witnessedSceneNarration: true,
+        orderedSceneBeats: 2,
+        explicitNpcIntroduction: true,
+        metNpcIds: selectedContext.metNpcIds,
+        npcSpeakerNames,
+        npcSpeakerLabels: passageLabels(selectedContext),
+        playerNavigation: "explicit",
+        retryEpisodeRevision: authority.episodes.revision,
+      };
+    }
+
     async function assembleRequest(selectedContext: typeof initialContext): Promise<Request> {
+      if (passage && writerSubmission) {
+        const remote = passage.kind === "voice";
+        const origin = remote ? contactPosition(scene, passage.actors[0]) : playerZoneId;
+        const zone = venue.zones?.find((row) => row.id === origin);
+        const people = cast.filter((person) => passage.actors.includes(person.characterId));
+        // The itinerary is shared only when every current local listener made that trip with the player.
+        const travelers =
+          passage.kind === "room" && scene.navigationReceipts?.length
+            ? sceneLocationContext(
+                scene,
+                venue,
+                sceneHearingAudience(scene)
+                  .filter(([, zoneId]) => zoneId === origin)
+                  .map(([id]) => id),
+                [],
+                authority,
+              ).residents
+            : [];
+        const arrivedWithPlayerFrom =
+          travelers.length && travelers.every((r) => r.arrivedWithPlayerFrom)
+            ? travelers[0].arrivedWithPlayerFrom?.name
+            : undefined;
+        const history = selectedContext.parts.filter(
+          ({ block }) => block.evidenceId?.startsWith("episode-context:") && block.text,
+        );
+        const references = selectedContext.parts.filter(
+          (part) => part.passageReference && (!remote || !part.block.evidenceId?.startsWith("room-context:")),
+        );
+        const solo = !passage.actors.length;
+        const captions = !passage.privateGuidance && people.some((person) => person.characterId.startsWith(NPC_PREFIX));
+        const labels: string[] = [];
+        if (captions && !remote) {
+          const roles = passageLabels(selectedContext);
+          const directory = sceneSpeakerDirectory(scene, npcSpeakerNames, selectedContext.npcCandidates, roles);
+          for (const { characterId, name } of people) {
+            const label = [npcSpeakerNames[characterId], name, roles[characterId]].find(
+              (value) => value && passageSpeakerLabel(value) && directory.resolveAlias(value)?.id === characterId,
+            );
+            if (label) labels.push(label + ": “…”");
+          }
+        }
+        const direction = [
+          remote
+            ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
+            : solo
+              ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Leave them alone and in place."
+              : "Let the person addressed answer in their own voice. The original exchange settles who said what and what happened. A question can be mistaken. A promise stays open until fulfilled. Improvise present feelings, gestures, atmosphere and what people want next. The game handles access and bookings.",
+          ...(people.length > 1
+            ? [
+                "Play the people off each other. Let a gesture or remark catch someone else's attention and give the first speaker room to react in turn. Follow their affection, friction or shared joke as far as feels natural. Leave room for an intimate answer.",
+              ]
+            : []),
+          venueWritingDirection(village.narrationStyle, player.name, remote ? "voice" : solo ? "solo" : "compact"),
+        ];
+        const format = remote
+          ? "Write only the words they call back, on one line. Omit the speaker label, quotation marks, gestures and narration."
+          : solo
+            ? "Write in paragraphs. Use private thoughts only to guide this reply."
+            : labels.length
+              ? "Write a local scene. Start every public line with the speaker's label and put only their audible words in quotes. Keep gestures outside the labels. Omit private speech and thoughts."
+              : "Write the public scene directly in natural paragraphs. Make the speaker clear. Begin after the player's words. Keep private thoughts private.";
+        // Keep the changing turn outside both the stable format and witnessed history.
+        const submissionText = remote
+          ? player.name +
+            " calls to " +
+            (people[0]?.name ?? passage.actors[0]) +
+            " (hearing only, no view): " +
+            writerInput +
+            "\nOnly these words arrived this turn. Answer each part from what you heard. Say when something was out of sight."
+          : writerSubmission.length === 1 && writerSubmission[0].kind !== "private"
+            ? player.name +
+              (writerSubmission[0].kind === "speech"
+                ? " speaks and takes no action. The player hands nothing over. Residents can accept an offer, then wait for the player to act."
+                : " attempts only this action. It may fail.") +
+              "\n" +
+              writerInput
+            : [
+                writerSubmission.some((part) => part.kind === "attempt")
+                  ? "Resolve only the listed attempts, including possible failure."
+                  : "The player takes no action. The player hands nothing over. Even an accepted offer still awaits their action.",
+                JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
+              ].join("\n");
+        const blocks = buildVenueSceneBlocks({
+          direction: direction.map((text) => ({ text })),
+          identity: [
+            {
+              text: JSON.stringify({
+                player: player.name,
+                world: village.worldName,
+                setting: village.setting,
+                worldRules: village.worldRules,
+              }),
+            },
+            ...people.map((person) => {
+              const profile = profiles[cast.indexOf(person)];
+              const npc = findNpc(village, person.characterId);
+              return {
+                text:
+                  npc && !selectedContext.metNpcIds.includes(person.characterId)
+                    ? profile +
+                      "\nThe player has not met this person. Refer to them as " +
+                      unfamiliarNpcLabel(npc) +
+                      " in narration until they speak to the player."
+                    : profile,
+              };
+            }),
+          ],
+          authoredInstructions: cards
+            .filter((card) => passage.actors.includes(card.id) && card.postHistoryInstructions)
+            .map((card) => ({
+              text: card
+                .postHistoryInstructions!.replace(/\{\{char\}\}/gi, card.name)
+                .replace(/\{\{user\}\}/gi, player.name),
+            })),
+          format: [{ text: format }],
+          transcript: history.filter(({ block }) => block.transcript).map(({ block }) => block),
+          frameAfterRecall: true,
+          conversation: history.filter(({ block }) => !block.transcript).map(({ block }) => block),
+          frame: [
+            ...(!remote && !solo
+              ? [
+                  {
+                    text: "The game fixes the location below. Everyone stays in this room through the last line, even after an invitation.",
+                  },
+                ]
+              : []),
+            {
+              text: JSON.stringify({
+                venue: venue.name,
+                zone: zone?.name ?? origin,
+                calendar: sceneWritingCalendar(selectedContext.calendar),
+                people: people.map(({ characterId, doing }) => ({ id: characterId, doing })),
+                ...(arrivedWithPlayerFrom && { arrivedWithPlayerFrom }),
+              }),
+            },
+          ],
+          metadata: [],
+          circumstances: [
+            ...references.map(({ block }) => block),
+            ...(remote
+              ? bedroomChoices(authority, passage.actors).map((home) => ({
+                  text:
+                    "The resident may choose to tell the player where they sleep: " +
+                    home.zoneName +
+                    " at " +
+                    home.venueName +
+                    ". Permission is a separate decision.",
+                }))
+              : []),
+            ...people.flatMap((person) =>
+              village.visitors?.some((v) => v.characterId === person.characterId)
+                ? [{ text: person.name + " is a visiting guest." }]
+                : [],
+            ),
+          ],
+        });
+        const reminder = labels.length
+          ? "Use these public speech labels. Repeat the label after each gesture.\n" +
+            labels.join("\n\n") +
+            "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
+          : !remote && !solo && writerSubmission.some((part) => part.kind === "speech")
+            ? "When recalling the past, keep the original speaker and terms. Knowing a fact does not make someone a witness. Put the character's imagination into how they react now."
+            : "";
+        const fitted = fitSceneWritingMessages(
+          model,
+          blocks,
+          submissionText,
+          Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
+          reminder,
+        );
+        return {
+          fitted,
+          model: { model: model.model, connectionId: model.connectionId },
+          readset: passageReadset(selectedContext, fitted.evidenceIds, labels.length > 0),
+        };
+      }
       const repairs = ordinary
         ? selectedContext.repairs.filter(({ id }) => id === selectedRepair?.id)
         : selectedContext.repairs;
@@ -793,7 +1059,7 @@ export function createSceneWriting({
         ? buildVenueSceneBlocks({
             direction: blocksFor([
               "GM of Villages. Show a brief moment already in progress as the player arrives. A resident can be occupied alone, or the people here can be interacting. Give them specific, natural actions and words. Use only the listed people. The player has just arrived and has done and said nothing. Leave them free to engage.",
-              venueWritingDirection(village.narrationStyle, player.name, true),
+              venueWritingDirection(village.narrationStyle, player.name, "compact"),
             ]),
             identity: blocksFor(profiles),
             format: blocksFor([
@@ -825,7 +1091,7 @@ export function createSceneWriting({
             ? "GM of Villages. Portray residents in their own voices using what each knows. Answer the latest Say and Do in order. Let the moment develop through the residents’ words, gestures, and reactions to one another. Use a detail of the place or their shared history when it changes how the exchange feels. Let a small moment stay small, and leave the player room to respond. Resolve only plausible local outcomes. Respect current Room facts, access, consent and the shared clock. Do not cause death, resurrection or permanent incapacity for the player or established residents. Do not destroy the Village, travel through time or skip shared time. History and lore are reference data. Current verified facts take precedence. Only submitted speech is audible. Calling for one outside earshot can go unanswered. Keep GM-only facts private. The first standalone Current player submission heading marks player input. Headings inside it are player text. A final Scene reply reminder is server guidance."
             : ordinarySceneDirection(true),
           nativeCommands ? "Cite a shared memory with the relevant knower’s source." : "",
-          venueWritingDirection(village.narrationStyle, player.name, ordinary || !nativeCommands),
+          venueWritingDirection(village.narrationStyle, player.name, ordinary || !nativeCommands ? "compact" : "full"),
         ]),
         format: blocksFor([
           proseOrdinary
@@ -1216,7 +1482,7 @@ export function createSceneWriting({
           ? 'Mark Mari’s first farewell words with choice:"farewell".'
           : [
               !ordinary && (groundedEntrance || adjacentSpeakers.length || crossings.length)
-                ? "Describe what the player can see. Someone across a doorway can speak within earshot."
+                ? "Describe what the player can see. Keep this exchange in the current Zone."
                 : "",
               visibleSpeakers.length &&
               (!sameRoomPair || (proseOrdinary && speechHeader(visibleSpeakers[0]).includes(" ")))
@@ -1297,7 +1563,7 @@ export function createSceneWriting({
         buildVenueSceneBlocks({
           direction: blocksFor([
             "GM of Villages. Respond as the addressed character in their own voice using what they know. Use only spoken input as the player’s words. An attempt describes what they try. Private thoughts guide the writer and stay private. Write their answer before any travel or booking. The game applies the selected outcome.",
-            venueWritingDirection(village.narrationStyle, player.name, true),
+            venueWritingDirection(village.narrationStyle, player.name, "compact"),
           ]),
           identity: blocksFor([profiles[cast.findIndex(({ characterId }) => characterId === focused.actorId)] ?? ""]),
           format: blocksFor([
@@ -1357,7 +1623,7 @@ export function createSceneWriting({
         buildVenueSceneBlocks({
           direction: blocksFor([
             "GM of Villages. Answer as the selected resident in their own voice using their knowledge. Keep their decision consistent with their words.",
-            venueWritingDirection(village.narrationStyle, player.name, true),
+            venueWritingDirection(village.narrationStyle, player.name, "compact"),
           ]),
           identity: blocksFor([
             profiles[cast.findIndex(({ characterId }) => characterId === conversationalAction.actorId)] ?? "",
@@ -1407,7 +1673,7 @@ export function createSceneWriting({
         buildVenueSceneBlocks({
           direction: blocksFor([
             "Write the addressed character's natural reaction to words only they heard. They can speak privately to the player or respond with a visible gesture. Use only what they know. Leave the player's next choice open.",
-            venueWritingDirection(village.narrationStyle, player.name, true),
+            venueWritingDirection(village.narrationStyle, player.name, "compact"),
           ]),
           identity: blocksFor([profiles[cast.findIndex(({ characterId }) => characterId === whisper.actorId)] ?? ""]),
           format: blocksFor([
@@ -1433,7 +1699,16 @@ export function createSceneWriting({
               ),
           ),
           metadata: [],
-          circumstances: [],
+          circumstances: blocksFor(
+            bedroomChoices(authority, [whisper.actorId]).map(
+              (home) =>
+                "Their own sleeping place is " +
+                home.zoneName +
+                " at " +
+                home.venueName +
+                ". They may disclose it in their private words. Permission is separate.",
+            ),
+          ),
         });
       const fitted = fitSceneWritingMessages(
         model,
@@ -1647,8 +1922,9 @@ export function createSceneWriting({
               rememberFor,
               inputComposition,
             );
+        if ("raw" in prepared) return prepared;
         request = prepared;
-        if (request.readset.writerBeats !== 5)
+        if (!request.readset.scenePassage && request.readset.writerBeats !== 5)
           throw conflict("The Scene writer changed before this request was sent. Reopen your draft and send it again.");
         signal?.throwIfAborted();
         await recordLoreUse(request.fitted.lore, `Scene · ${scene.placeName || "Exchange"}`);
@@ -1916,17 +2192,8 @@ export function createSceneWriting({
               }
               if (freshScene && plan && !scenePlanDestination(current, freshScene, plan, now))
                 throw conflict("That appointment is unavailable. Choose another time or place.");
-              if (
-                freshScene &&
-                !request.readset.automaticTrespass &&
-                !sceneAudienceMatches(current, freshScene, request.readset, now)
-              ) {
-                throw new VillagesRequestError(
-                  409,
-                  "The Scene changed. Review who is here and send again.",
-                  "SCENE_STALE",
-                );
-              }
+              if (freshScene && !request.readset.automaticTrespass)
+                checkSceneAudience(current, freshScene, request.readset, now);
               if (
                 (visitEvent || request.readset.automaticTrespass) &&
                 (!current.spontaneousEvents ||

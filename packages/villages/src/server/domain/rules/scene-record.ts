@@ -1,35 +1,32 @@
-import { contactNeighborIds } from "../../../shared/helpers/zone-contact.js";
 import { contactPosition } from "./venue-contact.js";
 import { findCardCharacter } from "./visitors.js";
 import type { VenueLine, VenueScene } from "../models/scene-model.js";
 
-export function sceneActorPositions(session: VenueScene) {
+// A recorded move can place an admitted actor. It cannot admit another witness.
+export function scenePresentIds(session: VenueScene) {
   const ids = new Set([
     ...(session.sceneAttendance?.occupants ?? []).map(({ characterId }) => characterId),
-    ...(session.accompanying ?? []).map(({ characterId }) => characterId),
     ...session.activeIds,
   ]);
+  return [...ids].filter((id) => id !== "player" && !session.departedIds?.includes(id));
+}
+
+export function sceneActorPositions(session: VenueScene) {
   const positions = new Map([["player", session.zoneId ?? "exterior"]]);
-  for (const id of ids) {
-    if (id === "player" || session.departedIds?.includes(id)) continue;
-    const zone = contactPosition(session, id) || (session.activeIds.includes(id) ? session.zoneId : "");
+  for (const id of scenePresentIds(session)) {
+    const zone = contactPosition(session, id);
     if (zone) positions.set(id, zone);
   }
   return positions;
 }
 
-export function hearingAudienceAt(
-  positions: ReadonlyMap<string, string>,
-  layout: NonNullable<VenueScene["sceneAttendance"]>["layout"],
-) {
+export function hearingAudienceAt(positions: ReadonlyMap<string, string>) {
   const playerZone = positions.get("player");
-  if (!playerZone) return [];
-  const zones = new Set([playerZone, ...contactNeighborIds(layout, playerZone)]);
-  return [...positions].filter(([id, zone]) => id !== "player" && zones.has(zone));
+  return [...positions].filter(([id, zone]) => id !== "player" && zone === playerZone);
 }
 
 export function sceneHearingAudience(session: VenueScene) {
-  return hearingAudienceAt(sceneActorPositions(session), session.sceneAttendance?.layout ?? [])
+  return hearingAudienceAt(sceneActorPositions(session))
     .map(([id, zone]) => {
       const incarnation = session.continuity && findCardCharacter(session.continuity.facts, id)?.incarnation;
       return [id, zone, incarnation] as const;

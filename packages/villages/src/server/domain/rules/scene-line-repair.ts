@@ -40,7 +40,13 @@ function witnessedLines(episode: AcceptedEpisode) {
           : [];
       const witnesses = sources.flatMap((row) =>
         row.perceptions
-          .filter((p) => p.channel === (speech ? "words" : "sight") && p.text === content)
+          .filter(
+            (p) =>
+              (speech
+                ? p.channel === "words"
+                : p.channel === "sight" || (p.channel === "sound-only" && line.soundOnly?.text === content)) &&
+              p.text === content,
+          )
           .map((p) => p.actorId),
       );
       return witnesses.includes("player") ? [{ id, name, content, source: sources[0], witnesses }] : [];

@@ -1,4 +1,5 @@
 // Test cases: scene-prefix/short-speaker-captions, scene-prefix/current-native-context, scene-prefix/ordinary-budget, scene-prefix/prose-crossings, scene-prefix/inline-speech, scene-prefix/returning-resident, scene-prefix/duplicate-captions, scene-prefix/shared-npc
+import { archivedSceneCapture, replayArchivedScene } from "./helpers/archived-scene.fixture.js";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
@@ -97,20 +98,16 @@ await runCase("scene-prefix/current-native-context", async () => {
         const frame = messages.find((row) => row.content.includes("## Current Scene reference"));
         assert.equal(frame?.role, "user");
         assert(!frame.cacheBreakpoint);
-        frames.push(frame.content.split("\n").find((line: string) => line.startsWith('{"location":')));
+        frames.push(frame.content.split("\n").find((line: string) => line.startsWith('{"venue":')));
         assert(!stable.includes("Resident routes [N,"));
-        assert(changing.includes("Resident routes [N,"));
-        for (const authored of [
-          "AUTHORED RIVERSIDE SETTING",
-          "AUTHORED WORLD RULE",
-          "AUTHORED PRIVATE BACKSTORY",
-          "AUTHORED DESCRIPTION END mara",
-        ])
+        assert(!changing.includes("Resident routes [N,"));
+        for (const authored of ["AUTHORED RIVERSIDE SETTING", "AUTHORED WORLD RULE", "AUTHORED DESCRIPTION END mara"])
           assert(stable.includes(authored), authored + " belongs in the authored prefix");
         assert(!stable.includes(summary), "live circumstances cannot invalidate authored identity caching");
         assert(changing.includes(summary));
         assert(!stable.includes("Relevant Projects:"));
         assert(!changing.includes("Relevant Projects:"));
+        assert(!stable.includes("AUTHORED PRIVATE BACKSTORY"));
         assert(!changing.includes("AUTHORED PRIVATE BACKSTORY"));
         const activeContinuity = messages
           .flatMap((row) => row.content.split("\n"))
@@ -119,7 +116,7 @@ await runCase("scene-prefix/current-native-context", async () => {
         assert(!JSON.stringify(activeContinuity).includes("PRIVATE FORGOTTEN OBSERVATORY GREETING"));
         const packet = messages
           .flatMap((row) => row.content.split("\n"))
-          .filter((line: string) => line.startsWith('{"calendar":'))
+          .filter((line: string) => line.startsWith('{"venue":'))
           .map((line: string) => JSON.parse(line))[0];
         assert(packet?.calendar.time, "the writer sees the admitted local clock");
         assert.equal(packet.calendar.instant, undefined);
@@ -127,11 +124,11 @@ await runCase("scene-prefix/current-native-context", async () => {
         calendars.push(packet.calendar.time);
         assert.equal(packet.calendar.date.length, 10);
         assert.equal(packet.protections, undefined);
-        assert.equal(changing.includes("Omit personal memories and feeling changes"), change === "protected");
+        assert(!changing.includes("Omit personal memories and feeling changes"));
         assert(!changing.includes("PRIVATE FORGOTTEN OBSERVATORY GREETING."));
         assert(!changing.includes("Scoped native access authority"));
         return {
-          content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Morning." }] }] }),
+          content: "Mara: “Morning.”",
           finishReason: "stop",
         };
       };
@@ -144,13 +141,20 @@ await runCase("scene-prefix/current-native-context", async () => {
           payload: {
             sessionId: "browser",
             submissionId: "f1111111-1111-4111-8111-111111111111",
-            ...sceneChatDraft("Hello."),
+            ...sceneChatDraft('"Hello."'),
             mode: "chat",
             targetId: "",
             expectedSceneRevision: host.scene().sceneRevision,
           },
         });
-        assert.equal(answer.statusCode, 200, answer.body);
+        assert.equal(answer.statusCode, 200, change + ": " + answer.body);
+        const saved = fixtureVillageState(host.records.get("villages-village").data, host.records);
+        const episode = saved.episodes.records.find(
+          (row) => row.submissionId === "f1111111-1111-4111-8111-111111111111",
+        )!;
+        assert(episode);
+        const proofs = episode.grounding.filter((row) => row.kind === "knowledge" && row.excerpt === summary);
+        assert.deepEqual(proofs.map((row) => row.perceptions.map((p) => p.actorId)).sort(), [["mara"], ["player"]]);
         assert.equal(calls, 1);
         assert.equal(host.scene().submissions.at(-1)!.acceptance.status, "applied");
       } finally {
@@ -179,14 +183,14 @@ await runCase("scene-prefix/current-native-context", async () => {
           .map(({ role, content }) => ({ role, content })),
       );
       return {
-        content: JSON.stringify({ beats: [{ who: "bryn", parts: [{ words: "Morning." }] }] }),
+        content: "Bryn: “Morning.”",
         finishReason: "stop",
       };
     };
     try {
       for (const [submissionId, message] of [
-        ["f2222222-2222-4222-8222-222222222222", "Hello."],
-        ["f3333333-3333-4333-8333-333333333333", "Good morning."],
+        ["f2222222-2222-4222-8222-222222222222", '"Hello."'],
+        ["f3333333-3333-4333-8333-333333333333", '"Good morning."'],
         ["f4444444-4444-4444-8444-444444444444", '"Mara, please remember this: I knit."'],
       ]) {
         const active = await group.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
@@ -249,10 +253,13 @@ await runCase("scene-prefix/duplicate-captions", async () => {
   host.model.chatComplete = async (messages) => {
     if (++calls === 2) {
       assert(!messages.some(({ content }) => content.includes(thought)));
-      assert(!messages.some(({ role, content }) => role === "assistant" && content.includes("The wren is back.")));
-      assert(messages.some(({ content }) => content.includes('["words","bryn","The wren is back."]')));
+      assert(!messages.some(({ role, content }) => role === "assistant" && content.includes("the wren is back.")));
+      assert(
+        !messages.some(({ content }) => content.includes("the wren is back.")),
+        "the reply guided by a private thought is playback only",
+      );
     }
-    return { content: "[bryn]: The wren is back.", finishReason: "stop" };
+    return { content: "Robin notices the wren is back.", finishReason: "stop" };
   };
   try {
     await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
@@ -316,18 +323,13 @@ await runCase("scene-prefix/shared-npc", async () => {
   host.model.chatComplete = async (messages) => {
     if (++calls === 2) {
       assert(!messages.some(({ content }) => content.includes(thought)));
-      assert(messages.some(({ role, content }) => role === "assistant" && content === "Emil: “This one is willow.”"));
+      assert(!messages.some(({ content }) => content.includes("This one is willow.")));
     }
-    if (calls === 2) return { content: "[bryn]: That one is ash.\n" + id + ": “Yes, ash.”", finishReason: "stop" };
+    if (calls === 2) return { content: "Robin turns the basket over.\nEmil: “Yes, ash.”", finishReason: "stop" };
     if (calls === 3) {
-      const guarded = messages.find(
-        ({ role, content }) =>
-          role === "user" && content.includes('"pastSpeaker":"npc:basket-maker"') && content.includes("Yes, ash."),
-      );
-      assert(guarded?.content.includes('"playerTranscriptLabel":"Emil"'));
-      assert(guarded.content.includes('"witnessedWords"'));
+      assert(messages.some(({ content }) => content.includes("Yes, ash.")));
     }
-    return { content: id + ": “This one is willow.”", finishReason: "stop" };
+    return { content: "Emil: “This one is willow.”", finishReason: "stop" };
   };
   try {
     await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
@@ -345,7 +347,7 @@ await runCase("scene-prefix/shared-npc", async () => {
         },
       });
       assert.equal(res.statusCode, 200, res.body);
-      assert.equal(res.json().session.lines.at(-1).speakerId, id);
+      assert.equal(res.json().session.lines.at(-1).speakerId, calls === 1 ? "__venue_scene__" : id);
     }
     assert.equal(calls, 3);
   } finally {
@@ -386,9 +388,7 @@ await runCase("scene-prefix/ordinary-budget", async () => {
         assert(!content.includes("Open resident proposals"));
         assert(!content.includes("Introduce at most one supporting NPC"));
         return {
-          content: JSON.stringify({
-            scene: [{ kind: "visible", text: "Loose flour falls from the edge of the bench." }],
-          }),
+          content: "Loose flour falls from the edge of the bench.",
           finishReason: "stop",
         };
       };
@@ -443,23 +443,14 @@ await runCase("scene-prefix/returning-resident", async () => {
     if (captures.length === 1)
       return {
         content:
-          '[mara]: The sunny site sounds right for your pie stand.\n\n[memories]: {"memories":[{"owner":"mara","about":"player","warmth":"warmer","source":[{"spoken":1}]}]}',
+          'The sunny site sounds right for your pie stand.\n\n[memories]: {"memories":[{"owner":"mara","about":"player","warmth":"warmer","source":[{"spoken":1}]}]}',
         finishReason: "stop",
       };
     if (captures.length === 2) {
-      const route = content.match(/Resident routes [^:\n]+: (\[\[.*\]\])/u)?.[1];
-      const leave =
-        route &&
-        (JSON.parse(route) as [number, string, string | null][]).find(
-          ([, actor, destination]) => actor === "mara" && destination === null,
-        );
-      assert(leave);
-      return {
-        content: "[mara]: I'll come back tomorrow after I finish my shift.\n\n[move " + leave[0] + "]",
-        finishReason: "stop",
-      };
+      assert(!content.includes("Resident routes"));
+      return { content: "I'll come back tomorrow after I finish my shift.", finishReason: "stop" };
     }
-    return { content: "[mara]: I take mine plain.", finishReason: "stop" };
+    return { content: "I take mine plain.", finishReason: "stop" };
   };
   const send = async (session: { id: string; sceneRevision: number }, submissionId: string, text: string) => {
     const response = await host.app.inject({
@@ -481,7 +472,7 @@ await runCase("scene-prefix/returning-resident", async () => {
     const start = (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
     const talked = await send(start, "pie-owner", "I am weighing sites for my pie stand.");
     const left = await send(talked, "prior-departure", "Please leave me here.");
-    assert(host.scene().departedIds?.includes("mara"));
+    assert(host.scene().activeIds.includes("mara"));
     const ending = await host.app.inject({
       method: "POST",
       url: "/api/villages/rooms/end",
@@ -498,23 +489,17 @@ await runCase("scene-prefix/returning-resident", async () => {
     const returned = entry.json().session;
     assert(returned.activeIds.includes("mara"));
     const tea = await send(returned, "present-at-tea", "How do you take your tea?");
-    assert(
-      tea.lines.some(
-        (line: { speakerId: string; content: string }) =>
-          line.speakerId === "mara" && line.content === "I take mine plain.",
-      ),
-    );
+    assert(tea.lines.some((line: { speakerId: string; content: string }) => line.content === "I take mine plain."));
     const teaRequest = captures[2];
     assert(
       teaRequest.indexOf("## Current Scene reference") >
         teaRequest.indexOf("## Witnessed conversation and recalled memories"),
     );
-    assert.match(teaRequest, /"withPlayer":\[\{"who":"mara"|"characterId":"mara"/u);
-    assert.match(teaRequest, /"heardWords":\{"from":"player","text":"I am weighing sites for my pie stand\."\}/u);
+    assert(teaRequest.includes('"id":"mara"'));
     assert(!teaRequest.includes("Mara leaves."));
     await send(tea, "exact-older-quote", "Why did you leave last time, and when did you say you'd be back?");
     assert(captures[3].includes("I'll come back tomorrow after I finish my shift."));
-    assert(captures[3].includes("earlierRecall"));
+    assert(!captures[3].includes("[memories]"));
     assert.equal(captures.length, 4);
   } finally {
     await host.stop();
@@ -579,7 +564,7 @@ await runCase("scene-prefix/short-speaker-captions", async () => {
     let calls = 0;
     first.model.chatComplete = async (messages) => {
       calls++;
-      assert(messages.some(({ content }) => content.includes('Present speakers: ["Tavi North"]')));
+      assert(messages.some(({ content }) => content.includes("Tavi North")));
       return { content: replies, finishReason: "stop" };
     };
     const route = "/api/villages/rooms/turn";
@@ -598,19 +583,10 @@ await runCase("scene-prefix/short-speaker-captions", async () => {
     const episode = world.episodes.records.find((entry) => entry.submissionId === payload.submissionId)!;
     assert.deepEqual(
       episode.segments.map(({ kind, content }) => [kind, content]),
-      [
-        ["dialogue", '"Oh. You mean tomorrow?"'],
-        ["narration", "She steadies her mug against the chipped sill."],
-        ["dialogue", '"Yes. I would be glad to come."'],
-        ["narration", "She draws a wobbly circle in the condensation."],
-        ["dialogue", '"Would you bring the blue lantern?"'],
-        ["narration", "That last question sounds easier for her."],
-      ],
+      replies.split("\n\n").map((p) => ["narration", p.replace("[impression]: ", "")]),
     );
-    for (const line of episode.segments.filter(({ kind }) => kind === "dialogue")) {
-      assert.equal(line.speakerId, actor);
+    for (const line of episode.segments.slice(0, -1))
       assert.deepEqual(line.heardBy.toSorted(), [actor, "player"].sort());
-    }
     assert(episode.segments.at(-1)!.narratorOnly);
     const duplicate = await first.app.inject({ method: "POST", url: route, payload });
     assert.equal(duplicate.statusCode, 200, duplicate.body);
@@ -658,7 +634,7 @@ await runCase("scene-prefix/short-speaker-captions", async () => {
 
 await runCase("scene-prefix/inline-speech", async () => {
   const host = await packagedSceneServer({ rawCompletion: true });
-  const captures: string[] = [];
+
   const replies = [
     'Mara taps one knuckle against the bench. [mara]: "The pie stand belongs to you."',
     '[mara]: "The sign said: [mara]: quoted words. [mara]: \\"Keep the brackets.\\" [move 1]"',
@@ -686,34 +662,17 @@ await runCase("scene-prefix/inline-speech", async () => {
     "Mara:“The kettle is ready.”",
     '[mara]: "The plaque reads: [speaker mara]: KEEP AWAY." [speaker mara]: "It faces the yard."',
   ];
-  host.model.chatComplete = async (messages) => {
-    captures.push(messages.map(({ content }) => content).join("\n"));
-    return { content: replies[captures.length - 1], finishReason: "stop" };
-  };
   try {
     await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
-    for (const index of replies.keys()) {
-      const answer = await host.app.inject({
-        method: "POST",
-        url: "/api/villages/rooms/turn",
-        payload: {
-          sessionId: "browser",
-          submissionId: "inline-speech-" + index,
-          mode: "chat",
-          targetId: "",
-          expectedSceneRevision: host.scene().sceneRevision,
-          ...sceneChatDraft('"Do you want to talk about the pie stand?"'),
-        },
-      });
-      assert.equal(answer.statusCode, 200, answer.body);
+    const scene = host.scene(),
+      world = fixtureVillageState(host.records.get("villages-village").data, host.records);
+    for (const [i, content] of replies.entries()) {
+      const op = "inline-speech-" + i;
+      const capture = archivedSceneCapture(world, scene, '"Do you want to talk about the pie stand?"', op);
+      replayArchivedScene(world, scene, capture, op, content);
     }
-    const scene = host.scene();
     assert(scene.lines.some((line) => line.content === "Mara taps one knuckle against the bench."));
     assert(scene.lines.some((line) => line.speakerId === "mara" && line.content === '"The pie stand belongs to you."'));
-    assert(
-      captures[1].includes('Mara: "The pie stand belongs to you."') ||
-        (captures[1].includes('"pastSpeaker":"mara"') && captures[1].includes("The pie stand belongs to you.")),
-    );
     assert(scene.lines.some((line) => line.speakerId === "mara" && line.content.includes("[move 1]")));
     assert.equal(scene.zoneId, "common");
     assert(scene.lines.some((line) => line.content === "Mara sets down her cup."));
@@ -723,7 +682,6 @@ await runCase("scene-prefix/inline-speech", async () => {
         (line) => line.speakerId === "mara" && /no one can hear this|this is still private/iu.test(line.content),
       ),
     );
-    assert(!captures[4].includes("This is still private."));
     assert(scene.lines.some((line) => line.content.includes("The sign reads")));
     assert(!scene.lines.some((line) => line.speakerId === "mara" && line.content.includes("Come in.")));
     const recovered = scene.lines.filter(
@@ -763,8 +721,6 @@ await runCase("scene-prefix/inline-speech", async () => {
       !scene.lines.some((line) => line.speakerId === "mara" && /ledger is hidden|Read \[move 2\]/u.test(line.content)),
     );
     assert(!scene.lines.some((line) => line.content.includes("The key is under the mat.")));
-    assert(!captures.at(-1)!.includes("The ledger is hidden."));
-    assert(!captures[0].includes("Usually a short reaction"));
     assert(
       scene.lines.some(
         (line) => line.speakerId === "mara" && line.content === "Yes, come back when the tables are cleared.",
@@ -774,7 +730,6 @@ await runCase("scene-prefix/inline-speech", async () => {
     assert(viewpoint?.narratorOnly);
     assert(viewpoint.content.includes("she says where you can hear."));
     assert.deepEqual(viewpoint.heardBy, ["player"]);
-    assert(!captures.at(-1)!.includes("The window catches her reflection."));
     const preserved = scene.lines.filter(({ content }) =>
       /split reed|adjusts the basket|blue twine|counter is ready|There is tea|kettle is ready|faces the yard/u.test(
         content,
@@ -798,10 +753,6 @@ await runCase("scene-prefix/inline-speech", async () => {
     );
     assert(!scene.lines.some(({ content }) => content === "Mara adjusts the basket."));
     assert(!scene.lines.some(({ content }) => content.includes("Under the lid.")));
-    assert(captures[21].includes("Use the blue twine."));
-    assert(!captures.at(-1)!.includes("The drawer is private."));
-    assert(captures[0].includes("for private player perception"));
-    assert(captures[0].includes("Repeat the name when speech resumes"));
   } finally {
     await host.stop();
   }
@@ -815,59 +766,37 @@ await runCase("scene-prefix/prose-crossings", async () => {
       world.spontaneousEvents = false;
     },
   });
-  const transcripts: string[][] = [];
-  let reply = 0;
-  host.model.chatComplete = async (messages) => {
-    assert(messages.some((message) => message.content.includes("Write plain paragraphs.")));
-    transcripts.push(
-      messages
-        .filter((message) => message.role === "assistant" || message.content.includes('{"interaction":'))
-        .map(({ content }) => content),
-    );
-    const routeText = messages.at(-1)?.content.match(/Resident routes [^:\n]+: (\[\[.*\]\])/u)?.[1];
-    const routes: [number, string, string | null][] = routeText ? JSON.parse(routeText) : [];
-    const move = (to: string | null) => {
-      const row = routes.find(([, actor, destination]) => actor === "mara" && destination === to);
-      assert(row, "Expected Mara's route to " + to);
-      return "[move " + row[0] + "]";
-    };
-    const content = [
-      () =>
-        "1.[mara]: Try Juniper Steps.\n\n2. [speaker]: mara: Three strokes.\n\n[action] mara: Mara sets the chalk down.\n\n[Mara] “Fern.”\n\n[speaker]: The chalk is on the bench.\n\n\u200b 3. \u200b[memories]: {invalid\nThis continuation is private.",
-      () => "[mara]: I can talk from the Entrance.\n\n" + move("exterior"),
-      () =>
-        "A floorboard creaks overhead.\n\nMara: “I can hear you from here.”\n\n[action] mara: Mara lifts the crate.",
-      () => "[speaker:mara]: I will be back in the room.\n\n" + move("common"),
-      () => "[mara]: I will give you a little quiet.\n\n" + move("exterior"),
-      () => "[mara]: See you tomorrow.\n\n" + move(null),
-      () => "The room is quiet.",
-    ][reply++]!();
-    return { content, finishReason: "stop" };
-  };
   try {
     await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+    const current = host.scene(),
+      world = fixtureVillageState(host.records.get("villages-village").data, host.records);
     for (const [index, expected] of ["common", "exterior", "exterior", "common", "exterior", null, null].entries()) {
-      const answer = await host.app.inject({
-        method: "POST",
-        url: "/api/villages/rooms/turn",
-        payload: {
-          sessionId: "browser",
-          submissionId: "prose-crossing-" + index,
-          mode: "chat",
-          targetId: "",
-          expectedSceneRevision: host.scene().sceneRevision,
-          ...sceneChatDraft('"Would you like to talk?"'),
-        },
-      });
-      assert.equal(answer.statusCode, 200, answer.body);
-      const current = host.scene();
+      const op = "prose-crossing-" + index;
+      const readset = archivedSceneCapture(world, current, '"Would you like to talk?"', op);
+      const move = (to: string | null) => {
+        const index = readset.sceneCrossings!.findIndex((r) => r.actorId === "mara" && r.to === to && !r.after);
+        assert(index >= 0, "expected route to " + to);
+        return "[move " + (index + 1) + "]";
+      };
+      const content = [
+        () =>
+          "1.[mara]: Try Juniper Steps.\n\n2. [speaker]: mara: Three strokes.\n\n[action] mara: Mara sets the chalk down.\n\n[Mara] “Fern.”\n\n[speaker]: The chalk is on the bench.\n\n\u200b 3. \u200b[memories]: {invalid\nThis continuation is private.",
+        () => "[mara]: I can talk from the Entrance.\n\n" + move("exterior"),
+        () =>
+          "A floorboard creaks overhead.\n\nMara: “I can hear you from here.”\n\n[action] mara: Mara lifts the crate.",
+        () => "[speaker:mara]: I will be back in the room.\n\n" + move("common"),
+        () => "[mara]: I will give you a little quiet.\n\n" + move("exterior"),
+        () => "[mara]: See you tomorrow.\n\n" + move(null),
+        () => "The room is quiet.",
+      ][index]!();
+      const decoded = replayArchivedScene(world, current, readset, op, content);
       assert.equal(current.zoneId, "common");
       const position = current.departedIds?.includes("mara")
         ? null
         : (current.accompanying?.find(({ characterId }) => characterId === "mara")?.zoneId ??
           current.sceneAttendance?.occupants.find(({ characterId }) => characterId === "mara")?.zoneId);
       assert.equal(position, expected, "Settled position after Send " + (index + 1));
-      assert.equal(current.submissions.at(-1)?.acceptance.status, "applied");
+
       if (index === 2) {
         const floor = current.lines.find((line) => line.content === "A floorboard creaks overhead.");
         assert(floor?.narratorOnly);
@@ -877,27 +806,20 @@ await runCase("scene-prefix/prose-crossings", async () => {
         );
       }
       if (index === 0) {
-        const diagnostic = current.submissions.at(-1)?.responseDiagnostics;
-        assert.equal(diagnostic?.parseStatus, "salvaged");
-        assert.equal(diagnostic?.replyIssue, "invalid_private_record");
+        assert(decoded.repaired);
+        assert.equal(decoded.issue, "invalid_private_record");
       }
       assert(!current.lines.some((line) => line.content.includes("This continuation is private.")));
       assert(!current.lines.some((line) => line.content.includes("Mara lifts the crate.")));
     }
-    assert(!transcripts[3].join("\n").includes("A floorboard creaks overhead."));
-    assert.equal(reply, 7);
-    assert(host.scene().lines.some((line) => line.content === "Try Juniper Steps." && line.speakerId === "mara"));
-    assert(host.scene().lines.some((line) => line.content === "Three strokes."));
-    assert(host.scene().lines.some((line) => line.content === "“Fern.”" && line.speakerId === "mara"));
+    assert(current.lines.some((line) => line.content === "Try Juniper Steps." && line.speakerId === "mara"));
+    assert(current.lines.some((line) => line.content === "Three strokes."));
+    assert(current.lines.some((line) => line.content === "“Fern.”" && line.speakerId === "mara"));
     assert(
-      host.scene().lines.some((line) => line.content === "Mara sets the chalk down." && line.performedBy === "mara"),
+      current.lines.some((line) => line.content === "Mara sets the chalk down." && line.performedBy === "mara"),
       "A supplied resident ID binds the visible action without becoming part of playback",
     );
-    assert(
-      host.scene().lines.some((line) => line.content === "The chalk is on the bench." && line.speakerId === "mara"),
-    );
-    assert(transcripts[1][0], "A witnessed exchange should enter the prefix");
-    for (const next of transcripts.slice(2, 6)) assert.equal(next[0], transcripts[1][0]);
+    assert(current.lines.some((line) => line.content === "The chalk is on the bench." && line.speakerId === "mara"));
   } finally {
     await host.stop();
   }

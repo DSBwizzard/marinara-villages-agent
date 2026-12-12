@@ -53,7 +53,7 @@ await runCase("narration-access/doorway-after-hours", () => {
   scene.participants = [];
   scene.sceneAttendance!.layout = captureSceneLayout(venue);
   const input = "I knock and wait at the entrance.";
-  assert.deepEqual(zoneEventScene(scene, venue).contactGeneration?.actorIds, [f.actorId]);
+  assert.deepEqual(zoneEventScene(scene, venue).contactGeneration?.actorIds, []);
   assert.equal(zoneEventScene(scene, venue).contactGeneration?.doorwayVoiceIds, undefined);
   const admitted = zoneEventScene(scene, venue, {
     contactKind: "knock",
@@ -115,15 +115,18 @@ await runCase("narration-access/doorway-after-hours", () => {
     "doorway",
     at,
   );
-  assert.equal(ordinary.held, false);
-  assert(ordinary.episode!.segments[0].heardBy.includes("player"));
+  assert.equal(ordinary.held, true, "Unaddressed speech in another Zone cannot grant access.");
   const accepted = acceptNarration(f.state, { readset, raw, responseDigest: memoryHash(raw) }, "doorway", at);
   assert.equal(accepted.held, false, JSON.stringify(accepted.rejected));
   assert(accepted.episode!.segments[0].heardBy.includes("player"));
   applyAcceptedSceneDelta(scene, accepted.episode!);
   assert.equal(scene.zoneId, "exterior", "an invitation is not movement");
   assert.equal(scene.doorwayContacts?.[0].characterId, f.actorId);
-  assert.deepEqual(zoneEventScene(scene, venue).contactGeneration?.doorwayVoiceIds, [f.actorId]);
+  assert.equal(zoneEventScene(scene, venue).contactGeneration?.doorwayVoiceIds, undefined);
+  assert.deepEqual(
+    zoneEventScene(scene, venue, { address: true, targetId: f.actorId }).contactGeneration?.doorwayVoiceIds,
+    [f.actorId],
+  );
   const current = f.state.worldPlaces.places.cafe.location;
   assert.equal(current.access!.permissions[0].outsideHours, true);
   assert.equal(

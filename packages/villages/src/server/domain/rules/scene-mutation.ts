@@ -58,6 +58,7 @@ export function applySceneMutation(
   if (session.id !== id) throw notFound("That Scene is no longer available.");
   for (const turn of session.submissions) readNarrationSubmission(turn);
   const snapshot = mutationSnapshot(session);
+  const previousZone = session.zoneId;
   const previousAudience = sceneHearingAudience(session);
   const priorEpisode = lastAppliedEpisode(session);
   const before = sceneFingerprint(session, previousAudience);
@@ -86,7 +87,7 @@ export function applySceneMutation(
   }
   const audience = sceneHearingAudience(session);
   if (
-    previousAudience.length &&
+    (previousAudience.length || previousZone !== session.zoneId) &&
     !previousAudience.some(([id, , incarnation]) =>
       audience.some(([current, , life]) => id === current && (!incarnation || !life || incarnation === life)),
     )

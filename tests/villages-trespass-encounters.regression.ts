@@ -667,7 +667,7 @@ for (const scenario of [
     if (scenario === "ordinary-id") {
       assert.doesNotMatch(JSON.stringify(messages), /Automatic trespass encounter/);
       return {
-        content: JSON.stringify({ beats: [{ who: "mara", parts: [{ words: "Lovely weather." }] }] }),
+        content: "Mara nods. “Lovely weather.”",
         finishReason: "stop",
       };
     }
@@ -1129,15 +1129,7 @@ for (const scenario of ["ordinary", "staying", "escorted"]) {
     calls++;
     assert.doesNotMatch(messages.at(-1)!.content, /Company choices/u);
     return {
-      content: JSON.stringify({
-        scene: [
-          {
-            kind: "speech",
-            who: "mara",
-            text: "I'll come with you.",
-          },
-        ],
-      }),
+      content: "Mara says, “I'll come with you.”",
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };
@@ -1150,7 +1142,7 @@ for (const scenario of ["ordinary", "staying", "escorted"]) {
     let result = await post("/rooms/turn", {
       sessionId: scene.id,
       mode: "chat",
-      ...sceneChatDraft("Come along with me?"),
+      ...sceneChatDraft('"Come along with me?"'),
       submissionId: "follow-me",
       expectedSceneRevision: scene.sceneRevision,
     });

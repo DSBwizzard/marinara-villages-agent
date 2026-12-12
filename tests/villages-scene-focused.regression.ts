@@ -41,8 +41,11 @@ await runCase("scene-focused/availability", async () =>
     host.model.chatComplete = async (messages) => {
       calls++;
       const prompt = messages.map(({ content }) => content).join("\n");
-      if (calls === 1) assert(!prompt.includes('attach choice:"agenda"'));
-      else assert(prompt.includes("availability inquiry for 2026-11-09"));
+      if (calls === 1) {
+        assert(!prompt.includes('attach choice:"agenda"'));
+        return { content: "Mara smiles. “Ask me again after lunch.”", finishReason: "stop" };
+      }
+      assert(prompt.includes("availability inquiry for 2026-11-09"));
       if (calls === 3) assert(prompt.includes("terms:{free:true}"));
       return {
         content: JSON.stringify({
@@ -123,6 +126,7 @@ await runCase("scene-focused/approach", async () =>
       calls++;
       const prompt = messages.map(({ content }) => content).join("\n");
       assert.equal(prompt.includes("Introduce at most one supporting NPC"), calls === 2);
+      if (calls === 1) return { content: "No one comes over.", finishReason: "stop" };
       return {
         content: JSON.stringify({ scene: [{ kind: "visible", text: "No one comes over." }] }),
         finishReason: "stop",
@@ -181,19 +185,15 @@ await runCase("scene-focused/offer", async () =>
       calls++;
       const prompt = messages.map(({ content }) => content).join("\n");
       assert.equal(prompt.includes("counter-discussion"), calls > 1);
+      if (calls === 1) return { content: "Mara shakes her head. “Let’s talk later.”", finishReason: "stop" };
       return {
         content: JSON.stringify({
           scene: [
             {
               kind: "speech",
               who: "mara",
-              text:
-                calls === 1
-                  ? "Let's talk later."
-                  : calls === 2
-                    ? "The offer is to mind the counter Friday, nine to ten."
-                    : "I agree to those hours.",
-              ...(calls > 1 ? { choice: calls === 2 ? "proposal 1 present" : "proposal 1 agree" } : {}),
+              text: calls === 2 ? "The offer is to mind the counter Friday, nine to ten." : "I agree to those hours.",
+              choice: calls === 2 ? "proposal 1 present" : "proposal 1 agree",
             },
           ],
         }),

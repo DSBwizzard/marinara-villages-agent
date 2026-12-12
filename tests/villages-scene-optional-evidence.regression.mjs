@@ -23,6 +23,7 @@ const scene = (...items) => {
 };
 const spoken = says("mara", "The kettle is blue.");
 const action = seen("You set the kettle on the bench.", "player");
+const observedKettle = { segment: 1, perceive: { kind: "seen" } };
 const secret = "I hid the silver token.";
 const reported = "Mara believes the player hid the silver token.";
 const note = (keep) => ({ keep });
@@ -43,10 +44,7 @@ async function exchange(lines, check, follow, options = {}, plan, askAvailabilit
       calls++;
       prompt = messages.map((m) => m.content).join("\n");
       return {
-        content:
-          calls === 1
-            ? scene(...(typeof lines === "function" ? lines(prompt) : lines))
-            : scene(says("mara", "Good afternoon.")),
+        content: calls === 1 ? scene(...(typeof lines === "function" ? lines(prompt) : lines)) : "Good afternoon.",
         finishReason: "stop",
       };
     };
@@ -58,8 +56,22 @@ async function exchange(lines, check, follow, options = {}, plan, askAvailabilit
               targetId: "mara",
               sceneAction: { kind: "availability", actorId: "mara", date },
             }
-          : sceneDraftMessage([{ kind: "say", text }])),
+          : id === "first" && !plan
+            ? {
+                message: "I try to set the blue kettle on the bench.",
+                targetId: "",
+                sceneAction: { kind: "room", operation: "change" },
+              }
+            : sceneDraftMessage([{ kind: "say", text }])),
         mode: "chat",
+        ...(options.across &&
+          id === "first" && {
+            mode: "contact",
+            targetId: "mara",
+            message: "I call through the door.",
+            contact: { kind: "call", boundaryZoneId: "common" },
+            sceneAction: undefined,
+          }),
         sessionId: "browser",
         submissionId: id,
         ...(id === "first" && plan && { targetId: plan.actorId, plan }),
@@ -68,7 +80,8 @@ async function exchange(lines, check, follow, options = {}, plan, askAvailabilit
     const first = await turn("first", '"Hello." ' + secret + ' "The blue kettle is mine."');
     assert.equal(first.statusCode, 200, first.body);
     assert.equal(calls, 1);
-    if (!askAvailability) assert.ok(prompt.includes(secret));
+    if (plan) assert.ok(prompt.includes(secret));
+    else assert.ok(!prompt.includes(secret));
     const current = world();
     const episode = current.episodes.records.find((e) => e.submissionId === "first");
     assert.ok(episode);
@@ -122,6 +135,7 @@ await runCase("optional-updates/real-witness-and-shared-meaning", async () => {
       undefined,
       adjacent
         ? {
+            across: true,
             configureScene(scene) {
               scene.zoneId = "exterior";
               scene.area = "outside";
@@ -214,13 +228,14 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
   ]) {
     await exchange(
       [
+        action,
         spoken,
         note({
           ...perspective,
           ...fields,
           text: reported,
           relationship: { impact: "small-positive" },
-          source: [{ spoken: 2 }],
+          source: [observedKettle],
         }),
       ],
       ({ versions, episode, continuity }) => {
@@ -228,7 +243,7 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
         assert.equal(versions.length, 1);
         const [change] = versions;
         assert.ok(change.relationshipScore > 0);
-        assert.equal(change.text, "The blue kettle is mine.");
+        assert.equal(change.text, "You set the kettle on the bench.");
         const record = continuity.records.find((row) => row.id === change.rootId);
         assert.deepEqual(
           Object.values(record.heads).map((head) => head.holder.id),
@@ -236,20 +251,21 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
         );
       },
       (prompt) => {
-        assert.ok(prompt.includes("The blue kettle is mine."));
+        assert.ok(prompt.includes("You set the kettle on the bench."));
         assert.ok(!prompt.includes(reported));
       },
     );
   }
   await exchange(
     [
+      action,
       spoken,
       ...[["player"], ["mara", "player", "stranger"], ["mara", "mara"]].map((recipients) =>
-        note({ ...perspective, for: recipients, relationship: { impact: "small-positive" }, source: [{ spoken: 2 }] }),
+        note({ ...perspective, for: recipients, relationship: { impact: "small-positive" }, source: [observedKettle] }),
       ),
       note({ ...perspective, for: ["mara", "player"], relationship: { impact: "small-positive" }, source: ["self"] }),
       note({ ...perspective, current: undefined, for: ["mara", "player"], relationship: { impact: "small-positive" } }),
-      note({ ...perspective, current: false, relationship: { impact: "small-positive" }, source: [{ spoken: 2 }] }),
+      note({ ...perspective, current: false, relationship: { impact: "small-positive" }, source: [observedKettle] }),
     ],
     ({ versions, episode }) => {
       assert.equal(episode.rejectedEffects.length, 6);
@@ -258,19 +274,20 @@ await runCase("optional-updates/private-guidance-and-subject", async () => {
   );
   await exchange(
     [
+      action,
       spoken,
       note({ ...perspective, text: reported, source: ["self"] }),
       note({ ...perspective, text: reported, for: ["mara", "player"] }),
       note({ ...perspective, text: reported, relationship: { impact: "small-positive" } }),
       note({ ...perspective, text: reported, relationship: { romance: "grows" } }),
-      note({ ...perspective, text: reported, source: [{ spoken: 1 }, "self"] }),
+      note({ ...perspective, text: reported, source: [observedKettle, "self"] }),
     ],
     ({ versions, episode, session }) => {
       assert.equal(episode.rejectedEffects.length, 3);
       assert.ok(session.replyWarningDiagnostic.checks.length);
       assert.deepEqual(
         versions.map((v) => v.text),
-        ["The kettle is blue.", "The kettle is blue.", "Hello."],
+        ["The kettle is blue.", "The kettle is blue.", "You set the kettle on the bench."],
       );
       assert.ok(versions.every((v) => v.relationshipScore === undefined && v.romanticInterest === undefined));
     },
@@ -315,10 +332,11 @@ await runCase("optional-updates/unknown-kind-retry", async () => {
             : scene(says("mara", "I can help you now.")),
         finishReason: "stop",
       });
-      const draft = sceneDraftMessage([
-        { kind: "say", text: '"Could you teach me?" I hope she has time.' },
-        { kind: "do", text: "I set down the kettle." },
-      ]);
+      const draft = {
+        message: "I set down the kettle.",
+        targetId: "",
+        sceneAction: { kind: "room", operation: "change" },
+      };
       const payload = {
         ...draft,
         mode: "chat",
@@ -335,7 +353,7 @@ await runCase("optional-updates/unknown-kind-retry", async () => {
       const held = (await api("GET", "/rooms/browser/operations/unknown")).json().operation;
       assert.equal(held.stage, "draft");
       assert.equal(held.input.message, draft.message);
-      assert.deepEqual(held.input.composition, draft.composition);
+      assert.deepEqual(held.input.sceneAction, draft.sceneAction);
       assert.ok(JSON.stringify(held).includes(issue), JSON.stringify(held));
       assert.equal(calls, 1);
       const retry = {
@@ -432,7 +450,9 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
       };
       const get = await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
       const payload = {
-        ...sceneDraftMessage([{ kind: "say", text: '"Hello, everyone."' }]),
+        message: "I set the kettle on the bench.",
+        targetId: "",
+        sceneAction: { kind: "room", operation: "change" },
         sessionId: "browser",
         submissionId: "hello",
         mode: "chat",
@@ -468,7 +488,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     class: "perspective",
     about: ["player"],
     text: "The baker privately decided the player would be a perfect apprentice.",
-    source: [{ spoken: 2 }],
+    source: [observedKettle],
     relationship: { impact: "small-positive" },
   };
   for (const extra of [
@@ -477,12 +497,12 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     { relationship: { romance: "grows", answer: "I feel respected." } },
   ])
     await exchange(
-      [says(baker, "Bring the kettle closer."), note({ ...npcPerspective, ...extra })],
+      [action, says(baker, "Bring the kettle closer."), note({ ...npcPerspective, ...extra })],
       ({ episode, continuity, versions }) => {
         assert.deepEqual(episode.rejectedEffects ?? [], []);
         assert.equal(versions.length, 1);
         const [memory] = versions;
-        assert.equal(memory.text, "The blue kettle is mine.");
+        assert.equal(memory.text, "You set the kettle on the bench.");
         assert.equal(memory.relationshipScore, undefined);
         assert.equal(memory.romanticInterest, undefined);
         assert.equal(memory.perceptionChanged, undefined);
@@ -499,10 +519,8 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
           .split("\n")
           .filter((line) => line.startsWith('{"privateContinuity":'))
           .flatMap((line) => JSON.parse(line).privateContinuity);
-        assert.ok(
-          recall.some((row) => row.for === baker && row.text === "The blue kettle is mine."),
-          JSON.stringify(recall),
-        );
+        assert.deepEqual(recall, [], "the ordinary follow-up cannot expose the private update");
+        assert(prompt.includes("You set the kettle on the bench."));
         assert.ok(!prompt.includes(npcPerspective.text));
       },
       mixedCast,
@@ -577,7 +595,9 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         method: "POST",
         url: "/api/villages/rooms/turn",
         payload: {
-          ...sceneDraftMessage([{ kind: "say", text: '"Could we bake together tomorrow?"' }]),
+          message: "I try to clear a spot by the oven.",
+          targetId: "",
+          sceneAction: { kind: "room", operation: "change" },
           mode: "chat",
           sessionId: "browser",
           submissionId: "npc-plan",
@@ -625,13 +645,14 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
   );
   await exchange(
     [
+      action,
       says(baker, "Show me how you hold the kettle. We can start right here."),
-      note({ class: "experience", for: [baker], source: [{ spoken: 2 }] }),
+      note({ class: "experience", for: [baker], source: [observedKettle] }),
     ],
     ({ episode, versions }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
       assert.deepEqual(episode.commandReceipts, []);
-      assert.ok(versions.some((version) => version.text.includes("The blue kettle is mine.")));
+      assert.ok(versions.some((version) => version.text.includes("You set the kettle on the bench.")));
       assert.ok(versions.every((version) => !version.agenda));
     },
     undefined,
@@ -692,16 +713,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         .filter((line) => line.startsWith('{"privateContinuity"'))
         .flatMap((line) => JSON.parse(line).privateContinuity)
         .filter((row) => row.appointment);
-      assert.deepEqual(
-        new Set(rows.flatMap((row) => row.holders?.map((holder) => holder.for) ?? [row.for])),
-        new Set(["mara", "player"]),
-      );
-      for (const row of rows) {
-        assert.equal(row.appointment.status, "confirmed");
-        assert.equal(row.appointment.activity, "Drink tea");
-        assert.equal(row.appointment.time.date, date);
-        assert.equal(row.offer, undefined);
-      }
+      assert.deepEqual(rows, [], "the shared appointment needs no duplicate private record");
     },
     {},
     { actorId: "mara", activity: "Drink tea", time: { ...time, venueId: "mill", zoneId: "common" } },
@@ -795,7 +807,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
         }
       },
       (prompt) => {
-        if (!selected.slot) assert.ok(prompt.includes('"kind":"told"'));
+        assert(!prompt.includes('"privateContinuity"'));
       },
       {},
       undefined,

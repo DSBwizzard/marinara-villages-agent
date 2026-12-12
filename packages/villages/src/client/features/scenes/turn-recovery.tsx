@@ -103,12 +103,33 @@ function readSession(key: string) {
 function readDraftComposition(text: string, value: unknown): SceneComposition | undefined {
   if (validSceneComposition(text, value) || validSceneSayLength(text, value)) return value;
 }
-function readSceneDraft(key: string): { text: string; editVersion: number; composition?: SceneComposition } | null {
+export function rememberSceneRecipient(
+  world: string,
+  sceneId: string,
+  text: string,
+  editVersion: number,
+  recipient?: SceneAction,
+) {
+  if (!world) return;
+  const key = `villages:scene:${world}:${sceneId}`;
+  const draft = readSceneDraft(key);
+  if (draft?.text === text) writeSession(key, JSON.stringify({ ...draft, editVersion, recipient }));
+}
+
+function readSceneDraft(
+  key: string,
+): { text: string; editVersion: number; composition?: SceneComposition; recipient?: SceneAction } | null {
   try {
     const saved = JSON.parse(readSession(key) ?? "null");
     if (typeof saved?.text !== "string" || !Number.isSafeInteger(saved.editVersion)) return null;
     return {
       text: saved.text,
+      recipient:
+        saved.recipient?.kind === "call" && typeof saved.recipient.zoneId === "string"
+          ? { kind: "call", zoneId: saved.recipient.zoneId }
+          : saved.recipient?.kind === "address" && typeof saved.recipient.actorId === "string"
+            ? { kind: "address", actorId: saved.recipient.actorId }
+            : undefined,
       editVersion: saved.editVersion,
       composition: readDraftComposition(saved.text, saved.composition ?? saved.sayLength),
     };
@@ -177,16 +198,27 @@ export function useTurnRecovery(ports: {
     if (saved) saved.composition = readDraftComposition(saved.text, saved.composition ?? saved.sayLength);
     if (editVersion) editVersion.current = draft?.editVersion ?? saved?.editVersion ?? 0;
     if (draft && sceneId) {
+      const pendingDraft =
+        saved?.editVersion === draft.editVersion &&
+        saved.text === draft.text &&
+        sameSceneComposition(saved.composition, draft.composition)
+          ? saved
+          : null;
       draftParts.current =
-        draft.composition === undefined ? null : { sceneId, text: draft.text, composition: draft.composition };
+        draft.composition === undefined
+          ? null
+          : {
+              sceneId,
+              text: draft.text,
+              composition: draft.composition,
+              recipient: pendingDraft ? pendingDraft.sceneAction : draft.recipient,
+            };
       setRoomDraft(
         !saved?.plan &&
           !saved?.moveWith &&
           !saved?.accessRequest &&
-          !saved?.sceneAction &&
-          saved?.editVersion === draft.editVersion &&
-          saved.text === draft.text &&
-          sameSceneComposition(saved.composition, draft.composition)
+          (!saved?.sceneAction || saved.sceneAction.kind === "address" || saved.sceneAction.kind === "call") &&
+          pendingDraft
           ? ""
           : draft.text,
       );
@@ -208,7 +240,15 @@ export function useTurnRecovery(ports: {
     if (ports.draft !== undefined) {
       const parts = draftParts.current;
       const composition = parts?.sceneId === sceneId && parts?.text === ports.draft ? parts.composition : undefined;
-      writeSession(key, JSON.stringify({ text: ports.draft, editVersion: editVersion?.current ?? 0, composition }));
+      writeSession(
+        key,
+        JSON.stringify({
+          text: ports.draft,
+          editVersion: editVersion?.current ?? 0,
+          composition,
+          recipient: composition === undefined ? undefined : parts?.recipient,
+        }),
+      );
     }
   }, [key, ports.draft, editVersion, draftParts, sceneId]);
   const finish = useCallback(() => {
@@ -264,7 +304,13 @@ export function useTurnRecovery(ports: {
       if (!pending || owner.current !== pending || latest.current.room?.id !== pending.sceneId) return;
       const token = pending;
       const finishDraft = (restore: boolean) => {
-        if (pending.plan || pending.moveWith || pending.accessRequest || pending.sceneAction) return;
+        if (
+          pending.plan ||
+          pending.moveWith ||
+          pending.accessRequest ||
+          (pending.sceneAction && pending.sceneAction.kind !== "address" && pending.sceneAction.kind !== "call")
+        )
+          return;
         if (!latest.current.editVersion || latest.current.editVersion.current === pending.editVersion)
           latest.current.setRoomDraft((current) => {
             if (restore) {
@@ -272,7 +318,12 @@ export function useTurnRecovery(ports: {
               latest.current.draftParts.current =
                 pending.composition === undefined
                   ? null
-                  : { sceneId: pending.sceneId, text: pending.text, composition: pending.composition };
+                  : {
+                      sceneId: pending.sceneId,
+                      text: pending.text,
+                      composition: pending.composition,
+                      recipient: pending.sceneAction,
+                    };
               return pending.text;
             }
             const parts = latest.current.draftParts.current;

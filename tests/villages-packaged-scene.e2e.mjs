@@ -57,7 +57,7 @@ await withBrowser({ close: server.stop }, async () => {
     const turns = [];
     let rejectFirstReply;
     let dropFailedResponse = false;
-    let inlineAside = true;
+    let inlineAside = false;
     let completionRequests = 0;
     const complete = server.model.chatComplete;
     server.model.chatComplete = async (...args) => {
@@ -263,12 +263,10 @@ await withBrowser({ close: server.stop }, async () => {
       { kind: "do", end: turns[0].input.message.length },
     ]);
     assert.equal(server.calls(), 1, "one combined GM response");
-    const main = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === mainText);
-    const aside = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === asideText);
-    assert(main && aside);
-    assert.equal(aside.asideFor, main.id);
-    assert.equal(aside.presentation, "aside");
-    await expectFloatingAside();
+    const ordinary = "Mara says, “Hello there.”";
+    assert.equal(turns[0].response.statusCode, 200, turns[0].response.body);
+    assert(server.scene().lines.some((line) => line.content === ordinary));
+    await expect(page.getByText(ordinary, { exact: true })).toBeVisible();
     const saved = structuredClone(server.records.get("villages-venue-visit-browser"));
     const replay = await server.app.inject({
       method: "POST",
@@ -284,6 +282,26 @@ await withBrowser({ close: server.stop }, async () => {
         "replay preserves saved content and its revision",
       );
     }
+    async function changePlace(message) {
+      await page.getByRole("button", { name: "Venue actions" }).click();
+      await page.getByRole("menuitem", { name: "Change this place" }).click();
+      const dialog = page.getByRole("dialog", { name: "Change this place" });
+      await dialog.getByRole("textbox").fill(message);
+      const before = turns.length;
+      await dialog.getByRole("button", { name: "Send" }).click();
+      await expect.poll(() => turns.length).toBe(before + 1);
+      const { input, response } = turns.at(-1);
+      assert.equal(input.sceneAction.kind, "room");
+      assert.equal(response.statusCode, 200, response.body);
+    }
+    inlineAside = true;
+    await changePlace("I try to shift the bench out of the way.");
+    const main = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === mainText);
+    const aside = server.scene().lines.find((line) => line.speakerId === "mara" && line.content === asideText);
+    assert(main && aside);
+    assert.equal(aside.asideFor, main.id);
+    assert.equal(aside.presentation, "aside");
+    await expectFloatingAside();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
@@ -296,7 +314,7 @@ await withBrowser({ close: server.stop }, async () => {
       })
       .toBe(true);
     await expectFloatingAside();
-    assert.equal(server.calls(), 1, "reload restores saved output without dispatch");
+    assert.equal(server.calls(), 2, "reload restores saved output without dispatch");
     await page.getByRole("button", { name: "Transcript", exact: true }).click();
     const history = page.getByRole("log", { name: "Scene history" });
     await expect(history.getByText(mainText, { exact: true })).toBeVisible();
@@ -365,7 +383,7 @@ await withBrowser({ close: server.stop }, async () => {
         .toBe(true);
       await expect(composer).toHaveText("");
     }
-    assert.equal(server.calls(), 3, "each deliberate replacement makes one request");
+    assert.equal(server.calls(), 4, "each deliberate replacement makes one request");
     const receipt = await server.app.inject({
       method: "GET",
       url: "/api/villages/rooms/browser/operations/" + turns[0].input.submissionId,
@@ -390,7 +408,7 @@ await withBrowser({ close: server.stop }, async () => {
     assert.match(report, /Stage: input validation, before model dispatch/);
     assert.doesNotMatch(report, /Private story text|The Mill|Mara|Original error|Scene ID/);
     await expect(composer).toHaveText(oversized);
-    assert.equal(server.calls(), 3, "the repeatable error occurs before buying another reply");
+    assert.equal(server.calls(), 4, "the repeatable error occurs before buying another reply");
     await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
     await composer.fill("I knock the cup to the floor.");
     rejectFirstReply = "continuity";
@@ -442,9 +460,8 @@ await withBrowser({ close: server.stop }, async () => {
     assert.equal(turns.length, nextTurn, "reload never submits the failed reply");
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole("button", { name: "Close Scene errors", exact: true }).click();
-    await composer.fill("Thanks for listening.");
     rejectFirstReply = "expression";
-    await send.click();
+    await changePlace("I try to straighten the bench.");
     await expect.poll(() => server.scene().submissions.at(-1)?.acceptance.status).toBe("applied");
     await expect(page.getByText("I see.", { exact: true })).toBeVisible();
     await expect(chip).toHaveAccessibleName("1 Scene error");
@@ -474,10 +491,10 @@ await withBrowser({ close: server.stop }, async () => {
     await send.click();
     await expect.poll(() => turns.at(-1).input.message).toBe("Good morning again.");
     await expect(composer).toHaveText("");
-    await composer.fill("A private fixture line.");
+
     const beforeWarning = completionRequests;
     rejectFirstReply = "optional-continuity";
-    await send.click();
+    await changePlace("I try to set out a cup.");
     const paragraph = page.getByRole("region", { name: "Current paragraph" });
     await expect(paragraph.getByText("Mara puts down her cup and listens.", { exact: true })).toBeVisible();
     const dialogue = paragraph.locator("p.marinara-capability-villages-chat-vn-text");

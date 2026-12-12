@@ -22,7 +22,11 @@ export function coerceVillageNarrationStyle(value: unknown): VillageNarrationSty
   };
 }
 
-export function venueWritingDirection(style: VillageNarrationStyle, playerName: string, compact: boolean): string {
+export function venueWritingDirection(
+  style: VillageNarrationStyle,
+  playerName: string,
+  mode: "full" | "compact" | "solo" | "voice",
+): string {
   const person =
     style.person === "first"
       ? 'Use "I" for the player in scene prose.'
@@ -33,11 +37,14 @@ export function venueWritingDirection(style: VillageNarrationStyle, playerName: 
     style.rating === "nsfw"
       ? "NSFW: Explicit adult intimacy and graphic violence are permitted when the player and Scene lead there."
       : "SFW: Mature themes, romance, and conflict can play out. Keep violence non-graphic and leave explicit intimacy off-page.";
-  if (compact)
+  if (mode === "voice") return rating;
+  if (mode !== "full")
     return [
       "## Venue writing",
-      `Use ${style.tense} tense for narration. ${person} Dialogue keeps its authored grammar.`,
-      "The player supplies their speech, actions, thoughts, feelings and consent. Describe only their submitted actions or verified results. Leave their next choice open. Residents can initiate within evidence and permissions.",
+      `Use ${style.tense} tense for narration. ${person}` +
+        (mode === "solo" ? "" : " Dialogue keeps its authored grammar."),
+      "The player supplies their speech, actions, thoughts, feelings and consent. Describe only their submitted actions or verified results. Leave their next choice open." +
+        (mode === "solo" ? "" : " Residents can initiate within evidence and permissions."),
       rating,
     ].join("\n");
   return [

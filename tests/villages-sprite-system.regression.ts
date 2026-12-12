@@ -160,7 +160,7 @@ const scene = zoneEventScene(
     ],
   }),
   venue,
-  { targetId: "remote" },
+  { targetId: "remote", contactKind: "call" },
 );
 assert(scene.contactGeneration?.actorIds?.includes("remote"), "The offstage actor is in the writer's scope");
 const raw = {
@@ -298,7 +298,7 @@ assert.deepEqual(
   [{ characterId: "a", expression: side }],
   "Offstage or foreign cues cannot select outside the assigned expression pool",
 );
-assert.deepEqual(lines[2].heardBy, ["a", "b", "remote", "player"]);
+assert.deepEqual(lines[2].heardBy, ["a", "b", "player"]);
 assert.deepEqual(lines[5].physicalIdsAfter, ["a"]);
 assert(
   [first, second, side].includes(lines[3].staging![0].expression!),

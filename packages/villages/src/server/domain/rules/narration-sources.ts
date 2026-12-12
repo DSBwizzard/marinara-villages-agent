@@ -364,6 +364,13 @@ export function readSceneNarrationReply(
           })
         : undefined;
     const parsed = readNarrationReply(segments ? { ...payload, segments } : payload, speakers);
+    // A pre-decoded doorway checkpoint duplicated local prose as a sound.
+    // Drop the routing hint on the parsed copy only. The original owns the replay digest.
+    if (readset.scenePassage?.kind === "doorway") {
+      for (const row of parsed.segments) {
+        if (row.kind === "narration" && row.sound?.text === row.text && !row.sound.loud) delete row.sound;
+      }
+    }
     const command = sceneVisitCommand(parsed, readset, visit);
     const commands = [...parsed.commands, ...(command ? [command] : [])];
     memoryRequire(commands.length + movements.length <= 16, "too many native Scene actions");
@@ -836,7 +843,10 @@ export function bindNarrationSource(
       const origin = position(context, "player", moment);
       memoryRequire(origin, "input has no captured player position");
       const neighbors = contactNeighbors(context.venue, origin, context.scene);
-      const words = ground.kind === "spoken" && ground.delivery === "shout" ? [origin, ...neighbors] : [origin];
+      const words =
+        ground.kind === "spoken" && ground.delivery === "shout" && context.scene.contactGeneration?.hearing !== "local"
+          ? [origin, ...neighbors]
+          : [origin];
       if (ground.kind === "spoken" && ground.delivery === "whisper")
         memoryRequire(
           ground.targetId &&

@@ -68,6 +68,7 @@ export type NarrationReadset = {
   unattributedPlayback?: true;
   sceneReplyContract?: true;
   readableOrdinaryReply?: true;
+  scenePassage?: import("../rules/scene-passage.js").ScenePassage;
   proseSceneReply?: true;
   finalResidentCrossings?: true;
   prosePlayerName?: string;

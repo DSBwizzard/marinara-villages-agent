@@ -116,15 +116,7 @@ for (const scenario of ["player", "recovery", "identity", "bystander", "withdraw
       assert(!fit.includes("multiStop"));
       assert.doesNotMatch(fit, /Company choices/u);
       return {
-        content: JSON.stringify({
-          scene: [
-            {
-              kind: "speech",
-              who: "mara",
-              text: "There might be apples there.",
-            },
-          ],
-        }),
+        content: "Mara considers it. “There might be apples there.”",
         finishReason: "stop",
       };
     };

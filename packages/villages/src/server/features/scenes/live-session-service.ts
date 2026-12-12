@@ -693,6 +693,8 @@ export function createLiveScenes({
       Math.floor(Date.parse(session.continuity.capturedAt) / 60_000) === Math.floor(now.getTime() / 60_000) &&
       JSON.stringify(session.continuity.facts) === JSON.stringify(continuity.facts) &&
       JSON.stringify(session.sceneAttendance?.occupants) === JSON.stringify(attendance.occupants) &&
+      JSON.stringify(session.accompanying ?? []) === JSON.stringify(accompanying) &&
+      JSON.stringify(session.departedIds ?? []) === JSON.stringify(departedIds) &&
       JSON.stringify(session.doorwayContacts ?? []) === JSON.stringify(doorwayContacts)
     )
       return session;
