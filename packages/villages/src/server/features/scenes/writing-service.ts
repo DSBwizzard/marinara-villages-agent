@@ -556,14 +556,14 @@ export function createSceneWriting({
           : writerSubmission.length === 1 && writerSubmission[0].kind !== "private"
             ? player.name +
               (writerSubmission[0].kind === "speech"
-                ? " speaks and takes no action. Residents can accept an offer, then wait for the player to act."
+                ? " speaks and takes no action. The player hands nothing over. Residents can accept an offer, then wait for the player to act."
                 : " attempts only this action. It may fail.") +
               "\n" +
               writerInput
             : [
                 writerSubmission.some((part) => part.kind === "attempt")
                   ? "Resolve only the listed attempts, including possible failure."
-                  : "The player takes no action. Even an accepted offer still awaits their action.",
+                  : "The player takes no action. The player hands nothing over. Even an accepted offer still awaits their action.",
                 JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
               ].join("\n");
         const blocks = buildVenueSceneBlocks({
@@ -641,17 +641,13 @@ export function createSceneWriting({
             ),
           ],
         });
-        const reminder = [
-          labels.length
-            ? "Keep actions on separate lines. Give public words their own labelled line, even after a gesture. Use plain words without emphasis marks.\n" +
-              labels.join("\n")
-            : "",
-          !remote && !solo && writerSubmission.some((part) => part.kind === "speech")
+        const reminder = labels.length
+          ? "Use these public speech labels. Repeat the label after each gesture.\n" +
+            labels.join("\n\n") +
+            "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
+          : !remote && !solo && writerSubmission.some((part) => part.kind === "speech")
             ? "When recalling the past, give just what the record says in the character's own words. Keep the original speaker and terms. Extra detail belongs in their reaction today."
-            : "",
-        ]
-          .filter(Boolean)
-          .join("\n\n");
+            : "";
         const fitted = fitSceneWritingMessages(
           model,
           blocks,

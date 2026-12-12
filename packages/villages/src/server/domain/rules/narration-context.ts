@@ -484,7 +484,7 @@ export function narrationContinuityContext(
           text:
             "Corrected account: " +
             text +
-            "\nThis replaces earlier accounts of this event. Everyone here knows this fact. Nobody remembers doing or seeing anything beyond what it says.",
+            "\nThis replaces earlier accounts of this event. Everyone knows the stated fact. No personal recollection beyond it. Leave unstated parts unknown, including who was involved.",
           evidenceId: "shared-correction:" + memoryHash(versions.map((v) => v.version.id)),
         },
       });

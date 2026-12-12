@@ -292,7 +292,7 @@ await runCase("scene-passage/shared-date", async () => {
         assert(
           m.some(
             (row) =>
-              row.content.includes("Corrected account:") && row.content.includes("Nobody remembers doing or seeing"),
+              row.content.includes("Corrected account:") && row.content.includes("No personal recollection beyond it"),
           ),
         );
         assert(!text.includes(passage));
@@ -406,7 +406,7 @@ await runCase("scene-passage/offer", async () => {
       calls++;
       const [boundary, parts] = messages.at(-2)!.content.split("\n");
       assert.match(boundary, /no action/);
-      assert.match(boundary, /accept an offer.*wait for the player to act/);
+      assert.match(boundary, /hands nothing over.*accept an offer.*wait for the player to act/);
       assert.equal(parts, JSON.stringify(offer));
       assert(!messages[0].content.includes("someone else"));
       assert(messages[1].cacheBreakpoint);
