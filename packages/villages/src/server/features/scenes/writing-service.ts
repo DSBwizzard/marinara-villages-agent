@@ -534,7 +534,7 @@ export function createSceneWriting({
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Leave them alone and in place."
-              : "Let the person addressed answer in their own voice. The original exchange settles who said what and what happened. A question can be mistaken. A promise stays open until fulfilled. Improvise present feelings, gestures, atmosphere and what people want next. The game handles access and bookings.",
+              : "Let the person addressed answer in their own voice. Trust the original exchange over later retellings. Only the player's own words can commit them. A request or a maybe leaves the choice open. Improvise present feelings, gestures, atmosphere and what people want next. The game handles access and bookings.",
           ...(people.length > 1
             ? [
                 "Play the people off each other. Let a gesture or remark catch someone else's attention and give the first speaker room to react in turn. Follow their affection, friction or shared joke as far as feels natural. Leave room for an intimate answer.",
@@ -550,6 +550,8 @@ export function createSceneWriting({
               ? "Write a local scene. Start every public line with the speaker's label and put only their audible words in quotes. Keep gestures outside the labels. Omit private speech and thoughts."
               : "Write the public scene directly in natural paragraphs. Make the speaker clear. Begin after the player's words. Keep private thoughts private.";
         // Keep the changing turn outside both the stable format and witnessed history.
+        const outcome =
+          "Show the visible attempt and its result together, including what ends up where. It can fail. Keep concealed details private.";
         const submissionText = remote
           ? player.name +
             " calls to " +
@@ -561,12 +563,12 @@ export function createSceneWriting({
             ? player.name +
               (writerSubmission[0].kind === "speech"
                 ? " speaks and takes no action. The player hands nothing over. Residents can accept an offer, then wait for the player to act."
-                : " attempts only this action. It may fail.") +
+                : " attempts only this action. " + outcome) +
               "\n" +
               writerInput
             : [
                 writerSubmission.some((part) => part.kind === "attempt")
-                  ? "Resolve only the listed attempts, including possible failure."
+                  ? "Resolve only the listed attempts. " + outcome
                   : "The player takes no action. The player hands nothing over. Even an accepted offer still awaits their action.",
                 JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
               ].join("\n");
@@ -649,7 +651,7 @@ export function createSceneWriting({
             labels.join("\n\n") +
             "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
           : !remote && !solo && writerSubmission.some((part) => part.kind === "speech")
-            ? "Keep the original speaker and terms. Knowing a fact does not make someone a witness. Leave gaps in the past open. Put the character's imagination into how they react now."
+            ? "Keep the original speaker and terms. Knowing a fact does not make someone a witness. Let uncertainty and guesses sound like the character."
             : "";
         const fitted = fitSceneWritingMessages(
           model,

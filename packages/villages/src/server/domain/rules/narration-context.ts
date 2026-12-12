@@ -494,6 +494,7 @@ export function narrationContinuityContext(
   }
   const recallBudget = 750;
   const episodeOrder = new Map(state.episodes.records.map((row, index) => [row.id, index]));
+  const through = scene.conversationThrough ? episodeOrder.get(scene.conversationThrough) : undefined;
   const contextScopes = new Map(
     [...actors, ...npcCandidates.map((row) => row.holder)].map((holder) => [holder.id, holder.incarnation]),
   );
@@ -527,6 +528,10 @@ export function narrationContinuityContext(
             transcriptOrdinal: history.ordinal?.get(view.id),
             transcriptAudience: audience,
             ...(when && { transcriptAt: when.date + " " + when.time }),
+            ...(when &&
+              (view.sceneId !== scene.id || episodeOrder.get(view.id)! <= (through ?? -1)) && {
+                beforeBreak: true as const,
+              }),
             // A lone voice may have heard somebody else's line. Keep the witnessed
             // transcript as reference instead of asking that voice to continue it.
             ...(passage.kind !== "voice" && exchange.reply && { sharedExchange: exchange }),

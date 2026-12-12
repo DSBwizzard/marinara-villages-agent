@@ -40,6 +40,7 @@ async function send(input: string, line: string, spoken = false) {
       .filter(
         (m) =>
           m.content.includes("## Witnessed Scene transcript") ||
+          m.content.includes("last break in this conversation") ||
           m.content.startsWith('{"at":') ||
           m.role === "assistant",
       )
@@ -70,6 +71,8 @@ async function send(input: string, line: string, spoken = false) {
 try {
   const line = "I can hear the mill wheel from the counter.";
   const first = await send('"What is that noise?"', line, true);
+  const gap = "last break in this conversation";
+  assert(!first.transcript.includes(gap));
   await move("hall");
   const atDoor = structuredClone(host.scene());
   const admitted = (
@@ -131,15 +134,19 @@ try {
   assert(returned.transcript.includes(line), "The same people can recall their conversation back in the room.");
   assert(returned.transcript.includes("What is that noise?"));
   assert.equal(returned.transcript.split(line).length, 2);
+  assert(returned.transcript.indexOf(gap) > returned.transcript.indexOf(line));
   assert(!returned.transcript.includes("Every turn of it."));
   const next = await send('"Thank you."', "The wheel keeps turning.");
   assert(next.transcript.includes("Welcome back."));
   assert(next.transcript.includes(line));
+  assert.equal(next.transcript.split(gap).length, 2);
+  assert(next.transcript.indexOf(gap) > next.transcript.indexOf("Welcome back."));
   await move("hall");
   await move("garden");
   const solo = await send("I look up at the roof.", "Water drips from the eaves.");
   assert(!solo.transcript.includes("Welcome back."));
   assert(!solo.transcript.includes(line));
+  assert(!solo.transcript.includes(gap));
   assert(
     (await send("I watch the path.", "A drop lands on the path.")).transcript.includes("Water drips from the eaves."),
   );

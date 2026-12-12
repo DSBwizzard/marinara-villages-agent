@@ -125,4 +125,11 @@ assert.equal(
   audienceHeader + "\n\n" + second.text,
   "a retained exchange redeclares its audience after the preceding exchange drops out",
 );
+const old = { ...first, beforeBreak: true as const };
+const yesterday = { ...second, transcriptAt: "2026-11-12 09:00" };
+const once = assembleVenueWritingMessages([old, yesterday], input);
+const twice = assembleVenueWritingMessages([old, { ...yesterday, beforeBreak: true }], input);
+assert.deepEqual(once.slice(0, 2), twice.slice(0, 2), "A new gap leaves the prior transcript and marker intact.");
+assert(once[2].content.includes(first.transcriptAt) && twice[2].content.includes(yesterday.transcriptAt));
+assert(!assembleVenueWritingMessages([yesterday], input).some((m) => m.content.includes("last break")));
 console.log("Sparse narration parsing and bounded exact prompt fitting passed.");

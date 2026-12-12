@@ -502,6 +502,7 @@ await runCase("scene-prefix/returning-resident", async () => {
     assert(teaRequest.indexOf("No fixed hour.") < teaRequest.indexOf("## Current Scene reference"));
     assert(teaRequest.includes("2026-11-09") && teaRequest.includes("2026-11-10"));
     assert.equal(teaRequest.split("No fixed hour.").length, 2);
+    assert(teaRequest.indexOf("last break in this conversation") > teaRequest.indexOf("No fixed hour."));
     assert(teaRequest.includes('"id":"mara"'));
     assert(!teaRequest.includes("Mara leaves."));
     await send(tea, "exact-older-quote", "Why did you leave last time, and when did you say you'd be back?");

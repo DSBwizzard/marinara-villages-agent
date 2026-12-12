@@ -41,6 +41,7 @@ export type VenueWritingBlock = {
   transcript?: true;
   transcriptHeading?: true;
   transcriptAt?: string;
+  beforeBreak?: true;
   transcriptOrdinal?: number;
   transcriptAudience?: string[];
   sharedExchange?: { player: string; reply: string };
@@ -110,6 +111,7 @@ export function assembleVenueWritingMessages(
 ) {
   const lore = blocks.filter((block) => block.optional === "lore").map((block) => block.text);
   const transcriptEnd = blocks.findLast((block) => block.transcript);
+  const breakAfter = blocks.findLast((block) => block.beforeBreak);
   const messages: CapabilityLanguageModelMessage[] = [];
   let text: string[] = [];
   let role: "system" | "user" = "system";
@@ -143,17 +145,23 @@ export function assembleVenueWritingMessages(
         ...(block === transcriptEnd ? { cacheBreakpoint: true } : {}),
       });
       text = [];
-      continue;
+    } else {
+      if (block.text) text.push(block.text);
+      if ((block.cacheBreakpoint || block.transcript) && text.length) {
+        messages.push({
+          role,
+          content: text.join("\n\n"),
+          ...(block.cacheBreakpoint || block === transcriptEnd ? { cacheBreakpoint: true } : {}),
+        });
+        text = [];
+      }
     }
-    if (block.text) text.push(block.text);
-    if ((block.cacheBreakpoint || block.transcript) && text.length) {
+    // Keep changing context outside the cached conversation, including on a second return.
+    if (block === transcriptEnd && breakAfter?.transcriptAt)
       messages.push({
-        role,
-        content: text.join("\n\n"),
-        ...(block.cacheBreakpoint || block === transcriptEnd ? { cacheBreakpoint: true } : {}),
+        role: "user",
+        content: `The last break in this conversation followed the exchange at ${breakAfter.transcriptAt}. Nobody could see or hear into another Zone. Only an explicit call could carry words across.`,
       });
-      text = [];
-    }
   }
   if (lore.length) text.push(LORE_REFERENCE_RULE);
   if (text.length) messages.push({ role, content: text.join("\n\n") });

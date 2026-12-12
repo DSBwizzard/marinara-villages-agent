@@ -434,6 +434,7 @@ await runCase("scene-passage/offer", async () => {
         calls++;
         const [boundary, parts] = messages.at(-2)!.content.split("\n");
         assert.match(boundary, /only the listed attempts/);
+        assert.match(boundary, /visible attempt and its result together/);
         assert.deepEqual(JSON.parse(parts), [{ attempt }, { speech: words }]);
         assert(messages.some((m) => m.content.includes(offer)));
         const history = messages.findIndex((m) => m.role === "assistant" && m.content === answer);
@@ -442,7 +443,7 @@ await runCase("scene-passage/offer", async () => {
         assert(frame > history);
         assert(messages[frame].content.includes('"zone":"Common"'));
         assert(!messages[frame].content.includes("workshop"));
-        assert(messages[0].content.includes("A promise stays open"));
+        assert(messages[0].content.includes("Only the player's own words can commit them"));
         assert(messages.at(-1)!.content.includes("original speaker and terms"));
         assert(!boundary.includes("wait for the player to act"));
         return { content: "Mara slides the pin home. “Perfect. What do you take in yours?”", finishReason: "stop" };
@@ -483,8 +484,13 @@ await runCase("scene-passage/cup", async () => {
   const h = await packagedSceneServer({ rawCompletion: true });
   try {
     const failed = "The cup catches on the warped board and stays where it was. Mara catches the saucer.";
-    h.model.chatComplete = async () => ({ content: "[action]: " + failed, finishReason: "stop" });
-    await send(h, "failed-cup", "I try to slide the cup to Mara.", "do");
+    h.model.chatComplete = async (messages) => {
+      assert(messages.at(-1)!.content.includes("visible attempt and its result together"));
+      assert(messages.at(-1)!.content.includes("It can fail"));
+      assert(messages.at(-1)!.content.includes("hidden coin"));
+      return { content: "[action]: " + failed, finishReason: "stop" };
+    };
+    await send(h, "failed-cup", "I try to slide the cup to Mara without revealing the hidden coin.", "do");
     const { e, view } = episode(h, "failed-cup");
     assert(!e.commandReceipts.length);
     assert(view("mara").some((row) => row.text === failed));
@@ -494,6 +500,7 @@ await runCase("scene-passage/cup", async () => {
       calls++;
       const cause = messages.findIndex(({ role, content }) => role === "assistant" && content === failed);
       assert(cause > 1 && messages[cause].cacheBreakpoint);
+      assert(!messages.some((m) => m.content.includes("hidden coin")));
       assert(messages.at(-2)!.content.includes("Was it my push"));
       assert(messages.at(-1)!.content.includes("Knowing a fact does not make someone a witness"));
       assert(!messages.slice(0, cause).some((m) => m.content.includes("Was it my push")));
