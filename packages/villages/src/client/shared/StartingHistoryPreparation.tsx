@@ -1,21 +1,23 @@
 import { StartingLoreChoice } from "./StartingLoreChoice.js";
 import type { StartingLoreReview, RelationshipInspectView } from "../../shared/contracts/relationships.js";
 import { ErrorNotice } from "./ErrorNotice.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { VillageSnapshot } from "../../shared/contracts/village.js";
 import { useVillageActivity } from "./activity.js";
 import { request } from "./api.js";
 import { HistoryClarifications } from "./HistoryClarifications.js";
 import { createVillagesClientId } from "./request-id.js";
 export function StartingHistoryPreparation({
-  ready,
+  conflict,
+  connections,
   loreReview,
   jobs,
   people,
   onChange,
   retryMissing,
 }: {
-  ready: boolean;
+  conflict?: boolean;
+  connections?: ReactNode;
   loreReview?: StartingLoreReview;
   jobs: VillageSnapshot["backgroundWork"];
   people?: string[];
@@ -49,7 +51,7 @@ export function StartingHistoryPreparation({
     return () => controller.abort();
   }, [inspect, visible, backgroundRevision, work?.status, work?.attempt, refresh]);
   const active = work && ["queued", "running"].includes(work.status);
-  const missing = !work || ["completed", "obsolete"].includes(work.status);
+  const needsClarification = conflict || !!view?.conflicts.length;
   async function resume(citedNotesFrom?: string) {
     if (!work) return;
     const key = [work.instanceId, work.attempt, citedNotesFrom ?? "retry"].join(":");
@@ -76,23 +78,29 @@ export function StartingHistoryPreparation({
       setSaving(false);
     }
   }
+  if (!people && active && !inspect) return <p role="status">Reading starting history…</p>;
+  const message = work?.error?.startsWith("[\n") ? "Villages couldn’t read the starting-history reply." : work?.error;
   return (
     <section aria-label={people ? "Arrival history" : "Starting history"}>
-      <div className="villages-founding-progress-row">
-        <h2>{people ? "Arrival history" : "Starting history"}</h2>
-        <p className="villages-founding-task-state" data-status={ready ? "Ready" : active ? "Preparing" : undefined}>
-          {ready ? "Ready" : active ? "Preparing" : "Needs review"}
-        </p>
-      </div>
-      {people?.length ? <p>{people.join(", ")}</p> : null}
-      {!ready && work?.error ? (
-        <ErrorNotice
-          action="preparation"
-          message={work.error.startsWith("[\n") ? "Villages couldn’t read the starting-history reply." : work.error}
-        />
+      {people ? (
+        <div className="villages-founding-progress-row">
+          <h2>Arrival history</h2>
+          <p className="villages-founding-task-state" data-status={active ? "Preparing" : undefined}>
+            {active ? "Preparing" : "Needs review"}
+          </p>
+        </div>
       ) : null}
-      {!ready && loreReview ? <StartingLoreChoice review={loreReview} refresh={onChange} /> : null}
-      {!ready && !loreReview && missing && retryMissing && !view?.conflicts.length ? (
+      {people?.length ? <p>{people.join(", ")}</p> : null}
+      {people && message ? <ErrorNotice action="preparation" message={message} /> : null}
+      {loreReview ? <StartingLoreChoice review={loreReview} refresh={onChange} /> : null}
+      {!people && !loreReview && !active ? (
+        needsClarification ? (
+          <p>Two sources disagree. Review the question to continue.</p>
+        ) : (
+          <p role="alert">We couldn’t finish the starting history. Your provider may charge for both attempts.</p>
+        )
+      ) : null}
+      {!loreReview && !work && retryMissing && !needsClarification ? (
         <button
           type="button"
           disabled={saving}
@@ -108,27 +116,27 @@ export function StartingHistoryPreparation({
             }
           }}
         >
-          Retry starting history
+          {people ? "Retry starting history" : "Retry"}
         </button>
       ) : null}
-      {!ready && work && ["failed", "interrupted", "paused"].includes(work.status) ? (
+      {!loreReview && !conflict && work && ["failed", "interrupted", "paused"].includes(work.status) ? (
         <>
           {work.savedHistoryDigest ? (
             <>
-              <p>Use the saved reply and leave out uncited information. This uses no model tokens.</p>
+              <p>Keep only the notes that cite a source. This costs nothing extra.</p>
               <button type="button" disabled={saving} onClick={() => void resume(work.savedHistoryDigest)}>
                 Use cited history
               </button>
             </>
           ) : null}
           <button type="button" disabled={saving} onClick={() => void resume()}>
-            {work.savedHistoryDigest ? "Retry with model" : "Retry starting history"}
+            {work.savedHistoryDigest ? "Retry with model" : people ? "Retry starting history" : "Retry"}
           </button>
         </>
       ) : null}
-      {!ready ? (
+      {people || needsClarification || inspect ? (
         <details onToggle={(event) => setInspect(event.currentTarget.open)}>
-          <summary>Inspect starting history</summary>
+          <summary>{people ? "Inspect starting history" : "Review question"}</summary>
           {view ? (
             <>
               <HistoryClarifications
@@ -149,7 +157,7 @@ export function StartingHistoryPreparation({
                   await onChange();
                 }}
               />
-              {!view.conflicts.length && !ready ? (
+              {!view.conflicts.length ? (
                 <p role="status">
                   {work?.status === "queued"
                     ? "Waiting to start."
@@ -164,7 +172,14 @@ export function StartingHistoryPreparation({
           )}
         </details>
       ) : null}
-      {error && !ready ? <ErrorNotice action="preparation" message={error} /> : null}
+      {!people && !needsClarification && !active ? (
+        <details>
+          <summary>{loreReview ? "Model connections" : "Details and connections"}</summary>
+          <ErrorNotice action="preparation" message={message} />
+          {connections}
+        </details>
+      ) : null}
+      {error ? <ErrorNotice action="preparation" message={error} /> : null}
     </section>
   );
 }

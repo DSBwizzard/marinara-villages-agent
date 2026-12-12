@@ -14,7 +14,7 @@ import { loreText, LORE_REFERENCE_RULE } from "../../domain/rules/lore-context.j
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
 import { continuityHolderKey, relationshipKey } from "../../domain/rules/continuity.js";
 import { cardCharacters } from "../../domain/rules/visitors.js";
-import { historyReviewed } from "../../domain/rules/starting-history.js";
+import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
 import { ROMANCE_THRESHOLDS, WARMTH_THRESHOLDS } from "../../../shared/contracts/relationships.js";
 import { memoryHash, memoryRequire } from "../../domain/rules/memory-integrity.js";
 import { retainNativeFact } from "../../domain/rules/native-continuity.js";
@@ -366,7 +366,13 @@ export function createStartingTies(ports: StartingTiesPorts) {
       delete raw.retainLore;
     }
     const expanded = numbered ? expandCitations(raw, promptSources(input.sources), roster(input.source)) : raw;
-    if (citedOnly && Array.isArray(expanded.notes) && expanded.notes.length <= 64) {
+    // New Foundings use the same narrow omission as an explicit cited-history review.
+    // Never remove a conflict, a perspective, an unknown actor or a bad citation.
+    if (
+      (citedOnly || (input.atFounding && numbered && review === undefined)) &&
+      Array.isArray(expanded.notes) &&
+      expanded.notes.length <= 64
+    ) {
       const people = new Set(roster(input.source).map((person) => person.id));
       const cited = expanded.notes.filter((item) => {
         const omitted = uncitedInformation.safeParse(item);
@@ -781,6 +787,7 @@ export function createStartingTies(ports: StartingTiesPorts) {
       sources,
       indexCards,
       ...(batch ? { loreBatch: true } : {}),
+      ...(!batch && state.foundingPreparation && !foundingHistoryReady(state) ? { atFounding: true } : {}),
       loreUse: [] as import("../../../shared/contracts/lore.js").LoreUse[],
       sourceHash,
       stateHash: memoryHash(snapshot),

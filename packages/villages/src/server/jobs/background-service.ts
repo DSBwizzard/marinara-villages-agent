@@ -1753,10 +1753,10 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         !job.hasResult &&
         !job.partialResult &&
         !job.replacement &&
-        !running.has(job.id)
+        !running.has(record.id)
           ? job.steps.at(-1)
           : undefined;
-      const savedHistoryDigest =
+      let savedHistoryDigest =
         historyStep?.status === "completed" &&
         historyStep.key === "starting-ties-v2:" + job.revision &&
         historyStep.responseDiagnostics?.responseLength !== 0 &&
@@ -1765,6 +1765,20 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         !["empty_output", "output_limit", "invalid_json"].includes(job.failure?.cause ?? "")
           ? historyStep.responseRef?.digest
           : undefined;
+      if (savedHistoryDigest) {
+        // A readable envelope alone does not mean the saved citations are usable.
+        try {
+          const saved = await backgroundResponseStore(documents).decode(job);
+          const handler = handlers.get("starting-ties");
+          if (
+            !handler?.valid(await readForJob(saved), saved.input) ||
+            !handler.recoverSavedResult?.(saved.input, saved.steps, { citedNotesFrom: savedHistoryDigest })
+          )
+            savedHistoryDigest = undefined;
+        } catch {
+          savedHistoryDigest = undefined;
+        }
+      }
       summaries.push({
         id: record.id,
         instanceId: job.instanceId,
