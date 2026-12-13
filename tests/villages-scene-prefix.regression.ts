@@ -578,6 +578,8 @@ await runCase("scene-prefix/long-recall", async () => {
   const captures: string[] = [];
   let refusedTrade = false;
   let largestBatch = 0;
+  let distinctExchanges = 0;
+  let comparedCue = false;
   const host = await packagedSceneServer({
     rawCompletion: true,
     configure(world, now) {
@@ -589,12 +591,14 @@ await runCase("scene-prefix/long-recall", async () => {
       embed: async (texts) => {
         if (captures.length < 32) throw new Error("Cold index");
         largestBatch = Math.max(largestBatch, texts.length);
+        if (texts[0].startsWith("Which view"))
+          distinctExchanges = texts.slice(1).filter((t) => t.includes("\n\n")).length;
         return texts.map((text) => {
-          if (
-            text.startsWith("What was the forecast") ||
-            (text.includes("storm should ease") && !text.includes("try then"))
-          )
-            return [0, 1];
+          if (text.startsWith("What was the forecast")) return [0, 1];
+          if (text.includes("storm should ease") && !text.includes("try then")) {
+            comparedCue = true;
+            return [0.3, 0.95];
+          }
           if (text.startsWith("Which view") || text.includes("harbour at dawn")) return [1, 0];
           return [0, 0];
         });
@@ -643,11 +647,15 @@ await runCase("scene-prefix/long-recall", async () => {
     latest = await send(latest, "change", "Back to work.");
     // Only the reply carries the first fact. Only the player cue matches the second.
     latest = await send(latest, "answer", "Which view did you sketch?");
-    assert(captures[32].includes("I drew the harbour at dawn."));
+    assert.equal(distinctExchanges, 24);
+    assert(comparedCue);
+    assert(captures[32].includes('Player said\n"How did your day begin?"\n\nScene reply\nI drew the harbour at dawn.'));
+    assert(!captures[32].includes("We can try then."));
     latest = await send(latest, "cue", "What was the forecast?");
     assert(captures[33].includes("We can try then."));
     latest = await send(latest, "next", "More tea?");
     latest = await send(latest, "again", "Sugar?");
+    assert(!captures[35].includes("harbour at dawn") && !captures[35].includes("storm should ease"));
     // If even a trade fails, keep the original recent transcript.
     await send(latest, "refuse", "Harbour?");
     assert(refusedTrade);
