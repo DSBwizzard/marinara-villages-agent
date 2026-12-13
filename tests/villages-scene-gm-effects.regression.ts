@@ -216,7 +216,10 @@ await runCase("gm-effects/tagged-memory-and-wish", async () => {
     const prompt = messages.map(({ content }) => content).join("\n");
     const response = ++calls;
     if (response > 1) {
-      assert(!prompt.includes("[memories]:"));
+      assert.equal(prompt.split("[memories]:").length, 2);
+      assert(prompt.includes("lasting trust or attraction"));
+      assert(!prompt.includes('"memories":['));
+      assert(!prompt.includes('"owner":"neighbor"'));
       return {
         content: response === 2 ? "I’ll remember where you like to sit." : "That sounds pleasant.",
         finishReason: "stop",

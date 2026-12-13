@@ -670,7 +670,7 @@ export function createSceneWriting({
             : "";
         const reminder = reaction
           ? recall +
-            '\nOnly if these words materially change a listener’s feelings toward the player, append one private final line [memories]: {"owner":"listener ID","warmth":"warmer|cooler","romance":"grows|fades"}. Choose one direction per changed feeling. Omit unchanged fields and skip the line for ordinary banter.'
+            "\nNormally end with the prose. A mood, familiar affection or flirting alone earns no change. Only if these words materially change a listener’s lasting trust or attraction toward the player, append a private line starting [memories]: followed by one JSON object with owner (listener ID) and only the changed fields, warmth (warmer or cooler) or romance (grows or fades)."
           : recall;
         const fitted = fitSceneWritingMessages(
           model,

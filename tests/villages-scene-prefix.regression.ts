@@ -523,7 +523,12 @@ await runCase("scene-prefix/returning-resident", async () => {
       "Why did you leave last time, and when did you say you'd be back?",
     );
     assert(captures[3].includes("I'll come back tomorrow after I finish my shift."));
-    assert(!captures[3].includes("[memories]"));
+    const noRecalledNotes = (prompt: string) => {
+      assert.equal(prompt.split("[memories]").length, 2);
+      assert(!prompt.includes('"memories":['));
+      assert(!prompt.includes('"warmth":"warmer"'));
+    };
+    noRecalledNotes(captures[3]);
     assert.equal(captures.length, 4);
     for (let n = 1; n <= 4; n++) latest = await send(latest, "cup-" + n, "Tea sample number " + n + ".");
 
@@ -544,7 +549,7 @@ await runCase("scene-prefix/returning-resident", async () => {
     assert.equal(recovered.split("The sunny site sounds right for your pie stand.").length, 2);
     assert(recovered.includes("I am weighing sites for my pie stand."));
     assert(recovered.includes("2026-11-09"));
-    assert(!recovered.includes("[memories]"));
+    noRecalledNotes(recovered);
     assert(recovered.includes("I'll come back tomorrow after I finish my shift."));
     for (const recent of ["Tea sample number 3.", "Tea sample number 4.", "Another cup?"])
       assert(recovered.includes(recent) && recovered.indexOf(recent) < recovered.indexOf("sunny site"));
@@ -561,7 +566,7 @@ await runCase("scene-prefix/returning-resident", async () => {
     for (const request of captures.slice(-2)) {
       assert(request.includes("Mara, " + topic));
       assert.equal(request.split("The sunny site sounds right for your pie stand.").length, 2);
-      assert(!request.includes("[memories]"));
+      noRecalledNotes(request);
     }
     latest = await send(latest, "pressure-reset", "More tea?");
     offline = true;

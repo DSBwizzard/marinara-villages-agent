@@ -128,9 +128,9 @@ export function readScenePassage(
     }
     return { value: { segments } };
   }
-  // Ordinary prose has no commands. Quarantine a separate old private trailer in
-  // full, or a standalone final move directive. Never look for orders in dialogue.
-  const notes = /\n[ \t]*\[memories\][ \t]*:/iu.exec(raw);
+  // The opening marker starts a private section even when its closing punctuation
+  // is malformed. Only a complete header can authorize reading a reaction.
+  const notes = /\n[ \t]*\[memories\b(\][ \t]*:)?/iu.exec(raw);
   const prose = notes ? raw.slice(0, notes.index).trimEnd() : raw;
   const body = prose.replace(/\n[ \t]*\[move\b[^\r\n\[\]]*\][ \t]*$/iu, "").trimEnd();
   const captions =
@@ -192,7 +192,7 @@ export function readScenePassage(
       return true;
     }
   }
-  if (notes && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
+  if (notes?.[1] && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
     const content = raw.slice(notes.index + notes[0].length).trim();
     const result = reaction.safeParse(parseSceneObject(content));
     if (result.success && scope.actors.includes(result.data.owner) && (result.data.warmth || result.data.romance)) {

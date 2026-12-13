@@ -901,6 +901,17 @@ await runCase("scene-passage/trailer", async () => {
   const room = { kind: "room" as const, actors: ["mara"] };
   const words = "Mara nods. “You can ask. I haven’t decided.”";
   assert.equal(readScenePassage(words + "\n[move bad]", room).issue, "invalid_action_option");
+  const signal = '{"owner":"mara","warmth":"warmer"}';
+  for (const note of [
+    "[memories: " + signal + "]",
+    "[memories " + signal,
+    "[memories] " + signal,
+    "[memories]: " + signal + "\nprivate text",
+  ]) {
+    const parsed = readScenePassage(words + "\n\n" + note, room, undefined, true);
+    assert.equal(parsed.issue, "invalid_private_record");
+    assert.deepEqual(parsed.value, { segments: [{ kind: "narration", text: words }] });
+  }
   for (const raw of [
     "[move 2]",
     "[memories]: {}",
