@@ -904,6 +904,9 @@ await runCase("scene-passage/trailer", async () => {
   const signal = '{"owner":"mara","warmth":"warmer"}';
   for (const note of [
     "[memories: " + signal + "]",
+    "[ memories]: " + signal,
+    "[\tmemories]: " + signal + "\nprivate text",
+    "  [ memories ]: " + signal,
     "[memories " + signal,
     "[memories] " + signal,
     "[memories]: " + signal + "\nprivate text",

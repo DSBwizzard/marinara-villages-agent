@@ -128,9 +128,9 @@ export function readScenePassage(
     }
     return { value: { segments } };
   }
-  // The opening marker starts a private section even when its closing punctuation
-  // is malformed. Only a complete header can authorize reading a reaction.
-  const notes = /\n[ \t]*\[memories\b(\][ \t]*:)?/iu.exec(raw);
+  // Quarantine the entire private section even if the label is malformed.
+  // Only a complete header authorizes reading a reaction.
+  const notes = /\n[^\S\r\n]*\[[^\S\r\n]*memories\b/iu.exec(raw);
   const prose = notes ? raw.slice(0, notes.index).trimEnd() : raw;
   const body = prose.replace(/\n[ \t]*\[move\b[^\r\n\[\]]*\][ \t]*$/iu, "").trimEnd();
   const captions =
@@ -192,8 +192,10 @@ export function readScenePassage(
       return true;
     }
   }
-  if (notes?.[1] && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
-    const content = raw.slice(notes.index + notes[0].length).trim();
+  const trailer = notes ? raw.slice(notes.index) : "";
+  const header = /^\n[ \t]*\[memories\][ \t]*:/iu.exec(trailer);
+  if (header && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
+    const content = trailer.slice(header[0].length).trim();
     const result = reaction.safeParse(parseSceneObject(content));
     if (result.success && scope.actors.includes(result.data.owner) && (result.data.warmth || result.data.romance)) {
       const keep = personalMemories({ ...result.data, about: "player", source: [{ spoken: 1 }] }, undefined, []);
