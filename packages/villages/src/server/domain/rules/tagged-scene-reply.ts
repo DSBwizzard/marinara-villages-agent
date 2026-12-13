@@ -20,7 +20,7 @@ import {
   knownSceneKeepClass,
 } from "./narration-contract.js";
 import { nativeCommand } from "./narration-command-contract.js";
-import { INVITATION_OUTCOMES, sceneWriterParts, writerObjectText } from "./scene-writer-beats.js";
+import { INVITATION_OUTCOMES, sceneWriterParts, singleSpeakerWords, writerObjectText } from "./scene-writer-beats.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
 import { nestedSceneEnvelope, isSceneQualifier, sceneQualifier, sceneReplyLines } from "./scene-reply-lines.js";
 import { MODEL_JSON_MAX_CHARACTERS, modelJsonWithinBounds } from "./json-reply.js";
@@ -284,6 +284,14 @@ export function decodeTaggedSceneReply(
   offered?: true;
   issue?: SceneReplyIssue;
 } {
+  if (readset.plainWhisper) {
+    // A private exchange is one passage. Never elevate a gesture or a quote
+    // inside that passage into attributed speech or a command.
+    const action = readset.source.scene.contactGeneration?.sceneAction;
+    if (action?.kind !== "whisper" || /[\[\]{}<>`]/u.test(content.normalize("NFKC")))
+      return { value: null, issue: "structured_reply" };
+    return readScenePassage(content, { kind: "room", actors: [] });
+  }
   const focus = readset.focusedDecision;
   if (focus?.reply === "offer" && focus.kind !== "plan") {
     const [yes, no] = INVITATION_OUTCOMES[focus.kind];
@@ -294,6 +302,20 @@ export function decodeTaggedSceneReply(
       return { value: null, issue: "structured_reply" };
     const answer = readScenePassage(match[2], { kind: "room", actors: [focus.actorId] });
     return { ...answer, ...(answer.value && match[1] === yes && { offered: true as const }) };
+  }
+  if (focus?.kind === "plan" && focus.reply === "offer") {
+    const match = /^\[([^\[\]\r\n]+)\]\s+([\s\S]+)$/u.exec(content.trim());
+    if (
+      !match ||
+      !INVITATION_OUTCOMES.plan.some((tag) => tag === match[1]) ||
+      /[\[\]{}<>`]/u.test(match[2].normalize("NFKC"))
+    )
+      return { value: null, issue: "structured_reply" };
+    const first = match[2].split(/\r?\n/u, 1)[0].trim();
+    if (!singleSpeakerWords(first)) {
+      // Usable public prose, without a safe spoken appointment anchor.
+      return readScenePassage(match[2], { kind: "room", actors: [] });
+    }
   }
   if (readset.scenePassage) {
     const directory = sceneSpeakerDirectory(

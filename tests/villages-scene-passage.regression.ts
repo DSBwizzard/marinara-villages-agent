@@ -81,6 +81,7 @@ await runCase("scene-passage/reaction", async () => {
     const mixed = await packagedSceneServer({ rawCompletion: true });
     try {
       mixed.model.chatComplete = host.model.chatComplete;
+      await mixed.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
       const response = await mixed.app.inject({
         method: "POST",
         url: "/api/villages/rooms/turn",
