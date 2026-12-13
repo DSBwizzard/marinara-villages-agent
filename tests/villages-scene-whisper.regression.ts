@@ -116,10 +116,54 @@ try {
 
   const cold = await packagedSceneServer({ rawCompletion: true, records: structuredClone(host.records) });
   try {
+    // The player's private view is not a source for shared Room narration or
+    // another resident's invitation. A bystander can still see the nod.
+    let previous = host.scene().sceneRevision;
+    for (const invitation of [false, true]) {
+      const destination = room
+        .json()
+        .session.moveWithDestinations.find((row: { actorId: string }) => row.actorId === "leo")?.zoneIds[0];
+      if (invitation) assert(destination);
+      let seen = 0;
+      cold.model.chatComplete = async (messages) => {
+        seen++;
+        const prompt = messages.map(({ content }) => content).join("\n");
+        assert(!prompt.includes(secret));
+        assert(!prompt.includes(answer));
+        assert(!prompt.includes(silentSecret));
+        assert(prompt.includes(visible));
+        return {
+          content: invitation
+            ? "[stay here] I'll wait here."
+            : JSON.stringify({ scene: [{ kind: "visible", text: "The bench stays put." }] }),
+          finishReason: "stop",
+        };
+      };
+      const response = await cold.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: "browser",
+          expectedSceneRevision: previous,
+          mode: "chat",
+          submissionId: invitation ? "invite" : "room-change",
+          ...(invitation
+            ? { targetId: "leo", moveWithZoneId: destination, message: "Walk with me?" }
+            : {
+                targetId: "",
+                message: "I try to move the bench.",
+                sceneAction: { kind: "room", operation: "change" },
+              }),
+        },
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(seen, 1);
+      previous = response.json().session.sceneRevision;
+    }
     const end = await cold.app.inject({
       method: "POST",
       url: "/api/villages/rooms/end",
-      payload: { sessionId: "browser", expectedSceneRevision: host.scene().sceneRevision },
+      payload: { sessionId: "browser", expectedSceneRevision: previous },
     });
     assert.equal(end.statusCode, 200, end.body);
     const visit = await cold.app.inject({

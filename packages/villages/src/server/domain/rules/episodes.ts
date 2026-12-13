@@ -518,7 +518,26 @@ export function selectEpisodeHistory(
       generationProtection,
     );
     if (!view) return [];
+    let priorWhisper = false;
     if (sceneSpeakers) {
+      // Only a private follow-up uses the recipient's view of a whisper. The
+      // player's own copy of an answer must not reach another portrait or a Room.
+      const listener =
+        present?.whisperPlayer &&
+        holders.length === 1 &&
+        episode.actors.some((actor) => actor.id === "player" && actor.incarnation === present.whisperPlayer)
+          ? holders[0].id
+          : undefined;
+      view.segments = view.segments.filter((row) => {
+        const line = episode.segments.find((item) => item.id === row.id);
+        if (row.kind !== "whisper" && line?.delivery !== "whisper") return true;
+        return (
+          !!listener &&
+          row.speakerId === listener &&
+          line?.targetId === "player" &&
+          row.perceivedBy[listener] === "words"
+        );
+      });
       const heard = new Set(
         view.groundedInput
           .filter((row) => row.channel === "words" && row.for !== "player" && sceneSpeakers.has(row.for))
@@ -527,8 +546,18 @@ export function selectEpisodeHistory(
       const unheard = new Set<string>();
       for (const source of episode.grounding) {
         if (source.unitId !== "input" || source.kind !== "speech") continue;
-        if (heard.has(source.id)) heardPlayerSpeech.add(continuitySourceUnit(source));
-        else unheard.add(source.id);
+        // The player is a witness to ordinary speech. A whispered input has
+        // just the addressed listener, even when they answer with a silent nod.
+        const privateInput =
+          source.actorId === "player" && source.perceptions.length === 1 && source.perceptions[0].actorId !== "player";
+        if (privateInput && listener !== source.perceptions[0].actorId) {
+          unheard.add(source.id);
+          continue;
+        }
+        if (heard.has(source.id)) {
+          heardPlayerSpeech.add(continuitySourceUnit(source));
+          if (privateInput) priorWhisper = true;
+        } else unheard.add(source.id);
       }
       view.groundedInput = view.groundedInput.filter((row) => !unheard.has(row.id));
       if (!view.segments.length && !view.groundedInput.length && !view.letters?.length) return [];
@@ -543,23 +572,6 @@ export function selectEpisodeHistory(
     ]
       .filter(Boolean)
       .join("\n");
-    // A private follow-up has one resident's protected view. Retain prior exchanges
-    // with this player even on a different visit. Never widen a group transcript.
-    const priorWhisper =
-      present?.whisperPlayer &&
-      holders.length === 1 &&
-      episode.actors.some((actor) => actor.id === "player" && actor.incarnation === present.whisperPlayer) &&
-      episode.grounding.some(
-        (source) =>
-          source.kind === "speech" &&
-          source.unitId === "input" &&
-          source.actorId === "player" &&
-          source.perceptions.length === 1 &&
-          source.perceptions[0].actorId === holders[0].id &&
-          view.groundedInput.some(
-            (row) => row.id === source.id && row.for === holders[0].id && row.channel === "words",
-          ),
-      );
     // Co-presence is only the first gate. sharedSceneExchange checks each word and action.
     const sharedVisit =
       priorWhisper ||
