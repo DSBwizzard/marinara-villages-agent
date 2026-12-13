@@ -1597,8 +1597,7 @@ export function createSceneWriting({
           ]),
           identity: blocksFor([profiles[cast.findIndex(({ characterId }) => characterId === focused.actorId)] ?? ""]),
           format: blocksFor([
-            `Start with [${INVITATION_OUTCOMES[focused.kind][0]}] only if the player still wants this and the resident accepts the exact terms now. Otherwise start with [${INVITATION_OUTCOMES[focused.kind][1]}], including withdrawals, conditions and counteroffers.`,
-            "Then give only the resident’s spoken reply in their own voice. Make the outcome clear. Keep the exact place and terms below. Omit narration, quotation marks and JSON.",
+            "The final Scene reply reminder gives the two choices for this invitation. Speak as the resident, even if earlier turns include narration.",
           ]),
           frame: blocksFor([
             JSON.stringify({
@@ -1760,9 +1759,15 @@ export function createSceneWriting({
         openingBlocks ?? focusedBlocks ?? conversationBlocks ?? whisperBlocks ?? blocks,
         submission ? JSON.stringify(submission) : writerInput,
         Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, spontaneousOpening ? 1024 : VENUE_REPLY_MAX_TOKENS),
-        openingBlocks || focusedBlocks || conversationBlocks || whisperBlocks
-          ? undefined
-          : replyReminder + proposalReminder,
+        focused
+          ? [
+              "## Scene reply reminder",
+              `Start with [${INVITATION_OUTCOMES[focused.kind][0]}] for a yes to the exact invitation. Use [${INVITATION_OUTCOMES[focused.kind][1]}] for anything else, including withdrawals, conditions and counteroffers.`,
+              "Then speak directly to the player in first person. Say your decision in your own words. Plain speech only, without quotes, emphasis marks, speaker labels, gestures or narration.",
+            ].join("\n")
+          : openingBlocks || conversationBlocks || whisperBlocks
+            ? undefined
+            : replyReminder + proposalReminder,
         (kept) => {
           const ids = new Set(kept.flatMap(({ evidenceId }) => (evidenceId ? [evidenceId] : [])));
           return sceneKnowledgeFits(context.parts.filter(({ block }) => ids.has(block.evidenceId!)));

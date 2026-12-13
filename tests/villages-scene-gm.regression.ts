@@ -72,8 +72,8 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
     host.model.chatComplete = async (messages: any[]) => {
       calls++;
       const header = messages.findIndex(({ content }) => content === "## Current player submission");
-      if (!invited) assert(header > 0);
-      const last = invited ? messages.at(-1).content : messages[header + 1].content;
+      assert(header > 0);
+      const last = messages[header + 1].content;
       const submission = invited ? last : last.slice(last.indexOf("\n") + 1);
       if (calls === 1 && !invited) {
         assert.equal(submission, "“Tea?”");
@@ -82,6 +82,9 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
         assert.deepEqual(JSON.parse(submission), [{ kind: "speech", text: message, source: { spoken: 1 } }]);
         const prompt = messages.map((row) => row.content).join("\n");
         assert.match(prompt, /asks the resident for one visit/);
+        assert.equal(header, messages.length - 3);
+        assert.match(messages.at(-1).content, /\[grant access\].*\[keep closed\].*withdrawals/u);
+        assert.match(messages.at(-1).content, /Plain speech only/u);
         assert.doesNotMatch(prompt, /Scoped native access authority|management handover/);
         return {
           content: "[grant access] Yes, you can use the workshop now.",

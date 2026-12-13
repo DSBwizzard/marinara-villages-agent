@@ -498,6 +498,9 @@ export function selectEpisodeHistory(
   );
   const generationProtection = protectedGenerationSources(continuity, collection);
   const roomProtections = new Map<string, Set<string>>();
+  const agreementSources = new Set(
+    continuity.records.flatMap((row) => row.offer?.events.flatMap((event) => event.sources.map(({ id }) => id)) ?? []),
+  );
   const heardPlayerSpeech = new Set<string>();
   const candidates = eligible.flatMap(({ episode, index }) => {
     const view = projectGmEpisode(
@@ -546,18 +549,16 @@ export function selectEpisodeHistory(
       const unheard = new Set<string>();
       for (const source of episode.grounding) {
         if (source.unitId !== "input" || source.kind !== "speech") continue;
-        // The player is a witness to ordinary speech. A whispered input has
-        // just the addressed listener, even when they answer with a silent nod.
-        const privateInput =
+        // Older agreements also name only the listener. Keep their explicit
+        // acts available to the witness without replaying private words.
+        const singleListener =
           source.actorId === "player" && source.perceptions.length === 1 && source.perceptions[0].actorId !== "player";
-        if (privateInput && listener !== source.perceptions[0].actorId) {
-          unheard.add(source.id);
-          continue;
-        }
-        if (heard.has(source.id)) {
+        const addressed = singleListener && listener === source.perceptions[0].actorId;
+        const witnessed = heard.has(source.id);
+        if (witnessed && (!singleListener || addressed || (source.act && agreementSources.has(source.id))))
           heardPlayerSpeech.add(continuitySourceUnit(source));
-          if (privateInput) priorWhisper = true;
-        } else unheard.add(source.id);
+        if (!witnessed || (singleListener && !addressed)) unheard.add(source.id);
+        if (witnessed && addressed && !source.act) priorWhisper = true;
       }
       view.groundedInput = view.groundedInput.filter((row) => !unheard.has(row.id));
       if (!view.segments.length && !view.groundedInput.length && !view.letters?.length) return [];
