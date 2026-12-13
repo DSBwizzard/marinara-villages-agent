@@ -189,6 +189,18 @@ const directory = [
   { id: "places", title: "Locations", icon: "places", children: [] },
 ];
 export async function repairBrowserFixture(browser, width = 1440, height = 900, options = {}) {
+  const locations = options.directory ?? structuredClone(directory);
+  if (options.zoneDetails) {
+    const zone = locations[0].children[0].children.find((item) => item.icon === "zone");
+    zone.children.push(
+      ...options.zoneDetails.map((record) => ({
+        id: record.id,
+        title: record.title,
+        summary: record.fields[0]?.value,
+        icon: "details",
+      })),
+    );
+  }
   const page = await browser.newPage({
     viewport: { width, height },
     isMobile: options.mobile,
@@ -382,7 +394,8 @@ export async function repairBrowserFixture(browser, width = 1440, height = 900, 
         source: [],
       };
     }
-    const native = options.records?.find((record) => record.id === id);
+    const native =
+      options.zoneDetails?.find((record) => record.id === id) ?? options.records?.find((record) => record.id === id);
     if (native) return structuredClone(native);
     const found = [
       world,
@@ -451,7 +464,7 @@ export async function repairBrowserFixture(browser, width = 1440, height = 900, 
     calls.push({ path, url: url.toString(), body });
     if (path.endsWith("/records")) {
       if (url.searchParams.get("topic") === "places")
-        return answer(route, "places", { records: [], total: 0, directory: options.directory ?? directory });
+        return answer(route, "places", { records: [], total: 0, directory: locations });
       const section = url.searchParams.get("section"),
         topic = url.searchParams.get("topic");
       let records =

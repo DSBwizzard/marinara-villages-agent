@@ -418,6 +418,7 @@ export function RepairPage({
         ["artwork", "Artwork", "artwork"],
       ];
   const placeNotebook = !!targetPlace && c.view !== "review";
+  const zoneDetailsPage = !!zone && placeSection === "details";
   const mainPlaceRecord = targetPlace?.children?.find((item) =>
     item.id.startsWith(zone ? '["zone-details",' : location?.icon === "venue" ? '["venue",' : '["place",'),
   );
@@ -749,6 +750,63 @@ export function RepairPage({
     .flatMap((node) =>
       ["conditions", "residents", "workers"].includes(placeSection) ? (node.children ?? [node]) : [node],
     );
+  const zoneDetailItems = zoneDetailsPage ? placeItems.filter((item) => item.id.startsWith('["room",')) : [];
+  const addZoneDetail = zoneDetailsPage ? placeItems.find((item) => item.id.startsWith('["new-room",')) : undefined;
+  const zoneEditorTitle =
+    !zoneDetailsPage || currentStep !== 0 || !selected
+      ? undefined
+      : selected.id === addZoneDetail?.id
+        ? "Add Zone detail"
+        : selected.id.startsWith('["room",')
+          ? "Edit Zone detail"
+          : undefined;
+  const zoneDetailList =
+    zoneDetailsPage && placeItems.some((item) => item.id !== mainPlaceRecord?.id) ? (
+      <section className="repair-card repair-zone-list" aria-label="Zone details">
+        <header className="repair-card-title">
+          <h2>Zone details</h2>
+          {addZoneDetail ? (
+            <button type="button" disabled={c.busy} onClick={() => void c.open(addZoneDetail.id)}>
+              Add detail
+            </button>
+          ) : null}
+        </header>
+        {zoneDetailItems.length ? (
+          <ul>
+            {zoneDetailItems.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  aria-pressed={selected?.id === item.id}
+                  disabled={c.busy}
+                  onClick={() => void c.open(item.id)}
+                >
+                  <span>{item.summary || item.title}</span>
+                  <span aria-hidden="true">›</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <small>No saved details.</small>
+        )}
+        <div className="repair-zone-settings">
+          {placeItems
+            .filter((item) => !zoneDetailItems.includes(item) && item.id !== addZoneDetail?.id)
+            .map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                disabled={c.busy}
+                aria-pressed={selected?.id === item.id}
+                onClick={() => void c.open(item.id)}
+              >
+                {item.id === mainPlaceRecord?.id ? "Zone settings" : item.title}
+              </button>
+            ))}
+        </div>
+      </section>
+    ) : null;
   const showingEvidence = fieldGroups[currentStep]?.[0]?.key === "__evidence";
   const editorTitle = selected?.agendaDay
     ? "Edit activity"
@@ -1455,7 +1513,12 @@ export function RepairPage({
                 <Pages page={accountPage} size={peopleSize} total={selected.people.length} onPage={setAccountPage} />
               </section>
             ) : editing ? (
-              <div className="repair-editor" data-collection={collectionBesideEditor || undefined}>
+              <div
+                className="repair-editor"
+                data-collection={collectionBesideEditor || undefined}
+                data-zone-details={zoneDetailList ? true : undefined}
+              >
+                {zoneDetailList}
                 {c.person && c.section === "home" ? (
                   <label className="repair-mobile-record">
                     <span className="repair-sr">Home and work section</span>
@@ -1545,14 +1608,17 @@ export function RepairPage({
                         {mainWorldSetting
                           ? "Village setting"
                           : mainPlaceDetails
-                            ? "Details"
-                            : isRelationship
-                              ? selected.title
-                              : isMemory
-                                ? editorTitle
-                                : fieldGroups[currentStep]
-                                  ? stepTitle(fieldGroups[currentStep]!)
-                                  : editorTitle}
+                            ? zoneDetailsPage
+                              ? "Zone settings"
+                              : "Details"
+                            : (zoneEditorTitle ??
+                              (isRelationship
+                                ? selected.title
+                                : isMemory
+                                  ? editorTitle
+                                  : fieldGroups[currentStep]
+                                    ? stepTitle(fieldGroups[currentStep]!)
+                                    : editorTitle))}
                       </h2>
                       {(arrangementSteps.length || groupCount) > 1 ? (
                         <small>
@@ -1562,6 +1628,7 @@ export function RepairPage({
                       ) : null}
                       {!(c.person && c.section === "home") &&
                       !mainPlaceDetails &&
+                      !zoneDetailsPage &&
                       !relationshipSection &&
                       !mainWorldSetting &&
                       !(inWorld && c.section === "weather") ? (
@@ -1587,7 +1654,7 @@ export function RepairPage({
                       ) : null}
                     </header>
                   ) : null}
-                  {placeNotebook && placeSection === "details" && placeItems.length > 1 ? (
+                  {placeNotebook && !zoneDetailsPage && placeSection === "details" && placeItems.length > 1 ? (
                     <label className="repair-field">
                       Edit
                       <select
@@ -1598,13 +1665,7 @@ export function RepairPage({
                       >
                         {placeItems.map((item) => (
                           <option key={item.id} value={item.id}>
-                            {item.id === mainPlaceRecord?.id
-                              ? zone
-                                ? "Zone settings"
-                                : "Details"
-                              : item.id.startsWith('["room",')
-                                ? "Room detail: " + short(item.summary || item.title)
-                                : item.title}
+                            {item.id === mainPlaceRecord?.id ? "Details" : item.title}
                           </option>
                         ))}
                       </select>
@@ -1758,6 +1819,8 @@ export function RepairPage({
                   ) : null}
                 </section>
               </div>
+            ) : zoneDetailList ? (
+              zoneDetailList
             ) : c.topic === "places" && targetPlace ? (
               <section className="repair-directory">
                 <h2>{placeSections.find(([id]) => id === placeSection)?.[1] ?? "Details"}</h2>
