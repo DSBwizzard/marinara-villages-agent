@@ -82,6 +82,8 @@ assert.equal(
 const oldOff = structuredClone(resumed);
 oldOff.backgroundPace = "off";
 delete oldOff.returnCatchup!.batch!.dailyReviewLimit;
+oldOff.returnCatchup!.batch!.opportunityLimit = 2;
+for (const row of oldOff.eventAttempts!.attempts.slice(0, 4)) delete row.batchId;
 assert(
   eventAttemptAvailable(oldOff, "2026-10-29", later, "six"),
   "An admitted legacy batch keeps its remaining captured allowance.",
