@@ -444,7 +444,10 @@ await runCase("scene-passage/offer", async () => {
         assert(messages[frame].content.includes('"zone":"Common"'));
         assert(!messages[frame].content.includes("workshop"));
         assert(messages[0].content.includes("Only the player's own words can commit them"));
-        assert(messages.at(-1)!.content.includes("original speaker and terms"));
+        const reminder = messages.at(-1)!.content;
+        assert(reminder.includes("who did or said what to whom"));
+        assert(reminder.includes("original terms"));
+        assert(reminder.includes("Knowing a fact does not make someone a witness"));
         assert(!boundary.includes("wait for the player to act"));
         return { content: "Mara slides the pin home. “Perfect. What do you take in yours?”", finishReason: "stop" };
       };
