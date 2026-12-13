@@ -58,7 +58,11 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
   )
     return null;
   let planningDecisions = 0;
-  let focusedDecisions = 0;
+  const focused = readset.focusedDecision;
+  // Each invitation captures one resident and one set of terms. Repeated identical
+  // choices express the same answer. Anchor it once on the last deciding line.
+  const decisionLine = focused ? value.scene.findLastIndex((row) => object(row) && row.choice != null) : -1;
+  let answer: "agree" | "no agreement" | undefined;
   let scopedSelections = 0;
   let roomResults = 0;
   let repairClearances = 0;
@@ -197,11 +201,12 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
         introducedCharacter = identity;
       }
     }
-    const focused = readset.focusedDecision;
     if (focused) {
+      const narration =
+        kind === "visible" && selection === undefined && who === undefined && !Object.keys(details).length;
       if (
-        (kind !== "speech" && (focused.kind !== "move" || kind !== "visible")) ||
-        who !== focused.actorId ||
+        (!narration &&
+          ((kind !== "speech" && (focused.kind !== "move" || kind !== "visible")) || who !== focused.actorId)) ||
         terms !== undefined ||
         evidence !== undefined ||
         Object.keys(details).some((key) => !["to", "whisper"].includes(key)) ||
@@ -209,17 +214,20 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
       )
         return null;
       if (selection !== undefined) {
-        if (++focusedDecisions !== 1 || (selection !== "agree" && selection !== "no agreement")) return null;
+        if ((selection !== "agree" && selection !== "no agreement") || (answer && answer !== selection)) return null;
+        answer = selection;
         selection =
-          focused.kind === "plan"
-            ? selection === "agree"
-              ? "appointment"
-              : "decline plan"
-            : selection === "agree"
-              ? readset.source.scene.contactGeneration?.accessRequest?.duration === "standing"
-                ? "access.decide"
-                : 1
-              : undefined;
+          index !== decisionLine
+            ? undefined
+            : focused.kind === "plan"
+              ? selection === "agree"
+                ? "appointment"
+                : "decline plan"
+              : selection === "agree"
+                ? readset.source.scene.contactGeneration?.accessRequest?.duration === "standing"
+                  ? "access.decide"
+                  : 1
+                : undefined;
       }
     }
     const part = {
@@ -385,6 +393,6 @@ export function flatSceneBeats(value: Fields, readset: NarrationReadset): Fields
   )
     return null;
   if (readset.scopedSceneActions && action?.kind === "offer" && action.token && scopedSelections !== 1) return null;
-  if (readset.focusedDecision ? focusedDecisions !== 1 : readset.proposedTime && !planningDecisions) return null;
+  if (focused ? !answer : readset.proposedTime && !planningDecisions) return null;
   return result;
 }

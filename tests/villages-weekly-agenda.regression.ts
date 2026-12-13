@@ -1103,7 +1103,10 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       const prompt = messages.map((row) => row.content).join("\n");
       if (calls === 3) {
         assert(prompt.includes("The player proposes this appointment"));
-        return { content: maraReply({ words: offer, choice: "agree" }), finishReason: "stop" };
+        return {
+          content: maraReply({ words: "Yes.", choice: "agree" }, { words: offer, choice: "agree" }),
+          finishReason: "stop",
+        };
       }
       if (calls > 3) {
         return {

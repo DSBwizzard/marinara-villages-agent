@@ -1837,7 +1837,18 @@ await runCase("scene-travel/final-crossing-recovery", async () => {
 });
 
 await runCase("scene-travel/move-with", async () => {
-  for (const caseId of ["accept", "gesture", "decline", "omitted", "hallway", "dismiss", "stale"] as const) {
+  for (const caseId of [
+    "accept",
+    "gesture",
+    "decline",
+    "omitted",
+    "hallway",
+    "dismiss",
+    "stale",
+    "conflict",
+    "wrong",
+    "anonymous",
+  ] as const) {
     const host = await packagedSceneServer({
       rawCompletion: true,
       configure(world) {
@@ -1867,7 +1878,7 @@ await runCase("scene-travel/move-with", async () => {
       return reply.json().session;
     };
     const accepted = caseId === "accept" || caseId === "gesture";
-    const invite = ["accept", "gesture", "decline", "omitted", "stale"].includes(caseId);
+    const invite = caseId !== "hallway" && caseId !== "dismiss";
     const question =
       caseId === "hallway"
         ? '"Clareece, please step into the hallway."'
@@ -1879,6 +1890,9 @@ await runCase("scene-travel/move-with", async () => {
       gesture: "Yes. Lead on and I will follow.",
       decline: "I think I'll stay by the fire a while.",
       omitted: "I'd like that. It is stuffy in here.",
+      conflict: "I won't come.",
+      wrong: "Stay here.",
+      anonymous: "I'd love to.",
       hallway: "Of course. Call if you need me.",
       dismiss: "Fine. You can finish this conversation by yourself.",
       stale: "",
@@ -1890,8 +1904,20 @@ await runCase("scene-travel/move-with", async () => {
       assert(prompt.includes(question.replaceAll('"', "")));
       assert.doesNotMatch(prompt, /Company choices|follow locally|stop following/u);
       assert.equal(prompt.includes("Move With invitation [character, destination]"), invite);
-      const scene = [{ kind: "speech", who: "mara", text: answer }];
+      const scene: { kind: string; who?: string; text: string; choice?: string }[] = [
+        { kind: "speech", who: "mara", text: answer },
+      ];
       if (invite && caseId !== "omitted") Object.assign(scene[0], { choice: accepted ? "agree" : "no agreement" });
+      if (caseId === "accept")
+        scene.unshift(
+          { kind: "visible", text: "The light flickers." },
+          { kind: "speech", who: "mara", text: "Yes.", choice: "agree" },
+        );
+      if (caseId === "decline")
+        scene.unshift({ kind: "visible", who: "mara", text: "She shakes her head.", choice: "no agreement" });
+      if (caseId === "conflict") scene.unshift({ kind: "speech", who: "mara", text: "Maybe.", choice: "agree" });
+      if (caseId === "wrong") scene.unshift({ kind: "speech", who: "other", text: "No.", choice: "no agreement" });
+      if (caseId === "anonymous") scene.splice(0, 1, { kind: "visible", text: answer, choice: "agree" });
       if (caseId === "gesture") scene.unshift({ kind: "gesture", who: "mara", text: "She smooths her cuffs." });
       if (!invite) {
         assert.doesNotMatch(prompt, /Resident routes|Crossing choices/);
@@ -1918,7 +1944,7 @@ await runCase("scene-travel/move-with", async () => {
         assert.equal(calls, 0);
         continue;
       }
-      if (caseId === "omitted") {
+      if (["omitted", "conflict", "wrong", "anonymous"].includes(caseId)) {
         assert.equal(response.statusCode, 502, response.body);
         assert.match(response.body, /Move wasn’t confirmed/);
         assert.equal(host.scene().zoneId, "common");
@@ -1946,6 +1972,7 @@ await runCase("scene-travel/move-with", async () => {
         published.lines.some(({ content }) => content === answer),
         response.body,
       );
+      if (caseId === "accept") assert(published.lines.some(({ content }) => content === "The light flickers."));
       if (accepted) assert(published.lines.some(({ content }) => content === "You arrive at Hallway with Clareece."));
       const repository = createVillageRepository(() => host.documents as never);
       const { episodes } = await repository.readAuthority({ memories: true });
@@ -2071,7 +2098,8 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
         text: variant === "decline" ? "I’d rather keep that private." : yes,
         ...(variant !== "omitted" && { choice: variant === "decline" ? "no agreement" : "agree" }),
       };
-      return { content: JSON.stringify({ scene: [row] }), finishReason: "stop" };
+      const scene = variant === "standing" ? [{ ...row, text: "Yes." }, row] : [row];
+      return { content: JSON.stringify({ scene }), finishReason: "stop" };
     };
     const active = async () =>
       (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
