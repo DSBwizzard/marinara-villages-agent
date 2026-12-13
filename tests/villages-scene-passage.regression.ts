@@ -64,14 +64,19 @@ await runCase("scene-passage/reaction", async () => {
   };
   try {
     const trailer = '\n[memories]: {"owner":"mara","warmth":"warmer","romance":"grows"}';
-    const line = "Mara laughs. “Keep that up and I might believe you.”";
+    const line = "Mara reaches for my hand. “I knew I could trust you. I love you too.”";
     let calls = 0;
     host.model.chatComplete = async (m) => {
       calls++;
-      assert(m.some((r) => r.content.includes("materially change")));
+      const reminder = m.at(-1)!.content;
+      assert.match(
+        reminder,
+        /Judge lasting trust and attraction separately.*apologizing alone earns neither trust nor romance.*materially change/u,
+      );
+      assert(!m.at(-1)!.cacheBreakpoint);
       return { content: line + trailer, finishReason: "stop" };
     };
-    const session = await send(host, "changed", "I love how you light up when you talk about the mill.");
+    const session = await send(host, "changed", "I kept your confidence when they pressed me. I love you, Mara.");
     assert(!JSON.stringify(session).includes("[memories]"));
     const { e, view } = episode(host, "changed");
     assert.equal(e.segments[0].content, line);
@@ -79,7 +84,7 @@ await runCase("scene-passage/reaction", async () => {
     assert.deepEqual(await scores(host), [3, 1]);
     const cold = await packagedSceneServer({ rawCompletion: true, records: structuredClone(host.records) });
     try {
-      await send(cold, "changed", "I love how you light up when you talk about the mill.");
+      await send(cold, "changed", "I kept your confidence when they pressed me. I love you, Mara.");
       assert.deepEqual(await scores(cold), [3, 1]);
       cold.model.chatComplete = async (m) => {
         calls++;
@@ -689,6 +694,8 @@ await runCase("scene-passage/cup", async () => {
       assert(messages.at(-1)!.content.includes("visible attempt and its result together"));
       assert(messages.at(-1)!.content.includes("It can fail"));
       assert(messages.at(-1)!.content.includes("hidden coin"));
+      assert(messages.some((m) => m.content.includes("Stop before any exit")));
+      assert(!messages.some((m) => m.content.includes("[memories]")));
       return { content: "[action]: " + failed, finishReason: "stop" };
     };
     await send(h, "failed-cup", "I try to slide the cup to Mara without revealing the hidden coin.", "do");
@@ -701,6 +708,7 @@ await runCase("scene-passage/cup", async () => {
       calls++;
       const cause = messages.findIndex(({ role, content }) => role === "assistant" && content === failed);
       assert(cause > 1 && messages[cause].cacheBreakpoint);
+      assert(messages.slice(cause + 1).some((m) => m.content.includes("last visible action")));
       assert(!messages.some((m) => m.content.includes("hidden coin")));
       assert(messages.at(-2)!.content.includes("Was it my push"));
       assert(messages.at(-1)!.content.includes("Knowing a fact does not make someone a witness"));

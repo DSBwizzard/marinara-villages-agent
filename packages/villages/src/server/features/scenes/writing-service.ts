@@ -627,7 +627,7 @@ export function createSceneWriting({
             ...(!remote && !solo
               ? [
                   {
-                    text: "The game fixes the location below. Everyone stays in this room through the last line, even after an invitation.",
+                    text: "The game fixes the location below. Everyone stays in this room through the last line. Stop before any exit, even a brief errand. Track who has each object by the last visible action. An offer or acceptance alone never transfers it.",
                   },
                 ]
               : []),
@@ -670,7 +670,7 @@ export function createSceneWriting({
             : "";
         const reminder = reaction
           ? recall +
-            "\nNormally end with the prose. A mood, familiar affection or flirting alone earns no change. Only if these words materially change a listener’s lasting trust or attraction toward the player, append a private line starting [memories]: followed by one JSON object with owner (listener ID) and only the changed fields, warmth (warmer or cooler) or romance (grows or fades)."
+            "\nNormally end with prose. Judge lasting trust and attraction separately. Betrayal can cost trust. Admitting harm or apologizing alone earns neither trust nor romance. Flirting alone changes neither. Only if these words materially change a listener’s lasting trust or attraction toward the player, append a private line [memories]: followed by one JSON object with owner (listener ID) and only changed fields, warmth (warmer or cooler) or romance (grows or fades)."
           : recall;
         const fitted = fitSceneWritingMessages(
           model,
