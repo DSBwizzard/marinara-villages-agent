@@ -1118,7 +1118,7 @@ export function createSceneWriting({
                 }) +
                 ".\n" +
                 (changedRoom ? 'If that entry ends, keep replace and add "remove":true. ' : "") +
-                "Describe the result once. You may continue with visible reactions and speech in the same array."
+                'Write the result once. Optional reactions in that array use {"kind":"speech","who":"<speaker ID>","text":"<words>"} or {"kind":"visible","text":"<gesture>"}.'
               : SCENE_WRITER_FORMAT,
           ordinary && !proseOrdinary && !roomChange
             ? "The attached part supplies its evidence. Speech records what was said. Visible results record what happened. Use the local time and light. Leave unobserved time unfilled."
@@ -1635,12 +1635,23 @@ export function createSceneWriting({
                 ]),
         });
       const sharedTerms = windows.length ? { free: true } : slots.length ? { slot: 1 } : undefined;
+      const answerFormat = (terms?: typeof sharedTerms) =>
+        JSON.stringify({
+          scene: [
+            {
+              kind: "speech",
+              who: conversationalAction?.actorId,
+              ...(terms && { choice: "agenda", terms }),
+              text: "<answer>",
+            },
+          ],
+        });
       const conversationBlocks =
         conversationalAction &&
         buildVenueSceneBlocks({
           direction: blocksFor([
             availability
-              ? "Return one JSON object. Decide which true schedule information to share before writing the answer. Use the exact fields in the selected format."
+              ? "Return one JSON object. Answer the player’s actual words first. The selected date is private context. Decide whether to share any of it. Respect requests for less detail."
               : "",
             "GM of Villages. Answer as the selected resident in their own voice using their knowledge. Keep their decision consistent with their words.",
             venueWritingDirection(village.narrationStyle, player.name, "compact"),
@@ -1660,21 +1671,14 @@ export function createSceneWriting({
           ),
           format: blocksFor([
             sharedTerms
+              ? "For no disclosure, a vague or partial answer, or a simple yes or no, use " + answerFormat() + "."
+              : "",
+            sharedTerms
               ? "If sharing " +
                 (windows.length ? "the entire listed free interval" : "the listed activity") +
                 ", use this exact format once."
               : "",
-            "Scene format: " +
-              JSON.stringify({
-                scene: [
-                  {
-                    kind: "speech",
-                    who: conversationalAction.actorId,
-                    ...(sharedTerms && { choice: "agenda", terms: sharedTerms }),
-                    text: "<answer>",
-                  },
-                ],
-              }),
+            "Scene format: " + answerFormat(sharedTerms),
             windows.length && slots.length
               ? 'For a listed activity use "choice":"agenda","terms":{"slot":1} instead.'
               : "",

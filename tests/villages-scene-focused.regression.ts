@@ -50,6 +50,9 @@ await runCase("scene-focused/availability", async () =>
       const decision = JSON.parse(example.slice("Scene format: ".length)).scene[0];
       assert.equal(decision.choice, "agenda");
       assert.deepEqual(decision.terms, { free: true });
+      const partial = prompt.split("\n").find((line) => line.startsWith("For no disclosure"))!;
+      const privateAnswer = JSON.parse(partial.slice(partial.indexOf("{"), -1)).scene[0];
+      assert.deepEqual(privateAnswer, { kind: "speech", who: "mara", text: "<answer>" });
       assert(prompt.includes("withheld answers omit choice and terms"));
       return {
         content: JSON.stringify({
@@ -104,6 +107,7 @@ await runCase("scene-focused/room", async () =>
       assert(messages.some(({ content }) => content.includes("Resolve the attempted Room action")));
       const prompt = messages.map((row) => row.content).join("\n");
       assert(!prompt.includes("visible for action or surroundings"));
+      assert(prompt.includes('{"kind":"speech","who":"<speaker ID>","text":"<words>"}'));
       assert(!prompt.includes("one connection away"));
       assert(!prompt.includes("An adjacent resident can answer"));
       assert(!prompt.includes("Use replace with the fitted Room ID"));
