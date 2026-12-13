@@ -155,7 +155,7 @@ export function readScenePassage(
     actors?: string[];
     id?: string;
   }[] = [];
-  for (const paragraph of paragraphs) {
+  for (const [index, paragraph] of paragraphs.entries()) {
     const impression = paragraph.startsWith("[impression]:");
     const action = /^\[[ \t]*action(?:[ \t]+([^\]\s]+))?[ \t]*\]:/u.exec(paragraph);
     const actor = action?.[1];
@@ -163,7 +163,17 @@ export function readScenePassage(
       actor && scope.contributions && (actor === "player" ? scope.contributions.attempt : scope.actors.includes(actor))
         ? actor
         : undefined;
-    let remaining = paragraph.slice(action?.[0].length ?? (impression ? "[impression]:".length : 0)).trim();
+    // The writer sometimes echoes a paragraph number or the Do field as a heading.
+    // A layout heading cannot establish a performer, speech, or a private reaction.
+    const heading =
+      scope.kind === "room" && scope.contributions && !scope.privateGuidance
+        ? ["[" + (index + 1) + "] ", ...(scope.contributions.attempt ? ["[player]: "] : [])].find((label) =>
+            paragraph.startsWith(label),
+          )
+        : undefined;
+    let remaining = paragraph
+      .slice(action?.[0].length ?? heading?.length ?? (impression ? "[impression]:".length : 0))
+      .trim();
     if (/\[\s*(?:whisper|private|impression|memories|move)\b/iu.test(remaining.normalize("NFKC"))) return invalid;
     if (/^\s*(?:\{|\[|\x60\x60\x60|<\/?(?:think|analysis)>)/imu.test(remaining)) return invalid;
     if (!remaining) return invalid;
