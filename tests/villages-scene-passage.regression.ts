@@ -978,6 +978,27 @@ await runCase("scene-passage/voice", async () => {
   const voice = { kind: "voice" as const, actors: ["aqua"] };
   const answer = "Wait until 4:30. Then try again.";
   const read = (raw: string) => readScenePassage(raw, voice).value;
+  const room = { kind: "room" as const, actors: ["mara"], contributions: { attempt: true, words: 0 } };
+  const echo = readScenePassage(
+    '[1] Mara looks up.\n\n[player]: The roll rests on a napkin.\n[memories]: [{"owner":"mara","seen":2,"warmth":"warmer"}]',
+    room,
+    undefined,
+    true,
+  );
+  assert.deepEqual(echo.value, {
+    segments: [
+      { kind: "narration", text: "Mara looks up." },
+      { kind: "narration", text: "The roll rests on a napkin." },
+    ],
+  });
+  for (const text of [
+    "[1] [whisper]: keep it quiet",
+    "[player]: [grant access] Yes.",
+    "[1] [memories]: {}",
+    "[2] [private] hold",
+    '[1] {"scene":[]}',
+  ])
+    assert.equal(readScenePassage(text, room, undefined, true).value, null, text);
   for (const raw of [answer, "“" + answer + "”", JSON.stringify(answer), JSON.stringify({ words: answer })]) {
     assert.deepEqual(read(raw), {
       segments: [{ kind: "dialogue", speakerId: "aqua", targetId: "player", text: answer }],

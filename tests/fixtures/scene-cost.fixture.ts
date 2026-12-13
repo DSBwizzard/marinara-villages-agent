@@ -343,7 +343,7 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
         // Structured evidence belongs to a Room attempt. Keep these separate from ordinary Say/Do costs.
         room = ["physical", "combined", "disclosure", "relationship", "wish-progress", "wish-fulfilled"].includes(id),
         message = access
-          ? "May I go into the workshop?"
+          ? "Request entry during visitor hours — The Mill / Workshop (this visit)"
           : id === "greeting"
             ? ""
             : id === "mixed-input"
