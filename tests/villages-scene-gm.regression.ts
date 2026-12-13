@@ -74,15 +74,12 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       const header = messages.findIndex(({ content }) => content === "## Current player submission");
       if (!invited) assert(header > 0);
       const last = invited ? messages.at(-1).content : messages[header + 1].content;
-      const submission = JSON.parse(invited ? last : last.slice(last.indexOf("\n") + 1));
+      const submission = invited ? last : last.slice(last.indexOf("\n") + 1);
       if (calls === 1 && !invited) {
-        assert.deepEqual(
-          submission.map((part: object) => Object.keys(part)[0]),
-          ["private", "speech", "private"],
-        );
-        assert.deepEqual(submission[1], { speech: "“Tea?”" });
+        assert.equal(submission, "“Tea?”");
+        assert(messages.every((row) => !/silver key|🪑/.test(row.content)));
       } else if (calls === 1) {
-        assert.deepEqual(submission, [{ kind: "speech", text: message, source: { spoken: 1 } }]);
+        assert.deepEqual(JSON.parse(submission), [{ kind: "speech", text: message, source: { spoken: 1 } }]);
         const prompt = messages.map((row) => row.content).join("\n");
         assert.match(prompt, /asks the resident for one visit/);
         assert.doesNotMatch(prompt, /Scoped native access authority|management handover/);
@@ -99,7 +96,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
           }),
           finishReason: "stop",
         };
-      } else assert.deepEqual(submission, [{ private: "Why?" }]);
+      } else assert.deepEqual(JSON.parse(submission), [{ private: "Why?" }]);
       if (calls === 2)
         assert(
           messages.every((row) => !row.content.includes(message)),
