@@ -82,6 +82,7 @@ try {
   const episodes = saved.episodes.records.filter(({ submissionId }) => submissionId === payload.submissionId);
   assert.equal(episodes.length, 1);
   const [episode] = episodes;
+  assert.equal(episode.inputForReplyOnly, true);
   assert.deepEqual(episode.commandReceipts, []);
   assert.deepEqual(episode.segments.find((line) => line.content === answer)?.heardBy, ["mara", "player"]);
   assert.equal(episode.segments.find((line) => line.content === answer)?.delivery, "whisper");

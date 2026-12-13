@@ -498,9 +498,6 @@ export function selectEpisodeHistory(
   );
   const generationProtection = protectedGenerationSources(continuity, collection);
   const roomProtections = new Map<string, Set<string>>();
-  const agreementSources = new Set(
-    continuity.records.flatMap((row) => row.offer?.events.flatMap((event) => event.sources.map(({ id }) => id)) ?? []),
-  );
   const heardPlayerSpeech = new Set<string>();
   const candidates = eligible.flatMap(({ episode, index }) => {
     const view = projectGmEpisode(
@@ -549,16 +546,17 @@ export function selectEpisodeHistory(
       const unheard = new Set<string>();
       for (const source of episode.grounding) {
         if (source.unitId !== "input" || source.kind !== "speech") continue;
-        // Older agreements also name only the listener. Keep their explicit
-        // acts available to the witness without replaying private words.
-        const singleListener =
-          source.actorId === "player" && source.perceptions.length === 1 && source.perceptions[0].actorId !== "player";
-        const addressed = singleListener && listener === source.perceptions[0].actorId;
-        const witnessed = heard.has(source.id);
-        if (witnessed && (!singleListener || addressed || (source.act && agreementSources.has(source.id))))
+        // Portrait Whisper has used reply-only input since its introduction.
+        // Older speech spans and offers may also name a single witness.
+        const privateInput =
+          episode.inputForReplyOnly &&
+          source.actorId === "player" &&
+          source.perceptions.length === 1 &&
+          source.perceptions[0].actorId !== "player";
+        if (heard.has(source.id) && (!privateInput || listener === source.perceptions[0].actorId)) {
           heardPlayerSpeech.add(continuitySourceUnit(source));
-        if (!witnessed || (singleListener && !addressed)) unheard.add(source.id);
-        if (witnessed && addressed && !source.act) priorWhisper = true;
+          if (privateInput) priorWhisper = true;
+        } else unheard.add(source.id);
       }
       view.groundedInput = view.groundedInput.filter((row) => !unheard.has(row.id));
       if (!view.segments.length && !view.groundedInput.length && !view.letters?.length) return [];
