@@ -43,7 +43,7 @@ export function eventAttemptAvailable(state: VillageState, date: string, now: nu
       batch.budgetDate === date &&
       (batch.dailyReviewLimit ??
         (state.backgroundPace === "off"
-          ? batch.opportunityLimit
+          ? VILLAGE_ACTIVITY_POLICY.lively.reviews
           : planningAllowance(state.backgroundPace, state.seed, date))) >
         ledger.attempts.filter((row) => row.date === date).length &&
       batch.opportunityLimit > ledger.attempts.filter((row) => row.batchId === batchId).length

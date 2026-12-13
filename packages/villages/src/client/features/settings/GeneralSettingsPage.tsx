@@ -80,7 +80,7 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
                 ))}
               </select>
               <p id={`${ELEMENT_TAG}-pace-cost`} className={`${ELEMENT_TAG}-empty`}>
-                {snapshot.settings.backgroundPace === "off"
+                {!VILLAGE_ACTIVITY_POLICY[snapshot.settings.backgroundPace]?.reviews
                   ? "Off pauses new resident and world reviews. Schedules and admitted catch-up continue."
                   : `Up to ${VILLAGE_ACTIVITY_POLICY[snapshot.settings.backgroundPace].reviews} automatic reviews a day. Each can use one model call and one paid retry.`}{" "}
                 Weekly Agenda preparation can still use paid calls. Control pictures and spontaneous events separately.

@@ -48,7 +48,7 @@ export function createVillageSettings({
       if (batch?.status === "failed" && batch.dailyReviewLimit === undefined)
         batch.dailyReviewLimit = Math.max(
           batch.opportunityLimit,
-          VILLAGE_ACTIVITY_POLICY[state.backgroundPace].reviews,
+          VILLAGE_ACTIVITY_POLICY[state.backgroundPace === "off" ? "lively" : state.backgroundPace].reviews,
         );
       state.backgroundPace = pace;
     });
