@@ -843,7 +843,8 @@ await runCase("narration-writing/departed-speaker", async () => {
   const emptyCast = "No established speaker is present.";
   assert(f.messages().at(-1).content.includes(emptyCast));
   const emptyFormat = f.messages().find((row) => row.content.startsWith("## Response format\n")).content;
-  assert.match(emptyFormat, /Ordinary speech carries within a Zone and one connection away/u);
+  assert.match(emptyFormat, /Use the supplied listeners/u);
+  assert.doesNotMatch(emptyFormat, /one connection away/u);
   assert(emptyFormat.includes("Write plain paragraphs."));
   const scenery = writer(visible("The shutters rattle."));
   const { sceneReplyContract, ...oldCapture } = publication.readset;
@@ -996,7 +997,7 @@ await runCase("narration-writing/single-request", async () => {
   assert(!messages.some((message) => message.content.includes("[speaker-id]")));
   assert(messages[cut].content.includes("Name: “words”"));
   for (const rule of [
-    "Ordinary speech carries",
+    "Use the supplied listeners",
     "History records what people witnessed then",
     "Future plans stay conversational",
   ]) {

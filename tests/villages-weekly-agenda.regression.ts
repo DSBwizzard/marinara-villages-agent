@@ -1111,10 +1111,8 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
           finishReason: "stop",
         };
       }
-      const line = prompt
-        .split("\n")
-        .find((row) => row.includes("If a resident tells the player one of these exact facts"))!;
-      const packet = JSON.parse(line.slice(line.indexOf('{"activities"')));
+      const line = prompt.split("\n").find((row) => row.startsWith('{"activities"'))!;
+      const packet = JSON.parse(line);
       const slot = packet.activities.find((row: unknown[]) => row[2] === "Sort maps")?.[0];
       if (calls === 1) {
         assert(slot, line);

@@ -42,11 +42,15 @@ await runCase("scene-focused/availability", async () =>
       calls++;
       const prompt = messages.map(({ content }) => content).join("\n");
       if (calls === 1) {
-        assert(!prompt.includes('attach choice:"agenda"'));
+        assert(!prompt.includes('"choice":"agenda"'));
         return { content: "Mara smiles. “Ask me again after lunch.”", finishReason: "stop" };
       }
       assert(prompt.includes("availability inquiry for 2026-11-09"));
-      if (calls === 3) assert(prompt.includes("terms:{free:true}"));
+      const example = prompt.split("\n").find((line) => line.startsWith("Scene format: "))!;
+      const decision = JSON.parse(example.slice("Scene format: ".length)).scene[0];
+      assert.equal(decision.choice, "agenda");
+      assert.deepEqual(decision.terms, { free: true });
+      assert(prompt.includes("withheld answers omit choice and terms"));
       return {
         content: JSON.stringify({
           scene: [
@@ -54,7 +58,7 @@ await runCase("scene-focused/availability", async () =>
               kind: "speech",
               who: "mara",
               text: calls === 3 ? "I'm free from 10:01 through the rest of today." : "Ask me again after lunch.",
-              ...(calls === 3 ? { choice: "agenda", terms: { free: true } } : {}),
+              ...(calls === 3 ? { choice: decision.choice, terms: decision.terms } : {}),
             },
           ],
         }),
@@ -69,6 +73,8 @@ await runCase("scene-focused/availability", async () =>
       sceneAction: { kind: "availability", actorId: "mara", date: "2026-11-09" },
     });
     assert.equal(focused.statusCode, 200, focused.body);
+    const afterVague = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+    assert(!afterVague.continuity.versions.some(({ agenda }) => agenda?.kind === "told" && agenda.actorId === "mara"));
     assert.equal(calls, 2);
     const stale = await send(host, "date", {
       targetId: "mara",
@@ -96,6 +102,22 @@ await runCase("scene-focused/room", async () =>
     host.model.chatComplete = async (messages) => {
       calls++;
       assert(messages.some(({ content }) => content.includes("Resolve the attempted Room action")));
+      const prompt = messages.map((row) => row.content).join("\n");
+      assert(!prompt.includes("visible for action or surroundings"));
+      assert(!prompt.includes("one connection away"));
+      assert(!prompt.includes("An adjacent resident can answer"));
+      assert(!prompt.includes("Use replace with the fitted Room ID"));
+      if (calls >= 2) {
+        const example = prompt.split("\n").find((line) => line.startsWith("For any successful change"))!;
+        const scene = JSON.parse(example.slice(example.indexOf("{"), example.lastIndexOf("}") + 1)).scene;
+        assert.equal(!!scene[0].replace, calls === 4);
+        scene[0].text = [
+          "A narrow stool stands beneath the window.",
+          "A cup sits on the bench.",
+          "The stool is by the door.",
+        ][calls - 2];
+        return { content: JSON.stringify({ scene }), finishReason: "stop" };
+      }
       return {
         content: JSON.stringify({ scene: [{ kind: "visible", text: "The bench stays where it is." }] }),
         finishReason: "stop",
@@ -116,6 +138,38 @@ await runCase("scene-focused/room", async () =>
     });
     assert.equal(reply.statusCode, 200, reply.body);
     assert.equal(calls, 1);
+    const changed = await send(host, "room-success", {
+      message: "I set the stool under the window.",
+      sceneAction: { kind: "room", operation: "change" },
+    });
+    assert.equal(changed.statusCode, 200, changed.body);
+    const saved = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
+    assert(
+      saved.continuity.versions.some((row) => row.room && row.text === "A narrow stool stands beneath the window."),
+    );
+    assert(!saved.continuity.versions.some((row) => row.room && row.text === "The bench stays where it is."));
+    assert.equal(calls, 2);
+    const add = await send(host, "room-add", {
+      message: "I set a cup on the bench.",
+      sceneAction: { kind: "room", operation: "change" },
+    });
+    assert.equal(add.statusCode, 200, add.body);
+    const details = async (): Promise<{ text: string; id: string }[]> => {
+      const result = await host.app.inject({ method: "GET", url: "/api/villages/rooms/browser/room-actions" });
+      assert.equal(result.statusCode, 200, result.body);
+      return result.json().details;
+    };
+    const target = (await details()).find((entry) => entry.text === "A narrow stool stands beneath the window.")!.id;
+    const moved = await send(host, "room-move", {
+      message: "I move the stool to the door.",
+      sceneAction: { kind: "room", operation: "change", target },
+    });
+    assert.equal(moved.statusCode, 200, moved.body);
+    const current = (await details()).map((entry) => entry.text);
+    assert(current.includes("A cup sits on the bench."));
+    assert(current.includes("The stool is by the door."));
+    assert(!current.includes("A narrow stool stands beneath the window."));
+    assert.equal(calls, 4);
   }),
 );
 
