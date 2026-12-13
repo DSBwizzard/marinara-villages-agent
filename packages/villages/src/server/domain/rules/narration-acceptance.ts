@@ -1,3 +1,5 @@
+import { personalDecisions } from "./personal-decisions.js";
+import { personalTerms } from "../../../shared/contracts/relationships.js";
 import { bedroomChoices } from "./bedroom-knowledge.js";
 import { workTermsKey } from "./arrangement-terms.js";
 import { allowsProposalAnswer, currentSceneProposal } from "./scene-pending-proposals.js";
@@ -58,6 +60,7 @@ import {
 import { activeNarrativeConditions } from "./narrative-environment.js";
 import {
   applySceneAppointment,
+  meetingHere,
   assertCurrentOfferDecision,
   cloneAppointmentState,
   sceneAgendaEvidence,
@@ -462,6 +465,13 @@ export function acceptNarrationContinuity(
     readset.admission.protectionFingerprint === narrationProtectionFingerprint(authority, holders),
     "continuity protection changed while narration was being prepared",
   );
+  const privateChoice = readset.source.scene.contactGeneration?.sceneAction;
+  if (privateChoice?.kind === "whisper" && privateChoice.proposal)
+    memoryRequire(
+      readset.source.input === personalTerms[privateChoice.proposal] &&
+        personalDecisions(state, privateChoice.actorId).choices.includes(privateChoice.proposal),
+      "the relationship choice changed before settlement",
+    );
   const inherited = protectedGenerationSources(authority.continuity, authority.episodes);
   const inheritedRoom = protectedGenerationSources(authority.continuity, authority.episodes, "room");
   const blocked = Object.fromEntries(
@@ -547,6 +557,34 @@ export function acceptNarrationContinuity(
       ? new Set<string>()
       : undefined;
   const keeps = reply.keep.slice();
+  const attended =
+    readset.scenePassage?.contributions?.words &&
+    readset.personalSceneNotes === "optional" &&
+    !admission.protectedRoots.length
+      ? meetingHere(state, scene, new Date(readset.capturedAt))
+      : undefined;
+  if (attended && readset.scenePassage?.actors.includes(attended.actorId)) {
+    const i = keeps.findIndex((raw) => {
+      const note = asRecord(raw);
+      return note.owner === attended.actorId && Array.isArray(note.about) && note.about.includes("player");
+    });
+    if (i >= 0) {
+      const note = asRecord(keeps[i]),
+        relationship = asRecord(note.relationship);
+      if (!relationship.impact && (relationship.romance === "grows" || relationship.romance === "eases"))
+        keeps[i] = { ...note, relationship: { ...relationship, impact: "small-positive" } };
+    } else
+      keeps.push({
+        class: "perspective",
+        current: true,
+        owner: attended.actorId,
+        for: [attended.actorId],
+        about: ["player"],
+        independent: true,
+        source: [{ spoken: 1 }],
+        relationship: { impact: "small-positive" },
+      });
+  }
   if (readset.codeRequestedMemory) {
     memoryRequire(
       requestedMemory?.recipientId && !admission.protectedRoots.length && !reply.commands.length,
@@ -1585,6 +1623,7 @@ export function acceptNarrationContinuity(
     }
     segments.push(arrival);
   }
+  const personal = source.scene.contactGeneration?.sceneAction;
   const episode: AcceptedEpisode = {
     format: 1,
     id: source.episodeId,
@@ -1609,6 +1648,16 @@ export function acceptNarrationContinuity(
         actor.id === "player" ? source.scene.zoneId! : contactPosition(source.scene, actor.id) || source.scene.zoneId!,
     })),
     segments,
+    ...(attended &&
+      submittedSpeech.some((row) =>
+        row.perceptions.some((p) => p.actorId === attended.actorId && p.channel === "words"),
+      ) && { attended }),
+    ...(readset.plainWhisper &&
+      readset.acceptedProposal &&
+      personal?.kind === "whisper" &&
+      personal.proposal && {
+        personalDecision: { actorId: personal.actorId, choice: personal.proposal, lineId: segments[0].id },
+      }),
     ...(disclosures.length ? { bedroomDisclosures: disclosures } : {}),
     ...(discussions.length ? { arrangementDiscussions: discussions } : {}),
     grounding: [...grounding.values()],

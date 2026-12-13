@@ -13,7 +13,7 @@ import { agendaBlocksFor, agendaDateKey, agendaPersonalPlansPending } from "./ag
 import { generatedAgendaActivityLabel, restingAgendaBlock, scheduledAgendaActivity } from "./agenda-plan.js";
 import { flexibleAgendaBlock } from "./agenda-flexibility.js";
 import { continuityActor, supportsMutualOffer } from "./continuity-actors.js";
-import { continuityProtectionUnits, continuityViews, latestRelationshipScores, relationshipKey } from "./continuity.js";
+import { continuityProtectionUnits, continuityViews } from "./continuity.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
 import { conflict, notFound } from "./errors.js";
 import { findLocation } from "./places.js";
@@ -23,11 +23,10 @@ import { resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import { zoneActivityFits } from "./venue-presence.js";
 import { refreshAgendaReservations } from "./agenda-reservations.js";
 import { VILLAGE_WEEKDAYS } from "./village-clock.js";
-import { WARMTH_THRESHOLDS } from "../../../shared/contracts/relationships.js";
+import { personalDecisions } from "./personal-decisions.js";
 import { villageWorldScope } from "./village-identity.js";
 import { sceneLineVisibility } from "./scene-public.js";
 
-export const AGENDA_SHARED_WARMTH = WARMTH_THRESHOLDS[1];
 export const NO_RESIDENT_AGENDA = "The speaker has no resident Agenda for this decision";
 export const INFORMAL_NPC_OFFER = "Supporting NPCs participate in favors through ordinary conversation";
 const dateAt = (world: VillageState, instant: Date) =>
@@ -413,6 +412,24 @@ export function sceneBookedDiscussions(world: VillageState, scene: VenueScene, n
 }
 
 /** Attach the live booking only to a participant's surviving view of its original offer. */
+/** The first in-person exchange during a confirmed booking counts once, even across reloads. */
+export function meetingHere(world: VillageState, scene: VenueScene, now: Date) {
+  if (!world.residentPlans.appointments?.length) return;
+  const local = dateAt(world, now);
+  const eligible = world.residentPlans.appointments.find(
+    ({ time, id, cancelled }) =>
+      !cancelled &&
+      time.venueId === scene.placeId &&
+      (time.zoneId ?? "exterior") === scene.zoneId &&
+      time.date === agendaDateKey(local) &&
+      calendarAt(local, time.date, time.startMinute) <= local &&
+      local < calendarAt(local, time.date, time.endMinute) &&
+      !world.episodes.records.some((e) => e.attended?.booking === id),
+  );
+  if (!eligible || !sceneBookedDiscussions(world, scene, now).some((row) => row.id === eligible.id)) return;
+  return { actorId: eligible.resident.id, booking: eligible.id };
+}
+
 export function recalledAppointment(world: VillageState, view: ContinuityView, now: ZonedDate) {
   const holder = view.holder;
   if (
@@ -474,10 +491,7 @@ export function sceneConfirmedAppointments(
 
 export function agendaWeek(world: VillageState, actorId: string, now: Date, inspect: boolean): AgendaWeek {
   const { resident, actor, player, known, pending, disclosures } = knownAgenda(world, actorId, now, true);
-  const shared =
-    !inspect &&
-    (latestRelationshipScores(world.continuity).get(relationshipKey(actor, player))?.relationshipScore ?? 0) >=
-      AGENDA_SHARED_WARMTH;
+  const shared = !inspect && personalDecisions(world, actorId).sharing;
   const at = dateAt(world, now);
   const confirmed = currentAppointments(world, at)
     .filter(

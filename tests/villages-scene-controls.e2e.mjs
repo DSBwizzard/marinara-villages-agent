@@ -106,6 +106,13 @@ await withBrowser(browser, async () => {
         let value = fixture;
         if (path.endsWith("/connections"))
           value = { systemConnectionId: "", narrationConnectionId: "", imageConnectionId: "" };
+        else if (path.endsWith("/relationships"))
+          value = {
+            profiles: [
+              { characterId: residents[0].characterId, choices: ["date", "share"] },
+              { characterId: residents[1].characterId, name: "Kit", dating: "exclusive" },
+            ],
+          };
         else if (path.endsWith("/mailbox"))
           value = {
             scope: snapshot.worldScope,
@@ -258,8 +265,8 @@ await withBrowser(browser, async () => {
           assert(ratio >= 4.5, theme + " portrait form contrast " + ratio);
         }
         await form.getByRole("combobox", { name: "Destination" }).selectOption(inviteZone.id);
-        await form.getByRole("textbox", { name: "What do you say?" }).fill("Care to walk with me?");
-        await expect(form.getByRole("button", { name: "Ask Mara" })).toBeEnabled();
+        await form.getByRole("textbox", { name: /Discuss in Say/ }).fill("Care to walk with me?");
+        await expect(form.getByRole("button", { name: "Ask Mara" })).toBeDisabled();
         await form.getByRole("button", { name: "Discuss instead" }).click();
         await expect(composer).toHaveText("“Care to walk with me?”");
         await expect(form).toHaveCount(0);
@@ -268,7 +275,7 @@ await withBrowser(browser, async () => {
         await page.getByRole("button", { name: "Ask Mara for access" }).click();
         const access = page.getByRole("dialog", { name: "Ask Mara for access" });
         await expect(access.getByRole("option", { name: "The Mill / Workshop" })).toBeAttached();
-        await access.getByRole("textbox", { name: "What do you say?" }).fill("Another question");
+        await access.getByRole("textbox", { name: /Discuss in Say/ }).fill("Another question");
         await expect(access.getByRole("button", { name: "Discuss instead" })).toBeDisabled();
         await access.getByRole("button", { name: "Cancel" }).click();
         await composer.fill("An unsent ordinary draft");
@@ -278,6 +285,11 @@ await withBrowser(browser, async () => {
         const whisperForm = page.getByRole("dialog", { name: "Whisper to Mara" });
         await expect(whisperForm).toBeInViewport();
         await expect(whisperForm.getByText("Only Mara can hear your words.")).toBeVisible();
+        const proposal = whisperForm.getByRole("combobox", { name: "Private conversation" });
+        await proposal.selectOption("date");
+        await expect(whisperForm.getByRole("alert")).toContainText("Kit");
+        await expect(whisperForm.getByRole("textbox")).toHaveCount(0);
+        await proposal.selectOption("");
         const privateText = whisperForm.getByRole("textbox", { name: "What do you say?" });
         await expect(privateText).toBeFocused();
         await expect(whisperForm.getByRole("button", { name: "Send whisper" })).toBeDisabled();
@@ -294,7 +306,7 @@ await withBrowser(browser, async () => {
         await expect(page.getByRole("button", { name: "Whisper to " + second })).toHaveCount(0);
         await page.getByRole("button", { name: "Plan a time with " + second }).click();
         const plan = page.getByRole("dialog", { name: "Plan a time with " + second });
-        await expect(plan.getByRole("textbox", { name: "What do you say?" })).toBeVisible();
+        await expect(plan.getByRole("textbox", { name: /Discuss in Say/ })).toBeVisible();
         await expect(plan.getByRole("combobox", { name: "Resident" })).toHaveCount(0);
         await plan.getByRole("button", { name: /Close/ }).click();
         assert.equal(turns, 0);

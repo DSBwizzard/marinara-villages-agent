@@ -112,24 +112,21 @@ await runCase("scene-focused/room", async () =>
       assert(messages.some(({ content }) => content.includes("Resolve the attempted Room action")));
       const prompt = messages.map((row) => row.content).join("\n");
       assert(!prompt.includes("visible for action or surroundings"));
-      assert(prompt.includes('If the attempt fails, use kind:"visible"'));
-      assert(prompt.includes('{"kind":"speech","who":"<speaker ID>","text":"<words>"}'));
+      assert(prompt.includes("first line with [room]"));
       assert(!prompt.includes("one connection away"));
       assert(!prompt.includes("An adjacent resident can answer"));
       assert(!prompt.includes("Use replace with the fitted Room ID"));
       if (calls >= 2) {
-        const example = prompt.split("\n").find((line) => line.startsWith("For any successful change"))!;
-        const scene = JSON.parse(example.slice(example.indexOf("{"), example.lastIndexOf("}") + 1)).scene;
-        assert.equal(!!scene[0].replace, calls === 4);
-        scene[0].text = [
+        assert.equal(prompt.includes("start with [remove]"), calls === 4);
+        const result = [
           "A narrow stool stands beneath the window.",
           "A cup sits on the bench.",
           "The stool is by the door.",
         ][calls - 2];
-        return { content: JSON.stringify({ scene }), finishReason: "stop" };
+        return { content: "[room] " + result, finishReason: "stop" };
       }
       return {
-        content: JSON.stringify({ scene: [{ kind: "visible", text: "The bench stays where it is." }] }),
+        content: "The bench stays where it is.",
         finishReason: "stop",
       };
     };

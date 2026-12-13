@@ -211,7 +211,9 @@ export function socialPlanCandidates(
     const [first, second] = plan.actors;
     if (plan.kind !== "meeting" || !first || !second) return hashString(plan.id);
     const { lower, higher } = pairingWarmth(scores, first, second);
-    const warmth = 0.75 * lower + 0.25 * higher;
+    // Mutual friendship gives optional outings priority. One-sided attraction never overrides avoidance.
+    const mutual = lower >= WARMTH_THRESHOLDS[1] ? 20 : lower >= WARMTH_THRESHOLDS[0] ? 10 : 0;
+    const warmth = 0.75 * lower + 0.25 * higher + mutual;
     return hashString(plan.id) - (warmth / 100) * 2 ** 30;
   };
   return (

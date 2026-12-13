@@ -1,3 +1,4 @@
+import { personalChoices } from "../../../shared/contracts/relationships.js";
 import { trespassReactionIdPattern } from "../models/scene-model.js";
 import { z } from "zod";
 import {
@@ -59,6 +60,11 @@ const episode = z
     inputForReplyOnly: z.literal(true).optional(),
     actors: z.array(z.object({ id, incarnation: id, zoneId: id }).strict()).max(32),
     segments: z.array(z.unknown()).max(25),
+    attended: z.object({ actorId: id, booking: id }).strict().optional(),
+    personalDecision: z
+      .object({ actorId: id, choice: z.enum(personalChoices), lineId: id })
+      .strict()
+      .optional(),
     bedroomDisclosures: z
       .array(z.object({ lineId: id, venueId: id, zoneId: id, homeRevision: id.optional() }).strict())
       .min(1)
@@ -323,6 +329,37 @@ export function readAcceptedEpisode(raw: unknown, seed: string): AcceptedEpisode
       receipt.witnesses.every((id) => cast.has(id)) &&
         (receipt.observedBy ?? []).every((id) => receipt.witnesses.includes(id)),
       "native observer was not an admitted witness",
+    );
+  }
+  if (value.attended) {
+    const { actorId } = value.attended;
+    memoryRequire(
+      value.sceneId &&
+        actorId !== "player" &&
+        cast.has(actorId) &&
+        value.grounding.some(
+          (proof) =>
+            proof.kind === "speech" &&
+            proof.actorId === "player" &&
+            proof.perceptions.some((p) => p.actorId === actorId && p.channel === "words"),
+        ),
+      "A meeting needs the participant to hear the player",
+    );
+  }
+  if (value.personalDecision) {
+    const { actorId, lineId } = value.personalDecision;
+    const line = value.segments.find((row) => row.id === lineId);
+    memoryRequire(
+      value.sceneId &&
+        line &&
+        line.delivery === "whisper" &&
+        line.targetId === actorId &&
+        actorId !== "player" &&
+        cast.has(actorId) &&
+        line.heardBy.length === 2 &&
+        line.heardBy.includes(actorId) &&
+        line.heardBy.includes("player"),
+      "A private agreement needs both participants",
     );
   }
   for (const fact of value.bedroomDisclosures ?? []) {

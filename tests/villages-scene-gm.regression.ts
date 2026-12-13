@@ -67,7 +67,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
     });
     let calls = 0;
     const message = invited
-      ? "May I use your workshop?"
+      ? "I changed my mind. Maybe some other time?"
       : "  *I privately think about the silver key.* I ask, “Tea?”\n  🪑  ";
     host.model.chatComplete = async (messages: any[]) => {
       calls++;
@@ -79,7 +79,8 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
         assert.equal(submission, "“Tea?”");
         assert(messages.every((row) => !/silver key|🪑/.test(row.content)));
       } else if (calls === 1) {
-        assert.deepEqual(JSON.parse(submission), [{ kind: "speech", text: message, source: { spoken: 1 } }]);
+        assert.equal(submission, "Request entry during visitor hours — The Mill / Workshop (this visit)");
+        assert(!messages.some((row) => row.content.includes(message)));
         const prompt = messages.map((row) => row.content).join("\n");
         assert.match(prompt, /asks the resident for one visit/);
         assert.equal(header, messages.length - 3);
@@ -87,10 +88,10 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
           messages
             .at(-1)
             .content.includes(
-              "[grant access] would offer the player permission to enter The Mill / Workshop for this visit",
+              "Only if you choose to offer the player permission to enter The Mill / Workshop for this visit",
             ),
         );
-        assert.match(messages.at(-1).content, /different place or time.*\[keep closed\]/u);
+        assert.match(messages.at(-1).content, /conditions, different terms.*without a tag/u);
         assert.match(messages.at(-1).content, /The player must confirm/u);
         assert.doesNotMatch(prompt, /Scoped native access authority|management handover/);
         return {
@@ -127,14 +128,16 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       assert.equal(calls, 1, "one package-level GM call publishes the complete turn");
       const saved = host.scene(),
         turn = saved.submissions.at(-1)!;
-      assert.equal(turn.message, message);
+      const expected = invited ? "Request entry during visitor hours — The Mill / Workshop (this visit)" : message;
+      assert.equal(turn.message, expected);
       assert.equal(turn.acceptance.status, "applied");
       const input = saved.lines.find((line) => line.inputOf === turn.id)!;
-      assert.equal(input.content, message);
+      assert.equal(input.content, expected);
       assert.equal(input.kind, "input");
       assert.deepEqual(input.heardBy, []);
       if (invited) {
         assert(host.scene().submissions.at(-1)?.accessRequest?.zoneId === "workshop");
+
         const url = "/api/villages/rooms/browser/offers";
         const { token } = (await host.app.inject({ method: "GET", url }))
           .json()
@@ -145,7 +148,8 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       }
       const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
       const episode = world.episodes.records.find((episode) => episode.id === turn.episodeId)!;
-      assert.equal(episode.privateInput, message);
+      assert.equal(episode.privateInput, expected);
+      if (invited) assert(!JSON.stringify(episode.grounding).includes(message));
       assert(
         !JSON.stringify(
           actorEpisodeView(episode, world.continuity, continuityActor(world, "mara")!, world.episodes),
@@ -291,7 +295,7 @@ async function checkNarrationAndSpeech(separate: boolean) {
   let calls = 0;
   host.model.chatComplete = async (messages: { content: string }[]) => {
     calls++;
-    assert(messages.some(({ content }) => content.includes('{"scene":[')));
+    assert(messages.some(({ content }) => content.includes("[room]")));
     return {
       finishReason: "stop",
       content: JSON.stringify({

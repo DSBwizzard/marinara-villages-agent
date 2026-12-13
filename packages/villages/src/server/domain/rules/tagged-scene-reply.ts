@@ -282,17 +282,78 @@ export function decodeTaggedSceneReply(
   value: Record<string, unknown> | null;
   repaired?: true;
   offered?: true;
+  acceptedProposal?: true;
   issue?: SceneReplyIssue;
 } {
   if (readset.plainWhisper) {
     // A private exchange is one passage. Never elevate a gesture or a quote
     // inside that passage into attributed speech or a command.
     const action = readset.source.scene.contactGeneration?.sceneAction;
-    if (action?.kind !== "whisper" || /[\[\]{}<>`]/u.test(content.normalize("NFKC")))
+    if (action?.kind === "whisper" && action.proposal) {
+      const accepted = /^\[agree\]\s+/u.test(content.trim());
+      const prose = content.trim().replace(/^\[agree\]\s+/u, "");
+      if (/[\[\]{}<>`]/u.test(prose.normalize("NFKC"))) return { value: null, issue: "structured_reply" };
+      const answer = readScenePassage(prose, { kind: "room", actors: [] });
+      return {
+        ...answer,
+        ...(answer.value &&
+          (accepted || action.proposal === "separate" || action.proposal === "stopSharing") && {
+            acceptedProposal: true as const,
+          }),
+      };
+    }
+    const publicPart = content.split(/\n[^\S\r\n]*\[[^\S\r\n]*memories\b/iu, 1)[0];
+    if (action?.kind !== "whisper" || /[\[\]{}<>`]/u.test(publicPart.normalize("NFKC")))
       return { value: null, issue: "structured_reply" };
-    return readScenePassage(content, { kind: "room", actors: [] });
+    return readScenePassage(
+      content,
+      { kind: "room", actors: [action.actorId], contributions: { words: 1, attempt: false } },
+      undefined,
+      readset.privateRelationshipAudience && readset.personalSceneNotes === "optional",
+    );
   }
   const focus = readset.focusedDecision;
+  const room = readset.source.scene.contactGeneration?.sceneAction;
+  if (
+    room?.kind === "room" &&
+    room.operation === "change" &&
+    readset.scopedSceneActions &&
+    !content.trimStart().startsWith("{")
+  ) {
+    const result = /^\[(room|remove)\][ \t]+([^\r\n]+)(?:\r?\n([\s\S]*))?$/u.exec(content.trim());
+    if (!result) return readScenePassage(content, { kind: "room", actors: [] });
+    if (
+      (result[1] === "remove" && !readset.scopedRoomTarget) ||
+      /[\[\]{}<>`]/u.test(
+        content
+          .normalize("NFKC")
+          .trim()
+          .slice(result[1].length + 2),
+      )
+    )
+      return { value: null, issue: "structured_reply" };
+    content = JSON.stringify({
+      scene: [
+        {
+          kind: "room",
+          text: result[2].trim(),
+          replace: readset.scopedRoomTarget,
+          ...(result[1] === "remove" && { remove: true }),
+        },
+        ...(result[3]?.trim() ? [{ kind: "visible", text: result[3].trim() }] : []),
+      ],
+    });
+  }
+  if (focus?.reply === "offer") {
+    // A single misplaced public invitation marker has no authority. Preserve its surrounding dialogue.
+    const marker = "[" + INVITATION_OUTCOMES[focus.kind][0] + "]";
+    if (!content.trimStart().startsWith(marker) && content.includes(marker)) {
+      const prose = content.replace(" " + marker + " ", " ").replace(marker, "");
+      if (!/[\[\]{}<>`]/u.test(prose.normalize("NFKC"))) return readScenePassage(prose, { kind: "room", actors: [] });
+    }
+  }
+  if (focus?.reply === "offer" && !/[\[\]{}<>`]/u.test(content.normalize("NFKC")))
+    return readScenePassage(content, { kind: "room", actors: [] });
   if (focus?.reply === "offer" && focus.kind !== "plan") {
     const [yes, no] = INVITATION_OUTCOMES[focus.kind];
     const match = /^\[([^\[\]\r\n]+)\]\s+([\s\S]+)$/u.exec(content.trim());

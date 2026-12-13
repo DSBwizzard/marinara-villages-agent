@@ -13,10 +13,10 @@ Warmth and Romance are separate, directional scores. A Villager has their own sc
 | 0           | Warmth adds no preference.                                                                                                                                        |
 | +1 to +24   | A warmer tone or more open response.                                                                                                                              |
 | +25 to +59  | They gravitate toward the person when there is an easy opportunity, such as starting a conversation or inviting them along to an existing activity.               |
-| +60 to +84  | They may deliberately propose new plans and reserve free time if the other person agrees. At +60 toward the player, they share their full Agenda.                 |
+| +60 to +84  | They may deliberately propose new plans and reserve free time if the other person agrees. Full Agenda sharing requires a separate agreement.                 |
 | +85 to +100 | They may give up another attractive option, rearrange their own flexible plans, or go out of their way to show up.                                                |
 
-These decisions apply to voluntary plans. The hard checks are Agenda sharing at +60 and the automatic meetup cutoff at −60. The other bands guide the GM's choices and portrayal. Active commitments, venue access, and scheduling conflicts follow their existing rules. Villagers can still choose to confront someone or try to reconcile. An amiable Villager may quietly make other plans, while a blunt Villager may say exactly why.
+These decisions apply to voluntary plans. A score of −60 or below rules out automatic meetups. Mutual positive bands give pairs priority for voluntary time together. The bands guide portrayal. Ask to share the full Agenda through Whisper. Active commitments, venue access, and scheduling conflicts follow their existing rules. Villagers can still choose to confront someone or try to reconcile. An amiable Villager may quietly make other plans, while a blunt Villager may say exactly why.
 
 ## Romance
 

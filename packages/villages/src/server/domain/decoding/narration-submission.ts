@@ -1,3 +1,4 @@
+import { personalChoices } from "../../../shared/contracts/relationships.js";
 import { z } from "zod";
 import {
   MAX_SCENE_PARTS,
@@ -38,6 +39,7 @@ const scenePassage = z
     actors: z.array(id).max(32),
     privateGuidance: z.literal(true).optional(),
     publicLines: z.literal(true).optional(),
+    contributions: z.object({ words: z.number().int().nonnegative(), attempt: z.boolean() }).strict().optional(),
   })
   .strict()
   .refine(
@@ -132,7 +134,7 @@ export const sceneActionInput = z.discriminatedUnion("kind", [
     .strict(),
   z.object({ kind: z.literal("room"), operation: z.enum(["change", "repair"]), target: id.optional() }).strict(),
   z.object({ kind: z.literal("approach") }).strict(),
-  z.object({ kind: z.literal("whisper"), actorId: id }).strict(),
+  z.object({ kind: z.literal("whisper"), actorId: id, proposal: z.enum(personalChoices).optional() }).strict(),
   z.object({ kind: z.literal("call"), zoneId: id }).strict(),
   z.object({ kind: z.literal("address"), actorId: id }).strict(),
 ]);

@@ -23,7 +23,9 @@ export function SceneMoveWithForm({
   const destination = useRef<HTMLSelectElement>(null);
   useEffect(() => destination.current?.focus({ preventScroll: true }), []);
   const title = access ? "Ask " + name + " for access" : "Move with " + name;
-  const ready = !disabled && zones.some(({ id }) => id === zoneId) && !!message.trim();
+  const destinationName = zones.find(({ id }) => id === zoneId)?.label;
+  const request = (access ? "Request entry during visitor hours" : "Move together now") + " — " + destinationName;
+  const ready = !disabled && !!destinationName && !message.trim();
   return (
     <form
       autoComplete="off"
@@ -32,7 +34,7 @@ export function SceneMoveWithForm({
       aria-label={title}
       onSubmit={(event) => {
         event.preventDefault();
-        if (ready) void onAsk(zoneId, message);
+        if (ready) void onAsk(zoneId, request);
       }}
     >
       <h3>
@@ -56,7 +58,7 @@ export function SceneMoveWithForm({
         </select>
       </label>
       <label>
-        What do you say?
+        Discuss in Say (optional)
         <textarea
           autoComplete="off"
           value={message}
@@ -65,12 +67,8 @@ export function SceneMoveWithForm({
           disabled={disabled}
         />
       </label>
-      {zoneId && (
-        <p>
-          {access ? "Request entry during visitor hours" : "Invite them to go now"} —{" "}
-          {zones.find((zone) => zone.id === zoneId)?.label}
-        </p>
-      )}
+      {zoneId && <p>{request}</p>}
+      {message.trim() && <p>Discuss these words in Say. Clear them to ask for the selected terms.</p>}
       <footer>
         <button type="button" onClick={onClose}>
           Cancel
