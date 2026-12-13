@@ -68,6 +68,7 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
               </label>
               <select
                 id={`${ELEMENT_TAG}-background-pace`}
+                aria-describedby={`${ELEMENT_TAG}-pace-cost`}
                 value={snapshot.settings.backgroundPace}
                 disabled={busy}
                 onChange={(event) => void saveBackgroundPace(event.target.value as VillageBackgroundPace)}
@@ -78,6 +79,12 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
                   </option>
                 ))}
               </select>
+              <p id={`${ELEMENT_TAG}-pace-cost`} className={`${ELEMENT_TAG}-empty`}>
+                {snapshot.settings.backgroundPace === "off"
+                  ? "Off pauses new resident and world reviews. Schedules and admitted catch-up continue."
+                  : `Up to ${VILLAGE_ACTIVITY_POLICY[snapshot.settings.backgroundPace].reviews} automatic reviews a day. Each can use one model call and one paid retry.`}{" "}
+                Weekly Agenda preparation can still use paid calls. Control pictures and spontaneous events separately.
+              </p>
               <label className={`${ELEMENT_TAG}-label`} htmlFor={`${ELEMENT_TAG}-consequence`}>
                 Consequence
               </label>

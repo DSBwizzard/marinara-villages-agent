@@ -304,7 +304,7 @@ Use **Remove** below a sprite to remove its assignment. Reopen the picker to add
 
 Time, schedules, construction, approved moves, and expiry can advance without model requests. Recurring creative activity runs while Villages is visible and pauses before its next request after you leave. Work you already requested can finish while you are away.
 
-**Average** is the default Background Pace. Saves that used Off now use Average for future work. Retained Wishes do not expire.
+New Villages start with **Pace → Off** and automatic Zone pictures disabled. Existing Villages keep their settings. Off pauses new automatic resident and world reviews and their automatic retries. Admitted catch-up, saved results, scheduled commitments and required preparation continue. Control pictures and spontaneous events separately. Retained Wishes do not expire.
 
 A resident encounter can establish a meetup when both participants speak. The GM chooses from feasible times and places, and the game reserves that free time. If both attend, each can remember being there. Attendance alone never settles a Wish or gives the player knowledge of a private meetup.
 
@@ -338,7 +338,7 @@ Use **Copy error report** on an error notice to share the build, affected action
 | A Scene send fails            | Keep or edit the retained draft. An unchanged submission can reuse saved work.                                    |
 | Saved output needs applying   | Use **Replay saved work** when offered. This applies saved output without buying another interpretation.          |
 
-Failures do not automatically purchase replacement responses. Explicit interpretation, replacement, or generation retries may make another model request. A timed-out or interrupted provider request may already have been billed. Saved results reduce repeated work but cannot guarantee that every response survives a hard server crash.
+An eligible automatic activity failure can buy one retry. Explicit interpretation, replacement, or generation retries may make another model request. A timed-out or interrupted provider request may already have been billed. Saved results reduce repeated work but cannot guarantee that every response survives a hard server crash.
 
 ## Start over
 

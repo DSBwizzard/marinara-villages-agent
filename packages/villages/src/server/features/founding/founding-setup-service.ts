@@ -258,7 +258,11 @@ export function createFoundingSetup({
       if (input.personalizeVenueImagesByDefault !== undefined)
         state.personalizeVenueImagesByDefault = readBool(input.personalizeVenueImagesByDefault);
       state.homeBuildingNames = readHomeBuildingNames(input.homeBuildingNames ?? state.homeBuildingNames);
-      state.setupAt ||= villageNow().toISOString();
+      if (!state.setupAt) {
+        state.backgroundPace = "off";
+        state.automaticZonePictures = false;
+        state.setupAt = villageNow().toISOString();
+      }
       state.visitorIntroduction = { sceneId: "", completedAt: "" };
       for (const venue of state.venues)
         for (const zone of venue.zones ?? [])
