@@ -1716,7 +1716,7 @@ export function createSceneWriting({
           direction: blocksFor(compactDirection),
           identity: blocksFor([settingProfile, selectedProfile(whisper.actorId)]),
           format: blocksFor([
-            "Whisper back to the player. Only you heard their whisper. Write only your private words in your own voice. Omit labels, quotes and stage directions. If you don't remember a detail, say so instead of inventing a shared past.",
+            "Whisper back to the player. Write the private moment in natural prose, including your answer and any gestures. Only the two of you share it. Use what you actually remember. Leave missing details uncertain.",
           ]),
           transcript: context.parts.filter(({ block }) => block.transcript).map(({ block }) => block),
           frame: blocksFor([JSON.stringify({ venue: venue.name, time: calendar.time })]),

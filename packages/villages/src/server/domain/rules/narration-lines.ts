@@ -36,6 +36,7 @@ export function narrationLines(
     NarrationReadset,
     | "orderedSceneBeats"
     | "writerBeats"
+    | "plainWhisper"
     | "proseSceneReply"
     | "taggedSceneReply"
     | "metNpcIds"
@@ -81,6 +82,20 @@ export function narrationLines(
     !!nameFormat.writerBeats,
     nameFormat.proseSceneReply,
   );
+  if (nameFormat.plainWhisper) {
+    const action = scene.contactGeneration.sceneAction;
+    memoryRequire(action?.kind === "whisper", "Whisper needs its captured recipient");
+    for (const line of lines) {
+      memoryRequire(
+        line.kind === "narration" && line.heardBy.includes(action.actorId) && line.heardBy.includes("player"),
+        "Whisper participants must share the same Zone",
+      );
+      line.heardBy = [action.actorId, "player"];
+      line.delivery = "whisper";
+      line.targetId = action.actorId;
+      delete line.soundOnly;
+    }
+  }
   if (scene.pendingNpcAdmissions?.length) fenceIntroductionWitnesses(lines, scene.pendingNpcAdmissions);
   if (settleSceneSpriteCues(lines, presentation, episodeId)) onExpressionRejected?.();
   const cast = [

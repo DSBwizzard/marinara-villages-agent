@@ -298,6 +298,20 @@ export function recallEpisodeMail(
     ? actorContinuityEvidence(source, holder.id)
     : undefined;
 }
+// Early portrait exchanges could consist solely of a visible nod. Protect
+// a reply-only, one-recipient input independently of how the GM answered.
+function privateListener(episode: AcceptedEpisode, source: AcceptedEpisode["grounding"][number]) {
+  if (source.unitId !== "input" || source.kind !== "speech" || source.actorId !== "player") return;
+  const id = source.perceptions.length === 1 ? source.perceptions[0].actorId : undefined;
+  if (!id || id === "player") return;
+  if (
+    episode.inputForReplyOnly ||
+    (episode.segments.length &&
+      episode.segments.every((line) => line.kind === "whisper" && line.speakerId === id && line.targetId === "player"))
+  )
+    return id;
+}
+
 function projectGmEpisode(
   episode: AcceptedEpisode,
   holders: Extract<ContinuityHolder, { kind: "actor" }>[],
@@ -307,6 +321,27 @@ function projectGmEpisode(
 ) {
   const relevant = holders.filter((holder) => admitted(episode, holder));
   if (!relevant.length) return null;
+  // Mail and background work share this projection. A player's copy must
+  // never carry a private exchange into another resident's context.
+  const privateLine = (line: AcceptedEpisode["segments"][number]) =>
+    line.kind === "whisper" || line.delivery === "whisper";
+  const sharedByHolders = (line: AcceptedEpisode["segments"][number]) =>
+    relevant.length === holders.length &&
+    relevant.every((actor) => line.heardBy.includes(actor.id)) &&
+    relevant.some((actor) => actor.id !== "player");
+  if (episode.segments.length && episode.segments.every(privateLine) && !episode.segments.every(sharedByHolders))
+    return null;
+  const privateInputs = new Set(
+    episode.grounding.flatMap((source) => {
+      const listener = privateListener(episode, source);
+      if (!listener) return [];
+      return relevant.length === holders.length &&
+        relevant.some((actor) => actor.id === listener) &&
+        relevant.every((actor) => actor.id === listener || actor.id === "player")
+        ? []
+        : [source.id];
+    }),
+  );
   const blocked = relevant.map((holder) => protections.get(continuityHolderKey(holder))!);
   const referenceHolders = [
     ...episode.actors.map((actor) => ({ kind: "actor" as const, ...actor })),
@@ -349,12 +384,17 @@ function projectGmEpisode(
     id: episode.id,
     sceneId: episode.sceneId,
     at: episode.capturedAt,
-    gmPrivateInput: inputProtected || episode.inputForReplyOnly ? { withheld: true } : { text: episode.privateInput },
-    groundedInput: views.flatMap(({ holder, view }) => view.input.map((row) => ({ ...row, for: holder.id }))),
+    gmPrivateInput:
+      inputProtected || privateInputs.size || episode.inputForReplyOnly
+        ? { withheld: true }
+        : { text: episode.privateInput },
+    groundedInput: views.flatMap(({ holder, view }) =>
+      view.input.filter((row) => !privateInputs.has(row.id)).map((row) => ({ ...row, for: holder.id })),
+    ),
     ...(letters.length ? { letters } : {}),
     segments: episode.segments.flatMap((line) => {
       // An impression remains in playback. Only independently sourced character knowledge carries forward.
-      if (line.narratorOnly) return [];
+      if (line.narratorOnly || (privateLine(line) && !sharedByHolders(line))) return [];
       if (protectedUnit(episode, line.id, roomProtection) || protectedUnit(episode, line.id, generationProtection))
         return [];
       const perceived = views.flatMap((row) =>
@@ -366,6 +406,7 @@ function projectGmEpisode(
       // GM-visible narration supplies context, never an implicit resident observation.
       const narrator =
         line.kind === "narration" &&
+        !privateLine(line) &&
         !line.contactHidden &&
         !protectedUnit(episode, line.id, roomProtection) &&
         !blocked.some((units) => protectedUnit(episode, line.id, units)) &&
@@ -531,6 +572,8 @@ export function selectEpisodeHistory(
       view.segments = view.segments.filter((row) => {
         const line = episode.segments.find((item) => item.id === row.id);
         if (row.kind !== "whisper" && line?.delivery !== "whisper") return true;
+        if (line?.kind === "narration")
+          return !!listener && line.targetId === listener && row.perceivedBy[listener] === "sight";
         return (
           !!listener &&
           row.speakerId === listener &&
@@ -546,20 +589,8 @@ export function selectEpisodeHistory(
       const unheard = new Set<string>();
       for (const source of episode.grounding) {
         if (source.unitId !== "input" || source.kind !== "speech") continue;
-        // Ordinary speech spans and offers can name just one witness too.
-        // Portrait Whisper has reply-only input. Older private reminders
-        // have only whispered replies from that listener to the player.
-        const recipient = source.perceptions.length === 1 ? source.perceptions[0].actorId : undefined;
-        const privateInput =
-          source.actorId === "player" &&
-          recipient &&
-          recipient !== "player" &&
-          (episode.inputForReplyOnly ||
-            (episode.segments.length > 0 &&
-              episode.segments.every(
-                (line) => line.kind === "whisper" && line.speakerId === recipient && line.targetId === "player",
-              )));
-        if (heard.has(source.id) && (!privateInput || listener === recipient)) {
+        const privateInput = privateListener(episode, source);
+        if (heard.has(source.id) && (!privateInput || listener === privateInput)) {
           heardPlayerSpeech.add(continuitySourceUnit(source));
           if (privateInput) priorWhisper = true;
         } else unheard.add(source.id);

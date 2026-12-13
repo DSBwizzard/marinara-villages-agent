@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
-import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
+import { actorEpisodeView, selectEpisodeHistory } from "../packages/villages/src/server/domain/rules/episodes.js";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 
@@ -30,7 +30,7 @@ const host = await packagedSceneServer({
 });
 let calls = 0;
 const secret = "Meet me beneath the copper bell.";
-const answer = "I’ll tell you this: I trust you.";
+const answer = "Mara lowers her voice. “I’ll tell you this: I *trust* you.”";
 const captures: string[] = [];
 host.model.chatComplete = async (messages) => {
   calls++;
@@ -80,12 +80,39 @@ try {
   assert.equal(episode.inputForReplyOnly, true);
   assert.deepEqual(episode.commandReceipts, []);
   assert.deepEqual(episode.segments.find((line) => line.content === answer)?.heardBy, ["mara", "player"]);
-  assert.equal(episode.segments.find((line) => line.content === answer)?.delivery, "whisper");
+  assert.equal(episode.segments.find((line) => line.content === answer)?.kind, "narration");
   for (const id of ["mara", "leo", "eve"]) {
     const view = actorEpisodeView(episode, saved.continuity, continuityActor(saved, id)!, saved.episodes);
     assert.equal(!!view?.input.some((line) => JSON.stringify(line).includes(secret)), id === "mara", id);
     assert.equal(!!view?.segments.some((line) => line.text === answer), id === "mara", id);
   }
+
+  for (const ids of [["leo"], ["player"], ["player", "leo"], ["player", "mara", "leo"], ["player", "mara"]]) {
+    const history = selectEpisodeHistory(
+      saved.episodes,
+      saved.continuity,
+      ids.map((id) => continuityActor(saved, id)!),
+      secret,
+      12000,
+    );
+    const allowed = ids.includes("mara") && !ids.includes("leo");
+    assert.equal(JSON.stringify(history).includes(secret), allowed, ids.join());
+    assert.equal(JSON.stringify(history).includes(answer), allowed, ids.join());
+  }
+
+  const legacy = structuredClone(saved.episodes);
+  const nod = legacy.records.find((row) => row.id === episode.id)!.segments[0];
+  delete nod.delivery;
+  delete nod.targetId;
+  nod.content = "Mara nods.";
+  const letter = selectEpisodeHistory(
+    legacy,
+    saved.continuity,
+    ["player", "leo"].map((id) => continuityActor(saved, id)!),
+    secret,
+    12000,
+  );
+  assert(!JSON.stringify(letter).includes(secret));
 
   // Reload and change the addressee. The new prompt must omit both sides of Mara's whisper.
   await active();

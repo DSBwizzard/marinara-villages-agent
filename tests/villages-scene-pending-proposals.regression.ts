@@ -781,6 +781,13 @@ await runCase("scene-proposals/planning", async () => {
       plan,
     );
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
+    await send("Noon?", "[offer time] You: Tomorrow sounds perfect.", [], [], true, undefined, false, plan);
+    assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
+    const mixed = '"Jam." Mara laughs. "At noon?"';
+    await send("Would noon work?", "[offer time]\n" + mixed, [], [], true, undefined, false, plan);
+    const exchange = (await world()).episodes.records.at(-1)!.segments;
+    assert(exchange.some((line) => line.kind === "narration" && line.content === mixed && line.speakerId !== "mara"));
+    assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
     await send(
       "How about tomorrow?",
       "[offer time] I would enjoy that.\nMara folds the corner of the page.",
@@ -799,7 +806,7 @@ await runCase("scene-proposals/planning", async () => {
     assert.deepEqual(submitted.plan, plan);
     const lines = (await world()).episodes.records.at(-1)!.segments;
     assert(lines.some((line) => line.content === "I would enjoy that." && line.speakerId === "mara"));
-    assert(lines.some((line) => line.content === "Mara folds the corner of the page." && !line.speakerId));
+    assert(lines.some((line) => line.content === "Mara folds the corner of the page." && line.kind === "narration"));
     const status = await host.app.inject({
       method: "GET",
       url: "/api/villages/rooms/browser/operations/" + submitted.id,

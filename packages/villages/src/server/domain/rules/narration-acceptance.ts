@@ -260,7 +260,13 @@ export function acceptNarrationContinuity(
     ],
     native: Object.fromEntries(Object.entries(native.receipts).map(([id, receipt]) => ["native:" + id, receipt])),
   };
-  if (readset.proposedTime) {
+  const planProse =
+    readset.focusedDecision?.kind === "plan" &&
+    readset.focusedDecision.reply === "offer" &&
+    reply.segments.every((part) => part.kind === "narration") &&
+    !reply.keep.length &&
+    !reply.commands.length;
+  if (readset.proposedTime && !planProse) {
     const index = reply.segments.findIndex(
       (part) => part.kind === "dialogue" && (part.declinePlan || part.offerAppointment),
     );
