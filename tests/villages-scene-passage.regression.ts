@@ -14,6 +14,7 @@ import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
+import { applyRelationshipRepair } from "../packages/villages/src/server/domain/rules/repair-relationships.js";
 import { readScenePassage } from "../packages/villages/src/server/domain/rules/scene-passage.js";
 
 // The packaged zoned calendar subclasses Date. Load it before mocking the clock.
@@ -194,6 +195,25 @@ await runCase("scene-passage/full-room", async () => {
           trip: { arrivedAt: now, leavesAt: new Date(Date.parse(now) + 86400000).toISOString(), venueId: "mill" },
         },
       ];
+      for (const [owner, subject] of [
+        ["kit", "mara"],
+        ["kit", "guest"],
+        ["guest", "kit"],
+      ])
+        applyRelationshipRepair(
+          world,
+          owner,
+          subject,
+          {
+            operationId: owner + "-" + subject,
+            recordId: "",
+            action: "correct",
+            values: { warmth: 60, romance: 0 },
+            knowers: [],
+            expectedRecord: "",
+          },
+          now,
+        );
     },
     configureScene(scene) {
       scene.accompanying!.push({ characterId: "guest", zoneId: "common" });
@@ -206,6 +226,9 @@ await runCase("scene-passage/full-room", async () => {
       assert(messages[0].content.includes("someone else"));
       assert(messages[0].content.includes("react in turn"));
       assert(messages[0].content.includes("Leave room for an intimate answer"));
+      const attitudes = messages.find((row) => row.content.includes("Private attitudes"))?.content;
+      assert(attitudes?.includes('["kit","mara","close"]'));
+      assert.doesNotMatch(attitudes, /"guest"|\["mara","kit"/);
       assert(messages.some((m) => m.content.includes("Everyone stays in this room through the last line")));
       assert(messages[1].cacheBreakpoint);
       return { content: gesture + "\n\nMara: “" + promise + "”", finishReason: "stop" };

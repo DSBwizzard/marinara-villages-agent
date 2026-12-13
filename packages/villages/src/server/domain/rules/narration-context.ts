@@ -421,9 +421,13 @@ export function narrationContinuityContext(
   if (attitudes.length)
     parts.push({
       ...emptyPart(),
-      ...(passage?.kind === "voice" && { passageReference: true as const }),
+      // Both ends of each direction are already limited to the current cast and player.
+      ...(passage && { passageReference: true as const }),
       block: {
-        text: "Private attitudes [resident, toward, feeling]: " + JSON.stringify(attitudes),
+        text:
+          (passage?.kind === "room" ? "Guide only the owner's behavior. Keep these feelings private. " : "") +
+          "Private attitudes [resident, toward, feeling]: " +
+          JSON.stringify(attitudes),
         evidenceId: "relationship-attitudes",
         optional: "memory",
         pruningPriority: 1,

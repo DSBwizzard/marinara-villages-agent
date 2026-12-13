@@ -305,7 +305,7 @@ await runCase("gm-effects/relationship-answer", async () => {
       const ending = ++calls === 2;
       const fit = messages.map(({ content }) => content).join("\n");
       assert(!fit.includes('"relationshipAnswersDue"'));
-      assert.equal(fit.includes('["mara","player","open to company"]'), ending);
+      assert.equal(fit.includes('["mara","player","open to company, some romantic curiosity"]'), ending);
       if (!ending) {
         return {
           content: JSON.stringify({
@@ -320,7 +320,7 @@ await runCase("gm-effects/relationship-answer", async () => {
                   about: ["player"],
                   class: "perspective",
                   current: true,
-                  relationship: { impact: "small-positive" },
+                  relationship: { impact: "small-positive", romance: "grows" },
                   source: [{ segment: 1, perceive: { kind: "seen", by: ["mara"] } }],
                 },
               },
@@ -391,7 +391,34 @@ await runCase("gm-effects/relationship-answer", async () => {
       assert.equal(turn.statusCode, 200, turn.body);
       const firstEdge = await edge();
       assert.equal(firstEdge.score, 3);
+      assert.equal(firstEdge.romanticInterest, 1);
       assert.equal(firstEdge.answer, undefined);
+      const cold = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
+      try {
+        const scene = (await cold.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
+        cold.model.chatComplete = async (messages) => {
+          const text = messages.map((row) => row.content).join("\n");
+          assert(text.includes('["mara","player","open to company, some romantic curiosity"]'));
+          assert.doesNotMatch(text, /relationshipScore|romanticInterest|\["player","mara"/);
+          return { content: "Mara makes room beside her.", finishReason: "stop" };
+        };
+        const response = await cold.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms/turn",
+          payload: {
+            sessionId: scene.id,
+            submissionId: "chat-after-reload",
+            expectedSceneRevision: scene.sceneRevision,
+            mode: "chat",
+            targetId: "",
+            ...sceneChatDraft('"Still room for one more?"'),
+          },
+        });
+        assert.equal(response.statusCode, 200, response.body);
+        assert.doesNotMatch(response.body, /open to company|romantic curiosity/);
+      } finally {
+        await cold.stop();
+      }
       const ending = await send(true);
       assert.equal(ending.statusCode, 200, ending.body);
       assert.equal(host.scene().status, "closed");
