@@ -3,6 +3,7 @@ import type { LoreUse } from "../../../shared/contracts/lore.js";
 import { mergeLoreUse } from "../../../shared/helpers/lore.js";
 import type { VillagerCard } from "../models/catalog-model.js";
 import { badRequest } from "./errors.js";
+import { historyPressureBoundary } from "./episodes.js";
 import { LORE_REFERENCE_RULE } from "./lore-context.js";
 import { renderResidentAdmission } from "./resident-admission.js";
 
@@ -287,15 +288,8 @@ export function fitSceneWritingMessages(
     else low = middle + 1;
   }
   if (low > 1 && tryFit(suffix(low - 1))) low--;
-  const latestBoundary = Math.min(low + 3, transcript.length - Math.min(3, transcript.length - low));
-  for (let start = low; start <= latestBoundary; start++) {
-    const ordinal = transcript[start]?.transcriptOrdinal;
-    if (ordinal !== undefined && ordinal % 4 === 0) {
-      fitted = tryFit(suffix(start));
-      if (fitted) return fitted;
-    }
-  }
-  fitted = tryFit(suffix(low)) ?? tryFit(required);
+  const start = historyPressureBoundary(transcript, low, (row) => row.transcriptOrdinal);
+  fitted = tryFit(suffix(start)) ?? (start !== low ? tryFit(suffix(low)) : undefined) ?? tryFit(required);
   if (!fitted)
     throw badRequest("Required Scene context could not be fitted. No reply was requested.", "scene-context-capacity");
   return fitted;

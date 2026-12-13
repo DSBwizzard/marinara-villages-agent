@@ -146,7 +146,7 @@ Read messages in small chunks with **Next**, and use **Transcript** to read earl
 
 For a first visit, try a greeting and a small action, then ask about the resident's day. Residents can agree, refuse, or suggest something else. A request or a future plan is not automatically a completed change.
 
-If a long conversation no longer fits, Villages can bring back an earlier exchange that everyone here witnessed in this Zone. It uses your current words and the previous shared player turn from this visit to follow the topic. Local search can recognize similar wording. Mentioning a distinctive detail still helps.
+When a long conversation fills the available space, Villages keeps the latest turns together. It can bring back an earlier exchange that everyone here witnessed in this Zone. Local search uses your current words and your previous shared turn from this visit. It can match either what you said earlier or the whole exchange, including the reply. Mentioning a distinctive detail still helps.
 
 With quoted **Say** alone, leave **Speak here** selected for local conversation. Choose **Call out to** a known connected Zone or **Reply across to** an established voice for a single Send. People beside you hear your words. One person in the other Zone can hear and answer. Only you and that person hear the answer. A call grants no access. Choose **Whisper** from a nearby character’s portrait actions to send words only they can hear. Type your words directly in the Whisper form. A bystander can still see a visible gesture. Hearing someone across a connection gives you their words. Seeing their actions or exchanging an object requires being together. Saved exchanges retain their original witnesses.
 

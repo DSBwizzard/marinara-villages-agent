@@ -429,8 +429,8 @@ export function createSceneWriting({
     const fittedIds = new Set(request.fitted.evidenceIds);
     const excluded = initialContext.parts.some(({ block }) => block.transcript && !fittedIds.has(block.evidenceId!));
     if (excluded && request.fitted.trimmed) {
-      const { query, select } = initialContext.recallAfterFit(fittedIds);
-      const { selected, trade } =
+      const { query, select, fallback } = initialContext.recallAfterFit(fittedIds);
+      const { selected, trade, evidenceId } =
         rankRecall && query ? await rankRecall(query, select, signal, recallDeadline) : select();
       const refit = async (selection: typeof selected) => {
         const refreshed = await assembleRequest({ ...initialContext, ...selection }).catch((error: unknown) => {
@@ -440,11 +440,12 @@ export function createSceneWriting({
         const ids = new Set(refreshed.fitted.evidenceIds);
         if (selection.parts.every(({ block }) => !block.transcript || ids.has(block.evidenceId!))) return refreshed;
       };
-      request = (await refit(selected)) ?? request;
-      if (trade && !request.fitted.evidenceIds.includes(trade.evidenceId)) {
-        const swapped = await refit(trade.select());
-        if (swapped?.fitted.evidenceIds.includes(trade.evidenceId)) request = swapped;
+      let next = await refit(selected);
+      if (evidenceId && !next?.fitted.evidenceIds.includes(evidenceId)) {
+        const swapped = trade && (await refit(trade()));
+        next = swapped?.fitted.evidenceIds.includes(evidenceId) ? swapped : await refit(fallback());
       }
+      request = next ?? request;
     }
     const retained = await venueCheckpoint("writing-request:" + key, async () => request);
     assertRequestIdentity(retained, original, input);
@@ -660,7 +661,7 @@ export function createSceneWriting({
             labels.join("\n\n") +
             "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
           : !remote && !solo && writerSubmission.some((part) => part.kind === "speech")
-            ? "Keep the original speaker and terms. Knowing a fact does not make someone a witness. Let uncertainty and guesses sound like the character."
+            ? "Keep the original speaker and terms. Knowing a fact does not make someone a witness."
             : "";
         const fitted = fitSceneWritingMessages(
           model,

@@ -994,7 +994,8 @@ export function narrationContinuityContext(
       scene.visitEvent && opening
         ? []
         : [
-            ...(history.recallCandidates ?? []),
+            // A second fuzzy match from the same transcript can compete with the recovered exchange.
+            ...(history.recallCandidates ?? []).filter((view) => !earlier || !history.sceneWindow.has(view.id)),
             ...(sharedRecall.some((view) => transcriptIds.has(view.id)) ? [] : (history.incidentalSharedRecall ?? [])),
           ];
     const recallCandidates = [...new Set([...bookedRecall, ...conversationalRecall])];
@@ -1182,23 +1183,27 @@ export function narrationContinuityContext(
     const clear = lexical && lexical.score >= 2 * (ranked[1]?.score ?? 0);
     // The initial local search can spend its entire cold batch on rows that still fit.
     // Use the same bounded ranker on the omitted common projection, never on private drafts.
+    const fallback = () => selectParts(kept, dialogueOnlyHistory);
     const select = (similarity?: RecallPriority) => {
-      // Already visible rows can rule out a spurious match, but index missing rows first.
-      const [match, second] = ranked
-        .map(({ row, score }) => ({
-          row,
-          semantic: similarity?.(row.block.text, ids.has(row.block.evidenceId!) ? -1 : score) ?? 0,
-        }))
-        .sort((a, b) => b.semantic - a.semantic);
-      // Require a lead among qualifying local matches. On a near tie prefer distinctive words.
-      const best =
-        exact.length === 1
-          ? exact[0]
-          : match && match.semantic - (second?.semantic ?? 0) >= 0.05
-            ? match.row
-            : lexical?.row;
+      // A long answer can drown out the question that prompted it. Rank shared player
+      // wording separately, falling back to the exchange for reply-only details.
+      // Register each pair together at equal priority in the bounded local batch.
+      const scores = similarity
+        ? ranked.map(({ row, score }) => {
+            const { block } = row;
+            const priority = ids.has(block.evidenceId!) ? -1 : score;
+            const exchange = similarity(block.text, priority);
+            const cue = block.sharedExchange?.player;
+            return { row, exchange, cue: cue ? similarity(cue, priority) : exchange };
+          })
+        : [];
+      const match = (field: "cue" | "exchange") => {
+        const [first, second] = scores.sort((a, b) => b[field] - a[field]);
+        if (first && first[field] > 1.1 * (second?.[field] ?? 0)) return first.row;
+      };
+      const best = exact.length === 1 ? exact[0] : (match("cue") ?? match("exchange") ?? lexical?.row);
       if (!best || ids.has(best.block.evidenceId!))
-        return { selected: selectParts(kept, dialogueOnlyHistory), trade: undefined };
+        return { selected: fallback(), trade: undefined, evidenceId: undefined };
       const { text, evidenceId, transcriptAt } = best.block;
       const earlier: Part = {
         ...best,
@@ -1210,13 +1215,11 @@ export function narrationContinuityContext(
       };
       const selected = selectParts(kept, dialogueOnlyHistory, earlier);
       // Try free space first. Only offer the oldest row in trade, keeping the last three.
-      const trade =
-        kept.length > 3 && selected.parts.includes(earlier)
-          ? { evidenceId: evidenceId!, select: () => selectParts(kept.slice(1), dialogueOnlyHistory, earlier) }
-          : undefined;
-      return { selected, trade };
+      if (!selected.parts.includes(earlier)) return { selected: fallback(), trade: undefined, evidenceId: undefined };
+      const trade = kept.length > 3 ? () => selectParts(kept.slice(1), dialogueOnlyHistory, earlier) : undefined;
+      return { selected, trade, evidenceId };
     };
-    return { query: clear ? "" : query, select };
+    return { query: clear ? "" : query, select, fallback };
   }
   return {
     episodeId,

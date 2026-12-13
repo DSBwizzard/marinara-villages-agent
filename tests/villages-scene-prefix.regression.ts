@@ -1,4 +1,4 @@
-// Test cases: scene-prefix/short-speaker-captions, scene-prefix/current-native-context, scene-prefix/ordinary-budget, scene-prefix/prose-crossings, scene-prefix/inline-speech, scene-prefix/returning-resident, scene-prefix/duplicate-captions, scene-prefix/shared-npc
+// Test cases: scene-prefix/short-speaker-captions, scene-prefix/current-native-context, scene-prefix/ordinary-budget, scene-prefix/prose-crossings, scene-prefix/inline-speech, scene-prefix/returning-resident, scene-prefix/duplicate-captions, scene-prefix/shared-npc, scene-prefix/long-recall
 import { archivedSceneCapture, replayArchivedScene } from "./helpers/archived-scene.fixture.js";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
@@ -567,6 +567,97 @@ await runCase("scene-prefix/returning-resident", async () => {
     offline = true;
     await send(latest, "pressure-word", "Weighing?");
     assert(captures.at(-1)!.includes("The sunny site sounds right for your pie stand."));
+  } finally {
+    await host.stop();
+    mock.timers.reset();
+  }
+});
+
+await runCase("scene-prefix/long-recall", async () => {
+  mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-09T10:00:00.000Z") });
+  const captures: string[] = [];
+  let refusedTrade = false;
+  let largestBatch = 0;
+  const host = await packagedSceneServer({
+    rawCompletion: true,
+    configure(world, now) {
+      configureSceneCostWorld(world, now, "ordinary");
+      world.spontaneousEvents = false;
+    },
+    embeddings: {
+      spaceId: "local:Xenova/all-MiniLM-L6-v2:q8:mean:normalized:v1",
+      embed: async (texts) => {
+        if (captures.length < 32) throw new Error("Cold index");
+        largestBatch = Math.max(largestBatch, texts.length);
+        return texts.map((text) => {
+          if (
+            text.startsWith("What was the forecast") ||
+            (text.includes("storm should ease") && !text.includes("try then"))
+          )
+            return [0, 1];
+          if (text.startsWith("Which view") || text.includes("harbour at dawn")) return [1, 0];
+          return [0, 0];
+        });
+      },
+    },
+  });
+  const fit = host.model.fitContext;
+  host.model.fitContext = (messages, options) => {
+    const result = fit(messages, options);
+    if (captures.length === 36 && messages.some((row) => row.content.includes("harbour at dawn"))) {
+      if (messages.filter((row) => row.role === "assistant").length === 11) refusedTrade = true;
+      return { ...result, messages: [], trimmed: true };
+    }
+    if (captures.length >= 32 && messages.filter((row) => row.role === "assistant").length > 14)
+      return { ...result, messages: [], trimmed: true };
+    return result;
+  };
+  host.model.chatComplete = async (messages) => {
+    const i = captures.push(messages.map(({ content }) => content).join("\n"));
+    return {
+      content: i === 1 ? "I drew the harbour at dawn." : i === 2 ? "We can try then." : "Cup " + i + " tastes fine.",
+      finishReason: "stop",
+    };
+  };
+  const send = async (session: { id: string; sceneRevision: number }, submissionId: string, text: string) => {
+    const response = await host.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/turn",
+      payload: {
+        sessionId: session.id,
+        submissionId,
+        mode: "chat",
+        targetId: "",
+        expectedSceneRevision: session.sceneRevision,
+        ...sceneChatDraft('"' + text + '"'),
+      },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json().session;
+  };
+  try {
+    const start = (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
+    let latest = await send(start, "sketch", "How did your day begin?");
+    latest = await send(latest, "weather", "The storm should ease around noon.");
+    for (let n = 3; n < 32; n++) latest = await send(latest, "sample-" + n, "Tea sample number " + n + ".");
+    latest = await send(latest, "change", "Back to work.");
+    // Only the reply carries the first fact. Only the player cue matches the second.
+    latest = await send(latest, "answer", "Which view did you sketch?");
+    assert(captures[32].includes("I drew the harbour at dawn."));
+    latest = await send(latest, "cue", "What was the forecast?");
+    assert(captures[33].includes("We can try then."));
+    latest = await send(latest, "next", "More tea?");
+    latest = await send(latest, "again", "Sugar?");
+    // If even a trade fails, keep the original recent transcript.
+    await send(latest, "refuse", "Harbour?");
+    assert(refusedTrade);
+    assert(!captures[36].includes("harbour at dawn"));
+    assert.equal(largestBatch, 25);
+    for (const content of captures.slice(32)) {
+      assert(!content.includes("Tea sample number 24."));
+      assert(content.includes("Tea sample number 25."));
+      assert(content.includes("Back to work."));
+    }
   } finally {
     await host.stop();
     mock.timers.reset();

@@ -430,10 +430,14 @@ export function historyPressureBoundary<T>(
   ordinal: (row: T) => number | undefined,
 ): number {
   if (!firstFit) return firstFit;
-  const last = Math.min(firstFit + 3, rows.length - Math.min(3, rows.length - firstFit));
-  for (let start = firstFit; start <= last && start < rows.length; start++) {
-    const position = ordinal(rows[start]);
-    if (position !== undefined && position % 4 === 0) return start;
+  // Long replies can consume several older rows per Send. Prefer a wider boundary
+  // only when an entire block of eight recent exchanges will still fit.
+  for (const size of [8, 4]) {
+    const last = Math.min(firstFit + size - 1, rows.length - (size === 8 ? 8 : 3));
+    for (let start = firstFit; start <= last; start++) {
+      const position = ordinal(rows[start]);
+      if (position !== undefined && position % size === 0) return start;
+    }
   }
   return firstFit;
 }
