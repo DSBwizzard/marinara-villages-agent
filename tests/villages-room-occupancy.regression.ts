@@ -145,10 +145,8 @@ async function main() {
   const card = readEffectiveVillagerCard(world.villagers.find((entry) => entry.characterId === "visible")!);
   const prompt = await currentScenePrompt(world, card, "chat", "What are you doing?", scene);
   const packet = scenePromptPacket(prompt, "location");
-  assert.equal(
-    packet.location.residents.find((resident: { characterId: string }) => resident.characterId === "visible").zone.id,
-    "common",
-  );
+  assert.equal(packet.location.zone.id, "common");
+  assert.deepEqual(packet.location.withPlayer, [{ who: "visible", doing: "sorting herbs" }]);
   assert.doesNotMatch(prompt, /HIDDEN_ACTIVITY_POISON/u);
   assert.doesNotMatch(
     JSON.stringify(packet.location),

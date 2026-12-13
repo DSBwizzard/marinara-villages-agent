@@ -44,6 +44,12 @@ export function contactNeighbors(venue: VillageVenue, zoneId: string, scene?: Ve
   return contactNeighborIds(venueZones(sceneLayoutVenue(venue, scene)), zoneId);
 }
 export function hearsPlayerSpeech(scene: VenueScene, actor: string, zone: string, origin: string, neighbors: string[]) {
+  if (scene.contactGeneration?.hearing === "local")
+    return (
+      !!zone &&
+      (zone === origin ||
+        (neighbors.includes(zone) && scene.contactGeneration.doorwayVoiceIds?.includes(actor) === true))
+    );
   return (
     !!zone &&
     (zone === origin ||

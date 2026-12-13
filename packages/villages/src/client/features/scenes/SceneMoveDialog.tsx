@@ -11,6 +11,7 @@ export type SceneMoveZone = {
   label: string;
   connectedTo?: string[];
   status?: string;
+  callable?: boolean;
   allowed?: boolean;
   canTrespass?: boolean;
   image?: string;

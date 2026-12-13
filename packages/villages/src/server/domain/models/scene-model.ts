@@ -52,6 +52,12 @@ export type VenueSubmission = {
   mode: "chat" | "contact" | "leave";
   targetId: string;
   rememberFor?: string;
+  plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
+  moveWithZoneId?: string;
+  /** Only the last published invitation can be taken up, in the same Scene revision. */
+  invitation?: { revision: number; incarnation: string; accessRevision?: number };
+  accessRequest?: import("../../../shared/contracts/village.js").SceneAccessRequest;
+  sceneAction?: import("../../../shared/contracts/village.js").SceneAction;
   sayLength?: number;
   composition?: import("../../../shared/helpers/scene-composer.js").ScenePartEnd[];
   at: string;
@@ -152,10 +158,14 @@ export type VenueScene = {
   contactGeneration?: {
     zoneEvents?: boolean;
     /** Captured on new requests so retained older replies keep their original routing. */
-    hearing?: "direct" | "connected";
+    hearing?: "local" | "direct" | "connected";
     venue?: import("./world.js").VillageVenue;
     instruction: string;
     trespassReactionId?: string;
+    plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
+    moveWith?: { actorId: string; zoneId: string };
+    accessRequest?: import("../../../shared/contracts/village.js").SceneAccessRequest;
+    sceneAction?: import("../../../shared/contracts/village.js").SceneAction;
     contactKind?: "call" | "knock";
     localIds: string[];
     remoteIds: string[];

@@ -412,6 +412,7 @@ export function prepareContinuityKeep(
   return {
     header,
     write,
+    effectiveClass: sourceOwner.class,
     admission: {
       ...admission,
       sources,

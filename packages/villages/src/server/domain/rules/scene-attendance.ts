@@ -4,8 +4,8 @@ import { captureSceneLayout } from "./scene-layout.js";
 import type { SceneAttendance, VenueScene } from "../models/scene-model.js";
 import type { VillageState, VillageVenue, VillagePlaceView } from "../models/world.js";
 import { agendaAt } from "./agenda-plan.js";
-import { agendaBlocksFor, agendaDateKey } from "./agenda-week.js";
-import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
+import { agendaBlocksFor, agendaDateKey, agendaPersonalPlansPending } from "./agenda-week.js";
+import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { activeOuting, positionUntil, routineIdentity } from "./outing-presence.js";
 import { evaluateZoneAccess } from "./venue-access.js";
 import { contactNeighborIds } from "../../../shared/helpers/zone-contact.js";
@@ -35,16 +35,37 @@ export function sameSceneRoutine(village: VillageState, scene: VenueScene, actor
   const timeZone = village.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const before = new ZonedDate(scene.sceneAttendance?.capturedAt ?? scene.startedAt, timeZone);
   const after = new ZonedDate(now, timeZone);
-  const block = (person: typeof resident, at: Date) =>
-    agendaAt(person.agenda, at.getHours() * 60 + at.getMinutes(), at);
-  const date = agendaDateKey(after);
-  if (agendaDateKey(before) !== date) return false;
-  const beforeMinute = before.getHours() * 60 + before.getMinutes();
-  const afterMinute = after.getHours() * 60 + after.getMinutes();
+  const minute = (at: Date) => at.getHours() * 60 + at.getMinutes();
+  const block = (person: typeof resident, at: Date) => agendaAt(person.agenda, minute(at), at);
+  if (
+    after < before ||
+    previous.incarnation !== resident.incarnation ||
+    routineIdentity(block(previous, before)) !== routineIdentity(block(resident, before))
+  )
+    return false;
+  if (!resident.agenda) return true;
+  let start = before;
+  const lastDay = agendaDateKey(after);
+  while (agendaDateKey(start) !== lastDay) {
+    if (positionUntil(resident, start) < 1440) return false;
+    const nextDay = new ZonedDate(
+      calendarDate(start, start.getFullYear(), start.getMonth(), start.getDate() + 1),
+      timeZone,
+    );
+    const lastBeforeMidnight = new ZonedDate(nextDay.getTime() - 1, timeZone);
+    // A repeated local hour may have already crossed an attendance boundary.
+    if (
+      nextDay <= start ||
+      start.getTimezoneOffset() !== lastBeforeMidnight.getTimezoneOffset() ||
+      routineIdentity(block(resident, lastBeforeMidnight)) !== routineIdentity(block(resident, nextDay))
+    )
+      return false;
+    start = nextDay;
+  }
   return (
-    afterMinute >= beforeMinute &&
-    routineIdentity(block(previous, before)) === routineIdentity(block(resident, before)) &&
-    afterMinute < positionUntil(resident, before)
+    start.getTimezoneOffset() === after.getTimezoneOffset() &&
+    minute(after) >= minute(start) &&
+    minute(after) < positionUntil(resident, start)
   );
 }
 
@@ -171,9 +192,9 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
       (!!findNpc(village, id) || sameSceneRoutine(village, scene, id, now))
     );
   };
-  const accompanying = (scene.accompanying ?? []).filter((row) => sameRoutine(row.characterId));
+  const continuing = (scene.accompanying ?? []).filter((row) => sameRoutine(row.characterId));
   const positions = new Map(
-    accompanying.flatMap((row) => {
+    continuing.flatMap((row) => {
       const zone = resolveVenueZone(venue, row.zoneId);
       return zone
         ? [
@@ -193,6 +214,86 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
     }),
   );
   const attendance = captureSceneAttendance(village, venue.id, now, positions);
+  // Capacity can displace a companion. NPCs and founders retain the original admission below.
+  const accompanying = continuing.filter(({ characterId, zoneId }) => {
+    if (!positions.has(characterId) || scene.departedIds?.includes(characterId)) return false;
+    if (findNpc(village, characterId) || gatheringIds.includes(characterId))
+      return scene.sceneAttendance?.occupants.some((row) => row.characterId === characterId);
+    return attendance.occupants.some((row) => row.characterId === characterId && row.zoneId === zoneId);
+  });
+  // During an unprepared week a free interval can continue at the last witnessed place.
+  // A fixed activity between captures ends that evidence even when the resident is free again.
+  const after = new ZonedDate(now, village.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const before = new ZonedDate(scene.sceneAttendance?.capturedAt ?? scene.startedAt, after.zone);
+  const nextDay = calendarDate(before, before.getFullYear(), before.getMonth(), before.getDate() + 1);
+  const today = agendaDateKey(after);
+  const recent =
+    before <= after &&
+    before.getTimezoneOffset() === after.getTimezoneOffset() &&
+    (agendaDateKey(before) === today || agendaDateKey(nextDay) === today);
+  const candidates: SceneAttendance["occupants"] = [];
+  for (const old of recent && !foundingRoster.length ? (scene.sceneAttendance?.occupants ?? []) : []) {
+    const resident = village.villagers.find((person) => person.characterId === old.characterId);
+    const agenda = resident?.agenda;
+    if (
+      !resident ||
+      !agenda ||
+      !agendaPersonalPlansPending(agenda, today) ||
+      positions.has(old.characterId) ||
+      scene.departedIds?.includes(old.characterId) ||
+      activeOuting(village, resident, now) ||
+      !scene.continuity?.facts.villagers.some(
+        (person) => person.characterId === old.characterId && person.incarnation === resident.incarnation,
+      )
+    )
+      continue;
+    const freeThrough = (day: Date, start: number, end: number) =>
+      agendaBlocksFor(agenda, day)
+        .filter((row) => row.endMinute > start && row.startMinute <= end)
+        .every(
+          (row) =>
+            row.purpose === "unplanned" &&
+            row.flexible &&
+            !row.venueId &&
+            !row.zoneId &&
+            !row.essential &&
+            !row.commitmentId &&
+            !row.restKind,
+        );
+    const firstMinute = before.getHours() * 60 + before.getMinutes(),
+      lastMinute = after.getHours() * 60 + after.getMinutes();
+    if (
+      agendaDateKey(before) === today
+        ? !freeThrough(after, firstMinute, lastMinute)
+        : !freeThrough(before, firstMinute, 1439) || !freeThrough(after, 0, lastMinute)
+    )
+      continue;
+    candidates.push({ ...old, name: resident.cardSnapshot.name, doing: "Taking care of their own affairs" });
+  }
+  // A restored escort can make a waiting guest eligible in the same room.
+  let admitted = true;
+  while (admitted && candidates.length) {
+    admitted = false;
+    for (const old of [...candidates]) {
+      const zone = resolveVenueZone(venue, old.zoneId);
+      if (
+        !zone ||
+        !physicallyUsableZone(village, venue, zone, now) ||
+        !evaluateZoneAccess(venue, zone, old.characterId, {
+          ...sceneAccessContext({ ...scene, sceneAttendance: attendance, accompanying }, after),
+          environment: village.narrative,
+        }).allowed ||
+        attendance.occupants.filter(
+          (row) => row.zoneId === zone.id && row.characterId !== old.characterId && !findNpc(village, row.characterId),
+        ).length >= MAX_ZONE_VILLAGERS
+      )
+        continue;
+      attendance.occupants = attendance.occupants.filter((row) => row.characterId !== old.characterId);
+      attendance.occupants.push(old);
+      candidates.splice(candidates.indexOf(old), 1);
+      admitted = true;
+    }
+  }
   const zoneId = scene.zoneId;
   if (
     scene.status === "opening" &&

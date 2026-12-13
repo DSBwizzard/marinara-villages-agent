@@ -8,9 +8,15 @@ const BUILT_IN_SPACE = "local:Xenova/all-MiniLM-L6-v2:q8:mean:normalized:v1";
 export function createLocalRecall(resolve: () => Promise<CapabilityRuntimeHost["embeddings"] | undefined>) {
   const cache = new Map<string, number[]>();
   const document = (text: string) => text.trim().slice(0, 1300);
-  return async function rankRecall<T>(query: string, build: (rank?: RecallPriority) => T, signal?: AbortSignal) {
+  return async function rankRecall<T>(
+    query: string,
+    build: (rank?: RecallPriority) => T,
+    signal?: AbortSignal,
+    bounded = AbortSignal.timeout(2500),
+  ) {
+    signal?.throwIfAborted();
+    if (bounded.aborted) return build();
     if (!query.trim()) return build();
-    const bounded = AbortSignal.timeout(2500);
     const request = signal ? AbortSignal.any([signal, bounded]) : bounded;
     let stop = () => {};
     const aborted = new Promise<null>((resolve) => {

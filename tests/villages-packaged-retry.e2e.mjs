@@ -94,7 +94,9 @@ await withBrowser({ close: server.stop }, async () => {
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => turns.length).toBe(1);
     assert.equal(server.calls(), 1, "one combined GM response");
-    assert(server.scene().lines.some((line) => line.speakerId === "mara" && line.content === "Hello there."));
+    assert(
+      server.scene().lines.some((line) => line.role === "assistant" && line.content === "Mara says, “Hello there.”"),
+    );
     const saved = structuredClone(server.records.get("villages-venue-visit-browser"));
     const replay = await server.app.inject({
       method: "POST",
@@ -128,9 +130,7 @@ await withBrowser({ close: server.stop }, async () => {
       attempts++;
       if (attempts === 1) return { content: "{invalid", finishReason: "stop" };
       return {
-        content: JSON.stringify({
-          segments: [{ kind: "dialogue", speakerId: "mara", text: "Let's wait for the shower to pass." }],
-        }),
+        content: "Mara says, “Let's wait for the shower to pass.”",
         finishReason: "stop",
       };
     };

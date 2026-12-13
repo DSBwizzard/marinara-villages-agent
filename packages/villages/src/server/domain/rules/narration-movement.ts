@@ -404,13 +404,19 @@ export function applyNarrationDeparture(
     line = context.lines[segment],
     venue = findLocation(state, context.scene.placeId);
   const positions = narrationPositions(context, { index: segment, side: "before" });
+  const remoteDeparture =
+    readset.proseSceneReply &&
+    line?.narratorOnly &&
+    readset.sceneCrossings?.some(
+      (route) => route.actorId === who && route.from === positions[who] && route.to === null,
+    );
   memoryRequire(
     who !== "player" &&
       actor &&
       continuityActor(state, who)?.incarnation === actor.incarnation &&
       venue &&
       positions[who] &&
-      positions[who] === positions.player &&
+      (positions[who] === positions.player || remoteDeparture) &&
       line?.kind === "narration",
     "departure needs this current locally present resident and crossing narration",
   );
@@ -419,13 +425,14 @@ export function applyNarrationDeparture(
     "the admitted departure route changed",
   );
   memoryRequire(
-    sources.some(
-      (source) =>
-        source.unitId === line.id &&
-        source.kind === "observation" &&
-        source.perceptions.some((row) => row.actorId === "player" && row.channel === "sight"),
-    ),
-    "departure needs an actual observed exit, not a promise or remote voice",
+    remoteDeparture ||
+      sources.some(
+        (source) =>
+          source.unitId === line.id &&
+          source.kind === "observation" &&
+          source.perceptions.some((row) => row.actorId === "player" && row.channel === "sight"),
+      ),
+    "departure needs an admitted endpoint and a valid crossing result",
   );
   const scene = {
       ...context.scene,

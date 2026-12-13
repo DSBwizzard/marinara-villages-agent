@@ -10,10 +10,11 @@ type ProjectedHistory = NonNullable<ReturnType<typeof gmEpisodeView>>;
 export function witnessedMoment(
   episode: AcceptedEpisode,
   view: ProjectedHistory,
-  id: string,
+  id: string | readonly string[],
   zoneId: string | undefined,
   recall?: RecallPriority,
 ) {
+  const peers = typeof id === "string" ? [id] : id;
   type Moment = {
     text: string;
     direct: boolean;
@@ -25,30 +26,31 @@ export function witnessedMoment(
   if (zoneId)
     for (const { line, positions } of positionedEpisodeLines(episode)) {
       const zone = positions.get("player");
-      if (zone === zoneId && zone === positions.get(id) && zone === line.zoneId) together.add(line.id);
+      if (zone === zoneId && peers.some((peer) => zone === positions.get(peer)) && zone === line.zoneId)
+        together.add(line.id);
     }
   for (const line of view.segments) {
     if (zoneId && !together.has(line.id)) continue;
-    const channel = line.perceivedBy[id];
+    const channel = line.perceivedBy.player;
     if (
       !("text" in line) ||
       !line.text ||
       (channel !== "sight" && channel !== "words") ||
-      line.perceivedBy.player !== channel
+      !peers.some((peer) => line.perceivedBy[peer] === channel)
     )
       continue;
     moments.push({
       text: line.text,
-      direct: line.speakerId === id || channel === "sight",
+      direct: peers.includes(line.speakerId) || channel === "sight",
       segments: [line],
       groundedInput: [],
     });
   }
   for (const input of view.groundedInput) {
-    if (input.for !== id || (input.channel !== "words" && input.channel !== "sight")) continue;
+    if (!peers.includes(input.for) || (input.channel !== "words" && input.channel !== "sight")) continue;
     const positions = episode.grounding.find((source) => source.id === input.id)?.positions;
     const inputZone = positions ? positions.player : episode.actors.find((actor) => actor.id === "player")?.zoneId;
-    const peerZone = positions ? positions[id] : episode.actors.find((actor) => actor.id === id)?.zoneId;
+    const peerZone = positions ? positions[input.for] : episode.actors.find((actor) => actor.id === input.for)?.zoneId;
     if (zoneId && (inputZone !== zoneId || peerZone !== zoneId)) continue;
     const matching = view.groundedInput.filter(
       (other) => other.id === input.id && other.text === input.text && other.channel === input.channel,
@@ -61,8 +63,42 @@ export function witnessedMoment(
     .sort((a, b) => b.score - a.score || Number(b.moment.direct) - Number(a.moment.direct));
   const best = ranked[0];
   // An earlier meeting supplies context on its own. A topical excerpt needs its own relevance score.
-  if (!best || (!zoneId && best.score <= 0)) return;
-  return { ...view, segments: best.moment.segments, groundedInput: best.moment.groundedInput, letters: [] };
+  if (!best || (typeof id === "string" && !zoneId && best.score <= 0)) return;
+  const { groundedInput } = best.moment;
+  const segments = [...best.moment.segments];
+  if (typeof id === "string" || !segments.length || !peers.includes(segments[0].speakerId))
+    return { ...view, segments, groundedInput, letters: [] };
+  // Keep the single witnessed lead-in. Several submissions have no reliable link to an individual answer.
+  const speaker = segments[0].speakerId;
+  const originalIndex = episode.segments.findIndex((line) => line.id === segments[0].id);
+  const nextId = originalIndex < 0 ? undefined : episode.segments[originalIndex + 1]?.id;
+  const next = view.segments.find((line) => line.id === nextId);
+  if (
+    best.score > 0 &&
+    next?.speakerId === speaker &&
+    ranked.some(({ moment, score }) => score > 0 && moment.segments[0] === next)
+  )
+    segments.push(next);
+  const prompts = view.groundedInput.filter(
+    (input) =>
+      input.for === speaker &&
+      input.channel === "words" &&
+      view.groundedInput.some(
+        (row) =>
+          row.id === input.id && row.for === "player" && row.channel === input.channel && row.text === input.text,
+      ),
+  );
+  const prompt = prompts.length === 1 ? prompts[0] : undefined;
+  return {
+    ...view,
+    segments,
+    groundedInput: prompt
+      ? view.groundedInput.filter(
+          (row) => row.id === prompt.id && row.channel === prompt.channel && row.text === prompt.text,
+        )
+      : [],
+    letters: [],
+  };
 }
 
 /** Automatic callbacks leave appointment terms to the calendar. Topical recall uses the original witness view. */
@@ -80,7 +116,7 @@ export function incidentalHistory<T extends { episode: AcceptedEpisode; view: Pr
       appointmentUnits.set(source.episodeId, units);
     }
   }
-  return candidates.map((row) => {
+  const incidental = candidates.map((row) => {
     const units = appointmentUnits.get(row.episode.id);
     if (!units) return row;
     const inputs = new Set(
@@ -97,11 +133,12 @@ export function incidentalHistory<T extends { episode: AcceptedEpisode; view: Pr
       },
     };
   });
+  return { incidental, appointmentUnits };
 }
 
 export function lastSharedEncounter(
   candidates: { episode: AcceptedEpisode; view: ProjectedHistory; index: number }[],
-  current: { sceneId: string; zoneId: string; ids: readonly string[]; after: number },
+  current: { sceneId: string; zoneId: string; ids: readonly string[]; after: number; sharedPlaceId?: string },
   holderKeys: Set<string>,
   recall?: RecallPriority,
 ) {
@@ -148,7 +185,7 @@ export function lastSharedEncounter(
     for (; i >= 0 && views.length < 3; i--) {
       const { episode, view } = exchanges[i];
       if (episode.sceneId !== meeting.sceneId || sharedZones(episode).encounter !== zone) break;
-      const excerpt = witnessedMoment(episode, view, id, zone, recall);
+      const excerpt = current.sharedPlaceId ? view : witnessedMoment(episode, view, id, zone, recall);
       if (excerpt) views.push(excerpt);
     }
     return views;

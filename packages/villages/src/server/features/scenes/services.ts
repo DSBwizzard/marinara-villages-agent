@@ -11,6 +11,7 @@ export interface SceneQueries {
   progressBacklog: import("./scene-query-service.js").SceneQueryService["progressBacklog"];
   readHistoryPage: import("./scene-query-service.js").SceneQueryService["readHistoryPage"];
   readPlaybackPage: import("./scene-query-service.js").SceneQueryService["readPlaybackPage"];
+  readTurnReport: import("./scene-query-service.js").SceneQueryService["readTurnReport"];
   projectSceneResponse: import("./scene-query-service.js").SceneQueryService["projectSceneResponse"];
   listVenueVisits: typeof import("./archive.js").listVenueVisits;
   processSavedExchange: typeof import("./progress.js").processSavedExchange;

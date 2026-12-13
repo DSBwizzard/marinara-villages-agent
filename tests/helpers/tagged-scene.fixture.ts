@@ -5,8 +5,8 @@ export function sceneChatDraft(message: string, kind: "say" | "do" = "say") {
 }
 
 export function crossingRows(prompt: string): [number, string, string | null, string, ...string[]][] {
-  const line = prompt.split("\n").find((row) => row.includes("Crossing choices [N,"));
-  return line ? JSON.parse(line.slice(line.indexOf("]: ", line.indexOf("Crossing choices [N,")) + 3)) : [];
+  const rows = /(?:Resident routes|Crossing choices) \[N,[^\n]*?\]: ([^\n]+)/u.exec(prompt);
+  return rows ? JSON.parse(rows[1]) : [];
 }
 export function fixtureCrossing(prompt: string, actor: string, to: string | null, trespass = false) {
   const row = crossingRows(prompt).find(
@@ -19,7 +19,8 @@ export function fixtureCrossing(prompt: string, actor: string, to: string | null
 
 /** Translate the older fixture notation into the current reply format. Deliberately malformed fixtures stay raw. */
 export function flatFixtureReply(messages: { content: string }[], content: string) {
-  if (!messages.some((row) => row.content.includes('{"scene":['))) return content;
+  if (!messages.some((row) => row.content.includes('{"scene":[') || row.content.includes("Write plain paragraphs.")))
+    return content;
   const raw = parseSceneObject(content) as Record<string, any> | null;
   if (!raw || !Array.isArray(raw.beats) || Object.keys(raw).some((key) => !["beats", "memories"].includes(key)))
     return content;
@@ -61,14 +62,6 @@ export function flatFixtureReply(messages: { content: string }[], content: strin
           evidence.length
         )
           entry.evidence = [...evidence];
-        if (
-          field === "visible" &&
-          !entry.who &&
-          !entry.actors &&
-          entry.choice === undefined &&
-          prompt.includes('give surroundings view:"scene"')
-        )
-          entry.view ??= "scene";
         scene.push(entry);
         if (who && typeof who === "object") who = who.name;
       }
@@ -82,7 +75,12 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
   const flat = flatFixtureReply(messages, content);
   if (flat !== content) return flat;
   const reminder = messages.at(-1)?.content ?? "";
-  const writer = messages.some((row) => row.content.includes('{"beats":[') || row.content.includes('{"scene":['));
+  const writer = messages.some(
+    (row) =>
+      row.content.includes('{"beats":[') ||
+      row.content.includes('{"scene":[') ||
+      row.content.includes("Write plain paragraphs."),
+  );
   const typedSpeech = reminder.includes('{"words":"<audible words>"}');
   if (!writer && !typedSpeech && !reminder.includes("Put each lasting change on its own tag line.")) return content;
   const entrance = reminder.includes("Narration [scene]:");
@@ -134,8 +132,6 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
           cross: fixtureCrossing(reminder, line.who, line.kind === "departure" ? null : line.to, !!line.trespass),
           parts: [part],
         };
-      } else if (line.kind === "narration" && !line.actors && reminder.includes('give surroundings view:"scene"')) {
-        part.view = "scene";
       }
       if (line.actors) part.actors = line.actors;
       if (line.delivery === "whisper") part.whisper = line.targetId;
@@ -204,7 +200,7 @@ export function sceneFixtureText(messages: { content: string }[], content: strin
           reminder
             .split("\n")
             .find((line) => line.startsWith("Visit choices "))
-            ?.match(/: (\[.*\])\. Add terms/u)?.[1] ?? "[]",
+            ?.match(/: (\[.*\])\. Move/u)?.[1] ?? "[]",
         );
         const choice = choices.find(
           ([_, speaker, venue, zone]: any[]) => speaker === by && terms.venue === venue && terms.zone === zone,

@@ -1,5 +1,4 @@
 // Test cases: native-exchange/before-world, native-exchange/after-world, native-exchange/before-scene, native-exchange/after-scene
-import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
@@ -9,9 +8,7 @@ import { continuityViews } from "../packages/villages/src/server/domain/rules/co
 for (const fault of ["before-world", "after-world", "before-scene", "after-scene"])
   await runCase("native-exchange/" + fault, async () => {
     const host = await packagedSceneServer({
-      configure(world) {
-        world.venues[0].access!.managerIds = ["mara"];
-      },
+      rawCompletion: true,
     });
     let calls = 0,
       armed = false,
@@ -23,35 +20,21 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
       return {
         finishReason: "stop",
         content: JSON.stringify({
-          segments: [
+          scene: [
             {
-              id: "said",
-              kind: "dialogue",
-              speakerId: "mara",
-              text: "You have standing permission to visit the Common room.",
-              requires: ["grant"],
+              kind: "room",
+              text: "An empty teacup stands on the bench.",
             },
-            { id: "tea", kind: "dialogue", speakerId: "mara", text: "I prefer ginger tea.", requires: ["note"] },
-          ],
-          commands: [
             {
-              id: "grant",
-              type: "access.decide",
-              by: "mara",
-              venue: "mill",
-              zone: "common",
-              decision: { outcome: "standing", visitor: "player" },
-              at: "said",
-              source: ["said"],
-            },
-          ],
-          keep: [
-            {
-              id: "note",
-              for: ["mara", "player"],
-              class: "information",
+              kind: "speech",
+              who: "mara",
               text: "I prefer ginger tea.",
-              source: ["tea"],
+              keep: {
+                id: "note",
+                for: ["mara", "player"],
+                class: "information",
+                text: "I prefer ginger tea.",
+              },
             },
           ],
         }),
@@ -84,13 +67,14 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
       const payload = {
         sessionId: "browser",
         submissionId: "a1111111-1111-4111-8111-111111111111",
-        ...sceneChatDraft("I ask about tea and permission."),
+        message: "I set my empty teacup on the bench and ask about tea.",
+        sceneAction: { kind: "room", operation: "change" },
         mode: "chat",
         targetId: "",
         expectedSceneRevision: host.scene().sceneRevision,
       };
       const first = await host.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload });
-      assert(failed, "the requested native publication boundary was exercised");
+      assert(failed, "the requested native publication boundary was exercised " + first.body.slice(0, 400));
       if (fault.startsWith("after")) assert(afterCommitFault, "the lost acknowledgement followed a committed row");
       assert.equal(calls, 1);
       const pendingWorld = fixtureVillageState(host.records.get("villages-village").data, host.records);
@@ -102,9 +86,10 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
         ),
       ).length;
       assert.equal(
-        pendingWorld.venues[0].access!.permissions.length,
+        pendingWorld.continuity.versions.filter((v) => v.room && v.text === "An empty teacup stands on the bench.")
+          .length,
         noteCount,
-        "native permission and common meaning publish together despite lost acknowledgement",
+        "the Room change and common meaning publish together despite lost acknowledgement",
       );
       if (first.statusCode !== 200)
         assert.equal(
@@ -130,7 +115,7 @@ for (const fault of ["before-world", "after-world", "before-scene", "after-scene
       );
       assert.equal(world.episodes.records.filter((episode) => episode.sceneId === "browser").length, 1);
       assert.equal(
-        world.venues[0].access!.permissions.filter((permission) => permission.visitorId === "player").length,
+        world.continuity.versions.filter((v) => v.room && v.text === "An empty teacup stands on the bench.").length,
         1,
       );
       for (const id of ["mara", "player"])

@@ -97,13 +97,13 @@ for (const phase of ["attendance", "dispatch"] as const) {
       assert.equal(purchase.length, calls);
       const published = await send("new-walk", current.sceneRevision);
       assert.equal(published.statusCode, 200, published.body);
-      assert.equal(purchase.length, calls + 1);
-      assert(!purchase.at(-1)!.includes('Present speakers: ["Mara"]'));
+      assert.equal(purchase.length, calls, "No resident heard the new Send. It needs no model call.");
+      assert(host.scene().lines.some((line) => line.content === "Nobody answers."));
       const saved = host.scene().lines.filter((line) => line.inputOf === "new-walk");
       assert.equal(saved.length, 1);
       assert(!saved[0].heardBy.includes("mara"));
       assert.equal((await send("new-walk", current.sceneRevision)).statusCode, 200);
-      assert.equal(purchase.length, calls + 1);
+      assert.equal(purchase.length, calls, "No resident heard the new Send. It needs no model call.");
       assert.equal((await active()).retryReply, undefined);
       assert.equal(
         (await host.app.inject({ method: "POST", url: "/api/villages/rooms/retry", payload: { sessionId: before.id } }))
@@ -225,7 +225,9 @@ for (const cut of ["before-submission", "before-episode", "after-episode"] as co
       assert(
         episodes[0].segments.some(
           (segment) =>
-            segment.speakerId === "mara" && segment.heardBy.includes("player") && segment.heardBy.includes("mara"),
+            segment.content === "Mara says, “Hello there.”" &&
+            segment.heardBy.includes("player") &&
+            segment.heardBy.includes("mara"),
         ),
       );
 

@@ -21,15 +21,18 @@ type Arrangement = {
   scope: string;
   termsKey: string;
   terms: string;
+  canDecide: boolean;
 };
 function pendingArrangements(world: VillageState, at: string) {
   const result: Arrangement[] = [];
   for (const venue of world.venues) {
     for (const offer of venue.access?.workOffers ?? []) {
-      if (!offer.requiredIds.includes("player") || offer.approvedIds.includes("player")) continue;
+      if (!offer.requiredIds.includes("player") || offer.requiredIds.every((id) => offer.approvedIds.includes(id)))
+        continue;
       if (!currentWorkOffer(world, venue, offer)) continue;
       result.push({
         kind: "work",
+        canDecide: !offer.approvedIds.includes("player"),
         venue,
         id: offer.id,
         person: offer.characterId,
@@ -45,7 +48,7 @@ function pendingArrangements(world: VillageState, at: string) {
       move.status !== "pending" ||
       move.holdReason ||
       !agreement?.requiredIds.includes("player") ||
-      agreement.approvals.player
+      agreement.requiredIds.every((id) => agreement.approvals[id])
     )
       continue;
     const venue = world.venues.find((v) => v.id === move.proposedVenueId);
@@ -57,6 +60,7 @@ function pendingArrangements(world: VillageState, at: string) {
     }
     result.push({
       kind: "housing",
+      canDecide: !agreement.approvals.player,
       venue,
       id: agreement.requestId,
       person: move.characterId,
@@ -117,7 +121,7 @@ export function sceneArrangementChoices(world: VillageState, scene: VenueScene, 
         {
           offer,
           witnesses: ["player", ...new Set(participants.map((s) => s.speakerId))],
-          choice: { token, terms: offer.terms, canWithdraw: false },
+          choice: { token, terms: offer.terms, canWithdraw: false, canDecide: offer.canDecide },
         },
       ];
     }
@@ -136,7 +140,7 @@ export function decideSceneArrangement(
   const id = "player-arrangement-" + act + "-" + token;
   if (world.episodes.records.some((ep) => ep.commandReceipts.some((r) => r.id === id))) return true;
   const selected = sceneArrangementChoices(world, scene, at).find((row) => row.choice.token === token);
-  if (!selected) return false;
+  if (!selected?.offer.canDecide) return false;
   const { offer, witnesses } = selected,
     yes = act === "accept";
   if (offer.kind === "housing")

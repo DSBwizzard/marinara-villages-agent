@@ -1,6 +1,7 @@
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import type { AcceptedEpisode } from "../models/episode-model.js";
-import type { VenueRecordEvent } from "../models/scene-model.js";
+import type { VenueRecordEvent, VenueSubmission } from "../models/scene-model.js";
+import { MAX_SCENE_EFFECTS } from "./scene-acceptance.js";
 import type { VillageState } from "../models/world.js";
 import { continuityActor } from "./continuity-actors.js";
 import { continuityProtectionUnits, continuitySourceUnit, continuityVersionId, continuityViews } from "./continuity.js";
@@ -62,6 +63,7 @@ export function narrationSceneNotices(
   state: VillageState,
   episode: AcceptedEpisode,
   sourcePlaceId?: string,
+  turn?: VenueSubmission,
 ): VenueRecordEvent[] {
   const player = continuityActor(state, "player")!;
   if (
@@ -86,7 +88,9 @@ export function narrationSceneNotices(
             ? "Ordinary use still restricted"
             : "Repair restriction lifted",
         }
-      : nativeNotices[receipt.kind];
+      : receipt.admission?.firstContact?.approach && receipt.admission.firstContact.spoken.length
+        ? { kind: "venue" as const, text: "Contact established. They heard your words after you approached." }
+        : nativeNotices[receipt.kind];
     if (!label || !receipt.witnesses.includes(player.id)) continue;
     const proof = episode.grounding.find(
       (source) => source.kind === "native" && source.committedReceiptId === receipt.id,
@@ -101,7 +105,7 @@ export function narrationSceneNotices(
       (grant) =>
         grant.id === receipt.id &&
         grant.visitorId === "player" &&
-        grant.duration === "visit" &&
+        (grant.duration === "visit" || grant.duration === "standing") &&
         grant.sceneId === null &&
         !grant.revoked,
     );
@@ -122,10 +126,37 @@ export function narrationSceneNotices(
     });
     notifiedReceipts.add(receipt.id);
   }
-  if (!episode.continuityVersionIds.length) return [...notices.values()];
-
   const accepted = new Set(episode.continuityVersionIds);
-  const views = continuityViews(state.continuity, player, episode.acceptedAt, blocked);
+  const views = accepted.size ? continuityViews(state.continuity, player, episode.acceptedAt, blocked) : [];
+  const action = turn?.sceneAction;
+  const schedule = views.find(
+    ({ version, repaired }) =>
+      !repaired &&
+      accepted.has(version.id) &&
+      version.agenda?.actorId === turn?.targetId &&
+      version.agenda?.kind === (turn?.plan ? "offer" : "told"),
+  );
+  const result = (kind: VenueRecordEvent["kind"], text: string) => {
+    const id = "notice:" + memoryHash([episode.id, "action"]);
+    notices.set(id, { id, kind, text });
+  };
+  if (action?.kind === "availability") {
+    result("memory", schedule ? "Schedule saved in People" : "No new schedule details saved");
+  } else if (turn?.plan) {
+    result("request", schedule ? "Confirm the appointment to book it" : "No appointment offered");
+  } else if (action?.kind === "room") {
+    const updated = state.continuity.versions.some(
+      (version) => accepted.has(version.id) && version.room?.visibility === "observable",
+    );
+    result("venue", updated ? (action.target ? "Room entry updated" : "Room entry added") : "No Room change saved");
+  } else if (turn?.narration?.readset.focusedDecision?.offered) {
+    result("venue", turn.accessRequest ? "Permission awaits confirmation if still available." : "No travel yet.");
+  } else if (turn?.accessRequest && !episode.commandReceipts.some((r) => r.kind === "access")) {
+    result("venue", "No new permission saved");
+  } else if (turn?.moveWithZoneId) {
+    const moved = episode.commandReceipts.some((r) => r.movement?.actorId === "player");
+    result("venue", moved ? "Moved together" : "No move saved");
+  }
   for (const view of views) {
     const { version } = view;
     if (
@@ -152,6 +183,7 @@ export function narrationSceneNotices(
       });
     } else if (
       version.agenda?.kind !== "told" &&
+      version.id !== schedule?.version.id &&
       !version.parentId &&
       !version.sources.some((source) => source.committedReceiptId && notifiedReceipts.has(source.committedReceiptId))
     ) {
@@ -159,5 +191,5 @@ export function narrationSceneNotices(
       notices.set(id, { id, kind: "memory", text: "Memory saved" });
     }
   }
-  return [...notices.values()];
+  return [...notices.values()].slice(0, MAX_SCENE_EFFECTS);
 }

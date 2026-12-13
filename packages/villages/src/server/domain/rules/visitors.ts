@@ -291,7 +291,9 @@ export function visitorPosition(
       return { person, venueId: room.venue.id, zoneId: room.zone.id, name: room.venue.name, sleeping: true };
     return;
   }
-  const placed = positions?.get(person.characterId);
+  const requested = positions?.get(person.characterId);
+  // A full destination ends the override. Resolve the same ordinary visit as on reload.
+  const placed = requested?.zoneId && hasRoom(requested.id, requested.zoneId) ? requested : undefined;
   const venues = state.venues.toSorted(
     (a, b) => Number(b.id === person.trip.venueId) - Number(a.id === person.trip.venueId),
   );

@@ -20,6 +20,8 @@ export type SceneSpeechAction =
 export type NarrationReadset = {
   visitorIntroductionFarewell?: true | 2;
   visitorIds?: string[];
+  explicitPlanning?: true;
+  proposedTime?: import("../../../shared/contracts/agenda.js").ScenePlan;
   agendaAvailability?: import("zod").infer<typeof import("../decoding/agenda-codec.js").agendaAvailability>;
   agendaOptions?: {
     actorId: string;
@@ -49,29 +51,53 @@ export type NarrationReadset = {
   sceneFollowing?: true | 2;
   outingVenues?: string[];
   automaticTrespass?: true | 2;
+  localCompanyOnly?: true;
   sceneVisitOptions?: { actorId: string; venueId: string; zoneId: string; afterHours?: true }[];
   sceneSpeechActions?: SceneSpeechAction[];
+  standingWithdrawal?: string[];
   namedSpeechActions?: true;
   strictSceneReply?: true;
   taggedSceneReply?: true;
   spontaneousOpening?: true;
+  villagerOpening?: true;
   normalizedSceneHeaders?: true | 2;
   orderedSceneBeats?: true | 2;
   actorBeatParts?: true;
   /** Captured writer contract. New requests use one ordered Scene object. */
   writerBeats?: true | 2 | 3 | 4 | 5;
+  unattributedPlayback?: true;
+  sceneReplyContract?: true;
+  readableOrdinaryReply?: true;
+  scenePassage?: import("../rules/scene-passage.js").ScenePassage;
+  proseSceneReply?: true;
+  finalResidentCrossings?: true;
+  prosePlayerName?: string;
+  ordinaryWitnessEchoRecovery?: true;
+  plainWhisper?: true;
+  scopedSceneActions?: true;
+  scopedRoomTarget?: string;
+  focusedDecision?: {
+    kind: "move" | "plan" | "access";
+    actorId: string;
+    reply?: "outcome" | "offer";
+    accessRevision?: number;
+    offered?: true;
+  };
   localNpcBeats?: true;
   lastingRoomBeats?: true;
+  plainRoomResults?: true;
   scenePlaceDiscovery?: true;
   retainVisibleActions?: true;
   witnessedSceneNarration?: true;
   narrationSpriteTarget?: true;
   privateRelationshipAudience?: true;
+  personalSceneNotes?: "optional" | "protected";
   authoritativeSceneBeats?: true;
   groundedEntrance?: true | 2;
   terminalSceneRepair?: true;
   metNpcIds?: string[];
   npcSpeakerNames?: Record<string, string>;
+  npcSpeakerLabels?: Record<string, string>;
   explicitNpcIntroduction?: true;
   npcFirstContact?: true | 2 | "approach";
   relaxedNarrationProse?: true;

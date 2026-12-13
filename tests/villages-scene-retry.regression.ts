@@ -5,19 +5,6 @@ import { runCase } from "../scripts/test-cases.mjs";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { editFixtureScene, fixtureVillageState } from "./helpers/village-storage.fixture.js";
 import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
-const memory = {
-  segments: [{ id: "said", kind: "dialogue", speakerId: "mara", text: "I always keep ginger tea in the mill." }],
-  keep: [
-    {
-      id: "tea",
-      for: ["mara", "player"],
-      class: "information",
-      about: ["mara"],
-      text: "Mara says she keeps ginger tea in the mill.",
-      source: ["said"],
-    },
-  ],
-};
 
 for (const phase of ["published", "startup"] as const) {
   await runCase("scene-retry/" + phase, async () => {
@@ -37,7 +24,7 @@ for (const phase of ["published", "startup"] as const) {
         expectedSceneRevision: scene.sceneRevision,
       };
       host.model.chatComplete = async () => ({
-        content: JSON.stringify(memory),
+        content: "Mara smiles. “I always keep ginger tea in the mill.”",
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
       });

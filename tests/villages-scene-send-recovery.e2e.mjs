@@ -79,6 +79,7 @@ await withBrowser(browser, async () => {
     let savedChangeRecovery = null;
     let replays = 0;
     const turns = [];
+    const reports = [];
     const settingsWrites = [];
     await page.route("**/api/villages**", async (route) => {
       const request = route.request();
@@ -94,6 +95,18 @@ await withBrowser(browser, async () => {
           query.get("cursor") || undefined,
           query.get("first") === "1",
         );
+      } else if (path.endsWith("/turn-report")) {
+        const { searchParams } = new URL(request.url());
+        assert.equal(searchParams.get("scope"), snapshot.worldScope);
+        reports.push(searchParams.get("line"));
+        value = {
+          reference: "c0ffee".repeat(4),
+          outcome: "partial",
+          lines: 1,
+          diagnostic: { rejected: 0, checks: [], parseStatus: "salvaged", replyIssue: "invalid_action_option" },
+        };
+      } else if (path.endsWith("/history")) {
+        value = { scope: snapshot.worldScope, sceneId: session.id, version: "fixture", lines: session.lines };
       } else if (path.endsWith("/connections"))
         value = { systemConnectionId: "", narrationConnectionId: "", imageConnectionId: "" };
       else if (path.endsWith("/rooms/active") || path.endsWith("/rooms/activity")) {
@@ -233,6 +246,7 @@ await withBrowser(browser, async () => {
             name: "You",
             kind: "input",
             content: input.message,
+            inputOf: input.submissionId,
             at: now,
           },
           {
@@ -354,6 +368,22 @@ await withBrowser(browser, async () => {
     }
     session.operation = null;
     await load();
+    const callsBeforeReport = turns.length;
+    const latestLine = session.lines.at(-1).id;
+    await page.getByRole("button", { name: "Report this turn" }).click();
+    await page.getByRole("button", { name: "Copy turn report" }).click();
+    assert.equal(reports.at(-1), latestLine);
+    assert.match(await page.evaluate(() => window.copiedSceneError), /Published with omissions or repairs/);
+    assert.match(await page.evaluate(() => window.copiedSceneError), /invalid_action_option/);
+    await page.getByRole("button", { name: "Transcript", exact: true }).click();
+    const earliestInput = session.lines.find(({ inputOf }) => inputOf);
+    await page
+      .locator(`[data-line-id="${earliestInput.id}"]`)
+      .getByRole("button", { name: "Report this turn" })
+      .click();
+    await expect.poll(() => reports.at(-1)).toBe(earliestInput.id);
+    assert.equal(turns.length, callsBeforeReport);
+    await page.getByRole("button", { name: "Close Transcript" }).click();
     await page.getByRole("button", { name: "Move", exact: true }).click();
     const zoneSelect = page.getByRole("dialog", { name: "Move to Zone" });
     session.operation = {

@@ -1,5 +1,5 @@
 import { sharedVenuesFixture } from "./helpers/venues.fixture.js";
-// Test cases: narration-movement/player, narration-movement/resident, narration-movement/authority, narration-movement/capacity, narration-movement/independent, narration-movement/recovery, narration-movement/private-destination, narration-movement/two-turns, narration-movement/group-request, narration-movement/departure, narration-movement/calendar-allow, narration-movement/calendar-deny, narration-movement/calendar-group, narration-movement/calendar-replay, narration-movement/calendar-context, narration-movement/calendar-operations
+// Test cases: narration-movement/player, narration-movement/resident, narration-movement/authority, narration-movement/capacity, narration-movement/independent, narration-movement/recovery, narration-movement/private-destination, narration-movement/two-turns, narration-movement/group-request, narration-movement/departure, narration-movement/calendar-allow, narration-movement/calendar-deny, narration-movement/calendar-group, narration-movement/calendar-replay, narration-movement/calendar-context, narration-movement/calendar-operations, narration-movement/overnight-attendance
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { fixture as residentWorldFixture } from "./fixtures/villages-resident-world.fixture.js";
@@ -29,10 +29,11 @@ import { fixtureVillageState } from "./helpers/village-storage.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { captureSceneContinuity } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import {
+  contactPosition,
   sceneAccessContext,
   sceneMoveAccompanying,
 } from "../packages/villages/src/server/domain/rules/venue-contact.js";
-import { accessExits } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
+import { accessExits, projectLiveAttendance } from "../packages/villages/src/server/domain/rules/scene-attendance.js";
 const at = "2026-11-09T21:00:00.000Z",
   input = "I walk to the garden.";
 function fixture(full = false, message = input, configure?: (state: VillageState) => string | void) {
@@ -458,14 +459,64 @@ await runCase("narration-movement/calendar-operations", () =>
       }
   }),
 );
+await runCase("narration-movement/overnight-attendance", () => {
+  const before = "2026-11-10T07:59:00.000Z";
+  const midnight = new Date("2026-11-10T08:00:00.000Z");
+  const shift = { startMinute: 0, endMinute: 1440, venueId: "", activity: "Watching the mill" };
+  for (const realChange of ["continuous", "midnight", "daytime", "intervening"] as const) {
+    const { state, scene, venue } = fixture(false, input, (world) => {
+      world.timeZone = "America/Los_Angeles";
+      shift.venueId = world.venues[0].id;
+      const day = { ...shift, zoneId: "common", flexible: false };
+      const work = { ...day, activity: "Opening the store", essential: true };
+      const begins = realChange === "midnight" ? 0 : 60;
+      const tuesday =
+        realChange === "continuous"
+          ? [day]
+          : [
+              ...(begins ? [{ ...day, endMinute: begins }] : []),
+              { ...work, startMinute: begins, endMinute: 120 },
+              { ...day, startMinute: 120 },
+            ];
+      world.villagers[0].agenda = agendaFixture({
+        day: [day],
+        week: { Monday: [day], Tuesday: tuesday, Wednesday: [day] },
+        activeDay: { dateKey: "2026-11-09", weekday: "Monday", scheduleInformed: false, blocks: [day] },
+        plannedDays: { "2026-11-10": tuesday, "2026-11-11": [day] },
+      });
+      return before;
+    });
+    scene.accompanying = [{ characterId: "a", zoneId: "exterior" }];
+    scene.continuity = captureSceneContinuity(state, scene, Date.parse(before));
+    const then =
+      realChange === "daytime"
+        ? new Date("2026-11-10T09:00:00.000Z")
+        : realChange === "intervening"
+          ? new Date("2026-11-11T08:00:00.000Z")
+          : midnight;
+    const preserves = realChange === "continuous";
+    const moved = projectLiveAttendance(state, coerceSession(JSON.parse(JSON.stringify(scene))), venue, then);
+    assert.equal(
+      moved.accompanying.some(({ characterId }) => characterId === "a"),
+      preserves,
+      realChange,
+    );
+    scene.accompanying = [];
+    scene.departedIds = ["a"];
+    const departed = projectLiveAttendance(state, coerceSession(JSON.parse(JSON.stringify(scene))), venue, then);
+    assert.equal(departed.departedIds.includes("a"), preserves, realChange);
+    assert.equal(contactPosition({ ...scene, ...departed }, "a"), preserves ? "" : "common", realChange);
+  }
+});
+
 await runCase("narration-movement/player", () => {
   const f = fixture(),
     result = f.accept();
   assert.equal(result.held, false, JSON.stringify(result.rejected));
   const episode = result.episode!;
-  assert(episode.segments[0].heardBy.includes("c"));
+  assert(!episode.segments[0].heardBy.includes("c"));
   assert(episode.segments[2].heardBy.includes("player"));
-  assert(episode.segments[2].heardBy.includes("b"));
+  assert(!episode.segments[2].heardBy.includes("b"));
   assert.equal(episode.commandReceipts[0].movement!.from, "common");
   assert.equal(episode.commandReceipts[0].movement!.zoneId, "garden");
   const scene = structuredClone(f.scene);
@@ -490,7 +541,7 @@ await runCase("narration-movement/resident", () => {
   f.raw.commands = [{ id: "move", type: "move", who: "a", to: "garden", at: "cross", source: [f.cross] }];
   const result = f.accept();
   assert.equal(result.held, false, JSON.stringify(result.rejected));
-  assert(result.episode!.segments[1].heardBy.includes("player"));
+  assert(!result.episode!.segments[1].heardBy.includes("player"));
   assert.equal(result.episode!.segments[1].soundOnly, undefined);
   const scene = structuredClone(f.scene);
   applyAcceptedSceneDelta(scene, result.episode!);

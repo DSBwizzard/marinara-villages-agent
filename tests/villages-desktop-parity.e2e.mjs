@@ -162,6 +162,7 @@ await withBrowser(browser, async () => {
       endedAt: "",
       status: "active",
       activeIds: residents.map((resident) => resident.characterId),
+      planningResidentIds: ["mara"],
       participants: residents.map(({ characterId, name }) => ({ characterId, name, doing: "spending time here" })),
       lines: [
         {
@@ -178,6 +179,14 @@ await withBrowser(browser, async () => {
     await page.route("**/api/villages**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       let value = fixtureSnapshot;
+      if (path.endsWith("/planning"))
+        return fulfill(route, {
+          json: {
+            today: "2026-12-08",
+            residents: [{ id: "mara", name: "Mara" }],
+            places: [{ id: "mill", name: "Mill", zones: [{ id: "common", name: "Common" }] }],
+          },
+        });
       if (path.endsWith("/places"))
         return fulfill(route, {
           json: placesPage(fixtureSnapshot, new URL(route.request().url()).searchParams.get("query") ?? ""),
@@ -497,7 +506,20 @@ await withBrowser(browser, async () => {
     await expect(menu.getByRole("menuitem", { name: "Conclude", exact: true })).toBeVisible();
     await expect(menu.getByRole("menuitem", { name: "Retry Turn", exact: true })).toHaveCount(0);
     await expect(menu.getByRole("menuitem", { name: "Contact", exact: true })).toHaveCount(0);
-    await reading.focus();
+    await expect(menu.getByRole("menuitem", { name: "Plan a time" })).toHaveCount(0);
+    await actions.click();
+    const maraPortrait = page.getByRole("button", { name: "Mara actions" });
+    await maraPortrait.click();
+    await page.getByRole("button", { name: "Plan a time with Mara" }).click();
+    const planning = page.getByRole("dialog", { name: "Plan a time with Mara" });
+    await expect(planning.getByLabel("Resident")).toHaveCount(0);
+    await planning.getByLabel("What do you say?").fill("Could we compare maps?");
+    await planning.getByLabel("Activity").fill("Compare maps");
+    await planning.getByLabel("From", { exact: true }).fill("11:00");
+    await planning.getByLabel("Until", { exact: true }).fill("10:30");
+    await planning.getByRole("button", { name: "Propose time" }).click();
+    await expect(planning.getByRole("alert")).toContainText("end time");
+    await planning.getByRole("button", { name: "Close Plan a time with Mara", exact: true }).click();
     await expect(menu).toHaveCount(0);
     await actions.click();
     await page.keyboard.press("Escape");
@@ -569,6 +591,25 @@ await withBrowser(browser, async () => {
       await page.screenshot({
         path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, `villages-room-${width}x${height}.png`),
       });
+    }
+    if (width === 390 || width === 1440) {
+      await maraPortrait.click();
+      await page.getByRole("button", { name: "Plan a time with Mara" }).click();
+      await planning.getByLabel("Activity").fill("Walk by the mill");
+      await planning.getByLabel("What do you say?").fill("Shall we walk by the mill?");
+      await planning.getByLabel("From", { exact: true }).fill("14:00");
+      await planning.getByLabel("Until", { exact: true }).fill("14:30");
+      await planning.getByRole("button", { name: "Propose time" }).click();
+      await expect(planning).toHaveCount(0);
+      assert.equal(lastTurn.plan.actorId, "mara");
+      assert.equal(lastTurn.message, "Shall we walk by the mill?");
+      assert.equal(lastTurn.plan.activity, "Walk by the mill");
+      assert.equal(lastTurn.plan.time.startMinute, 840);
+      while (
+        (await page.getByRole("button", { name: "Next paragraph" }).isVisible()) &&
+        (await page.getByRole("button", { name: "Next paragraph" }).isEnabled())
+      )
+        await page.getByRole("button", { name: "Next paragraph" }).click();
     }
     const finalLine = width === 390 ? "" : "Goodbye.";
     await composer.fill(finalLine);

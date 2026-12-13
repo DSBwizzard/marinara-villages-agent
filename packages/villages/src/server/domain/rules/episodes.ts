@@ -411,6 +411,37 @@ export function appendHistoryWithin<T>(rows: readonly T[], budget: number, weigh
   return window;
 }
 
+/** Keep one continuous chronological stretch. An oversized row is a boundary. */
+export function historySuffixStart<T>(rows: readonly T[], budget: number, weight: (row: T) => number): number {
+  let start = rows.length;
+  while (start > 0) {
+    const size = weight(rows[start - 1]);
+    if (size > budget) break;
+    budget -= size;
+    start--;
+  }
+  return start;
+}
+
+/** Start on a stable boundary when it preserves the three most recent fitting rows. */
+export function historyPressureBoundary<T>(
+  rows: readonly T[],
+  firstFit: number,
+  ordinal: (row: T) => number | undefined,
+): number {
+  if (!firstFit) return firstFit;
+  // Long replies can consume several older rows per Send. Prefer a wider boundary
+  // only when an entire block of eight recent exchanges will still fit.
+  for (const size of [8, 4]) {
+    const last = Math.min(firstFit + size - 1, rows.length - (size === 8 ? 8 : 3));
+    for (let start = firstFit; start <= last; start++) {
+      const position = ordinal(rows[start]);
+      if (position !== undefined && position % size === 0) return start;
+    }
+  }
+  return firstFit;
+}
+
 /** Select complete exchanges locally; an earlier callback can use a witnessed excerpt. */
 export function selectEpisodeHistory(
   collection: EpisodeCollection,
@@ -420,8 +451,16 @@ export function selectEpisodeHistory(
   bytes: number,
   sceneId?: string,
   recall?: RecallPriority,
-  present?: { zoneId: string; ids: readonly string[]; alone?: boolean; conversationThrough?: string },
+  present?: {
+    zoneId: string;
+    ids: readonly string[];
+    alone?: boolean;
+    conversationThrough?: string;
+    sharedPlaceId?: string;
+    whisperPlayer?: string;
+  },
   sceneSpeakers?: ReadonlySet<string>,
+  sceneContextWindow?: number | null,
 ) {
   memoryRequire(Number.isSafeInteger(bytes) && bytes >= 0, "invalid episode context budget");
   const holderKeys = new Set(holders.map(continuityHolderKey));
@@ -479,7 +518,26 @@ export function selectEpisodeHistory(
       generationProtection,
     );
     if (!view) return [];
+    let priorWhisper = false;
     if (sceneSpeakers) {
+      // Only a private follow-up uses the recipient's view of a whisper. The
+      // player's own copy of an answer must not reach another portrait or a Room.
+      const listener =
+        present?.whisperPlayer &&
+        holders.length === 1 &&
+        episode.actors.some((actor) => actor.id === "player" && actor.incarnation === present.whisperPlayer)
+          ? holders[0].id
+          : undefined;
+      view.segments = view.segments.filter((row) => {
+        const line = episode.segments.find((item) => item.id === row.id);
+        if (row.kind !== "whisper" && line?.delivery !== "whisper") return true;
+        return (
+          !!listener &&
+          row.speakerId === listener &&
+          line?.targetId === "player" &&
+          row.perceivedBy[listener] === "words"
+        );
+      });
       const heard = new Set(
         view.groundedInput
           .filter((row) => row.channel === "words" && row.for !== "player" && sceneSpeakers.has(row.for))
@@ -488,8 +546,23 @@ export function selectEpisodeHistory(
       const unheard = new Set<string>();
       for (const source of episode.grounding) {
         if (source.unitId !== "input" || source.kind !== "speech") continue;
-        if (heard.has(source.id)) heardPlayerSpeech.add(continuitySourceUnit(source));
-        else unheard.add(source.id);
+        // Ordinary speech spans and offers can name just one witness too.
+        // Portrait Whisper has reply-only input. Older private reminders
+        // have only whispered replies from that listener to the player.
+        const recipient = source.perceptions.length === 1 ? source.perceptions[0].actorId : undefined;
+        const privateInput =
+          source.actorId === "player" &&
+          recipient &&
+          recipient !== "player" &&
+          (episode.inputForReplyOnly ||
+            (episode.segments.length > 0 &&
+              episode.segments.every(
+                (line) => line.kind === "whisper" && line.speakerId === recipient && line.targetId === "player",
+              )));
+        if (heard.has(source.id) && (!privateInput || listener === recipient)) {
+          heardPlayerSpeech.add(continuitySourceUnit(source));
+          if (privateInput) priorWhisper = true;
+        } else unheard.add(source.id);
       }
       view.groundedInput = view.groundedInput.filter((row) => !unheard.has(row.id));
       if (!view.segments.length && !view.groundedInput.length && !view.letters?.length) return [];
@@ -504,19 +577,55 @@ export function selectEpisodeHistory(
     ]
       .filter(Boolean)
       .join("\n");
+    // Co-presence is only the first gate. sharedSceneExchange checks each word and action.
+    const sharedVisit =
+      priorWhisper ||
+      (present?.sharedPlaceId &&
+        episode.sceneId &&
+        episode.room?.placeId === present.sharedPlaceId &&
+        episode.room.zoneId === present.zoneId &&
+        holders.every((holder) =>
+          episode.actors.some(
+            (actor) =>
+              actor.id === holder.id && actor.incarnation === holder.incarnation && actor.zoneId === present.zoneId,
+          ),
+        ));
     return [
       {
         index,
         episode,
         view,
-        bytes: !sceneId || episode.sceneId === sceneId ? Buffer.byteLength(JSON.stringify(view)) : 0,
+        sharedVisit,
+        bytes: !sceneId || episode.sceneId === sceneId || sharedVisit ? Buffer.byteLength(JSON.stringify(view)) : 0,
         score: prose ? (recall?.(prose, episode.sceneId === sceneId && index > after ? 3 : 1) ?? 0) : 0,
       },
     ];
   });
   if (sceneId) {
-    const current = candidates.filter((row) => row.episode.sceneId === sceneId && row.index > after);
-    const sceneWindow = appendHistoryWithin(current, bytes, (row) => row.bytes);
+    const { incidental, appointmentUnits } = incidentalHistory(candidates, continuity.versions);
+    // Keep earlier bookings on the calendar path, even if the reply includes a gesture.
+    const current = candidates.filter(
+      ({ episode, index, sharedVisit }) =>
+        (episode.sceneId === sceneId && index > after) || (sharedVisit && !appointmentUnits.has(episode.id)),
+    );
+    const ordinal =
+      present?.sharedPlaceId || present?.whisperPlayer
+        ? new Map(current.map(({ view }, index) => [view.id, index]))
+        : new Map(
+            collection.records
+              .slice(after + 1)
+              .filter((episode) => episode.sceneId === sceneId)
+              .map((episode, index) => [episode.id, index]),
+          );
+    const firstFit = sceneContextWindow === null ? historySuffixStart(current, bytes, (row) => row.bytes) : 0;
+    const sceneWindow =
+      sceneContextWindow === undefined
+        ? appendHistoryWithin(current, bytes, (row) => row.bytes)
+        : current.slice(
+            sceneContextWindow === null
+              ? historyPressureBoundary(current, firstFit, (row) => ordinal.get(row.view.id))
+              : 0,
+          );
     const sceneIds = new Set(sceneWindow.map((row) => row.view.id));
     const recalled = candidates.filter(({ score }) => score > 0).sort((a, b) => b.score - a.score || b.index - a.index);
     const sharedWords = ({ view }: (typeof candidates)[number]) =>
@@ -535,7 +644,6 @@ export function selectEpisodeHistory(
           ),
       );
 
-    const incidental = incidentalHistory(candidates, continuity.versions);
     return {
       incidentalSharedRecall: incidental
         .toReversed()
@@ -550,6 +658,7 @@ export function selectEpisodeHistory(
       bytes: sceneWindow.reduce((total, row) => total + row.bytes, 0),
       sceneWindow: sceneIds,
       episodes: sceneWindow.map((row) => row.view),
+      ordinal,
       recallCandidates: recalled.map((row) => row.view),
       sharedRecall: candidates
         .toReversed()

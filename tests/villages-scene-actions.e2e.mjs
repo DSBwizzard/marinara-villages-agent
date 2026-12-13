@@ -57,6 +57,7 @@ await withBrowser(browser, async () => {
       lastClose,
       moves = 0;
     let staleMove = true;
+    let offer, selectedParty;
     const navigation = new Map();
     const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: width === 390 });
     await mockEngineLookups(context);
@@ -84,6 +85,19 @@ await withBrowser(browser, async () => {
       const path = new URL(route.request().url()).pathname;
       let value = snapshot;
       if (path.endsWith("/rooms/active") || path.endsWith("/rooms/activity")) value = { session: scene };
+      else if (path.endsWith("/offers") && offer) {
+        value = {
+          offers: [
+            {
+              token: "a".repeat(64),
+              move: { actorId: "mara", zoneId: "hall" },
+              terms: "Go to Common Space with Mara",
+              canWithdraw: false,
+            },
+          ],
+        };
+      } else if (path.endsWith("/room-actions"))
+        value = { details: [{ id: "sample", text: "A wooden bench." }], repairs: [] };
       else if (path.endsWith("/rooms/zone")) {
         const body = route.request().postDataJSON();
         if (staleMove || body.expectedSceneRevision !== scene.sceneRevision) {
@@ -94,6 +108,8 @@ await withBrowser(browser, async () => {
             body: JSON.stringify({ code: "SCENE_STALE", error: "The Scene changed. Review it before moving." }),
           });
         }
+        selectedParty = body.companions;
+        offer = false;
         moves++;
         scene = {
           ...scene,
@@ -172,7 +188,23 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("button", { name: "Start a spinoff", exact: false })).toHaveCount(0);
     const composerBefore = await composer.boundingBox();
     assert.ok(composerBefore && composerBefore.y + composerBefore.height <= 844, "text entry fits the host panel");
-    await page.getByRole("button", { name: "Venue actions", exact: true }).click();
+    const venueActions = page.getByRole("button", { name: "Venue actions", exact: true });
+    await venueActions.click();
+    await page.getByRole("menuitem", { name: "Change this place" }).click();
+    const roomAction = page.getByRole("dialog", { name: "Change this place" });
+    await expect(roomAction.getByRole("combobox", { name: "Target" })).toBeVisible();
+    await expect(roomAction.getByRole("option", { name: "A wooden bench." })).toHaveCount(1);
+    await roomAction.getByRole("button", { name: "Cancel" }).click();
+    await expect(venueActions).toBeFocused();
+    assert.equal(lastContact, undefined);
+    await venueActions.click();
+    await page.getByRole("menuitem", { name: "Approach someone" }).click();
+    const approach = page.getByRole("dialog", { name: "Approach someone" });
+    await expect(approach.getByRole("textbox", { name: "What do you try?" })).toBeVisible();
+    await approach.getByRole("button", { name: "Cancel" }).click();
+    await expect(venueActions).toBeFocused();
+    assert.equal(lastContact, undefined);
+    await venueActions.click();
     await expect(page.getByRole("menuitem", { name: "Start a spinoff", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(composer).toHaveText("Keep this draft");
@@ -275,6 +307,7 @@ await withBrowser(browser, async () => {
     const row = await page.locator('[class$="-composer-row"]').boundingBox();
     assert.ok(frame && row && frame.width >= row.width - 2, "composer uses full row width");
     assert.equal(await page.locator("[data-scene-scope]").count(), 0);
+    offer = true;
     await page.reload();
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     await expect(page.getByRole("region", { name: "Current paragraph" })).toBeVisible();
@@ -286,6 +319,14 @@ await withBrowser(browser, async () => {
     await expect(page.getByLabel("Contact Zone")).toHaveCount(0);
     if (process.env.VILLAGES_VISUAL_OUTPUT)
       await page.screenshot({ path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, "scene-actions-" + width + ".png") });
+    const together = page.getByRole("button", { name: "Go to Common Space with Mara" });
+    await expect(together).toBeEnabled();
+    assert((await together.boundingBox()).height >= 44);
+    if (width === 390) await together.tap();
+    else await together.click();
+    await expect(together).toHaveCount(0);
+    assert.deepEqual(selectedParty, ["mara"]);
+    assert.equal(moves, 6);
     const finalMessage = width === 1366 ? "Goodbye." : "";
     await composer.fill(finalMessage);
     await page.getByRole("button", { name: "Venue actions", exact: true }).click();

@@ -6,12 +6,22 @@ Historical playback contains complete main/aside moments with the exact saved pu
 
 Scene history and playback show the exact original player submission to anyone with access to the Engine instance, including private thoughts. Each displayed input row uses `kind: input`, `role: user`, an `inputOf` reference and an empty resident audience. The accepted Episode stores the original input separately as private GM chronology. Resident views receive only grounded excerpts they actually perceived. Input rows never become Episode segments or character speech evidence.
 
+The people present share ordinary public narration from their side of the doorway. In a shared ordinary Scene with speech or a visible attempt, the writer and recall query exclude unspoken Say. The reply follows the usual witness rules. A thought sent alone or without a local audience can guide a playback-only reply. Earlier admissions keep the audience captured for that request. Named actions and audible speech retain their own audiences. Sprite cues belong on speech or named actions. An earlier admitted request retains its rules for witnessed local surroundings.
+
 Player-facing narrator impressions stay in playback. Later Scene requests omit them, including the GM-only history projection. A separately recorded desire or perspective belongs to its character. The character’s own private evidence can support that feeling. Observers need their own evidence for anything they remember about the exchange.
 
 Projection performs no model request and changes no saved authority. Provider-free tests exercise the actual route boundary and native page/query services, including hidden contents, arbitrary private fields, complete moments, interrupted publication and cleanup races. Packaged Engine verification remains separate from these tests.
 
-## Narrated sounds
+## Portrait actions
 
-New Zone responses weave nonverbal sounds into ordinary narration. An optional `sound: { sourceId, text, loud? }` on a narration segment routes its audible component using captured positions and the existing ordinary/very-loud reach rules. The paragraph remains player-observable prose; `sound.text` is an audible-only description of at most 300 characters. Source IDs are private routing data, not permission to name unseen sources in prose. One source is supported per annotated segment, evaluated after any validated movement at that segment. The player must be within sound reach.
+Move With, Plan a time and Ask for access each capture one resident and the exact terms the player selected. The reply starts with one outcome for that action, followed by the resident's spoken answer. Villages checks the outcome against the request and uses the existing settlement and witness rules. It keeps the outcome marker out of playback and recall. A proposed time still needs player confirmation. Previously admitted invitations retain their original reply format.
 
-The full narration keeps only local visual witnesses. Remote listeners receive the existing private `soundOnly` view under the same line ID, without the surrounding actions; the narration index does not give them evidence of those actions. Public responses omit routing metadata and never add a second sound paragraph. Current narration uses `sound` metadata and the saved `soundOnly` projection; standalone sound segments and their retired routing flag are unsupported. Routing adds no model call or automatic prose rewrite.
+Whisper uses the addressed resident's own view. On a later visit the same resident can recall the player's private words even if they answered with a visible gesture. The normal history budget and evidence protections still apply. A bystander may remember the gesture. The private conversation stays out of the shared transcript.
+
+## Ordinary conversations across a doorway
+
+People in the room share the visible exchange. When another listener is across a doorway, only a separate, clearly attributed public line can carry to them. The GM writes a name followed by quoted speech on its own line. A single line break separates speakers or a gesture from speech. Villages keeps gestures, descriptions of sounds and lines that mix words with action local. Previously admitted requests keep their original paragraph boundaries. A reply to a directly addressed distant voice has one known speaker and contains only their words.
+
+After the witnessed conversation and any recalled accounts, the GM receives the saved location and current cast. A character’s account of travel cannot move anyone. Shared current facts retain the evidence for each holder without giving the GM permission to edit the facts.
+
+A previously admitted doorway reply can still contain separate public and whispered lines. A pending description of a sound stays local on recovery because it can also describe an unseen action. Already published Episodes retain their original audiences and sound-only evidence. This rule leaves the separate Zone event and historical sound routing intact.

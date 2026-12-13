@@ -141,6 +141,21 @@ export function sceneDraftSpeech(message: string, composition?: SceneComposition
   );
 }
 
+export function onlySpokenSceneDraft(message: string, composition?: SceneComposition) {
+  const parts = sceneDraftParts(message, composition);
+  return (
+    !!sceneDraftSpeech(message, composition).length &&
+    parts.every(
+      (part) =>
+        !part.text.trim() ||
+        (part.kind === "say" &&
+          sceneSayPieces(part.text, Array.isArray(composition)).every(
+            (piece) => piece.kind === "spoken" || !piece.text.trim(),
+          )),
+    )
+  );
+}
+
 export function sceneApproachRanges(message: string, parts: ScenePartEnd[]) {
   const lastSpeech = sceneDraftSpeech(message, parts).at(-1)?.start ?? -1;
   return sceneDraftParts(message, parts).flatMap(({ kind, text, start }) =>

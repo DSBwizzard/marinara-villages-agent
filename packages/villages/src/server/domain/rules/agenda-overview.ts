@@ -1,10 +1,11 @@
-import type { AgendaAppointmentOffer, AgendaTime, AgendaWeek } from "../../../shared/contracts/agenda.js";
+import type { AgendaAppointmentOffer, AgendaTime, AgendaWeek, ScenePlan } from "../../../shared/contracts/agenda.js";
 import { workTime } from "../../../shared/helpers/venue-work.js";
 import { calendarAt, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { actorEpisodeViews } from "./episodes.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import type { ContinuityEvidence, ContinuityView, ContinuityWrite } from "../models/continuity-model.js";
 import type { NarrationReadset } from "../models/narration-model.js";
+import { contactPosition } from "./venue-contact.js";
 import type { VenueScene } from "../models/scene-model.js";
 import { recentAgendaChanges } from "./agenda-changes.js";
 import type { VillageAgendaBlock, VillageState } from "../models/world.js";
@@ -81,6 +82,15 @@ export function sceneAgendaPlaces(
     });
     return zones.length ? [{ id, name: venue.name, zones }] : [];
   });
+}
+
+export function scenePlanDestination(world: VillageState, scene: VenueScene, plan: ScenePlan, at: Date) {
+  if (!availableProposalAppointment(world, plan.actorId, plan.time, at.toISOString())) return;
+  const venue = sceneAgendaPlaces(world, scene, [plan.actorId], [{ id: plan.time.venueId }], at).find(
+    (v) => v.id === plan.time.venueId,
+  );
+  const zone = venue?.zones.find((z) => z.id === (plan.time.zoneId ?? "exterior") && z.speakers.includes(plan.actorId));
+  if (venue && zone) return { venue, zone };
 }
 
 export function sceneAgendaContext(
@@ -169,6 +179,15 @@ export function sceneAgendaContext(
     ...(latest ? { recentChange } : {}),
   };
 }
+function agendaViews(world: VillageState, holder: NonNullable<ReturnType<typeof continuityActor>>, now: Date) {
+  return continuityViews(
+    world.continuity,
+    holder,
+    now.toISOString(),
+    continuityProtectionUnits(world.continuity, holder, episodeSourceGraph(world.episodes.records, holder)),
+  );
+}
+
 function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookable = false) {
   const resident = world.villagers.find((row) => row.characterId === actorId);
   const player = continuityActor(world, "player");
@@ -177,12 +196,12 @@ function knownAgenda(world: VillageState, actorId: string, now: Date, onlyBookab
   const pending: (AgendaAppointmentOffer & { booked: boolean; termsVersionId: string; assentLines: string[] })[] = [];
   const disclosures: NonNullable<AgendaWeek["disclosures"]> = [];
   const at = dateAt(world, now);
-  const known = continuityViews(
-    world.continuity,
-    player,
-    now.toISOString(),
-    continuityProtectionUnits(world.continuity, player, episodeSourceGraph(world.episodes.records, player)),
-  ).flatMap<{ id: string; time: AgendaTime; activity: string; source: "told" | "agreed" }>((row) => {
+  const known = agendaViews(world, player, now).flatMap<{
+    id: string;
+    time: AgendaTime;
+    activity: string;
+    source: "told" | "agreed";
+  }>((row) => {
     const offer = row.offer && world.continuity.records.find((record) => record.id === row.id)?.offer;
     const fact = offer
       ? world.continuity.versions.find((version) => version.id === offer.termsVersionId)?.agenda
@@ -342,6 +361,54 @@ export function sceneAppointmentChoices(world: VillageState, scene: VenueScene, 
         },
       ];
     });
+  });
+}
+
+export function sceneBookedDiscussions(world: VillageState, scene: VenueScene, now: Date) {
+  if (scene.status !== "active" || (scene.villageSeed && world.seed !== scene.villageSeed)) return [];
+  const player = continuityActor(world, "player");
+  if (!player) return [];
+  const at = dateAt(world, now);
+  const bookings = currentAppointments(world, at).filter((booking) => !booking.cancelled);
+  if (!bookings.length) return [];
+  const playerViews = agendaViews(world, player, now);
+  return bookings.flatMap((booking) => {
+    const actor = continuityActor(world, booking.resident.id);
+    if (
+      !actor ||
+      !scene.activeIds.includes(actor.id) ||
+      contactPosition(scene, actor.id) !== scene.zoneId ||
+      !playerViews.some(
+        (view) => view.id === booking.id && recalledAppointment(world, view, at)?.status === "confirmed",
+      ) ||
+      !agendaViews(world, actor, now).some(
+        (view) => view.id === booking.id && recalledAppointment(world, view, at)?.status === "confirmed",
+      )
+    )
+      return [];
+    const venue = findLocation(world, booking.time.venueId);
+    const zone = venue && resolveVenueZone(venue, booking.time.zoneId ?? "exterior");
+    if (!venue || !zone) return [];
+    const place = zone.kind === "exterior" ? venue.name : venue.name + ", " + zone.name;
+    return [
+      {
+        id: booking.id,
+        actorId: actor.id,
+        token: memoryHash([
+          villageWorldScope(world),
+          scene.id,
+          scene.sceneRevision,
+          booking,
+          world.residentPlans.appointmentRepairs?.[booking.id] ?? null,
+        ]),
+        terms: [
+          booking.activity,
+          booking.time.date,
+          workTime(booking.time.startMinute) + "–" + workTime(booking.time.endMinute),
+          place,
+        ].join(", "),
+      },
+    ];
   });
 }
 
@@ -654,6 +721,20 @@ export function sceneAgendaEvidence(
     return;
   }
   if (kind === "offer") {
+    if (readset.explicitPlanning) {
+      const plan = readset.proposedTime;
+      memoryRequire(
+        plan &&
+          plan.actorId === actorId &&
+          plan.activity === evidence.activity &&
+          time.date === plan.time.date &&
+          time.startMinute === plan.time.startMinute &&
+          time.endMinute === plan.time.endMinute &&
+          time.venueId === plan.time.venueId &&
+          (time.zoneId ?? "exterior") === (plan.time.zoneId ?? "exterior"),
+        "The appointment must match the player's proposed terms.",
+      );
+    }
     time.zoneId ??= "exterior";
     const venue = findLocation(world, time.venueId);
     const zone = venue && resolveVenueZone(venue, time.zoneId);

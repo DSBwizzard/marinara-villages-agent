@@ -160,6 +160,21 @@ function fixture(initializeCharacterSprites?: Parameters<typeof createLiveScenes
   };
 }
 try {
+  // The last witnessed position carries over an unprepared day only while the resident is free.
+  now = new Date("2026-11-02T23:58:00Z");
+  const overnight = fixture();
+  const freeResident = overnight.world.villagers[0]!;
+  freeResident.agenda = agendaFixture({ calendarVersion: 1, starterWeekThrough: "2000-01-01" });
+  overnight.scene.sceneAttendance!.occupants = [
+    { characterId: "maya", name: "Maya", doing: "Visiting", zoneId: "community" },
+  ];
+  overnight.scene.continuity = captureSceneContinuity(overnight.world, overnight.scene, now.getTime());
+  now = new Date("2026-11-03T00:03:00Z");
+  await overnight.service.activeVenueSession();
+  assert(
+    overnight.scene.activeIds.includes("maya"),
+    "the witnessed resident remains available across midnight in free time",
+  );
   for (const interruption of ["none", "left and returned", "new incarnation"]) {
     now = new Date("2026-11-02T09:50:00Z");
     const conversation = fixture();

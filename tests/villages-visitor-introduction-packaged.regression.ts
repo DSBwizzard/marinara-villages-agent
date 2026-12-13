@@ -251,11 +251,7 @@ try {
       "Later Scenes are ordinary conversations",
     );
     return {
-      content: JSON.stringify({
-        segments: [
-          { kind: "dialogue", speakerId: "__professor_mari__", text: "A lovely spot for a proper conversation." },
-        ],
-      }),
+      content: "A lovely spot for a proper conversation.",
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
     };

@@ -1,4 +1,4 @@
-// Test cases: narration-acceptance/atomic-episode, narration-acceptance/important-retention, narration-acceptance/independent-failure, narration-acceptance/ordinary-dialogue, narration-acceptance/requested-memory, narration-acceptance/lost-ack, narration-acceptance/protection-race, narration-acceptance/conflicting-head, narration-acceptance/combined-source-order, narration-acceptance/frozen-source-scope, narration-acceptance/shared-room-provenance, narration-acceptance/player-movement, narration-acceptance/dropped-movement, narration-acceptance/inherited-private-context, narration-acceptance/inherited-room-context, narration-acceptance/anonymous-metadata, narration-acceptance/anonymous-experience, narration-acceptance/private-relationship-replay, narration-acceptance/romantic-interest, narration-acceptance/unspoken-relationship-answer, narration-acceptance/unwitnessed-relationship-and-room-target, narration-acceptance/passive-actor-notes, narration-acceptance/visitor-introduction
+// Test cases: narration-acceptance/doorway-recovery, narration-acceptance/atomic-episode, narration-acceptance/important-retention, narration-acceptance/independent-failure, narration-acceptance/ordinary-dialogue, narration-acceptance/requested-memory, narration-acceptance/lost-ack, narration-acceptance/protection-race, narration-acceptance/conflicting-head, narration-acceptance/combined-source-order, narration-acceptance/frozen-source-scope, narration-acceptance/shared-room-provenance, narration-acceptance/player-movement, narration-acceptance/dropped-movement, narration-acceptance/inherited-private-context, narration-acceptance/inherited-room-context, narration-acceptance/anonymous-metadata, narration-acceptance/anonymous-experience, narration-acceptance/private-relationship-replay, narration-acceptance/romantic-interest, narration-acceptance/unspoken-relationship-answer, narration-acceptance/unwitnessed-relationship-and-room-target, narration-acceptance/passive-actor-notes, narration-acceptance/visitor-introduction
 import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
@@ -160,6 +160,22 @@ function fixture(
   };
 }
 
+await runCase("narration-acceptance/doorway-recovery", () => {
+  const f = fixture("Hello.");
+  const text = "A clink as she slides the key aside.";
+  const publication = f.publication({
+    segments: [{ kind: "narration", text, sound: { sourceId: f.id, text } }],
+  });
+  publication.readset.scenePassage = { kind: "doorway", actors: [f.id] };
+  const before = structuredClone(publication.raw);
+  const accepted = acceptNarrationContinuity(f.state, publication, "recovered", later);
+  assert(!accepted.held);
+  assert.equal(accepted.episode.segments[0].content, text);
+  assert.equal(accepted.episode.segments[0].soundOnly, undefined);
+  assert.deepEqual(publication.raw, before);
+  assert.equal(acceptNarrationContinuity(f.state, publication, "recovered", later).replayed, true);
+});
+
 await runCase("narration-acceptance/visitor-introduction", () => {
   const f = fixture("Hello, I'm glad I caught you.", true);
   const silent = f.publication(
@@ -268,6 +284,17 @@ await runCase("narration-acceptance/requested-memory", () => {
     savedDirect.sources[0].perceptions.map(({ actorId }) => actorId),
     [direct.id],
   );
+  // A reminder from before portrait Whisper can have no reply-only flag.
+  assert.equal(savedReminder.episode!.inputForReplyOnly, undefined);
+  const publicContext = narrationContinuityContext(
+    direct.state,
+    direct.scene,
+    explicit.readset.source.venue,
+    "after-reminder",
+    "What is on the table?",
+    later,
+  );
+  assert(!publicContext.parts.some(({ block }) => block.text.includes("je tricote")));
   const noisy = fixture("I’ll mark the index with a blue ribbon. Please keep that between us.");
   const noisyReply = noisy.publication(
     {
@@ -1566,6 +1593,27 @@ await runCase("narration-acceptance/romantic-interest", () => {
   assert.equal(score.answer, undefined);
   assert(acceptNarrationContinuity(f.state, publication, "submission", later).replayed);
   assert.equal(f.state.continuity.versions.length, 1);
+  const previous = f.state.continuity.records[0];
+  const protectedEdit = f.publication(
+    {
+      segments: f.response(),
+      keep: [
+        {
+          id: "edit",
+          replace: previous.id,
+          for: [f.id],
+          text: "A different private view.",
+          source: [{ input: "I’ve been hoping we could go out sometime.", ground: { kind: "spoken", to: [f.id] } }],
+        },
+      ],
+    },
+    "protected-edit",
+  );
+  protectedEdit.readset.personalSceneNotes = "protected";
+  const edited = acceptNarrationContinuity(f.state, protectedEdit, "protected-submission", later);
+  assert.equal(edited.held, false);
+  assert.match(edited.rejected[0].reason, /Personal notes are unavailable/);
+  assert.equal(f.state.continuity.versions.length, 1);
   const unrelated = f.publication(
     {
       segments: [{ id: "candle", kind: "narration", text: "The candle flickers." }],
@@ -2002,13 +2050,17 @@ await runCase("narration-acceptance/player-movement", () => {
     publication.native.playerMoves = [{ effectId: "walk", zoneId: "exterior", segment: 0 }];
     publication.native.sceneEffects = [{ effectId: "walk", contactEndedIds: [] }];
     const result = acceptNarrationContinuity(f.state, publication, "submission", later);
+    if (!afterMove) {
+      assert(result.held, "a recipient left behind cannot ground words spoken after the crossing");
+      continue;
+    }
     assert.equal(result.held, false);
     const source = result.episode!.grounding.find((source) => source.unitId === "input")!;
     assert.equal(source.positions!.player, "exterior");
     assert.equal(source.perceptions[0].actorId, recipient);
     assert(
       !result.episode!.segments[0].heardBy.includes(f.id),
-      "the adjacent listener hears the words but cannot see the action outside",
+      "the person left behind cannot witness the action outside",
     );
   }
 });

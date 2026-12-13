@@ -107,10 +107,11 @@ function fixture() {
     operation = "native-npc",
     capturedAt = at,
     distinguishNpcMeetings = false,
+    contact?: Parameters<typeof zoneEventScene>[2],
   ) => {
     const context = narrationContinuityContext(
       state,
-      zoneEventScene(scene, venue),
+      zoneEventScene(scene, venue, contact),
       venue,
       operation,
       input,
@@ -1562,7 +1563,14 @@ await runCase("npc-admission/overview-eligibility", () => {
       });
     }
     const readset = {
-      ...f.publication({}).readset,
+      ...f.publication(
+        {},
+        undefined,
+        undefined,
+        at,
+        false,
+        crossing ? { contactKind: "knock", zoneId: "parlor" } : undefined,
+      ).readset,
       metNpcIds: [],
       decisionBeats: true as const,
       authoritativeSceneBeats: true as const,

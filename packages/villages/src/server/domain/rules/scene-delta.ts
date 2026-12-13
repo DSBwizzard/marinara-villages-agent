@@ -29,9 +29,8 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
       .toSorted((a, b) => a.segment - b.segment);
   if (episode.commandReceipts.some((r) => r.movement || r.admission || r.departure)) {
     const initial = sceneActorPositions(scene);
-    const layout = scene.sceneAttendance?.layout ?? [];
     const listeners = (positions: ReadonlyMap<string, string>) =>
-      new Set(hearingAudienceAt(positions, layout).map(([id]) => id));
+      new Set(hearingAudienceAt(positions).map(([id]) => id));
     let previous = listeners(initial);
     let ended = false;
     for (const { positions } of positionedEpisodeLines(episode, initial)) {
@@ -66,15 +65,25 @@ export function applyAcceptedSceneDelta(scene: VenueScene, episode: AcceptedEpis
       scene.privateOwnerId = move.privateOwnerId;
       scene.privateAccessOwnerId = "";
       scene.recap = "";
+      const companions = moves
+        .filter(
+          (other) =>
+            other.actorId !== "player" &&
+            other.from === move.from &&
+            other.zoneId === move.zoneId &&
+            other.segment === move.segment,
+        )
+        .map(({ actorId }) => actorId);
       scene.navigationReceipts ??= [];
       scene.navigationReceipts.push({
         id: move.id,
         originZoneId: move.from,
         destinationZoneId: move.zoneId,
         at: episode.acceptedAt,
+        ...(companions.length ? { companions } : {}),
       });
       const zone = findLocation(scene.continuity?.facts, scene.placeId)?.zones?.find((zone) => zone.id === move.zoneId);
-      if (zone) zone.seen = true;
+      if (zone && !zone.seen) zone.seen = true;
     } else {
       scene.actorTrespasses = (scene.actorTrespasses ?? []).filter((row) => row.actorId !== move.actorId);
       if (move.trespass)

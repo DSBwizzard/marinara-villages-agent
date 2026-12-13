@@ -1941,6 +1941,11 @@ ${ELEMENT_TAG} {
 .${ELEMENT_TAG}-room-actions-trigger { width: 2rem; height: 2rem; cursor: pointer; font-size: 1.25rem; line-height: 1; }
 .${ELEMENT_TAG}-room-actions-menu { position: absolute; right: 0; top: calc(100% + .4rem); z-index: 15; display: grid; width: min(16rem, 80vw); padding: .25rem; border: 1px solid var(--border); border-radius: .7rem; background: var(--popover); box-shadow: 0 .6rem 1.5rem #0009; }
 .${ELEMENT_TAG}-room-actions-menu button { border: 0; border-radius: .4rem; padding: .55rem .65rem; background: transparent; color: var(--foreground); text-align: left; font: inherit; font-size: .8125rem; cursor: pointer; }
+.villages-scene-planning { overflow: auto; max-height: 55vh; padding: .75rem; color:var(--foreground); background:var(--popover); }
+.villages-scene-planning form { display: flex; flex-wrap: wrap; align-items: end; gap:.6rem; }
+.villages-scene-planning h3, .villages-scene-planning p { flex-basis:100%; margin:0; }
+.villages-scene-planning label { display:grid; gap:.2rem; max-width:100%; }
+.villages-scene-planning input, .villages-scene-planning select { min-width:0; max-width:100%; font:inherit; }
 .${ELEMENT_TAG}-room-actions-menu button:hover { background: color-mix(in srgb, var(--foreground) 9%, transparent); }
 .${ELEMENT_TAG}-room-actions-menu button:disabled { opacity: .45; cursor: default; }
 .${ELEMENT_TAG}-room-notices { position: absolute; top: 3.2rem; left: .75rem; z-index: 4; }
@@ -1950,7 +1955,8 @@ ${ELEMENT_TAG} {
 .${ELEMENT_TAG}-room-screen .${ELEMENT_TAG}-chat-cast { height: 100%; max-height: none; gap: clamp(.2rem, 1vw, 1rem); }
 .${ELEMENT_TAG}-room-screen .${ELEMENT_TAG}-chat-cast-person,
 .${ELEMENT_TAG}-room-screen .${ELEMENT_TAG}-chat-cast-person[data-active="true"] { position: relative; flex: 1 1 0; max-width: 25%; height: 100%; min-width: 0; transition: transform .18s ease, filter .18s ease; }
-.${ELEMENT_TAG}-room-screen .${ELEMENT_TAG}-chat-cast-person[data-active="true"] { z-index: 2; filter: brightness(1.08); transform: scale(1.035); transform-origin: center bottom; }
+.${ELEMENT_TAG}-room-screen .${ELEMENT_TAG}-chat-cast-person[data-active="true"] { z-index: 2; transform: scale(1.035); transform-origin: center bottom; }
+.${ELEMENT_TAG}-room-screen .${ELEMENT_TAG}-chat-cast-person[data-active="true"] > :is(img, .${ELEMENT_TAG}-avatar) { filter: brightness(1.08); }
 .${ELEMENT_TAG}-room-screen .${ELEMENT_TAG}-chat-cast-person[data-sprite="false"] { justify-content: center; }
 .${ELEMENT_TAG}-room-screen .${ELEMENT_TAG}-chat-cast-person > img { width: 100%; height: 100%; max-width: none; object-fit: contain; object-position: center bottom; }
 .${ELEMENT_TAG}-room-screen .${ELEMENT_TAG}-chat-cast-person > .${ELEMENT_TAG}-avatar { width: min(8rem, 80%); }
