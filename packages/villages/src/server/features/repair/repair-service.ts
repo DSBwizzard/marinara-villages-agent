@@ -82,6 +82,17 @@ import {
   type HistoryHeader,
 } from "./repair-storage.js";
 
+import { villageWorldScope } from "../../domain/rules/village-identity.js";
+import { PRIVATE_DIAGNOSTICS_ID } from "../../adapters/observability/private-diagnostics.js";
+import { readSceneResponseReceipt, sceneResponseReceiptId } from "../../adapters/storage/scene-response-receipts.js";
+import { readSceneTerminal } from "../scenes/scene-terminal.js";
+import {
+  backgroundCompletionId,
+  readBackgroundCompletion,
+  worldBackgroundCompletions,
+} from "../../adapters/storage/background-completions.js";
+import { backgroundSlotId } from "../../domain/rules/background-revision.js";
+import type { Job } from "../../domain/models/background-model.js";
 const PKG = "villages",
   PLAN = "repair-plan",
   HISTORY = "repair-history",
@@ -157,7 +168,7 @@ function advanceRestoredRevisions(prior: VillageState, current: VillageState) {
 }
 function assertSettledMail(state: VillageState) {
   if (Object.values(state.mailbox.messages).some((message) => message.status === "pending"))
-    throw conflict("Resolve pending correspondence before restoring a checkpoint.");
+    throw conflict("Resolve pending correspondence before changing the Village.");
 }
 function recordChanges(before: RepairRecord[], after: RepairRecord[], selectedId: string) {
   const display = (field: RepairField | undefined) => {
@@ -1408,6 +1419,96 @@ export function createRepairService(ports: RepairPorts) {
     await gate.commit(id, result.transaction);
     return result.value;
   }
+  // Validate the retiring world while the same exclusive journal owns every
+  // deletion. An interrupted publication will finish before the next activation.
+  async function startOver<T>(scope: string, replace: (seed: string) => Promise<T>) {
+    return gate.commitDepartureRecovery(randomUUID(), async () => {
+      const state = await read();
+      if (villageWorldScope(state) !== scope) throw conflict("This Village changed. Reload before starting over.");
+      if (await sceneOpen()) throw conflict("Finish the active Scene before starting over.");
+      if (state.returnCatchup?.batch && !["completed", "cancelled"].includes(state.returnCatchup.batch.status))
+        throw conflict("Finish Village catch-up before starting over.");
+      assertSettledMail(state);
+      const sources: Doc[] = [];
+      for (const kind of [...GAME_KINDS, "background-work", "background-history"])
+        sources.push(...(await documents.list(PKG, kind)));
+      const owned = storage.worldSources(sources, state, false);
+      const retired: Doc[] = [];
+
+      const acknowledged = new Set(worldBackgroundCompletions(state).map(backgroundCompletionId));
+      for (const row of owned) {
+        if (row.kind === "venue-visit") {
+          const scene = await readSceneWorkIndex(documents, row.data);
+          if (
+            scene.status !== "closed" ||
+            scene.abandonedOperations?.some((op) =>
+              Object.values(op.attempts).some((attempt) => attempt.status === "dispatching"),
+            ) ||
+            (scene.operation && scene.operation.status !== "complete") ||
+            (scene.submissions && pendingProgressTurns(scene, state.foundedAt).length)
+          )
+            throw conflict("Resolve unfinished Scene work before starting over.");
+        } else if (row.kind === "scene-terminal") {
+          const id = row.id.slice("villages-scene-terminal-".length);
+          if (readSceneTerminal(row.data, id).villageSeed !== state.seed)
+            throw conflict("This Scene belongs to another Village.");
+        } else if (row.kind === "background-work" || row.kind === "background-history") {
+          const job = row.data as Job;
+          const proof = backgroundCompletionId({
+            format: 1,
+            seed: job.seed,
+            slotId: backgroundSlotId(job),
+            jobId: job.id,
+          });
+          const receipt = await documents.getById(PKG, proof);
+          if (receipt) readBackgroundCompletion(receipt);
+          const recovery = backgroundRecoveryState(job);
+          const untouched =
+            job.status === "paused" &&
+            !job.requests &&
+            !job.steps.length &&
+            !job.attemptHistory?.length &&
+            !job.hasResult &&
+            !job.partialResult &&
+            job.result === undefined;
+          if (
+            job.replacement ||
+            backgroundRecoveryState({ ...job, status: "obsolete" }) === "uncertain" ||
+            (recovery === "pending" && !untouched) ||
+            (recovery === "recoverable" && job.status !== "completed" && !receipt && !acknowledged.has(proof))
+          )
+            throw conflict("Resolve pending or uncertain background work before starting over.");
+          retired.push(row);
+        } else if (row.kind === "repair-annotation") retired.push(row);
+      }
+      for (const row of await documents.list(PKG, "generation-response")) {
+        const data = asRecord(row.data);
+        if (data.purpose !== "scene" || data.villageSeed !== state.seed) continue;
+        const receipt = readSceneResponseReceipt(row.data);
+        // Restoring or deleting a checkpoint can remove both visit and terminal.
+        // The validated receipt is scoped to the retiring Village independently.
+        if (
+          row.id !== sceneResponseReceiptId(receipt.signature) ||
+          receipt.villageSeed !== state.seed ||
+          receipt.pending.length
+        )
+          throw conflict("Resolve pending Scene responses before starting over.");
+        retired.push(row);
+      }
+      for (const kind of [PLAN, HISTORY, CHECKPOINT]) {
+        for (const row of await documents.list(PKG, kind)) {
+          const data = asRecord(row.data);
+          if (data.seed === state.seed && data.setupAt === state.setupAt) retired.push(row);
+        }
+      }
+      await storage.retireReferences(retired);
+      const log = await documents.getById(PKG, PRIVATE_DIAGNOSTICS_ID);
+      if (log?.kind === "private-diagnostics") retired.push(log);
+      for (const row of retired)
+        if (!(await documents.remove(PKG, row.id, row.revision))) throw conflict("Saved work changed. Try again.");
+      return replace(state.seed);
+    });
+  }
   async function recoverDeparture(target: { seed: string; setupAt: string; batchId: string }) {
     return gate.commitDepartureRecovery(randomUUID(), async () => {
       const state = await read();
@@ -1845,6 +1946,7 @@ export function createRepairService(ports: RepairPorts) {
     undo: owned(undo),
     createCheckpoint: owned(createCheckpoint),
     restore: owned(restore),
+    startOver,
     recoverDeparture,
     deleteCheckpoint: owned(deleteCheckpoint),
     runScheduledCheckpoint: owned(runScheduledCheckpoint),
