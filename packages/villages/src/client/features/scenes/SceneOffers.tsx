@@ -219,7 +219,7 @@ export function SceneOffers({
       )}
       {choices.map(({ token, terms, canWithdraw, canDecide, actorIds, move, permission }) =>
         move || permission ? (
-          <section aria-label="Invitation" key={token}>
+          <section className="villages-scene-invitation" aria-label="Invitation" key={token}>
             <button
               type="button"
               disabled={disabled || busy}

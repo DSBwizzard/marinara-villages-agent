@@ -528,11 +528,12 @@ export function createSceneWriting({
         const solo = !passage.actors.length;
         // Only a lone spoken contribution has an unambiguous subject and evidence anchor.
         const relationshipCast =
-          passage.kind === "room" &&
-          !solo &&
+          passage.kind === "room" && !solo && passage.actors.every((id) => findCardCharacter(village, id));
+        const reaction =
+          relationshipCast &&
           !selectedContext.protections.length &&
-          passage.actors.every((id) => findCardCharacter(village, id));
-        const reaction = relationshipCast && writerSubmission.length === 1 && writerSubmission[0].source?.spoken === 1;
+          writerSubmission.length === 1 &&
+          writerSubmission[0].source?.spoken === 1;
         const captions = !passage.privateGuidance && people.some((person) => person.characterId.startsWith(NPC_PREFIX));
         const labels: string[] = [];
         if (captions && !remote) {
@@ -1587,7 +1588,7 @@ export function createSceneWriting({
         : plan && destination
           ? `offer the player the selected appointment on ${plan.time.date} from ${workTime(plan.time.startMinute)} to ${workTime(plan.time.endMinute)} at ${destination.venue.name} / ${destination.zone.name}`
           : accessRequest && accessDestination
-            ? `offer the player permission to enter ${accessDestination.label} ${accessRequest.duration === "standing" ? "on a standing basis" : "for this visit"}`
+            ? `offer the player permission to enter ${accessDestination.label} ${accessRequest.duration === "standing" ? "on a standing basis" : accessRequest.venueId === scene.placeId ? "for this visit" : "for one visit"}`
             : undefined;
       const focusedBlocks =
         focused &&

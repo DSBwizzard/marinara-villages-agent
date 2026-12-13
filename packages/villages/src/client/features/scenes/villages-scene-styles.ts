@@ -326,6 +326,8 @@ ${tag}[data-scene-keyboard] .${tag}-room-screen[data-mobile="true"] .${tag}-chat
 .${tag}-scene-dock-tools { display:flex; align-items:center; gap:.375rem; }
 .${tag}-room-screen .${tag}-composer-row[hidden] { display:none; }
 .${tag}-scene-dock-tools button { display:inline-flex; align-items:center; justify-content:center; gap:.375rem; min-height:36px; min-width:36px; padding:.375rem .65rem; border:1px solid var(--border); border-radius:.6rem; color:var(--foreground); background:var(--popover); font:inherit; font-size:.8125rem; cursor:pointer; }
+.villages-scene-invitation button { min-height:44px; max-width:100%; padding:.5rem .75rem; border:1px solid var(--border); border-radius:.6rem; background:var(--primary); color:var(--primary-foreground); font:inherit; font-weight:600; overflow-wrap:anywhere; cursor:pointer; }
+.villages-scene-invitation button:disabled { opacity:.6; cursor:default; }
 .${tag}-scene-dock-tools .${tag}-scene-move-trigger { margin-right:auto; }
 .${tag}-scene-dock-tools .${tag}-chat-vn-button { background:var(--primary); color:var(--primary-foreground); font-weight:600; }
 .${tag}-scene-dock-tools button:disabled { opacity:.45; cursor:default; }
