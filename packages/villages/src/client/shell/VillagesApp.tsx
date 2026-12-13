@@ -355,7 +355,7 @@ function VillagesContent({ element }: { element: HTMLElement }) {
     return true;
   };
   return (
-    <VillagesFrame controller={navigation} mapVisible={controller.screen === "home" && active === null}>
+    <VillagesFrame controller={navigation}>
       <DeskLeaveGuard value={guardRegistration}>
         <DeskWorkspace
           active={active}

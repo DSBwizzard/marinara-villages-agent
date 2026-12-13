@@ -49,9 +49,6 @@ await withBrowser(browser, async () => {
   for (const width of [1440, 390])
     await runCase(`lore/inspection/${width}`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 844 } });
-      let scope = "a",
-        revision = 0,
-        current = records;
       const calls = [];
       await page.route("http://lore-chip.test/", (route) =>
         fulfill(route, {
@@ -70,17 +67,16 @@ await withBrowser(browser, async () => {
         assert(["summary", "activity"].includes(body.action), "names-only popouts never fetch entry bodies");
         return fulfill(route, {
           status: 200,
-          json: { scope, revision, records: body.action === "summary" ? [] : current },
+          json: { scope: "a", revision: 2, records: body.action === "summary" ? [] : records },
         });
       });
       await page.goto("http://lore-chip.test/");
       await page.addScriptTag({ content: bundle.outputFiles[0].text });
-      await expect.poll(() => calls.some((call) => call.action === "summary")).toBe(true);
-      await expect(page.getByRole("button", { name: /Lorebooks ·/u })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /Lorebooks,/u })).toHaveCount(0);
       const notify = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      revision = 2;
       await notify();
-      const chip = page.getByRole("button", { name: "Lorebooks · 2 entries", exact: true });
+      await page.evaluate((replyEntries) => window.showLore({ replyEntries }), records[0].entries);
+      const chip = page.getByRole("button", { name: "Lorebooks, 2 entries", exact: true });
       const popout = page.getByRole("region", { name: "Lorebooks used", exact: true });
       await expect(chip).toBeVisible();
       const locationBox = await page.locator("[data-location]").boundingBox(),
@@ -121,7 +117,7 @@ await withBrowser(browser, async () => {
       // Exact reply metadata takes precedence over newer unrelated background requests.
       const reply = [entry("reply", "Reply lore <img src=x onerror=alert(1)>")];
       await page.evaluate((replyEntries) => window.showLore({ replyEntries }), reply);
-      const replyChip = page.getByRole("button", { name: "Lorebooks · 1 entry", exact: true });
+      const replyChip = page.getByRole("button", { name: "Lorebooks, 1 entry", exact: true });
       await expect(replyChip).toBeVisible();
       await replyChip.click();
       await expect(popout).toContainText(reply[0].name);
@@ -130,7 +126,7 @@ await withBrowser(browser, async () => {
         (replyEntries) => window.showLore({ replyEntries }),
         Array.from({ length: 24 }, (_, i) => entry(`long-${i}`, `Included entry ${i + 1}`)),
       );
-      await page.getByRole("button", { name: "Lorebooks · 24 entries", exact: true }).click();
+      await page.getByRole("button", { name: "Lorebooks, 24 entries", exact: true }).click();
       bounds = await popout.boundingBox();
       assert(bounds.height <= 844 * 0.35 + 1, "long lists retain the other notice chips' height limit");
       await popout.evaluate((node) => {
@@ -145,8 +141,6 @@ await withBrowser(browser, async () => {
       );
       await page.evaluate((replyEntries) => window.showLore({ replyEntries }), reply);
       await replyChip.click();
-      current = [{ ...records[1], id: "unrelated", revision: 3 }, ...records];
-      revision = 3;
       const before = calls.length;
       await notify();
       await page.waitForTimeout(100);
@@ -155,7 +149,7 @@ await withBrowser(browser, async () => {
       await page.evaluate(() => window.showLore({ replyEntries: [] }));
       await expect(replyChip).toHaveCount(0);
       await expect(popout).toHaveCount(0);
-      await expect(page.getByRole("button", { name: /Lorebooks ·/u })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /Lorebooks,/u })).toHaveCount(0);
       await page.evaluate((replyEntries) => window.showLore({ replyEntries }), reply);
       await replyChip.click();
       await page.evaluate(() => window.showLore({ enabled: false }));
@@ -166,20 +160,10 @@ await withBrowser(browser, async () => {
       await page.waitForTimeout(100);
       assert.equal(calls.length, disabled, "disabled chips do not read lore");
 
-      scope = "b";
-      revision = 0;
-      current = [];
-      await page.evaluate(() => window.showLore({ enabled: true, world: "b", replyEntries: [] }));
-      await expect(page.getByRole("button", { name: /Lorebooks ·/u })).toHaveCount(0);
-      await page.evaluate(() => window.showLore({ sceneActive: false }));
-      await expect.poll(() => calls.length > disabled).toBe(true);
-      revision = 1;
-      current = [{ ...records[0], id: "world-b", revision: 1 }];
+      await page.evaluate(() => window.showLore({ enabled: true, world: "b", sceneActive: false }));
+      await expect(page.getByRole("button", { name: /Lorebooks,/u })).toHaveCount(0);
       await notify();
-      await expect(page.locator(".villages-lore-global").getByRole("button")).toBeVisible();
-      await page.locator(".villages-lore-global").getByRole("button").click();
-      bounds = await popout.boundingBox();
-      assert(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y >= 0);
+      assert.deepEqual(calls, [], "Neither a Scene nor another screen reads activity history");
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.close();
     });
