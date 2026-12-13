@@ -1,4 +1,4 @@
-// Test cases: scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer
+// Test cases: scene-passage/shared-date, scene-passage/cup, scene-passage/doorway, scene-passage/private-history, scene-passage/private-guidance, scene-passage/late-arrival, scene-passage/shared-trip, scene-passage/unanswered, scene-passage/full-room, scene-passage/listener, scene-passage/voice, scene-passage/trailer, scene-passage/offer, scene-passage/reaction, scene-passage/repair-reply
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -52,6 +52,126 @@ function episode(h: Host, id: string) {
       actorEpisodeView(e, state.continuity, continuityActor(state, who)!, state.episodes)?.segments ?? [],
   };
 }
+
+await runCase("scene-passage/reaction", async () => {
+  const host = await packagedSceneServer({ rawCompletion: true });
+  const scores = async (h: Host) => {
+    const q = await h.app.inject({ method: "GET", url: "/api/villages/relationships" });
+    assert.equal(q.statusCode, 200, q.body);
+    const { score, romanticInterest } = q.json().profiles.find((p: { characterId: string }) => p.characterId === "mara")
+      .scores[0];
+    return [score, romanticInterest];
+  };
+  try {
+    const trailer = '\n[memories]: {"owner":"mara","warmth":"warmer","romance":"grows"}';
+    const line = "Mara laughs. “Keep that up and I might believe you.”";
+    let calls = 0;
+    host.model.chatComplete = async (m) => {
+      calls++;
+      assert(m.some((r) => r.content.includes("materially change")));
+      return { content: line + trailer, finishReason: "stop" };
+    };
+    const session = await send(host, "changed", "I love how you light up when you talk about the mill.");
+    assert(!JSON.stringify(session).includes("[memories]"));
+    const { e, view } = episode(host, "changed");
+    assert.equal(e.segments[0].content, line);
+    assert(!JSON.stringify(view("player")).includes("warmer"));
+    assert.deepEqual(await scores(host), [3, 1]);
+    const cold = await packagedSceneServer({ rawCompletion: true, records: structuredClone(host.records) });
+    try {
+      await send(cold, "changed", "I love how you light up when you talk about the mill.");
+      assert.deepEqual(await scores(cold), [3, 1]);
+      cold.model.chatComplete = async (m) => {
+        calls++;
+        assert(!m.some((r) => r.content.includes('"owner":"mara","warmth"')));
+        assert(m.some((r) => r.content.includes("some romantic curiosity")));
+        return {
+          content:
+            line +
+            (calls === 2
+              ? trailer.replace("mara", "absent")
+              : calls === 3
+                ? trailer + trailer
+                : calls === 4
+                  ? trailer
+                  : trailer.replace("warmer", "cooler").replace("grows", "fades")),
+          finishReason: "stop",
+        };
+      };
+      await send(cold, "absent", "Was that all?");
+      await send(cold, "twice", "How are you?");
+      await send(cold, "do", "I set the book down.", "do");
+      assert.deepEqual(await scores(cold), [3, 1]);
+      await send(cold, "cooler", "I made it up to get you to help me.");
+      assert.deepEqual(await scores(cold), [0, 0]);
+      assert.equal(calls, 5);
+    } finally {
+      await cold.stop();
+    }
+  } finally {
+    await host.stop();
+  }
+});
+
+await runCase("scene-passage/repair-reply", async () => {
+  const host = await packagedSceneServer({ rawCompletion: true });
+  const lines = ["Mara shakes her head.", "“I have a book to finish.”"];
+  const question = "Will you have dinner?";
+  const correction = "Mara is cooking pasta tonight.";
+  try {
+    let calls = 0;
+    host.model.chatComplete = async () => {
+      calls++;
+      return { content: lines.join("\n\n"), finishReason: "stop" };
+    };
+    await send(host, "published", question);
+    const listing = await host.app.inject({
+      method: "GET",
+      url: "/api/villages/repair/records?topic=world&section=scenes",
+    });
+    const row = listing.json().records.find((r: { title: string }) => r.title.includes("latest reply"));
+    assert.deepEqual(row.source, lines);
+    const review = {
+      method: "POST" as const,
+      url: "/api/villages/repair/review",
+      payload: {
+        recordId: row.id,
+        expectedRecord: row.token,
+        operationId: "reply-repair",
+        action: "correct",
+        knowers: [],
+        values: { text: correction },
+      },
+    };
+    const prepared = await host.app.inject(review);
+    assert.equal(prepared.statusCode, 200, prepared.body);
+    const { id, token } = prepared.json();
+    const result = await host.app.inject({ method: "POST", url: "/api/villages/repair/apply", payload: { id, token } });
+    assert.equal(result.statusCode, 200, result.body);
+    const stale = await host.app.inject({ ...review, payload: { ...review.payload, operationId: "stale-repair" } });
+    assert.equal(stale.statusCode, 409, stale.body);
+    assert.equal(calls, 1);
+    const cold = await packagedSceneServer({ rawCompletion: true, records: structuredClone(host.records) });
+    try {
+      const playback = await cold.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      for (const line of lines)
+        assert(playback.json().session.lines.some((r: { content: string }) => r.content === line));
+      cold.model.chatComplete = async (m) => {
+        calls++;
+        const next = m.map((r) => r.content).join("\n");
+        assert(next.includes(question) && next.includes(correction));
+        assert(lines.every((line) => !next.includes(line)));
+        return { content: "“Pasta. Want some?”", finishReason: "stop" };
+      };
+      await send(cold, "follow-correction", "What are you making?");
+      assert.equal(calls, 2);
+    } finally {
+      await cold.stop();
+    }
+  } finally {
+    await host.stop();
+  }
+});
 
 await runCase("scene-passage/unanswered", async () => {
   const host = await packagedSceneServer({

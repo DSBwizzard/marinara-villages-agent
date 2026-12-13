@@ -76,6 +76,9 @@ await runCase("scene-focused/availability", async () =>
       sceneAction: { kind: "availability", actorId: "mara", date: "2026-11-09" },
     });
     assert.equal(focused.statusCode, 200, focused.body);
+    assert(
+      focused.json().recordEvents.some((event: { text: string }) => event.text === "No new schedule details saved"),
+    );
     const afterVague = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
     assert(!afterVague.continuity.versions.some(({ agenda }) => agenda?.kind === "told" && agenda.actorId === "mara"));
     assert.equal(calls, 2);
@@ -92,6 +95,7 @@ await runCase("scene-focused/availability", async () =>
       sceneAction: { kind: "availability", actorId: "mara", date: "2026-11-09" },
     });
     assert.equal(exact.statusCode, 200, exact.body);
+    assert(exact.json().recordEvents.some((event: { text: string }) => event.text === "Schedule saved in People"));
     const repo = createVillageRepository(() => host.documents as never);
     const saved = await repo.readAuthority({ memories: true });
     assert(saved.continuity.versions.some(({ agenda }) => agenda?.kind === "told" && agenda.actorId === "mara"));
@@ -141,12 +145,14 @@ await runCase("scene-focused/room", async () =>
       sceneAction: { kind: "room", operation: "change" },
     });
     assert.equal(reply.statusCode, 200, reply.body);
+    assert(reply.json().recordEvents.some((event: { text: string }) => event.text === "No Room change saved"));
     assert.equal(calls, 1);
     const changed = await send(host, "room-success", {
       message: "I set the stool under the window.",
       sceneAction: { kind: "room", operation: "change" },
     });
     assert.equal(changed.statusCode, 200, changed.body);
+    assert(changed.json().recordEvents.some((event: { text: string }) => event.text === "Room entry added"));
     const saved = await createVillageRepository(() => host.documents as never).readAuthority({ memories: true });
     assert(
       saved.continuity.versions.some((row) => row.room && row.text === "A narrow stool stands beneath the window."),
@@ -169,6 +175,7 @@ await runCase("scene-focused/room", async () =>
       sceneAction: { kind: "room", operation: "change", target },
     });
     assert.equal(moved.statusCode, 200, moved.body);
+    assert(moved.json().recordEvents.some((event: { text: string }) => event.text === "Room entry updated"));
     const current = (await details()).map((entry) => entry.text);
     assert(current.includes("A cup sits on the bench."));
     assert(current.includes("The stool is by the door."));

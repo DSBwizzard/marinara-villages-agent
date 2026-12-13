@@ -294,6 +294,7 @@ export function decodeTaggedSceneReply(
       content,
       readset.scenePassage,
       (name) => directory.resolveAlias(name)?.id ?? directory.shortCaption(name),
+      readset.privateRelationshipAudience && readset.personalSceneNotes === "optional",
     );
   }
   if (content.length > MODEL_JSON_MAX_CHARACTERS) return { value: null, issue: "reply_limits" };

@@ -112,12 +112,35 @@ export function repairableSceneLines(state: VillageState, sceneId: string, episo
   );
 }
 
+// A reply-wide correction is safe only when each paragraph had the same audience.
+export function publicSceneReply(state: VillageState, episode: AcceptedEpisode) {
+  const player = continuityActor(state, "player");
+  if (!player || !episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation))
+    return;
+  const lines = witnessedLines(episode).filter((line) => line.source.unitId !== "input");
+  const first = lines[0];
+  if (
+    !first ||
+    lines.length !== episode.segments.length ||
+    episode.commandReceipts.length ||
+    episode.segments.some((line) => line.kind !== "narration" || line.presentation === "aside") ||
+    lines.some(
+      (line) =>
+        line.witnesses.length !== first.witnesses.length || !first.witnesses.every((id) => line.witnesses.includes(id)),
+    )
+  )
+    return;
+  return lines;
+}
+
 export function repairSceneLine(state: VillageState, target: string, text: string, operationId: string, at: string) {
   const [episodeId, ...lineParts] = target.split(":");
-  const lineId = lineParts.join(":");
+  const selected = lineParts.join(":");
   const episode = state.episodes.records.find((row) => row.id === episodeId && row.sceneId);
   const player = continuityActor(state, "player");
-  const line = episode && witnessedLines(episode).find((row) => row.id === lineId);
+  const reply = episode && selected === "reply" ? publicSceneReply(state, episode) : undefined;
+  const line =
+    selected === "reply" ? reply?.at(-1) : episode && witnessedLines(episode).find((row) => row.id === selected);
   if (
     !episode ||
     !line ||
@@ -127,6 +150,7 @@ export function repairSceneLine(state: VillageState, target: string, text: strin
     throw notFound("That Scene line is unavailable.");
   if (!text.trim()) throw badRequest("Enter a short historical correction.");
   const correction = text.trim();
+  const lineId = line.id;
   const evidence = continuitySourceUnit(line.source);
   // Correcting the source of an open offer retires those terms before anyone can sign or present them again.
   const withdrawn = new Set(
@@ -157,7 +181,9 @@ export function repairSceneLine(state: VillageState, target: string, text: strin
     const rootId = state.continuity.receipts[identity]?.roots[0];
     if (!rootId) {
       const created = addRepairMemory(state, identity, actor.id, correction, at);
-      state.continuity.records.find((row) => row.id === created)!.protection[key].sourceUnits.push(evidence);
+      state.continuity.records
+        .find((row) => row.id === created)!
+        .protection[key].sourceUnits.push(...(reply ?? [line]).map((part) => continuitySourceUnit(part.source)));
       continue;
     }
     const record = state.continuity.records.find((row) => row.id === rootId)!;

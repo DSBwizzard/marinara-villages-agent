@@ -47,7 +47,12 @@ import type { VillageState } from "../../domain/models/world.js";
 import { badRequest, conflict, notFound, VillagesRequestError } from "../../domain/rules/errors.js";
 import { memoryHash } from "../../domain/rules/memory-integrity.js";
 import { continuityHolderKey } from "../../domain/rules/continuity.js";
-import { repairableSceneLines, repairSceneLine } from "../../domain/rules/scene-line-repair.js";
+import {
+  publicSceneReply,
+  repairableSceneLines,
+  repairSceneLine,
+  sceneLineCorrections,
+} from "../../domain/rules/scene-line-repair.js";
 import { backgroundRecoveryState } from "../../domain/rules/work-recovery.js";
 import { validateBackgroundJobRecord } from "../../adapters/storage/background-responses.js";
 import { readDeliveredLetter } from "../../domain/rules/mail-delivery.js";
@@ -434,6 +439,44 @@ export function createRepairService(ports: RepairPorts) {
           });
         if (scene.status !== "closed") {
           openSceneIds.add(scene.id);
+          const turn = scene.submissions.at(-1);
+          if (
+            scene.status === "active" &&
+            !unfinished.length &&
+            (!scene.operation || scene.operation.status === "complete") &&
+            turn?.mode === "chat" &&
+            turn.acceptance.status === "applied" &&
+            !turn.plan &&
+            !turn.sceneAction &&
+            !turn.accessRequest &&
+            !turn.moveWithZoneId &&
+            !turn.rememberFor
+          ) {
+            const episode = episodesByScene.get(scene.id)?.find((row) => row.id === turn.episodeId);
+            const lines = episode && publicSceneReply(state, episode);
+            if (episode && lines) {
+              const corrections = sceneLineCorrections(state, scene.id, [episode]);
+              result.push({
+                id: repairId("scene-line", episode.id + ":reply"),
+                topic: "world",
+                title: scene.placeName + ", latest reply",
+                summary: "Correct what witnesses remember. Keep the original playback and saved outcomes.",
+                fields: [
+                  {
+                    key: "text",
+                    label: "What actually happened",
+                    type: "text",
+                    value: corrections.get(lines.at(-1)!.id) ?? "",
+                    multiline: true,
+                  },
+                ],
+                source: lines.map((line) => line.content),
+                actions: [{ id: "correct", label: "Correct reply" }],
+                related: [],
+                revision: scene.sceneRevision,
+              });
+            }
+          }
           continue;
         }
         const annotation = await documents.getById(PKG, docId("repair-annotation", scene.id));

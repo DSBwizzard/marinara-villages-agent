@@ -291,7 +291,7 @@ export function createSceneRetry(ports: RetryPorts) {
                       };
                     }),
                   };
-                  notices = narrationSceneNotices(state, episode);
+                  notices = narrationSceneNotices(state, episode, scene.placeId, turn);
                 },
                 {
                   memories: true,

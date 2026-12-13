@@ -1928,6 +1928,9 @@ await runCase("scene-travel/move-with", async () => {
       }
       assert.equal(response.statusCode, 200, response.body);
       const saved = host.scene();
+      const results = response.json().recordEvents.map((event: { text: string }) => event.text);
+      if (invite) assert(results.includes(accepted ? "Moved together" : "No move saved"));
+      else assert(!results.some((text: string) => text === "Moved together" || text === "No move saved"));
       assert.equal(saved.zoneId, accepted ? "hallway" : "common");
       assert(!(saved.movementAgreements ?? []).length);
       if (!invite) {
@@ -2115,6 +2118,8 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
       else assert.equal(reply.statusCode, 200, reply.body);
       const after = await repository.readAuthority();
       const grants = findLocation(after, "hearth")!.access!.permissions;
+      if (variant === "decline")
+        assert(reply.json().recordEvents.some((event: { text: string }) => event.text === "No new permission saved"));
       assert.equal(grants.length, variant === "standing" ? 1 : 0);
       assert.equal(host.scene().placeId, "mill");
       assert.equal(calls, 3);

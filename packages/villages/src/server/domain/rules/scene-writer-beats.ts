@@ -31,7 +31,7 @@ const identifier = (value: unknown): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= 200 && !/[\[\]{}!\r\n\u2028\u2029]/u.test(value);
 
 // A detached Memory has no public evidence anchor. Only a personal annotation can stand alone.
-function personalMemories(
+export function personalMemories(
   value: unknown,
   who?: unknown,
   signalEntries?: unknown[],

@@ -460,6 +460,7 @@ export function createSceneWriting({
       selectedContext: ReturnType<typeof buildContext>,
       evidenceIds: string[],
       publicLines = false,
+      reaction = false,
     ): NarrationReadset {
       const readset = fittedNarrationReadset(
         authority,
@@ -477,6 +478,7 @@ export function createSceneWriting({
         ...readset,
         source: { ...readset.source, ...sceneCompositionFields(inputComposition!) },
         scenePassage: publicLines && passage ? { ...passage, publicLines: true } : passage,
+        ...(reaction && { privateRelationshipAudience: true, personalSceneNotes: "optional" }),
         taggedSceneReply: true,
         strictSceneReply: true,
         explicitSceneEvidence: true,
@@ -522,6 +524,14 @@ export function createSceneWriting({
           (part) => part.passageReference && (!remote || !part.block.evidenceId?.startsWith("room-context:")),
         );
         const solo = !passage.actors.length;
+        // Only a lone spoken contribution has an unambiguous subject and evidence anchor.
+        const reaction =
+          passage.kind === "room" &&
+          !solo &&
+          !selectedContext.protections.length &&
+          writerSubmission.length === 1 &&
+          writerSubmission[0].source?.spoken === 1 &&
+          passage.actors.every((id) => findCardCharacter(village, id));
         const captions = !passage.privateGuidance && people.some((person) => person.characterId.startsWith(NPC_PREFIX));
         const labels: string[] = [];
         if (captions && !remote) {
@@ -651,13 +661,17 @@ export function createSceneWriting({
             ),
           ],
         });
-        const reminder = labels.length
+        const recall = labels.length
           ? "Use these public speech labels. Repeat the label after each gesture.\n" +
             labels.join("\n\n") +
             "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
           : !remote && !solo && writerSubmission.some((part) => part.kind === "speech")
-            ? "Recall who did or said what to whom. Keep the original terms. A new offer or retraction changes only that speaker's part. Leave gaps open. Knowing a fact does not make someone a witness."
+            ? "Recall who did or said what to whom. Keep the original terms. Separate offering, accepting and doing. A retraction changes only that speaker's part. Leave gaps open. Knowing a fact does not make someone a witness."
             : "";
+        const reminder = reaction
+          ? recall +
+            '\nOnly if these words materially change a listener’s feelings toward the player, append one private final line [memories]: {"owner":"listener ID","warmth":"warmer|cooler","romance":"grows|fades"}. Choose one direction per changed feeling. Omit unchanged fields and skip the line for ordinary banter.'
+          : recall;
         const fitted = fitSceneWritingMessages(
           model,
           blocks,
@@ -668,7 +682,7 @@ export function createSceneWriting({
         return {
           fitted,
           model: { model: model.model, connectionId: model.connectionId },
-          readset: passageReadset(selectedContext, fitted.evidenceIds, labels.length > 0),
+          readset: passageReadset(selectedContext, fitted.evidenceIds, labels.length > 0, reaction),
         };
       }
       const repairs = ordinary

@@ -1160,7 +1160,14 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
           },
         });
         assert.equal(result.statusCode, 200, result.body);
-        if (!date) assert(result.json().session.lines.some(({ content }: { content: string }) => content === offer));
+        if (!date) {
+          assert(result.json().session.lines.some(({ content }: { content: string }) => content === offer));
+          assert(
+            result
+              .json()
+              .recordEvents.some((event: { text: string }) => event.text === "Confirm the appointment to book it"),
+          );
+        }
         const { acceptance } = host.scene().submissions.at(-1)!;
         assert.equal(acceptance.status, "applied");
         assert.deepEqual(acceptance.rejected, []);

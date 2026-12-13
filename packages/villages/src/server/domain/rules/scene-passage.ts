@@ -2,6 +2,8 @@ import { z } from "zod";
 import type { VenueScene } from "../models/scene-model.js";
 import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS } from "./narration-contract.js";
 import { NPC_PREFIX } from "./places.js";
+import { personalMemories } from "./scene-writer-beats.js";
+import { parseSceneObject } from "./scene-json-syntax.js";
 import { contactPosition } from "./venue-contact.js";
 import { MODEL_JSON_MAX_CHARACTERS, readModelJsonObject } from "./json-reply.js";
 
@@ -68,10 +70,19 @@ function spokenAnswer(raw: string, speaker: string, resolveSpeaker?: (name: stri
 
 export const passageSpeakerLabel = (name: string) => /^[\p{L}\p{M}\p{N} .,’'-]+$/u.test(name);
 
+const reaction = z
+  .object({
+    owner: z.string().min(1).max(200),
+    warmth: z.enum(["warmer", "cooler"]).optional(),
+    romance: z.enum(["grows", "fades"]).optional(),
+  })
+  .strict();
+
 export function readScenePassage(
   content: string,
   scope: ScenePassage,
   resolveSpeaker?: (name: string) => string | undefined,
+  allowReaction = false,
 ) {
   const invalid = { value: null, issue: "structured_reply" as const };
   const limits = { value: null, issue: "reply_limits" as const };
@@ -179,6 +190,14 @@ export function readScenePassage(
         remaining = remaining.slice(end).trimStart();
       }
       return true;
+    }
+  }
+  if (notes && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
+    const content = raw.slice(notes.index + notes[0].length).trim();
+    const result = reaction.safeParse(parseSceneObject(content));
+    if (result.success && scope.actors.includes(result.data.owner) && (result.data.warmth || result.data.romance)) {
+      const keep = personalMemories({ ...result.data, about: "player", source: [{ spoken: 1 }] }, undefined, []);
+      if (keep?.length) return { value: { segments, keep } };
     }
   }
   return {

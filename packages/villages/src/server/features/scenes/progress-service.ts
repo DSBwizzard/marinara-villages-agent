@@ -309,8 +309,13 @@ export function createSceneProgress({
             "the committed narration changed before Scene publication",
           );
           return publish(
-            committed.continuityVersionIds.length || committed.commandReceipts.length
-              ? narrationSceneNotices(state, committed, scene.placeId)
+            committed.continuityVersionIds.length ||
+              committed.commandReceipts.length ||
+              turn.sceneAction ||
+              turn.plan ||
+              turn.moveWithZoneId ||
+              turn.accessRequest
+              ? narrationSceneNotices(state, committed, scene.placeId, turn)
               : [],
             state,
           );
