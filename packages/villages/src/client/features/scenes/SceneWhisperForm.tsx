@@ -38,7 +38,7 @@ export function SceneWhisperForm({
     return () => controller.abort();
   }, [actorId]);
   const field = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => field.current?.focus({ preventScroll: true }), []);
+  useEffect(() => field.current?.focus({ preventScroll: true }), [proposal]);
   const title = "Whisper to " + name;
   const ready = !disabled && (!!proposal || !!message.trim());
   return (
