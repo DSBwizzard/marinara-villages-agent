@@ -83,7 +83,14 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
         const prompt = messages.map((row) => row.content).join("\n");
         assert.match(prompt, /asks the resident for one visit/);
         assert.equal(header, messages.length - 3);
-        assert.match(messages.at(-1).content, /\[grant access\].*\[keep closed\].*withdrawals/u);
+        assert(
+          messages
+            .at(-1)
+            .content.includes(
+              "[grant access] would give the player permission to enter The Mill / Workshop for this visit",
+            ),
+        );
+        assert.match(messages.at(-1).content, /different place or time.*\[keep closed\]/u);
         assert.match(messages.at(-1).content, /Plain speech only/u);
         assert.doesNotMatch(prompt, /Scoped native access authority|management handover/);
         return {

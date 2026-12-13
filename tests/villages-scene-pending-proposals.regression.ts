@@ -770,7 +770,10 @@ await runCase("scene-proposals/planning", async () => {
     await send(
       "Tomorrow at noon?",
       "[leave open] I'd prefer to leave that open.",
-      ["The player proposes this appointment"],
+      [
+        "The player proposes this appointment",
+        "[offer time] would offer the player the selected appointment on 2026-11-11 from 12:00 to 12:30 at The Mill / Common",
+      ],
       [],
       true,
       undefined,

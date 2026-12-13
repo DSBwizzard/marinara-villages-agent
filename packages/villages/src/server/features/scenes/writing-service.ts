@@ -86,6 +86,7 @@ import { captureScenePassage, passageSpeakerLabel } from "../../domain/rules/sce
 import { sceneEpisodeId } from "../../domain/rules/episode-sources.js";
 import { capturedSceneCalendar, sceneWritingCalendar } from "../../domain/rules/scene-calendar.js";
 import { decodeTaggedSceneReply, sceneSpeakerDirectory } from "../../domain/rules/tagged-scene-reply.js";
+import { workTime } from "../../../shared/helpers/venue-work.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { ContinuityEvidence } from "../../domain/models/continuity-model.js";
 
@@ -1588,6 +1589,13 @@ export function createSceneWriting({
             ? " State the exact terms aloud when presenting an offer."
             : "")
         : "";
+      const invitationEffect = moveWith
+        ? `move you and the player to ${companyZoneName(moveWith.zoneId)} immediately`
+        : plan && destination
+          ? `offer the player the selected appointment on ${plan.time.date} from ${workTime(plan.time.startMinute)} to ${workTime(plan.time.endMinute)} at ${destination.venue.name} / ${destination.zone.name}`
+          : accessRequest && accessDestination
+            ? `give the player permission to enter ${accessDestination.label} ${accessRequest.duration === "standing" ? "on a standing basis" : "for this visit"}`
+            : undefined;
       const focusedBlocks =
         focused &&
         buildVenueSceneBlocks({
@@ -1762,8 +1770,10 @@ export function createSceneWriting({
         focused
           ? [
               "## Scene reply reminder",
-              `Start with [${INVITATION_OUTCOMES[focused.kind][0]}] for a yes to the exact invitation. Use [${INVITATION_OUTCOMES[focused.kind][1]}] for anything else, including withdrawals, conditions and counteroffers.`,
-              "Then speak directly to the player in first person. Say your decision in your own words. Plain speech only, without quotes, emphasis marks, speaker labels, gestures or narration.",
+              `Only your first tag changes the game. [${INVITATION_OUTCOMES[focused.kind][0]}] would ${invitationEffect}.`,
+              `If the player wants a different place or time, adds a condition or takes the request back, start with [${INVITATION_OUTCOMES[focused.kind][1]}] even when you agree with them. Use it for your own refusal or hesitation too.`,
+              `Use [${INVITATION_OUTCOMES[focused.kind][0]}] only when you both choose that exact change.`,
+              "Follow the tag with what you say aloud, in your own voice. Plain speech only, without labels, quotes, asterisks, colons or narration.",
             ].join("\n")
           : openingBlocks || conversationBlocks || whisperBlocks
             ? undefined

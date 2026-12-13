@@ -1894,7 +1894,11 @@ await runCase("scene-travel/move-with", async () => {
       assert.doesNotMatch(prompt, /Company choices|follow locally|stop following/u);
       assert.equal(prompt.includes("Move With invitation [character, destination]"), invite);
       assert.equal(prompt.includes("[move together]"), invite);
-      if (invite) assert.match(prompt, /\[stay here\].*withdrawals/u);
+      if (invite) {
+        const rule = messages.at(-1)!.content;
+        assert(rule.includes("[move together] would move you and the player to Hallway immediately"));
+        assert.match(rule, /takes the request back.*\[stay here\]/u);
+      }
       if (!invite) {
         assert.doesNotMatch(prompt, /Resident routes|Crossing choices/);
         return { content: answer, finishReason: "stop" };
