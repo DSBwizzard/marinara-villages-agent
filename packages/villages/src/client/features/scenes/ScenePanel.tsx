@@ -239,6 +239,7 @@ export function RoomPanel({
   movementPositions,
   movementLighting = "day",
   onMovementTarget,
+  onAccess,
   onTravel,
   currentZoneLabel,
 }: {
@@ -297,6 +298,7 @@ export function RoomPanel({
   movementPositions?: ZoneLayout;
   movementLighting?: "day" | "night";
   onMovementTarget: (id: string, trespass?: boolean, companions?: string[]) => void;
+  onAccess?: () => Promise<void>;
   onTravel?: (choice: { venueId: string; companions: string[] } | { offerId: string }) => void;
   currentZoneLabel: string;
 }) {
@@ -1577,6 +1579,8 @@ export function RoomPanel({
             sceneId={room.id}
             disabled={!canSend}
             noticeChips={noticeChips}
+            onMove={onMovementTarget}
+            onAccess={onAccess}
             onSceneAction={onSceneAction}
           />
         )}

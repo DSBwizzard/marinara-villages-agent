@@ -137,8 +137,9 @@ export function assembleVenueWritingMessages(
     }
     if (block.sharedExchange) {
       const { player, reply } = block.sharedExchange;
-      if (player) text.push(player);
-      if (!text.length) text.push("No shared player words.");
+      // An empty input may be a concealed attempt. Keep the witnessed result
+      // without describing a hidden action or attributing words to the player.
+      text.push(player || "No shared player words. Witnessed events follow.");
       messages.push({ role: "user", content: text.join("\n\n") });
       messages.push({
         role: "assistant",

@@ -330,7 +330,7 @@ export function useMoveRoom(ports: {
     clearCompletionOnRetire: false,
   });
   return useCallback(
-    async (zoneId: string, trespass = false) => {
+    async (zoneId: string, trespass = false, companions?: string[]) => {
       if (
         !room?.id ||
         roomEnded ||
@@ -356,13 +356,18 @@ export function useMoveRoom(ports: {
         );
         if (!owns()) return;
         if (hasPendingContact(operation)) throw new Error("Review the saved action before moving.");
-        if (operation?.input?.trespass !== (trespass ? true : undefined) || operation?.input?.follow !== true)
+        const party = companions?.length ? { companions } : { follow: true as const };
+        if (
+          operation?.input?.trespass !== (trespass ? true : undefined) ||
+          operation?.input?.follow !== party.follow ||
+          JSON.stringify(operation?.input?.companions) !== JSON.stringify(party.companions)
+        )
           operationId = createVillagesClientId();
         const resend = sceneResend(
           operation,
           {
             zoneId,
-            follow: true,
+            ...party,
             ...(trespass ? { trespass: true } : {}),
           },
           operationId,
@@ -375,7 +380,7 @@ export function useMoveRoom(ports: {
           body: JSON.stringify({
             sessionId: room.id,
             zoneId,
-            follow: true,
+            ...party,
             ...(trespass ? { trespass: true } : {}),
             operationId,
             expectedSceneRevision: room.sceneRevision ?? 0,

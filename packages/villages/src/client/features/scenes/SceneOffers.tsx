@@ -18,7 +18,15 @@ type Appointment = {
   time?: Pick<AgendaTime, "date" | "startMinute" | "endMinute">;
 };
 type Offers = {
-  offers: { token: string; terms: string; canWithdraw: boolean; canDecide?: boolean; actorIds?: string[] }[];
+  offers: {
+    token: string;
+    terms: string;
+    canWithdraw: boolean;
+    canDecide?: boolean;
+    actorIds?: string[];
+    permission?: true;
+    move?: { actorId: string; zoneId: string };
+  }[];
   appointments?: Appointment[];
   residents?: { id: string; name: string }[];
 };
@@ -34,11 +42,15 @@ export function SceneOffers({
   sceneId,
   disabled,
   noticeChips,
+  onMove,
+  onAccess,
   onSceneAction,
 }: {
   sceneId: string;
   disabled: boolean;
   noticeChips: HTMLDivElement | null;
+  onMove: (zoneId: string, trespass: boolean, companions: string[]) => void;
+  onAccess?: () => Promise<void>;
   onSceneAction?: (action: SceneAction, message: string) => Promise<boolean | undefined>;
 }) {
   const path = "/rooms/" + encodeURIComponent(sceneId) + "/offers";
@@ -103,6 +115,14 @@ export function SceneOffers({
         if (!Array.isArray(reply.offers)) throw new Error("Refresh the offer to check the saved decision.");
         setChoices(reply.offers);
         setError("");
+        if (choices.some((o) => o.token === token && o.permission)) {
+          setConfirmed("Permission saved.");
+          try {
+            await onAccess?.();
+          } catch {
+            if (mounted.current) setError("Permission saved. Refresh the Scene to update destinations.");
+          }
+        }
       }
     } catch (cause) {
       if (mounted.current) setError(messageFrom(cause, "Couldn’t record the decision."));
@@ -197,30 +217,42 @@ export function SceneOffers({
           onSend={onSceneAction}
         />
       )}
-      {choices.map(({ token, terms, canWithdraw, canDecide, actorIds }) => (
-        <section aria-label="Offer" key={token}>
-          <strong>Offer</strong> <span>{terms}</span>
-          {onSceneAction && residents.some(({ id }) => actorIds?.includes(id)) && (
-            <button type="button" disabled={disabled || busy} onClick={() => setDiscussion({ token, actorIds })}>
-              Discuss offer
+      {choices.map(({ token, terms, canWithdraw, canDecide, actorIds, move, permission }) =>
+        move || permission ? (
+          <section aria-label="Invitation" key={token}>
+            <button
+              type="button"
+              disabled={disabled || busy}
+              onClick={() => (move ? onMove(move.zoneId, false, [move.actorId]) : void choose(token, "accept"))}
+            >
+              {move ? terms : "Accept access to " + terms}
             </button>
-          )}
-          {canDecide !== false && (
-            <>
-              <button type="button" disabled={disabled || busy} onClick={() => void choose(token, "accept")}>
-                {canWithdraw ? "Confirm terms" : "Accept"}
+          </section>
+        ) : (
+          <section aria-label="Offer" key={token}>
+            <strong>Offer</strong> <span>{terms}</span>
+            {onSceneAction && residents.some(({ id }) => actorIds?.includes(id)) && (
+              <button type="button" disabled={disabled || busy} onClick={() => setDiscussion({ token, actorIds })}>
+                Discuss offer
               </button>
-              <button
-                type="button"
-                disabled={disabled || busy}
-                onClick={() => void choose(token, canWithdraw ? "withdraw" : "refuse")}
-              >
-                {canWithdraw ? "Withdraw" : "Decline"}
-              </button>
-            </>
-          )}
-        </section>
-      ))}
+            )}
+            {canDecide !== false && (
+              <>
+                <button type="button" disabled={disabled || busy} onClick={() => void choose(token, "accept")}>
+                  {canWithdraw ? "Confirm terms" : "Accept"}
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled || busy}
+                  onClick={() => void choose(token, canWithdraw ? "withdraw" : "refuse")}
+                >
+                  {canWithdraw ? "Withdraw" : "Decline"}
+                </button>
+              </>
+            )}
+          </section>
+        ),
+      )}
       {error && (
         <p role="alert">
           {error}{" "}

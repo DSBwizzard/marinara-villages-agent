@@ -461,6 +461,14 @@ export async function runSceneCostFixtures(selected: readonly SceneCostCase[] = 
           200,
           id + ": " + accepted.body + " " + JSON.stringify(host.scene().submissions.at(-1)?.acceptance),
         );
+        if (id === "invitation") {
+          const url = "/api/villages/rooms/" + host.scene().id + "/offers";
+          const { token } = (await host.app.inject({ method: "GET", url }))
+            .json()
+            .offers.find((o: { permission?: true }) => o.permission);
+          const confirmed = await host.app.inject({ method: "POST", url, payload: { token, act: "accept" } });
+          assert.equal(confirmed.statusCode, 200, confirmed.body);
+        }
         const world = fixtureVillageState(host.records.get("villages-village").data, host.records),
           scene = host.scene(),
           turn = scene.submissions.at(-1)!,

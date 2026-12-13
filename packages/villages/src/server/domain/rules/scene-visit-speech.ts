@@ -37,6 +37,17 @@ export function canOfferPlayerVisit(venue: VillageVenue, zoneId: string) {
   );
 }
 
+export function accessOfferToken(scene: VenueScene, turn: VenueScene["submissions"][number]) {
+  return memoryHash([
+    scene.villageSeed,
+    scene.continuity?.setupAt,
+    scene.id,
+    turn.episodeId,
+    turn.invitation,
+    turn.accessRequest,
+  ]);
+}
+
 export function sceneAccessDestinations(
   state: Pick<VillageState, "venues" | "narrative"> & { worldPlaces?: VillageState["worldPlaces"] },
   scene: VenueScene,

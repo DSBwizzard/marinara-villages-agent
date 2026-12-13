@@ -146,6 +146,14 @@ const saved = z
     rememberFor: id.optional(),
     plan: scenePlan.optional(),
     moveWithZoneId: id.optional(),
+    invitation: z
+      .object({
+        revision: z.number().int().nonnegative(),
+        incarnation: id,
+        accessRevision: z.number().int().nonnegative().optional(),
+      })
+      .strict()
+      .optional(),
     accessRequest: sceneAccessRequest.optional(),
     sceneAction: sceneActionInput.optional(),
     sayLength: z.number().int().nonnegative().optional(),

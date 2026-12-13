@@ -134,9 +134,9 @@ With **Spontaneous events** on, a new encounter with a co-located Villager or es
 
 A no-access chip beside the Scene header marks when you are trespassing. Select it to see “You are currently in this area without permission.”
 
-Click or tap a character in a Scene, then choose the shoeprints to **Move With** them. Choose a known adjacent Zone and write your invitation. If they agree, you arrive together for that trip. You stay where you are if they decline. In ordinary Say, a character can still respond when you ask them to go somewhere on their own. Each traveler needs their own access. Ordinary **Move** honors existing travel agreements. Bans, closures and capacity still apply. **Conclude** archives the Scene as usual.
+Click or tap a character in a Scene, then choose the shoeprints to **Move With** them. Choose a known adjacent Zone and write your invitation. If they agree, choose **Go to** to make that trip together. Continuing the conversation lets the offer lapse. You stay where you are if they decline. In ordinary Say, a character can still respond when you ask them to go somewhere on their own. Each traveler needs their own access. Ordinary **Move** honors existing travel agreements. Bans, closures and capacity still apply. **Conclude** archives the Scene as usual.
 
-To request access to a known restricted destination, select the authorized resident’s portrait and choose **Ask for access**. Choose the destination and permission and ask in your own words. If they agree, use **Move** or **Visit** under the destination’s current rules. A resident can tell you where they sleep anywhere you can hear them. You can remember what they said, and entry follows the room’s usual permission rules.
+To request access to a known restricted destination, select the authorized resident’s portrait and choose **Ask for access**. Choose the destination and permission and ask in your own words. If they agree, choose **Accept access** before your next reply. Then use **Move** or **Visit** under the destination’s current rules. A resident can tell you where they sleep anywhere you can hear them. You can remember what they said, and entry follows the room’s usual permission rules.
 
 A local host can invite you through the doorway in front of you during conversation. Use **Move** when the route permits it. An agreed request for access to another Venue or Place shows **Visit** when you can use it. A casual invitation to visit later stays in conversation until a permission is granted.
 
@@ -160,7 +160,7 @@ The GM continues in character from the current moment. Attempts, threats, ordina
 
 You can leave the page or refresh and return to your unfinished Scene, draft, and latest reply. Scenes have no inactivity deadline.
 
-After **Move with**, **Ask for access**, **Plan a time**, an availability inquiry or a Room change, check the Scene notices for the saved result. A proposed appointment still needs confirmation.
+After **Move with**, **Ask for access**, **Plan a time**, an availability inquiry or a Room change, check the Scene notices for the saved result. Confirm a trip, permission or appointment separately. A reply alone never moves you or grants entry.
 
 If the latest ordinary reply got something wrong, open **REPAIR → World → Scenes** before sending again. Choose **Correct reply** and describe what happened across the whole reply. This works when every paragraph has the same public audience and no command to undo. Witnesses use the corrected account going forward. The original stays in playback. Scores and other saved outcomes stay in place. The correction uses no generation.
 

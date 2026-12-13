@@ -328,7 +328,18 @@ export function SceneScreen({ controller }: { controller: SceneScreenController 
           })()}
           movementPositions={liveVenue?.zoneLayout}
           movementLighting={lighting === "night" ? "night" : "day"}
-          onMovementTarget={(zoneId, trespass) => void moveRoom(zoneId, trespass)}
+          onMovementTarget={(zoneId, trespass, companions) => void moveRoom(zoneId, trespass, companions)}
+          onAccess={async () => {
+            const { session } = await request<{ session: SceneView | null }>("/rooms/active");
+            if (session && session.id === room.id && sceneLifetime.current === room.id) {
+              setRoom((previous) =>
+                previous?.id === room.id && (previous.sceneRevision ?? 0) <= (session.sceneRevision ?? 0)
+                  ? currentRoom(session)
+                  : previous,
+              );
+              void loadSnapshot();
+            }
+          }}
           onTravel={(choice) => {
             if (roomBusy || contactReviewPending.current || sceneLifetime.current !== room.id) return;
             const source = room.id;

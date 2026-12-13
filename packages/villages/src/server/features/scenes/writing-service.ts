@@ -527,13 +527,12 @@ export function createSceneWriting({
         );
         const solo = !passage.actors.length;
         // Only a lone spoken contribution has an unambiguous subject and evidence anchor.
-        const reaction =
+        const relationshipCast =
           passage.kind === "room" &&
           !solo &&
           !selectedContext.protections.length &&
-          writerSubmission.length === 1 &&
-          writerSubmission[0].source?.spoken === 1 &&
           passage.actors.every((id) => findCardCharacter(village, id));
+        const reaction = relationshipCast && writerSubmission.length === 1 && writerSubmission[0].source?.spoken === 1;
         const captions = !passage.privateGuidance && people.some((person) => person.characterId.startsWith(NPC_PREFIX));
         const labels: string[] = [];
         if (captions && !remote) {
@@ -568,7 +567,7 @@ export function createSceneWriting({
               : "Write the public scene directly in natural paragraphs. Make the speaker clear. Begin after the player's words. Keep private thoughts private.";
         // Keep the changing turn outside both the stable format and witnessed history.
         const outcome =
-          "Show the visible attempt and its result together, including what ends up where. It can fail. Keep concealed details private.";
+          "Open with what an observer sees the player try and what actually happens, including who ends up holding what and where. It can fail. Keep concealed details private.";
         const submissionText = remote
           ? player.name +
             " calls to " +
@@ -589,6 +588,19 @@ export function createSceneWriting({
                   : "The player takes no action. The player hands nothing over. Even an accepted offer still awaits their action.",
                 JSON.stringify(writerSubmission.map(({ kind, text }) => ({ [kind]: text }))),
               ].join("\n");
+        const recall =
+          !remote && !solo
+            ? "Everyone stays in this room through the last line. Stop before any exit. Keep roles and terms straight. An offer, an agreement and an action are different. Only a completed handoff changes possession. Follow the latest witnessed change across visits. A report is not firsthand knowledge. Leave gaps open." +
+              (labels.length
+                ? "\nUse these public speech labels. Repeat the label after each gesture.\n" +
+                  labels.join("\n\n") +
+                  "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
+                : "")
+            : "";
+        const reminder = relationshipCast
+          ? recall +
+            "\nOnly on turns marked [spoken] may you add a reaction. Normally end with prose. Judge lasting trust and attraction separately. Betrayal can cost trust. Admitting harm or apologizing alone earns neither trust nor romance. A listener’s own growing desire for closeness counts even if trust stays unchanged. The player flirting alone proves nothing. Only if these words materially change a listener’s lasting trust or attraction toward the player, append a private line [memories]: followed by one JSON object with owner (listener ID) and only changed fields, warmth (warmer or cooler) or romance (grows or fades)."
+          : recall;
         const blocks = buildVenueSceneBlocks({
           direction: direction.map((text) => ({ text })),
           identity: [
@@ -621,18 +633,11 @@ export function createSceneWriting({
                 .postHistoryInstructions!.replace(/\{\{char\}\}/gi, card.name)
                 .replace(/\{\{user\}\}/gi, player.name),
             })),
-          format: [{ text: format }],
+          format: [{ text: [format, reminder].filter(Boolean).join("\n") }],
           transcript: history.filter(({ block }) => block.transcript).map(({ block }) => block),
           frameAfterRecall: true,
           conversation: history.filter(({ block }) => !block.transcript).map(({ block }) => block),
           frame: [
-            ...(!remote && !solo
-              ? [
-                  {
-                    text: "Everyone stays in this room through the last line. Stop before any exit, even a brief errand. Track each object by its last visible action across visits. An offer or acceptance leaves it with its holder. If you lost sight of it, say where you last saw it.",
-                  },
-                ]
-              : []),
             {
               text: JSON.stringify({
                 venue: venue.name,
@@ -663,23 +668,11 @@ export function createSceneWriting({
             ),
           ],
         });
-        const recall = labels.length
-          ? "Use these public speech labels. Repeat the label after each gesture.\n" +
-            labels.join("\n\n") +
-            "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
-          : !remote && !solo && writerSubmission.some((part) => part.kind === "speech")
-            ? "Recall who did or said what to whom. Keep the original terms. Separate offering, accepting and doing. A retraction changes only that speaker's part. Leave gaps open. Knowing a fact does not make someone a witness."
-            : "";
-        const reminder = reaction
-          ? recall +
-            "\nNormally end with prose. Judge lasting trust and attraction separately. Betrayal can cost trust. Admitting harm or apologizing alone earns neither trust nor romance. A listener’s own growing desire for closeness counts even if trust stays unchanged. The player flirting alone proves nothing. Only if these words materially change a listener’s lasting trust or attraction toward the player, append a private line [memories]: followed by one JSON object with owner (listener ID) and only changed fields, warmth (warmer or cooler) or romance (grows or fades)."
-          : recall;
         const fitted = fitSceneWritingMessages(
           model,
           blocks,
-          submissionText,
+          reaction ? "[spoken] " + submissionText : submissionText,
           Math.min(model.maxOutputTokens ?? VENUE_REPLY_MAX_TOKENS, VENUE_REPLY_MAX_TOKENS),
-          reminder,
         );
         return {
           fitted,
@@ -1590,17 +1583,17 @@ export function createSceneWriting({
             : "")
         : "";
       const invitationEffect = moveWith
-        ? `move you and the player to ${companyZoneName(moveWith.zoneId)} immediately`
+        ? `offer to go with the player to ${companyZoneName(moveWith.zoneId)}`
         : plan && destination
           ? `offer the player the selected appointment on ${plan.time.date} from ${workTime(plan.time.startMinute)} to ${workTime(plan.time.endMinute)} at ${destination.venue.name} / ${destination.zone.name}`
           : accessRequest && accessDestination
-            ? `give the player permission to enter ${accessDestination.label} ${accessRequest.duration === "standing" ? "on a standing basis" : "for this visit"}`
+            ? `offer the player permission to enter ${accessDestination.label} ${accessRequest.duration === "standing" ? "on a standing basis" : "for this visit"}`
             : undefined;
       const focusedBlocks =
         focused &&
         buildVenueSceneBlocks({
           direction: blocksFor([
-            "GM of Villages. Respond as the addressed character in their own voice using what they know. Use only spoken input as the player’s words. An attempt describes what they try. Private thoughts guide the writer and stay private. Write their answer before any travel or booking. The game applies the selected outcome.",
+            "GM of Villages. Respond as the addressed character in their own voice using what they know. Use only spoken input as the player’s words. An attempt describes what they try. Private thoughts guide the writer and stay private. Write their answer before any travel or booking. The player must confirm any offer.",
             venueWritingDirection(village.narrationStyle, player.name, "compact"),
           ]),
           identity: blocksFor([profiles[cast.findIndex(({ characterId }) => characterId === focused.actorId)] ?? ""]),
@@ -1770,10 +1763,12 @@ export function createSceneWriting({
         focused
           ? [
               "## Scene reply reminder",
-              `Only your first tag changes the game. [${INVITATION_OUTCOMES[focused.kind][0]}] would ${invitationEffect}.`,
+              `Start with exactly one tag. [${INVITATION_OUTCOMES[focused.kind][0]}] would ${invitationEffect}.`,
               `If the player wants a different place or time, adds a condition or takes the request back, start with [${INVITATION_OUTCOMES[focused.kind][1]}] even when you agree with them. Use it for your own refusal or hesitation too.`,
               `Use [${INVITATION_OUTCOMES[focused.kind][0]}] only when you both choose that exact change.`,
-              "Follow the tag with what you say aloud, in your own voice. Plain speech only, without labels, quotes, asterisks, colons or narration.",
+              plan
+                ? "Follow the tag with what you say aloud, in your own voice. Plain speech only, without labels, quotes, asterisks, colons or narration."
+                : "Write the public moment in your own voice, including your answer and any gestures. Make clear who responds and what they decide. Stop before travel or entry. The player must confirm.",
             ].join("\n")
           : openingBlocks || conversationBlocks || whisperBlocks
             ? undefined
@@ -1850,7 +1845,17 @@ export function createSceneWriting({
             finalResidentCrossings: true as const,
             prosePlayerName: player.name,
           }),
-          ...(focused ? { focusedDecision: { ...focused, reply: "outcome" as const } } : {}),
+          ...(focused
+            ? {
+                focusedDecision: {
+                  ...focused,
+                  reply: plan ? ("outcome" as const) : ("offer" as const),
+                  ...(accessRequest && {
+                    accessRevision: findLocation(authority, accessRequest.venueId)?.access?.revision,
+                  }),
+                },
+              }
+            : {}),
           ...(npcIntroduction && { localNpcBeats: true as const }),
           normalizedSceneHeaders: 2 as const,
           retainVisibleActions: true as const,
@@ -2103,7 +2108,10 @@ export function createSceneWriting({
       });
       return {
         raw,
-        readset: request.readset,
+        readset:
+          taggedReply?.offered && request.readset.focusedDecision
+            ? { ...request.readset, focusedDecision: { ...request.readset.focusedDecision, offered: true as const } }
+            : request.readset,
         responseDigest: memoryHash([completion.content, completion.finishReason]),
         lore: request.fitted.lore,
         responseDiagnostics: diagnostics,

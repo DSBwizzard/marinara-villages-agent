@@ -256,6 +256,21 @@ export function createSceneProgress({
           }
           entry.replyLineIds = episode.segments.map((line) => line.id);
           entry.episodeId = episode.id;
+          const decision = publication?.readset.focusedDecision;
+          const speaker = episode.actors.find(({ id }) => id === entry.targetId);
+          if (
+            decision?.reply === "offer" &&
+            decision.offered &&
+            decision.actorId === entry.targetId &&
+            speaker &&
+            episode.segments.some((line) => line.heardBy.includes("player") && line.heardBy.includes(entry.targetId))
+          ) {
+            entry.invitation = {
+              revision: saved.sceneRevision + 1,
+              incarnation: speaker.incarnation,
+              ...(decision.accessRevision !== undefined && { accessRevision: decision.accessRevision }),
+            };
+          }
           if (entry.responseDiagnostics?.residentCrossings)
             entry.responseDiagnostics.residentCrossings.committed = episode.commandReceipts.filter(
               ({ movement, departure }) => movement?.actorId !== "player" && (movement || departure),

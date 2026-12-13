@@ -149,6 +149,8 @@ export function narrationSceneNotices(
       (version) => accepted.has(version.id) && version.room?.visibility === "observable",
     );
     result("venue", updated ? (action.target ? "Room entry updated" : "Room entry added") : "No Room change saved");
+  } else if (turn?.narration?.readset.focusedDecision?.offered) {
+    result("venue", turn.accessRequest ? "Permission awaits confirmation if still available." : "No travel yet.");
   } else if (turn?.accessRequest && !episode.commandReceipts.some((r) => r.kind === "access")) {
     result("venue", "No new permission saved");
   } else if (turn?.moveWithZoneId) {

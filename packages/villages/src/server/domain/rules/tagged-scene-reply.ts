@@ -20,7 +20,7 @@ import {
   knownSceneKeepClass,
 } from "./narration-contract.js";
 import { nativeCommand } from "./narration-command-contract.js";
-import { sceneWriterParts, writerObjectText } from "./scene-writer-beats.js";
+import { INVITATION_OUTCOMES, sceneWriterParts, writerObjectText } from "./scene-writer-beats.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
 import { nestedSceneEnvelope, isSceneQualifier, sceneQualifier, sceneReplyLines } from "./scene-reply-lines.js";
 import { MODEL_JSON_MAX_CHARACTERS, modelJsonWithinBounds } from "./json-reply.js";
@@ -281,8 +281,20 @@ export function decodeTaggedSceneReply(
 ): {
   value: Record<string, unknown> | null;
   repaired?: true;
+  offered?: true;
   issue?: SceneReplyIssue;
 } {
+  const focus = readset.focusedDecision;
+  if (focus?.reply === "offer" && focus.kind !== "plan") {
+    const [yes, no] = INVITATION_OUTCOMES[focus.kind];
+    const match = /^\[([^\[\]\r\n]+)\]\s+([\s\S]+)$/u.exec(content.trim());
+    // The tag can offer one captured action. The rest is public prose, never a
+    // verbatim utterance, an instruction, or evidence for authority.
+    if (!match || (match[1] !== yes && match[1] !== no) || /[\[\]{}<>`]/u.test(match[2].normalize("NFKC")))
+      return { value: null, issue: "structured_reply" };
+    const answer = readScenePassage(match[2], { kind: "room", actors: [focus.actorId] });
+    return { ...answer, ...(answer.value && match[1] === yes && { offered: true as const }) };
+  }
   if (readset.scenePassage) {
     const directory = sceneSpeakerDirectory(
       readset.source.scene,

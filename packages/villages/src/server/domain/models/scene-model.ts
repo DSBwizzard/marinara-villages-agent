@@ -54,6 +54,8 @@ export type VenueSubmission = {
   rememberFor?: string;
   plan?: import("../../../shared/contracts/agenda.js").ScenePlan;
   moveWithZoneId?: string;
+  /** Only the last published invitation can be taken up, in the same Scene revision. */
+  invitation?: { revision: number; incarnation: string; accessRevision?: number };
   accessRequest?: import("../../../shared/contracts/village.js").SceneAccessRequest;
   sceneAction?: import("../../../shared/contracts/village.js").SceneAction;
   sayLength?: number;

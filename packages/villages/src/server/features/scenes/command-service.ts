@@ -1,6 +1,7 @@
 import { sceneReplyFailure } from "./error-details.js";
 import { openingPlayspace } from "../../domain/rules/opening-playspace.js";
 import { followingMovementParty } from "../../domain/rules/resident-movement.js";
+import { offeredSceneMove } from "../../domain/rules/scene-offers.js";
 import { playerOuting } from "../../domain/rules/venue-outing.js";
 import { activeOuting, outingPositionAt } from "../../domain/rules/outing-presence.js";
 import { continuityActor } from "../../domain/rules/continuity-actors.js";
@@ -433,10 +434,34 @@ export function createSceneCommands({
       });
     if (zoneClosed(zone)) throw conflict("This Zone is unavailable.");
     const escort = trespass ? session.accompanying : sceneMoveAccompanying(session, venue, zone, village);
-    const plan = (state: VillageState, current: NonNullable<typeof venue>) =>
-      follow
-        ? followingMovementParty(state, current, session, zoneId, escort)
-        : prepareMovementParty(state, current, session, zoneId, companions, escort, trespass);
+    const plan = (state: VillageState, current: NonNullable<typeof venue>) => {
+      if (follow) return followingMovementParty(state, current, session, zoneId, escort);
+      if (companions.length && session.submissions.at(-1)?.invitation && session.submissions.at(-1)?.moveWithZoneId) {
+        const offer = offeredSceneMove(state, session, villageNow().toISOString());
+        if (
+          !offer ||
+          trespass ||
+          companions.length !== 1 ||
+          offer.move.zoneId !== zoneId ||
+          offer.move.actorId !== companions[0]
+        )
+          throw conflict("That invitation changed. Ask again before moving together.");
+        const agreement = {
+          ...offer.move,
+          from: requireSceneZoneId(session),
+          incarnation: session.submissions.at(-1)!.invitation!.incarnation,
+        };
+        return prepareMovementParty(
+          state,
+          current,
+          { ...session, movementAgreements: [agreement] },
+          zoneId,
+          companions,
+          escort,
+        );
+      }
+      return prepareMovementParty(state, current, session, zoneId, companions, escort, trespass);
+    };
     const liveVenue = findLocation(liveVillage, venue.id);
     if (!liveVenue) throw conflict("That Place is no longer available.");
     let party = follow ? plan(liveVillage, liveVenue) : plan(village, venue);

@@ -267,11 +267,9 @@ try {
     assert(!(await world()).venues[0].access!.permissions.some((p) => p.zoneId === "workshop"));
   }
   for (const invalid of [
-    "[grant access] Leo: Yes.\nMara: Wait.",
     "[grant access] Yes. [keep closed] Wait.",
     "[grant access] <aside>Maybe.</aside>",
     "[grant access]   ",
-    "[grant access] *Mara shrugs.*",
     "[move together] Yes.",
     "[agree] Yes.",
   ]) {
@@ -288,10 +286,22 @@ try {
   );
   assert(invite.prompt.includes("Workshop"));
   const access = (await world()).venues[0].access!.permissions;
-  assert(access.some((p) => p.visitorId === "player" && p.zoneId === "workshop" && !p.accompaniedBy));
-  assert(invite.episode!.segments.some((s) => s.speakerId === "mara" && s.content.includes("Of course.")));
-  assert.equal(invite.episode!.commandReceipts.filter((r) => r.kind === "access").length, 1);
-  assert.deepEqual(liveSteps(), ["Of course.", "Come in."]);
+  assert(!access.some((p) => p.zoneId === "workshop"));
+  assert(invite.episode!.segments.some((s) => s.kind === "narration" && s.content.includes("Of course.")));
+  assert.deepEqual(invite.episode!.commandReceipts, []);
+  const url = "/api/villages/rooms/browser/offers";
+  const permission = (await host.app.inject({ method: "GET", url }))
+    .json()
+    .offers.find((row: { permission?: true }) => row.permission);
+  assert(permission);
+  const approved = await host.app.inject({ method: "POST", url, payload: { token: permission.token, act: "accept" } });
+  assert.equal(approved.statusCode, 200, approved.body);
+  assert(
+    (await world()).venues[0].access!.permissions.some(
+      (p) => p.visitorId === "player" && p.zoneId === "workshop" && !p.accompaniedBy,
+    ),
+  );
+  assert.deepEqual(liveSteps(), ["Of course.\n\nCome in."]);
   const granted = await send('"What about tomorrow?"', [
     {
       who: "mara",

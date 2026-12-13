@@ -87,11 +87,11 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
           messages
             .at(-1)
             .content.includes(
-              "[grant access] would give the player permission to enter The Mill / Workshop for this visit",
+              "[grant access] would offer the player permission to enter The Mill / Workshop for this visit",
             ),
         );
         assert.match(messages.at(-1).content, /different place or time.*\[keep closed\]/u);
-        assert.match(messages.at(-1).content, /Plain speech only/u);
+        assert.match(messages.at(-1).content, /The player must confirm/u);
         assert.doesNotMatch(prompt, /Scoped native access authority|management handover/);
         return {
           content: "[grant access] Yes, you can use the workshop now.",
@@ -133,7 +133,16 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
       assert.equal(input.content, message);
       assert.equal(input.kind, "input");
       assert.deepEqual(input.heardBy, []);
-      if (invited) assert(host.scene().submissions.at(-1)?.accessRequest?.zoneId === "workshop");
+      if (invited) {
+        assert(host.scene().submissions.at(-1)?.accessRequest?.zoneId === "workshop");
+        const url = "/api/villages/rooms/browser/offers";
+        const { token } = (await host.app.inject({ method: "GET", url }))
+          .json()
+          .offers.find((o: { permission?: true }) => o.permission);
+        const confirm = await host.app.inject({ method: "POST", url, payload: { token, act: "accept" } });
+        assert.equal(confirm.statusCode, 200, confirm.body);
+        await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
+      }
       const world = fixtureVillageState(host.records.get("villages-village").data, host.records);
       const episode = world.episodes.records.find((episode) => episode.id === turn.episodeId)!;
       assert.equal(episode.privateInput, message);

@@ -1,4 +1,5 @@
 import { readPlayerIdentity } from "./village-projections.js";
+import { accessOfferToken } from "./scene-visit-speech.js";
 import { playerOuting, outingPresence } from "./venue-outing.js";
 import type { VillageState } from "../models/world.js";
 import { contactPosition } from "./venue-contact.js";
@@ -72,10 +73,37 @@ export function sceneTurnNotices(turn?: VenueSubmission): VenueRecordEvent[] {
 }
 export function sceneTravelOffers(scene: VenueScene) {
   if (scene.status !== "active") return [];
-  const latest = scene.submissions.findLast((turn) => sceneTurnNotices(turn).some((event) => event.travel));
-  return sceneTurnNotices(latest)
-    .filter((event) => event.travel)
-    .reverse();
+  // A confirmed remote grant lives in the native permission ledger. Derive
+  // Visit on reload too, without a second write to the original dialogue.
+  for (let i = scene.submissions.length - 1; i >= 0; i--) {
+    const turn = scene.submissions[i];
+    const events = sceneTurnNotices(turn).filter((event) => event.travel);
+    if (events.length) return events.reverse();
+    const request = turn.accessRequest;
+    if (!turn.invitation || !request || request.venueId === scene.placeId || !sceneTurnPublished(turn)) continue;
+    const grantId = "player-offer-accept-" + accessOfferToken(scene, turn);
+    const venue = findLocation(scene.continuity?.facts, request.venueId);
+    if (
+      venue?.access?.permissions.some(
+        (row) =>
+          row.id === grantId &&
+          row.issuerId === turn.targetId &&
+          row.visitorId === "player" &&
+          row.zoneId === request.zoneId &&
+          !row.revoked &&
+          row.sceneId === null,
+      )
+    )
+      return [
+        {
+          id: "notice:" + grantId,
+          kind: "venue" as const,
+          text: "Permission saved",
+          travel: { venueId: venue.id, zoneId: request.zoneId, grantId, label: venue.name },
+        },
+      ];
+  }
+  return [];
 }
 function unpublishedLines(submissions: unknown[]) {
   return new Set(

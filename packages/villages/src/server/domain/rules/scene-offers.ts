@@ -5,6 +5,11 @@ import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import { continuityActor, supportsMutualOffer } from "./continuity-actors.js";
 import { continuityHolderKey, continuityProtectionUnits, continuityViews } from "./continuity.js";
 import { conflict } from "./errors.js";
+import { findLocation } from "./places.js";
+import { sceneMoveWithPlan } from "./resident-movement.js";
+import { accessOfferToken, sceneAccessDestinations } from "./scene-visit-speech.js";
+import { applyAccessCommand, readAccessCommand } from "./venue-access.js";
+import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { memoryHash } from "./memory-integrity.js";
 import { retainNativeFact } from "./native-continuity.js";
 import { contactPosition } from "./venue-contact.js";
@@ -143,8 +148,76 @@ export function sceneOfferReference(
   return { kind, id, person, venue: venue.id };
 }
 
+// An invitation lasts for this reply only. Recheck both the captured actor
+// and present authority. Ordinary Move and Follow never consume this choice.
+function lastInvitation(world: VillageState, scene: VenueScene) {
+  const turn = scene.submissions.at(-1);
+  if (
+    !turn?.invitation ||
+    turn.acceptance.status !== "applied" ||
+    !turn.episodeId ||
+    scene.status !== "active" ||
+    scene.villageSeed !== world.seed ||
+    scene.continuity?.setupAt !== world.setupAt ||
+    turn.invitation.revision !== scene.sceneRevision ||
+    !scene.activeIds.includes(turn.targetId) ||
+    turn.zoneIdAtTurn !== scene.zoneId ||
+    contactPosition(scene, turn.targetId) !== scene.zoneId ||
+    continuityActor(world, turn.targetId)?.incarnation !== turn.invitation.incarnation
+  )
+    return;
+  return turn;
+}
+
+export function offeredSceneMove(world: VillageState, scene: VenueScene, at: string) {
+  const turn = lastInvitation(world, scene);
+  const venue = turn?.moveWithZoneId && findLocation(world, scene.placeId);
+  if (!venue || !turn?.moveWithZoneId) return;
+  const move = { actorId: turn.targetId, zoneId: turn.moveWithZoneId };
+  const plan = sceneMoveWithPlan(world, venue, scene, move, new ZonedDate(at, world.timeZone));
+  const person = scene.participants.find((p) => p.characterId === move.actorId);
+  if (plan && person)
+    return {
+      move,
+      token: memoryHash([world.seed, scene.id, turn.episodeId, move]),
+      terms: "Go to " + (plan.zone.kind === "exterior" ? venue.name : plan.zone.name) + " with " + person.name,
+      canWithdraw: false,
+    };
+}
+
+function offeredAccess(world: VillageState, scene: VenueScene, at: string) {
+  const turn = lastInvitation(world, scene);
+  const request = turn?.accessRequest;
+  if (!turn || !request || request.actorId !== turn.targetId) return;
+  const venue = findLocation(world, request.venueId);
+  if (!venue?.access || turn.invitation?.accessRevision !== venue.access.revision) return;
+  const destination = sceneAccessDestinations(world, scene, request.actorId, new Date(at)).find(
+    (d) => d.venueId === request.venueId && d.zoneId === request.zoneId && d.durations.includes(request.duration),
+  );
+  if (!destination) return;
+  const token = accessOfferToken(scene, turn);
+  const terms =
+    destination.label +
+    (request.duration === "standing"
+      ? " — standing permission"
+      : request.venueId === scene.placeId
+        ? " — this visit"
+        : " — one visit");
+  return {
+    request,
+    venue,
+    lines: turn.replyLineIds,
+    choice: { token, terms, permission: true as const, canWithdraw: false },
+  };
+}
+
 export function sceneOfferChoices(world: VillageState, scene: VenueScene, at: string) {
+  const idle = !scene.operation || scene.operation.status === "complete";
+  const access = idle && offeredAccess(world, scene, at);
+  const move = idle && offeredSceneMove(world, scene, at);
   return [
+    ...(access ? [access.choice] : []),
+    ...(move ? [move] : []),
     ...availableOffers(world, scene, at).map(({ actorId, choice, witnesses }) => ({
       ...choice,
       actorIds: actorId ? [actorId] : witnesses.filter((id) => id !== "player"),
@@ -175,10 +248,43 @@ export function decideSceneOffer(
     world.episodes.records.some(
       (episode) =>
         episode.submissionId === id &&
-        episode.commandReceipts.some((receipt) => receipt.kind === "offer-decision" && receipt.id === id),
+        episode.commandReceipts.some(
+          (receipt) => (receipt.kind === "offer-decision" || receipt.kind === "access") && receipt.id === id,
+        ),
     )
   )
     return;
+  if (act === "accept" && (!scene.operation || scene.operation.status === "complete")) {
+    const offer = offeredAccess(world, scene, at);
+    if (offer?.choice.token === token) {
+      const { request, venue, lines } = offer;
+      const command = readAccessCommand({
+        action: "invite",
+        operationId: id,
+        expectedRevision: venue.access!.revision,
+        visitorId: "player",
+        zoneId: request.zoneId,
+        duration: request.duration,
+        accompanied: false,
+        outsideHours: false,
+        ...(request.duration === "visit" && venue.id === scene.placeId && { sceneId: scene.id }),
+      });
+      applyAccessCommand(venue, command, request.actorId, at, ["player", request.actorId], lines);
+      retainNativeFact(
+        world,
+        {
+          id,
+          kind: "access",
+          targetId: venue.id,
+          revision: venue.access!.revision,
+          text: "Player accepted access to " + offer.choice.terms + ".",
+          witnesses: ["player", request.actorId],
+        },
+        at,
+      );
+      return;
+    }
+  }
   if (decideSceneArrangement(world, scene, token, act, at)) return;
   const selected = availableOffers(world, scene, at).find((offer) => !offer.actorId && offer.choice.token === token);
   if (!selected || (act !== "accept" && selected.choice.canWithdraw !== (act === "withdraw")))
