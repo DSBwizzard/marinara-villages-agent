@@ -492,10 +492,11 @@ export function useVillageController({ element }: { element: HTMLElement }) {
   const [busy, setBusy] = useState(false);
   useLayoutEffect(() => {
     setBusy(false);
+    setResetArmed(false);
     const denied = () => setBusy(false);
     window.addEventListener(VILLAGE_ACCESS_DENIED, denied);
     return () => window.removeEventListener(VILLAGE_ACCESS_DENIED, denied);
-  }, [snapshot?.worldScope]);
+  }, [snapshot?.worldScope, setResetArmed]);
 
   /** Accept each server receipt once, regardless of which visit-ending path returned it. */
   const receiveRoomRecordEvents = useReceiveRoomRecordEvents(scenes);

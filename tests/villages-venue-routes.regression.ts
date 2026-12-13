@@ -56,7 +56,7 @@ for (const retired of [
 
 assert.ok(!ui.includes("/retry-memory"), "Scene recovery does not target the retired memory endpoint");
 
-assert.match(routes, /await resetVenueSessions\(\);\s*return await resetVillage\(\)/u);
+assert.match(routes, /await resetVenueSessions\(seed\);\s*return resetVillage\(\)/u);
 assert.match(
   routes,
   /"\/rooms\/end"[\s\S]*return await closeVenueSessionWithReceipts/u,
