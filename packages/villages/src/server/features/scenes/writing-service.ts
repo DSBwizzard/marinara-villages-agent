@@ -1599,11 +1599,11 @@ export function createSceneWriting({
           format: blocksFor([
             "Scene format: " +
               JSON.stringify({
-                scene: [{ kind: "speech", who: focused.actorId, text: "<their answer>", choice: "agree" }],
+                scene: [{ choice: "agree", kind: "speech", who: focused.actorId, text: "<their whole answer>" }],
               }),
-            'Use exactly one choice on the resident’s answer: "agree" for agreement to these terms now, or "no agreement" for a refusal, question or hesitation. ' +
-              (moveWith ? 'For a silent answer use kind:"visible" on the deciding entry. ' : "") +
-              "Extra lines by this resident may omit choice. Use only the proposed terms. Keep the natural answer consistent with the decision.",
+            'Give one answer. Choose first: "agree" accepts these exact terms now. Use "no agreement" if they decline or leave it open. ' +
+              "Write their whole response in that entry, in character, expressing that decision." +
+              (moveWith ? ' For a silent answer use kind:"visible".' : ""),
           ]),
           frame: blocksFor([
             JSON.stringify({
@@ -1640,7 +1640,7 @@ export function createSceneWriting({
                       "The player asks the resident for " +
                       (accessRequest.duration === "standing" ? "standing permission for " : "one visit to ") +
                       accessDestination.label +
-                      " during normal visitor hours.",
+                      " during normal visitor hours. The resident can grant this permission or refuse.",
                   },
                 ]
               : blocksFor([

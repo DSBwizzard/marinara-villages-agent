@@ -1904,6 +1904,8 @@ await runCase("scene-travel/move-with", async () => {
       assert(prompt.includes(question.replaceAll('"', "")));
       assert.doesNotMatch(prompt, /Company choices|follow locally|stop following/u);
       assert.equal(prompt.includes("Move With invitation [character, destination]"), invite);
+      assert.equal(prompt.includes('Scene format: {"scene":[{"choice":"agree","kind":"speech"'), invite);
+      if (invite) assert.match(prompt, /"no agreement".*silent answer/u);
       const scene: { kind: string; who?: string; text: string; choice?: string }[] = [
         { kind: "speech", who: "mara", text: answer },
       ];
@@ -2081,6 +2083,7 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
       else if (calls === 2) assert(prompt.includes(told));
       else {
         assert.match(prompt, /standing permission/);
+        assert.match(prompt, /The resident can grant this permission or refuse/u);
         assert.doesNotMatch(
           prompt,
           /Crossing choices|Resident routes|For a lasting change|To introduce a new supporting character|Open resident proposals/,
