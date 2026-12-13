@@ -546,14 +546,20 @@ export function selectEpisodeHistory(
       const unheard = new Set<string>();
       for (const source of episode.grounding) {
         if (source.unitId !== "input" || source.kind !== "speech") continue;
-        // Portrait Whisper has used reply-only input since its introduction.
-        // Older speech spans and offers may also name a single witness.
+        // Ordinary speech spans and offers can name just one witness too.
+        // Portrait Whisper has reply-only input. Older private reminders
+        // have only whispered replies from that listener to the player.
+        const recipient = source.perceptions.length === 1 ? source.perceptions[0].actorId : undefined;
         const privateInput =
-          episode.inputForReplyOnly &&
           source.actorId === "player" &&
-          source.perceptions.length === 1 &&
-          source.perceptions[0].actorId !== "player";
-        if (heard.has(source.id) && (!privateInput || listener === source.perceptions[0].actorId)) {
+          recipient &&
+          recipient !== "player" &&
+          (episode.inputForReplyOnly ||
+            (episode.segments.length > 0 &&
+              episode.segments.every(
+                (line) => line.kind === "whisper" && line.speakerId === recipient && line.targetId === "player",
+              )));
+        if (heard.has(source.id) && (!privateInput || listener === recipient)) {
           heardPlayerSpeech.add(continuitySourceUnit(source));
           if (privateInput) priorWhisper = true;
         } else unheard.add(source.id);

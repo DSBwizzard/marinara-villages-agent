@@ -284,6 +284,17 @@ await runCase("narration-acceptance/requested-memory", () => {
     savedDirect.sources[0].perceptions.map(({ actorId }) => actorId),
     [direct.id],
   );
+  // A reminder from before portrait Whisper can have no reply-only flag.
+  assert.equal(savedReminder.episode!.inputForReplyOnly, undefined);
+  const publicContext = narrationContinuityContext(
+    direct.state,
+    direct.scene,
+    explicit.readset.source.venue,
+    "after-reminder",
+    "What is on the table?",
+    later,
+  );
+  assert(!publicContext.parts.some(({ block }) => block.text.includes("je tricote")));
   const noisy = fixture("I’ll mark the index with a blue ribbon. Please keep that between us.");
   const noisyReply = noisy.publication(
     {
