@@ -229,7 +229,12 @@ export function createRepairGate(backing: CapabilityDocumentStore, admission = c
         if (current && !(await raw.remove(PACKAGE, id, current.revision))) throw conflict("Repair deletion changed.");
       } else {
         let data = write.after.data;
-        if (id === "villages-village" && current)
+        if (
+          id === "villages-village" &&
+          current &&
+          (data as Record<string, unknown>).seed === (current.data as Record<string, unknown>).seed &&
+          (data as Record<string, unknown>).setupAt === (current.data as Record<string, unknown>).setupAt
+        )
           data = { ...(data as object), clock: (current.data as Record<string, unknown>).clock };
         const fields = { ...write.after, data, packageId: PACKAGE, updatedAt: new Date().toISOString() };
         if (current) {

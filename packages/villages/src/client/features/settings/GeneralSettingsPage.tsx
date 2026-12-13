@@ -102,9 +102,10 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
       ) : (
         <>
           <div className={`${ELEMENT_TAG}-field`}>
-            <span className={`${ELEMENT_TAG}-label`}>Erase Village</span>
+            <span className={`${ELEMENT_TAG}-label`}>Start over</span>
             <p className={`${ELEMENT_TAG}-empty`}>
-              Permanently erase this Village and its progress. This cannot be undone.
+              Remove this Village, visits, checkpoints, keepsake art and local error details. You keep your connections
+              and library. Recovery records and external backups can remain. You cannot undo this.
             </p>
             <div className={`${ELEMENT_TAG}-row`}>
               {resetArmed ? (
@@ -115,7 +116,7 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
                     disabled={busy || writing.busy || connections.saving}
                     onClick={() => void startOver()}
                   >
-                    Erase Village permanently
+                    Confirm start over
                   </button>
                   <button
                     type="button"
@@ -133,7 +134,7 @@ export function renderGeneralSettingsPage(ports: GeneralSettingsPagePorts) {
                   disabled={busy || writing.busy || connections.saving || !snapshot}
                   onClick={() => setResetArmed(true)}
                 >
-                  Erase Village
+                  Start over
                 </button>
               )}
             </div>

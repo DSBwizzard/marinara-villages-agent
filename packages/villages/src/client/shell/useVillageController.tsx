@@ -1048,6 +1048,7 @@ export function useVillageController({ element }: { element: HTMLElement }) {
 
   /** The destructive half of the pair the General settings panel offers. */
   const startOver = useFoundingStartOver({
+    worldScope: snapshot?.worldScope,
     ...founding,
     openSetup,
     setBusy,

@@ -673,6 +673,11 @@ export function createRetainedStorageCleanup(
   };
   return {
     request,
+    async afterReset() {
+      await running;
+      initial = true;
+      await request();
+    },
     start() {
       if (!unsubscribe) {
         active = true;
@@ -701,5 +706,6 @@ const cleanupBinding = createActivationBinding<ReturnType<typeof createRetainedS
 );
 export const configureRetainedStorageCleanup = (service: ReturnType<typeof createRetainedStorageCleanup>) =>
   cleanupBinding.configure(bindActivationService(service));
+export const requestResetCleanup = () => cleanupBinding.get().afterReset();
 export const startRetainedStorageCleanup = () => cleanupBinding.get().start();
 import { readSceneRetryRecord } from "../../adapters/storage/scene-retry-record.js";

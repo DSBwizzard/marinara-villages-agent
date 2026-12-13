@@ -746,7 +746,11 @@ async function main() {
     // and would still be wrong, because it would have thrown away the revision a
     // concurrent save was written against.
     const versionBefore = documentsByKey.get(`villages::${CONNECTIONS_DOC_ID}`).revision;
-    assert.equal((await post("/api/villages/setup/reset")).statusCode, 200, "the village itself does start over");
+    assert.equal((await post("/api/villages/setup/reset")).statusCode, 409);
+    const resetRequest = { worldScope: (await get("/api/villages/")).json().worldScope };
+    const resetReply = await post("/api/villages/setup/reset", resetRequest);
+    assert.equal(resetReply.statusCode, 200, resetReply.body);
+    assert.equal((await post("/api/villages/setup/reset", { worldScope: "stale" })).statusCode, 409);
 
     const villageKey = keyOf("villages", "villages-village");
     const village = documentsByKey.get(villageKey);
@@ -758,7 +762,7 @@ async function main() {
       data: { status: "closed" },
     });
     const legacyDocuments = structuredClone(documentsByKey);
-    const unsupported = await post("/api/villages/setup/reset");
+    const unsupported = await post("/api/villages/setup/reset", resetRequest);
     assert.equal(unsupported.statusCode, 500);
     assert.match(unsupported.body, /Unsupported Village format/);
     assert.deepEqual(documentsByKey, legacyDocuments);

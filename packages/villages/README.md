@@ -326,6 +326,10 @@ Use **Copy error report** on an error notice to share the build, affected action
 
 Failures do not automatically purchase replacement responses. Explicit interpretation, replacement, or generation retries may make another model request. A timed-out or interrupted provider request may already have been billed. Saved results reduce repeated work but cannot guarantee that every response survives a hard server crash.
 
+## Start over
+
+In General Settings, **Start over** removes the current Village, saved visits, checkpoints, Repair history, keepsake illustrations and local diagnostic details. Finish active Scenes and resolve outstanding purchases first. Recovery finishes an interrupted reset on restart. Connections and the Engine library remain available. Storage cleanup can run later. Separate generation receipts, other device drafts, external backups and provider records can remain.
+
 ## Sprite variants and visual settings
 
 **Visual Settings** contains **Menu appearance**, **Random sprite variants**, **Card-flip sprite changes**, **Character chat colors**, **Dynamic Images** and scenery style. Menu appearance defaults to **Day & night**, following Village time, or can stay on **Day** or **Night**. It colors menus and the shared Founding/Scene reader without changing Village time or artwork. Toggles and style presets save immediately; custom style text saves after a short typing pause. Pending edits survive settings navigation, and failed saves retain the latest draft with Retry. The personalization default remains compatible with saved worlds but is no longer exposed here. Random variants and card flips default On; reduced-motion preferences still disable flip animation.

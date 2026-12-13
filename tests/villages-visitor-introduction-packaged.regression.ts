@@ -332,7 +332,27 @@ try {
     sessionId: ordinary.session.id,
     expectedSceneRevision: ordinary.session.sceneRevision,
   });
-  await request("/setup/reset", {});
+  const worldScope = (await request("/")).worldScope;
+  await request("/repair/checkpoints", { title: "Last visit", operationId: "last-visit-save-01" });
+  const marker = "A lovely spot for a proper conversation.";
+  const retained = () =>
+    [...server.records.values()]
+      .filter((record) => JSON.stringify(record.data).includes(marker))
+      .map((record) => record.kind);
+  assert(retained().length);
+  const calls = server.calls();
+  await request("/setup/reset", { worldScope });
+  assert.equal(server.calls(), calls);
+  assert.deepEqual(retained(), []);
+  const restart = structuredClone(server.records);
+  await server.stop();
+  server = await packagedSceneServer({ records: restart });
+  await request("/");
+  assert.deepEqual(retained(), []);
+  assert.equal(
+    (await server.app.inject({ method: "POST", url: "/api/villages/setup/reset", payload: { worldScope } })).statusCode,
+    409,
+  );
   const reset = server.records.get("villages-village").data;
   assert.equal(
     reset.visitors,
