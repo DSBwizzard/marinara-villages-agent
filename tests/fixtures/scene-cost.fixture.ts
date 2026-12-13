@@ -294,16 +294,7 @@ function response(id: SceneCostCase, messages: any[]) {
     }
     case "invitation":
     case "refusal":
-      return {
-        scene: [
-          {
-            kind: "speech",
-            who: actor,
-            text: id === "invitation" ? "You can use my Workshop now." : "I'd rather be alone.",
-            choice: id === "invitation" ? "agree" : "no agreement",
-          },
-        ],
-      };
+      return id === "invitation" ? "[grant access] You can use my Workshop now." : "[keep closed] I'd rather be alone.";
     case "physical":
       return { beats: [{ who: actor, parts: [cup] }] };
     case "movement-privacy":

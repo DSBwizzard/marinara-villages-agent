@@ -44,7 +44,12 @@ async function exchange(lines, check, follow, options = {}, plan, askAvailabilit
       calls++;
       prompt = messages.map((m) => m.content).join("\n");
       return {
-        content: calls === 1 ? scene(...(typeof lines === "function" ? lines(prompt) : lines)) : "Good afternoon.",
+        content:
+          calls === 1
+            ? typeof lines === "string"
+              ? lines
+              : scene(...(typeof lines === "function" ? lines(prompt) : lines))
+            : "Good afternoon.",
         finishReason: "stop",
       };
     };
@@ -659,7 +664,7 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     mixedCast,
   );
   await exchange(
-    [says("mara", "Meet me here and we can look for the baker together.", { choice: "agree" })],
+    "[offer time] Meet me here and we can look for the baker together.",
     ({ versions, episode }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
       const terms = versions.find((version) => version.agenda?.kind === "offer");
@@ -670,9 +675,9 @@ await runCase("optional-updates/agenda-and-independent-keeps", async () => {
     mixedCast,
     { actorId: "mara", activity: "Look for the baker", time: { ...time, venueId: "mill", zoneId: "common" } },
   );
-  const meeting = says("mara", "I saved you a chair.", { choice: "agree" });
+  const meeting = "[offer time] I saved you a chair.";
   await exchange(
-    [meeting],
+    meeting,
     async ({ episode, versions, session, storedScene, world, api }) => {
       assert.deepEqual(episode.rejectedEffects ?? [], []);
       assert.ok(versions.every((v) => v.agenda?.kind === "offer"));

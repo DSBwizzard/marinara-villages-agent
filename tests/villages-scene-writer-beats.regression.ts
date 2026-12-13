@@ -70,7 +70,7 @@ async function send(
     },
   });
   assert.equal(calls, 1, res.body);
-  assert(prompt.includes('{"scene":['));
+  assert(prompt.includes(approach === "visit" ? "[grant access]" : '{"scene":['));
   const episode = (await world()).episodes.records.find((e) => e.submissionId === submissionId);
   if (expectedStatus !== "held") {
     assert.equal(res.statusCode, 200, res.body);
@@ -266,27 +266,27 @@ try {
     );
     assert(!(await world()).venues[0].access!.permissions.some((p) => p.zoneId === "workshop"));
   }
+  for (const invalid of [
+    "[grant access] Leo: Yes.\nMara: Wait.",
+    "[grant access] Yes. [keep closed] Wait.",
+    "[grant access] <aside>Maybe.</aside>",
+    "[grant access]   ",
+    "[grant access] *Mara shrugs.*",
+    "[move together] Yes.",
+    "[agree] Yes.",
+  ]) {
+    await send('"May I enter?"', [], "held", undefined, () => invalid, "visit");
+    assert(!(await world()).venues[0].access!.permissions.some((p) => p.zoneId === "workshop"));
+  }
   const invite = await send(
     '"Shall we?"',
-    (prompt) => {
-      assert(prompt.includes("Workshop"));
-      return [
-        {
-          who: "mara",
-          parts: [
-            {
-              words: "Of course.\n\nCome in.",
-              choice: "agree",
-            },
-          ],
-        },
-      ];
-    },
+    [],
     "published",
     undefined,
-    undefined,
+    () => "[grant access] Of course.\n\nCome in.",
     "visit",
   );
+  assert(invite.prompt.includes("Workshop"));
   const access = (await world()).venues[0].access!.permissions;
   assert(access.some((p) => p.visitorId === "player" && p.zoneId === "workshop" && !p.accompaniedBy));
   assert(invite.episode!.segments.some((s) => s.speakerId === "mara" && s.content.includes("Of course.")));

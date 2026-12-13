@@ -212,17 +212,10 @@ for (const scenario of [
         calls++;
         assert.doesNotMatch(prompt, /Crossing choices|Resident routes|Visit choices|Scoped native access authority/);
         return {
-          content: JSON.stringify({
-            scene: [
-              {
-                kind: "speech",
-                who: "mara",
-                text: "You’re welcome to visit.",
-                choice: "agree",
-                ...(scenario === "overheard" && { whisper: "ella" }),
-              },
-            ],
-          }),
+          content:
+            scenario === "overheard"
+              ? "[grant access] [whisper ella] You’re welcome to visit."
+              : "[grant access] You’re welcome to visit.",
           finishReason: "stop",
         };
       }
@@ -241,7 +234,7 @@ for (const scenario of [
         return { content: "Gidget smiles. “Why don't we go see it?”", finishReason: "stop" };
       if (follow || residentCrossing || residentDeparture) {
         assert.doesNotMatch(prompt, /Resident routes|Crossing choices/);
-        const who = follow ? "ella" : "mara";
+
         if (residentDeparture) return { content: "Gidget: “I’ll head home later.”", finishReason: "stop" };
         if (calls > 1)
           return {
@@ -250,9 +243,7 @@ for (const scenario of [
           };
         assert(prompt.includes(follow ? "Kitchen" : "Entrance"));
         return {
-          content: JSON.stringify({
-            scene: [{ kind: "speech", who, text: "Of course. I’ll come help.", choice: "agree" }],
-          }),
+          content: "[move together] Of course. I’ll come help.",
           finishReason: "stop",
         };
       }
@@ -760,6 +751,8 @@ await runCase("scene-travel/local-permission", async () => {
         };
       }
       assert(prompt.includes("Airstrip"));
+      if (mode === "invite")
+        return { content: "[grant access] Yes, go take a look at the Airstrip.", finishReason: "stop" };
       return {
         content: JSON.stringify({
           scene: [
@@ -975,9 +968,7 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
     assert.doesNotMatch(prompt, /Company choices/u);
     assert(prompt.includes("Workshop"));
     return {
-      content: writer(
-        mara({ words: "Come into the Workshop.", choice: "agree" }, { words: "I can show you the workbench." }),
-      ),
+      content: "[grant access] Come into the Workshop. I can show you the workbench.",
       finishReason: "stop",
     };
   };
@@ -1056,9 +1047,7 @@ await runCase("scene-travel/declined-room", async () => {
         const prompt = messages.at(-1)!.content;
         assert.doesNotMatch(prompt, /Company choices|Declined Zones for company/u);
         return {
-          content: invitation
-            ? JSON.stringify({ scene: [{ kind: "speech", who: "mara", text: "You can go in.", choice: "agree" }] })
-            : "Mara: “I'll wait nearby.”",
+          content: invitation ? "[grant access] You can go in." : "Mara: “I'll wait nearby.”",
           finishReason: "stop",
         };
       };
@@ -1904,28 +1893,25 @@ await runCase("scene-travel/move-with", async () => {
       assert(prompt.includes(question.replaceAll('"', "")));
       assert.doesNotMatch(prompt, /Company choices|follow locally|stop following/u);
       assert.equal(prompt.includes("Move With invitation [character, destination]"), invite);
-      assert.equal(prompt.includes('Scene format: {"scene":[{"choice":"agree","kind":"speech"'), invite);
-      if (invite) assert.match(prompt, /"no agreement".*silent answer/u);
-      const scene: { kind: string; who?: string; text: string; choice?: string }[] = [
-        { kind: "speech", who: "mara", text: answer },
-      ];
-      if (invite && caseId !== "omitted") Object.assign(scene[0], { choice: accepted ? "agree" : "no agreement" });
-      if (caseId === "accept")
-        scene.unshift(
-          { kind: "visible", text: "The light flickers." },
-          { kind: "speech", who: "mara", text: "Yes.", choice: "agree" },
-        );
-      if (caseId === "decline")
-        scene.unshift({ kind: "visible", who: "mara", text: "She shakes her head.", choice: "no agreement" });
-      if (caseId === "conflict") scene.unshift({ kind: "speech", who: "mara", text: "Maybe.", choice: "agree" });
-      if (caseId === "wrong") scene.unshift({ kind: "speech", who: "other", text: "No.", choice: "no agreement" });
-      if (caseId === "anonymous") scene.splice(0, 1, { kind: "visible", text: answer, choice: "agree" });
-      if (caseId === "gesture") scene.unshift({ kind: "gesture", who: "mara", text: "She smooths her cuffs." });
+      assert.equal(prompt.includes("[move together]"), invite);
+      if (invite) assert.match(prompt, /\[stay here\].*withdrawals/u);
       if (!invite) {
         assert.doesNotMatch(prompt, /Resident routes|Crossing choices/);
         return { content: answer, finishReason: "stop" };
       }
-      return { content: JSON.stringify({ scene }), finishReason: "stop" };
+      const marker =
+        caseId === "conflict"
+          ? "[move together] [stay here]"
+          : caseId === "wrong"
+            ? "[grant access]"
+            : caseId === "anonymous"
+              ? "[agree]"
+              : caseId === "omitted"
+                ? ""
+                : accepted
+                  ? "[move together]"
+                  : "[stay here]";
+      return { content: marker + (caseId === "accept" ? "\n" : " ") + answer, finishReason: "stop" };
     };
     try {
       const room = await active();
@@ -1974,7 +1960,7 @@ await runCase("scene-travel/move-with", async () => {
         published.lines.some(({ content }) => content === answer),
         response.body,
       );
-      if (caseId === "accept") assert(published.lines.some(({ content }) => content === "The light flickers."));
+      assert(!JSON.stringify(published.lines).includes("[move together]"));
       if (accepted) assert(published.lines.some(({ content }) => content === "You arrive at Hallway with Clareece."));
       const repository = createVillageRepository(() => host.documents as never);
       const { episodes } = await repository.readAuthority({ memories: true });
@@ -2095,14 +2081,16 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
         }
       }
       if (calls < 3) return { content: calls === 1 ? told : "Yes, that’s the room.", finishReason: "stop" };
-      const row = {
-        kind: "speech",
-        who: "mara",
-        text: variant === "decline" ? "I’d rather keep that private." : yes,
-        ...(variant !== "omitted" && { choice: variant === "decline" ? "no agreement" : "agree" }),
+      assert(prompt.includes("[keep closed]"));
+      return {
+        content:
+          variant === "omitted"
+            ? yes
+            : variant === "decline"
+              ? "[keep closed] I’d rather keep that private."
+              : "[grant access] " + yes,
+        finishReason: "stop",
       };
-      const scene = variant === "standing" ? [{ ...row, text: "Yes." }, row] : [row];
-      return { content: JSON.stringify({ scene }), finishReason: "stop" };
     };
     const active = async () =>
       (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;

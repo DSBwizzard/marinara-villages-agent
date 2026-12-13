@@ -265,6 +265,7 @@ export function narrationContinuityContext(
       alone: sceneHearingAudience(scene).length === 0,
       conversationThrough: scene.conversationThrough,
       ...(sharedRoom && { sharedPlaceId: scene.placeId }),
+      ...(action?.kind === "whisper" && !passage && { whisperPlayer: actors[0].incarnation }),
     },
     new Set(writerIds),
     sceneContextWindow,

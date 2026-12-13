@@ -640,7 +640,7 @@ await runCase("scene-passage/offer", async () => {
         assert(messages.some((m) => m.content.includes(offer)));
         const history = messages.findIndex((m) => m.role === "assistant" && m.content === answer);
         assert(history > 1 && messages[history].cacheBreakpoint);
-        const frame = messages.findIndex((m) => m.content.includes("The game fixes the location"));
+        const frame = messages.findIndex((m) => m.content.includes("Everyone stays in this room"));
         assert(frame > history);
         assert(messages[frame].content.includes('"zone":"Common"'));
         assert(!messages[frame].content.includes("workshop"));
@@ -730,7 +730,7 @@ await runCase("scene-passage/shared-trip", async () => {
     const s = (await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
     const destination = s.moveWithDestinations.find((r: { actorId: string }) => r.actorId === "mara").zoneIds[0];
     h.model.chatComplete = async () => ({
-      content: JSON.stringify({ scene: [{ kind: "speech", who: "mara", text: words, choice: "agree" }] }),
+      content: "[move together] " + words,
       finishReason: "stop",
     });
     const changed = await h.app.inject({

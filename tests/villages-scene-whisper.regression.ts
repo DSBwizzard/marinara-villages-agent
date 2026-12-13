@@ -94,12 +94,18 @@ try {
 
   // Reload and change the addressee. The new prompt must omit both sides of Mara's whisper.
   await active();
+  const silentSecret = "Did you bring the tea?";
+  host.model.chatComplete = async (messages) => {
+    calls++;
+    captures.push(messages.map(({ content }) => content).join("\n"));
+    return { content: JSON.stringify({ scene: [{ kind: "visible", text: "Leo nods." }] }), finishReason: "stop" };
+  };
   const second = await turn({
     ...payload,
     submissionId: "second-private-turn",
     targetId: "leo",
     sceneAction: { kind: "whisper", actorId: "leo" },
-    message: "Did you bring the tea?",
+    message: silentSecret,
     expectedSceneRevision: host.scene().sceneRevision,
   });
   assert.equal(second.statusCode, 200, second.body);
@@ -107,6 +113,59 @@ try {
   assert(captures[1].includes("Character: Leo"));
   assert(!captures[1].includes(secret));
   assert(!captures[1].includes(answer));
+
+  const cold = await packagedSceneServer({ rawCompletion: true, records: structuredClone(host.records) });
+  try {
+    const end = await cold.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms/end",
+      payload: { sessionId: "browser", expectedSceneRevision: host.scene().sceneRevision },
+    });
+    assert.equal(end.statusCode, 200, end.body);
+    const visit = await cold.app.inject({
+      method: "POST",
+      url: "/api/villages/rooms",
+      payload: { venueId: "mill", zoneId: "common" },
+    });
+    assert.equal(visit.statusCode, 200, visit.body);
+    let current = visit.json().session;
+    assert.notEqual(current.id, "browser");
+    for (const id of ["mara", "leo", "room"]) {
+      let seen = 0;
+      cold.model.chatComplete = async (messages) => {
+        seen++;
+        const prompt = messages.map(({ content }) => content).join("\n");
+        assert.equal(prompt.includes(secret), id === "mara", id + " heard the original question");
+        assert.equal(prompt.includes(answer), id === "mara", id + " heard the original answer");
+        assert.equal(prompt.includes(silentSecret), id === "leo", id + " heard the question answered with a nod");
+        return {
+          content:
+            id === "room"
+              ? "The mill wheel turns."
+              : JSON.stringify({ scene: [{ kind: "speech", text: "I remember." }] }),
+          finishReason: "stop",
+        };
+      };
+      const next = await cold.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          sessionId: current.id,
+          expectedSceneRevision: current.sceneRevision,
+          submissionId: "return-" + id,
+          mode: "chat",
+          ...(id === "room"
+            ? sceneChatDraft('"Good morning."')
+            : { targetId: id, message: "What was that about?", sceneAction: { kind: "whisper", actorId: id } }),
+        },
+      });
+      assert.equal(next.statusCode, 200, next.body);
+      assert.equal(seen, 1);
+      current = next.json().session;
+    }
+  } finally {
+    await cold.stop();
+  }
 
   // A second listener makes a dropped speaker ambiguous even if the words are readable.
   host.model.chatComplete = async () => {

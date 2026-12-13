@@ -521,7 +521,7 @@ await runCase("scene-proposals/continuity", async () => {
         if (scenario === "unavailable") {
           await send(
             "What else is on?",
-            mara("Meet me by the bench at noon tomorrow.", "agree"),
+            "[offer time] Meet me by the bench at noon tomorrow.",
             ["The player proposes this appointment"],
             [],
             true,
@@ -769,7 +769,7 @@ await runCase("scene-proposals/planning", async () => {
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
     await send(
       "Tomorrow at noon?",
-      mara("I'd prefer to leave that open.", "no agreement"),
+      "[leave open] I'd prefer to leave that open.",
       ["The player proposes this appointment"],
       [],
       true,
@@ -780,7 +780,7 @@ await runCase("scene-proposals/planning", async () => {
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
     await send(
       "How about tomorrow?",
-      mara("I would enjoy that.", "agree"),
+      "[offer time] I would enjoy that.",
       ["The player proposes this appointment"],
       ["agendaDestinations"],
       true,
@@ -837,7 +837,7 @@ await runCase("scene-proposals/counter", async () => {
   try {
     const schedule = { date: "2026-11-11", startMinute: 750, endMinute: 780, venueId: "mill", zoneId: "exterior" };
     const propose = (activity: string, startMinute: number) =>
-      send("Could we meet tomorrow?", mara("I'd like that.", "agree"), [], [], true, undefined, false, {
+      send("Could we meet tomorrow?", "[offer time] I'd like that.", [], [], true, undefined, false, {
         actorId: "mara",
         activity,
         time: { ...schedule, startMinute, endMinute: startMinute + 30 },

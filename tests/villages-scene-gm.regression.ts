@@ -84,16 +84,7 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
         assert.match(prompt, /asks the resident for one visit/);
         assert.doesNotMatch(prompt, /Scoped native access authority|management handover/);
         return {
-          content: JSON.stringify({
-            scene: [
-              {
-                kind: "speech",
-                who: "mara",
-                text: "Yes, you can use the workshop now.",
-                choice: "agree",
-              },
-            ],
-          }),
+          content: "[grant access] Yes, you can use the workshop now.",
           finishReason: "stop",
         };
       } else assert.deepEqual(JSON.parse(submission), [{ private: "Why?" }]);

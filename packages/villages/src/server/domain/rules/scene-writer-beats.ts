@@ -10,6 +10,36 @@ import { modelJsonWithinBounds, readModelJsonObject } from "./json-reply.js";
 
 type Fields = Record<string, unknown>;
 
+export const INVITATION_OUTCOMES = {
+  move: ["move together", "stay here"],
+  access: ["grant access", "keep closed"],
+  plan: ["offer time", "leave open"],
+} as const;
+
+export function singleSpeakerWords(raw: string, allowParagraphs = false) {
+  const words = raw.replace(/^(?:"([^"]+)"|“([^“”]+)”|‘([^‘]+)’)$/u, "$1$2$3");
+  // Preserve times like 4:30, but never credit another speaker's label to this resident.
+  if (
+    /[\r\n\u2028\u2029"“”‘{}\[\]<>*\x60]|(?<!\d):|:(?!\d)/u.test(
+      (allowParagraphs ? words.replace(/[\n\r]/gu, " ") : words).normalize("NFKC"),
+    )
+  )
+    return;
+  return words;
+}
+
+// Bind the captured speaker and choice before handing the single line to the same
+// authority, witness and settlement checks used by already admitted invitations.
+function invitationReply(content: string, decision: NonNullable<NarrationReadset["focusedDecision"]>) {
+  const match = /^\[([^\[\]\r\n]+)\](?=\s)/u.exec(content);
+  if (!match) return null;
+  const [yes, no] = INVITATION_OUTCOMES[decision.kind];
+  const choice = match[1] === yes ? "agree" : match[1] === no ? "no agreement" : undefined;
+  const text = singleSpeakerWords(content.slice(match[0].length).trim(), true);
+  if (!choice || !text) return null;
+  return { scene: [{ choice, kind: "speech", who: decision.actorId, text }] };
+}
+
 function residentCrossingText(
   readset: NarrationReadset,
   route: NonNullable<NarrationReadset["sceneCrossings"]>[number],
@@ -209,13 +239,23 @@ export function* sceneWriterParts(
   const splitView = !!readset.finalResidentCrossings && sceneDoorwayActors(readset).size > 0;
   const ordered = flatReply || readset.writerBeats === 4;
   const ordinaryProse = readset.proseSceneReply && !content.trimStart().startsWith("{");
-  const reply: Fields | null = ordinaryProse
-    ? readOrdinaryScene(content, readset, identify, (route) => residentCrossingText(readset, route), omit, shortCaption)
-    : ordered
-      ? modelJsonWithinBounds(content)
-        ? (parseSceneObject(content) ?? (readset.readableOrdinaryReply ? readOrdinaryFrames(content) : null))
-        : null
-      : readWriterFrames(content);
+  const reply: Fields | null =
+    flatReply && readset.focusedDecision?.reply === "outcome"
+      ? invitationReply(content, readset.focusedDecision)
+      : ordinaryProse
+        ? readOrdinaryScene(
+            content,
+            readset,
+            identify,
+            (route) => residentCrossingText(readset, route),
+            omit,
+            shortCaption,
+          )
+        : ordered
+          ? modelJsonWithinBounds(content)
+            ? (parseSceneObject(content) ?? (readset.readableOrdinaryReply ? readOrdinaryFrames(content) : null))
+            : null
+          : readWriterFrames(content);
   if (!reply) return false;
   const wireBeats = flatReply
     ? flatSceneBeats(reply, readset)

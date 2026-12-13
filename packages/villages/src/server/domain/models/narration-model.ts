@@ -75,7 +75,7 @@ export type NarrationReadset = {
   ordinaryWitnessEchoRecovery?: true;
   scopedSceneActions?: true;
   scopedRoomTarget?: string;
-  focusedDecision?: { kind: "move" | "plan" | "access"; actorId: string };
+  focusedDecision?: { kind: "move" | "plan" | "access"; actorId: string; reply?: "outcome" };
   localNpcBeats?: true;
   lastingRoomBeats?: true;
   plainRoomResults?: true;

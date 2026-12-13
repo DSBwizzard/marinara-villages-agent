@@ -50,6 +50,7 @@ import { findCardCharacter, introductoryVisitorStay, visitorLodging } from "../.
 import { renderPlayerBackgroundContext } from "../../domain/rules/player-background.js";
 import { narrationResidencePrompt } from "../../domain/rules/narration-residence.js";
 import {
+  INVITATION_OUTCOMES,
   SCENE_PERSONAL_NOTE,
   SCENE_WRITER_FORMAT,
   sceneWriterRules,
@@ -627,7 +628,7 @@ export function createSceneWriting({
             ...(!remote && !solo
               ? [
                   {
-                    text: "The game fixes the location below. Everyone stays in this room through the last line. Stop before any exit, even a brief errand. Track who has each object by the last visible action. An offer or acceptance alone never transfers it.",
+                    text: "Everyone stays in this room through the last line. Stop before any exit, even a brief errand. Track each object by its last visible action across visits. An offer or acceptance leaves it with its holder. If you lost sight of it, say where you last saw it.",
                   },
                 ]
               : []),
@@ -670,7 +671,7 @@ export function createSceneWriting({
             : "";
         const reminder = reaction
           ? recall +
-            "\nNormally end with prose. Judge lasting trust and attraction separately. Betrayal can cost trust. Admitting harm or apologizing alone earns neither trust nor romance. Flirting alone changes neither. Only if these words materially change a listener’s lasting trust or attraction toward the player, append a private line [memories]: followed by one JSON object with owner (listener ID) and only changed fields, warmth (warmer or cooler) or romance (grows or fades)."
+            "\nNormally end with prose. Judge lasting trust and attraction separately. Betrayal can cost trust. Admitting harm or apologizing alone earns neither trust nor romance. A listener’s own growing desire for closeness counts even if trust stays unchanged. The player flirting alone proves nothing. Only if these words materially change a listener’s lasting trust or attraction toward the player, append a private line [memories]: followed by one JSON object with owner (listener ID) and only changed fields, warmth (warmer or cooler) or romance (grows or fades)."
           : recall;
         const fitted = fitSceneWritingMessages(
           model,
@@ -1596,13 +1597,8 @@ export function createSceneWriting({
           ]),
           identity: blocksFor([profiles[cast.findIndex(({ characterId }) => characterId === focused.actorId)] ?? ""]),
           format: blocksFor([
-            "Scene format: " +
-              JSON.stringify({
-                scene: [{ choice: "agree", kind: "speech", who: focused.actorId, text: "<their whole answer>" }],
-              }),
-            'Give one answer. Choose first: "agree" accepts these exact terms now. Use "no agreement" if they decline or leave it open. ' +
-              'Put the answer in text as spoken words. Optional gestures go in the same array as {"kind":"visible","text":"<gesture>"}.' +
-              (moveWith ? ' For a silent answer use kind:"visible".' : ""),
+            `Start with [${INVITATION_OUTCOMES[focused.kind][0]}] only if the player still wants this and the resident accepts the exact terms now. Otherwise start with [${INVITATION_OUTCOMES[focused.kind][1]}], including withdrawals, conditions and counteroffers.`,
+            "Then give only the resident’s spoken reply in their own voice. Make the outcome clear. Keep the exact place and terms below. Omit narration, quotation marks and JSON.",
           ]),
           frame: blocksFor([
             JSON.stringify({
@@ -1839,7 +1835,7 @@ export function createSceneWriting({
             finalResidentCrossings: true as const,
             prosePlayerName: player.name,
           }),
-          ...(focused ? { focusedDecision: focused } : {}),
+          ...(focused ? { focusedDecision: { ...focused, reply: "outcome" as const } } : {}),
           ...(npcIntroduction && { localNpcBeats: true as const }),
           normalizedSceneHeaders: 2 as const,
           retainVisibleActions: true as const,

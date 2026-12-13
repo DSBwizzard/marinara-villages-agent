@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { VenueScene } from "../models/scene-model.js";
 import { MAX_NARRATION_SEGMENTS, NARRATION_SEGMENT_CHARACTERS } from "./narration-contract.js";
 import { NPC_PREFIX } from "./places.js";
-import { personalMemories } from "./scene-writer-beats.js";
+import { personalMemories, singleSpeakerWords } from "./scene-writer-beats.js";
 import { parseSceneObject } from "./scene-json-syntax.js";
 import { contactPosition } from "./venue-contact.js";
 import { MODEL_JSON_MAX_CHARACTERS, readModelJsonObject } from "./json-reply.js";
@@ -62,10 +62,7 @@ function spokenAnswer(raw: string, speaker: string, resolveSpeaker?: (name: stri
   }
   const label = /^([^:\r\n\[\]{}"“”]+):[ \t]+/u.exec(raw);
   if (label && resolveSpeaker?.(label[1]) === speaker) raw = raw.slice(label[0].length);
-  const words = raw.replace(/^(?:"([^"]+)"|“([^“”]+)”|‘([^‘]+)’)$/u, "$1$2$3");
-  // Preserve times like 4:30, but never credit another speaker's label to this resident.
-  if (/[\r\n\u2028\u2029"“”‘{}\[\]<>*\x60]|(?<!\d):|:(?!\d)/u.test(words.normalize("NFKC"))) return;
-  return text.safeParse(words).data;
+  return text.safeParse(singleSpeakerWords(raw)).data;
 }
 
 export const passageSpeakerLabel = (name: string) => /^[\p{L}\p{M}\p{N} .,’'-]+$/u.test(name);

@@ -457,6 +457,7 @@ export function selectEpisodeHistory(
     alone?: boolean;
     conversationThrough?: string;
     sharedPlaceId?: string;
+    whisperPlayer?: string;
   },
   sceneSpeakers?: ReadonlySet<string>,
   sceneContextWindow?: number | null,
@@ -542,18 +543,36 @@ export function selectEpisodeHistory(
     ]
       .filter(Boolean)
       .join("\n");
+    // A private follow-up has one resident's protected view. Retain prior exchanges
+    // with this player even on a different visit. Never widen a group transcript.
+    const priorWhisper =
+      present?.whisperPlayer &&
+      holders.length === 1 &&
+      episode.actors.some((actor) => actor.id === "player" && actor.incarnation === present.whisperPlayer) &&
+      episode.grounding.some(
+        (source) =>
+          source.kind === "speech" &&
+          source.unitId === "input" &&
+          source.actorId === "player" &&
+          source.perceptions.length === 1 &&
+          source.perceptions[0].actorId === holders[0].id &&
+          view.groundedInput.some(
+            (row) => row.id === source.id && row.for === holders[0].id && row.channel === "words",
+          ),
+      );
     // Co-presence is only the first gate. sharedSceneExchange checks each word and action.
     const sharedVisit =
-      present?.sharedPlaceId &&
-      episode.sceneId &&
-      episode.room?.placeId === present.sharedPlaceId &&
-      episode.room.zoneId === present.zoneId &&
-      holders.every((holder) =>
-        episode.actors.some(
-          (actor) =>
-            actor.id === holder.id && actor.incarnation === holder.incarnation && actor.zoneId === present.zoneId,
-        ),
-      );
+      priorWhisper ||
+      (present?.sharedPlaceId &&
+        episode.sceneId &&
+        episode.room?.placeId === present.sharedPlaceId &&
+        episode.room.zoneId === present.zoneId &&
+        holders.every((holder) =>
+          episode.actors.some(
+            (actor) =>
+              actor.id === holder.id && actor.incarnation === holder.incarnation && actor.zoneId === present.zoneId,
+          ),
+        ));
     return [
       {
         index,
@@ -572,14 +591,15 @@ export function selectEpisodeHistory(
       ({ episode, index, sharedVisit }) =>
         (episode.sceneId === sceneId && index > after) || (sharedVisit && !appointmentUnits.has(episode.id)),
     );
-    const ordinal = present?.sharedPlaceId
-      ? new Map(current.map(({ view }, index) => [view.id, index]))
-      : new Map(
-          collection.records
-            .slice(after + 1)
-            .filter((episode) => episode.sceneId === sceneId)
-            .map((episode, index) => [episode.id, index]),
-        );
+    const ordinal =
+      present?.sharedPlaceId || present?.whisperPlayer
+        ? new Map(current.map(({ view }, index) => [view.id, index]))
+        : new Map(
+            collection.records
+              .slice(after + 1)
+              .filter((episode) => episode.sceneId === sceneId)
+              .map((episode, index) => [episode.id, index]),
+          );
     const firstFit = sceneContextWindow === null ? historySuffixStart(current, bytes, (row) => row.bytes) : 0;
     const sceneWindow =
       sceneContextWindow === undefined

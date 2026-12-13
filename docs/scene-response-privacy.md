@@ -12,6 +12,12 @@ Player-facing narrator impressions stay in playback. Later Scene requests omit t
 
 Projection performs no model request and changes no saved authority. Provider-free tests exercise the actual route boundary and native page/query services, including hidden contents, arbitrary private fields, complete moments, interrupted publication and cleanup races. Packaged Engine verification remains separate from these tests.
 
+## Portrait actions
+
+Move With, Plan a time and Ask for access each capture one resident and the exact terms the player selected. The reply starts with one outcome for that action, followed by the resident's spoken answer. Villages checks the outcome against the request and uses the existing settlement and witness rules. It keeps the outcome marker out of playback and recall. A proposed time still needs player confirmation. Previously admitted invitations retain their original reply format.
+
+Whisper uses the addressed resident's own view. On a later visit the same resident can recall the player's private words even if they answered with a visible gesture. The normal history budget and evidence protections still apply. A bystander may remember the gesture. The private conversation stays out of the shared transcript.
+
 ## Ordinary conversations across a doorway
 
 People in the room share the visible exchange. When another listener is across a doorway, only a separate, clearly attributed public line can carry to them. The GM writes a name followed by quoted speech on its own line. A single line break separates speakers or a gesture from speech. Villages keeps gestures, descriptions of sounds and lines that mix words with action local. Previously admitted requests keep their original paragraph boundaries. A reply to a directly addressed distant voice has one known speaker and contains only their words.
