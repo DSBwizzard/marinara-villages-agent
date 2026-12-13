@@ -402,12 +402,8 @@ async function turn(id: string, raw: object | string, message?: string, contacte
   if (contacted) assert.equal(lastInput, payload.message);
   else {
     if (id === "mixed") {
-      const parts = JSON.parse(lastInput.split("\n").at(-1)!);
-      assert.deepEqual(
-        parts.map((part: object) => Object.keys(part)[0]),
-        ["private", "speech", "private"],
-      );
-      assert.equal(parts[1].speech, "“We can discuss the harbour tomorrow.”");
+      assert.equal(lastInput.split("\n").at(-1), "“We can discuss the harbour tomorrow.”");
+      assert.doesNotMatch(lastPrompt, /hidden brass key|🪑/);
     } else assert(lastInput.includes(payload.message));
   }
   assert.equal(completions, before + 1);
@@ -442,7 +438,7 @@ try {
 
   const spoken = "We can discuss the harbour tomorrow.";
   const original = "  I privately think of the hidden brass key.\nI say, “" + spoken + "”  🪑";
-  // Bystanders can hear the quoted player words. The response has private guidance.
+  // The local exchange is public. Other Zones hear neither side.
   const ordinary = await turn("mixed", "Aqua smiles. “Tomorrow sounds good.”", original);
   const mixed = episodeOf("mixed")!;
   const savedInput = savedScene().lines.find((line) => line.kind === "input")!;
@@ -457,6 +453,7 @@ try {
     ),
   );
   for (const [id, canHear] of [
+    ["aqua", true],
     ["neighbor", false],
     ["distant", false],
   ] as const) {
@@ -468,7 +465,7 @@ try {
     );
     const recalled = JSON.stringify(view);
     assert.equal(recalled.includes(spoken), canHear);
-    assert(!recalled.includes("Tomorrow sounds good."), "private guidance does not give the reply to bystanders");
+    assert.equal(recalled.includes("Tomorrow sounds good."), canHear);
     assert(!recalled.includes("hidden brass key"));
   }
   const scope = ordinary.session.playback.scope;
@@ -1060,7 +1057,9 @@ try {
   assert.equal(turnOf(composed.submissionId)?.acceptance.status, "applied");
   const composedEpisode = episodeOf(composed.submissionId)!;
   assert.equal(composedEpisode.continuityVersionIds.length, 0);
-  assert(composedEpisode.segments.every((line) => line.narratorOnly && !line.heardBy.includes("aqua")));
+  assert(!lastPrompt.includes(thought));
+  assert(lastPrompt.includes(attempt));
+  assert(composedEpisode.segments.every((line) => !line.narratorOnly && line.heardBy.includes("aqua")));
   assert.equal(composedEpisode.segments[0].content, observation);
   assert(!composedEpisode.grounding.some(({ excerpt }) => excerpt === thought || excerpt === attempt));
   await restart();
@@ -1070,7 +1069,7 @@ try {
   await request("/rooms/turn", composed);
   assert.equal(completions, beforeComposed + 1);
   await turn("composed-next", "Aqua: “The table is dry.”", '"How is the table?"');
-  assert(!lastPrompt.includes(observation));
+  assert(lastPrompt.includes(observation));
   assert(!lastPrompt.includes(thought));
   assert(!lastPrompt.includes(attempt));
 
