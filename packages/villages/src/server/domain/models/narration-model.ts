@@ -74,6 +74,7 @@ export type NarrationReadset = {
   prosePlayerName?: string;
   ordinaryWitnessEchoRecovery?: true;
   plainWhisper?: true;
+  acceptedProposal?: true;
   scopedSceneActions?: true;
   scopedRoomTarget?: string;
   focusedDecision?: {

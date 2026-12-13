@@ -13,6 +13,7 @@ export type ScenePassage = {
   privateGuidance?: true;
   /** Only new requests reserve a complete caption line for public words. */
   publicLines?: true;
+  contributions?: { words: number; attempt: boolean };
 };
 
 export function captureScenePassage(
@@ -71,7 +72,10 @@ const reaction = z
   .object({
     owner: z.string().min(1).max(200),
     warmth: z.enum(["warmer", "cooler"]).optional(),
-    romance: z.enum(["grows", "fades"]).optional(),
+    romance: z.enum(["grows", "fades", "eases", "unwelcome"]).optional(),
+    about: z.string().min(1).max(200).optional(),
+    seen: z.number().int().positive().optional(),
+    spoken: z.number().int().positive().optional(),
   })
   .strict();
 
@@ -142,12 +146,24 @@ export function readScenePassage(
   const body = suffix ? prose.slice(0, suffix.index).trimEnd() : prose;
   const captions =
     !scope.privateGuidance && (scope.kind === "doorway" || scope.actors.some((id) => id.startsWith(NPC_PREFIX)));
-  const paragraphs = body.split(/\r?\n\s*\r?\n|\r?\n(?=\[(?:impression|action)\]:)/u);
-  const segments = [];
+  const paragraphs = body.split(/\r?\n\s*\r?\n|\r?\n(?=\[(?:impression|[ \t]*action(?:[ \t]+[^\]\s]+)?[ \t]*)\]:)/u);
+  const segments: {
+    kind: "dialogue" | "narration";
+    text: string;
+    speakerId?: string;
+    narratorOnly?: boolean;
+    actors?: string[];
+    id?: string;
+  }[] = [];
   for (const paragraph of paragraphs) {
     const impression = paragraph.startsWith("[impression]:");
-    // The former public action label carries no authority or performer identity.
-    let remaining = paragraph.replace(/^\[(?:action|impression)\]:/u, "").trim();
+    const action = /^\[[ \t]*action(?:[ \t]+([^\]\s]+))?[ \t]*\]:/u.exec(paragraph);
+    const actor = action?.[1];
+    const performer =
+      actor && scope.contributions && (actor === "player" ? scope.contributions.attempt : scope.actors.includes(actor))
+        ? actor
+        : undefined;
+    let remaining = paragraph.slice(action?.[0].length ?? (impression ? "[impression]:".length : 0)).trim();
     if (/\[\s*(?:whisper|private|impression|memories|move)\b/iu.test(remaining.normalize("NFKC"))) return invalid;
     if (/^\s*(?:\{|\[|\x60\x60\x60|<\/?(?:think|analysis)>)/imu.test(remaining)) return invalid;
     if (!remaining) return invalid;
@@ -192,6 +208,7 @@ export function readScenePassage(
         segments.push({
           kind: "narration",
           text: words,
+          ...(performer && !scope.privateGuidance && { actors: [performer] }),
           ...((impression || scope.privateGuidance) && { narratorOnly: true }),
         });
         remaining = remaining.slice(end).trimStart();
@@ -203,15 +220,38 @@ export function readScenePassage(
   const header = /^\n[ \t]*\[memories\][ \t]*:/iu.exec(trailer);
   if (header && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
     const content = trailer.slice(header[0].length).trim();
-    const result = reaction.safeParse(parseSceneObject(content));
-    if (
-      result.success &&
-      !result.data.owner.startsWith(NPC_PREFIX) &&
-      scope.actors.includes(result.data.owner) &&
-      (result.data.warmth || result.data.romance)
-    ) {
-      const keep = personalMemories({ ...result.data, about: "player", source: [{ spoken: 1 }] }, undefined, []);
-      if (keep?.length) return { value: { segments, keep } };
+    const wrapper =
+      content.startsWith("[") && content.endsWith("]") ? parseSceneObject('{"rows":' + content + "}") : undefined;
+    const batch = wrapper && Object.keys(wrapper).length === 1 ? wrapper.rows : [parseSceneObject(content)];
+    if (Array.isArray(batch) && batch.length <= (scope.contributions ? 8 : 1)) {
+      const pairs = new Set<string>();
+      const keep = batch.flatMap((raw) => {
+        const data = reaction.safeParse(raw).data;
+        if (!data || (!data.warmth && !data.romance)) return [];
+        const { owner, about = "player", seen, spoken, warmth, romance } = data;
+        const resident = (id: string) => !id.startsWith(NPC_PREFIX) && scope.actors.includes(id);
+        const key = JSON.stringify([owner, about]);
+        if (!resident(owner) || owner === about || (about !== "player" && !resident(about)) || pairs.has(key))
+          return [];
+        if (
+          !scope.contributions &&
+          (seen || spoken || about !== "player" || romance === "unwelcome" || romance === "eases")
+        )
+          return [];
+        const words = scope.contributions?.words ?? 1;
+        const line = seen && segments[seen - 1];
+        if (seen) {
+          if (spoken || !line || line.narratorOnly || (about === "player" && !scope.contributions?.attempt)) return [];
+          if (line.kind === "dialogue" ? line.speakerId !== about : line.actors?.[0] !== about) return [];
+          line.id = "reaction-" + seen;
+        } else if (about !== "player" || (spoken ? spoken > words : words !== 1)) return [];
+        pairs.add(key);
+        const source = line
+          ? [{ segment: line.id, ...(line.kind === "narration" && { perceive: { kind: "seen", by: [owner] } }) }]
+          : [{ spoken: spoken ?? 1 }];
+        return personalMemories({ owner, about, warmth, romance, source }, undefined, []) ?? [];
+      });
+      if (keep.length) return { value: { segments, keep } };
     }
   }
   return {

@@ -336,7 +336,7 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
       assert(messages.every(({ content }) => !content.includes('choice:"bedroom"')));
       if (calls === 2) assert(messages.some(({ content }) => content.includes(words)));
       return {
-        content: calls === 1 ? words : JSON.stringify({ scene: [{ kind: "speech", text: words }] }),
+        content: words,
         finishReason: "stop",
       };
     };
@@ -358,9 +358,12 @@ function approve(state: ReturnType<typeof fixture>["state"], actor: string) {
     assert.equal(episode.bedroomDisclosures, undefined);
     assert.equal(await shown(), undefined);
     const privateMove = structuredClone(before);
-    privateMove.episodes.records.at(-1)!.bedroomDisclosures = [
-      { lineId: episode.segments[0].id, venueId: "mill", zoneId: "common" },
-    ];
+    // Only legacy attributed speech can support a saved bedroom disclosure.
+    const legacyEpisode = privateMove.episodes.records.at(-1)!;
+    assert.equal(legacyEpisode.segments[0].kind, "narration");
+    legacyEpisode.bedroomDisclosures = [{ lineId: episode.segments[0].id, venueId: "mill", zoneId: "common" }];
+    assert.equal(knownBedrooms(privateMove).get("mara"), undefined);
+    Object.assign(legacyEpisode.segments[0], { kind: "whisper", speakerId: "mara", targetId: "player" });
     assert.equal(knownBedrooms(privateMove).get("mara")?.zoneId, "common");
     privateMove.venues[0].destinations!.mara.sleep = "other";
     assert.equal(knownBedrooms(privateMove).get("mara")?.zoneId, "common");

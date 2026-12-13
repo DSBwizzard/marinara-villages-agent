@@ -275,7 +275,11 @@ export function RoomPanel({
   onSend: (
     recipient?: Extract<import("../../../shared/contracts/village.js").SceneAction, { kind: "call" | "address" }>,
   ) => void;
-  onWhisper?: (actorId: string, message: string) => Promise<boolean | undefined>;
+  onWhisper?: (
+    actorId: string,
+    message: string,
+    proposal?: import("../../../shared/contracts/relationships.js").PersonalChoice,
+  ) => Promise<boolean | undefined>;
   onAskAccess?: (accessRequest: SceneAccessRequest, message: string) => Promise<boolean | undefined>;
   onSceneAction?: (action: SceneAction, message: string) => Promise<boolean | undefined>;
   onPlan?: (plan: ScenePlan, message: string) => Promise<boolean | undefined>;
@@ -1330,11 +1334,12 @@ export function RoomPanel({
                       >
                         {openPortrait.form === "whisper" && onWhisper ? (
                           <SceneWhisperForm
+                            actorId={villager.characterId}
                             name={villager.name}
                             disabled={!canSend || !canWhisper}
                             onClose={closePortraitMenu}
-                            onSend={async (message) => {
-                              if (await onWhisper(villager.characterId, message)) closePortraitMenu();
+                            onSend={async (message, proposal) => {
+                              if (await onWhisper(villager.characterId, message, proposal)) closePortraitMenu();
                             }}
                           />
                         ) : openPortrait.form === "access" && onAskAccess ? (

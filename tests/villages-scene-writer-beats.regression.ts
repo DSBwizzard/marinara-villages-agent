@@ -70,7 +70,7 @@ async function send(
     },
   });
   assert.equal(calls, 1, res.body);
-  assert(prompt.includes(approach === "visit" ? "[grant access]" : '{"scene":['));
+  assert(prompt.includes(approach === "visit" ? "[grant access]" : approach ? '{"scene":[' : "[room]"));
   const episode = (await world()).episodes.records.find((e) => e.submissionId === submissionId);
   if (expectedStatus !== "held") {
     assert.equal(res.statusCode, 200, res.body);

@@ -269,7 +269,7 @@ export function createSceneCommands({
         }
         saved.submissions.push({
           id: input.submissionId,
-          message: input.message,
+          message: generated.readset.source.input,
           mode: input.mode,
           targetId: input.targetId,
           ...(input.rememberFor ? { rememberFor: input.rememberFor } : {}),
@@ -1574,7 +1574,12 @@ export function createSceneCommands({
     const payload = venueTurnPayload(input);
     if (prior && prior.requestFingerprint !== requestFingerprint(input))
       throw venueRefusal("SUBMISSION_MISMATCH", "That submission ID belongs to a different contact attempt.");
-    if (prior && (prior.message !== input.message || prior.mode !== input.mode || prior.targetId !== input.targetId))
+    if (
+      prior &&
+      ((!prior.moveWithZoneId && !prior.plan && !prior.accessRequest && prior.message !== input.message) ||
+        prior.mode !== input.mode ||
+        prior.targetId !== input.targetId)
+    )
       throw venueRefusal("SUBMISSION_MISMATCH", "That submission ID belongs to a different line.");
     if (!prior && input.replaceOfOperationId === input.submissionId)
       throw conflict("A replacement needs a new submission ID.");

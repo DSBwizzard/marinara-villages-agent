@@ -20,6 +20,7 @@ import {
 } from "../packages/villages/src/server/domain/decoding/village-codec.js";
 import {
   cancelAgendaAppointment,
+  meetingHere,
   confirmAgendaAppointment,
   sceneAgendaContext,
   sceneAgendaPlaces,
@@ -705,8 +706,7 @@ await runCase("weekly-agenda/visibility", () => {
       },
     ],
   };
-  assert.equal(view().visibility, "shared");
-  assert.ok(view().days[0].blocks.some((block) => block.activity === "Sleep"));
+  assert.equal(view().visibility, "known", "Warmth alone never shares a schedule");
   world.continuity.versions.at(-1)!.relationshipScore = 59;
   assert.equal(view().visibility, "known");
   assert.ok(
@@ -802,6 +802,12 @@ await runCase("weekly-agenda/agreement", () => {
   assert.equal(Object.hasOwn(agendaWeek(state, "mara", due, false).days[0].blocks[0], "join"), false);
 
   const meetup = { ...scene, id: "booked-activity", startedAt: due.toISOString() };
+  assert.equal(meetingHere(state, meetup, due)?.actorId, "mara");
+  assert.equal(meetingHere(state, meetup, when), undefined);
+  assert.equal(meetingHere(state, { ...meetup, zoneId: "different" }, due), undefined);
+  const cancelledBooking = structuredClone(state);
+  cancelledBooking.residentPlans.appointments![0].cancelled = true;
+  assert.equal(meetingHere(cancelledBooking, meetup, due), undefined);
   const greeting = publish(
     { segments: [{ kind: "dialogue", speakerId: "mara", text: "Welcome. The window is already open." }] },
     "activity-hello",
@@ -1118,7 +1124,7 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
       if (calls === 3) {
         assert(prompt.includes("The player proposes this appointment"));
         assert(prompt.includes("[offer time]"));
-        assert(prompt.includes("[leave open]"));
+        assert(prompt.includes("without a tag"));
         return {
           content: "[offer time] " + offer,
           finishReason: "stop",
@@ -1248,6 +1254,45 @@ await runCase("weekly-agenda/scene-scheduling", async () => {
         (row) => row.characterId === "mara",
       );
       assert.deepEqual([present?.zoneId, present?.doing], ["common", "Look through maps"]);
+      // Fork the confirmed save. A second exchange must not award attendance twice.
+      for (const [note, expected] of [
+        ["", 3],
+        [', "romance":"grows"', 3],
+        [', "warmth":"cooler"', -3],
+      ] as const) {
+        mock.timers.setTime(Date.parse(tomorrow + "T12:15:00Z"));
+        const branch = await packagedSceneServer({ records: structuredClone(host.records), rawCompletion: true });
+        try {
+          assert.equal((await branch.app.inject("/api/villages/rooms/active")).statusCode, 200);
+          for (const turn of [1, 2]) {
+            branch.model.chatComplete = async () => ({
+              content:
+                "Mara opens the map." + (turn === 1 && note ? '\n[memories]: [{"owner":"mara"' + note + "}]" : ""),
+              finishReason: "stop",
+            });
+            const result = await branch.app.inject({
+              method: "POST",
+              url: "/api/villages/rooms/turn",
+              payload: {
+                sessionId: "browser",
+                expectedSceneRevision: branch.scene().sceneRevision,
+                submissionId: "attend-" + turn,
+                mode: "chat",
+                targetId: "",
+                ...sceneChatDraft('"Here we are."'),
+              },
+            });
+            assert.equal(result.statusCode, 200, result.body);
+            const saved = fixtureVillageState(branch.records.get("villages-village").data, branch.records);
+            assert.equal(saved.episodes.records.filter((e) => e.attended).length, 1);
+            const profile = (await branch.app.inject("/api/villages/relationships")).json().profiles[0];
+            assert.equal(profile.scores[0].score, expected);
+          }
+        } finally {
+          await branch.stop();
+          mock.timers.setTime(Date.parse("2026-11-10T10:00:00.000Z"));
+        }
+      }
       const cancelToken = confirmation.json().confirmed[0].token;
       const cancelled = await host.app.inject({
         method: "POST",

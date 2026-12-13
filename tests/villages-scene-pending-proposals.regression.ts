@@ -85,7 +85,7 @@ async function fixture() {
       mode: "chat",
       ...(plan && { plan, targetId: plan.actorId }),
       ...(offer && { targetId: "mara", sceneAction: { kind: "offer", actorId: "mara", token } }),
-      ...(offer ? { message: input } : sceneChatDraft(privateInput ? input : '"' + input + '"')),
+      ...(offer || plan ? { message: input } : sceneChatDraft(privateInput ? input : '"' + input + '"')),
       expectedSceneRevision: host.scene().sceneRevision,
     });
     assert.equal(calls, 1, response.body.slice(0, 1200));
@@ -772,7 +772,7 @@ await runCase("scene-proposals/planning", async () => {
       "[leave open] I'd prefer to leave that open.",
       [
         "The player proposes this appointment",
-        "[offer time] would offer the player the selected appointment on 2026-11-11 from 12:00 to 12:30 at The Mill / Common",
+        "Only if you choose to offer the player the selected appointment on 2026-11-11 from 12:00 to 12:30 at The Mill / Common",
       ],
       [],
       true,
@@ -825,12 +825,24 @@ await runCase("scene-proposals/planning", async () => {
       dispatches++;
       throw Error("Expired proposal reached the model");
     };
+    for (const mixed of [{ message: "OK", sayLength: 2 }, sceneChatDraft('"Tea later?"')]) {
+      const response = await post("/rooms/turn", {
+        sessionId: "browser",
+        submissionId: randomUUID(),
+        mode: "chat",
+        targetId: "mara",
+        plan,
+        ...mixed,
+        expectedSceneRevision: host.scene().sceneRevision,
+      });
+      assert.equal(response.statusCode, 400, response.body);
+    }
     const stale = await post("/rooms/turn", {
       sessionId: "browser",
       submissionId: randomUUID(),
       mode: "chat",
       targetId: "mara",
-      ...sceneChatDraft('"Tea later?"'),
+      message: "Tea later?",
       plan: { ...plan, time: { ...plan.time, startMinute: 780, endMinute: 810 } },
       expectedSceneRevision: host.scene().sceneRevision,
     });

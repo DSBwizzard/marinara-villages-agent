@@ -1593,7 +1593,7 @@ await runCase("scene-travel/reading-steps", async () => {
   ];
   let calls = 0;
   host.model.chatComplete = async (messages) => {
-    assert(messages.some((msg) => msg.content.includes('{"scene":[')));
+    assert(messages.some((msg) => msg.content.includes("[room]")));
     calls++;
     return {
       content: writer(
@@ -1975,14 +1975,14 @@ await runCase("scene-travel/move-with", async () => {
     host.model.chatComplete = async (messages) => {
       calls++;
       const prompt = messages.map(({ content }) => content).join("\n");
-      assert(prompt.includes(question.replaceAll('"', "")));
+      assert.equal(prompt.includes(question.replaceAll('"', "")), !invite);
       assert.doesNotMatch(prompt, /Company choices|follow locally|stop following/u);
       assert.equal(prompt.includes("Move With invitation [character, destination]"), invite);
       assert.equal(prompt.includes("[move together]"), invite);
       if (invite) {
         const rule = messages.at(-1)!.content;
-        assert(rule.includes("[move together] would offer to go with the player to Hallway"));
-        assert.match(rule, /takes the request back.*\[stay here\]/u);
+        assert(rule.includes("Only if you choose to offer to go with the player to Hallway"));
+        assert.match(rule, /conditions, different terms.*without a tag/u);
       }
       if (!invite) {
         assert.doesNotMatch(prompt, /Resident routes|Crossing choices/);
@@ -2021,7 +2021,7 @@ await runCase("scene-travel/move-with", async () => {
         assert.equal(calls, 0);
         continue;
       }
-      if (["omitted", "conflict", "wrong", "anonymous"].includes(caseId)) {
+      if (["conflict", "wrong", "anonymous"].includes(caseId)) {
         assert.equal(response.statusCode, 502, response.body);
         assert.match(response.body, /Move wasn’t confirmed/);
         assert.equal(host.scene().zoneId, "common");
@@ -2053,7 +2053,7 @@ await runCase("scene-travel/move-with", async () => {
       assert(
         episode.grounding.some(
           ({ excerpt, perceptions }) =>
-            excerpt === question.replaceAll('"', "") &&
+            excerpt === (invite ? "Move together now — Hallway" : question.replaceAll('"', "")) &&
             perceptions.some(({ actorId, channel }) => actorId === "mara" && channel === "words"),
         ),
       );
@@ -2093,7 +2093,7 @@ await runCase("scene-travel/move-with", async () => {
 });
 
 await runCase("scene-travel/focused-access-and-disclosure", async () => {
-  for (const variant of ["decline", "omitted", "standing", "stale", "unknown"] as const) {
+  for (const variant of ["decline", "omitted", "misplaced", "standing", "stale", "unknown"] as const) {
     const host = await packagedSceneServer({
       rawCompletion: true,
       configure(world) {
@@ -2167,14 +2167,16 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
         }
       }
       if (calls < 3) return { content: calls === 1 ? told : "Yes, that’s the room.", finishReason: "stop" };
-      assert(prompt.includes("[keep closed]"));
+      assert(prompt.includes("without a tag"));
       return {
         content:
-          variant === "omitted"
-            ? yes
-            : variant === "decline"
-              ? "[keep closed] I’d rather keep that private."
-              : "[grant access] " + yes,
+          variant === "misplaced"
+            ? "Of course. [grant access] Come by when the Hearth is open."
+            : variant === "omitted"
+              ? yes
+              : variant === "decline"
+                ? "[keep closed] I’d rather keep that private."
+                : "[grant access] " + yes,
         finishReason: "stop",
       };
     };
@@ -2216,10 +2218,11 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
         assert.equal(calls, 2);
         continue;
       }
-      if (variant === "omitted") {
-        assert.equal(reply.statusCode, 502, reply.body);
-        assert.match(reply.body, /Access wasn’t confirmed/);
-      } else assert.equal(reply.statusCode, 200, reply.body);
+      assert.equal(reply.statusCode, 200, reply.body);
+      if (variant === "misplaced")
+        assert(reply.json().session.lines.some(({ content }: { content: string }) => content === yes));
+      if (variant === "omitted" || variant === "misplaced")
+        assert(!(await offers(host)).some((row: { permission?: true }) => row.permission));
       assert.equal(findLocation(await repository.readAuthority(), "hearth")!.access!.permissions.length, 0);
       const updated = variant === "standing" ? await acceptPermission(host) : undefined;
       if (variant === "stale") assert(!(await offers(host)).some((row: { permission?: true }) => row.permission));

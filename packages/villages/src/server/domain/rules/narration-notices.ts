@@ -1,3 +1,4 @@
+import { personalOutcomes } from "../../../shared/contracts/relationships.js";
 import { episodeSourceGraph } from "../decoding/episode-codec.js";
 import type { AcceptedEpisode } from "../models/episode-model.js";
 import type { VenueRecordEvent, VenueSubmission } from "../models/scene-model.js";
@@ -140,7 +141,9 @@ export function narrationSceneNotices(
     const id = "notice:" + memoryHash([episode.id, "action"]);
     notices.set(id, { id, kind, text });
   };
-  if (action?.kind === "availability") {
+  if (action?.kind === "whisper" && action.proposal) {
+    result("memory", episode.personalDecision ? personalOutcomes[episode.personalDecision.choice] : "No new agreement");
+  } else if (action?.kind === "availability") {
     result("memory", schedule ? "Schedule saved in People" : "No new schedule details saved");
   } else if (turn?.plan) {
     result("request", schedule ? "Confirm the appointment to book it" : "No appointment offered");

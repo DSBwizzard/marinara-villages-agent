@@ -28,6 +28,7 @@ export function ScenePlanning({
   const [weekDate, setWeekDate] = useState<string>();
   const [showWeek, setShowWeek] = useState(false);
   const [error, setError] = useState("");
+  const [discussion, setDiscussion] = useState("");
   const [inquiry, setInquiry] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -64,7 +65,7 @@ export function ScenePlanning({
           if (!options?.residents.some(({ id }) => id === resident) || disabled) return;
           const fields = new FormData(event.currentTarget);
           const message = String(fields.get("message")).trim();
-          if (!message) return;
+          if (inquiry && !message) return;
           if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "discuss") {
             onDiscuss?.(message);
             return;
@@ -73,7 +74,7 @@ export function ScenePlanning({
             onAvailability?.(date, message);
             return;
           }
-          if (!place) return;
+          if (!place || message) return;
           const start = String(fields.get("start")),
             end = String(fields.get("end"));
           const minute = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
@@ -93,7 +94,7 @@ export function ScenePlanning({
             activity,
             time: { date, startMinute, endMinute, venueId: place.venue.id, zoneId: place.zone.id },
           };
-          onPlan(plan, message);
+          onPlan(plan, [activity, place.venue.name, place.zone.name, date, start + "–" + end].join(" — "));
         }}
       >
         {error && <p role="alert">{error}</p>}
@@ -163,8 +164,15 @@ export function ScenePlanning({
                 </>
               )}
               <label>
-                What do you say?
-                <textarea autoComplete="off" name="message" maxLength={4000} required />
+                {inquiry ? "What do you say?" : "Discuss in Say (optional)"}
+                <textarea
+                  autoComplete="off"
+                  name="message"
+                  maxLength={4000}
+                  required={inquiry}
+                  value={discussion}
+                  onChange={(e) => setDiscussion(e.target.value)}
+                />
               </label>
               <button type="button" aria-expanded={showWeek} onClick={() => setShowWeek(!showWeek)}>
                 Known Agenda
@@ -174,13 +182,16 @@ export function ScenePlanning({
                   type="submit"
                   value="discuss"
                   formNoValidate
-                  disabled={disabled || !onDiscuss}
+                  disabled={disabled || !onDiscuss || !discussion.trim()}
                   title={onDiscuss ? "Move these words to Say" : "Finish your current draft first"}
                 >
                   Discuss instead
                 </button>
               )}
-              <button type="submit" disabled={disabled}>
+              {!inquiry && discussion.trim() && (
+                <p>Discuss these words in Say. Clear them to propose the selected terms.</p>
+              )}
+              <button type="submit" disabled={disabled || (!inquiry && !!discussion.trim())}>
                 {inquiry ? "Ask about availability" : "Propose time"}
               </button>
             </>
