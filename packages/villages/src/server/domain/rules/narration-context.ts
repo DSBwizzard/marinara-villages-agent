@@ -728,7 +728,7 @@ export function narrationContinuityContext(
       const group = groups.get(groupId) ?? { text: view.version.text, knownFor: [], part: emptyPart() };
       group.knownFor.push({ actorId: view.holder.kind === "actor" ? view.holder.id : "", source: ref });
       group.part.sources[ref] = source;
-      if (view.current && view.holder.kind === "actor" && view.holder.id !== "player")
+      if (!view.version.administrative && view.current && view.holder.kind === "actor" && view.holder.id !== "player")
         group.part.offered.push({ holder: view.holder, ids: [view.id] });
       (group.part.provenance[key] ??= []).push(continuitySourceUnit(source));
       group.part.targets.push({
@@ -857,7 +857,15 @@ export function narrationContinuityContext(
           for (const episode of state.episodes.records)
             if (episode.continuityVersionIds.includes(view.version.id)) part.episodeIds.push(episode.id);
           part.episodeIds.push(...view.version.sources.map((source) => source.episodeId));
-          if (!informal && !appointment && row.current && holder.id !== "player" && continuityGuidesHolder(view))
+          // Administrative accounts can guide the reply but have no originating Episode for initiative.
+          if (
+            !view.version.administrative &&
+            !informal &&
+            !appointment &&
+            row.current &&
+            holder.id !== "player" &&
+            continuityGuidesHolder(view)
+          )
             part.offered.push({ holder, ids: [row.id] });
           const [statement] = view.version.sources;
           const heardFrom =
@@ -1132,14 +1140,18 @@ export function narrationContinuityContext(
     const provenanceKeys = [...new Set(bounded.flatMap((part) => Object.keys(part.provenance)))];
     const references = episodeContextActors({ actors, room }, provenanceKeys);
     const roomReferences = episodeContextRooms({ actors, room }, provenanceKeys);
-    const protections = continuityConstraints(state.continuity, [
-      ...new Map(
-        [...actors, room, ...npcCandidates.map((row) => row.holder), ...references].map((holder) => [
-          continuityHolderKey(holder),
-          holder,
-        ]),
-      ).values(),
-    ]);
+    const protections = continuityConstraints(
+      state.continuity,
+      [
+        ...new Map(
+          [...actors, room, ...npcCandidates.map((row) => row.holder), ...references].map((holder) => [
+            continuityHolderKey(holder),
+            holder,
+          ]),
+        ).values(),
+      ],
+      true,
+    );
     const codeRequestedMemory =
       requestedMemory?.recipientId &&
       !protections.length &&

@@ -62,7 +62,8 @@ function witnessedLines(episode: AcceptedEpisode) {
 }
 
 function repairIdentity(episode: AcceptedEpisode, lineId: string, actor: { id: string; incarnation: string }) {
-  return "scene-correction-" + memoryHash([episode.id, lineId, actor.id, actor.incarnation]).slice(0, 32);
+  const prefix = lineId === "reply" ? "scene-reply-correction-" : "scene-correction-";
+  return prefix + memoryHash([episode.id, lineId, actor.id, actor.incarnation]).slice(0, 32);
 }
 
 export function sceneLineCorrections(state: VillageState, sceneId: string, episodes = state.episodes.records) {
@@ -76,8 +77,12 @@ export function sceneLineCorrections(state: VillageState, sceneId: string, episo
       !episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
     )
       continue;
+    const reply = repairIdentity(episode, "reply", player);
     for (const line of witnessedLines(episode)) {
-      const identity = repairIdentity(episode, line.id, player);
+      const identity =
+        line.id === episode.segments.at(-1)?.id && state.continuity.receipts[reply]
+          ? reply
+          : repairIdentity(episode, line.id, player);
       const rootId = state.continuity.receipts[identity]?.roots[0];
       if (!rootId) continue;
       const versionId = state.continuity.records.find((row) => row.id === rootId)?.protection[holderKey]?.repair
@@ -100,16 +105,25 @@ export function repairableSceneLines(state: VillageState, sceneId: string, episo
   const player = continuityActor(state, "player");
   if (!player) return [];
   const corrections = sceneLineCorrections(state, sceneId, episodes);
-  return episodes.flatMap((episode) =>
-    episode.sceneId === sceneId &&
-    episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
-      ? witnessedLines(episode).map(({ id, name, content }) => ({
-          episode,
-          line: { id, name, content },
-          correction: corrections.get(id) ?? "",
-        }))
-      : [],
-  );
+  return episodes.flatMap((episode) => {
+    if (
+      episode.sceneId !== sceneId ||
+      !episode.actors.some((actor) => actor.id === "player" && actor.incarnation === player.incarnation)
+    )
+      return [];
+    const grouped = !!state.continuity.receipts[repairIdentity(episode, "reply", player)];
+    const lines = witnessedLines(episode);
+    return lines
+      .filter((line) => !grouped || line.id === episode.segments.at(-1)?.id || line.source.unitId === "input")
+      .map(({ id, name, content, source }) => ({
+        episode,
+        line:
+          grouped && source.unitId !== "input"
+            ? { id: "reply", name, content: episode.segments.map((s) => s.content).join("\n\n") }
+            : { id, name, content },
+        correction: corrections.get(id) ?? "",
+      }));
+  });
 }
 
 // A reply-wide correction is safe only when each paragraph had the same audience.
@@ -150,7 +164,6 @@ export function repairSceneLine(state: VillageState, target: string, text: strin
     throw notFound("That Scene line is unavailable.");
   if (!text.trim()) throw badRequest("Enter a short historical correction.");
   const correction = text.trim();
-  const lineId = line.id;
   const evidence = continuitySourceUnit(line.source);
   // Correcting the source of an open offer retires those terms before anyone can sign or present them again.
   const withdrawn = new Set(
@@ -176,7 +189,7 @@ export function repairSceneLine(state: VillageState, target: string, text: strin
   for (const actor of episode.actors) {
     const holder = continuityActor(state, actor.id);
     if (holder?.incarnation !== actor.incarnation || !line.witnesses.includes(actor.id)) continue;
-    const identity = repairIdentity(episode, lineId, actor);
+    const identity = repairIdentity(episode, selected, actor);
     const key = continuityHolderKey(holder);
     const rootId = state.continuity.receipts[identity]?.roots[0];
     if (!rootId) {
@@ -191,7 +204,8 @@ export function repairSceneLine(state: VillageState, target: string, text: strin
       state.continuity,
       { id: rootId, recordRevision: record.revision, heads: { [key]: record.heads[key].revision } },
       [holder],
-      "scene-correction-revision-" + memoryHash([operationId, identity]).slice(0, 32),
+      (reply ? "scene-reply-correction-" : "scene-correction-revision-") +
+        memoryHash([operationId, identity]).slice(0, 32),
       at,
       { text: correction },
     );

@@ -161,10 +161,62 @@ await runCase("scene-passage/repair-reply", async () => {
         const next = m.map((r) => r.content).join("\n");
         assert(next.includes(question) && next.includes(correction));
         assert(lines.every((line) => !next.includes(line)));
-        return { content: "“Pasta. Want some?”", finishReason: "stop" };
+        assert(next.includes("materially change"));
+        return { content: '“Pasta. Want some?”\n[memories]: {"owner":"mara","warmth":"warmer"}', finishReason: "stop" };
       };
-      await send(cold, "follow-correction", "What are you making?");
+      await send(cold, "follow-correction", "I would love to help. What are you making?");
+      const profiles = (await cold.app.inject({ method: "GET", url: "/api/villages/relationships" })).json().profiles;
+      assert.equal(profiles.find((p: { characterId: string }) => p.characterId === "mara").scores[0].score, 3);
       assert.equal(calls, 2);
+      cold.model.chatComplete = async (m) => {
+        const example = m.flatMap((q) => q.content.split("\n")).find((t) => t.startsWith("For any successful change"))!;
+        const { scene } = JSON.parse(example.slice(example.indexOf("{"), example.lastIndexOf("}") + 1));
+        scene[0].text = "A copper pot sits on the stove.";
+        return { content: JSON.stringify({ scene }), finishReason: "stop" };
+      };
+      const post = async (path: string, extra: object = {}) => {
+        const a = (await cold.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
+        const r = await cold.app.inject({
+          method: "POST",
+          url: "/api/villages/rooms/" + path,
+          payload: { sessionId: a.id, expectedSceneRevision: a.sceneRevision, ...extra },
+        });
+        assert.equal(r.statusCode, 200, r.body);
+        return r.json();
+      };
+      const room = await post("turn", {
+        mode: "chat",
+        targetId: "",
+        submissionId: "pot",
+        message: "I put the pot on the stove.",
+        sceneAction: { kind: "room", operation: "change" },
+      });
+      assert(room.recordEvents.some((event: { text: string }) => event.text === "Room entry added"));
+      await post("end");
+      const closed = await cold.app.inject({
+        method: "GET",
+        url: "/api/villages/repair/records?topic=world&section=scenes",
+      });
+      const group = closed.json().records.filter((r: { summary: string }) => lines.some((l) => r.summary.includes(l)));
+      assert.equal(group.length, 1);
+      assert.equal(group[0].id, row.id);
+      assert.equal(group[0].fields[0].value, correction);
+      const again = await cold.app.inject({
+        ...review,
+        payload: {
+          ...review.payload,
+          operationId: "amend-reply",
+          expectedRecord: group[0].token,
+          values: { text: "Mara is making soup." },
+        },
+      });
+      assert.equal(again.statusCode, 200, again.body);
+      const amended = await cold.app.inject({
+        method: "POST",
+        url: "/api/villages/repair/apply",
+        payload: { id: again.json().id, token: again.json().token },
+      });
+      assert.equal(amended.statusCode, 200, amended.body);
     } finally {
       await cold.stop();
     }

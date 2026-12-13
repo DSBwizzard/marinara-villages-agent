@@ -143,11 +143,25 @@ export function continuityProtectionFingerprint(
     ),
   );
 }
-export function continuityConstraints(collection: ContinuityCollection, holders: ContinuityHolder[]) {
+export function continuityConstraints(collection: ContinuityCollection, holders: ContinuityHolder[], scene = false) {
   return collection.records.flatMap((record) =>
     holders.flatMap((holder) => {
       const protection = record.protection[continuityHolderKey(holder)];
       if (!protection) return [];
+      // Reply substitutions have exact blocked source units. They stay in the protection
+      // fingerprint and provenance checks, but require no GM screening of unrelated Scene writes.
+      if (
+        scene &&
+        holder.kind === "actor" &&
+        protection.repair &&
+        protection.sourceUnits[0]?.startsWith('["episode-') &&
+        /^scene-reply-correction-[0-9a-f]{32}$/u.test(protection.operationId)
+      ) {
+        const [episode] = JSON.parse(protection.sourceUnits[0]);
+        const original =
+          "scene-reply-correction-" + memoryHash([episode, "reply", holder.id, holder.incarnation]).slice(0, 32);
+        if (collection.receipts[original]?.roots[0] === record.id) return [];
+      }
       return [
         {
           id: record.id,
