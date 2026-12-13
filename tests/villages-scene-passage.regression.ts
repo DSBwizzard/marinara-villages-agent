@@ -78,6 +78,29 @@ await runCase("scene-passage/reaction", async () => {
       assert(!m.at(-1)!.cacheBreakpoint);
       return { content: line + trailer, finishReason: "stop" };
     };
+    const mixed = await packagedSceneServer({ rawCompletion: true });
+    try {
+      mixed.model.chatComplete = host.model.chatComplete;
+      const response = await mixed.app.inject({
+        method: "POST",
+        url: "/api/villages/rooms/turn",
+        payload: {
+          mode: "chat",
+          sessionId: "browser",
+          expectedSceneRevision: mixed.scene().sceneRevision,
+          submissionId: "mixed-reaction",
+          ...sceneDraftMessage([
+            { kind: "do", text: "I offer my hand." },
+            { kind: "say", text: '"I kept your confidence when they pressed me. I love you, Mara."' },
+          ]),
+        },
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.deepEqual(await scores(mixed), [3, 1]);
+    } finally {
+      await mixed.stop();
+    }
+    calls = 0;
     const session = await send(host, "changed", "I kept your confidence when they pressed me. I love you, Mara.");
     assert(!JSON.stringify(session).includes("[memories]"));
     const { e, view } = episode(host, "changed");
@@ -531,7 +554,7 @@ await runCase("scene-passage/private-history", async () => {
     const active = (await host.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
     const secret = "The moonstone is cracked.";
     host.model.chatComplete = async () => ({
-      content: JSON.stringify({ scene: [{ kind: "speech", text: "I will keep the moonstone safe." }] }),
+      content: "I will keep the moonstone safe.",
       finishReason: "stop",
     });
     const w = await host.app.inject({

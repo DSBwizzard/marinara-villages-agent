@@ -16,13 +16,25 @@ export const INVITATION_OUTCOMES = {
   plan: ["offer time", "leave open"],
 } as const;
 
-export function singleSpeakerWords(raw: string, allowParagraphs = false) {
+export function singleSpeakerWords(
+  raw: string,
+  allowParagraphs = false,
+  speaker?: (label: string) => string | undefined,
+) {
   const words = raw.replace(/^(?:"([^"]+)"|“([^“”]+)”|‘([^‘]+)’)$/u, "$1$2$3");
+  const normalized = words.normalize("NFKC");
+  if (
+    speaker &&
+    normalized.split(/\r?\n/u).some((line) => {
+      const caption = /^\s*([^:]+):/u.exec(line);
+      return caption && speaker(caption[1].trim());
+    })
+  )
+    return;
   // Preserve times like 4:30, but never credit another speaker's label to this resident.
   if (
-    /[\r\n\u2028\u2029"“”‘{}\[\]<>*\x60]|(?<!\d):|:(?!\d)/u.test(
-      (allowParagraphs ? words.replace(/[\n\r]/gu, " ") : words).normalize("NFKC"),
-    )
+    (!speaker && /(?<!\d):|:(?!\d)/u.test(normalized)) ||
+    /[\r\n\u2028\u2029"“”‘{}\[\]<>*\x60]/u.test(allowParagraphs ? normalized.replace(/[\n\r]/gu, " ") : normalized)
   )
     return;
   return words;
@@ -30,14 +42,27 @@ export function singleSpeakerWords(raw: string, allowParagraphs = false) {
 
 // Bind the captured speaker and choice before handing the single line to the same
 // authority, witness and settlement checks used by already admitted invitations.
-function invitationReply(content: string, decision: NonNullable<NarrationReadset["focusedDecision"]>) {
+function invitationReply(
+  content: string,
+  decision: NonNullable<NarrationReadset["focusedDecision"]>,
+  speaker: (label: string) => string | undefined,
+) {
   const match = /^\[([^\[\]\r\n]+)\](?=\s)/u.exec(content);
   if (!match) return null;
   const [yes, no] = INVITATION_OUTCOMES[decision.kind];
   const choice = match[1] === yes ? "agree" : match[1] === no ? "no agreement" : undefined;
-  const text = singleSpeakerWords(content.slice(match[0].length).trim(), true);
+  const body = content.slice(match[0].length).trim();
+  const [answer, ...reaction] = decision.reply === "offer" ? body.split(/\r?\n/u) : [body];
+  const text = singleSpeakerWords(answer.trim(), true, decision.reply === "offer" ? speaker : undefined);
+  const prose = reaction.join("\n").trim();
+  if (/[\[\]{}<>`]/u.test(prose.normalize("NFKC"))) return null;
   if (!choice || !text) return null;
-  return { scene: [{ choice, kind: "speech", who: decision.actorId, text }] };
+  return {
+    scene: [
+      { choice, kind: "speech", who: decision.actorId, text },
+      ...(prose ? [{ kind: "visible", text: prose }] : []),
+    ],
+  };
 }
 
 function residentCrossingText(
@@ -239,9 +264,12 @@ export function* sceneWriterParts(
   const splitView = !!readset.finalResidentCrossings && sceneDoorwayActors(readset).size > 0;
   const ordered = flatReply || readset.writerBeats === 4;
   const ordinaryProse = readset.proseSceneReply && !content.trimStart().startsWith("{");
-  const reply: Fields | null =
-    flatReply && readset.focusedDecision?.reply === "outcome"
-      ? invitationReply(content, readset.focusedDecision)
+  const reply: Fields | null = readset.plainWhisper
+    ? { scene: [{ kind: "speech", text: singleSpeakerWords(content.trim(), true, identify) }] }
+    : flatReply &&
+        (readset.focusedDecision?.reply === "outcome" ||
+          (readset.focusedDecision?.kind === "plan" && readset.focusedDecision.reply === "offer"))
+      ? invitationReply(content, readset.focusedDecision, identify)
       : ordinaryProse
         ? readOrdinaryScene(
             content,

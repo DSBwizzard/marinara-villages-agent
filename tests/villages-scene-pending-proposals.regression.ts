@@ -783,7 +783,7 @@ await runCase("scene-proposals/planning", async () => {
     assert.equal(agendaWeek(await world(), "mara", new Date(), false).pending?.length ?? 0, 0);
     await send(
       "How about tomorrow?",
-      "[offer time] I would enjoy that.",
+      "[offer time] I would enjoy that.\nMara folds the corner of the page.",
       ["The player proposes this appointment"],
       ["agendaDestinations"],
       true,
@@ -797,6 +797,9 @@ await runCase("scene-proposals/planning", async () => {
     assert.equal(offer.activity, plan.activity);
     const submitted = host.scene().submissions.at(-1)!;
     assert.deepEqual(submitted.plan, plan);
+    const lines = (await world()).episodes.records.at(-1)!.segments;
+    assert(lines.some((line) => line.content === "I would enjoy that." && line.speakerId === "mara"));
+    assert(lines.some((line) => line.content === "Mara folds the corner of the page." && !line.speakerId));
     const status = await host.app.inject({
       method: "GET",
       url: "/api/villages/rooms/browser/operations/" + submitted.id,

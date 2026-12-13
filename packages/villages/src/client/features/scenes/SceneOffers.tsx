@@ -227,6 +227,13 @@ export function SceneOffers({
             >
               {move ? terms : "Accept access to " + terms}
             </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setChoices((current) => current.filter((row) => row.token !== token))}
+            >
+              Dismiss
+            </button>
           </section>
         ) : (
           <section aria-label="Offer" key={token}>

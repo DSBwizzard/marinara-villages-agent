@@ -204,7 +204,12 @@ export function readScenePassage(
   if (header && allowReaction && scope.kind === "room" && !scope.privateGuidance && body === prose) {
     const content = trailer.slice(header[0].length).trim();
     const result = reaction.safeParse(parseSceneObject(content));
-    if (result.success && scope.actors.includes(result.data.owner) && (result.data.warmth || result.data.romance)) {
+    if (
+      result.success &&
+      !result.data.owner.startsWith(NPC_PREFIX) &&
+      scope.actors.includes(result.data.owner) &&
+      (result.data.warmth || result.data.romance)
+    ) {
       const keep = personalMemories({ ...result.data, about: "player", source: [{ spoken: 1 }] }, undefined, []);
       if (keep?.length) return { value: { segments, keep } };
     }

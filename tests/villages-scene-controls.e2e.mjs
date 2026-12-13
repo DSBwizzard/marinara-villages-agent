@@ -260,13 +260,16 @@ await withBrowser(browser, async () => {
         await form.getByRole("combobox", { name: "Destination" }).selectOption(inviteZone.id);
         await form.getByRole("textbox", { name: "What do you say?" }).fill("Care to walk with me?");
         await expect(form.getByRole("button", { name: "Ask Mara" })).toBeEnabled();
-        await form.getByRole("button", { name: "Cancel" }).click();
+        await form.getByRole("button", { name: "Discuss instead" }).click();
+        await expect(composer).toHaveText("“Care to walk with me?”");
         await expect(form).toHaveCount(0);
         await expect(portrait).toBeFocused();
         await portrait.click();
         await page.getByRole("button", { name: "Ask Mara for access" }).click();
         const access = page.getByRole("dialog", { name: "Ask Mara for access" });
         await expect(access.getByRole("option", { name: "The Mill / Workshop" })).toBeAttached();
+        await access.getByRole("textbox", { name: "What do you say?" }).fill("Another question");
+        await expect(access.getByRole("button", { name: "Discuss instead" })).toBeDisabled();
         await access.getByRole("button", { name: "Cancel" }).click();
         await composer.fill("An unsent ordinary draft");
         await portrait.click();

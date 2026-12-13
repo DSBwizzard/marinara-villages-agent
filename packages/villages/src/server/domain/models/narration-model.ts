@@ -73,6 +73,7 @@ export type NarrationReadset = {
   finalResidentCrossings?: true;
   prosePlayerName?: string;
   ordinaryWitnessEchoRecovery?: true;
+  plainWhisper?: true;
   scopedSceneActions?: true;
   scopedRoomTarget?: string;
   focusedDecision?: {

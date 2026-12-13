@@ -199,10 +199,10 @@ function offeredAccess(world: VillageState, scene: VenueScene, at: string) {
   const terms =
     destination.label +
     (request.duration === "standing"
-      ? " — standing permission"
+      ? " — standing permission during visitor hours"
       : request.venueId === scene.placeId
-        ? " — this visit"
-        : " — one visit");
+        ? " — this visit during visitor hours"
+        : " — one visit during visitor hours");
   return {
     request,
     venue,
@@ -267,7 +267,7 @@ export function decideSceneOffer(
         duration: request.duration,
         accompanied: false,
         outsideHours: false,
-        ...(request.duration === "visit" && venue.id === scene.placeId && { sceneId: scene.id }),
+        ...(venue.id === scene.placeId && { sceneId: scene.id }),
       });
       applyAccessCommand(venue, command, request.actorId, at, ["player", request.actorId], lines);
       retainNativeFact(

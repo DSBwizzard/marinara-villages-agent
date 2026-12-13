@@ -721,6 +721,25 @@ export function RoomPanel({
       : id.startsWith("zone:")
         ? { kind: "call" as const, zoneId: id.slice(5) }
         : { kind: "address" as const, actorId: id };
+  function discussInstead(message: string) {
+    const words = message
+      .trim()
+      .split(/\r?\n/u)
+      .map((line) =>
+        !line.trim() || /^("[^"]+"|“[^”]+”)$/u.test(line.trim())
+          ? line
+          : !line.includes("”")
+            ? "“" + line + "”"
+            : !line.includes('"')
+              ? '"' + line + '"'
+              : line,
+      )
+      .join("\n");
+    if (draft || recipient || !words) return;
+    onDraft(words, words.length);
+    setPlanActor(undefined);
+    closePortraitMenu();
+  }
   const submitComposer = () => {
     if (!canSend || !draft.trim() || blockedRecipient) return;
     setActionsView(null);
@@ -1069,6 +1088,7 @@ export function RoomPanel({
       )}
       {planActor && onPlan && (
         <ScenePlanning
+          onDiscuss={draft || recipient ? undefined : discussInstead}
           key={room.id + ":" + planActor.id}
           sceneId={room.id}
           actor={planActor}
@@ -1319,6 +1339,7 @@ export function RoomPanel({
                           />
                         ) : openPortrait.form === "access" && onAskAccess ? (
                           <SceneMoveWithForm
+                            onDiscuss={draft || recipient ? undefined : discussInstead}
                             name={villager.name}
                             access={true}
                             zones={accessDestinations.flatMap(({ venueId, zoneId, label, durations }) =>
@@ -1326,11 +1347,11 @@ export function RoomPanel({
                                 id: JSON.stringify([venueId, zoneId, duration]),
                                 label:
                                   label +
-                                  (durations.length > 1
-                                    ? duration === "visit"
-                                      ? " (one visit)"
-                                      : " (standing permission)"
-                                    : ""),
+                                  (duration === "visit"
+                                    ? venueId === room.placeId
+                                      ? " (this visit)"
+                                      : " (one visit)"
+                                    : " (standing permission)"),
                               })),
                             )}
                             disabled={!canSend}
@@ -1349,6 +1370,7 @@ export function RoomPanel({
                           />
                         ) : openPortrait.form === "move" && onMoveWith ? (
                           <SceneMoveWithForm
+                            onDiscuss={draft || recipient ? undefined : discussInstead}
                             name={villager.name}
                             zones={moveWithZones}
                             disabled={!canSend}

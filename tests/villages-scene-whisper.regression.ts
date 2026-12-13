@@ -30,20 +30,15 @@ const host = await packagedSceneServer({
 });
 let calls = 0;
 const secret = "Meet me beneath the copper bell.";
-const answer = "I will be there.";
-const visible = "Mara gives a little nod.";
+const answer = "I’ll tell you this: I trust you.";
 const captures: string[] = [];
 host.model.chatComplete = async (messages) => {
   calls++;
   const prompt = messages.map(({ content }) => content).join("\n");
   captures.push(prompt);
-  const scene = prompt.includes("natural reaction to words only they heard")
-    ? [
-        { kind: "speech", text: answer },
-        { kind: "visible", text: visible },
-      ]
-    : [{ kind: "speech", who: "mara", text: "Let's talk about the mill." }];
-  return { content: JSON.stringify({ scene }), finishReason: "stop" };
+  assert(prompt.includes("Whisper back"));
+  assert(!prompt.includes("Scene format:"));
+  return { content: answer, finishReason: "stop" };
 };
 const active = () => host.app.inject({ method: "GET", url: "/api/villages/rooms/active" });
 const turn = (payload: object) => host.app.inject({ method: "POST", url: "/api/villages/rooms/turn", payload });
@@ -90,7 +85,6 @@ try {
     const view = actorEpisodeView(episode, saved.continuity, continuityActor(saved, id)!, saved.episodes);
     assert.equal(!!view?.input.some((line) => JSON.stringify(line).includes(secret)), id === "mara", id);
     assert.equal(!!view?.segments.some((line) => line.text === answer), id === "mara", id);
-    assert.equal(!!view?.segments.some((line) => line.text === visible), id !== "eve", id);
   }
 
   // Reload and change the addressee. The new prompt must omit both sides of Mara's whisper.
@@ -99,7 +93,7 @@ try {
   host.model.chatComplete = async (messages) => {
     calls++;
     captures.push(messages.map(({ content }) => content).join("\n"));
-    return { content: JSON.stringify({ scene: [{ kind: "visible", text: "Leo nods." }] }), finishReason: "stop" };
+    return { content: "I have it in my satchel.", finishReason: "stop" };
   };
   const second = await turn({
     ...payload,
@@ -118,7 +112,7 @@ try {
   const cold = await packagedSceneServer({ rawCompletion: true, records: structuredClone(host.records) });
   try {
     // The player's private view is not a source for shared Room narration or
-    // another resident's invitation. A bystander can still see the nod.
+    // another resident's invitation.
     let previous = host.scene().sceneRevision;
     for (const invitation of [false, true]) {
       const destination = room
@@ -132,7 +126,7 @@ try {
         assert(!prompt.includes(secret));
         assert(!prompt.includes(answer));
         assert(!prompt.includes(silentSecret));
-        assert(prompt.includes(visible));
+        assert(!prompt.includes("I have it in my satchel."));
         return {
           content: invitation
             ? "[stay here] I'll wait here."
@@ -182,12 +176,9 @@ try {
         const prompt = messages.map(({ content }) => content).join("\n");
         assert.equal(prompt.includes(secret), id === "mara", id + " heard the original question");
         assert.equal(prompt.includes(answer), id === "mara", id + " heard the original answer");
-        assert.equal(prompt.includes(silentSecret), id === "leo", id + " heard the question answered with a nod");
+        assert.equal(prompt.includes(silentSecret), id === "leo", id + " heard the question about the tea");
         return {
-          content:
-            id === "room"
-              ? "The mill wheel turns."
-              : JSON.stringify({ scene: [{ kind: "speech", text: "I remember." }] }),
+          content: id === "room" ? "The mill wheel turns." : "I remember.",
           finishReason: "stop",
         };
       };

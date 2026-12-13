@@ -8,6 +8,7 @@ export function ScenePlanning({
   sceneId,
   actor,
   disabled,
+  onDiscuss,
   onPlan,
   onAvailability,
   onClose,
@@ -15,6 +16,7 @@ export function ScenePlanning({
   sceneId: string;
   actor: { id: string; name: string };
   disabled: boolean;
+  onDiscuss?: (message: string) => void;
   onPlan: (plan: ScenePlan, message: string) => void;
   onAvailability?: (date: string, message: string) => void;
   onClose: () => void;
@@ -63,6 +65,10 @@ export function ScenePlanning({
           const fields = new FormData(event.currentTarget);
           const message = String(fields.get("message")).trim();
           if (!message) return;
+          if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "discuss") {
+            onDiscuss?.(message);
+            return;
+          }
           if (inquiry) {
             onAvailability?.(date, message);
             return;
@@ -163,6 +169,17 @@ export function ScenePlanning({
               <button type="button" aria-expanded={showWeek} onClick={() => setShowWeek(!showWeek)}>
                 Known Agenda
               </button>
+              {!inquiry && (
+                <button
+                  type="submit"
+                  value="discuss"
+                  formNoValidate
+                  disabled={disabled || !onDiscuss}
+                  title={onDiscuss ? "Move these words to Say" : "Finish your current draft first"}
+                >
+                  Discuss instead
+                </button>
+              )}
               <button type="submit" disabled={disabled}>
                 {inquiry ? "Ask about availability" : "Propose time"}
               </button>

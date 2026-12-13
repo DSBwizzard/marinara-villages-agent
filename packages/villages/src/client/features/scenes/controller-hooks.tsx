@@ -399,6 +399,15 @@ export function useSceneInterruptedSubmission(ports: {
           setContactRecovery((current) => (current?.sceneId === room.id ? current : { sceneId: room.id, operation }));
         }
         if (!operation.input.message) return;
+        // A restored portrait action must never become a public Say draft.
+        const { plan, moveWithZoneId, accessRequest, sceneAction } = operation.input;
+        if (
+          plan ||
+          moveWithZoneId ||
+          accessRequest ||
+          (sceneAction && sceneAction.kind !== "address" && sceneAction.kind !== "call")
+        )
+          return;
         restoredSceneDraftRef.current = restoreKey;
         // The live request owns restoration once the player has edited this composer.
         if ((operation.input.mode !== "contact" && editVersion !== 0) || composerEditVersionRef.current !== editVersion)

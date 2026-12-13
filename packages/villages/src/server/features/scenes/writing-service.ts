@@ -422,6 +422,17 @@ export function createSceneWriting({
     const initialContext = rankRecall
       ? await rankRecall(writerInput, buildContext, signal, recallDeadline)
       : buildContext();
+    const residentDirection =
+      "Let the person addressed answer in their own voice. Only the player's own words can commit them. A resident's suggestion stays open until the player accepts it. Improvise feelings, gestures, atmosphere and what people want next. The game handles access and bookings.";
+    const settingProfile = JSON.stringify({
+      player: player.name,
+      world: village.worldName,
+      setting: village.setting,
+      worldRules: village.worldRules,
+    });
+    const selectedProfile = (actorId: string) =>
+      profiles[cast.findIndex(({ characterId }) => characterId === actorId)] ?? "";
+    const compactDirection = [residentDirection, venueWritingDirection(village.narrationStyle, player.name, "compact")];
     let request = await assembleRequest(initialContext);
     const fittedIds = new Set(request.fitted.evidenceIds);
     const excluded = initialContext.parts.some(({ block }) => block.transcript && !fittedIds.has(block.evidenceId!));
@@ -528,12 +539,11 @@ export function createSceneWriting({
         const solo = !passage.actors.length;
         // Only a lone spoken contribution has an unambiguous subject and evidence anchor.
         const relationshipCast =
-          passage.kind === "room" && !solo && passage.actors.every((id) => findCardCharacter(village, id));
+          passage.kind === "room" && !solo && passage.actors.some((id) => findCardCharacter(village, id));
         const reaction =
           relationshipCast &&
           !selectedContext.protections.length &&
-          writerSubmission.length === 1 &&
-          writerSubmission[0].source?.spoken === 1;
+          writerSubmission.filter((part) => part.source?.spoken).length === 1;
         const captions = !passage.privateGuidance && people.some((person) => person.characterId.startsWith(NPC_PREFIX));
         const labels: string[] = [];
         if (captions && !remote) {
@@ -551,7 +561,7 @@ export function createSceneWriting({
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Leave them alone and in place."
-              : "Let the person addressed answer in their own voice. Only the player's own words can commit them. A resident's suggestion stays open until the player accepts it. Improvise feelings, gestures, atmosphere and what people want next. The game handles access and bookings.",
+              : residentDirection,
           ...(people.length > 1
             ? [
                 "Play the people off each other. Let a gesture or remark catch someone else's attention and give the first speaker room to react in turn. Follow their affection, friction or shared joke as far as feels natural. Leave room for an intimate answer.",
@@ -600,18 +610,13 @@ export function createSceneWriting({
             : "";
         const reminder = relationshipCast
           ? recall +
-            "\nOnly on turns marked [spoken] may you add a reaction. Normally end with prose. Judge lasting trust and attraction separately. Betrayal can cost trust. Admitting harm or apologizing alone earns neither trust nor romance. A listener’s own growing desire for closeness counts even if trust stays unchanged. The player flirting alone proves nothing. Only if these words materially change a listener’s lasting trust or attraction toward the player, append a private line [memories]: followed by one JSON object with owner (listener ID) and only changed fields, warmth (warmer or cooler) or romance (grows or fades)."
+            "\nOnly on turns marked [spoken] may you add a reaction. Normally end with prose. Judge lasting trust and attraction separately. Betrayal can cost trust. Admitting harm or apologizing alone earns neither trust nor romance. A listener’s own growing desire for closeness counts even if trust stays unchanged. The player flirting alone proves nothing. Only if these words materially change a listener’s lasting trust or attraction toward the player, append a private line [memories]: followed by one JSON object with owner (Villager listener ID, never an NPC) and only changed fields, warmth (warmer or cooler) or romance (grows or fades)."
           : recall;
         const blocks = buildVenueSceneBlocks({
           direction: direction.map((text) => ({ text })),
           identity: [
             {
-              text: JSON.stringify({
-                player: player.name,
-                world: village.worldName,
-                setting: village.setting,
-                worldRules: village.worldRules,
-              }),
+              text: settingProfile,
             },
             ...people.map((person) => {
               const profile = profiles[cast.indexOf(person)];
@@ -1593,11 +1598,8 @@ export function createSceneWriting({
       const focusedBlocks =
         focused &&
         buildVenueSceneBlocks({
-          direction: blocksFor([
-            "GM of Villages. Respond as the addressed character in their own voice using what they know. Use only spoken input as the player’s words. An attempt describes what they try. Private thoughts guide the writer and stay private. Write their answer before any travel or booking. The player must confirm any offer.",
-            venueWritingDirection(village.narrationStyle, player.name, "compact"),
-          ]),
-          identity: blocksFor([profiles[cast.findIndex(({ characterId }) => characterId === focused.actorId)] ?? ""]),
+          direction: blocksFor(compactDirection),
+          identity: blocksFor([settingProfile, selectedProfile(focused.actorId)]),
           format: blocksFor([
             "The final Scene reply reminder gives the two choices for this invitation. Speak as the resident, even if earlier turns include narration.",
           ]),
@@ -1658,16 +1660,8 @@ export function createSceneWriting({
       const conversationBlocks =
         conversationalAction &&
         buildVenueSceneBlocks({
-          direction: blocksFor([
-            availability
-              ? "Return one JSON object. Answer the player’s actual words first. The selected date is private context. Decide whether to share any of it. Respect requests for less detail."
-              : "",
-            "GM of Villages. Answer as the selected resident in their own voice using their knowledge. Keep their decision consistent with their words.",
-            venueWritingDirection(village.narrationStyle, player.name, "compact"),
-          ]),
-          identity: blocksFor([
-            profiles[cast.findIndex(({ characterId }) => characterId === conversationalAction.actorId)] ?? "",
-          ]),
+          direction: blocksFor(compactDirection),
+          identity: blocksFor([settingProfile, selectedProfile(conversationalAction.actorId)]),
           authoredInstructions: blocksFor(
             cards
               .filter(({ id }) => id === conversationalAction.actorId)
@@ -1679,7 +1673,9 @@ export function createSceneWriting({
               ),
           ),
           format: blocksFor([
-            availability ? "Use one speech entry. Put only their spoken words in text, without narration." : "",
+            availability
+              ? "Answer their words first. The selected date is private. Decide whether to share any of it. Use one speech entry with only spoken words."
+              : "",
             sharedTerms
               ? "If sharing " +
                 (windows.length ? "the entire listed free interval" : "the listed activity") +
@@ -1717,14 +1713,10 @@ export function createSceneWriting({
       const whisperBlocks =
         whisper &&
         buildVenueSceneBlocks({
-          direction: blocksFor([
-            "Write the addressed character's natural reaction to words only they heard. They can speak privately to the player or respond with a visible gesture. Use only what they know. Leave the player's next choice open.",
-            venueWritingDirection(village.narrationStyle, player.name, "compact"),
-          ]),
-          identity: blocksFor([profiles[cast.findIndex(({ characterId }) => characterId === whisper.actorId)] ?? ""]),
+          direction: blocksFor(compactDirection),
+          identity: blocksFor([settingProfile, selectedProfile(whisper.actorId)]),
           format: blocksFor([
-            'Scene format: {"scene":[{"kind":"speech","text":"<private answer>"}]}',
-            'For a clear visible action use kind:"visible". Write only the addressed character. The game routes their speech as a whisper. Keep the private words out of visible action.',
+            "Whisper back to the player. Only you heard their whisper. Write only your private words in your own voice. Omit labels, quotes and stage directions. If you don't remember a detail, say so instead of inventing a shared past.",
           ]),
           transcript: context.parts.filter(({ block }) => block.transcript).map(({ block }) => block),
           frame: blocksFor([JSON.stringify({ venue: venue.name, time: calendar.time })]),
@@ -1768,7 +1760,7 @@ export function createSceneWriting({
               `If the player wants a different place or time, adds a condition or takes the request back, start with [${INVITATION_OUTCOMES[focused.kind][1]}] even when you agree with them. Use it for your own refusal or hesitation too.`,
               `Use [${INVITATION_OUTCOMES[focused.kind][0]}] only when you both choose that exact change.`,
               plan
-                ? "Follow the tag with what you say aloud, in your own voice. Plain speech only, without labels, quotes, asterisks, colons or narration."
+                ? "On the tag line write only the words you say aloud, without quotes or labels. On a separate line you may continue the public scene with gestures and reactions. Leave booking to the player."
                 : "Write the public moment in your own voice, including your answer and any gestures. Make clear who responds and what they decide. Stop before travel or entry. The player must confirm.",
             ].join("\n")
           : openingBlocks || conversationBlocks || whisperBlocks
@@ -1840,6 +1832,7 @@ export function createSceneWriting({
           taggedSceneReply: true,
           writerBeats: 5 as const,
           sceneReplyContract: true as const,
+          ...(whisper && { plainWhisper: true as const }),
           ...(ordinarySend && ({ readableOrdinaryReply: true, ordinaryWitnessEchoRecovery: true } as const)),
           ...(proseOrdinary && {
             proseSceneReply: true as const,
@@ -1850,7 +1843,7 @@ export function createSceneWriting({
             ? {
                 focusedDecision: {
                   ...focused,
-                  reply: plan ? ("outcome" as const) : ("offer" as const),
+                  reply: "offer" as const,
                   ...(accessRequest && {
                     accessRevision: findLocation(authority, accessRequest.venueId)?.access?.revision,
                   }),

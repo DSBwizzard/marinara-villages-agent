@@ -7,6 +7,7 @@ export function SceneMoveWithForm({
   zones,
   disabled,
   onClose,
+  onDiscuss,
   onAsk,
 }: {
   name: string;
@@ -14,6 +15,7 @@ export function SceneMoveWithForm({
   zones: { id: string; label: string }[];
   disabled: boolean;
   onClose: () => void;
+  onDiscuss?: (message: string) => void;
   onAsk: (zoneId: string, message: string) => Promise<void>;
 }) {
   const [zoneId, setZoneId] = useState("");
@@ -63,9 +65,23 @@ export function SceneMoveWithForm({
           disabled={disabled}
         />
       </label>
+      {zoneId && (
+        <p>
+          {access ? "Request entry during visitor hours" : "Invite them to go now"} —{" "}
+          {zones.find((zone) => zone.id === zoneId)?.label}
+        </p>
+      )}
       <footer>
         <button type="button" onClick={onClose}>
           Cancel
+        </button>
+        <button
+          type="button"
+          disabled={disabled || !message.trim() || !onDiscuss}
+          title={onDiscuss ? "Move these words to Say" : "Finish your current draft first"}
+          onClick={() => onDiscuss?.(message)}
+        >
+          Discuss instead
         </button>
         <button type="submit" disabled={!ready}>
           Ask {name}

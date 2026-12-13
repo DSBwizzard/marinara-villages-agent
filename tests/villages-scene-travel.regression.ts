@@ -12,9 +12,12 @@ import assert from "node:assert/strict";
 import { runCase } from "../scripts/test-cases.mjs";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
 import {
+  applyAccessCommand,
+  readAccessCommand,
   initializeVenueAccess,
   evaluateZoneAccess,
 } from "../packages/villages/src/server/domain/rules/venue-access.js";
+import { sceneAccessDestinations } from "../packages/villages/src/server/domain/rules/scene-visit-speech.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { packagedSceneServer } from "./fixtures/packaged-scene-server.fixture.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
@@ -1042,6 +1045,37 @@ await runCase("scene-travel/mixed-speech-actions", async () => {
     const repository = createVillageRepository(() => host.documents as never);
     const world = await repository.readAuthority({ memories: true });
     assert.equal(world.venues[0].access!.permissions.length, 1);
+    const venue = world.venues[0],
+      room = venue.zones!.find((zone) => zone.id === "workshop")!;
+    room.access!.inviterIds = ["mara"];
+    venue.access!.managerIds = ["ella"];
+    room.access!.managerIds = ["ella"];
+    venue.access!.visitDenials = [{ issuerId: "ella", sceneId: "browser", visitorId: "player", zoneId: room.id }];
+    const choices = () =>
+      sceneAccessDestinations(world, host.scene(), "mara", new Date()).find((row) => row.zoneId === room.id);
+    assert(!choices());
+    const grant = readAccessCommand({
+      action: "invite",
+      operationId: "reopen",
+      expectedRevision: venue.access!.revision,
+      visitorId: "player",
+      zoneId: room.id,
+      duration: "standing",
+      accompanied: false,
+      outsideHours: false,
+      sceneId: "browser",
+    });
+    const reopen = () =>
+      applyAccessCommand(venue, grant, "mara", new Date().toISOString(), ["player", "mara", "ella"], []);
+    assert.throws(reopen);
+    assert.equal(evaluateZoneAccess(venue, room, "player", { sceneId: "browser" }).reason, "refused");
+    room.access!.managerIds = ["mara"];
+    assert(choices()?.durations.includes("standing"));
+    reopen();
+    assert.equal(venue.access!.visitDenials.length, 0);
+    assert.equal(venue.access!.permissions.at(-1)?.sceneId, null);
+    venue.access!.visitDenials = [{ issuerId: "mara", sceneId: "browser", visitorId: "player", zoneId: room.id }];
+    assert.deepEqual(choices()?.durations, ["visit"]);
     assert.deepEqual(
       world.episodes.records.at(-1)!.commandReceipts.map(({ kind }) => kind),
       ["access"],

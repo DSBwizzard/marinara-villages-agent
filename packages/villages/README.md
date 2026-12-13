@@ -148,7 +148,7 @@ For a first visit, try a greeting and a small action, then ask about the residen
 
 When a long conversation fills the available space, Villages keeps the latest turns together. It can bring back an earlier exchange that everyone here witnessed in this Zone. Local search uses your current words and your previous shared turn from this visit. It checks different exchanges first, then compares your earlier words separately. A strong match in a reply can outweigh a weaker match in your question. Mentioning a distinctive detail still helps.
 
-With quoted **Say** alone, leave **Speak here** selected for local conversation. Choose **Call out to** a known connected Zone or **Reply across to** an established voice for a single Send. People beside you hear your words. One person in the other Zone can hear and answer. Only you and that person hear the answer. A call grants no access. Choose **Whisper** from a nearby character’s portrait actions to send words only they can hear. Type your words directly in the Whisper form. A bystander can still see a visible gesture. Hearing someone across a connection gives you their words. Seeing their actions or exchanging an object requires being together. Saved exchanges retain their original witnesses.
+With quoted **Say** alone, leave **Speak here** selected for local conversation. Choose **Call out to** a known connected Zone or **Reply across to** an established voice for a single Send. People beside you hear your words. One person in the other Zone can hear and answer. Only you and that person hear the answer. A call grants no access. Choose **Whisper** from a nearby character’s portrait actions to send words only they can hear. Type your words directly in the Whisper form. Only you and that character hear the reply. Whisper asks for words alone. Hearing someone across a connection gives you their words. Seeing their actions or exchanging an object requires being together. Saved exchanges retain their original witnesses.
 
 Heard asides appear above the Scene card beside the passage they accompany and remain in the transcript. They follow the same hearing rules as ordinary dialogue and whispers.
 
@@ -159,6 +159,8 @@ The GM continues in character from the current moment. Attempts, threats, ordina
 ### Take breaks without losing your progress
 
 You can leave the page or refresh and return to your unfinished Scene, draft, and latest reply. Scenes have no inactivity deadline.
+
+Use **Discuss instead** to put your words into an empty Say draft and review them before sending. This drops the selected action. To request a change, choose the exact place, duration or time in the form. A manager can lift a refusal for this visit. Other inviters cannot override it. Standing permission continues on later visits during visitor hours.
 
 After **Move with**, **Ask for access**, **Plan a time**, an availability inquiry or a Room change, check the Scene notices for the saved result. Confirm a trip, permission or appointment separately. A reply alone never moves you or grants entry.
 
@@ -187,6 +189,8 @@ Villages prepares the next week in the background on the last covered day. The c
 Ask a villager about their plans or a recent change in a Scene. They can recall ordinary changes from today and yesterday in Village time. Promises and shared events follow the usual commitment and Memory rules.
 
 The Perception line in your Persona’s relationship card is one sentence of at most 15 words in the Villager’s own voice. Their first exchange, a Warmth or Romance band change, a new romantic answer or boundary, or a lasting change of mind can make it eligible. The background queue can refresh up to four Villagers per Narration request after Scene closure or letter processing, within the configured allowance. It uses both accepted scores, the previous line, and each Villager’s known history. Shared Wishes, routines, history, motivations and commitments follow what your Persona has learned. Statements retain their qualifications and full agreement terms. Returning to **People** keeps your directory page. **Inspect** opens private directional perspectives and their sources. Standing-invitation buttons reflect current access permissions.
+
+One spoken passage can affect a listening Villager's lasting trust or attraction even if you also act or an NPC is present. A gesture alone cannot change those scores.
 
 Each resident's current attitude shapes who they seek out, what they confide, and how they respond to requests in Scenes and letters. Their history, motives and boundaries determine how that attitude shows up. The background planner excludes casual pairings with Warmth of −60 or lower in either direction. It ranks other optional free-time meetups using both Warmth scores, weighting the lower one at 75% and the higher one at 25%. You author your Persona’s feelings. Serious choices can end a friendship or partnership and reconciliation is possible. Time away leaves the scores alone. Access and disclosure follow their own rules.
 

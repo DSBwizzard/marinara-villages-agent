@@ -11,7 +11,7 @@ import type { readNarrationReply } from "./narration-contract.js";
 import { asRecord } from "./coerce.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import { zoneClosed } from "./venue-zones.js";
-import { evaluateZoneAccess, mayInvite, withinVisitorHours } from "./venue-access.js";
+import { evaluateZoneAccess, managesAccess, mayInvite, withinVisitorHours } from "./venue-access.js";
 import type { SceneAccessDestination } from "../../../shared/contracts/village.js";
 import { badGateway } from "./errors.js";
 import type { VillageVenue } from "../models/world.js";
@@ -82,6 +82,7 @@ export function sceneAccessDestinations(
         });
         if (access.allowed || !["permission-required", "refused", "outside-hours"].includes(access.reason)) return [];
         // Access by invitation still follows normal visitor hours. An always-public room needs no grant.
+        if (access.reason === "refused" && !managesAccess(venue, zone.id, actorId)) return [];
         if (access.reason === "outside-hours" && zone.access.mode === "public") return [];
         const standing = venue.access?.permissions.some(
           (grant) =>
@@ -93,14 +94,14 @@ export function sceneAccessDestinations(
               (candidate) => candidate.id === zone.id && mayInvite(venue, candidate, grant.issuerId),
             ),
         );
-        return standing
+        return standing && access.reason !== "refused"
           ? []
           : [
               {
                 venueId: venue.id,
                 zoneId: zone.id,
                 label: venue.name + " / " + zone.name,
-                durations: ["visit", "standing"] as SceneAccessDestination["durations"],
+                durations: (standing ? ["visit"] : ["visit", "standing"]) as SceneAccessDestination["durations"],
               },
             ];
       }),
