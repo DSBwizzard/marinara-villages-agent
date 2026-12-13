@@ -99,7 +99,6 @@ export function RosterScreen({
           {error ? <ErrorNotice action="person" message={error} className={`${ELEMENT_TAG}-dossier-warning`} /> : null}
           {!showNpcs && snapshot?.arrivalHistory ? (
             <StartingHistoryPreparation
-              ready={false}
               people={[...snapshot.villagers, ...(snapshot.visitors ?? [])]
                 .filter((p) => snapshot.arrivalHistory!.people.includes(p.characterId))
                 .map((p) => p.name)}

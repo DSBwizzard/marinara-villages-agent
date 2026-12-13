@@ -222,6 +222,7 @@ export type VillageSnapshot = {
   foundingPreparation: {
     canPlay: boolean;
     startingHistoryReady?: boolean;
+    historyConflict?: true;
     startingLoreReview?: import("./relationships.js").StartingLoreReview;
     status: "pending" | "failed" | "ready";
     completedIds: string[];

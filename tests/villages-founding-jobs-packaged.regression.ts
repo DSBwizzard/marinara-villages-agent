@@ -141,6 +141,7 @@ const model = {
                     plans: {
                       ...plan!.plans,
                       [napDay]: [
+                        ["Visit an unavailable venue", 999],
                         { kind: "nap", minutes: 45, label: "Courtyard doze" },
                         ...plan!.plans[napDay]!.slice(1),
                       ],

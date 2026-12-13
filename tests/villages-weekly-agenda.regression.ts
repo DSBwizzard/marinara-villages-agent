@@ -230,6 +230,16 @@ await runCase("weekly-agenda/founding-replies", () => {
     ])!.starter!.starterWeek!;
   const week = read(days);
   assert.deepEqual(
+    read(
+      days.map((activities, index) => ({ date: dates[index], activities })),
+      "first-week-agenda-v2",
+    ),
+    week,
+  );
+  const numbered = structuredClone(days);
+  numbered[0]![1] = ["Llevar papel " + dates[0], "2"];
+  assert.deepEqual(read(numbered), week, "Quoted place numbers still select the exact listed venue.");
+  assert.deepEqual(
     week,
     read(
       days.map((activities) => ({ activities })),
@@ -271,7 +281,7 @@ await runCase("weekly-agenda/founding-replies", () => {
   assert.equal(recovered[1]!.venueId, "other-mill");
   for (const invalid of [
     { kind: "outing", label: "Errand" },
-    { label: "Errand", place: "2" },
+    { label: "Errand", place: "2nd" },
     { label: "Errand", place: 3 },
     { kind: "work", label: "Task", minutes: -1 },
     { kind: "nap", label: "Rest", minutes: 90 },
@@ -281,7 +291,11 @@ await runCase("weekly-agenda/founding-replies", () => {
   ]) {
     const malformed = structuredClone(days);
     malformed[2]!.push(invalid);
-    assert.throws(() => read(malformed), /day 3 contains an invalid activity/);
+    assert.deepEqual(read(malformed), week, "A bad extra suggestion cannot invalidate a complete week.");
+    malformed[2]!.unshift(invalid);
+    assert.deepEqual(read(malformed), week, "Skip an invalid suggestion without changing its place or duration.");
+    malformed[2] = [invalid];
+    assert.throws(() => read(malformed), /too few usable/);
   }
   assert.throws(() => read(days.slice(1)));
   assert.throws(() => read(days.map(() => days[0])), /variety/);

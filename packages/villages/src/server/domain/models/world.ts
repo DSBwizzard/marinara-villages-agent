@@ -903,6 +903,7 @@ export type VillageSnapshot = ClientVisibleSnapshot<{
     | (NonNullable<VillageState["foundingPreparation"]> & {
         canPlay: boolean;
         startingHistoryReady: boolean;
+        historyConflict?: true;
         startingLoreReview?: import("../../../shared/contracts/relationships.js").StartingLoreReview;
       })
     | null;
