@@ -349,12 +349,7 @@ export function createSceneWriting({
     // Keep the original input in the evidence readset. Only the writer's view can select context.
     const passage =
       proseOrdinary && !scene.contactGeneration?.contactKind && submission
-        ? captureScenePassage(
-            scene,
-            speakers,
-            submission.length > 0 && submission.every((part) => part.kind === "speech"),
-            submission.some((part) => part.kind === "private"),
-          )
+        ? captureScenePassage(scene, speakers, submission)
         : undefined;
     if (
       addressed &&
@@ -362,7 +357,7 @@ export function createSceneWriting({
     )
       throw badRequest("Use spoken Say alone to reply across the doorway.");
     const writerSubmission =
-      passage?.kind === "voice" ? submission?.filter((part) => part.kind === "speech") : submission;
+      passage && !passage.privateGuidance ? submission?.filter((part) => part.kind !== "private") : submission;
     const writerInput = writerSubmission?.map((part) => part.text).join("\n") ?? input;
     if (
       conversationalAction &&
@@ -544,7 +539,7 @@ export function createSceneWriting({
             ? "Only the addressed character replies. Answer in their voice from what they heard. They cannot see the other side. A question or a plan is not evidence that something happened."
             : solo
               ? "The player is alone here. Describe the immediate effect of their attempt, including possible failure. Leave them alone and in place."
-              : "Let the person addressed answer in their own voice. Trust the original exchange over later retellings. Only the player's own words can commit them. A request or a maybe leaves the choice open. Improvise present feelings, gestures, atmosphere and what people want next. The game handles access and bookings.",
+              : "Let the person addressed answer in their own voice. Only the player's own words can commit them. A resident's suggestion stays open until the player accepts it. Improvise feelings, gestures, atmosphere and what people want next. The game handles access and bookings.",
           ...(people.length > 1
             ? [
                 "Play the people off each other. Let a gesture or remark catch someone else's attention and give the first speaker room to react in turn. Follow their affection, friction or shared joke as far as feels natural. Leave room for an intimate answer.",
@@ -661,7 +656,7 @@ export function createSceneWriting({
             labels.join("\n\n") +
             "\n\nKeep actions on separate lines. Use plain words without emphasis marks."
           : !remote && !solo && writerSubmission.some((part) => part.kind === "speech")
-            ? "Recall who did or said what to whom. Keep the original terms. Leave gaps in the past open. Knowing a fact does not make someone a witness."
+            ? "Recall who did or said what to whom. Keep the original terms. A new offer or retraction changes only that speaker's part. Leave gaps open. Knowing a fact does not make someone a witness."
             : "";
         const fitted = fitSceneWritingMessages(
           model,

@@ -1300,7 +1300,7 @@ await runCase("weekly-agenda/composed-evidence", async () => {
     const prompt = messages.map(({ content }) => content).join("\n");
     calls++;
     if (calls === 1) {
-      assert(prompt.includes(secret), "the current GM can use the author's thought");
+      assert(!prompt.includes(secret), "the shared GM receives only speech and attempts");
       assert(prompt.includes(attempt));
       assert(prompt.includes(inaccessible));
       assert(!prompt.includes("relationshipAnswersDue"));

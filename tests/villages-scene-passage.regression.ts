@@ -363,8 +363,8 @@ await runCase("scene-passage/private-guidance", async () => {
   try {
     const active = (await h.app.inject({ method: "GET", url: "/api/villages/rooms/active" })).json().session;
     h.model.chatComplete = async (messages) => {
-      assert(messages.at(-2)!.content.includes(thought));
-      assert(!messages.at(-1)!.content.includes(thought));
+      assert(!messages.some(({ content }) => content.includes(thought)));
+      assert(messages.at(-2)!.content.includes("Hello, Mara."));
       return { content: reply, finishReason: "stop" };
     };
     const r = await h.app.inject({
@@ -380,8 +380,9 @@ await runCase("scene-passage/private-guidance", async () => {
     });
     assert.equal(r.statusCode, 200, r.body);
     assert(r.json().session.lines.some((line: { content: string }) => line.content === reply));
+    assert(episode(h, "guided").e.privateInput.includes(thought));
     assert(
-      !episode(h, "guided")
+      episode(h, "guided")
         .view("mara")
         .some((row) => row.text === reply),
     );
@@ -390,7 +391,7 @@ await runCase("scene-passage/private-guidance", async () => {
       cold.model.chatComplete = async (messages) => {
         const text = messages.map((m) => m.content).join("\n");
         assert(!text.includes(thought));
-        assert(!text.includes(reply));
+        assert(text.includes(reply));
         assert(text.includes("Hello, Mara."));
         return { content: "Mara waves.", finishReason: "stop" };
       };
@@ -444,9 +445,11 @@ await runCase("scene-passage/offer", async () => {
         assert(messages[frame].content.includes('"zone":"Common"'));
         assert(!messages[frame].content.includes("workshop"));
         assert(messages[0].content.includes("Only the player's own words can commit them"));
+        assert(messages[0].content.includes("until the player accepts it"));
         const reminder = messages.at(-1)!.content;
         assert(reminder.includes("who did or said what to whom"));
         assert(reminder.includes("original terms"));
+        assert(reminder.includes("changes only that speaker's part"));
         assert(reminder.includes("Knowing a fact does not make someone a witness"));
         assert(!boundary.includes("wait for the player to act"));
         return { content: "Mara slides the pin home. “Perfect. What do you take in yours?”", finishReason: "stop" };

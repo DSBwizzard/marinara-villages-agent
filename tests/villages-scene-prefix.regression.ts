@@ -579,6 +579,7 @@ await runCase("scene-prefix/long-recall", async () => {
   let refusedTrade = false;
   let largestBatch = 0;
   let distinctExchanges = 0;
+  const queries: string[] = [];
   let comparedCue = false;
   const host = await packagedSceneServer({
     rawCompletion: true,
@@ -590,6 +591,7 @@ await runCase("scene-prefix/long-recall", async () => {
       spaceId: "local:Xenova/all-MiniLM-L6-v2:q8:mean:normalized:v1",
       embed: async (texts) => {
         if (captures.length < 32) throw new Error("Cold index");
+        queries.push(texts[0]);
         largestBatch = Math.max(largestBatch, texts.length);
         if (texts[0].startsWith("Which view"))
           distinctExchanges = texts.slice(1).filter((t) => t.includes("\n\n")).length;
@@ -633,7 +635,7 @@ await runCase("scene-prefix/long-recall", async () => {
         mode: "chat",
         targetId: "",
         expectedSceneRevision: session.sceneRevision,
-        ...sceneChatDraft('"' + text + '"'),
+        ...sceneChatDraft((submissionId === "answer" ? "I dread the fair. " : "") + '"' + text + '"'),
       },
     });
     assert.equal(response.statusCode, 200, response.body);
@@ -647,6 +649,8 @@ await runCase("scene-prefix/long-recall", async () => {
     latest = await send(latest, "change", "Back to work.");
     // Only the reply carries the first fact. Only the player cue matches the second.
     latest = await send(latest, "answer", "Which view did you sketch?");
+    assert(queries.some((query) => query.startsWith("Which view")));
+    assert(!queries.some((query) => query.includes("dread the fair")));
     assert.equal(distinctExchanges, 24);
     assert(comparedCue);
     assert(captures[32].includes('Player said\n"How did your day begin?"\n\nScene reply\nI drew the harbour at dawn.'));

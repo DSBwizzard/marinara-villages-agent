@@ -16,15 +16,20 @@ export type ScenePassage = {
 export function captureScenePassage(
   scene: VenueScene,
   cast: string[],
-  spoken: boolean,
-  privateGuidance: boolean,
+  submission: readonly { kind: "speech" | "private" | "attempt" }[],
 ): ScenePassage {
   const voice = scene.contactGeneration?.leadSpeakerId;
+  const spoken = submission.length > 0 && submission.every((part) => part.kind === "speech");
   if (spoken && voice && cast.includes(voice) && scene.contactGeneration?.doorwayVoiceIds?.includes(voice))
     return { kind: "voice", actors: [voice] };
+  const actors = cast.filter((id) => contactPosition(scene, id) === scene.zoneId);
+  // Only a private reflection or a solo turn can use thoughts to guide the reply.
+  const privateGuidance = actors.length
+    ? submission.length > 0 && submission.every((part) => part.kind === "private")
+    : submission.some((part) => part.kind === "private");
   return {
     kind: "room",
-    actors: cast.filter((id) => contactPosition(scene, id) === scene.zoneId),
+    actors,
     ...(privateGuidance && { privateGuidance: true }),
   };
 }
