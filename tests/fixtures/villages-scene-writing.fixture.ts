@@ -153,7 +153,15 @@ export async function prepareScenePrompt(
       : forbidden,
   };
   const writing = createSceneWriting(ports);
-  const result = await writing.prepareVenueTurnMessages(session, message, mode, undefined, undefined, !!gameplay);
+  const result = await writing.prepareVenueTurnMessages(
+    "fixture-request",
+    session,
+    message,
+    mode,
+    undefined,
+    undefined,
+    !!gameplay,
+  );
   const prompt = result.fitted.messages.map((entry) => entry.content).join("\n");
   assert.doesNotMatch(prompt, /no longer resident/u);
   for (const field of [

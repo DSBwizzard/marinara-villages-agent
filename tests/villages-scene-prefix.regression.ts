@@ -526,7 +526,8 @@ await runCase("scene-prefix/returning-resident", async () => {
     const noRecalledNotes = (prompt: string) => {
       assert.equal(prompt.split("[memories]").length, 2);
       assert(!prompt.includes('"memories":['));
-      assert(!prompt.includes('"warmth":"warmer"'));
+      assert(!prompt.includes('"owner":"mara","about":"player","warmth":"warmer"'));
+      assert(!prompt.replace('{"owner":"listener ID","warmth":"warmer"}', "").includes('"warmth":"warmer"'));
     };
     noRecalledNotes(captures[3]);
     assert.equal(captures.length, 4);
