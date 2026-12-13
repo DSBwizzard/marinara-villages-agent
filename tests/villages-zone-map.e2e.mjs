@@ -148,12 +148,19 @@ installFeature(controller=><SceneScreen controller={controller}/>);
       platform: "browser",
       jsx: "automatic",
     });
-    for (const width of [1366, 390, 320]) {
+    for (const [width, appearance] of [
+      [1366, "day"],
+      [1366, "night"],
+      [390, "day"],
+      [390, "night"],
+      [320, "auto"],
+    ]) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       await mockEngineLookups(page);
       const snapshot = structuredClone(fixture);
-      const night = width !== 390;
-      snapshot.village.instant = night ? "2026-11-19T22:00:00Z" : "2026-11-19T12:00:00Z";
+      const night = appearance !== "day";
+      snapshot.settings.menuAppearance = appearance;
+      snapshot.village.instant = appearance === "night" ? "2026-11-19T12:00:00Z" : "2026-11-19T22:00:00Z";
       snapshot.village.timeZone = "UTC";
       let scene = {
         id: "move-map",
@@ -270,6 +277,37 @@ installFeature(controller=><SceneScreen controller={controller}/>);
         kind: "public",
         connectedTo: ["exterior"],
       });
+      const orchard = scene.outingVenues[0];
+      for (const [id, name] of [
+        ["grove", "Ash Grove"],
+        ["bakery", "Bakery"],
+        ["dock", "Dock"],
+        ["market", "Market"],
+        ["remote", "Side Town"],
+      ]) {
+        scene.outingVenues.push({ id, name, allowed: id !== "grove", maxCompanions: 0, companions: [] });
+      }
+      for (const { id, name } of scene.outingVenues) {
+        snapshot.settings.venues.push(
+          venueSnapshotFixture({
+            ...venue,
+            id,
+            name,
+            presentation: { ...venue.presentation, mapId: id === "remote" ? "remote-map" : venue.presentation.mapId },
+            zones: [
+              {
+                id: "exterior",
+                name: "Entrance",
+                kind: "exterior",
+                dayNight: true,
+                image: { id: "entrance-day", url: "http://move-map.test/entrance-day.svg" },
+                nightImage: { id: "entrance-night", url: "http://move-map.test/entrance-night.svg" },
+              },
+            ],
+          }),
+        );
+      }
+      const travel = [];
       const moves = [];
       const reactions = [];
       const layouts = [];
@@ -295,6 +333,9 @@ installFeature(controller=><SceneScreen controller={controller}/>);
           layouts.push(body);
 
           snapshot.settings.venues[0].zoneLayout = body.positions;
+        } else if (path.endsWith("/rooms") && route.request().method() === "POST") {
+          travel.push(route.request().postDataJSON());
+          value = { session: scene };
         } else if (path.endsWith("/rooms/zone")) {
           const body = route.request().postDataJSON();
           moves.push(body);
@@ -348,25 +389,60 @@ installFeature(controller=><SceneScreen controller={controller}/>);
       });
       await page.goto("http://move-map.test/");
       await page.addScriptTag({ content: bundle.outputFiles[0].text });
-      const picker = page.getByRole("dialog", { name: "Move to Zone", exact: true });
+      const picker = page.getByRole("dialog", { name: "Move", exact: true });
       const open = async () => {
         await page.getByRole("button", { name: "Move", exact: true }).click();
       };
       await open();
       await expect(picker).toHaveClass(new RegExp(`villages-scene-move-${night ? "night" : "day"}`));
-      const venues = picker.getByRole("combobox", { name: "Move to Venue" });
-      await venues.selectOption("orchard");
-      await expect(picker.getByRole("button", { name: "Move", exact: true })).toBeDisabled();
+      const zonesTab = picker.getByRole("button", { name: "Zones", exact: true });
+      const venuesTab = picker.getByRole("button", { name: "Venues", exact: true });
+      await expect(zonesTab).toHaveAttribute("aria-pressed", "true");
+      await expect(picker.getByText("You are here", { exact: true })).toBeVisible();
+      await expect(picker.getByText("In Entrance", { exact: true })).toHaveCount(0);
+      assert(
+        await picker.evaluate((node) => node.scrollHeight <= node.clientHeight + 1),
+        "Compact Zones fits without scrolling",
+      );
+      await page.screenshot({ path: `.build-tmp/move-zones-${night ? "night" : "day"}-${width}.png` });
+      await venuesTab.click();
+      const cards = picker.getByRole("list", { name: "Venues on this map" });
+      await expect(cards.getByRole("button")).toHaveCount(4);
+      await cards.getByRole("button", { name: "Ash Grove" }).click();
+      await expect(picker.getByText("You cannot take this route.")).toBeVisible();
+      await expect(picker.getByRole("button", { name: /Move to Entrance/ })).toHaveCount(0);
+      await picker.getByRole("button", { name: "← All venues" }).click();
+      const next = picker.getByRole("button", { name: "Next Venues" });
+      const firstPageArrows = await next.boundingBox();
+      await page.screenshot({ path: `.build-tmp/move-venues-${appearance}-${width}.png` });
+      await next.click();
+      await expect(next).toBeDisabled();
+      await expect(cards.getByRole("button")).toHaveCount(1);
+      const lastPageArrows = await next.boundingBox();
+      assert.ok(Math.abs(firstPageArrows.y - lastPageArrows.y) < 1, "The arrows stay put on the short page");
+      const orchardCard = cards.getByRole("button", { name: orchard.name });
+      await expect(orchardCard.locator("img")).toHaveAttribute(
+        "src",
+        `http://move-map.test/entrance-${night ? "night" : "day"}.svg`,
+      );
+      await orchardCard.click();
+      const entrance = picker.getByRole("button", { name: "Move to Entrance", exact: true });
+      await expect(entrance).toBeDisabled();
       await expect(picker).toContainText("Erin will stay here");
       await picker.getByRole("checkbox", { name: "Leo" }).uncheck();
-      await expect(picker.getByRole("button", { name: "Move", exact: true })).toBeEnabled();
+      await expect(entrance).toBeEnabled();
+      await page.screenshot({ path: `.build-tmp/move-entrance-${appearance}-${width}.png` });
       await picker.getByRole("checkbox", { name: "Mara" }).uncheck();
-      await expect(picker.getByRole("button", { name: "Go alone" })).toBeVisible();
+      await expect(picker.getByRole("button", { name: "Move to Entrance alone" })).toBeVisible();
       assert(
         await picker.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
-        "travel controls fit the viewport",
+        "Travel controls fit the viewport",
       );
-      await venues.selectOption("");
+      await picker.getByRole("button", { name: "← All venues" }).click();
+      await expect(orchardCard).toBeFocused();
+      await expect(cards.getByRole("button")).toHaveCount(1);
+      assert.equal(travel.length, 0, "Browsing does not submit travel");
+      await zonesTab.click();
       const colors = await picker.evaluate((node) => ({
         bg: getComputedStyle(node).backgroundColor,
         ink: getComputedStyle(node).color,
@@ -528,7 +604,7 @@ installFeature(controller=><SceneScreen controller={controller}/>);
       await page.keyboard.press("ArrowRight");
       assert.equal(layouts.length, 0, "An active Scene cannot arrange or save Zone positions");
       assert.deepEqual(snapshot.settings.venues[0].zoneLayout, positions);
-      await picker.getByRole("button", { name: "Close Move to Zone", exact: true }).click();
+      await picker.getByRole("button", { name: "Close Move", exact: true }).click();
       const composer = page.locator("[data-villages-scene-composer]");
       await composer.fill("My unsent cover story");
       await page.evaluate(() => {
@@ -542,6 +618,17 @@ installFeature(controller=><SceneScreen controller={controller}/>);
         await window.featureController.loadSnapshot();
       });
       assert.equal(reactions.length, 1, "Snapshot refresh never repeats an automatic response");
+      await open();
+      await venuesTab.click();
+      await next.click();
+      await orchardCard.click();
+      await picker.getByRole("checkbox", { name: "Leo" }).uncheck();
+      await entrance.click();
+      await expect.poll(() => travel.length).toBe(1);
+      assert.deepEqual(travel[0], {
+        expectedSceneRevision: scene.sceneRevision,
+        travel: { sourceId: scene.id, venueId: orchard.id, companions: ["mara"] },
+      });
       await page.close();
     }
   });

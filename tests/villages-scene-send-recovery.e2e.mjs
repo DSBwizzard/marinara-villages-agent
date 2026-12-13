@@ -355,7 +355,7 @@ await withBrowser(browser, async () => {
     session.operation = null;
     await load();
     await page.getByRole("button", { name: "Move", exact: true }).click();
-    const zoneSelect = page.getByRole("dialog", { name: "Move to Zone" });
+    const zoneSelect = page.getByRole("dialog", { name: "Move", exact: true });
     session.operation = {
       id: "held-before-move",
       kind: "turn",

@@ -48,7 +48,7 @@ import { sceneLineParser, sceneReadingSteps } from "./scene-dialogue.js";
 import { selectSpriteImage } from "./villages-sprite-stage";
 import { SceneActionIcon } from "./SceneActionIcon.js";
 import { LoreActivitySlot } from "../../shared/LoreActivity.js";
-import { SceneMoveDialog, type SceneMoveZone } from "./SceneMoveDialog.js";
+import { SceneMoveDialog, type SceneMoveDestination, type SceneMoveZone } from "./SceneMoveDialog.js";
 import { useAgendaWaiting } from "../../shared/agenda-access.js";
 import type { ZoneLayout } from "../../../shared/helpers/zone-layout.js";
 
@@ -217,6 +217,8 @@ export function RoomPanel({
   movementZones,
   movementPositions,
   movementLighting = "day",
+  movementDestinations,
+  movementMapName,
   onMovementTarget,
   onTravel,
   currentZoneLabel,
@@ -266,6 +268,8 @@ export function RoomPanel({
   movementZones: SceneMoveZone[];
   movementPositions?: ZoneLayout;
   movementLighting?: "day" | "night";
+  movementDestinations?: SceneMoveDestination[];
+  movementMapName?: string;
   onMovementTarget: (id: string, trespass?: boolean, companions?: string[]) => void;
   onTravel?: (choice: { venueId: string; companions: string[] } | { offerId: string }) => void;
   currentZoneLabel: string;
@@ -956,7 +960,8 @@ export function RoomPanel({
         <SceneMoveDialog
           key={worldScope + ":" + room.id}
           zones={movementZones}
-          destinations={room.outingVenues}
+          destinations={movementDestinations}
+          mapName={movementMapName}
           onTravel={
             onTravel &&
             ((choice) => {
@@ -966,8 +971,6 @@ export function RoomPanel({
           }
           positions={movementPositions}
           currentId={room.zoneId}
-          venueName={room.placeName}
-          currentZoneLabel={currentZoneLabel}
           trespassing={room.trespassing}
           lighting={movementLighting}
           busy={busy || !canSend}

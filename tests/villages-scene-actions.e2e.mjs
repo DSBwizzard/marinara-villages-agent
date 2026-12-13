@@ -196,7 +196,7 @@ await withBrowser(browser, async () => {
     await contactStarted;
     await expect(composer).toBeHidden();
     await expect(page.getByRole("button", { name: "Sending", exact: true })).toBeHidden();
-    await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Move", exact: true })).toHaveCount(0);
     assert.equal(lastContact.mode, "chat");
     assert.equal(lastContact.contact, undefined);
     finishContact();
@@ -205,12 +205,12 @@ await withBrowser(browser, async () => {
     await next.click();
     await expect(page.getByRole("region", { name: "Current paragraph" })).toContainText("quiet doorway");
     while ((await next.isVisible()) && (await next.isEnabled())) {
-      await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
+      await expect(page.getByRole("dialog", { name: "Move", exact: true })).toHaveCount(0);
       await expect(composer).toBeHidden();
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeHidden();
       await next.click();
     }
-    await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Move", exact: true })).toHaveCount(0);
     await expect(composer).toBeEditable();
     const preservedDraft = "Draft survives Zone changes. ".repeat(35);
     await composer.fill(preservedDraft);
@@ -222,10 +222,10 @@ await withBrowser(browser, async () => {
     if (process.env.VILLAGES_VISUAL_OUTPUT)
       await page.screenshot({ path: resolve(process.env.VILLAGES_VISUAL_OUTPUT, "chat-ready-" + width + ".png") });
     await expect(composer).toHaveText(preservedDraft);
-    const picker = page.getByRole("dialog", { name: "Move to Zone" });
+    const picker = page.getByRole("dialog", { name: "Move", exact: true });
     const selectMove = async () => {
       await page.getByRole("button", { name: "Move", exact: true }).click();
-      await expect(picker.getByRole("button", { name: "Close Move to Zone" })).toBeFocused();
+      await expect(picker.getByRole("button", { name: "Close Move" })).toBeFocused();
       assert.ok((await picker.boundingBox()).height < 800, "The route diagram fits the Scene viewport");
       await expect(composer).toHaveText(preservedDraft);
       await dockAtBottom('[class$="-chat-vn"]');
@@ -252,7 +252,7 @@ await withBrowser(browser, async () => {
     await selectMove();
     await picker.getByRole("button", { name: "Entrance", exact: true }).click();
     await picker.getByRole("button", { name: "Move", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Move", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await expect(composer).toHaveText(preservedDraft);
     assert.equal(moves, 1);
@@ -263,7 +263,7 @@ await withBrowser(browser, async () => {
       await picker.getByRole("button", { name: zoneId === "hall" ? "Common Space" : "Entrance", exact: true }).click();
       await picker.getByRole("button", { name: "Move", exact: true }).click();
       await expect(composer).toHaveText(preservedDraft);
-      await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
+      await expect(page.getByRole("dialog", { name: "Move", exact: true })).toHaveCount(0);
       await expect(page.locator('[class$="-chat-cast-person"]')).toHaveCount(zoneId === "hall" ? 1 : 0);
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     }
@@ -280,7 +280,7 @@ await withBrowser(browser, async () => {
     await expect(page.getByRole("region", { name: "Current paragraph" })).toBeVisible();
 
     await expect(composer).toBeVisible();
-    await expect(page.getByRole("dialog", { name: "Move to Zone" })).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Move", exact: true })).toHaveCount(0);
     assert.equal(moves, 5);
     assert.equal(scene.lines.length, lineCount + moves);
     await expect(page.getByLabel("Contact Zone")).toHaveCount(0);
