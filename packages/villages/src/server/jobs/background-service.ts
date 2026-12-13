@@ -919,6 +919,17 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       });
       return;
     }
+    if (
+      job.status === "paused" &&
+      job.automaticDate &&
+      !job.retrying &&
+      !catchupBatchId(job) &&
+      ["resident-planning", "world-development"].includes(job.kind) &&
+      !job.hasResult &&
+      !job.steps.some((step) => step.response || step.responseRef) &&
+      (await readForJob(job)).backgroundPace === "off"
+    )
+      return;
     if (job.status === "paused" || job.owner !== runOwner) {
       const prior = job;
       try {
@@ -1028,6 +1039,8 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
               throw new Paused("Background generation stopped.");
             if (superseded.has(runInstanceId)) throw new Obsolete("This job was replaced.");
             if (state.seed !== job!.seed) throw new Obsolete("Village identity changed.");
+            if (!catchupBatchId(job!) && state.backgroundPace === "off")
+              throw new Paused("Pace is Off. Turn it on to resume automatic reviews.");
             const actual = new ZonedDate(
               villageNow().toISOString(),
               state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,

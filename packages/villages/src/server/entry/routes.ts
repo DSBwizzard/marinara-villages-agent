@@ -53,8 +53,8 @@ export async function villagesRoutes(engine: FastifyInstance) {
       method === "get" ||
       settingsFields?.length === 0 ||
       (settingsFields?.length === 1 &&
-        settingsFields[0] === "spontaneousEvents" &&
-        asRecord(body).spontaneousEvents === false) ||
+        ((settingsFields[0] === "spontaneousEvents" && asRecord(body).spontaneousEvents === false) ||
+          (settingsFields[0] === "backgroundPace" && asRecord(body).backgroundPace === "off"))) ||
       path === "/background/presence" ||
       path === "/background/catchup/retry" ||
       path === "/clock/realtime" ||

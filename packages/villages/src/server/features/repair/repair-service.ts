@@ -126,6 +126,10 @@ function advanceRestoredRevisions(prior: VillageState, current: VillageState) {
         row.revision =
           Math.max(row.revision, current.narrative?.[key].find((item) => item.id === row.id)?.revision ?? 0) + 1;
   }
+  prior.backgroundPace = current.backgroundPace;
+  prior.automaticZonePictures = current.automaticZonePictures;
+  if (current.spontaneousEvents) prior.spontaneousEvents = true;
+  else delete prior.spontaneousEvents;
   prior.zonePictureBudget = structuredClone(current.zonePictureBudget);
   prior.zonePictureEpoch = Math.max(prior.zonePictureEpoch ?? 0, current.zonePictureEpoch ?? 0) + 1;
   for (const map of prior.maps)

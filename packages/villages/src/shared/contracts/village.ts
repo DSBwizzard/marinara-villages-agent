@@ -109,7 +109,7 @@ export type VillagerRefreshPreview = {
   sourceAvailable: boolean;
   changed: boolean;
 };
-export type VillageBackgroundPace = "quiet" | "balanced" | "lively";
+export type VillageBackgroundPace = "off" | "quiet" | "balanced" | "lively";
 export type VillageNarrativeConsequence = "gentle" | "moderate" | "dramatic";
 
 export type BackgroundWork = {
