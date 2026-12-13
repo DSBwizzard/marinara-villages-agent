@@ -132,7 +132,17 @@ export function readScenePassage(
   // Only a complete header authorizes reading a reaction.
   const notes = /\n[^\S\r\n]*\[[^\S\r\n]*memories\b/iu.exec(raw);
   const prose = notes ? raw.slice(0, notes.index).trimEnd() : raw;
-  const body = prose.replace(/\n[ \t]*\[move\b[^\r\n\[\]]*\][ \t]*$/iu, "").trimEnd();
+  // A separate trailing bracketed aside has no public or mechanical authority.
+  // Never strip a speaker label, quoted line, or a block between paragraphs.
+  const movement = /\n[ \t]*\[move\b[^\r\n\[\]]*\]$/iu.exec(prose);
+  const aside = scope.kind === "room" && /\n[ \t]*\r?\n[ \t]*\[([^\r\n\u2028\u2029\[\]{}<>"“”‘']+)\]$/u.exec(prose);
+  if (!movement && aside && aside[1].includes(":")) {
+    const label = aside[1].split(":", 1)[0].trim();
+    // A shared first name can be a caption even when the directory cannot resolve it.
+    if (!label.includes(" ") || !resolveSpeaker || resolveSpeaker(label)) return invalid;
+  }
+  const suffix = movement || aside;
+  const body = suffix ? prose.slice(0, suffix.index).trimEnd() : prose;
   const captions =
     !scope.privateGuidance && (scope.kind === "doorway" || scope.actors.some((id) => id.startsWith(NPC_PREFIX)));
   const paragraphs = body.split(/\r?\n\s*\r?\n|\r?\n(?=\[(?:impression|action)\]:)/u);
@@ -206,7 +216,7 @@ export function readScenePassage(
     value: { segments },
     ...(body !== raw && {
       repaired: true as const,
-      issue: notes ? ("invalid_private_record" as const) : ("invalid_action_option" as const),
+      issue: movement && !notes ? ("invalid_action_option" as const) : ("invalid_private_record" as const),
     }),
   };
 }

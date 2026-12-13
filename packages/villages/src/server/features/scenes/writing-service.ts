@@ -1123,8 +1123,7 @@ export function createSceneWriting({
           proseOrdinary
             ? "Write plain paragraphs. Stay in the player’s viewpoint. Put each stretch of speech on its own line as Name: “words”, using a listed speaker. Put gestures and other narration in separate paragraphs. Repeat the name when speech resumes. Player Do is an attempt."
             : roomChange
-              ? 'A failed attempt uses {"scene":[{"kind":"visible","text":"<what prevented the change>"}]}.\n' +
-                "For any successful change, even moving an object, use " +
+              ? "For any successful change, even moving an object, use " +
                 JSON.stringify({
                   scene: [
                     { kind: "room", ...(changedRoom && { replace: changedRoom.id }), text: "<what remains here>" },
@@ -1132,7 +1131,7 @@ export function createSceneWriting({
                 }) +
                 ".\n" +
                 (changedRoom ? 'If that entry ends, keep replace and add "remove":true. ' : "") +
-                'Write the result once. Optional reactions in that array use {"kind":"speech","who":"<speaker ID>","text":"<words>"} or {"kind":"visible","text":"<gesture>"}.'
+                'If the attempt fails, use kind:"visible" for what prevented it. Write the result once. Optional reactions in the same array use {"kind":"speech","who":"<speaker ID>","text":"<words>"} or visible gestures.'
               : SCENE_WRITER_FORMAT,
           ordinary && !proseOrdinary && !roomChange
             ? "The attached part supplies its evidence. Speech records what was said. Visible results record what happened. Use the local time and light. Leave unobserved time unfilled."
@@ -1602,7 +1601,7 @@ export function createSceneWriting({
                 scene: [{ choice: "agree", kind: "speech", who: focused.actorId, text: "<their whole answer>" }],
               }),
             'Give one answer. Choose first: "agree" accepts these exact terms now. Use "no agreement" if they decline or leave it open. ' +
-              "Write their whole response in that entry, in character, expressing that decision." +
+              'Put the answer in text as spoken words. Optional gestures go in the same array as {"kind":"visible","text":"<gesture>"}.' +
               (moveWith ? ' For a silent answer use kind:"visible".' : ""),
           ]),
           frame: blocksFor([
@@ -1649,17 +1648,16 @@ export function createSceneWriting({
                 ]),
         });
       const sharedTerms = windows.length ? { free: true } : slots.length ? { slot: 1 } : undefined;
-      const answerFormat = (terms?: typeof sharedTerms) =>
-        JSON.stringify({
-          scene: [
-            {
-              kind: "speech",
-              who: conversationalAction?.actorId,
-              ...(terms && { choice: "agenda", terms }),
-              text: "<answer>",
-            },
-          ],
-        });
+      const answerFormat = JSON.stringify({
+        scene: [
+          {
+            kind: "speech",
+            who: conversationalAction?.actorId,
+            ...(sharedTerms && { choice: "agenda", terms: sharedTerms }),
+            text: "<answer>",
+          },
+        ],
+      });
       const conversationBlocks =
         conversationalAction &&
         buildVenueSceneBlocks({
@@ -1684,21 +1682,17 @@ export function createSceneWriting({
               ),
           ),
           format: blocksFor([
-            sharedTerms
-              ? "For no disclosure, a vague or partial answer, or a simple yes or no, use " + answerFormat() + "."
-              : "",
+            availability ? "Use one speech entry. Put only their spoken words in text, without narration." : "",
             sharedTerms
               ? "If sharing " +
                 (windows.length ? "the entire listed free interval" : "the listed activity") +
                 ", use this exact format once."
               : "",
-            "Scene format: " + answerFormat(sharedTerms),
+            "Scene format: " + answerFormat,
             windows.length && slots.length
               ? 'For a listed activity use "choice":"agenda","terms":{"slot":1} instead.'
               : "",
-            sharedTerms
-              ? "For partial, vague or withheld answers omit choice and terms. Only the deciding line has a choice."
-              : "",
+            sharedTerms ? "For a simple yes or no, partial, vague or withheld answers omit choice and terms." : "",
           ]),
           transcript: context.parts.filter(({ block }) => block.transcript).map(({ block }) => block),
           conversation: context.parts.flatMap((part) =>

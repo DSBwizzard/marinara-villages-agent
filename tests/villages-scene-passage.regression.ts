@@ -910,7 +910,11 @@ await runCase("scene-passage/trailer", async () => {
   const words = "Mara nods. “You can ask. I haven’t decided.”";
   assert.equal(readScenePassage(words + "\n[move bad]", room).issue, "invalid_action_option");
   const signal = '{"owner":"mara","warmth":"warmer"}';
+  assert.equal(readScenePassage(words + "\n\n[Mara Vale: Yes.]", room, () => "mara").value, null);
+  assert.equal(readScenePassage(words + "\n\n[Mara: Yes.]", room, () => undefined).value, null);
   for (const note of [
+    "[She is privately relieved.]",
+    "[She is privately relieved.]\n[memories]: " + signal,
     "[memories: " + signal + "]",
     "[ memories]: " + signal,
     "[\tmemories]: " + signal + "\nprivate text",
@@ -924,6 +928,13 @@ await runCase("scene-passage/trailer", async () => {
     assert.deepEqual(parsed.value, { segments: [{ kind: "narration", text: words }] });
   }
   for (const raw of [
+    "[A private aside.]",
+    words + "\n\n[Mara says “Maybe.”]",
+    words + "\n\n[Mara says ‘Maybe.’]",
+    words + "\n\n[Mara says 'Maybe.']",
+    words + "\n\n[Mara: Yes.]",
+    words + "\n\n[Aside]\n\nMara leaves.",
+    words + "\n\n[Speaker]: More words.",
     "[move 2]",
     "[memories]: {}",
     words + " [whisper player]: Upstairs.\n[move bad]",
@@ -953,9 +964,15 @@ await runCase("scene-passage/trailer", async () => {
       cold.model.chatComplete = async (messages) => {
         assert(messages.some((m) => m.role === "assistant" && m.content === words));
         assert.doesNotMatch(JSON.stringify(messages), /private continuation|move 99|broken/);
-        return { content: "Mara considers it.", finishReason: "stop" };
+        return { content: "Mara considers it.\n\n[An inward pause: she is privately relieved.]", finishReason: "stop" };
       };
       await send(cold, "trailer-next", "Take your time.");
+      const next = episode(cold, "trailer-next");
+      assert.deepEqual(
+        next.e.segments.map((line) => line.content),
+        ["Mara considers it."],
+      );
+      assert.doesNotMatch(JSON.stringify(next.view("mara")), /privately relieved/);
     } finally {
       await cold.stop();
     }
