@@ -69,7 +69,7 @@ Setup drafts save on your device, so finish them in the same browser. If your co
 
 Characters keep their authored histories, relationships, secrets, and limits on what they know. Sharing a homeworld does not automatically make them acquainted. Optional lorebooks provide reference context without being rewritten.
 
-After founding, the residents gather at the Community Venue for an everyday moment. Respond in your own words or actions, continue the Scene, or conclude it when you are ready. Residents return to their scheduled activities.
+After Founding, you enter the map. If only Agenda personalization fails, the affected residents keep their basic schedules. Their work, appointments, home and personal time remain available. **Repair → Progress → Retry personalization** requests just the missing routines and may use model credits. New requests plan from the current Village date.
 
 Selected lorebooks are read from Engine for new generation. Constant entries need no keyword, but still need room in the lore allowance. Current-message matches take priority, followed by recent shared dialogue, setting matches, and remaining Constants. Recent dialogue is bounded and must already be available to the request, visible to you, and heard by every represented resident. Lore retrieval does not grant character knowledge.
 

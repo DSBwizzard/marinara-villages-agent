@@ -35,6 +35,7 @@ import type {
   VillageVisitor,
 } from "../models/world.js";
 import { bookedAgendaDays, completeAgendaWeek, workingAgendaWeek } from "../rules/agenda-week.js";
+import { retainWorkingAgendas } from "../rules/founding-tasks.js";
 import { refreshAgendaReservations } from "../rules/agenda-reservations.js";
 import { decodeVillageClock } from "../rules/clock-state.js";
 import { asFraction, asIsoString, asRecord, asString, asStringArray, asTrimmedString } from "../rules/coerce.js";
@@ -1416,6 +1417,9 @@ export function coerceVillageState(
               tasks: coerceFoundingTasks(preparation.tasks),
               retryActions: asStringArray(preparation.retryActions).slice(-32),
               selectedTasks: asStringArray(preparation.selectedTasks),
+              ...(preparation.retryingOptionalRoutines === true && preparation.status === "pending"
+                ? { retryingOptionalRoutines: true as const }
+                : {}),
               ...(preparation.currentTask === "routine" || preparation.currentTask === "wish"
                 ? { currentTask: preparation.currentTask }
                 : {}),
@@ -1603,6 +1607,7 @@ export function coerceVillageState(
       .map((person) => person.incarnation);
   refreshAgendaReservations(state);
   if (!preserveCapturedAgenda) {
+    retainWorkingAgendas(state);
     const instant = Date.parse(state.simulatedThrough || state.setupAt || state.foundedAt);
     for (const { agenda } of state.villagers) {
       if (!agenda || agenda.calendarVersion) continue;

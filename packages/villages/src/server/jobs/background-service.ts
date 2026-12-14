@@ -871,6 +871,26 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       if (await promoteReplacement(id, job, documents, runOwner)) relaunch.add(id);
       return;
     }
+    if (
+      job.owner !== runOwner &&
+      job.hasResult &&
+      asRecord(job.input).foundingContract === 1 &&
+      recorded.foundingPreparation?.status === "ready"
+    ) {
+      const prior = job;
+      await updateJob((current) => {
+        if (
+          !current ||
+          current.instanceId !== prior.instanceId ||
+          current.attempt !== prior.attempt ||
+          current.owner !== prior.owner ||
+          !current.hasResult
+        )
+          throw new Obsolete("Agenda ownership changed.");
+        return { ...current, owner: runOwner, status: "interrupted", error: "Saved preparation is ready to retry." };
+      });
+      return;
+    }
     if (job.owner !== runOwner && job.steps.some((step) => step.status === "running")) {
       const prior = job;
       await updateJob((current) => {
@@ -1641,7 +1661,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       if (running.has(record.id)) continue;
       validateBackgroundJobRecord(record);
       const original = await responses.decode(record.data);
-      const job = await adoptLateResponses(record.id, original, documents);
+      let job = await adoptLateResponses(record.id, original, documents);
       if (stopped || owner !== recoveryOwner) return;
       if (job.connectionPaused) pausedConnections.add(job.connectionId);
       const unknownRequest =
@@ -1661,7 +1681,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
         const message = unknownRequest
           ? "Generation was interrupted. This request may already have incurred costs."
           : "Preparation interrupted. Retry deliberately.";
-        await changeJob(
+        job = await changeJob(
           record.id,
           (current) => {
             if (
@@ -1685,6 +1705,9 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           documents,
         );
       } else if (["queued", "paused", "running"].includes(job.status) || job.replacement) launch(record.id, documents);
+      // A crash may have persisted the failed job before releasing the arrival's basic schedule.
+      if (job.kind === "agenda" && !job.replacement && ["failed", "interrupted"].includes(job.status))
+        await handlers.get("agenda")?.afterFailure?.(job.input);
     }
   }
   async function pendingStartingHistoryInputs(seed: string): Promise<unknown[]> {
@@ -1791,6 +1814,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           job.completedCount ||
           job.steps.filter((step, index) => step.status === "completed" && index !== job.failedStep).length,
         requests: job.requests,
+        ...(asRecord(job.input).foundingContract === 1 ? { foundingTask: true as const } : {}),
         ...(savedHistoryDigest ? { savedHistoryDigest } : {}),
         tokens: job.usageComplete ? job.tokens : null,
         error: job.error,

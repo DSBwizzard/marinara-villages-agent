@@ -16,7 +16,7 @@ import {
 } from "../../domain/rules/return-catchup-state.js";
 import { conflict } from "../../domain/rules/errors.js";
 import { backgroundRevision, backgroundSlotId } from "../../domain/rules/background-revision.js";
-import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
+import { foundingActivityReady, foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
 import { foundingHistoryReady, historyReviewed, startingHistoryReady } from "../../domain/rules/starting-history.js";
 
 type Ports = {
@@ -117,7 +117,7 @@ export function createReturnCatchup(ports: Ports) {
     if (checkingScene && !(await settleScene())) throw conflict("The saved Scene is still settling.");
     const scene = (await ports.readScene?.()) ?? null;
     const queued = await existingReturnActivities(state, state.returnCatchup?.capture, now, ports.job);
-    if (!scene && state.foundingPreparation?.status === "ready" && !startingHistoryReady(state))
+    if (!scene && state.foundingPreparation && foundingReadyForPlay(state) && !startingHistoryReady(state))
       await ports.queueStartingHistory?.();
     const commit = async () => {
       if (checkingScene && ports.stillSettled && !(await ports.stillSettled(scene)))
@@ -216,10 +216,7 @@ export function createReturnCatchup(ports: Ports) {
         if (!capture || tracking?.deferredCaptureDamaged) return;
         if (!(await settleScene())) return;
         const scene = (await ports.readScene?.()) ?? null;
-        if (
-          !scene &&
-          (state.foundingPreparation?.status === "ready" || (!state.foundingPreparation && foundingHistoryReady(state)))
-        ) {
+        if (!scene && foundingReadyForPlay(state) && (state.foundingPreparation || foundingHistoryReady(state))) {
           if (!foundingHistoryReady(state)) return;
           const pending = new Set(
             state.villagers

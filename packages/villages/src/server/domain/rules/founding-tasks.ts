@@ -17,6 +17,76 @@ import { foundingHistoryReady, historyReviewed } from "./starting-history.js";
 export function foundingReadyForPlay(state: Pick<VillageState, "foundingPreparation">): boolean {
   return !state.foundingPreparation || state.foundingPreparation.status === "ready";
 }
+function routinesOnly(state: VillageState): boolean {
+  const marker = state.foundingPreparation;
+  if (!marker || marker.status !== "failed" || marker.tasksVersion !== 1) return false;
+  const founders = state.villagers.filter((person) =>
+    state.founderIncarnations
+      ? state.founderIncarnations.includes(person.incarnation)
+      : state.opening?.stage === "complete" &&
+        state.opening.id &&
+        state.opening.gatheringSceneId &&
+        state.opening.residentIds.includes(person.characterId),
+  );
+  return (
+    founders.some((p) => marker.tasks?.[p.characterId]?.routine?.status === "failed") &&
+    founders.every((person) => {
+      const task = marker.tasks?.[person.characterId];
+      return (
+        !!person.agenda &&
+        historyReviewed(state.startingHistory, person) &&
+        (task?.routine?.status === "completed" || task?.routine?.status === "failed") &&
+        task.wish?.status === "completed"
+      );
+    }) &&
+    state.venues.every((venue) =>
+      venueZones(venue).every(({ preparation }) => !preparation || preparation.status === "ready"),
+    )
+  );
+}
+
+/** A failed initial task is a manual retry. Keep the task and its receipts intact.
+ * Work, visits and bookings are composed on top of the existing open intervals. */
+export function retainWorkingAgendas(state: VillageState) {
+  const marker = state.foundingPreparation;
+  if (marker?.status !== "failed" || marker.tasksVersion !== 1) return;
+  if (!routinesOnly(state)) return;
+  const founders = (state.founderIncarnations ??= state.villagers
+    .filter((p) => state.opening?.residentIds.includes(p.characterId))
+    .map((p) => p.incarnation));
+  // Complete required preparation once. Later roster or room changes cannot reopen it.
+  marker.status = "ready";
+  marker.error = "";
+  for (const person of state.villagers) {
+    if (!founders.includes(person.incarnation)) continue;
+    const agenda = person.agenda;
+    if (
+      !agenda?.personalizationPending ||
+      person.agendaGeneration ||
+      agenda.generatedAt ||
+      marker.tasks?.[person.characterId]?.routine?.status !== "failed"
+    )
+      continue;
+    useBasicAgenda(agenda);
+  }
+}
+
+export function useBasicAgenda(agenda: NonNullable<VillageState["villagers"][number]["agenda"]>) {
+  agenda.personalizationPending = false;
+  agenda.personalizationFailure = "Using the basic schedule. Retry personalization in Repair.";
+}
+export function optionalRoutines(state: VillageState) {
+  return state.villagers
+    .filter(
+      (person) =>
+        state.founderIncarnations?.includes(person.incarnation) &&
+        state.foundingPreparation?.tasks?.[person.characterId]?.routine?.status === "failed" &&
+        !!person.agenda &&
+        !person.agenda.generatedAt &&
+        !person.agendaGeneration,
+    )
+    .map((person) => "routine:" + person.characterId);
+}
 
 /** An unprepared new world must not buy optional activity. Legacy saves
  * without a Founding record keep their existing play eligibility. */
@@ -27,36 +97,7 @@ export function foundingActivityReady(state: VillageState) {
   );
 }
 
-export function canEnterFoundedVillage(
-  state: Pick<VillageState, "foundingPreparation" | "opening" | "venues" | "villagers" | "startingHistory">,
-): boolean {
-  const marker = state.foundingPreparation;
-  if (foundingReadyForPlay(state)) return true;
-  const opening = state.opening;
-  if (
-    marker?.status !== "failed" ||
-    marker.tasksVersion !== 1 ||
-    opening?.stage !== "complete" ||
-    !opening.id ||
-    !opening.gatheringSceneId
-  )
-    return false;
-  const founders = state.villagers.filter(({ characterId }) => opening.residentIds.includes(characterId));
-  if (founders.some((founder) => !historyReviewed(state.startingHistory, founder))) return false;
-  // Entry can resume while failed routines wait for explicit retry. Automatic work still uses full readiness.
-  const tasks = founders.map(({ characterId }) => marker.tasks?.[characterId]);
-  return (
-    tasks.some((task) => task?.routine?.status === "failed") &&
-    tasks.every(
-      (task) =>
-        (task?.routine?.status === "completed" || task?.routine?.status === "failed") &&
-        task.wish?.status === "completed",
-    ) &&
-    state.venues.every((venue) =>
-      venueZones(venue).every(({ preparation }) => !preparation || preparation.status === "ready"),
-    )
-  );
-}
+export const canEnterFoundedVillage = foundingReadyForPlay;
 
 export function foundingTaskRevision(state: VillageState, id: string, kind: FoundingTaskKind): string {
   const resident = state.villagers.find((row) => row.characterId === id);
@@ -87,6 +128,8 @@ export function ownsFoundingTask(state: VillageState, id: string, kind: Founding
     task = marker?.tasks?.[id]?.[kind];
   return (
     !!task &&
+    (!state.founderIncarnations ||
+      state.villagers.some((p) => p.characterId === id && state.founderIncarnations!.includes(p.incarnation))) &&
     marker?.tasksVersion === 1 &&
     marker.status !== "ready" &&
     task.status !== "completed" &&

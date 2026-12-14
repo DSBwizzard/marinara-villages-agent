@@ -199,6 +199,8 @@ function fixture(name: string) {
   const service = createFoundingPreparation(ports);
   return {
     service,
+    jobs,
+    finishAgendas,
     ports,
     state: () => state,
     calls,
@@ -213,6 +215,37 @@ function fixture(name: string) {
   };
 }
 async function independentFounding() {
+  {
+    const old = fixture("Older group");
+    old.gate.resolve();
+    await old.service.prepareFoundedVillage();
+    const world = old.state();
+    world.founderIncarnations = world.villagers.map((p) => p.incarnation);
+    for (const person of world.villagers) {
+      person.agenda = unwrittenVillageAgenda();
+      person.agenda.personalizationPending = false;
+      world.foundingPreparation!.tasks![person.characterId].routine!.status = "failed";
+    }
+    old.setFailure(true);
+    old.finishAgendas(["first", "second"]);
+    const saved = old.jobs.get(FOUNDING_AGENDA_SLOT);
+    saved.hasResult = true;
+    const before = structuredClone(saved);
+    const calls = old.calls.length;
+    await assert.rejects(
+      old.service.retryFoundedVillagePreparation({
+        task: "routine",
+        characterId: "first",
+        expectedAttempt: world.foundingPreparation!.tasks!.first.routine!.attempt,
+        actionId: "only-first",
+      }),
+      /saved group Agenda/,
+    );
+    assert.deepEqual(old.jobs.get(FOUNDING_AGENDA_SLOT), before);
+    assert.equal(old.calls.length, calls);
+    assert.equal(old.retries.length, 0);
+    assert.equal(old.state().foundingPreparation?.status, "ready");
+  }
   const a = fixture("A"),
     b = fixture("B");
   a.setFailure(true);

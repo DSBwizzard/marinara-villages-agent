@@ -1,3 +1,4 @@
+import { optionalRoutines } from "../../domain/rules/founding-tasks.js";
 import { findLocation } from "../../domain/rules/places.js";
 import { hasUnreadMail } from "../../domain/rules/mailbox-view.js";
 import { createHash } from "node:crypto";
@@ -235,6 +236,18 @@ export function createVillageSnapshot({
       foundingPreparation: village.foundingPreparation
         ? {
             ...village.foundingPreparation,
+            ...(village.foundingPreparation.status === "ready" && optionalRoutines(village).length
+              ? {
+                  basicAgendas: optionalRoutines(village).map((key) => {
+                    const characterId = key.slice("routine:".length);
+                    return {
+                      characterId,
+                      name: village.villagers.find((p) => p.characterId === characterId)!.cardSnapshot.name,
+                      expectedAttempt: village.foundingPreparation!.tasks![characterId]!.routine!.attempt,
+                    };
+                  }),
+                }
+              : {}),
             canPlay: canEnterFoundedVillage(village) && (!!residenceAccess || foundersReady),
             startingHistoryReady: foundersReady,
             ...(!foundersReady && village.startingHistory.conflicts.length ? { historyConflict: true as const } : {}),

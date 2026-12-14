@@ -1,3 +1,4 @@
+import { foundingReadyForPlay, useBasicAgenda } from "../../domain/rules/founding-tasks.js";
 import { playSources, relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { readPlayerIdentity } from "../../domain/rules/player-identity.js";
 import { venueResidentIds } from "../../domain/rules/venue-model.js";
@@ -214,6 +215,8 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
           if (
             state.seed !== village.seed ||
             !marker ||
+            (state.founderIncarnations && !state.founderIncarnations.includes(villager.incarnation)) ||
+            !state.villagers.some((p) => p.characterId === characterId && p.incarnation === villager.incarnation) ||
             marker.tasksVersion !== 1 ||
             marker.status !== "pending" ||
             context.sourceRevision !== foundingTaskRevision(state, characterId, "routine")
@@ -234,7 +237,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
         },
         { memories: true },
       );
-    const start = agendaCalendar(village, founding && village.setupAt ? new Date(village.setupAt) : villageNow());
+    const start = agendaCalendar(village, villageNow());
     const weekPlan = weeklyAgenda.captureStartingWeek(
       village,
       start,
@@ -267,6 +270,27 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
   }
 
   const agendaBackgroundHandler: Handler = {
+    async afterFailure(input) {
+      if (!input?.characterId || input.foundingContract || input.weekActionId) return;
+      const job = await backgroundJobSnapshot("agenda", input.characterId);
+      if (
+        !job ||
+        !["failed", "interrupted"].includes(job.status) ||
+        job.revision !== input.revision ||
+        job.seed !== input.seed
+      )
+        return;
+      await mutateVillageState((state) => {
+        const resident = state.villagers.find((p) => p.characterId === input.characterId);
+        if (
+          !resident?.agenda?.personalizationPending ||
+          state.seed !== input.seed ||
+          agendaRevision(state, input.characterId) !== input.revision
+        )
+          return false;
+        useBasicAgenda(resident.agenda);
+      });
+    },
     canReuseSavedReply(previous, next) {
       if (
         previous?.foundingContract !== 1 ||
@@ -389,7 +413,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     const valid = (live: VillageState) =>
       live.seed === seed && members.every(({ id, revision }) => ownsFoundingTask(live, id, "routine", revision));
     if (!valid(state)) throw new Error("Resident context changed. Retry the Agendas.");
-    const start = agendaCalendar(state, state.setupAt ? new Date(state.setupAt) : villageNow());
+    const start = agendaCalendar(state, villageNow());
     const weekPlan = weeklyAgenda.captureFoundingBatch(
       state,
       start,
@@ -446,8 +470,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     const revision = backgroundRevision([REBUILD_SUBJECT, actionId]);
     const prior = await backgroundJobSnapshot("weekly-agenda", REBUILD_SUBJECT);
     if (prior?.seed === initial.seed && prior.revision === revision) return;
-    if (initial.foundingPreparation && initial.foundingPreparation.status !== "ready")
-      throw conflict("Complete Founding before rebuilding Agendas.");
+    if (!foundingReadyForPlay(initial)) throw conflict("Complete Founding before rebuilding Agendas.");
     const start = agendaCalendar(initial, villageNow());
     const first = agendaDateKey(start);
     if (calendarReplay(initial, start)) throw conflict("Wait for Village time to catch up before rebuilding Agendas.");
@@ -537,7 +560,7 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
         const now = agendaCalendar(state, villageNow());
         const today = agendaDateKey(now);
         return (
-          !(state.foundingPreparation && state.foundingPreparation.status !== "ready") &&
+          foundingReadyForPlay(state) &&
           !calendarReplay(state, now) &&
           today >= weekPlan.start &&
           today <= weekPlan.end &&
