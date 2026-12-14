@@ -11,7 +11,6 @@ import { accessibleVenueRoute } from "./venue-path.js";
 import { zoneActivityFits } from "./venue-presence.js";
 import { canOccupyZone, resolveVenueZone, venueZones, zoneClosed } from "./venue-zones.js";
 import { hashString } from "./village-clock.js";
-import { conflict } from "./errors.js";
 import { asRecord } from "./coerce.js";
 
 export { AGENDA_WEEK_DAYS, agendaReadyOn };
@@ -49,10 +48,6 @@ export function agendaCoverage(state: VillageState, now: Date) {
 export function todayAgendasPending(state: VillageState, now: Date): boolean {
   const { residents, ready } = agendaCoverage(state, now);
   return ready.length !== residents.length;
-}
-
-export function assertTodayAgendas(state: VillageState, now: Date) {
-  if (todayAgendasPending(state, now)) throw conflict("Wait for today’s Agendas to finish preparing.");
 }
 
 export function shiftAgendaDate(date: Date, days: number): Date {

@@ -305,7 +305,8 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
       const evidence = (input: typeof previous) => [
         input.seed,
         input.characterId,
-        input.weekPlan,
+        // A format upgrade does not change the facts used to generate a saved week.
+        { ...input.weekPlan, dailyPlan: undefined },
         input.context?.identityDescriptionRevision,
         input.context?.continuity?.protectionFingerprint,
         input.context?.circumstances,

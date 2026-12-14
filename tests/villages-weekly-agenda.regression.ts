@@ -65,7 +65,7 @@ import {
   agendaCalendar,
   agendaCoverage,
   applyWeeklyAgenda,
-  assertTodayAgendas,
+  todayAgendasPending,
   weeklyChoiceBlock,
 } from "../packages/villages/src/server/domain/rules/weekly-agenda.js";
 
@@ -173,12 +173,12 @@ await runCase("weekly-agenda/coverage", () => {
   const before = new Date("2026-11-11T07:59:59Z");
   const after = new Date("2026-11-11T08:00:00Z");
   assert.equal(agendaCoverage(world, before).ready.length, 1);
-  assert.doesNotThrow(() => assertTodayAgendas(world, before));
-  assert.throws(() => assertTodayAgendas(world, after), /today’s Agendas/);
+  assert.equal(todayAgendasPending(world, before), false);
+  assert.equal(todayAgendasPending(world, after), true);
   resident.agenda.weeklyFrom = "2026-11-11";
   resident.agenda.weeklyThrough = "2026-11-17";
   const restored = coerceVillageState(world);
-  assert.doesNotThrow(() => assertTodayAgendas(restored, after));
+  assert.equal(todayAgendasPending(restored, after), false);
 });
 
 await runCase("weekly-agenda/founding-replies", () => {
@@ -404,21 +404,24 @@ await runCase("weekly-agenda/return-refresh", async () => {
       },
     });
     const requests: string[] = [];
-    host.model.chatComplete = async (messages: { content: string }[]) => {
+    host.model.chatComplete = async (messages: { content: string }[], options?: any) => {
+      assert.equal(options.reasoningEffort, "none");
+      assert.equal(options.maxTokens, 8192);
       const { residents } = JSON.parse(messages.at(-1)!.content);
       assert.equal(residents.length, 1);
       const resident = residents[0];
-      assert.equal(JSON.parse(resident.characterCard).name, resident.name);
+      assert.equal(resident.characterCard.name, resident.name);
       requests.push(resident.name);
       if (resident.name === "Mara" && requests.filter((name) => name === "Mara").length === 1)
         return { content: "", finishReason: "stop" };
       return {
         content: JSON.stringify({
-          plans: Object.fromEntries(
-            resident.days.map(([id, date, count]: [string, string, number]) => [
-              id,
-              { activities: Array.from({ length: count }, (_, slot) => `Prepare tray ${date} ${slot}`) },
-            ]),
+          plans: resident.days.map(([date, count]: [string, number]) =>
+            Array.from(
+              { length: count },
+              (_, slot) =>
+                ["Check the shutters", "Breakfast", "Water the garden"][slot] ?? `Prepare tray ${date} ${slot}`,
+            ),
           ),
         }),
         finishReason: "stop",
@@ -540,6 +543,12 @@ await runCase("weekly-agenda/return-refresh", async () => {
       for (const resident of state.villagers) {
         assert.equal(resident.agenda?.weeklyFrom, "2026-11-10");
         assert.equal(resident.agenda?.weeklyThrough, "2026-11-16");
+        for (const date of ["2026-11-11", "2026-11-12", "2026-11-16"]) {
+          assert.ok(
+            resident.agenda?.plannedDays?.[date]?.some((block) => block.activity === "Breakfast"),
+            "Daily habits survive renewal",
+          );
+        }
       }
     } finally {
       await host.stop();

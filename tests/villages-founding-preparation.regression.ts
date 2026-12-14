@@ -849,13 +849,17 @@ async function main() {
         recovery !== "new-wish",
       );
       const saved = validateBackgroundResponse(rows.get(checkpoint.data.steps[0].responseRef.id)).response;
-      assert.equal(checkpoint.data.steps[0].key, "first-week-agenda-v2");
+      assert.equal(checkpoint.data.steps[0].key, "agenda-days-v1");
       if (valid) {
         assert.equal(holdRoutinePublication, false);
         assert.equal(checkpoint.data.hasResult, true);
         assert.ok(JSON.parse(saved.content!).plans);
       } else assert.equal(checkpoint.data.hasResult, false);
-      if (recovery === "new-wish") checkpoint.data.status = "interrupted";
+      if (recovery === "new-wish") {
+        checkpoint.data.status = "interrupted";
+        // The previous release did not store a plan format. Reuse its paid result across a Wish revision.
+        delete checkpoint.data.input.weekPlan.dailyPlan;
+      }
       mode = "valid";
       calls.length = 0;
       if (recovery === "edited-card")

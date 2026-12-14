@@ -194,17 +194,17 @@ const release = configureVillagesRuntime({
           calls++;
           lastOptions = options;
           const { residents } = JSON.parse(String(messages.at(-1).content)) as {
-            residents: { name: string; characterCard: string; recent?: string[]; days: [string, string, number][] }[];
+            residents: { name: string; characterCard: object; recent?: string[]; days: [string, number][] }[];
           };
           assert.equal(residents.length, 1, "Regeneration supplies only the selected villager.");
           for (const detail of [/An autonomous gardener/, /Patient/, /Grows herbs/])
-            assert.match(residents[0]!.characterCard, detail);
+            assert.match(JSON.stringify(residents[0]!.characterCard), detail);
           assert.equal(residents[0]!.recent, undefined, "Saved plans stay out of the regeneration request.");
           const plans = Object.fromEntries(
-            residents[0]!.days.map(([id, date, count]) => {
+            residents[0]!.days.map(([date, count]) => {
               const prefix = fail ? "Another" : "A dated";
               const activities = Array.from({ length: count }, (_, index) => `${prefix} pursuit ${date} ${index}`);
-              return [id, fail ? activities.fill(activities[0]!) : activities];
+              return [date, fail ? activities.fill(activities[0]!) : activities];
             }),
           );
           return {
