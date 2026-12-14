@@ -6,7 +6,6 @@ import type { NarrationSourceContext } from "./narration-sources.js";
 import { narrationPositions, narrationWitnesses, narrationCommunication } from "./narration-sources.js";
 import { assertNarrationDecision } from "./narration-access.js";
 import { memoryHash, memoryRequire } from "./memory-integrity.js";
-import { completeOpeningGathering } from "./opening-gathering.js";
 
 export function assertNarrationPlayerIntent(context: NarrationSourceContext, sources: ContinuityEvidence[]) {
   memoryRequire(
@@ -52,7 +51,6 @@ export function applyNarrationScene(
   } else {
     memoryRequire(segment === context.lines.length - 1, "Scene closure must follow all accepted local actions");
     closed = true;
-    completeOpeningGathering(state, readset.source.scene);
   }
   const observedBy = narrationWitnesses(sources, ["sight"]);
   const receipt: AcceptedEpisode["commandReceipts"][number] = {

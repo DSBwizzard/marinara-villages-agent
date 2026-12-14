@@ -16,7 +16,7 @@ import {
 } from "../../domain/rules/return-catchup-state.js";
 import { conflict } from "../../domain/rules/errors.js";
 import { backgroundRevision, backgroundSlotId } from "../../domain/rules/background-revision.js";
-import { foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
+import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
 import { foundingHistoryReady, historyReviewed, startingHistoryReady } from "../../domain/rules/starting-history.js";
 
 type Ports = {
@@ -136,7 +136,7 @@ export function createReturnCatchup(ports: Ports) {
             tracking.deferredReturnAt = now.toISOString();
             settleMissedInvitedVisit(state, tracking.deferredCapture.at, now);
           }
-        } else if (foundingReadyForPlay(state) && state.opening?.stage !== "gathering") {
+        } else if (foundingActivityReady(state)) {
           discoverReturnBatch(state, now, id, queued);
           if (tracking?.batch?.id === id && tracking.capture) {
             if (tracking.batch.status === "completed") settleLocalReturn(state, tracking.capture, now, scene);

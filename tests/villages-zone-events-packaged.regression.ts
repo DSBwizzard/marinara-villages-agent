@@ -15,15 +15,11 @@ import {
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { continuityViews } from "../packages/villages/src/server/domain/rules/continuity.js";
 import { initializeRoomContinuity } from "../packages/villages/src/server/domain/rules/native-continuity.js";
-import { initialOpening } from "../packages/villages/src/server/domain/rules/opening-gathering.js";
+import { initialOpening } from "./helpers/venues.fixture.js";
 import { captureSceneContinuity } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
 import { captureSceneLayout } from "../packages/villages/src/server/domain/rules/scene-layout.js";
 import { applyAccessCommand } from "../packages/villages/src/server/domain/rules/venue-access.js";
 import { defaultVenueSpace } from "../packages/villages/src/server/domain/rules/venue-model.js";
-import {
-  SCENE_TERMINAL_PREFIX,
-  terminalForScene,
-} from "../packages/villages/src/server/features/scenes/scene-terminal.js";
 import { venueFixture } from "./helpers/venues.fixture.js";
 import { agendaFixture } from "./helpers/agenda.fixture.js";
 import { sceneChatDraft, sceneFixtureText, fixtureCrossing } from "./helpers/tagged-scene.fixture.js";
@@ -214,7 +210,6 @@ const episodeOf = (id: string) =>
   storedVillage(records).episodes.records.find((episode) => episode.submissionId === id);
 type Fault = { id: string; owner: "outbox" | "world"; time: "before" | "after" };
 let fault: Fault | undefined;
-let failGatheringCompletion = false;
 const clone = structuredClone;
 const documents = {
   getById: async (_package: string, id: string) => clone(records.get(id) ?? null),
@@ -230,10 +225,6 @@ const documents = {
     const prior = records.get(input.id);
     if (!prior || prior.revision !== input.expectedRevision) return null;
     const row = { ...prior, data: clone(input.data), revision: prior.revision + 1 };
-    if (failGatheringCompletion && input.id === villageRecordId && row.data.opening?.stage === "complete") {
-      failGatheringCompletion = false;
-      throw Error("Injected failure before gathering completion");
-    }
     let injected: Fault | undefined;
     if (fault) {
       const outbox =
@@ -477,7 +468,7 @@ try {
     assert.doesNotMatch(JSON.stringify(response), /"readset"|"grounding"|"checkpoints"|"attempts"/);
   }
   await request("/rooms/turn", submit("mixed", original + " changed"), 409);
-  const gathering = clone(records);
+  const gathering = clone(baseline);
   const openingRecord = initialOpening(["aqua", "feddy"], placeId, "founding");
   openingRecord.gatheringSceneId = sceneId;
   gathering.get(villageRecordId).data.opening = openingRecord;
@@ -1101,126 +1092,48 @@ try {
 
   const beforeGathering = completions;
   const activeRecordId = "villages-active-venue";
-  for (const state of ["active", "closed-with-pointer", "closed-without-pointer"] as const) {
-    const interrupted = clone(gathering);
-    const interruptedScene = interrupted.get(sceneRecordId).data;
-    if (state !== "active") Object.assign(interruptedScene, { status: "closed", endedAt: at, endReason: "player" });
-    if (state !== "closed-with-pointer") interrupted.delete(activeRecordId);
-    await restart(interrupted);
-    if (state === "closed-with-pointer") {
-      assert.equal((await request("/rooms/active")).session, null);
-    } else {
-      const recovered = (await request("/rooms", { venueId: placeId, zoneId: "terrace" })).session;
-      assert.equal(recovered.id, sceneId);
-      assert.equal(recovered.status, state === "active" ? "active" : "closed");
-    }
-    assert.equal((await request("/rooms/active")).session?.id, state === "active" ? sceneId : undefined);
-    assert.equal(storedVillage(records).opening?.stage, state === "active" ? "gathering" : "complete");
-    assert.equal(savedScene().lines.find((line) => line.kind === "input")?.content, original);
-    assert.equal(completions, beforeGathering, "Gathering recovery cannot dispatch new narration");
-  }
-
-  const wrongGathering = clone(gathering);
-  wrongGathering.get(sceneRecordId).data.openingGatheringId = "different-founding";
-  wrongGathering.delete(activeRecordId);
-  await restart(wrongGathering);
-  await request("/rooms", { venueId: placeId, zoneId: "terrace" }, 409);
-  assert.equal((await request("/rooms/active")).session, null);
-  assert.equal(storedVillage(records).opening?.stage, "gathering");
-  assert.equal(completions, beforeGathering);
-
-  await restart(gathering);
-  failGatheringCompletion = true;
-  await request("/rooms/end", { sessionId: sceneId, expectedSceneRevision: savedScene().sceneRevision }, 500);
-  assert.equal(failGatheringCompletion, false);
-  assert.equal(savedScene().status, "closed");
-  assert.equal(savedScene().operation?.status, "interrupted");
-  assert.equal(storedVillage(records).opening?.stage, "gathering");
-  const failedClose = clone(records);
-  await request("/rooms/end", {
-    sessionId: sceneId,
-    expectedSceneRevision: savedScene().sceneRevision,
-    retryOfAttemptId: savedScene().operation?.attemptId,
-  });
-  assert.equal(storedVillage(records).opening?.stage, "complete");
-  assert.equal(savedScene().operation?.status, "complete");
-  assert.equal((await request("/rooms/active")).session, null);
-  await restart(failedClose);
-  assert.equal(storedVillage(records).opening?.stage, "complete", "Startup settles the marker from the saved close");
-  assert.equal(savedScene().operation?.status, "complete");
-  assert.equal(completions, beforeGathering);
-
-  const retiredGathering = clone(gathering);
-  retiredGathering.delete(activeRecordId);
-  retiredGathering.delete(sceneRecordId);
-  const terminalId = SCENE_TERMINAL_PREFIX + sceneId;
-  const terminal = terminalForScene(savedScene(), records.get(sceneRecordId).revision);
-  retiredGathering.set(terminalId, { id: terminalId, kind: "scene-terminal", packageId: "villages", data: terminal });
-  await restart(retiredGathering);
-  await request("/rooms", { venueId: placeId, zoneId: "terrace" }, 409);
-  assert(!records.has(sceneRecordId), "A terminal receipt rules out reusing a retired Scene identity");
-  assert.equal(completions, beforeGathering);
-
-  const freshGathering = clone(baseline);
-  freshGathering.delete(activeRecordId);
-  freshGathering.delete(sceneRecordId);
-  const gatheringVillage = freshGathering.get(villageRecordId).data;
-  gatheringVillage.opening = initialOpening(["aqua", "feddy"], placeId, "fresh-founding");
-  for (const person of gatheringVillage.villagers) {
-    if (person.characterId === "distant") continue;
-    for (const block of person.agenda.activeDay.blocks)
-      block.zoneId = person.characterId === "neighbor" ? "terrace" : "kitchen";
-  }
-  await restart(freshGathering);
-  await request("/rooms", { venueId: placeId, zoneId: "bedroom" }, 409);
-  assert.equal(
-    storedVillage(records).opening?.gatheringSceneId,
-    "",
-    "An explicit private target cannot start a gathering",
-  );
-  const founded = (await request("/rooms", { venueId: placeId })).session;
-  assert.equal(founded.zoneId, "terrace", "Opening entry chooses a qualifying public Zone");
-  assert.equal(founded.status, "opening");
-  assert.equal(storedVillage(records).opening?.gatheringSceneId, founded.id);
-  assert.deepEqual(
-    founded.activeIds,
-    ["aqua", "feddy"],
-    "The gathering admits its founders regardless of their routine",
-  );
-  const overwrittenGathering = clone(records);
-  const oldOpening = overwrittenGathering.get("villages-venue-visit-" + founded.id).data;
-  oldOpening.sceneAttendance.occupants = people
-    .filter(({ characterId }) => characterId !== "distant")
-    .map((person) => ({ ...person, zoneId: person.characterId === "neighbor" ? "terrace" : "kitchen" }));
-  oldOpening.activeIds = ["neighbor"];
-  await restart(overwrittenGathering);
-  const beforeGreeting = (await request("/rooms/active")).session;
-  assert.equal(beforeGreeting?.id, founded.id);
-  assert.deepEqual(beforeGreeting.activeIds, founded.activeIds);
-  assert.equal(completions, beforeGathering);
-  provide({ segments: [{ kind: "dialogue", speakerId: "aqua", text: "Will you help set out the plates?" }] });
-  const greeted = (await request("/rooms/greet", { sessionId: founded.id })).session;
-  assert.equal(greeted.status, "active");
-  assert.equal(greeted.lines.find((line) => line.speakerId === "aqua")?.content, "Will you help set out the plates?");
-  assert.equal(completions, beforeGathering + 1);
+  const waiting = clone(gathering);
+  const waitingScene = waiting.get(sceneRecordId).data;
+  waitingScene.status = "opening";
+  waitingScene.activeIds = ["neighbor"];
+  waitingScene.sceneAttendance.occupants = [
+    { characterId: "neighbor", zoneId: "terrace", name: "Neighbor", doing: "Gathering" },
+  ];
+  const free = waiting.get(villageRecordId).data.villagers.find((v: any) => v.characterId === "neighbor").agenda;
+  free.personalizationPending = true;
+  free.calendarVersion = 1;
+  free.activeDay.blocks = [
+    {
+      startMinute: 0,
+      endMinute: 1440,
+      purpose: "unplanned",
+      flexible: true,
+      venueId: "",
+      zoneId: "",
+      activity: "Free time",
+    },
+  ];
+  await restart(waiting);
   const resumed = (await request("/rooms/active")).session;
-  assert.deepEqual(resumed.activeIds, founded.activeIds, "The admitted cast is still present for the player's reply");
-  const replyAtGathering = "Aqua waves toward the window. “Two by the window, please.”";
-  answer = { content: replyAtGathering, finishReason: "stop" };
-  const answered = (
-    await request("/rooms/turn", {
-      sessionId: founded.id,
-      expectedSceneRevision: resumed.sceneRevision,
-      submissionId: "first-gathering-response",
-      mode: "chat",
-      targetId: "aqua",
-      ...sceneChatDraft('"Where do you want the plates?"'),
-    })
-  ).session;
-  assert.equal(answered.lines.at(-1)?.content, replyAtGathering);
-  assert.equal(completions, beforeGathering + 2);
-  assert.deepEqual((await request("/rooms/active")).session.activeIds, ["neighbor"], "Routine attendance resumes");
-
+  assert.equal(resumed.status, "active");
+  assert.equal(resumed.id, sceneId);
+  assert.deepEqual(resumed.activeIds.toSorted(), ["aqua", "feddy"]);
+  assert.equal(resumed.lines.length, 0, "No invented departures from a retired opening");
+  assert.equal((await request("/rooms/greet", { sessionId: sceneId })).session.status, "active");
+  assert.equal(completions, beforeGathering, "An unstarted legacy opening buys no greeting");
+  const fresh = clone(gathering);
+  fresh.delete(activeRecordId);
+  fresh.delete(sceneRecordId);
+  fresh.get(villageRecordId).data.spontaneousEvents = false;
+  fresh.get(villageRecordId).data.opening = initialOpening(["aqua", "feddy"], placeId, "fresh-founding");
+  await restart(fresh);
+  await request("/rooms", { venueId: placeId, zoneId: "bedroom" }, 409);
+  const selected = (await request("/rooms", { venueId: placeId, zoneId: "kitchen" })).session;
+  assert.equal(selected.status, "active");
+  assert.equal(selected.zoneId, "kitchen");
+  assert.deepEqual(selected.activeIds, ["neighbor"]);
+  assert.equal(completions, beforeGathering, "The player picks an ordinary first visit");
+  assert.equal((await request("")).opening, undefined);
   const pendingEntry = clone(baseline);
   const authority = storedVillage(pendingEntry);
   const home = authority.venues[0];
@@ -1287,7 +1200,7 @@ try {
   assert.deepEqual(closedDenied.session.participants, []);
   assert.doesNotMatch(JSON.stringify(closedDenied), /Distant Resident|UNSEEN BEDROOM FURNITURE/);
   assert(storedVillage(records).venues[0].access!.permissions.every((grant) => grant.sceneId === null));
-  assert.equal(completions, beforeGathering + 2);
+  assert.equal(completions, beforeGathering);
 
   // Restore only the synthetic documents between independent failure scenarios.
   for (const owner of ["outbox", "world"] as const) {

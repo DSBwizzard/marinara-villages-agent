@@ -328,7 +328,7 @@ export async function collectRetainedStorage(gate: RepairGate, removeSpriteFile?
         slotId: backgroundSlotId(job),
         jobId: job.id,
       });
-    async function sourceOwners(row: RepairDocument, view: Scope) {
+    async function sourceOwners(row: RepairDocument, view: Scope, liveWorld = false) {
       for (const id of retainedSpriteFiles(row.kind, row.data)) marked.add(id);
       if (["background-work", "background-history"].includes(row.kind)) {
         validateBackgroundJobRecord(row);
@@ -352,10 +352,10 @@ export async function collectRetainedStorage(gate: RepairGate, removeSpriteFile?
               const id = backgroundCompletionId(proof);
               if (completions.has(id)) marked.add(id);
             }
-        if (row.data.opening?.stage === "gathering" && row.data.opening.gatheringSceneId !== undefined) {
+        if (!liveWorld && row.data.opening?.stage === "gathering" && row.data.opening.gatheringSceneId !== undefined) {
           const id = row.data.opening.gatheringSceneId;
           memoryRequire(typeof id === "string", "invalid prospective gathering Scene owner");
-          // Founding can publish this fixed ID first; restoration trims both identities.
+          // Only a historical Repair source can still reserve this ID. A live Scene owns its own receipts.
           if (id.trim()) sceneOwners.add(sceneKey(id.trim(), row.data.seed.trim()));
         }
         const head = readMemoryHead(row.data.memoryHead);
@@ -505,7 +505,7 @@ export async function collectRetainedStorage(gate: RepairGate, removeSpriteFile?
       retiredBackground: Row[] = [];
     if (root) {
       memoryRequire(root.packageId === PACKAGE && root.kind === "village", "invalid current Village identity");
-      await sourceOwners(root, physical);
+      await sourceOwners(root, physical, true);
       for (const proof of worldBackgroundCompletions(root.data)) acknowledged.add(backgroundCompletionId(proof));
     }
     for (const row of await listed("repair-checkpoint")) {

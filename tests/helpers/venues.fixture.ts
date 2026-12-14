@@ -1,3 +1,10 @@
+export function initialOpening(
+  residentIds: string[],
+  openingVenueId: string,
+  id: string,
+): import("../../packages/villages/src/server/domain/rules/opening-gathering.js").OpeningRecord {
+  return { id, version: 3, stage: "gathering", openingVenueId, gatheringSceneId: "", residentIds: [...residentIds] };
+}
 import { defaultVillageState } from "../../packages/villages/src/server/domain/decoding/village-codec.js";
 import type { VillageVenue, VillageVenueZone } from "../../packages/villages/src/server/domain/models/world.js";
 import { readPlacePosition } from "../../packages/villages/src/server/domain/rules/venue-authoring.js";

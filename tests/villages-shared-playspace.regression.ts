@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { defaultVillageState } from "../packages/villages/src/server/domain/decoding/village-codec.js";
-import { openingPlayspace } from "../packages/villages/src/server/domain/rules/opening-playspace.js";
 import { createVillageRepository } from "../packages/villages/src/server/adapters/storage/village-repository.js";
 import { createVillageStateService } from "../packages/villages/src/server/features/world/village-state-service.js";
 import { admitNarrative, ensureNarrative } from "../packages/villages/src/server/domain/rules/narrative-development.js";
@@ -20,53 +19,12 @@ function world() {
   return state;
 }
 const common = (state: VillageState, index = 0) => state.venues[index].zones.find((zone) => zone.kind === "public")!;
-const ids = ["a", "b", "c"];
 {
   const state = world();
   state.venues = state.venues.slice(0, 1);
-  assert.deepEqual(
-    openingPlayspace(state, ids, at)[0].zoneIds,
-    ["community", "exterior"],
-    "One Venue is sufficient and indoor rooms come first",
-  );
   const room = common(state);
   room.access.mode = "permission-required";
-  assert.deepEqual(
-    openingPlayspace(state, ids, at)[0].zoneIds,
-    ["exterior"],
-    "An inaccessible room never admits the opening group",
-  );
-  room.access.memberIds = ["player", ...ids];
-  assert.ok(
-    openingPlayspace(state, ids, at)[0].zoneIds.includes(room.id),
-    "A shared private room can host all its admitted founders",
-  );
-  room.access.memberIds.pop();
-  assert.ok(!openingPlayspace(state, ids, at)[0].zoneIds.includes(room.id));
-  room.access.mode = "public";
-  room.access.visitorHours = [{ days: ["Thursday"], start: "09:00", end: "17:00" }];
-  state.timeZone = "America/Los_Angeles";
-  assert.ok(!openingPlayspace(state, ids, at)[0].zoneIds.includes(room.id), "Opening hours use Village local time");
-  assert.ok(openingPlayspace(state, ids, new Date("2026-11-19T18:00:00Z"))[0].zoneIds.includes(room.id));
-  assert.ok(
-    !openingPlayspace(state, ids, new Date("2026-11-20T02:00:00Z"))[0].zoneIds.includes(room.id),
-    "A delayed gathering cannot enter after closing",
-  );
-  room.access.visitorHours = "always";
-  room.access.mode = "permission-required";
-  state.venues[0].zones.push({
-    ...structuredClone(room),
-    id: "inner",
-    access: { ...room.access, mode: "public" },
-    connectedTo: [room.id],
-  });
-  room.connectedTo = ["exterior", "inner"];
-  assert.ok(
-    !openingPlayspace(state, ids, at)[0].zoneIds.includes("inner"),
-    "A public destination cannot bypass a restricted passage",
-  );
   assert.equal(MAX_ZONE_VILLAGERS, 4);
-  assert.deepEqual(openingPlayspace(state, ["a", "b", "c", "d", "e"], at), []);
   ensureNarrative(state, at.toISOString());
   const grant = admitNarrative(state, at.toISOString(), "damage", "world", { venueId: "square", zoneId: room.id })!;
   assert.equal(

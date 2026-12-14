@@ -1,3 +1,4 @@
+import { foundingActivityReady } from "../../domain/rules/founding-tasks.js";
 import { fitOptionalRecall, RecallCapacityError } from "../../domain/rules/recall-capacity.js";
 import { relationshipPlayView } from "../../domain/rules/authored-relationships.js";
 import { ZonedDate } from "../../../shared/helpers/zoned-date.js";
@@ -285,8 +286,7 @@ export function createResidentPlanning(ports: ResidentPlanningPorts) {
     const state = await ports.readVillageState({ memories: true }),
       dateKey = activityDate(state, now),
       allowance = planningAllowance(state.backgroundPace, state.seed, dateKey);
-    if (state.opening?.stage === "gathering" || !allowance || !eventAttemptAvailable(state, dateKey, now.getTime()))
-      return;
+    if (!foundingActivityReady(state) || !allowance || !eventAttemptAvailable(state, dateKey, now.getTime())) return;
     const moment = deriveVillageMoment({
         foundedAt: state.foundedAt,
         environment: state.narrative,

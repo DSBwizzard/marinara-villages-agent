@@ -8,7 +8,6 @@ import { canEnterFoundedVillage, foundingCompletedIds } from "../../domain/rules
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { foundingHistoryReady, historyReviewed } from "../../domain/rules/starting-history.js";
 import { todayAgendasPending } from "../../domain/rules/weekly-agenda.js";
-import { openingView } from "../../domain/rules/opening-gathering.js";
 import { PROFESSOR_MARI_ID } from "../../domain/rules/visitor-introduction.js";
 import { sceneContinuityView } from "../../domain/rules/scene-continuity.js";
 import { sceneLayoutVenue } from "../../domain/rules/scene-layout.js";
@@ -250,7 +249,6 @@ export function createVillageSnapshot({
           }
         : null,
       village: villageMomentView(village, now, exactSnapshotTransition(village, now)),
-      opening: openingView(village),
 
       villagers,
       ...(visitors?.length ? { visitors } : {}),

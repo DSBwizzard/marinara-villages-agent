@@ -19,8 +19,6 @@ import {
 import { sceneAccessState, sceneLayoutVenue } from "./scene-layout.js";
 import { MAX_ZONE_VILLAGERS } from "./venue-model.js";
 import { conflict } from "./errors.js";
-import { openingPlayspace } from "./opening-playspace.js";
-import { gatheringCast, matchesOpeningGathering } from "./opening-gathering.js";
 import { venueResidentIds } from "./venue-model.js";
 import { chooseAgendaZone, resolveVenueZone, zoneClosed } from "./venue-zones.js";
 import { deriveVillageMoment } from "./village-clock.js";
@@ -166,20 +164,6 @@ export function sceneZoneOccupants(session: VenueScene, venue: VillageVenue, zon
 }
 
 export function projectLiveAttendance(village: VillageState, scene: VenueScene, venue: VillageVenue, now: Date) {
-  const foundingRoster =
-    matchesOpeningGathering(village, scene) &&
-    !scene.submissions.some((turn) => turn.id !== "greeting" && turn.acceptance.status === "applied")
-      ? village.opening!.residentIds
-      : [];
-  const gatheringIds = foundingRoster.filter((id) => {
-    const resident = village.villagers.find((person) => person.characterId === id);
-    const admitted = scene.continuity?.facts.villagers.find((person) => person.characterId === id);
-    return (
-      resident &&
-      Date.parse(resident.addedAt || scene.startedAt) <= Date.parse(scene.startedAt) &&
-      (!admitted || admitted.incarnation === resident.incarnation)
-    );
-  });
   const sameRoutine = (id: string) => {
     const arrival = scene.arrival?.outing?.party[id];
     if (arrival) {
@@ -187,10 +171,7 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
       const trip = resident && activeOuting(village, resident, now);
       if (!trip || trip.row.from !== arrival.from || trip.venue.id !== scene.placeId) return false;
     }
-    return (
-      (!foundingRoster.includes(id) || gatheringIds.includes(id)) &&
-      (!!findNpc(village, id) || sameSceneRoutine(village, scene, id, now))
-    );
+    return !!findNpc(village, id) || sameSceneRoutine(village, scene, id, now);
   };
   const continuing = (scene.accompanying ?? []).filter((row) => sameRoutine(row.characterId));
   const positions = new Map(
@@ -214,10 +195,10 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
     }),
   );
   const attendance = captureSceneAttendance(village, venue.id, now, positions);
-  // Capacity can displace a companion. NPCs and founders retain the original admission below.
+  // Capacity can displace a companion. NPCs retain the original admission below.
   const accompanying = continuing.filter(({ characterId, zoneId }) => {
     if (!positions.has(characterId) || scene.departedIds?.includes(characterId)) return false;
-    if (findNpc(village, characterId) || gatheringIds.includes(characterId))
+    if (findNpc(village, characterId))
       return scene.sceneAttendance?.occupants.some((row) => row.characterId === characterId);
     return attendance.occupants.some((row) => row.characterId === characterId && row.zoneId === zoneId);
   });
@@ -232,7 +213,7 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
     before.getTimezoneOffset() === after.getTimezoneOffset() &&
     (agendaDateKey(before) === today || agendaDateKey(nextDay) === today);
   const candidates: SceneAttendance["occupants"] = [];
-  for (const old of recent && !foundingRoster.length ? (scene.sceneAttendance?.occupants ?? []) : []) {
+  for (const old of recent ? (scene.sceneAttendance?.occupants ?? []) : []) {
     const resident = village.villagers.find((person) => person.characterId === old.characterId);
     const agenda = resident?.agenda;
     if (
@@ -294,33 +275,11 @@ export function projectLiveAttendance(village: VillageState, scene: VenueScene, 
       admitted = true;
     }
   }
-  const zoneId = scene.zoneId;
-  if (
-    scene.status === "opening" &&
-    zoneId &&
-    !scene.submissions.length &&
-    gatheringIds.length &&
-    openingPlayspace(village, gatheringIds, now).some((row) => row.venueId === venue.id && row.zoneIds.includes(zoneId))
-  ) {
-    // An unstarted gathering admits its own cast, including saves whose routine refresh already displaced it.
-    attendance.occupants = gatheringCast(village, zoneId).filter(
-      (person) => gatheringIds.includes(person.characterId) && !scene.departedIds?.includes(person.characterId),
-    );
-  } else {
-    // Keep the admitted positions until the first reply or an actual Agenda transition.
-    if (foundingRoster.length)
-      attendance.occupants = attendance.occupants.filter(
-        (person) => gatheringIds.includes(person.characterId) && !sameRoutine(person.characterId),
-      );
-    attendance.occupants.push(
-      ...(scene.sceneAttendance?.occupants ?? []).filter(
-        (person) =>
-          !scene.departedIds?.includes(person.characterId) &&
-          (!!findNpc(village, person.characterId) ||
-            (gatheringIds.includes(person.characterId) && sameRoutine(person.characterId))),
-      ),
-    );
-  }
+  attendance.occupants.push(
+    ...(scene.sceneAttendance?.occupants ?? []).filter(
+      (person) => !scene.departedIds?.includes(person.characterId) && !!findNpc(village, person.characterId),
+    ),
+  );
   const departedIds = (scene.departedIds ?? []).filter(sameRoutine);
   const projected = { sceneAttendance: attendance, accompanying, departedIds };
   const doorwayContacts = (scene.doorwayContacts ?? []).filter((contact) => {

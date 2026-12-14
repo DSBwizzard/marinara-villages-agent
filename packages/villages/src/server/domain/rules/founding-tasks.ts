@@ -12,10 +12,19 @@ import { foundingIdentity } from "./founding-requests.js";
 import { influenceSettings } from "./owned-routine.js";
 import { readLoreUse } from "../../../shared/helpers/lore.js";
 import { continuityContextRevision } from "./continuity-library.js";
-import { historyReviewed } from "./starting-history.js";
+import { foundingHistoryReady, historyReviewed } from "./starting-history.js";
 
 export function foundingReadyForPlay(state: Pick<VillageState, "foundingPreparation">): boolean {
   return !state.foundingPreparation || state.foundingPreparation.status === "ready";
+}
+
+/** An unprepared new world must not buy optional activity. Legacy saves
+ * without a Founding record keep their existing play eligibility. */
+export function foundingActivityReady(state: VillageState) {
+  return (
+    foundingReadyForPlay(state) &&
+    (!(state.foundingPreparation || state.opening || state.founderIncarnations) || foundingHistoryReady(state))
+  );
 }
 
 export function canEnterFoundedVillage(

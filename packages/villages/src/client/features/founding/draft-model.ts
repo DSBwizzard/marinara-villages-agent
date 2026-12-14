@@ -4,7 +4,6 @@ import type { FoundingCircumstance, VillageVenue } from "../../../shared/contrac
 export type FoundingContext = {
   rules: string;
   circumstances: FoundingCircumstance[];
-  openingVenueId: string;
   /** Opaque source data retained only while an already-admitted request is recovered. */
   households?: unknown;
 };

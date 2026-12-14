@@ -32,14 +32,7 @@ export function visitorIntroductionVenue(
   now: Date,
 ) {
   const entrance = venue.zones?.find((zone) => zone.kind === "exterior");
-  if (
-    !entrance ||
-    !venue.access ||
-    state.opening?.stage === "gathering" ||
-    hasAssociatedNpc(state, venue.id) ||
-    zoneClosed(entrance)
-  )
-    return false;
+  if (!entrance || !venue.access || hasAssociatedNpc(state, venue.id) || zoneClosed(entrance)) return false;
   const heardZones = new Set([entrance.id, ...contactNeighbors(venue, entrance.id)]);
   if (
     attendance.occupants.some((person) => heardZones.has(person.zoneId)) ||

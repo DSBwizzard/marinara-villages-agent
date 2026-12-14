@@ -1399,6 +1399,9 @@ export function coerceVillageState(
     residences: coerceResidences(raw.residences),
     // Left empty rather than stamped with "now": a record that predates the
     // setup flow should open the wizard, not claim it has been set up.
+    ...(Array.isArray(raw.founderIncarnations) && {
+      founderIncarnations: asStringArray(raw.founderIncarnations).slice(0, 12),
+    }),
     opening: readOpening(raw.opening),
     setupAt: asIsoString(raw.setupAt) ?? "",
     foundingPreparation: (() => {
@@ -1591,6 +1594,13 @@ export function coerceVillageState(
     }
   }
 
+  // Bind unfinished legacy rosters before the first edit can replace a resident.
+  // Keep the original record intact for captured requests and Repair.
+  const legacy = state.opening;
+  if (!state.founderIncarnations && legacy?.stage === "gathering")
+    state.founderIncarnations = state.villagers
+      .filter((person) => legacy.residentIds.includes(person.characterId))
+      .map((person) => person.incarnation);
   refreshAgendaReservations(state);
   if (!preserveCapturedAgenda) {
     const instant = Date.parse(state.simulatedThrough || state.setupAt || state.foundedAt);

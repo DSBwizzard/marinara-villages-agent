@@ -969,7 +969,7 @@ await main()
   const legacyContext = { rules: "", circumstances: [], communityVenueId: "authored-meeting-place" };
   const oldContextBefore = structuredClone(legacyContext);
   assert.equal(restore({ ...draft, context: legacyContext }), true);
-  assert.equal((values.setSetupContext as any).openingVenueId, "authored-meeting-place");
+  assert.equal((values.setSetupContext as any).openingVenueId, undefined);
   assert.deepEqual(legacyContext, oldContextBefore, "Reading the old opening ID does not rewrite the saved source");
   assert.equal(values.setSetupName, "Willowmere");
   assert.equal(values.setSetupLocationName, "Willowmere", "Older v2 drafts retain their original first-map name");

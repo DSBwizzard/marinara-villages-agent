@@ -12,7 +12,7 @@ import {
 import { collectRetainedStorage } from "../packages/villages/src/server/features/repair/retained-storage-cleanup.js";
 import { createSceneTerminalStore } from "../packages/villages/src/server/features/scenes/scene-terminal.js";
 import { captureSceneContinuity } from "../packages/villages/src/server/domain/rules/scene-continuity.js";
-import { initialOpening } from "../packages/villages/src/server/domain/rules/opening-gathering.js";
+import { initialOpening } from "./helpers/venues.fixture.js";
 import {
   createRepairStorage,
   repairStorageId,
@@ -122,14 +122,12 @@ for (const prospectiveId of [owner.id, " " + owner.id + " "]) {
   const f = await fixture();
   try {
     await f.world.mutateAuthority((state) => {
-      state.opening = { ...initialOpening([], "place", "opening", 3), gatheringSceneId: owner.id };
+      state.opening = { ...initialOpening([], "place", "opening"), gatheringSceneId: owner.id };
     });
     f.rows.get("villages-village").data.opening.gatheringSceneId = prospectiveId;
     const checkpoint = await f.repair.createCheckpoint("Interrupted gathering creation", "prospective-gathering");
     await f.createScene();
-    await f.world.mutateAuthority((state) => {
-      state.opening!.stage = "complete";
-    });
+    // The legacy marker remains in the live world. Only the Repair checkpoint still owns this ID.
     await f.retireScene();
     await collectRetainedStorage(f.gate);
     assert(
@@ -154,7 +152,7 @@ for (const retainedBy of ["undo-scene", "undo-world", "plan-scene", "plan-world"
     let source: RepairDocument;
     if (retainedBy.endsWith("world")) {
       await f.world.mutateAuthority((state) => {
-        state.opening = { ...initialOpening([], "place", "opening", 3), gatheringSceneId: owner.id };
+        state.opening = { ...initialOpening([], "place", "opening"), gatheringSceneId: owner.id };
       });
       source = native("villages-village");
       await f.world.mutateAuthority((state) => {
