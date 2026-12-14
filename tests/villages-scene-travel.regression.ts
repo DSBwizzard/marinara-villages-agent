@@ -1961,8 +1961,8 @@ await runCase("scene-travel/move-with", async () => {
           : "Want to find somewhere quieter with me?";
     const answer = {
       accept: "I'd like that. It is stuffy in here.",
-      gesture: "Clareece offers her arm. “Yes. You said ‘quiet’: lead on.”",
-      decline: "I think I'll stay by the fire a while.",
+      gesture: "Clareece offers her arm. “Yes. Straighten that spoon on the way, director.”",
+      decline: "I need to finish this before I can leave. Ask me again later.",
       omitted: "I'd like that. It is stuffy in here.",
       conflict: "I won't come.",
       wrong: "Stay here.",
@@ -1981,8 +1981,9 @@ await runCase("scene-travel/move-with", async () => {
       assert.equal(prompt.includes("[move together]"), invite);
       if (invite) {
         const rule = messages.at(-1)!.content;
-        assert(rule.includes("Only if you choose to offer to go with the player to Hallway"));
-        assert.match(rule, /conditions, different terms.*without a tag/u);
+        assert(rule.includes("Would you go there with the player right now?"));
+        assert(prompt.includes("Hallway"));
+        assert.match(rule, /joke, tease or complain.*need something first.*without a tag/u);
       }
       if (!invite) {
         assert.doesNotMatch(prompt, /Resident routes|Crossing choices/);
@@ -2032,8 +2033,14 @@ await runCase("scene-travel/move-with", async () => {
       assert.equal(response.statusCode, 200, response.body);
       const saved = host.scene();
       const results = response.json().recordEvents.map((event: { text: string }) => event.text);
-      if (invite) assert(results.includes(accepted ? "No travel yet." : "No move saved"));
-      else assert(!results.some((text: string) => text === "Moved together" || text === "No move saved"));
+      if (invite)
+        assert(
+          results.includes(accepted ? "Trip offered. Confirm to go together." : "No offer to go together right now."),
+        );
+      else
+        assert(
+          !results.some((text: string) => text === "Moved together" || text === "No offer to go together right now."),
+        );
       assert.equal(saved.zoneId, "common");
       assert(!(saved.movementAgreements ?? []).length);
       if (!invite) {

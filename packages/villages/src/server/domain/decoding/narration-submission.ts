@@ -39,7 +39,10 @@ const scenePassage = z
     actors: z.array(id).max(32),
     privateGuidance: z.literal(true).optional(),
     publicLines: z.literal(true).optional(),
-    contributions: z.object({ words: z.number().int().nonnegative(), attempt: z.boolean() }).strict().optional(),
+    contributions: z
+      .object({ words: z.number().int().nonnegative(), attempt: z.boolean(), linked: z.literal(true).optional() })
+      .strict()
+      .optional(),
   })
   .strict()
   .refine(

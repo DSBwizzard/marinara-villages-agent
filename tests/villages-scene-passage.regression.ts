@@ -19,6 +19,7 @@ import { sceneChatDraft } from "./helpers/tagged-scene.fixture.js";
 import { sceneDraftMessage } from "../packages/villages/src/shared/helpers/scene-composer.js";
 import { continuityActor } from "../packages/villages/src/server/domain/rules/continuity-actors.js";
 import { actorEpisodeView } from "../packages/villages/src/server/domain/rules/episodes.js";
+import { relationshipLosses } from "../packages/villages/src/server/domain/rules/continuity.js";
 import { applyRelationshipRepair } from "../packages/villages/src/server/domain/rules/repair-relationships.js";
 import { readScenePassage } from "../packages/villages/src/server/domain/rules/scene-passage.js";
 
@@ -586,6 +587,62 @@ await runCase("scene-passage/full-room", async () => {
       };
       await send(cold, "cup-return", "Is there still time for tea?");
       await checkWitnesses(cold);
+      const denial = "Mara pushes Kit’s gift back across the table. “You shouldn’t have opened my mail.”";
+      cold.model.chatComplete = async (messages) => {
+        assert(messages.some((row) => row.content.includes("[action performerID -> listenerID warmer]")));
+        return {
+          content:
+            "Kit waits.\n\n[action mara -> kit cooler]: " +
+            denial +
+            "\n\n[action nell -> guest warmer]: Nell offers a seat.",
+          finishReason: "stop",
+        };
+      };
+      const result = await send(cold, "cup-dispute", "I can wait.");
+      assert(result.lines.some((l: { content: string }) => l.content === denial));
+      assert(!JSON.stringify(result.lines).includes("->"));
+      const profiles = (await cold.app.inject("/api/villages/relationships")).json().profiles;
+      const warmth = (id: string, about: string) =>
+        profiles
+          .find((p: { characterId: string }) => p.characterId === id)
+          ?.scores.find((s: { person: { id: string } }) => s.person.id === about)?.score ?? 0;
+      assert.equal(warmth("kit", "mara"), 60);
+      assert.equal(warmth("mara", "kit"), 0);
+      assert.equal(warmth("guest", "nell"), 0);
+      // Corrections move the baseline in either direction without changing the loss budget.
+      const ledger = structuredClone(
+        fixtureVillageState(cold.records.get("villages-village").data, cold.records).continuity,
+      );
+      const loss = ledger.versions.find((v) => v.relationshipDay?.lost === 3)!;
+      const day = loss.relationshipDay!;
+      let revision = Math.max(...ledger.versions.map((v) => v.createdRevision));
+      for (const [id, score, adjustment, gained, lost, administrative] of [
+        ["down", 20, -40, day.gained, 3, true],
+        ["kind", 21, -40, day.gained + 1, 3, false],
+        ["up", 71, 10, day.gained + 1, 3, true],
+        ["harm", 68, 10, day.gained + 1, 6, false],
+      ] as const)
+        ledger.versions.push({
+          ...loss,
+          id,
+          createdRevision: ++revision,
+          relationshipScore: score,
+          administrative,
+          relationshipDay: { ...day, adjustment, gained, lost },
+        });
+      assert.deepEqual([...relationshipLosses(ledger)], [loss.id, "harm"]);
+      const reopened = await packagedSceneServer({ records: structuredClone(cold.records), rawCompletion: true });
+      try {
+        reopened.model.chatComplete = async (messages) => {
+          const context = messages.find((m) => m.content.includes("Private attitudes"))?.content;
+          assert(context?.includes("Past tension.") && context.includes("opened my mail"), context);
+          assert(!messages.some((m) => m.content.includes("[action mara -> kit cooler]")));
+          return { content: "Kit takes the parcel.", finishReason: "stop" };
+        };
+        await send(reopened, "cup-after", "Where do things stand?");
+      } finally {
+        await reopened.stop();
+      }
     } finally {
       await cold.stop();
       mock.timers.setTime(Date.parse("2026-12-10T20:00:00Z"));
@@ -979,6 +1036,26 @@ await runCase("scene-passage/voice", async () => {
   const answer = "Wait until 4:30. Then try again.";
   const read = (raw: string) => readScenePassage(raw, voice).value;
   const room = { kind: "room" as const, actors: ["mara"], contributions: { attempt: true, words: 0 } };
+  const linked = {
+    ...room,
+    actors: ["mara", "kit"],
+    contributions: { attempt: false, words: 1, linked: true as const },
+  };
+  for (const [actor, listener] of [
+    ["mara", "mara"],
+    ["kit", "absent"],
+    ["player", "kit"],
+    ["stranger", "kit"],
+  ]) {
+    const prose = "The gift stays on the table.";
+    const reply = readScenePassage(
+      "[action " + actor + " -> " + listener + " warmer]: " + prose,
+      linked,
+      undefined,
+      true,
+    ).value;
+    assert(reply && !("keep" in reply) && reply.segments[0].text === prose);
+  }
   const echo = readScenePassage(
     '[1] Mara looks up.\n\n[player]: The roll rests on a napkin.\n[memories]: [{"owner":"mara","seen":2,"warmth":"warmer"}]',
     room,
@@ -1108,6 +1185,8 @@ await runCase("scene-passage/trailer", async () => {
   }
   for (const raw of [
     "[A private aside.]",
+    "Kit waits. [action mara -> kit cooler]: Mara returns the gift.",
+    "[action mara]: [action mara -> kit cooler]: Mara returns the gift.",
     words + "\n\n[Mara says “Maybe.”]",
     words + "\n\n[Mara says ‘Maybe.’]",
     words + "\n\n[Mara says 'Maybe.']",

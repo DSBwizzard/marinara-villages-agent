@@ -27,6 +27,7 @@ import {
   CONTINUITY_TEXT_BYTES,
   continuityHolderKey,
   continuityKnowledge,
+  relationshipLosses,
   continuityProtectionUnits,
   continuitySourceUnit,
   continuityVersionUnit,
@@ -428,13 +429,13 @@ export function narrationContinuityContext(
     return [owner, about, [warmth, romance].filter(Boolean).join(", ")];
   });
   const provenance: Record<string, string[]> = {};
-  if (
+  const privatePair =
     writerIds.length === 1 &&
     (action?.kind === "whisper" ||
       sceneHearingAudience(scene).every(
         ([id, zone]) => zone !== scene.zoneId || id === writerIds[0] || id === "player",
-      ))
-  ) {
+      ));
+  if (privatePair) {
     const { dating, sharing, units } = personalDecisions(state, writerIds[0]);
     if (units.size) {
       for (const holder of actors.filter((a) => a.id === "player" || a.id === writerIds[0]))
@@ -451,13 +452,16 @@ export function narrationContinuityContext(
             .join(", "),
       ]);
     }
-    // Keep a difficult exchange distinct from general affection. Only reuse an
-    // exact short contribution already available to both people in private.
+  }
+  // Carry one concrete setback, only if everyone hearing this reply still has
+  // the same evidence. Never supply a private recollection to a wider room.
+  if (privatePair || sharedRoom) {
+    const listeners = privatePair ? actors.filter((a) => a.id === "player" || a.id === writerIds[0]) : historyHolders;
     const reactions = views
       .filter(
         ({ holder, owner, current, repaired, version: v }) =>
           holder.kind === "actor" &&
-          holder.id === writerIds[0] &&
+          writerIds.includes(holder.id) &&
           owner?.id === holder.id &&
           owner.incarnation === holder.incarnation &&
           current &&
@@ -466,44 +470,46 @@ export function narrationContinuityContext(
           !v.administrative &&
           v.class === "perspective" &&
           v.about.length === 1 &&
-          v.about[0].id === "player" &&
-          v.about[0].incarnation === actors[0].incarnation &&
+          listeners.some((a) => a.id === v.about[0].id && a.incarnation === v.about[0].incarnation) &&
           v.relationshipDay &&
           v.relationshipScore !== undefined,
       )
-      .sort((a, b) => b.version.createdRevision - a.version.createdRevision);
-    const incident = reactions.find(({ version: v }, i) => {
-      const before = reactions[i + 1]?.version;
-      const day = v.relationshipDay!;
-      return (
-        v.relationshipScore! < (before?.relationshipDay?.date === day.date ? before.relationshipScore! : day.start)
-      );
-    });
+      .sort((a, b) => a.version.createdRevision - b.version.createdRevision);
+    const losses = reactions.length && relationshipLosses(state.continuity);
+    const incident = losses ? reactions.findLast((entry) => losses.has(entry.version.id)) : undefined;
+    const subject = incident?.version.about[0].id;
     const fact = incident?.version.sources.find(
       (source) =>
-        source.kind === "speech" && source.actorId === "player" && source.excerpt && source.excerpt.length <= 280,
+        (source.kind === "speech" || source.kind === "observation") &&
+        source.actorId === subject &&
+        source.excerpt &&
+        source.excerpt.length <= 480,
     );
-    const sourceEpisode = fact && state.episodes.records.find((e) => e.id === fact.episodeId);
-    const pair = actors.filter((a) => a.id === "player" || a.id === writerIds[0]);
-    const safeInput =
-      sourceEpisode &&
-      pair.length === 2 &&
-      gmEpisodeView(sourceEpisode, state.continuity, pair, state.episodes)?.groundedInput;
+    const prior = fact && state.episodes.records.find((e) => e.id === fact.episodeId);
+    const safe = prior && gmEpisodeView(prior, state.continuity, listeners, state.episodes);
     if (
       incident &&
+      subject &&
       fact &&
-      safeInput &&
-      pair.every((actor) =>
-        safeInput.some(
-          (row) => row.for === actor.id && row.id === fact.id && row.channel === "words" && row.text === fact.excerpt,
-        ),
+      safe &&
+      listeners.length >= 2 &&
+      listeners.every((actor) =>
+        fact.unitId === "input"
+          ? safe.groundedInput.some(
+              (row) =>
+                row.for === actor.id && row.id === fact.id && row.channel === "words" && row.text === fact.excerpt,
+            )
+          : safe.segments.some(
+              (line) =>
+                line.id === fact.unitId && "text" in line && line.text === fact.excerpt && !!line.perceivedBy[actor.id],
+            ),
       )
     ) {
       (provenance[continuityHolderKey(incident.holder)] ??= []).push(continuityVersionUnit(incident.version.id));
       attitudes.push([
-        writerIds[0],
-        "player",
-        "Past tension. Consider any reconciliation since. Earlier words from the player " +
+        incident.owner!.id,
+        subject,
+        "Past tension. Weigh later repair and current boundaries. An apology or promise alone does not undo this. " +
           JSON.stringify(fact.excerpt),
       ]);
     }

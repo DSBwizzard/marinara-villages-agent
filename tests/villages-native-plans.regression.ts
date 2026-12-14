@@ -175,7 +175,11 @@ await runCase("native-plans/relationship-priority", () => {
   assert(meetings(oneSided) > meetings(neutral), "one resident's warmth can favor a shared meetup");
   const reverse = seedAttitude("b", "a", 25);
   forward.relationshipScore = 25;
-  assert.deepEqual(rankedPlans(), oneSided, "one-sided +100 warmth ranks like mutual +25 warmth");
+  const mutual = rankedPlans();
+  assert.notDeepEqual(mutual, oneSided, "mutual friendship changes the order even at equal weighted warmth");
+  forward.relationshipScore = 20;
+  reverse.relationshipScore = 80;
+  assert.deepEqual(rankedPlans(), mutual, "mutual +25 earns ten more priority points than its weighted base");
   forward.relationshipScore = 100;
   reverse.relationshipScore = -56;
   const opposed = rankedPlans();

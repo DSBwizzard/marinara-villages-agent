@@ -61,13 +61,15 @@ async function exchange(lines, check, follow, options = {}, plan, askAvailabilit
               targetId: "mara",
               sceneAction: { kind: "availability", actorId: "mara", date },
             }
-          : id === "first" && !plan
-            ? {
-                message: "I try to set the blue kettle on the bench.",
-                targetId: "",
-                sceneAction: { kind: "room", operation: "change" },
-              }
-            : sceneDraftMessage([{ kind: "say", text }])),
+          : id === "first" && plan
+            ? { message: plan.activity, targetId: plan.actorId, plan }
+            : id === "first"
+              ? {
+                  message: "I try to set the blue kettle on the bench.",
+                  targetId: "",
+                  sceneAction: { kind: "room", operation: "change" },
+                }
+              : sceneDraftMessage([{ kind: "say", text }])),
         mode: "chat",
         ...(options.across &&
           id === "first" && {
@@ -79,14 +81,13 @@ async function exchange(lines, check, follow, options = {}, plan, askAvailabilit
           }),
         sessionId: "browser",
         submissionId: id,
-        ...(id === "first" && plan && { targetId: plan.actorId, plan }),
         expectedSceneRevision: h.scene().sceneRevision,
       });
     const first = await turn("first", '"Hello." ' + secret + ' "The blue kettle is mine."');
     assert.equal(first.statusCode, 200, first.body);
     assert.equal(calls, 1);
-    if (plan) assert.ok(prompt.includes(secret));
-    else assert.ok(!prompt.includes(secret));
+    assert.ok(!prompt.includes(secret));
+    if (plan) assert.ok(prompt.includes(plan.activity));
     const current = world();
     const episode = current.episodes.records.find((e) => e.submissionId === "first");
     assert.ok(episode);

@@ -513,7 +513,12 @@ await withBrowser(browser, async () => {
     await page.getByRole("button", { name: "Plan a time with Mara" }).click();
     const planning = page.getByRole("dialog", { name: "Plan a time with Mara" });
     await expect(planning.getByLabel("Resident")).toHaveCount(0);
-    await planning.getByLabel("What do you say?").fill("Could we compare maps?");
+    const discussion = planning.getByLabel("Discuss in Say (optional)");
+    await discussion.fill("Could we compare maps?");
+    await expect(planning.getByRole("button", { name: "Propose time" })).toBeDisabled();
+    await expect(planning.getByRole("button", { name: "Discuss instead" })).toBeDisabled();
+    await expect(composer).toHaveText("My response.");
+    await discussion.clear();
     await planning.getByLabel("Activity").fill("Compare maps");
     await planning.getByLabel("From", { exact: true }).fill("11:00");
     await planning.getByLabel("Until", { exact: true }).fill("10:30");
@@ -596,13 +601,12 @@ await withBrowser(browser, async () => {
       await maraPortrait.click();
       await page.getByRole("button", { name: "Plan a time with Mara" }).click();
       await planning.getByLabel("Activity").fill("Walk by the mill");
-      await planning.getByLabel("What do you say?").fill("Shall we walk by the mill?");
       await planning.getByLabel("From", { exact: true }).fill("14:00");
       await planning.getByLabel("Until", { exact: true }).fill("14:30");
       await planning.getByRole("button", { name: "Propose time" }).click();
       await expect(planning).toHaveCount(0);
       assert.equal(lastTurn.plan.actorId, "mara");
-      assert.equal(lastTurn.message, "Shall we walk by the mill?");
+      assert.equal(lastTurn.message, "Walk by the mill — Mill — Common — 2026-12-08 — 14:00–14:30");
       assert.equal(lastTurn.plan.activity, "Walk by the mill");
       assert.equal(lastTurn.plan.time.startMinute, 840);
       while (
