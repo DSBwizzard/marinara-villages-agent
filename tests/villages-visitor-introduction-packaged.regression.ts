@@ -112,10 +112,18 @@ try {
     assert.match(prompt, /GM-only/);
     assert.match(prompt, /prepared explanation of Visitors/);
     assert.match(prompt, /one or two short sentences/);
-    assert.match(prompt, /one short visible gesture/);
+    assert.match(prompt, /introduce Professor Mari by name/);
+    assert.match(prompt, /helped the player found this village/);
+    assert.match(prompt, /what she looks like/);
+    assert.doesNotMatch(prompt, /one short visible gesture|narrator has already introduced/);
     assert.match(prompt, /Villages context: Professor Mari/);
     assert.doesNotMatch(prompt, /wondering why I['’]m here/i);
-    assert(messages.some(({ content }) => content.includes('{"greeting":') && content.includes('"farewell":')));
+    assert(
+      messages.some(
+        ({ content }) =>
+          content.includes('{"arrival":') && content.includes('"greeting":') && content.includes('"farewell":'),
+      ),
+    );
     assert.doesNotMatch(prompt, /choice:|listed option|Memory terms|spoken line>|scene array/);
     assert.match(prompt, /24 hours after this introduction finishes/);
     assert(!prompt.includes("Agreement to accompany:"), "Introduction requests cannot solicit movement agreements");
@@ -271,12 +279,14 @@ try {
   const replayOpening = (await request("/rooms", { venueId: publicVenue.id, zoneId: "exterior" })).session;
   assert.equal(replayOpening.id, replayId, "A reserved introduction gets a fresh Scene and request identity");
   assert.equal(replayOpening.status, "opening");
+  const freeformArrival =
+    "A gust carries a map across the gate. Professor Mari catches it against her sleeve, laughing through a tangle of curls. She helped you found this village, and she still has the first draft.";
   const replayComplete = server.model.chatComplete;
   server.model.chatComplete = async (messages: any[]) => {
     await replayComplete(messages);
     return {
       content: JSON.stringify({
-        arrival: "Mari pauses by the gate.",
+        arrival: freeformArrival,
         greeting: "A fresh hello.",
         farewell: "A fresh farewell. I'll be here another day.",
       }),
@@ -285,7 +295,11 @@ try {
     };
   };
   const replay = (await request("/rooms/greet", { sessionId: replayId })).session;
-  assert.equal(replay.lines[0].content, "Mari pauses by the gate.");
+  assert.equal(
+    replay.lines[0].content,
+    freeformArrival,
+    "Play the original arrival without adding a scripted introduction",
+  );
   assert.equal(replay.lines[1].content, "A fresh hello.");
   assert(new Set(replay.lines.flatMap((line: any) => line.staging?.map((cue: any) => cue.expression) ?? [])).size >= 6);
   assert.deepEqual(
