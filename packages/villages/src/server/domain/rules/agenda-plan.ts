@@ -9,13 +9,15 @@ export function generatedAgendaActivityLabel(activity: string): string {
   return label === activity ? activity : label.replace(/^\p{L}/u, (letter) => letter.toUpperCase());
 }
 
+export const BASIC_ROUTINE_SUMMARY = "An ordinary day around the village.";
+
 export function unwrittenVillageAgenda(now = new Date()): VillageAgenda {
   const week = workingAgendaWeek();
   const weekday = VILLAGE_WEEKDAYS[(now.getDay() + 6) % 7]!;
   return {
     calendarVersion: 1,
     routineProfile: routineProfileFromWeek(week),
-    routineSummary: "An ordinary day around the village.",
+    routineSummary: BASIC_ROUTINE_SUMMARY,
     day: structuredClone(week[weekday]!),
     week,
     activeDay: { dateKey: agendaDateKey(now), weekday, blocks: week[weekday]!, scheduleInformed: false },

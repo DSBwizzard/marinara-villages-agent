@@ -378,8 +378,30 @@ const release = configureVillagesRuntime({
           return {
             content: JSON.stringify({
               ...planned,
-              plans: firstWeek ? Object.values(planned.plans) : planned.plans,
-              setup: packet.setup ? planned.setup : keyedFoundingSetup(packet, planned.setup),
+              plans:
+                mode === "daily-sleep"
+                  ? Object.values(planned.plans).map((day, i) => [
+                      { kind: "sleep", startMinute: 0, endMinute: actorId === "aqua" || i > 0 ? 420 : 360 },
+                      ...Object.values(planned.plans)[0]!,
+                    ])
+                  : firstWeek
+                    ? Object.values(planned.plans)
+                    : planned.plans,
+              setup:
+                mode === "daily-sleep"
+                  ? {}
+                  : mode === "optional-profile"
+                    ? {
+                        identityDescription: "A keen observer with an eye for detail.",
+                        ...(actorId === "aqua"
+                          ? { rest: [{ kind: "sleep", startMinute: 1320, endMinute: 360 }] }
+                          : actorId === "sneak"
+                            ? {}
+                            : { rest: [{ kind: "sleep", startMinute: 30, endMinute: 30 }] }),
+                      }
+                    : packet.setup
+                      ? planned.setup
+                      : keyedFoundingSetup(packet, planned.setup),
             }),
             finishReason: mode === "routine-recovery-truncated" && actorId === "aqua" ? "length" : "stop",
           };
@@ -757,6 +779,31 @@ async function main() {
       JSON.stringify((await readVillageState({ memories: true })).foundingPreparation),
     );
 
+    install();
+    mode = "optional-profile";
+    await prepareFoundedVillage();
+    const partial = await readVillageState();
+    for (const person of partial.villagers) {
+      const id = person.characterId;
+      assert.equal(partial.foundingPreparation?.tasks?.[id].routine?.status, id === "feddy" ? "failed" : "completed");
+      if (id === "feddy") continue;
+      assert.ok(person.agenda?.starterWeekThrough);
+      assert.ok(person.agenda.routineSummary);
+      assert.equal(
+        person.agenda.week!.Monday.some((b) => b.restKind === "sleep"),
+        id === "aqua",
+      );
+    }
+    install();
+    mode = "daily-sleep";
+    await prepareFoundedVillage();
+    const daily = await readVillageState();
+    assert.equal(daily.foundingPreparation?.status, "ready");
+    assert.equal(daily.villagers[0].agenda!.week!.Monday.find((b) => b.restKind === "sleep")?.endMinute, 420);
+    assert.ok(
+      !daily.villagers[1].agenda!.week!.Monday.some((b) => b.restKind === "sleep"),
+      "Inconsistent hours cannot establish recurring sleep",
+    );
     // A saved result and its dispatch receipt survive a restart before application.
     install();
     await mutateVillageState((live) => {
@@ -930,6 +977,17 @@ async function main() {
       await settleBackgroundWork();
       assert.equal((await readVillageState()).villagers[0].agenda?.personalizationPending, false);
       assert.equal(calls.length, 0);
+      const replacementDate = new Date().toISOString();
+      await mutateVillageState((state) => {
+        const schedule = state.villagers[0].agenda!;
+        schedule.generatedAt = replacementDate;
+        schedule.manualWeek = { actionId: "later-rebuild", from: "2026-11-26", through: "2026-12-02" };
+      });
+      const before = structuredClone((await readVillageState()).villagers[0].agenda);
+      await retryBackgroundJob(foundingSlot("routine", "aqua"), job.attempt, "retry-outdated-arrival", job.instanceId);
+      await settleBackgroundWork();
+      assert.equal(calls.length, 0);
+      assert.deepEqual((await readVillageState()).villagers[0].agenda, before, "A newer schedule wins");
     }
     for (const kind of ["agenda", "wish"])
       for (const interruptedStatus of ["queued", "paused"]) {
