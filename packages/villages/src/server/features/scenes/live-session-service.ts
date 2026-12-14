@@ -13,7 +13,6 @@ import { managerResidentSprite } from "../../domain/rules/sprite-manager-model.j
 import { villageWorldScope } from "../../domain/rules/village-identity.js";
 import { cardCharacters } from "../../domain/rules/visitors.js";
 import { conflict } from "../../domain/rules/errors.js";
-import { completeOpeningGathering } from "../../domain/rules/opening-gathering.js";
 import { recordClosedRelationshipScene } from "../../domain/rules/continuity-library.js";
 import { recordSceneFollowup } from "../../domain/rules/activity-followup.js";
 import { completeVisitorIntroduction, PROFESSOR_MARI_ID } from "../../domain/rules/visitor-introduction.js";
@@ -230,13 +229,12 @@ export function createLiveScenes({
   }
 
   async function recordClosure(session: VenueScene) {
-    if (!session.openingGatheringId && !["player", "scene"].includes(session.endReason)) return;
+    if (!["player", "scene"].includes(session.endReason)) return;
     await mutateVillageState((state) => {
       if (session.visitorIntroduction) {
         completeVisitorIntroduction(state, session);
         return;
       }
-      if (session.openingGatheringId) completeOpeningGathering(state, session);
       if (state.seed === session.villageSeed && session.endedAt && ["player", "scene"].includes(session.endReason)) {
         recordClosedRelationshipScene(state, session);
         recordSceneFollowup(state, session);
@@ -648,6 +646,22 @@ export function createLiveScenes({
         now: at,
       });
     const currentMoment = moment(now);
+    // A staged cast in an unstarted legacy gathering was never witnessed.
+    // Clear it before deriving attendance, atomically with the first ordinary visit.
+    const retiredOpening =
+      !!session.openingGatheringId &&
+      session.status === "opening" &&
+      !session.operation &&
+      !session.submissions.length &&
+      !session.lines.length;
+    if (retiredOpening && session.sceneAttendance) {
+      session = {
+        ...session,
+        activeIds: [],
+        participants: [],
+        sceneAttendance: { ...session.sceneAttendance, occupants: [] },
+      };
+    }
     const previousAt = session.sceneAttendance?.capturedAt ?? session.startedAt;
     const previousMoment = moment(new Date(previousAt));
     const { attendance, accompanying, departedIds, sameRoutine, doorwayContacts } = projectLiveAttendance(
@@ -689,6 +703,7 @@ export function createLiveScenes({
       : village;
     const continuity = captureSceneContinuity(appearance, { ...session, sceneAttendance: attendance }, now.getTime());
     if (
+      !retiredOpening &&
       session.continuity &&
       Math.floor(Date.parse(session.continuity.capturedAt) / 60_000) === Math.floor(now.getTime() / 60_000) &&
       JSON.stringify(session.continuity.facts) === JSON.stringify(continuity.facts) &&
@@ -706,6 +721,12 @@ export function createLiveScenes({
         narrationBlocker(state)
       )
         return;
+      if (retiredOpening) {
+        if (state.operation || state.status !== "opening" || state.submissions.length || state.lines.length) return;
+        state.status = "active";
+        state.activeIds = [];
+        state.participants = [];
+      }
       state.sceneAttendance = attendance;
       state.continuity = continuity;
       state.accompanying = accompanying;
@@ -750,7 +771,10 @@ export function createLiveScenes({
         !hasAssociatedNpc(village, venue.id)
       )
         state.status = "active";
-      if (departed.length || arrived.length || currentMoment.dayIndex !== previousMoment.dayIndex) {
+      if (
+        !retiredOpening &&
+        (departed.length || arrived.length || currentMoment.dayIndex !== previousMoment.dayIndex)
+      ) {
         // Report current presence, never fabricate witnessed departures or player activity during an absence.
         appendLine(state, {
           id: randomUUID(),

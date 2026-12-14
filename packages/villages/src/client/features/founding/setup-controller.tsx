@@ -204,7 +204,6 @@ export function createFoundingSuggestSetupVenues(ports: {
           "",
         villageName: ports.setupName,
         context: ports.setupContext,
-        openingVenueId: ports.setupContext?.openingVenueId,
         playerPersonaId: personaDraft,
         selectedLorebookIds: setupLorebookDraft,
         loreTokenBudget: setupLoreTokenBudgetDraft,

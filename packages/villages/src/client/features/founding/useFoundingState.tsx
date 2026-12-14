@@ -38,7 +38,6 @@ export function useFoundingState() {
   const [setupContext, setSetupContext] = useState<import("./draft-model.js").FoundingContext>({
     rules: "",
     circumstances: [],
-    openingVenueId: "founding-community",
   });
 
   const [setupVenues, setSetupVenues] = useState<SetupVenueDraft[]>([]);

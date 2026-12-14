@@ -24,6 +24,11 @@ export function startingHistoryReady(
 }
 
 export function foundingHistoryReady(state: VillageState) {
+  if (state.founderIncarnations)
+    return state.villagers.every(
+      (person) =>
+        !state.founderIncarnations!.includes(person.incarnation) || historyReviewed(state.startingHistory, person),
+    );
   if (state.opening && state.opening.stage !== "gathering") return true;
   const marker = state.foundingPreparation;
   // Established older worlds may have relationship history but no saved Founding roster.

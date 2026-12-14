@@ -14,7 +14,7 @@ export function manualHomesFixture(
   _added: string[],
   community: string,
 ): SetupVenueDraft[] {
-  if (rows.length) return selectFoundingHomes(rows, [], actors, community).venues;
+  if (rows.length) return selectFoundingHomes(rows, [], actors).venues;
   return [
     ...actors.map((actor) => {
       const home = newSetupVenue(`founding-home:${actor.id}`, 0.5, 0.5, actor.id === "player");

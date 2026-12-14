@@ -144,10 +144,7 @@ export function createWorldCoordination({
       );
       const advance = (scene: import("../../domain/models/scene-model.js").VenueScene | null) =>
         advanceVillageClock(request, (state, from, until) => {
-          if (
-            !foundingReadyForPlay(state) ||
-            (state.opening?.stage === "gathering" && !state.opening.gatheringSceneId && !foundingHistoryReady(state))
-          )
+          if (!foundingReadyForPlay(state) || !foundingHistoryReady(state))
             throw conflict("Finish Founding preparation before advancing time.");
           assertTodayAgendas(state, from);
           const captured = captureReturnContext(state, from);

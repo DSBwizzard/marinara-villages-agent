@@ -21,8 +21,6 @@ import {
   readLoreTokenBudget,
   readSelectedLorebookIds,
 } from "../../domain/rules/lore-policy.js";
-import { initialOpening } from "../../domain/rules/opening-gathering.js";
-import { openingPlayspace } from "../../domain/rules/opening-playspace.js";
 import { playerBackgroundForSetup } from "../../domain/rules/player-background.js";
 import { villageCurrentSetting } from "../../domain/rules/prompt-preset.js";
 import { readFoundingResidentAdmissions } from "../../domain/rules/resident-admission.js";
@@ -155,13 +153,7 @@ export function createFoundingSetup({
       if (!homes.some((home) => asRecord(home.occupancy).playerHome === true))
         throw badRequest("Assign your Home on Venues.");
     }
-    const places = parsePlaces(
-      input.venues,
-      new Set(cardNames.keys()),
-      true,
-      villageNow(),
-      typeof input.timeZone === "string" ? input.timeZone : undefined,
-    );
+    const places = parsePlaces(input.venues, new Set(cardNames.keys()), true, villageNow());
     const privateControllers = places.flatMap(
       (place) => place.zones?.flatMap((zone) => zone.controllerIds ?? []) ?? [],
     );
@@ -230,7 +222,6 @@ export function createFoundingSetup({
     });
 
     const addedResidents: VillagerCard[] = [];
-    const openingRoll = Math.random();
     await mutateVillageState((state) => {
       if (isVillageFounded(state) || villageWorldScope(state) !== villageWorldScope(village))
         throw conflict("The village changed during setup. Reload it before saving.");
@@ -303,13 +294,10 @@ export function createFoundingSetup({
         });
         addedResidents.push(card);
       }
+      state.founderIncarnations = state.villagers
+        .filter((row) => assignedResidents.has(row.characterId))
+        .map((row) => row.incarnation);
       const at = state.setupAt;
-      const shared = openingPlayspace(state, [...assignedResidents], villageNow());
-      if (!shared.length) throw badRequest("Choose a starting Zone everyone can enter.");
-      const indoors = shared.filter((row) => row.zoneIds.some((id) => id !== "exterior"));
-      const hosts = indoors.length ? indoors : shared;
-      const openingVenueId = hosts[Math.floor(openingRoll * hosts.length)]!.venueId;
-      state.opening = initialOpening([...assignedResidents], openingVenueId, randomUUID());
       seedFoundingCircumstances(state, circumstances, ["player", ...assignedResidents], at);
     });
 

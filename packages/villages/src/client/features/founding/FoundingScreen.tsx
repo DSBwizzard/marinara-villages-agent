@@ -175,7 +175,6 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
     setupPlayerBackground,
     setupProblem: currentSetupProblem,
     setupSetting,
-    setupContext,
     setSetupContext,
     setupStep,
     setupSuggestionsBusy,
@@ -661,7 +660,6 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
           setupVenues,
           setupWorkspace.unusedHomes ?? [],
           actors,
-          setupContext.openingVenueId,
           setupFoundingVillagerIds.filter((id) => !ids.includes(id)),
         );
         const retained = new Set(homes.venues.map((venue) => venue.id));
@@ -1092,7 +1090,6 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
                 setSetupMapReviewed(false);
                 setSetupContext((state) => ({
                   ...state,
-                  openingVenueId: venues[0]?.id ?? "",
                   circumstances: state.circumstances.filter((row) => row.scope !== "zone"),
                 }));
                 setSetupWorkspace((state) => ({
@@ -1137,10 +1134,6 @@ export function FoundingScreen({ controller, storybookDaylight, appearanceContro
                   setSetupWorkspace((state) => ({ ...state, venueReview: undefined }));
                   setSetupContext((state) => ({
                     ...state,
-                    openingVenueId:
-                      state.openingVenueId === venue.id
-                        ? (setupVenues.find((row) => row.id !== venue.id)?.id ?? "")
-                        : state.openingVenueId,
                     circumstances: state.circumstances.filter(
                       (row) => row.scope !== "zone" || row.venueId !== venue.id,
                     ),

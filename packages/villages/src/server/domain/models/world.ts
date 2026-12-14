@@ -503,6 +503,8 @@ export type VillageState = {
     batch?: ReturnCatchupBatch;
     history?: ReturnCatchupBatch[];
   };
+  /** A returning card is a new arrival, even when it used to be a founder. */
+  founderIncarnations?: string[];
   opening?: import("../rules/opening-gathering.js").OpeningRecord;
   dismissedNoticeIds: string[];
   backgroundReceipts: Record<string, string>;
