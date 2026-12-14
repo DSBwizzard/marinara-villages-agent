@@ -91,6 +91,9 @@ export function StartingHistoryPreparation({
         </div>
       ) : null}
       {people?.length ? <p>{people.join(", ")}</p> : null}
+      {people?.length && !active && !needsClarification && !loreReview ? (
+        <p>You can keep playing. These people can join Scenes once their history is ready.</p>
+      ) : null}
       {people && message ? <ErrorNotice action="preparation" message={message} /> : null}
       {loreReview ? <StartingLoreChoice review={loreReview} refresh={onChange} /> : null}
       {!people && !loreReview && !active ? (
@@ -136,7 +139,7 @@ export function StartingHistoryPreparation({
       ) : null}
       {people || needsClarification || inspect ? (
         <details onToggle={(event) => setInspect(event.currentTarget.open)}>
-          <summary>{people ? "Inspect starting history" : "Review question"}</summary>
+          <summary>{people && !needsClarification ? "Inspect starting history" : "Review question"}</summary>
           {view ? (
             <>
               <HistoryClarifications

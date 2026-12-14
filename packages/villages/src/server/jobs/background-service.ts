@@ -1428,7 +1428,7 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
       if (!automaticallyRetried)
         await handlers
           .get(job.kind)
-          ?.afterFailure?.(failedInput)
+          ?.afterFailure?.(failedInput, job.status === "failed" && !job.replacement ? job.failure : undefined)
           .catch((followup) =>
             villagesLogger().warn("[villages] could not save failed work status: %s", String(followup)),
           );
@@ -1515,6 +1515,11 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
     if (foundPrior?.retryActions.includes(action)) return;
     if (!foundPrior || foundPrior.instanceId !== expectedInstanceId || foundPrior.attempt !== expectedAttempt)
       throw conflict("That job changed. Refresh its status before retrying.");
+    if (foundPrior.kind === "starting-ties") {
+      const { startingHistory } = await readForJob(foundPrior);
+      if (startingHistory.conflicts.length || startingHistory.loreReview)
+        throw conflict("Finish the open history review before retrying.");
+    }
     let savedPrior = !running.has(id) ? await adoptLateResponses(id, foundPrior, documents) : foundPrior;
     let recovered: { result: unknown } | undefined;
     let refreshedInput: unknown;
@@ -1718,19 +1723,32 @@ export function createBackgroundWork(ports: BackgroundWorkPorts) {
           documents,
         );
       } else if (["queued", "paused", "running"].includes(job.status) || job.replacement) launch(record.id, documents);
+      if (
+        job.kind === "starting-ties" &&
+        job.status === "failed" &&
+        !job.replacement &&
+        !job.hasResult &&
+        job.steps.at(-1)?.status === "completed"
+      )
+        await handlers.get("starting-ties")?.afterFailure?.(job.input, job.failure, true);
       // A crash may have persisted the failed job before releasing the arrival's basic schedule.
       if (job.kind === "agenda" && !job.replacement && ["failed", "interrupted"].includes(job.status))
         await handlers.get("agenda")?.afterFailure?.(job.input);
     }
   }
-  async function pendingStartingHistoryInputs(seed: string): Promise<unknown[]> {
+  async function pendingStartingHistoryInputs(seed: string) {
     const rows = await villagesDocuments().list(VILLAGES_PACKAGE_ID, KIND);
     return rows.flatMap((row) => {
       const job = row.data as Job;
       if (job?.kind !== "starting-ties" || job.seed !== seed || ["completed", "obsolete"].includes(job.status))
         return [];
       validateBackgroundJobRecord(row);
-      return [job.input];
+      return [
+        {
+          input: job.input,
+          failed: job.status === "failed" && !job.hasResult && !job.replacement && !uncertainAttempt(job),
+        },
+      ];
     });
   }
   async function backgroundWorkSummaries(): Promise<BackgroundSummary[]> {

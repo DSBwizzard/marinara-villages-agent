@@ -125,6 +125,6 @@ export type Handler = {
     savedSteps?: readonly Step[],
   ): Promise<unknown>;
   afterApply?(input: any, finite: boolean): Promise<void>;
-  afterFailure?(input: any): Promise<void>;
+  afterFailure?(input: any, failure?: WorkFailure, recovering?: boolean): Promise<void>;
 };
 export type Ticket = { start(): Promise<void>; reject(error: Error): void };
