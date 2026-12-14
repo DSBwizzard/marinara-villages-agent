@@ -360,7 +360,11 @@ export function createResidentAgendas(ports: ResidentAgendaPorts) {
     valid: (state, input, admission) =>
       typeof input.weekActionId === "string"
         ? weeklyAgenda.handler.valid(state, input, admission)
-        : state.villagers.some((resident) => resident.characterId === input.characterId) &&
+        : state.villagers.some(
+            (resident) =>
+              resident.characterId === input.characterId &&
+              (!input.weekPlan?.bootstrap || input.foundingContract === 1 || !resident.agenda?.generatedAt),
+          ) &&
           input.context.continuity?.fingerprint === continuityContextRevision(state, input.characterId) &&
           (input.foundingContract === 1
             ? ownsFoundingTask(state, input.characterId, "routine", input.revision)

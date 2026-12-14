@@ -15,6 +15,7 @@ import {
   workingAgendaWeek,
 } from "../../domain/rules/agenda-week.js";
 import { AGENDA_NAP_ACTIVITY, flexibleAgendaBlock } from "../../domain/rules/agenda-flexibility.js";
+import { BASIC_ROUTINE_SUMMARY } from "../../domain/rules/agenda-plan.js";
 import { calendarReplay } from "../../domain/rules/clock-state.js";
 import { asRecord } from "../../domain/rules/coerce.js";
 import {
@@ -329,6 +330,8 @@ function parseWeek(
         let usableToday = 0;
         let nextSlot = 0;
         let napPlanned = false;
+        // Habits can recur on different days of an initial routine.
+        const seen = input.bootstrap ? new Set(previous) : previous;
         for (const row of suggestions) {
           if (!slots?.length || nextSlot === slots.length) break;
           const choice = founding
@@ -347,8 +350,8 @@ function parseWeek(
             if (napPlanned) continue;
             napPlanned = true;
           } else {
-            if (previous.has(key)) continue;
-            previous.add(key);
+            if (seen.has(key)) continue;
+            seen.add(key);
           }
           choices[slots[nextSlot++]!] = choice;
           accepted++;
@@ -398,7 +401,18 @@ function readWeek(
     const setup = input.bootstrap ?? resident.setup;
     if (!setup) return undefined;
     const details = asRecord(input.bootstrap ? reply?.setup : asRecord(reply?.setup)[String(index + 1)]);
-    return prepareStarter(input.start, resident, details, setup.describe);
+    // The first schedule starts from flexible time. Missing optional prose or
+    // unspecified hours must not erase a week of dated activities. Validate
+    // explicit rest, and keep existing group rebuilds strict.
+    const profile = input.bootstrap
+      ? {
+          rest: recurringSleep(reply?.plans),
+          ...details,
+          routine:
+            typeof details.routine === "string" && details.routine.trim() ? details.routine : BASIC_ROUTINE_SUMMARY,
+        }
+      : details;
+    return prepareStarter(input.start, resident, profile, setup.describe);
   });
   const choices = parseWeek(
     reply?.plans,
@@ -408,6 +422,22 @@ function readWeek(
   );
   const starters = prepared.map((starter, index) => starter && starterResult(starter, choices[index]!, input.end));
   return { choices, starter: input.bootstrap ? starters[0] : undefined, starters };
+}
+
+// A recurring sleep interval is explicit when every dated list gives the
+// same hours. Never infer rest from activity text or a single day.
+function recurringSleep(plans: unknown) {
+  if (!Array.isArray(plans) || plans.length !== AGENDA_WEEK_DAYS) return [];
+  const days = plans.map((day) => (Array.isArray(day) ? day.map(asRecord).filter((row) => row.kind === "sleep") : []));
+  const [sleep] = days[0]!;
+  if (
+    !sleep ||
+    !days.every(
+      (day) => day.length === 1 && day[0]!.startMinute === sleep.startMinute && day[0]!.endMinute === sleep.endMinute,
+    )
+  )
+    return [];
+  return [sleep];
 }
 
 function prepareStarter(
