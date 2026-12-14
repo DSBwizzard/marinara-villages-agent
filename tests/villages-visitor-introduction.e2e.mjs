@@ -150,7 +150,7 @@ await withBrowser(browser, async () => {
       .first()
       .locator("." + tag + "-scene-message-name");
     await expect(face.locator("img")).toBeVisible();
-    await face.locator("img").evaluate((image) => image.decode());
+    await expect(face.locator("img")).toHaveJSProperty("naturalWidth", 1024);
     const box = await face.boundingBox();
     const title = await name.boundingBox();
     const photo = await face.locator("img").boundingBox();
@@ -184,6 +184,8 @@ await withBrowser(browser, async () => {
     await expect(history).toContainText("Give it a minute.");
     await expect(history).not.toContainText(/stalls|keep in touch/);
     mkdirSync(".build-tmp/visitor-introduction", { recursive: true });
+    for (const portrait of await history.locator("article img").all())
+      await expect(portrait).toHaveJSProperty("naturalWidth", 1024);
     await page.screenshot({ path: ".build-tmp/visitor-introduction/history-" + width + ".png" });
     await page.getByRole("button", { name: "Close Transcript" }).click();
     await expect(page.locator('img[src$="/Surprised.png"]').first()).toBeVisible();
