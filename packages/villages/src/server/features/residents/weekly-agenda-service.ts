@@ -847,6 +847,8 @@ export function createWeeklyAgenda(ports: {
       const completion = await ports.complete(model, fitted.messages, maxTokens, {
         responseFormat: { type: "json_object" },
         checkpointId: step,
+        // Leave the first week's limited output budget for the schedule itself.
+        ...(input.bootstrap && !legacy ? { reasoningEffort: "none" as const } : {}),
         usagePurpose: "background",
         temperature: null,
       });
