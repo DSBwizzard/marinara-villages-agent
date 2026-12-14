@@ -382,7 +382,8 @@ const release = configureVillagesRuntime({
                 mode === "daily-sleep"
                   ? Object.values(planned.plans).map((day, i) => [
                       { kind: "sleep", startMinute: 0, endMinute: actorId === "aqua" || i > 0 ? 420 : 360 },
-                      ...Object.values(planned.plans)[0]!,
+                      "Read chapter " + (i + 1),
+                      ...Object.values(planned.plans)[0]!.slice(1),
                     ])
                   : firstWeek
                     ? Object.values(planned.plans)
