@@ -362,6 +362,13 @@ function parseWeek(
         missingFreshDay ||= !nextSlot;
       }
       if (choices.length >= 4 && usable < minimumActivities) invalid();
+      // Repeating a morning habit is fine. Copying one entire day across the week is not.
+      if (
+        input.bootstrap &&
+        liveDays.size > 1 &&
+        new Set([...liveDays.values()].map((indices) => JSON.stringify(indices.map((i) => choices[i])))).size === 1
+      )
+        invalid(repeatedActivities);
       if (missingFreshDay || (choices.length >= 4 && accepted < minimumActivities)) invalid(repeatedActivities);
       return choices;
     }
