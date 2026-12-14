@@ -12,7 +12,7 @@ import { SceneActionIcon } from "./SceneActionIcon.js";
 import { SceneFace } from "./SceneFace.js";
 import { ReaderBook } from "../../shared/DialogueReader.js";
 import type { Portrait, PortraitMap } from "../../shared/types.js";
-import { sceneLineParser, sceneNarrationNodes } from "./scene-dialogue.js";
+import { sceneLineParser, sceneNarrationNodes, withoutMariEcho } from "./scene-dialogue.js";
 
 type MessageStyle = {
   playerName: string;
@@ -169,7 +169,7 @@ export function SceneHistory({
   const visits = current?.visits?.length
     ? current.visits
     : [{ id: sceneId, name: "Scene", at: "", lineIds: current?.lines.map((line) => line.id ?? "") ?? [] }];
-  const lines = new Map(current?.lines.map((line) => [line.id, line]));
+  const lines = new Map(withoutMariEcho(current?.lines ?? []).map((line) => [line.id, line]));
   return (
     <div className={ELEMENT_TAG + "-scene-history"} aria-busy={busy}>
       <nav className={ELEMENT_TAG + "-scene-history-pages"} aria-label="Scene history pages">

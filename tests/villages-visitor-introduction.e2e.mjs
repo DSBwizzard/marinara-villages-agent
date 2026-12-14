@@ -74,6 +74,9 @@ await withBrowser(browser, async () => {
       content: "Give it a minute.",
       staging: [{ characterId: mari.characterId, expression: "Surprised" }],
     });
+    // Simulate an older saved welcome that already ends with the scripted question.
+    savedLines[2].id = session.id + "-visitors-0";
+    savedLines.splice(2, 0, { ...savedLines[2], id: "welcome-end" });
     await page.route("**/api/capability-packages/villages/assets/mari-visitor-sprites/*.png", (route) =>
       fulfill(route, {
         contentType: "image/png",
@@ -95,6 +98,13 @@ await withBrowser(browser, async () => {
         ended = true;
         closes++;
         value = { session: { ...session, status: "closed", endedAt: now }, recordEvents: [] };
+      } else if (path.endsWith("/history")) {
+        value = {
+          scope: new URL(route.request().url()).searchParams.get("scope"),
+          sceneId: session.id,
+          lines: savedLines,
+          participants: session.participants,
+        };
       } else if (path.endsWith("/rooms/greet")) {
         greetings++;
         session.status = "active";
@@ -139,6 +149,11 @@ await withBrowser(browser, async () => {
     await expect(page.locator('img[src$="/Thinking.png"]').first()).toBeVisible();
     await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
     await expect(paragraph).toContainText("Me too!");
+    await page.getByRole("button", { name: "Transcript", exact: true }).click();
+    const history = page.getByLabel("Transcript messages");
+    await expect(history.getByText("Anyway, wondering why I'm here?", { exact: true })).toHaveCount(1);
+    await expect(history).toContainText("Me too!");
+    await page.getByRole("button", { name: "Close Transcript" }).click();
     await expect(page.locator('img[src$="/Surprised.png"]').first()).toBeVisible();
     await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
     await expect(paragraph).toContainText("I'm off to see the stalls.");

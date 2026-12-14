@@ -1,3 +1,4 @@
+import { repeatedMariQuestion } from "../../../shared/helpers/professor-mari.js";
 import type { RoomLine } from "../../../shared/contracts/village.js";
 import { splitVillagesParagraphs } from "../../../shared/helpers/scene-paragraphs.js";
 import { groupSceneMoments, speechDelivery } from "../../../shared/helpers/scene-speech.js";
@@ -170,8 +171,14 @@ function orderedReadingStep(
   };
 }
 
+// Older saved introductions can already contain both copies. Keep their original records intact.
+export function withoutMariEcho(lines: RoomLine[]) {
+  return lines.filter((line, index) => !repeatedMariQuestion(lines[index - 1], line));
+}
+
 /** Assemble player-visible reading steps after routing. Each source line keeps its own Episode and witnesses. */
 export function sceneReadingSteps(lines: RoomLine[], replyKey: string, playsStaging = false): ReadingStep[] {
+  if (playsStaging) lines = withoutMariEcho(lines);
   const steps: ReadingStep[] = [];
   for (let start = 0; start < lines.length;) {
     const group = lines[start].readingBeat;

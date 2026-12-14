@@ -111,6 +111,7 @@ try {
     assert.match(prompt, /warmly sarcastic/);
     assert.match(prompt, /GM-only/);
     assert.match(prompt, /prepared explanation of Visitors/);
+    assert.doesNotMatch(prompt, /wondering why I['’]m here/i);
     assert(messages.some(({ content }) => content.includes('{"greeting":') && content.includes('"farewell":')));
     assert.doesNotMatch(prompt, /choice:|listed option|Memory terms|spoken line>|scene array/);
     assert.match(prompt, /24 hours after this introduction finishes/);
@@ -125,7 +126,8 @@ try {
       content: JSON.stringify({
         farewell:
           "I'm going to see what the bakers are doing to your economy. I'll be around until tomorrow. Do try the unsupervised dialogue options.",
-        greeting: "Juniper Crossing! A village with an entrance this inviting? The interface almost undersold you.",
+        greeting:
+          "Juniper Crossing! A village with an entrance this inviting? The interface almost undersold you. Anyway, wondering why I'm here?",
       }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
@@ -136,8 +138,15 @@ try {
   assert.equal((await request("/rooms/greet", { sessionId: scene.id })).session.id, scene.id);
   assert(scene.lines[0].content.includes("Juniper Crossing"));
   assert.equal(scene.lines[0].speakerId, "__professor_mari__");
-  assert.equal(scene.lines[1].id, `${scene.id}-visitors-0`);
-  assert.equal(scene.lines[1].content, "Anyway, wondering why I'm here?");
+  assert.equal(scene.lines[1].id, `${scene.id}-visitors-1`);
+  assert.equal(scene.lines[1].content, "Me too!");
+  assert.equal(
+    scene.lines
+      .map((line: any) => line.content)
+      .join(" ")
+      .match(/wondering why I'm here/g)?.length,
+    1,
+  );
   assert.equal(scene.lines.at(-3).id, `${scene.id}-visitors-6`);
   assert.deepEqual(
     scene.lines.slice(-2).map((line: any) => line.content),

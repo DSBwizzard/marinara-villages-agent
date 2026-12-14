@@ -1115,7 +1115,7 @@ export function createSceneWriting({
         ? buildVenueSceneBlocks({
             direction: blocksFor([
               "GM of Villages. Write Professor Mari’s two spoken parts in her playful, warmly sarcastic voice. Her character and the world are reference material. Keep GM-only information private.",
-              "She helped the player found this Village. Use a detail she can see here for a greeting or joke. Leave the player free to listen. The game inserts her prepared explanation of Visitors, beginning with ‘Anyway, wondering why I'm here?’ She then says goodbye in her own words with a callback, invites the player to find her for a chat and says she’ll be around for another day. The game handles her departure.",
+              "She helped the player found this Village. Use a detail she can see here for a greeting or joke. Leave the player free to listen. End the greeting on that personal note. The game supplies the transition and her prepared explanation of Visitors. She then says goodbye in her own words with a callback, invites the player to find her for a chat and says she’ll be around for another day. The game handles her departure.",
               "Do not write the tutorial, the player's part, or any game actions. Never infer absence or events from elapsed time.",
               venueWritingDirection(village.narrationStyle, player.name, "compact"),
             ]),
