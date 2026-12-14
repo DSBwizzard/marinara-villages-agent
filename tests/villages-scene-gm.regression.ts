@@ -88,10 +88,10 @@ for (const scenario of ["ordinary", "invitation", "revoked", "refused", "banned"
           messages
             .at(-1)
             .content.includes(
-              "Only if you choose to offer the player permission to enter The Mill / Workshop for this visit",
+              "[grant access] = you choose to offer the player permission to enter The Mill / Workshop for this visit",
             ),
         );
-        assert.match(messages.at(-1).content, /conditions, different terms.*without a tag/u);
+        assert.match(messages.at(-1).content, /\[keep closed\].*conditions, different terms/u);
         assert.match(messages.at(-1).content, /The player must confirm/u);
         assert.doesNotMatch(prompt, /Scoped native access authority|management handover/);
         return {

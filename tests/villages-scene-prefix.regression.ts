@@ -164,9 +164,15 @@ await runCase("scene-prefix/current-native-context", async () => {
     }
     assert.deepEqual(prefixes[0], prefixes[1]);
     assert.notEqual(calendars[0], calendars[1], "the admitted clock can change independently of the authored prefix");
-    for (const prefix of prefixes.slice(2)) assert.deepEqual(prefix.slice(0, 2), prefixes[0].slice(0, 2));
+    for (const prefix of prefixes.slice(2, 4)) assert.deepEqual(prefix.slice(0, 2), prefixes[0].slice(0, 2));
     assert.notEqual(frames[3], frames[0], "the current Zone still changes the Scene reference");
-    assert.deepEqual(prefixes[4], prefixes[1], "native Forget protection stays outside the cached Scene frame");
+    assert.deepEqual(prefixes[4][0], prefixes[1][0], "Forget keeps authored identity stable");
+    assert(prefixes[1][1].content.includes("[memories]"));
+    assert.equal(
+      prefixes[4][1].content,
+      prefixes[1][1].content.split("\nOn [spoken]")[0],
+      "Withheld evidence disables reactions. Only their instructions leave the cached format.",
+    );
 
     const group = await packagedSceneServer({
       configure(world, now) {

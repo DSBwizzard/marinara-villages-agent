@@ -163,6 +163,12 @@ export function readScenePassage(
     const action = /^\[[ \t]*action(?:[ \t]+([^\]\s]+))?[ \t]*\]:/u.exec(paragraph);
     // The performer caused the reaction. The listener owns it. Bind the two at
     // this public paragraph only, before any wrapping or later dialogue.
+    // An incomplete direction can be removed as formatting, but it cannot
+    // identify the performer or authorize a relationship change.
+    const incomplete = linked
+      ? /^\[([^\]\s]+)[ \t]+->[ \t]+([^\]\s]+)[ \t]+(?:warmer|cooler|grows|fades|unwelcome|eases)\]:/u.exec(paragraph)
+      : null;
+    if (incomplete && (!scope.actors.includes(incomplete[1]) || !scope.actors.includes(incomplete[2]))) return invalid;
     const attribution = /^\[action[ \t]+([^\]\s]+)[ \t]+->[ \t]+([^\]\s]+)[ \t]+([a-z]+)\]:/u.exec(paragraph);
     const actor = action?.[1] ?? (linked ? attribution?.[1] : undefined);
     const performer =
@@ -179,10 +185,16 @@ export function readScenePassage(
         : undefined;
     let remaining = paragraph
       .slice(
-        action?.[0].length ?? attribution?.[0].length ?? heading?.length ?? (impression ? "[impression]:".length : 0),
+        action?.[0].length ??
+          attribution?.[0].length ??
+          incomplete?.[0].length ??
+          heading?.length ??
+          (impression ? "[impression]:".length : 0),
       )
       .trim();
-    if (/\[\s*(?:action|whisper|private|impression|memories|move)\b/iu.test(remaining.normalize("NFKC")))
+    if (
+      /\[(?:[^\]\r\n]*->|\s*(?:action|whisper|private|impression|memories|move)\b)/iu.test(remaining.normalize("NFKC"))
+    )
       return invalid;
     if (/^\s*(?:\{|\[|\x60\x60\x60|<\/?(?:think|analysis)>)/imu.test(remaining)) return invalid;
     if (!remaining) return invalid;

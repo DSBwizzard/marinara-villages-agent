@@ -1983,7 +1983,7 @@ await runCase("scene-travel/move-with", async () => {
         const rule = messages.at(-1)!.content;
         assert(rule.includes("Would you go there with the player right now?"));
         assert(prompt.includes("Hallway"));
-        assert.match(rule, /joke, tease or complain.*need something first.*without a tag/u);
+        assert.match(rule, /\[move together\].*ready now.*teasing\S*.*\n\[stay here\].*need something first/u);
       }
       if (!invite) {
         assert.doesNotMatch(prompt, /Resident routes|Crossing choices/);
@@ -2174,7 +2174,7 @@ await runCase("scene-travel/focused-access-and-disclosure", async () => {
         }
       }
       if (calls < 3) return { content: calls === 1 ? told : "Yes, that’s the room.", finishReason: "stop" };
-      assert(prompt.includes("without a tag"));
+      assert(prompt.includes("[grant access]") && prompt.includes("[keep closed]"));
       return {
         content:
           variant === "misplaced"
