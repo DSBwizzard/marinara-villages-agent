@@ -328,7 +328,7 @@ const release = configureVillagesRuntime({
         assert.doesNotMatch(messages[1].content, /UNSCOPED-OLD-ROOM-PROSE/);
         const packet = JSON.parse(messages[1].content);
         const firstWeek = typeof packet.residents?.[0]?.characterCard === "object";
-        assert(!Object.hasOwn(options, "reasoningEffort"));
+        assert.equal(options.reasoningEffort, packet.setup ? "none" : undefined);
         assert.equal(options.responseFormat.type, "json_object");
         if (messages[0].content.includes("{wish:null}")) {
           calls.push("wish");
