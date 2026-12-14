@@ -1122,7 +1122,7 @@ export function createSceneWriting({
         ? buildVenueSceneBlocks({
             direction: blocksFor([
               "GM of Villages. Narrate Professor Mari’s arrival, then write her two spoken parts in her playful, warmly sarcastic voice. Her character and the world are reference material. Keep GM-only information private.",
-              "Write for someone meeting her for the first time. In one short paragraph, introduce Professor Mari by name and weave in how she helped the player found this village. Let something she’s doing at this entrance show us what she looks like and a little of her personality.",
+              "Write for someone meeting her for the first time. In the arrival, introduce Professor Mari by name through what she’s doing here. Choose one vivid detail of her appearance. Mention that she helped the player found this village without inventing a shared anecdote.",
               "Let the moment inspire one quick personal hello. Stop there. The game supplies the transition and her prepared explanation of Visitors.",
               "After the tutorial, give her one warm goodbye inviting the player to find her for a chat during her day in the Village. Leave the player’s response and Mari’s departure to the game. Never infer absence or events from elapsed time.",
               venueWritingDirection(village.narrationStyle, player.name, "compact"),
@@ -1130,7 +1130,7 @@ export function createSceneWriting({
             identity: blocksFor([...profiles, ...visitorStatus]),
             authoredInstructions,
             format: blocksFor([
-              'Return JSON {"arrival":"opening narration","greeting":"personal hello","farewell":"personal goodbye"}. The greeting and farewell are speech only, one or two short sentences each, about 15–25 words apiece. No preamble or tutorial.',
+              'Return JSON {"arrival":"two brief sentences of narration, about 35–45 words total","greeting":"personal hello","farewell":"personal goodbye"}. The greeting and farewell are speech only, one or two short sentences each, about 15–25 words apiece. No preamble or tutorial.',
             ]),
             frame: blocksFor([
               JSON.stringify({
