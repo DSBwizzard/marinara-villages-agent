@@ -592,7 +592,7 @@ await runCase("scene-passage/full-room", async () => {
         assert(messages.some((row) => row.content.includes("[action performerID -> listenerID warmer]")));
         return {
           content:
-            "Kit waits.\n\n[action mara -> kit cooler]: " +
+            "Kit waits.\n[action mara -> kit cooler] " +
             denial +
             "\n\n[action nell -> guest warmer]: Nell offers a seat.",
           finishReason: "stop",
@@ -1164,6 +1164,16 @@ await runCase("scene-passage/voice", async () => {
 await runCase("scene-passage/trailer", async () => {
   const room = { kind: "room" as const, actors: ["mara"] };
   const words = "Mara nods. “You can ask. I haven’t decided.”";
+  const ordinary = {
+    ...room,
+    actors: ["mara", "kit"],
+    contributions: { words: 1, attempt: false, linked: true as const },
+  };
+  assert.deepEqual(readScenePassage("[kit -> mara warmer]: " + words, ordinary, undefined, true).value, {
+    segments: [{ kind: "narration", text: words }],
+  });
+  for (const raw of ["[private -> mara warmer]: " + words, words + " [kit -> mara warmer]: Mara waits."])
+    assert.equal(readScenePassage(raw, ordinary, undefined, true).value, null);
   assert.equal(readScenePassage(words + "\n[move bad]", room).issue, "invalid_action_option");
   const signal = '{"owner":"mara","warmth":"warmer"}';
   assert.equal(readScenePassage(words + "\n\n[Mara Vale: Yes.]", room, () => "mara").value, null);

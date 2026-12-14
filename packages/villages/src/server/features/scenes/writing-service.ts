@@ -627,7 +627,7 @@ export function createSceneWriting({
             : "";
         const reminder = reaction
           ? recall +
-            '\nOn [spoken] or [action] turns, consider lasting fondness and attraction separately. Mark changed feelings only. Let kindness, vulnerability, shared fun or harm count when they change how someone feels. Keep trust and boundaries specific to what happened. Flirting, apology or refusal alone earns nothing. A betrayal can hurt even if honestly admitted. A promised repair is still pending. Let later conduct matter.\nIf one person’s public words or deed change another resident’s feelings, start that single paragraph with [action performerID -> listenerID warmer]: then write the moment naturally. The listener feels warmer toward the performer. Use cooler for hurt, grows/fades for attraction, unwelcome/eases for aversion. Use player as performer only for a visible Do result. For a reaction to player speech instead end with one private line [memories]: [{"owner":"listener ID","warmth":"warmer"}]. For multiple utterances add spoken (1-based). One change per pair. Leave routine exchanges unmarked.'
+            '\nOn [spoken] or [action] turns, consider lasting fondness and attraction separately. Mark changed feelings only. Consider how residents feel about one another as well as the player. Taking a risk for someone or betraying them matters even if they laugh it off. Flirting, apology or refusal alone earns nothing. A promised repair is still pending. Let later conduct matter.\nFor a change between residents start the paragraph with [action performerID -> listenerID warmer]: and show the performer’s words or deed and the listener’s reaction together there. The listener feels warmer toward the performer. Use cooler for hurt, grows/fades for attraction, unwelcome/eases for aversion. Use player as performer only for a visible Do result. For a reaction to player speech instead end with one private line [memories]: [{"owner":"listener ID","warmth":"warmer"}]. For multiple utterances add spoken (1-based). One change per direction. Leave routine exchanges unmarked. No other labels.'
           : recall;
         const blocks = buildVenueSceneBlocks({
           direction: direction.map((text) => ({ text })),
@@ -1616,7 +1616,9 @@ export function createSceneWriting({
           direction: blocksFor(compactDirection),
           identity: blocksFor([settingProfile, selectedProfile(focused.actorId)]),
           format: blocksFor([
-            "Answer the selected request on its exact terms. Give your response in character. Prior discussion makes no agreement.",
+            focused.kind === "plan"
+              ? "Answer the selected request on its exact terms. Give your response in character. Prior discussion makes no agreement."
+              : "Your first line must be one of the two decision labels below, by itself. Then respond in character. Prior discussion makes no agreement.",
           ]),
           frame: blocksFor([
             JSON.stringify({
@@ -1784,11 +1786,13 @@ export function createSceneWriting({
           ? [
               "## Scene reply reminder",
               focused.kind === "move"
-                ? "Would you go there with the player right now? If ready, start with [move together]. You can still joke, tease or complain. If you need something first, are unsure or decline, reply without a tag and make the wait or refusal clear. A playful aside need not hold up the trip."
-                : `Only if you choose to ${invitationEffect}, start with [${INVITATION_OUTCOMES[focused.kind][0]}]. For refusal, conditions, different terms or uncertainty answer naturally without a tag.`,
+                ? "Would you go there with the player right now?\n[move together] = yes, ready now. A joke or teasing is fine.\n[stay here] = no, unsure, or need something first."
+                : focused.kind === "access"
+                  ? `[grant access] = you choose to ${invitationEffect}.\n[keep closed] = refusal, conditions, different terms or uncertainty.`
+                  : `Only if you choose to ${invitationEffect}, start with [${INVITATION_OUTCOMES[focused.kind][0]}]. For refusal, conditions, different terms or uncertainty answer naturally without a tag.`,
               plan
                 ? "If offering, on the tag line write only the words you say aloud, without quotes or labels. On a separate line you may continue the public scene with gestures and reactions. Leave booking to the player."
-                : "Write the public moment in your own voice, including your answer and any gestures. Make clear who responds and what they decide. Stop before travel or entry. The player must confirm.",
+                : "Write the label first. On the next line show your answer in your own voice, including any gestures. Stop before travel or entry. The player must confirm.",
             ].join("\n")
           : openingBlocks || conversationBlocks || whisperBlocks
             ? undefined
