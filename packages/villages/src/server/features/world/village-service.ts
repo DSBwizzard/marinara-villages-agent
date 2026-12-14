@@ -1,6 +1,5 @@
-import { foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
+import { foundingActivityReady, foundingReadyForPlay } from "../../domain/rules/founding-tasks.js";
 import { assertTodayAgendas, todayAgendasPending } from "../../domain/rules/weekly-agenda.js";
-import { foundingHistoryReady } from "../../domain/rules/starting-history.js";
 import type { VillageClockRevision, VillageTimeAdvance } from "../../../shared/contracts/clock.js";
 import type {
   MemoryCorrectRequest,
@@ -144,8 +143,7 @@ export function createWorldCoordination({
       );
       const advance = (scene: import("../../domain/models/scene-model.js").VenueScene | null) =>
         advanceVillageClock(request, (state, from, until) => {
-          if (!foundingReadyForPlay(state) || !foundingHistoryReady(state))
-            throw conflict("Finish Founding preparation before advancing time.");
+          if (!foundingActivityReady(state)) throw conflict("Finish Founding preparation before advancing time.");
           assertTodayAgendas(state, from);
           const captured = captureReturnContext(state, from);
           if (returnCaptureRevision(captured) !== returnCaptureRevision(captureReturnContext(departure, from)))
