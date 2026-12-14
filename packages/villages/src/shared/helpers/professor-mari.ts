@@ -1,5 +1,16 @@
 export const PROFESSOR_MARI_ID = "__professor_mari__";
 
+/** Only Mari's first scripted question can overlap the end of her welcome. */
+export function repeatedMariQuestion(
+  previous: { speakerId: string; kind?: string; content: string } | undefined,
+  question: { id?: string; speakerId: string; content: string },
+) {
+  if (!question.id?.endsWith("-visitors-0") || question.speakerId !== PROFESSOR_MARI_ID) return false;
+  if (previous?.speakerId !== PROFESSOR_MARI_ID || previous.kind !== "dialogue") return false;
+  const normalize = (text: string) => text.replaceAll("’", "'").replace(/\s+/gu, " ").trim().toLowerCase();
+  return normalize(previous.content).endsWith(normalize(question.content));
+}
+
 export const MARI_SPRITE_NAMES = [
   "Happy",
   "Happy_2",

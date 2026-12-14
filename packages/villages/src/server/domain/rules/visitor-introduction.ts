@@ -7,7 +7,7 @@ import { evaluateZoneAccess } from "./venue-access.js";
 import { zoneClosed } from "./venue-zones.js";
 import { activeNarrativeConditions } from "./narrative-environment.js";
 import { hasAssociatedNpc } from "./places.js";
-import { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
+import { PROFESSOR_MARI_ID, repeatedMariQuestion } from "../../../shared/helpers/professor-mari.js";
 import { resolveSpriteExpression } from "./sprite-expressions.js";
 
 export { PROFESSOR_MARI_ID } from "../../../shared/helpers/professor-mari.js";
@@ -72,7 +72,11 @@ export function writeVisitorIntroduction(scene: VenueScene, state: VillageState)
 }
 
 export function appendVisitorIntroductionTutorial(scene: VenueScene, farewellId?: string) {
-  if (!scene.visitorIntroduction || scene.lines.some((line) => line.id === `${scene.id}-visitors-0`)) return;
+  if (
+    !scene.visitorIntroduction ||
+    scene.lines.some((line) => line.id === `${scene.id}-visitors-0` || line.id === `${scene.id}-visitors-1`)
+  )
+    return;
   const farewellIndex = farewellId ? scene.lines.findIndex((line) => line.id === farewellId) : scene.lines.length;
   memoryRequire(farewellIndex >= 0, "Mari's saved farewell is missing");
   const mari = scene.participants.find((person) => person.characterId === PROFESSOR_MARI_ID)!;
@@ -125,6 +129,7 @@ export function appendVisitorIntroductionTutorial(scene: VenueScene, farewellId?
       heardBy: ["player", PROFESSOR_MARI_ID],
       ...(expression ? { staging: [{ characterId: PROFESSOR_MARI_ID, expression }] } : {}),
     };
+    if (index === 0 && repeatedMariQuestion(scene.lines[farewellIndex - 1], line)) continue;
     if (farewellId && kind === "narration") scene.lines.push(line);
     else explanation.push(line);
   }
