@@ -203,8 +203,7 @@ export function createWorldCoordination({
     const plansPending = todayAgendasPending(current, now);
     await settleResidentAttendance?.(now);
     // Founding owns its optional requests; ordinary pulses must not retry them.
-    if (recorded.foundingPreparation && recorded.foundingPreparation.status !== "ready")
-      return buildVillageSnapshot(now);
+    if (!foundingReadyForPlay(current)) return buildVillageSnapshot(now);
     // Discover optional paid work only after deterministic advancement has committed.
     // Initial space preparation retains the founding generation path; begin it only after local advancement.
     outsideVenueOperation(() => {

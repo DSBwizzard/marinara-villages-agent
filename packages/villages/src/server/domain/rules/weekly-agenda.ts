@@ -1,3 +1,4 @@
+import { foundingReadyForPlay } from "./founding-tasks.js";
 import { calendarAt, calendarDate, ZonedDate } from "../../../shared/helpers/zoned-date.js";
 import type { Job } from "../models/background-model.js";
 import type { VillageAgenda, VillageAgendaBlock, VillageState, VillageVillager } from "../models/world.js";
@@ -31,14 +32,12 @@ export function preparedAgendaThrough(agenda: VillageAgenda | null | undefined):
     .at(-1)!;
 }
 
-export function weeklyAgendaResidents(state: Pick<VillageState, "villagers" | "foundingPreparation">) {
-  if (state.foundingPreparation && state.foundingPreparation.status !== "ready") return [];
-  const started = state.villagers.some(({ agenda }) => agendaTracksDatedPlans(agenda));
-  if (!started) return [];
-  return state.villagers.filter(({ agenda }) => agenda?.calendarVersion === 1);
+export function weeklyAgendaResidents(state: VillageState) {
+  if (!foundingReadyForPlay(state)) return [];
+  return state.villagers.filter(({ agenda }) => agendaTracksDatedPlans(agenda));
 }
 
-export function agendaCoverage(state: Pick<VillageState, "villagers" | "foundingPreparation" | "timeZone">, now: Date) {
+export function agendaCoverage(state: VillageState, now: Date) {
   const today = agendaCalendar(state, now);
   const residents = weeklyAgendaResidents(state);
   const readyOn = (day: Date) => residents.filter(({ agenda }) => agendaReadyOn(agenda, agendaDateKey(day)));

@@ -134,6 +134,7 @@ export type BackgroundWork = {
   tokens: number | null;
   error: string;
   connectionPaused: boolean;
+  foundingTask?: true;
   savedHistoryDigest?: string;
   supportDiagnostic?: import("./support-diagnostic.js").SupportDiagnostic;
   savedWork?: true;
@@ -220,6 +221,7 @@ export type VillageSnapshot = {
   arrivalHistory?: { people: string[]; loreReview?: import("./relationships.js").StartingLoreReview };
   foundingPreparation: {
     canPlay: boolean;
+    basicAgendas?: { characterId: string; name: string; expectedAttempt: number }[];
     startingHistoryReady?: boolean;
     historyConflict?: true;
     startingLoreReview?: import("./relationships.js").StartingLoreReview;

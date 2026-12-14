@@ -256,7 +256,7 @@ export function RepairPage({
   inScene?: boolean;
   preparation?: VillageSnapshot["foundingPreparation"];
   preparationProblem?: string;
-  onRetryPreparation?(): Promise<void>;
+  onRetryPreparation?(target?: { characterId: string; task: "routine"; expectedAttempt: number }): Promise<void>;
   jobs?: BackgroundWork[];
   onRetryWork?(job: BackgroundWork): Promise<void>;
   artwork?: import("../../shared/ZoneImageControls.js").ZoneArtworkCommands;
@@ -1862,17 +1862,38 @@ export function RepairPage({
               <section className="repair-directory">
                 {c.topic === "progress" ? (
                   <>
-                    {recoveryFilter === "attention" && preparation?.status === "failed" && onRetryPreparation ? (
+                    {recoveryFilter === "attention" &&
+                    (preparation?.status === "failed" || preparation?.basicAgendas) &&
+                    onRetryPreparation ? (
                       <section className="repair-recovery-row" aria-label="Initial preparation">
-                        <strong>Initial preparation</strong>
-                        <ErrorNotice
-                          message={preparation.error || "Couldn’t finish preparation."}
-                          action="preparation"
-                          diagnostic={{ code: "WORK_FAILED" }}
-                        />
-                        <button type="button" onClick={() => void onRetryPreparation()}>
-                          Retry unfinished work
-                        </button>
+                        <strong>{preparation.basicAgendas ? "Basic Agendas" : "Initial preparation"}</strong>
+                        {preparation.basicAgendas ? (
+                          <p>
+                            Work, appointments and personal time are in place. Retrying personalization may use model
+                            credits.
+                          </p>
+                        ) : (
+                          <ErrorNotice
+                            message={preparation.error || "Couldn’t finish preparation."}
+                            action="preparation"
+                            diagnostic={{ code: "WORK_FAILED" }}
+                          />
+                        )}
+                        {preparation.basicAgendas ? (
+                          preparation.basicAgendas.map(({ characterId, name, expectedAttempt }) => (
+                            <button
+                              key={characterId}
+                              type="button"
+                              onClick={() => void onRetryPreparation({ characterId, task: "routine", expectedAttempt })}
+                            >
+                              Retry personalization for {name}
+                            </button>
+                          ))
+                        ) : (
+                          <button type="button" onClick={() => void onRetryPreparation()}>
+                            Retry unfinished work
+                          </button>
+                        )}
                         {preparationProblem ? <ErrorNotice action="repair" message={preparationProblem} /> : null}
                       </section>
                     ) : null}
@@ -1894,7 +1915,9 @@ export function RepairPage({
                               action="work"
                             />
                           ) : null}
-                          {["failed", "interrupted", "paused"].includes(job.status) && onRetryWork ? (
+                          {!job.foundingTask &&
+                          ["failed", "interrupted", "paused"].includes(job.status) &&
+                          onRetryWork ? (
                             <button type="button" disabled={!!retrying} onClick={() => void retry(job)}>
                               {retrying === job.id
                                 ? "Queuing…"

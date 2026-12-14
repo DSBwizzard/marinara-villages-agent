@@ -568,6 +568,7 @@ export type VillageState = {
     tasks?: import("../../../shared/contracts/founding-tasks.js").FoundingResidentTasks;
     retryActions?: string[];
     selectedTasks?: string[];
+    retryingOptionalRoutines?: true;
     currentTask?: "routine" | "wish";
     currentId: string;
     error: string;
@@ -904,6 +905,7 @@ export type VillageSnapshot = ClientVisibleSnapshot<{
   foundingPreparation:
     | (NonNullable<VillageState["foundingPreparation"]> & {
         canPlay: boolean;
+        basicAgendas?: { characterId: string; name: string; expectedAttempt: number }[];
         startingHistoryReady: boolean;
         historyConflict?: true;
         startingLoreReview?: import("../../../shared/contracts/relationships.js").StartingLoreReview;
