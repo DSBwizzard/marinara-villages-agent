@@ -1096,29 +1096,77 @@ export function createSceneWriting({
         ),
       );
       const housing = narrationResidencePrompt(residence, false);
-      const openingBlocks = spontaneousOpening
+      const loreBlocks = lore.map((text, index): VenueWritingBlock => ({
+        text: "Relevant world lore: " + text,
+        optional: "lore",
+        lore: loreUses[index],
+        requiresEvidence: loreRequirements[index]?.map((group) =>
+          group.map((source) => context.recentLore[source]!.evidenceId),
+        ),
+      }));
+      const authoredInstructions = blocksFor(
+        cards.map((card) =>
+          card.postHistoryInstructions
+            ? `Authored post-history instructions for ${card.name}:\n${card.postHistoryInstructions.replace(/\{\{char\}\}/gi, card.name).replace(/\{\{user\}\}/gi, player.name)}`
+            : "",
+        ),
+      );
+      const openingBlocks = scene.visitorIntroduction
         ? buildVenueSceneBlocks({
             direction: blocksFor([
-              "GM of Villages. Show a brief moment already in progress as the player arrives. A resident can be occupied alone, or the people here can be interacting. Give them specific, natural actions and words. Use only the listed people. The player has just arrived and has done and said nothing. Leave them free to engage.",
+              "GM of Villages. Write Professor Mari’s two spoken parts in her playful, warmly sarcastic voice. Her character and the world are reference material. Keep GM-only information private.",
+              "She helped the player found this Village. Use a detail she can see here for a greeting or joke. Leave the player free to listen. The game inserts her prepared explanation of Visitors, beginning with ‘Anyway, wondering why I'm here?’ She then says goodbye in her own words with a callback, invites the player to find her for a chat and says she’ll be around for another day. The game handles her departure.",
+              "Do not write the tutorial, the player's part, or any game actions. Never infer absence or events from elapsed time.",
               venueWritingDirection(village.narrationStyle, player.name, "compact"),
             ]),
-            identity: blocksFor(profiles),
+            identity: blocksFor([...profiles, ...visitorStatus]),
+            authoredInstructions,
             format: blocksFor([
-              'Return only {"scene":[{"kind":"visible","who":"resident ID","text":"visible action"},{"kind":"speech","who":"resident ID","text":"their words"}]}. Use two to four short entries, or {"scene":[]} for a quiet arrival. Name performers with who or actors.',
+              'Return one JSON object with both strings: {"greeting":"Mari’s spoken welcome before the tutorial","farewell":"Mari’s personal goodbye after it"}. Speech only in both. You may add "arrival" for a brief visible action before she speaks.',
             ]),
             frame: blocksFor([
               JSON.stringify({
-                location,
-                description: venue.zones?.find((zone) => zone.id === scene.zoneId)?.description,
-                time: calendar.time,
+                calendar: sceneWritingCalendar(calendar),
+                village: village.name,
+                player: player.name,
+                venue: scene.placeName,
+                entrance: venue.zones?.find((zone) => zone.id === scene.zoneId)?.description,
+                setting: village.setting,
+                worldRules: village.worldRules,
+
+                founding: {
+                  ...sceneWritingCalendar(capturedSceneCalendar({ startedAt: village.setupAt }, calendar.timeZone)),
+                  elapsedDays: Math.floor((Date.parse(calendar.instant) - Date.parse(village.setupAt)) / 86_400_000),
+                },
               }),
             ]),
             circumstances: [],
-            conversation: [],
-            authoredInstructions: [],
+            conversation: loreBlocks,
             metadata: [],
           })
-        : undefined;
+        : spontaneousOpening
+          ? buildVenueSceneBlocks({
+              direction: blocksFor([
+                "GM of Villages. Show a brief moment already in progress as the player arrives. A resident can be occupied alone, or the people here can be interacting. Give them specific, natural actions and words. Use only the listed people. The player has just arrived and has done and said nothing. Leave them free to engage.",
+                venueWritingDirection(village.narrationStyle, player.name, "compact"),
+              ]),
+              identity: blocksFor(profiles),
+              format: blocksFor([
+                'Return only {"scene":[{"kind":"visible","who":"resident ID","text":"visible action"},{"kind":"speech","who":"resident ID","text":"their words"}]}. Use two to four short entries, or {"scene":[]} for a quiet arrival. Name performers with who or actors.',
+              ]),
+              frame: blocksFor([
+                JSON.stringify({
+                  location,
+                  description: venue.zones?.find((zone) => zone.id === scene.zoneId)?.description,
+                  time: calendar.time,
+                }),
+              ]),
+              circumstances: [],
+              conversation: [],
+              authoredInstructions: [],
+              metadata: [],
+            })
+          : undefined;
       const personalNote =
         !conversationalAction && cast.length && !context.protections.length ? SCENE_PERSONAL_NOTE : "";
       const relationshipNote =
@@ -1190,11 +1238,6 @@ export function createSceneWriting({
             : "",
           ordinarySend ? "" : personalNote,
           ordinarySend ? "" : relationshipNote,
-          scene.visitorIntroduction
-            ? "Public Village name: " +
-              JSON.stringify(village.name) +
-              '\nReply example {"scene":[{"kind":"speech","who":"<speaker ID>","text":"<spoken line>"}]}.'
-            : "",
           scene.contactGeneration?.instruction ?? "",
           scene.doorwayContacts?.some((row) => speakers.includes(row.characterId))
             ? (proseOrdinary
@@ -1215,26 +1258,7 @@ export function createSceneWriting({
               ". This does not establish detection or anyone else's knowledge. Villagers and NPCs retain their own motives, including concealing, reporting or challenging a witnessed intrusion. Consequences require normal witnessed evidence and authority. Conclude has no special meaning or consequence."
             : "",
           mode === "greet"
-            ? scene.visitorIntroduction
-              ? "Professor Mari's first visit has three parts. Write only the greeting and the farewell. " +
-                "Greeting: two to four short spoken sentences with a local observation or joke and at most one brief visible arrival beat. " +
-                "Leave Mari engaged with the player. Save any goodbye, plan to go elsewhere, or invitation to find her later for the farewell. " +
-                "The game inserts prepared dialogue spoken entirely by MARI TO THE PLAYER, beginning with 'Anyway, wondering why I'm here?' and 'Me too!' " +
-                "Let the script introduce Visitors and make the transition. The player listens. " +
-                "Farewell: one to three sentences of ordinary speech. Mark its first part with the farewell choice. Any following dialogue belongs to the same farewell. " +
-                "Let her go look around, make a small local callback, and say she'll be around for another day and can be found for ordinary conversation. " +
-                "Use her existing card's playful, warmly sarcastic voice with a small fourth-wall joke. Ground both parts in the public Village setting or the current Venue's observable entrance. " +
-                "She remembers helping the player found the Village. Any reference to elapsed time must match the founding record and Scene calendar. " +
-                "Elapsed time does not establish that the player was absent or what happened in the interval. " +
-                "Do not explain the Visitor topic, ask the player a question, reveal GM-only context or unseen details, invent Village history, repeat a stock joke, end the Scene, move anyone, or propose lasting changes. " +
-                "Do not supply the player's actions, thoughts or speech."
-              : spontaneousOpening
-                ? "Write one brief, self-contained event that gives the player something concrete to react to now. " +
-                  "A present character can act from their own activity, desire or commitment. An observable local development can happen even if the Zone is empty. " +
-                  "Use the supplied time, place and circumstances. Use only present characters with supplied IDs. Give the person or event a clear introduction before referring back to them. " +
-                  "Skip scenery recaps and invented passersby. If there is no worthwhile event here, return an empty scene array. " +
-                  "Respect current attendance and hearing. The player chooses whether to engage. Keep any lasting result subject to ordinary evidence and native authority."
-                : "Open the Scene from established presence and give the player a natural opening. The player supplies any voluntary action or speech. Agenda entries and existing offers are context. Do not echo them as keeps. Keep tentative invitations in dialogue. Link a definite decision to its eligible action."
+            ? "Open the Scene from established presence and give the player a natural opening. The player supplies any voluntary action or speech. Agenda entries and existing offers are context. Do not echo them as keeps. Keep tentative invitations in dialogue. Link a definite decision to its eligible action."
             : mode === "leave"
               ? "Respond to the submitted departure from the current Zone and close when it is complete. End before the player arrives anywhere else. Any goodbye from the player comes from their submission."
               : "",
@@ -1291,13 +1315,7 @@ export function createSceneWriting({
             ? `Relationship score owners in this Scene: ${cards.map((card) => `${card.name} [${card.id}]`).join(", ")}. A score can concern the player or another listed owner. Supporting NPCs use ordinary Memories without a relationship field.`
             : "",
         ]),
-        authoredInstructions: blocksFor(
-          cards.map((card) =>
-            card.postHistoryInstructions
-              ? `Authored post-history instructions for ${card.name}:\n${card.postHistoryInstructions.replace(/\{\{char\}\}/gi, card.name).replace(/\{\{user\}\}/gi, player.name)}`
-              : "",
-          ),
-        ),
+        authoredInstructions,
         transcript: context.parts.filter((part) => part.block.transcript).map((part) => part.block),
         frameAfterRecall: ordinarySend,
         frame: blocksFor([
@@ -1332,14 +1350,7 @@ export function createSceneWriting({
         ]),
         conversation: [
           ...context.parts.filter((part) => !part.block.transcript).map((part) => part.block),
-          ...lore.map((text, index): VenueWritingBlock => ({
-            text: "Relevant world lore: " + text,
-            optional: "lore",
-            lore: loreUses[index],
-            requiresEvidence: loreRequirements[index]?.map((group) =>
-              group.map((source) => context.recentLore[source]!.evidenceId),
-            ),
-          })),
+          ...loreBlocks,
         ],
         circumstances: [
           ...blocksFor([
@@ -1386,16 +1397,6 @@ export function createSceneWriting({
               calendar: sceneWritingCalendar(calendar),
               ...(context.minutesSincePreviousSceneExchange !== undefined
                 ? { minutesSincePreviousSceneExchange: context.minutesSincePreviousSceneExchange }
-                : {}),
-              ...(scene.visitorIntroduction
-                ? {
-                    founding: {
-                      ...sceneWritingCalendar(capturedSceneCalendar({ startedAt: village.setupAt }, calendar.timeZone)),
-                      elapsedDays: Math.floor(
-                        (Date.parse(calendar.instant) - Date.parse(village.setupAt)) / 86_400_000,
-                      ),
-                    },
-                  }
                 : {}),
               leadSpeakerId,
               zoneContacts: scene.doorwayContacts?.map((contact) => contact.characterId) ?? [],
@@ -1523,60 +1524,53 @@ export function createSceneWriting({
             ) +
             ". Keep their actions and speech on this side even if the player addresses a door or window. Leave unseen reactions offscreen.\n"
           : "") +
-        (scene.visitorIntroduction
-          ? 'Mark Mari’s first farewell words with choice:"farewell".'
-          : [
-              !ordinary && (groundedEntrance || adjacentSpeakers.length || crossings.length)
-                ? "Describe what the player can see. Keep this exchange in the current Zone."
-                : "",
-              visibleSpeakers.length &&
-              (!sameRoomPair || (proseOrdinary && speechHeader(visibleSpeakers[0]).includes(" ")))
-                ? "Present speakers: " + JSON.stringify(visibleSpeakers.map(speechHeader))
-                : "",
-              adjacentSpeakers.length
-                ? "Audible one Zone away: " + JSON.stringify(adjacentSpeakers.map(speechHeader))
-                : "",
-              crossings.length
-                ? proseOrdinary
-                  ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
-                    JSON.stringify(crossingRows) +
-                    "\nAfter prose, one [move N] line per moving resident."
-                  : ordinarySend
-                    ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
-                      JSON.stringify(crossingRows) +
-                      "\nMark an actual crossing with choice on its visible entry. Staying needs no choice. Put later speech and action after it. Example: " +
-                      JSON.stringify({
-                        kind: "visible",
-                        choice: crossingRows[0][0],
-                        text:
-                          crossings[0].to === null
-                            ? "The resident steps out and leaves."
-                            : "The resident steps into " + crossingRows[0][3] + ".",
-                      })
-                    : "Put the listed number in choice on the visible entry where the actor actually crosses. Put subsequent speech and action on later entries. " +
-                      "Crossing choices [N, actor, Zone ID or null for leaving, destination, any conditions]: " +
-                      JSON.stringify(crossingRows)
-                : "",
-              crossingLimits.length
-                ? "Available Villager places by destination: " + JSON.stringify(crossingLimits)
-                : "",
-              ordinary || plan ? "" : "Future plans stay conversational. Plan a time makes appointments.",
-              standingWithdrawal.length
-                ? (proseOrdinary
-                    ? "Withdraw standing access with [speaker] [choice withdraw access]: on their words. Issuers: "
-                    : 'These issuers can withdraw the player’s existing standing invitation to this Zone. On words telling the player it is withdrawn use choice:"withdraw access". Issuers: ') +
-                  JSON.stringify(standingWithdrawal)
-                : "",
-              canInviteForVisit
-                ? "Visit choices [number, speaker, Venue, Zone, Venue name, Zone name, outside hours]: " +
-                  JSON.stringify(
-                    visitOptions.map((o) => [o.option, o.actorId, o.venueId, o.zoneId, o.name, o.room, !!o.afterHours]),
-                  ) +
-                  ". Move performs the crossing."
-                : "",
-            ]
-              .filter(Boolean)
-              .join("\n"));
+        [
+          !ordinary && (groundedEntrance || adjacentSpeakers.length || crossings.length)
+            ? "Describe what the player can see. Keep this exchange in the current Zone."
+            : "",
+          visibleSpeakers.length && (!sameRoomPair || (proseOrdinary && speechHeader(visibleSpeakers[0]).includes(" ")))
+            ? "Present speakers: " + JSON.stringify(visibleSpeakers.map(speechHeader))
+            : "",
+          adjacentSpeakers.length ? "Audible one Zone away: " + JSON.stringify(adjacentSpeakers.map(speechHeader)) : "",
+          crossings.length
+            ? proseOrdinary
+              ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
+                JSON.stringify(crossingRows) +
+                "\nAfter prose, one [move N] line per moving resident."
+              : ordinarySend
+                ? "Resident routes [N, actor, Zone ID or null when leaving, destination, conditions]: " +
+                  JSON.stringify(crossingRows) +
+                  "\nMark an actual crossing with choice on its visible entry. Staying needs no choice. Put later speech and action after it. Example: " +
+                  JSON.stringify({
+                    kind: "visible",
+                    choice: crossingRows[0][0],
+                    text:
+                      crossings[0].to === null
+                        ? "The resident steps out and leaves."
+                        : "The resident steps into " + crossingRows[0][3] + ".",
+                  })
+                : "Put the listed number in choice on the visible entry where the actor actually crosses. Put subsequent speech and action on later entries. " +
+                  "Crossing choices [N, actor, Zone ID or null for leaving, destination, any conditions]: " +
+                  JSON.stringify(crossingRows)
+            : "",
+          crossingLimits.length ? "Available Villager places by destination: " + JSON.stringify(crossingLimits) : "",
+          ordinary || plan ? "" : "Future plans stay conversational. Plan a time makes appointments.",
+          standingWithdrawal.length
+            ? (proseOrdinary
+                ? "Withdraw standing access with [speaker] [choice withdraw access]: on their words. Issuers: "
+                : 'These issuers can withdraw the player’s existing standing invitation to this Zone. On words telling the player it is withdrawn use choice:"withdraw access". Issuers: ') +
+              JSON.stringify(standingWithdrawal)
+            : "",
+          canInviteForVisit
+            ? "Visit choices [number, speaker, Venue, Zone, Venue name, Zone name, outside hours]: " +
+              JSON.stringify(
+                visitOptions.map((o) => [o.option, o.actorId, o.venueId, o.zoneId, o.name, o.room, !!o.afterHours]),
+              ) +
+              ". Move performs the crossing."
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
       const proposalReminder = pendingProposals.length
         ? "\nOpen resident proposals " +
           JSON.stringify(

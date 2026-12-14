@@ -828,18 +828,17 @@ export function acceptNarration(
         publication.readset.visitorIntroductionFarewell === 2
           ? segments.findIndex(({ id }) => id === MARI_FAREWELL_BEAT)
           : segments.length - 1;
+      const spoken = ({ kind, speakerId, presentation, delivery }: Record<string, unknown>) =>
+        kind === "dialogue" &&
+        speakerId === PROFESSOR_MARI_ID &&
+        presentation !== "aside" &&
+        (delivery === undefined || delivery === "ordinary");
+      // Never guess that the last sentence of an unmarked greeting is a goodbye.
+      const before = farewell < 0 ? segments : segments.slice(0, farewell);
       memoryRequire(
-        farewell > 0 &&
-          segments.slice(0, farewell).some(({ kind }) => kind === "dialogue") &&
-          segments
-            .slice(farewell)
-            .every(
-              ({ kind, speakerId, presentation, delivery }) =>
-                kind === "dialogue" &&
-                speakerId === PROFESSOR_MARI_ID &&
-                presentation !== "aside" &&
-                (delivery === undefined || delivery === "ordinary"),
-            ),
+        before.some(spoken) &&
+          before.every((row) => row.kind === "narration" || spoken(row)) &&
+          (farewell < 0 || segments.slice(farewell).every(spoken)),
         "Mari's introduction needs a greeting and a final spoken farewell.",
       );
     }

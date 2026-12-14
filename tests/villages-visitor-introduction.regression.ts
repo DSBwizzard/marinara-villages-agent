@@ -201,16 +201,13 @@ assert.equal(
 );
 const unmarked = decodeTaggedSceneReply([greeting, lastFarewell].join("\n"), markedFarewellReadset).value;
 assert(unmarked);
-assert.throws(
-  () =>
-    acceptNarration(
-      structuredClone(state),
-      { readset: markedFarewellReadset, raw: unmarked, responseDigest: memoryHash(unmarked) },
-      "greeting",
-      due.toISOString(),
-    ),
-  /final spoken farewell/,
+const savedWelcome = acceptNarration(
+  structuredClone(state),
+  { readset: markedFarewellReadset, raw: unmarked, responseDigest: memoryHash(unmarked) },
+  "greeting",
+  due.toISOString(),
 );
+assert.equal(savedWelcome.episode?.segments.length, 2, "Never split an unmarked greeting by guessing at the last line");
 for (const change of [
   `[command]: {"type":"depart","who":"${PROFESSOR_MARI_ID}"}`,
   `[keep]: {"for":["${PROFESSOR_MARI_ID}"],"class":"information","text":"A new fact."}`,

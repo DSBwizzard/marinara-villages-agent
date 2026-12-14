@@ -110,15 +110,9 @@ try {
     assert(prompt.includes(publicVenue.name));
     assert.match(prompt, /warmly sarcastic/);
     assert.match(prompt, /GM-only/);
-    assert.match(prompt, /prepared dialogue spoken entirely by MARI TO THE PLAYER/);
-    assert(
-      !prompt.includes("player's fixed Visitor explanation") &&
-        !prompt.includes("Do not explain the Visitor mechanics yourself"),
-    );
-    assert(
-      messages.some(({ content }) => content.includes('"kind":"speech","who":"<speaker ID>","text":"<spoken line>"')),
-    );
-    assert(messages.some(({ content }) => content.includes('choice:"farewell"')));
+    assert.match(prompt, /prepared explanation of Visitors/);
+    assert(messages.some(({ content }) => content.includes('{"greeting":') && content.includes('"farewell":')));
+    assert.doesNotMatch(prompt, /choice:|listed option|Memory terms|spoken line>|scene array/);
     assert.match(prompt, /24 hours after this introduction finishes/);
     assert(!prompt.includes("Agreement to accompany:"), "Introduction requests cannot solicit movement agreements");
     const timing = scenePromptPacket(messages.map((message: any) => message.content).join("\n"), "calendar");
@@ -129,26 +123,9 @@ try {
     assert(!prompt.includes("They rented a room just outside"));
     return {
       content: JSON.stringify({
-        beats: [
-          {
-            who: "__professor_mari__",
-            parts: [
-              {
-                words:
-                  "Juniper Crossing! A village with an entrance this inviting? The interface almost undersold you.",
-                cue: { expression: "playful", look: { target: "player" } },
-              },
-            ],
-          },
-          {
-            who: "__professor_mari__",
-            parts: [{ words: "I'm going to see what the bakers are doing to your economy.", choice: "farewell" }],
-          },
-          {
-            who: "__professor_mari__",
-            parts: [{ words: "I'll be around until tomorrow. Do try the unsupervised dialogue options." }],
-          },
-        ],
+        farewell:
+          "I'm going to see what the bakers are doing to your economy. I'll be around until tomorrow. Do try the unsupervised dialogue options.",
+        greeting: "Juniper Crossing! A village with an entrance this inviting? The interface almost undersold you.",
       }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
@@ -158,22 +135,17 @@ try {
   assert.equal(scene.status, "active");
   assert.equal((await request("/rooms/greet", { sessionId: scene.id })).session.id, scene.id);
   assert(scene.lines[0].content.includes("Juniper Crossing"));
-  assert(
-    scene.lines[0].staging.some(
-      (cue: any) => cue.characterId === "__professor_mari__" && cue.expression && cue.look?.target === "player",
-    ),
-  );
+  assert.equal(scene.lines[0].speakerId, "__professor_mari__");
   assert.equal(scene.lines[1].id, `${scene.id}-visitors-0`);
   assert.equal(scene.lines[1].content, "Anyway, wondering why I'm here?");
-  assert.equal(scene.lines.at(-4).id, `${scene.id}-visitors-6`);
+  assert.equal(scene.lines.at(-3).id, `${scene.id}-visitors-6`);
   assert.deepEqual(
-    scene.lines.slice(-3).map((line: any) => line.content),
+    scene.lines.slice(-2).map((line: any) => line.content),
     [
-      "I'm going to see what the bakers are doing to your economy.",
-      "I'll be around until tomorrow. Do try the unsupervised dialogue options.",
+      "I'm going to see what the bakers are doing to your economy. I'll be around until tomorrow. Do try the unsupervised dialogue options.",
       "With a little wave, Mari sets off to look around the village.",
     ],
-    "The live reply places both farewell beats together after the complete fixed explanation",
+    "The live reply places both farewell sentences together after the complete fixed explanation",
   );
   assert.equal(server.calls(), 1, "One saved generated opening precedes the fixed tutorial");
   const snapshot = await request("");
@@ -247,7 +219,7 @@ try {
   server.model.chatComplete = async (messages: any[]) => {
     await normalComplete(messages);
     assert(
-      !JSON.stringify(messages).includes("prepared dialogue spoken entirely by MARI TO THE PLAYER"),
+      !JSON.stringify(messages).includes("prepared explanation of Visitors"),
       "Later Scenes are ordinary conversations",
     );
     return {
@@ -292,14 +264,9 @@ try {
     await replayComplete(messages);
     return {
       content: JSON.stringify({
-        beats: [
-          { who: "__professor_mari__", parts: [{ visible: "Mari pauses by the gate." }] },
-          { who: "__professor_mari__", parts: [{ words: "A fresh hello." }] },
-          {
-            who: "__professor_mari__",
-            parts: [{ words: "A fresh farewell. I'll be here another day.", choice: "farewell" }],
-          },
-        ],
+        arrival: "Mari pauses by the gate.",
+        greeting: "A fresh hello.",
+        farewell: "A fresh farewell. I'll be here another day.",
       }),
       finishReason: "stop",
       usage: { inputTokens: 10, outputTokens: 10 },
@@ -424,16 +391,23 @@ for (const advanceDays of [0, 60]) {
       const current = new Date(Date.parse(foundingAt) + 90 * 86_400_000).toISOString();
       assert.equal(timing.calendar.date, localDate(current, "Pacific/Kiritimati"));
       assert(!prompt.includes("found the Village a day ago"));
-      assert.match(prompt, /Elapsed time does not establish that the player was absent/);
+      assert.match(prompt, /Never infer absence/);
       return {
         content: JSON.stringify({
-          beats: [
-            { who: "__professor_mari__", parts: [{ words: "Juniper Crossing! Good to see the garden." }] },
-            {
-              who: "__professor_mari__",
-              parts: [{ words: "I'll be looking around for another day.", choice: "farewell" }],
-            },
-          ],
+          ...(advanceDays
+            ? { greeting: "Juniper Crossing! Good to see the garden." }
+            : {
+                scene: [
+                  { kind: "visible", text: "Mari brushes the dew off her glasses." },
+                  {
+                    kind: "speech",
+                    who: "__professor_mari__",
+                    text: "Good to see the garden.",
+                    cue: { expression: "playful", look: { target: "player" } },
+                  },
+                  { kind: "speech", who: "__professor_mari__", text: "Hi, Player." },
+                ],
+              }),
         }),
         finishReason: "stop",
         usage: { inputTokens: 10, outputTokens: 10 },
@@ -441,6 +415,17 @@ for (const advanceDays of [0, 60]) {
     };
     const greeted = (await request("/rooms/greet", { sessionId: entered.id })).session;
     assert.equal(greeted.status, "active");
+    assert.equal(greeted.lines[advanceDays ? 1 : 3].id, entered.id + "-visitors-0");
+    if (!advanceDays) {
+      assert.equal(greeted.lines[2].content, "Hi, Player.");
+      assert(
+        greeted.lines[1].staging.some(
+          (cue: any) => cue.characterId === "__professor_mari__" && cue.expression && cue.look?.target === "player",
+        ),
+      );
+    }
+    assert.equal(greeted.lines.at(-2).id, entered.id + "-visitors-6");
+    assert.equal(greeted.lines.at(-1).kind, "narration");
     assert.equal(server.calls(), 1);
     await request("/rooms/greet", { sessionId: entered.id });
     assert.equal(server.calls(), 1, "Reloading keeps the saved chronology without another request");
