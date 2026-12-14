@@ -397,6 +397,8 @@ await runCase("scene-passage/unanswered", async () => {
         url: `/api/villages/rooms/${repeated.id}/history?scope=${repeated.playback.scope}`,
       });
       assert.equal(log.statusCode, 200, log.body);
+      assert.ok(repeated.historyVersion);
+      assert.equal(repeated.historyVersion, log.json().version);
       assert.deepEqual(
         log.json().lines.map((line: { content: string }) => line.content),
         [JSON.stringify(words), "Nobody answers."],

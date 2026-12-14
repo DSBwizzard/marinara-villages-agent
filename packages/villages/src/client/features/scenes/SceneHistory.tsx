@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { SceneHistoryPage } from "../../../shared/contracts/scene-history.js";
+import type { VillagesMarkdownNode } from "../../shared/villages-inline-markdown.js";
 import type { RoomLine } from "../../../shared/contracts/village.js";
 import { isSceneAside, speechDelivery } from "../../../shared/helpers/scene-speech.js";
 import { request } from "../../shared/api.js";
@@ -30,7 +31,8 @@ export function SceneMessage({
   nameStyle,
   speechStyle,
   turnReport,
-}: MessageStyle & { line: RoomLine; turnReport?: ReactNode }) {
+  shown,
+}: MessageStyle & { line: RoomLine; turnReport?: ReactNode; shown?: VillagesMarkdownNode[] }) {
   const narration = line.role !== "user" && (line.kind === "narration" || line.speakerId === "__venue_scene__");
   const name = line.role === "user" ? playerName : narration ? "Narration" : line.name || "Resident";
   const key = `message-${line.id ?? "line"}-`;
@@ -78,8 +80,8 @@ export function SceneMessage({
           className={`${ELEMENT_TAG}-chat-vn-text`}
           style={narration || line.role === "user" ? undefined : speechStyle(line.speakerId)}
         >
-          {drawVillagesNodes(sceneLineParser(line)(line.content), key)}
-          {line.correction && (
+          {drawVillagesNodes(shown ?? sceneLineParser(line)(line.content), key)}
+          {!shown && line.correction && (
             <p>
               <strong>Correction</strong> {line.correction}
             </p>
@@ -101,7 +103,11 @@ export function SceneHistory({
   speechStyle,
   onClose,
   currentVisitId,
+  historyVersion,
+  limit,
 }: {
+  historyVersion?: string;
+  limit?: ReadonlyMap<string, VillagesMarkdownNode[]>;
   sceneId: string;
   scope: string;
   playerName: string;
@@ -155,12 +161,13 @@ export function SceneHistory({
   useEffect(() => {
     const currentLane = lane.current;
     setPage(null);
-    void load();
+    // A concurrent Send can finish before the first history page reaches this reader.
+    void load(undefined, historyVersion);
     return () => {
       currentLane.generation++;
       currentLane.pending?.abort();
     };
-  }, [load]);
+  }, [load, historyVersion]);
   const current = page?.scope === scope && page.sceneId === sceneId ? page : null;
   useLayoutEffect(() => {
     if (!current || !scrollRef.current) return;
@@ -250,15 +257,17 @@ export function SceneHistory({
             </header>
             {visit.lineIds.map((id) => {
               const line = lines.get(id);
-              return line ? (
+              const shown = limit?.get(id);
+              return line && shown?.length !== 0 ? (
                 line.presenceChange || line.id?.startsWith("arrival-") ? (
                   <p key={id} className={`${ELEMENT_TAG}-scene-history-event`}>
-                    {drawVillagesNodes(sceneNarrationNodes(line.content), `event-${id}-`)}
+                    {drawVillagesNodes(shown ?? sceneNarrationNodes(line.content), `event-${id}-`)}
                   </p>
                 ) : (
                   <SceneMessage
                     key={id}
                     line={line}
+                    shown={shown}
                     playerName={playerName}
                     playerPortrait={playerPortrait}
                     portraits={portraits}

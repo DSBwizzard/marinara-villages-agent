@@ -25,6 +25,9 @@ await withBrowser(browser, async () => {
       framing: { mode: "full", cropPercent: 0 },
     };
     fixture.visitors = [mari];
+    await page.route("**/api/characters/summaries", (route) =>
+      route.fulfill({ json: [{ id: mari.characterId, avatarUrl: spriteUrl.replace("Neutral.png", "Happy.png") }] }),
+    );
     let ended = false;
     let forbidden = 0;
     let closes = 0;
@@ -132,6 +135,31 @@ await withBrowser(browser, async () => {
     await page.addScriptTag({ path: resolve("packages/villages/client.js") });
     const paragraph = page.getByRole("region", { name: "Current paragraph" });
     await expect(paragraph).toContainText("A story can bump into you here.");
+    const transcript = page.getByLabel("Transcript messages");
+    await page.getByRole("button", { name: "Transcript", exact: true }).click();
+    await expect(transcript).toContainText("A story can bump into you here.");
+    await expect(transcript).not.toContainText(
+      /unconvinced|Give it a minute|wondering why|Me too|stalls|keep in touch/,
+    );
+    const face = transcript
+      .locator("article")
+      .first()
+      .locator("." + tag + "-chat-vn-portrait");
+    const name = transcript
+      .locator("article")
+      .first()
+      .locator("." + tag + "-scene-message-name");
+    await expect(face.locator("img")).toBeVisible();
+    await face.locator("img").evaluate((image) => image.decode());
+    const box = await face.boundingBox();
+    const title = await name.boundingBox();
+    const photo = await face.locator("img").boundingBox();
+    assert.ok(
+      photo.x + photo.width <= title.x && photo.height <= box.height + 1,
+      "Loaded portrait stays inside its column",
+    );
+    assert.ok(box.x + box.width <= title.x, "The portrait must stay clear of the speaker and text");
+    await page.getByRole("button", { name: "Close Transcript" }).click();
     const sprite = page.locator(`img[src="${spriteUrl}"]`).first();
     await expect(sprite).toBeVisible();
     await sprite.evaluate(async (image) => {
@@ -153,6 +181,10 @@ await withBrowser(browser, async () => {
     const history = page.getByLabel("Transcript messages");
     await expect(history.getByText("Anyway, wondering why I'm here?", { exact: true })).toHaveCount(1);
     await expect(history).toContainText("Me too!");
+    await expect(history).toContainText("Give it a minute.");
+    await expect(history).not.toContainText(/stalls|keep in touch/);
+    mkdirSync(".build-tmp/visitor-introduction", { recursive: true });
+    await page.screenshot({ path: ".build-tmp/visitor-introduction/history-" + width + ".png" });
     await page.getByRole("button", { name: "Close Transcript" }).click();
     await expect(page.locator('img[src$="/Surprised.png"]').first()).toBeVisible();
     await page.getByRole("button", { name: "Next paragraph", exact: true }).click();
@@ -165,6 +197,9 @@ await withBrowser(browser, async () => {
     }
     await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
     await expect(paragraph).toContainText("Do keep in touch.");
+    await page.getByRole("button", { name: "Transcript", exact: true }).click();
+    await expect(transcript).toContainText("Do keep in touch.");
+    await page.getByRole("button", { name: "Close Transcript" }).click();
     await expect(page.getByRole("textbox", { name: /Message at/ })).toHaveCount(0);
     mkdirSync(".build-tmp/visitor-introduction", { recursive: true });
     await page.screenshot({ path: `.build-tmp/visitor-introduction/${width}.png` });

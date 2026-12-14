@@ -5,6 +5,7 @@ import {
   sceneLineParser,
   sceneNarrationNodes,
   sceneReadingSteps,
+  transcriptLimit,
 } from "../packages/villages/src/client/features/scenes/scene-dialogue.js";
 import { parseVillagesInlineMarkdown } from "../packages/villages/src/client/shared/villages-inline-markdown.js";
 import {
@@ -110,6 +111,23 @@ assert.deepEqual(
   ],
 );
 assert.equal(new Set(staged.map((step) => step.key)).size, 3);
+const groupLines = [
+  { ...mari, id: "tea", content: "**Tea?**" },
+  { ...mari, id: "friend", speakerId: "friend", name: "Eli", content: "Just a little.\n\nNo milk." },
+  { ...mari, id: "secret", content: "One more thing.", readingBeat: "later" },
+];
+const groupSteps = sceneReadingSteps(groupLines, "group");
+const prefix = groupSteps[0].text.indexOf("little");
+assert.ok(prefix > 0);
+const limits = transcriptLimit(groupLines, groupSteps, 0, prefix, []);
+assert.match(readingText(limits.get("tea")!), /Tea\?/);
+assert.equal(readingText(limits.get("friend")!).trim(), "“Just a");
+assert.deepEqual(limits.get("secret"), []);
+const beforeOther = transcriptLimit(groupLines, groupSteps, 0, 2, []);
+assert.deepEqual(beforeOther.get("friend"), []);
+const next = transcriptLimit(groupLines, groupSteps, 1, groupSteps[1].text.length, []);
+assert.match(readingText(next.get("friend")!), /No milk/);
+assert.deepEqual(next.get("secret"), []);
 const quoted = sceneReadingSteps(
   [
     { ...mari, id: "hello", content: "“Welcome.\n\nCome this way.”" },

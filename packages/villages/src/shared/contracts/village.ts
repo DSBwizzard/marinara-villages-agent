@@ -766,6 +766,7 @@ export type SceneView = {
   participants: RoomParticipant[];
   lines: RoomLine[];
   /** Active lines contain one complete published reply, or the latest arrival. */
+  historyVersion?: string;
   liveReplyId?: string;
   replyWarning?: "expression" | "detail";
   replyWarningDiagnostic?: import("./scene-failure-diagnostic.js").SceneFailureDiagnostic;

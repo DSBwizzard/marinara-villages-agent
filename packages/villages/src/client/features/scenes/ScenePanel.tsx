@@ -55,7 +55,7 @@ import { SceneOffers } from "./SceneOffers.js";
 import { classifyVillagesParagraph } from "../../../shared/helpers/scene-paragraphs.js";
 import { speechDelivery } from "../../../shared/helpers/scene-speech.js";
 import { SceneAsides } from "./villages-scene-asides.js";
-import { sceneLineParser, sceneReadingSteps } from "./scene-dialogue.js";
+import { sceneLineParser, sceneReadingSteps, transcriptLimit } from "./scene-dialogue.js";
 import { selectSpriteImage } from "./villages-sprite-stage";
 import { SceneActionIcon } from "./SceneActionIcon.js";
 import { LoreActivitySlot } from "../../shared/LoreActivity.js";
@@ -307,7 +307,8 @@ export function RoomPanel({
   currentZoneLabel: string;
 }) {
   const retrying = room.operation?.kind === "retry" && room.operation.status === "running";
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState<{ limit?: ReturnType<typeof transcriptLimit> }>();
+  const historyOpen = !!history;
   const [portraitMenu, setPortraitMenu] = useState<{ actorId: string; form?: "move" | "access" | "whisper" }>();
   const portraitActionsRef = useRef<HTMLDivElement>(null);
   const portraitTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -411,7 +412,7 @@ export function RoomPanel({
   }, [historyOpen]);
 
   const closeTranscript = () => {
-    setHistoryOpen(false);
+    setHistory(undefined);
     window.requestAnimationFrame(() => transcriptTriggerRef.current?.focus({ preventScroll: true }));
   };
 
@@ -686,13 +687,14 @@ export function RoomPanel({
     [room.id, replyId],
   );
   useLayoutEffect(() => {
+    if (previousReply.current.id !== replyId) setHistory(undefined);
     previousReply.current = { sceneId: room.id, id: replyId };
   }, [room.id, replyId]);
   useLayoutEffect(() => {
     const previous = previousLocation.current;
     previousLocation.current = { scope: worldScope, sceneId: room.id, zoneId: room.zoneId };
     if (previous.scope !== worldScope || previous.sceneId !== room.id || previous.zoneId !== room.zoneId)
-      setHistoryOpen(false);
+      setHistory(undefined);
   }, [worldScope, room.id, room.zoneId]);
   const canDraft = !ended && room.status === "active" && !room.visitorIntroduction;
   const waitingToCompose = busy || canReadNext;
@@ -1526,6 +1528,8 @@ export function RoomPanel({
               nameStyle={nameStyle}
               speechStyle={speechStyle}
               currentVisitId={room.status === "active" ? room.zoneArrivalId : undefined}
+              historyVersion={room.historyVersion}
+              limit={history?.limit}
               onClose={closeTranscript}
             />
           </div>
@@ -1619,7 +1623,15 @@ export function RoomPanel({
             title="Transcript"
             disabled={!worldScope || !room.lines.length}
             onClick={() => {
-              setHistoryOpen((value) => !value);
+              setHistory(
+                historyOpen
+                  ? undefined
+                  : {
+                      limit: canReadNext
+                        ? transcriptLimit(replyLines, steps, at, readingPages.visibleEnd, visibleAsides)
+                        : undefined,
+                    },
+              );
               setActionsView(null);
             }}
           >
